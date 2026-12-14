@@ -21,10 +21,17 @@ mod gate_407_gpu1a;
 // Test plan v2.2 E-1 G9 (exec key 25): the model folder listing.
 #[cfg(test)]
 mod gate_e1;
+// OCR-BAND: a block of one line read by its middle band, the plan's own tests.
+#[cfg(test)]
+mod gate_ocr_band;
 pub mod models;
+// Workflow #463 SEL-GRID G2: the lines of a shared read's name boxes, and the cut of a block.
+pub mod name_lines;
 // Workflow #407 GPU-1 A: the pinned DirectML runtime of a vision root.
 pub mod runtime_pin;
 
+// Workflow #463 SEL-GRID G1: the one rule a served name box keeps a detected box by.
+use actingcommand_contract::candidate_projection::CandidateRect;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::RawSource;
 // Workflow #407 GPU-1 B1: the state `PinnedRuntimeFile::check` reports, for the engine.
@@ -45,6 +52,7 @@ pub use artifacts::*;
 pub use codes::{GpuFallback, GpuUnavailableReason, VisionGpuCode, VisionListingCode};
 pub use ffi::*;
 pub use models::*;
+pub use name_lines::*;
 pub use runtime_pin::*;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
@@ -360,11 +368,36 @@ pub enum OcrLineMerge {
 }
 
 /// The detected boxes of a `Detect` request before the folder's `detector.max_boxes` kept the
-/// first `limit` of them: `detected > limit` means boxes were dropped.
+/// first `limit` of the boxes it recognizes: every box, or (Workflow #463 SEL-GRID G1) with
+/// served name boxes the `served` ones. More of those than `limit` means boxes were dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OcrDetectionCount {
     pub detected: u32,
     pub limit: u32,
+    /// Workflow #463 SEL-GRID G1: for a request that names served name boxes, how many of the
+    /// `detected` boxes lie in one ([`ocr_box_is_served`]); absent for every other request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served: Option<u32>,
+}
+
+/// Workflow #463 SEL-GRID G1: whether a detected box of `rect` lies in one of the name boxes
+/// `served` of a request: its centre `(x + floor(width / 2), y + floor(height / 2))` inside one,
+/// by the rule a layout's shared read gives a block to a target by
+/// (`actingcommand_contract::candidate_projection::CandidateRect::holds_centre_of`, the one place
+/// the rule is written).
+pub fn ocr_box_is_served(served: &[VisionRect], rect: VisionRect) -> bool {
+    served
+        .iter()
+        .any(|name_box| candidate_rect(*name_box).holds_centre_of(candidate_rect(rect)))
+}
+
+fn candidate_rect(rect: VisionRect) -> CandidateRect {
+    CandidateRect {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,6 +407,21 @@ pub struct OcrInferenceRequest {
     pub languages: Vec<String>,
     pub timeout_ms: u64,
     pub blocks: OcrBlockMode,
+    /// Workflow #463 SEL-GRID G1: the name boxes a layout's shared read serves, in this request's
+    /// frame. A `Detect` request that names them recognizes, and counts against
+    /// `detector.max_boxes`, only the boxes that lie in one ([`ocr_box_is_served`]), between the
+    /// merge of boxes into lines and that cap; empty, every box, as before. Only a `Detect`
+    /// request names them.
+    pub served: Vec<VisionRect>,
+    /// Workflow #463 SEL-GRID G2: the lines the served name boxes hold ([`OcrNameLines`]). With
+    /// them, each served box is read by its plan ([`ocr_name_line_plan`]): below the floor it is
+    /// not read and is reported in [`OcrInferenceResult::below_floor`], cut it is recognized strip
+    /// by strip and answered with its strips ([`OcrTextBlock::strips`]), otherwise whole; the cap
+    /// counts recognitions (a cut box its strips, a box below the floor none), and so does
+    /// [`OcrDetectionCount::served`]. A box of one line narrowed to its declared band is a cut box
+    /// of one strip, the band. `None`, every box as before. Only a `Detect` request that names
+    /// served name boxes names them.
+    pub lines: Option<OcrNameLines>,
 }
 
 impl OcrInferenceRequest {
@@ -388,6 +436,8 @@ impl OcrInferenceRequest {
             languages: &self.languages,
             timeout_ms: self.timeout_ms,
             blocks: self.blocks,
+            served: &self.served,
+            lines: self.lines,
         }
     }
 }
@@ -400,6 +450,10 @@ pub struct OcrInferenceRequestView<'a> {
     pub languages: &'a [String],
     pub timeout_ms: u64,
     pub blocks: OcrBlockMode,
+    /// Workflow #463 SEL-GRID G1: as [`OcrInferenceRequest::served`].
+    pub served: &'a [VisionRect],
+    /// Workflow #463 SEL-GRID G2: as [`OcrInferenceRequest::lines`].
+    pub lines: Option<OcrNameLines>,
 }
 
 impl OcrInferenceRequestView<'_> {
@@ -418,6 +472,24 @@ impl OcrInferenceRequestView<'_> {
                     "OCR request line_merge gap_factor must be in 0..={MAX_OCR_LINE_MERGE_GAP_FACTOR}"
                 ),
             ));
+        }
+        if !self.served.is_empty() && !matches!(self.blocks, OcrBlockMode::Detect { .. }) {
+            return Err(VisionFfiError::fatal_with_code(
+                VisionFfiErrorCode::InvalidRequest,
+                "ocr",
+                "OCR request names served name boxes without blocks Detect",
+            ));
+        }
+        // Workflow #463 SEL-GRID G2: the lines are those of the served name boxes.
+        if let Some(lines) = self.lines {
+            if self.served.is_empty() {
+                return Err(VisionFfiError::fatal_with_code(
+                    VisionFfiErrorCode::InvalidRequest,
+                    "ocr",
+                    "OCR request names lines without served name boxes",
+                ));
+            }
+            lines.validate()?;
         }
         if self.languages.is_empty() {
             return Err(VisionFfiError::fatal_with_code(
@@ -463,12 +535,28 @@ impl OcrInferenceRequestView<'_> {
             languages: self.languages.to_vec(),
             timeout_ms: self.timeout_ms,
             blocks: self.blocks,
+            served: self.served.to_vec(),
+            lines: self.lines,
         })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrTextBlock {
+    pub text: String,
+    pub rect: VisionRect,
+    pub confidence: Option<f32>,
+    /// Workflow #463 SEL-GRID G2: for a box a request with lines cut ([`OcrNameLinePlan::Cut`]),
+    /// its strips that read a text, top to bottom; the box's `text` is theirs joined by line
+    /// feeds and its `confidence` the lowest of theirs (of a box narrowed to its band, the band's
+    /// own). Empty for every other box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strips: Vec<OcrTextStrip>,
+}
+
+/// Workflow #463 SEL-GRID G2: one strip of a cut box, recognized on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OcrTextStrip {
     pub text: String,
     pub rect: VisionRect,
     pub confidence: Option<f32>,
@@ -487,6 +575,11 @@ pub struct OcrInferenceResult {
     /// every other request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detection: Option<OcrDetectionCount>,
+    /// Workflow #463 SEL-GRID G2: of a request with lines, the served boxes lower than half a
+    /// line ([`OcrNameLinePlan::BelowFloor`]), not read, in the detector's order; empty for every
+    /// other request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below_floor: Vec<VisionRect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -528,6 +621,46 @@ impl OcrInferenceResult {
                 return Err(invalid_response(format!(
                     "OCR block[{index}] is outside the requested region"
                 )));
+            }
+            // Workflow #463 SEL-GRID G2: a cut block's strips lie inside it, at most the declared
+            // lines; only a request with lines is answered with strips.
+            let most = request.lines.map_or(0, |lines| usize::from(lines.max));
+            if block.strips.len() > most {
+                return Err(invalid_response(format!(
+                    "OCR block[{index}] holds {} strips; the request allows {most}",
+                    block.strips.len()
+                )));
+            }
+            for strip in &block.strips {
+                if strip.text.len() > MAX_REQUEST_STRING_BYTES {
+                    return Err(invalid_response(format!(
+                        "OCR block[{index}] strip text exceeds {MAX_REQUEST_STRING_BYTES} bytes"
+                    )));
+                }
+                validate_optional_unit_score(
+                    strip.confidence,
+                    &format!("OCR block[{index}] strip confidence"),
+                )?;
+                validate_rect(strip.rect, request.frame.width, request.frame.height)?;
+                if !rect_contains(block.rect, strip.rect) {
+                    return Err(invalid_response(format!(
+                        "OCR block[{index}] has a strip outside the block"
+                    )));
+                }
+            }
+        }
+        // Workflow #463 SEL-GRID G2: boxes below the floor only of a request with lines.
+        if request.lines.is_none() && !self.below_floor.is_empty() {
+            return Err(invalid_response(
+                "OCR result reports boxes below the floor of lines it was not asked for",
+            ));
+        }
+        for rect in &self.below_floor {
+            validate_rect(*rect, request.frame.width, request.frame.height)?;
+            if !rect_contains(request.region, *rect) {
+                return Err(invalid_response(
+                    "OCR box below the floor is outside the requested region",
+                ));
             }
         }
         Ok(())
@@ -835,6 +968,8 @@ mod tests {
             languages: vec!["zh_cn".to_string()],
             timeout_ms: 1_000,
             blocks: OcrBlockMode::Implicit,
+            served: Vec::new(),
+            lines: None,
         };
 
         let err = request.validate().expect_err("oversized region rejected");
@@ -852,6 +987,8 @@ mod tests {
             languages: vec!["zh_cn".to_string()],
             timeout_ms: 1_000,
             blocks: OcrBlockMode::Implicit,
+            served: Vec::new(),
+            lines: None,
         };
         let mut backend = UnavailableOcrBackend;
 
@@ -886,6 +1023,8 @@ mod tests {
             languages: vec!["en".to_string()],
             timeout_ms: 1_000,
             blocks: OcrBlockMode::Implicit,
+            served: Vec::new(),
+            lines: None,
         };
         let result = OcrInferenceResult {
             ppocr_diagnostics: Vec::new(),
@@ -894,11 +1033,13 @@ mod tests {
                 text: "invalid".to_string(),
                 rect: request.region,
                 confidence: Some(f32::NAN),
+                strips: Vec::new(),
             }],
             confidence: Some(f32::NAN),
             backend: VisionBackendKind::FastDeployPpocr,
             warnings: Vec::new(),
             detection: None,
+            below_floor: Vec::new(),
         };
 
         let err = result

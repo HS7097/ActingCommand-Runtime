@@ -179,6 +179,49 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   comes up on another ADB port beside the old one. The key is renewed to the wait's bound first.
   A confirmed Stop needs no wait (the device's own `info` read showed it stopped). The ladder's
   emulator-restart rung drives its Stop through the same path and waits the same way.
+- #503 EMU-UNSTOP (since 0.12.128; the owner on 2026-12-03: a hung emulator may be recovered by
+  the Runtime itself): while `emulator_control.end_unstoppable_instance` is true (the default;
+  [runtime-config.md](runtime-config.md)), still running at that bound (and no shutdown
+  requested) the restart first ends the instance's own emulator process ("An instance's own
+  processes" below), and only when it ended nothing does it fail as above. Ended, the status is
+  read again the same way for at most the same bound (EMU-HANG H5, since 0.12.139: the key is
+  renewed before each wait to its bound and the one status read it may start just before it,
+  10 s, and before the end, not after it, to the end's 5 s, the second wait and its read, so no
+  refused renewal follows an ended process);
+  read stopped, the Start follows as after any expired Stop, and the Stop's failure
+  (`emulator_control_wait_timeout`, an operator restart's `emulator_restart_stop_failed`, the
+  rung's Stop record) carries `ended_process_count` 1. Still running then (its virtual machine,
+  which is never ended, may hold it), the restart fails `emulator_restart_previous_instance_running`
+  with `instance_process_problem` `still_running` and `ended_process_count` 1, `elapsed_ms` both
+  waits, and dispatches no Start, so the new instance still never comes up beside the old one.
+  Nothing ended, the failure says why in `instance_process_problem` (`unread`,
+  `processes_unlisted`, `root_unknown`, `command_line_unreadable`, `created_unreadable`,
+  `not_found`, `several_found`, or `end_failed` with the system's `os_error`). Only here, and at an
+  automatic Stop (below), does the Runtime end a process of an emulator: a person's, an agent's or
+  the Lab's single `stop`, any other Stop failure and a `start` end nothing. With the key false
+  nothing of this is read, recorded or ended, as before 0.12.128.
+- EMU-HANG H1 (since 0.12.139; the coordinator's rulings of 12-06: an idle Stop of a hung emulator
+  failed at its readiness wait again and again, until a person's restart ended the instance's
+  emulator process). An automatic Stop, the idle action's `stop_emulator` (relief's stop goes
+  through it too), that ended in `mumu_manager_wait_timeout` waits for the old emulator to exit as a
+  restart's Stop does: its key renewed to the wait's bound first, the status read for at most
+  `emulator_control.restart_exit_wait_ms`, and still running at that bound, with the key true, the
+  end of the instance's one own emulator process and the same wait again. Once it reads stopped the
+  Stop counts as stopped and ends as a Stop that returned its emulator stopped: the start gate's
+  share of it ended, `emulator_stop_process_unverified` (no listing of the device's own ran), the
+  endpoint back to pending, the facts invalidated, `command.validated`; so the idle action is done
+  and the instance sleeps owing its wake, a cold start. Still running (nothing ended, several or
+  none found, a process that could not be read, the end refused, still running after the end, or
+  with the key false), the Stop fails as before with its `emulator_control_wait_timeout`, which
+  then carries `instance_process_problem` (`unread` with the key false) and `os_error`,
+  `ended_process_count` as above; the idle check then holds the instance's idle actions back for a
+  while ([runtime-config.md](runtime-config.md), "What wakes an idle instance", H2). Fix round 1
+  (H6): just before the end, an automatic Stop looks at the instance once more; held by a
+  scheduling pause (its own or the global one, whatever its reason) or with an operator's request
+  (a person's, an agent's, the Lab's) waiting for it, it ends nothing and fails the same way with
+  `instance_process_problem` `instance_held`: the Runtime ends no process of an instance a person
+  has taken over. A person's, an agent's and the Lab's `stop`, and both restarts (which do not ask
+  this), are as before.
 - A restart succeeds only when both phases are confirmed; it then ends exactly as a successful
   start does (connection preparation, startup package scheduling; #411 A50: the package is
   queued whether or not the preparation passed; #411 A71: also while a pause holds the
@@ -193,8 +236,56 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   the ADB baseline) fails the restart with its own code, as for `start` and `stop`.
 - Bounds: a Stop phase takes at most 200 s, 210 s when it fails (the state read below); a Start
   phase at most 220 s on success (with the 30 s ADB baseline), 200 s on failure. The client
-  waits 745 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
-  for the old VM, at most `emulator_control.restart_exit_wait_ms`, whose maximum is 300 s).
+  waits 1050 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
+  for the old VM, at most `emulator_control.restart_exit_wait_ms`, whose maximum is 300 s; 745 s
+  before #503 EMU-UNSTOP added the end, 5 s allowed, and the second wait of the same bound).
+
+### An instance's own processes (#503 EMU-UNSTOP, since 0.12.128)
+
+What a running instance is made of, as the coordinator's read of the production host's process
+list found it on 2026-12-03 (observations, not vendor guarantees): two processes of its own, and
+processes every instance shares.
+
+- Its emulator process, `MuMuNxDevice.exe`, under the installation root's
+  `nx_device\<version>\shell`, a child of the host program, which shows its window. Its command
+  line is the program, unquoted (a doubled separator seen in it), then `--vm
+  MuMuPlayer-<version>-<index>`; the one a person ended on 12-01 read `MuMuNxDevice.exe -v
+  <index>`. Both shapes are read.
+- Its virtual machine, `MuMuVMMHeadless.exe`, in the vendor's hypervisor directory (not under the
+  installation root), a child of the hypervisor service, its command line `"<program>" --comment
+  MuMuPlayer-<version>-<index> --startvm <id> --vrde config`.
+- Shared, no instance's: the host program `MuMuNxMain.exe` and its helpers, the hypervisor
+  services (`MuMuVMMSVC.exe`, `MuMuNxSVC.exe`), the vendor's command line.
+
+A process is the instance's own only when all of this holds: it is of the emulator process's
+image; its command line could be read and names the instance's number and no other (`-v <index>`,
+or `--vm MuMuPlayer-<version>-<index>` whose part after the last `-` is the number), the number
+compared whole, so `-v 8` is not `-v 80` nor `MuMuPlayer-12.0-0` `MuMuPlayer-12.0-10`, and any
+other value after either option is doubt; the program it runs lies under the installation root
+(the parent of the directory of the vendor command line the instance's discovery binding names):
+its image path, or, when that cannot be read, the program its command line starts with (up to the
+closing quote, or without quotes up to the image name), compared without regard to ASCII case,
+`/` as `\`, a verbatim prefix as its plain form and a run of separators as one; its creation time
+could be read and is before the time its Stop was sent (the Runtime clock, read once just before
+the Stop's `control`). Exactly one such process, with no process of that image whose command line
+could not be read and none whose creation time could not be, is ended, by its id and only while
+its id names the process of that creation time (one that has exited by then counts as ended),
+waited for at most 1 s; the provider reads afresh for the end. Anything else ends nothing. The
+virtual machine is never ended: on 12-01 ending the emulator process alone let the next restart
+come up, and nothing yet says the virtual machine needs ending; a virtual machine whose command
+line names the instance in `--comment` is only noted. The host program, its helpers, the services
+and every other instance's processes are never read as the instance's own.
+
+Records. Every Stop of any kind (an operator's `stop`, either restart's Stop, an idle stop) reads
+the instance's own processes just before its `control`, ending nothing, while the key is true and
+the provider can read them: `emulator_instance_processes_read` (info; `alias`, `count` of its own
+emulator processes, `virtual_machine_found`, and `instance_process_problem` when no one of them
+would be ended), so a person sees on every Stop whether the read finds a running instance's
+process. The end is `emulator_instance_process_ended` (warning; `alias`, `count` 1, `pid`). Each is
+a `runtime.failed` record under the instance and a daemon line, and carries no path, command line
+or other detail of the machine. A provider without a discovery binding for the instance, or a
+platform without a process table, reads nothing and records nothing, and the restart's failure then
+says `unread`.
 
 ### Observed on MuMuManager 6.5.7.0 (acceptance run of #437; observations, not vendor guarantees)
 
@@ -249,6 +340,27 @@ Explicit entries and fixture instances are never pending. The registry keeps one
 guard so nothing can bypass the host checks: `open_input`, `open_capture` and
 `control_application` on a pending entry fail with a device error at stage
 `adb_endpoint_pending` (category `protocol`).
+
+**An instance asleep by its idle action** (#486 ASLEEP-4, since 0.12.82;
+[v012-register.md](v012-register.md) §1.520, the coordinator's ruling 4 of 11-23). A self-check
+reads the emulator's status first (#411 A48,
+[runtime-fact-store.md](runtime-fact-store.md), "Emulator status first"); when that read finds no
+emulator process on an instance whose idle action holds its emulator stopped (`stop_emulator`, or
+`auto`'s highest tier, its wake not come: `IdlePlanner::emulators_held_stopped`), the instance is
+asleep, not broken. The check still ends `instance_not_running` (stage `read_instance_state`): its
+answer names that code as its `failure_code`, nothing opens, the instance stays unavailable and
+asleep, and a failed check's other steps happen as before. Nothing of it is recorded: no
+connection-preparation `runtime.failed` for the step and no `instance_preparation_finished` for the
+preparation, whose error-severity records said a failure where the idle action's own
+`instance_idle_action` record of the stop already says the emulator is stopped. So a person's
+the Lab's `emu selfcheck`, a placement's self-check and an instance resume's
+reconnect on a sleeping instance leave no error in the ledger. A start records nothing for it
+either: the start prepares no instance whose emulator its restored idle action holds stopped
+(ASLEEP-1). Production 0.12.81 on 11-23: such an instance got an error-severity
+`instance_not_running` at a start after a deployment and at a placement's self-check. An instance
+not running for any other reason (its emulator stopped by a person or outside the Runtime, a status
+read that failed on a pending binding, an instance whose idle action closed only its application)
+keeps both records, of error severity, as before. No code, severity or answer moved.
 
 Emulator control itself works on a pending instance: its claim, the fence and the close-before
 step do not require a bound endpoint (Workflow #369 Q-2a). After a successful Start (a `start`, or a restart's Start phase), still
@@ -600,18 +712,32 @@ The section's `triggers` are an ordered list of trigger items. An item names its
 `stability_warnings`), and `classes` (ladder classes of the outcome catalog) or `codes` (codes,
 or `prefix*`), with `start`, `start_rung` and `respect_cooldown` taken from `trigger_defaults`
 when it leaves them out. A code is matched as follows: when `exclude_codes` names it (or a
-prefix of it) nothing starts; otherwise the first item, in order, that names the stage and the
-code (or its prefix, by code) or the code's class in the embedded catalog (by class) starts the
-ladder; when none does, nothing starts and nothing is recorded. A code the embedded catalog does
-not list reads as class `none` and is recorded once per process as
-`recovery_ladder_code_unclassified` (warning, `raw_code`).
+prefix of it) its failure starts nothing by itself; otherwise the first item, in order, that names
+the stage and the code (or its prefix, by code) or the code's class in the embedded catalog (by
+class) starts the ladder; when none does, nothing starts and nothing is recorded. A code the
+embedded catalog does not list reads as class `none` and is recorded once per process as
+`recovery_ladder_code_unclassified` (warning, `raw_code`). Workflow #490 ENTRY-A (since 0.12.77,
+[policy-suspension.md](policy-suspension.md), "A failure at the entry"): an excluded code of class
+`pack_logic_mismatch` that a scheduled run meets at its entry, before its main package started,
+blocks the run's instance, and the block's own recovery climbs under the item that takes the
+class at the task stage, matched with `exclude_codes` not read (with the shipped triggers
+`pack_logic`); an excluded code failing after the main package started, or of any other class,
+still starts nothing.
 
 The defaults (M387 §7.1): `navigation_exhausted` (stage `task`, code
 `contained_task_navigation_recovery_exhausted`, `start_rung` 3: a navigation recovery chain
 already returned home and restarted the application, so the climb starts at the emulator restart;
 Workflow #373 M-373 §15 ruling 1); `pack_logic` (stage `task`, class `pack_logic_mismatch`);
-`stability_burst` (stage `stability_warnings`, classes `stability_warning` and
-`environment_fault`, 3 records within 600 000 ms); `preparation_backend` (the two preparation
+`foreground_lost` (FG-LOST, the coordinator's ruling of 12-11: stage `stability_warnings`, the
+code `application_foreground_unknown` alone, 3 failures within 1 800 000 ms, `start_rung` 2: a
+guest that answers ADB no more, whose switch before every run fails at its foreground read
+([device-group.md](device-group.md), "Never a ladder from a failed switch"), climbs from the
+application restart, skipped while ADB does not answer, toward the emulator restart, which the
+instance's rungs or the start gate may leave out; it stands before `stability_burst`, so the
+foreground gate's refusal of an input with that code, and an idle `close_app` whose foreground
+read fails (it writes the same code), count here too, no more there); `stability_burst` (stage
+`stability_warnings`, classes `stability_warning` and `environment_fault`, 3 records within
+600 000 ms); `preparation_backend` (the two preparation
 stages, codes `input_backend_open_failed`, `capture_backend_open_failed`,
 `paired_backend_open_failed`, `capture_backend_operation_failed`); `task_capture_backend`
 (stage `task`, codes `capture_backend_open_failed`, `paired_backend_open_failed`,
@@ -676,7 +802,11 @@ failure started the ladder at once.
   `task.failed` terminal's outcome code (ledger revision 3; the relayed spelling's `raw_code`
   for `outcome_relay_unregistered`, `scheduled_failure_code_str`) an item matches at `task` starts a
   ladder for the instance, unless the instance's `stuck_recovery` is `false`. Fixture-simulated
-  instances, startup package runs and the ladder's own rung runs never trigger one. A direct
+  instances, startup package runs and the ladder's own rung runs never trigger one, nor (since
+  0.12.147) the terminal of a failure that carries no task failure evidence (the foreground gate's
+  refusal, a handset's start gate; [policy-suspension.md](policy-suspension.md), "A failure
+  without task evidence"), whatever item names its code; direction ① counts that run's failure
+  once, as before, whichever of its records comes first. A direct
   task run (the Lab's `run start` on the command line and through MCP, the console's task run) starts none while
   `rules.direct_runs` is `exempt` (the default; Workflow #369-3, coordinator rulings Q1 and P1:
   the ladder exists for the routine; whoever ran it has the receipt and decides); under
@@ -758,7 +888,11 @@ failure started the ladder at once.
   each burst's ladder (trigger `stage: stability_warnings`, the burst's last code, no run, task
   or preparation) and queues its claim. Its return-home rung takes the recovery package the
   instance's startup package resolves, as a preparation's ladder does.
-  Windows and failures are memory only: a restart starts every window empty.
+  Windows and failures are memory only: a restart starts every window empty. A failure counted,
+  and the failure each record belongs to, are kept for the longest `window_ms` among the items:
+  1 800 000 ms with the shipped items since FG-LOST's `foreground_lost` (it was 600 000 ms; fix
+  round 1, the review's S5), so a later record of a run's or a request's failure already counted
+  does not count again for up to 30 minutes, where it could after 10 before.
 - **Resource fence (Workflow #403).** An unconfirmed close of one instance's own resources (an
   application, input or capture backend, or a session close, that could not confirm its
   processes or handles gone) fences that instance instead of ending the whole Runtime. The work
@@ -939,6 +1073,111 @@ within `host_claims.renewal_slack_ms` of a step's bound is not renewed:
   `stop_bound_ms` and `start_bound_ms` may not be shorter than the device layer's own Stop and
   Start bounds (the section check refuses them).
 
+**The start gate (#503 MEM-3, since 0.12.108; [v012-register.md](v012-register.md) §1.573).** The
+emulator restart's Start is an automatic start, so it asks the start gate of the configured starts
+("Commit headroom and spacing" below) through the same function, once, with a read of its own: it
+passes only when no automatic start holds the start turn, no other rung's Start is under way (below)
+and the gate's decision passes (the available commit at or above the reserve, the spacing passed). A
+pass stamps nothing: it marks the rung's Start as under way, in the start turn's memory, under the
+turn's lock. The mark is released when that Start returns (where the Start stamps the spacing, as
+every Start does, under the same lock) or when the rung ends in any other way (a failure, a holding
+check's interruption, an error, a panic's unwinding: a guard that every way out drops). While it is
+set the gate lets no automatic start go on (the claim is held as the spacing holds it, and nothing
+is told) and gives no other rung a pass (that rung is held as behind a turn). A failed read lets the
+Start go on (told `emulator_autostart_commit_unknown`, once per failing streak), the reserve `0`
+reads nothing, and the gate's episode records are written under whichever asker the episode meets
+first. Where it asks depends on whether the instance's idle wake can bring it back, judged once at
+the holding check before the Stop, on the ladder's key, by what relief asks of an instance it stops:
+the idle check plans for it (its idle keys are in effect); its idle plan may stop its emulator (its
+idle action `stop_emulator`, or `auto` allowing that tier, with a startup package and
+`start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and the idle
+planner holds it in a phase relief's hand-off takes as it is (active or rested, or woken after
+`stop_emulator`).
+
+What this guarantees, for each case below: between a rung's pass and its Start's return no
+automatic start and no other rung passes the gate, and the spacing then counts from that Start's
+return. Where the wake can bring the instance back the pass comes after the Stop, so this holds from
+the Stop's confirmation on; where it cannot, the pass comes before the Stop and the mark is held
+across the Stop and the Start, so nothing automatic takes what the Stop frees. It does not hold a
+person's, an agent's or the Lab's start, which can still coincide with a rung's, and a commit read
+that fails lets a start go on.
+
+- **It can.** The gate is asked at the holding check before the Start, once the Stop is confirmed
+  (or a timed-out Stop's old process has exited). Held, the emulator stays stopped: the instance's
+  queued startup claims are cancelled and the instance is handed to the idle planner as relief's
+  stop hands one over ("Relief below the start gate" below, by the planner's own hand-off: an
+  active or rested instance takes `stop_emulator` with its wake from the scheduler's latest plan
+  and that stop's end as done, one woken after `stop_emulator` owes that wake again), kept in
+  `host.idle_state`, before the ladder releases its key. The rung is recorded `failed` with
+  `recovery_ladder_interrupted` caused by `recovery_emulator_start_commit_short` (warning;
+  `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`) when the commit held it,
+  or by `recovery_emulator_start_behind_another` (info; `retry_after_ms` when the spacing held it,
+  none when an automatic start holds the turn or another rung's Start is under way); the climb ends
+  there, `exhausted` at warning, as an interrupted climb, climbing no further and counting no
+  failure of the game (an entry block holds its recovery again as after any interruption, and no
+  person is told by the block for it). The instance's wake is then an automatic start, which waits
+  at the gate and in the turn as every other one; with memory ample and another start merely under
+  way the wake starts it a little later, which is intended: one path, no second wait inside the
+  ladder. While the ladder holds the key the planner's phase of the instance only goes from failed
+  or rested to active, so the judgement made before the Stop holds at the hand-off as far as the
+  planner goes; the hand-off asks the same question again, and should the instance no longer be one
+  its wake can bring back (a person's instruction since the Stop, such as `start_emulator` turned
+  off, or a fence), the Start goes on as before 0.12.108, so the emulator is never left stopped with
+  nothing owning it, and one record says so: `recovery_emulator_start_hand_off_refused` (warning;
+  `alias`; caused by what held the Start), a `runtime.failed` record under the instance. That Start
+  is not held and may coincide with another start or land below the reserve.
+- **It cannot** (any condition fails: no idle keys, an idle plan that may not stop the emulator,
+  no startup package, `start_emulator` off, a fence, which a resource fence's ladder always meets,
+  or a planner phase relief's hand-off does not take: asleep after `close_app` or `stop_emulator`,
+  woken after `close_app`, its idle action failed, an action or a rest of its own under way). The
+  gate is asked at the holding check before the Stop; held, the rung is recorded `skipped` with
+  `recovery_rung_skipped_start_held` (info; caused by what held it, as above; no skip reason word
+  is added to the ledger) and stops nothing: the stuck emulator keeps its commit, and once stopped
+  no idle wake would bring it back. Only the emulator watch would ("Emulator watch" below: an
+  instance whose `start_emulator` is on and that no pause holds, while the watch is on and its
+  bound of restarts is not used up), a fenced instance among them, since the watch's restart does
+  not look at a resource fence and the preparation after its Start, its self-check passing, lifts
+  the fence; with any of those missing nothing would (stated so since EMU-HANG H8, the
+  coordinator's rulings of 12-07). The climb goes on to its next rung as after any skipped rung.
+  Passed, its mark is held across the Stop and the Start. EMU-HANG H3 (since 0.12.139; the
+  coordinator's rulings of 12-06: a fenced instance's rung was skipped round after round with its read a little
+  below the reserve, while the hung emulator it would have stopped held that commit): here, while the instance's emulator reads running in the Runtime's registry (its latest reading
+  `on`; no vendor command is sent for it), the ask counts the commit the rung's own Stop frees, one
+  `emulator_control.start_ramp_reserve_bytes`, with the read: a restart stops before it starts. A
+  read that only this credit lets through, with no automatic start holding the turn (or, H8 below,
+  one held short), no other rung's Start under way and the spacing passed, passes; the rung stops
+  and starts as any passed rung, its mark held from that pass, across the Stop, to its Start's return, so no automatic start
+  takes what the Stop frees; and one record says so: `recovery_emulator_start_stop_credited` (info;
+  `alias`, `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
+  `commit_stop_credit_bytes`, and the share of the emulators just started while it is not 0), a
+  `runtime.failed` record under the instance and its report line. That ask opens and ends no short
+  episode. Held even with the credit, held by an automatic start holding the turn that the gate
+  did not hold short at its latest ask (below), with the emulator read stopped or unknown, or with
+  `start_ramp_reserve_bytes` `0`, the rung is held as before, its outcome without the credit.
+  A read the credit lets through while the spacing has not passed (or another rung's Start is
+  under way) holds the rung as behind another start, `recovery_emulator_start_behind_another`
+  (`retry_after_ms` for the spacing), not as short, and opens no short episode (fix round 1, H7).
+  The rung that asks after its Stop counts none.
+
+  EMU-HANG H8 (0.12.140; the coordinator's rulings of 12-07: with memory short an automatic start
+  often holds the turn waiting for the very commit the hung emulator holds). Such a rung, its own
+  Stop counted (asked before the Stop, the emulator read running, a credit above `0`), is not held
+  behind an automatic start holding the turn that the gate held short at its latest ask (each ask
+  of the holder sets or clears this by its verdict, a pass clearing it at once; where the host
+  program runs holding the holder, or the holder leaving the turn, clears it too): a restart stops
+  before it starts. It is decided as with no holder, and its pass marks its Start under way, so
+  the start it went ahead of is held by that mark until the rung's Start returns, then by the
+  spacing. A pass only the credit allowed names that start (`commit_stop_credit_overtaken_alias`
+  on `recovery_emulator_start_stop_credited`); a read enough by itself tells nothing more. An
+  autostart claim gives the turn back however it ends, a panic of its worker included.
+
+With the gate open, no turn held and no other rung's Start under way the rung restarts as before,
+its pass holding the automatic starts and the other rungs until its Start has returned. The stretch
+of entry blocks ([policy-suspension.md](policy-suspension.md), "Where a block's recovery starts and
+when") is marked as having restarted the emulator once the rung's Stop is dispatched, not before,
+so a rung skipped before its Stop leaves the stretch unmarked. Nothing of this is configured: the
+gate's own keys decide it.
+
 R1/R2 channel eligibility uses the hash-admitted program and current typed backend facts. A
 known failed capture/input channel makes an entry that needs it unavailable
 (`capture_unavailable` or `input_unavailable`); an actual failed ADB baseline required by
@@ -975,6 +1214,44 @@ The code's ladder class is `planned_stop` (since 0.12.62, Workflow #469 D4a: the
 the page and the run stops on purpose), which no default trigger item names, so no default
 trigger item opens a ladder for it, and a startup package that ends with it opens none either (a
 startup package never does).
+
+**A page for a person (#479 PERSON, since 0.12.116).** A rung's package run that ends with
+`contained_task_person_required` (a shared interrupt page whose entry declares `result:
+"person_required"`) stops the ladder there in the same way, by its code: the rung is recorded
+`failed` with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at
+Warning, climbing no further: no application or emulator restart runs for it, since the screen is
+the person's to deal with. The instance's `health.application.person_required` names the page,
+and the instance waits until a person's resume with the word that the page is dealt with
+(`person_dealt_with`, [scheduling-pause.md](scheduling-pause.md), "Resume") ends the wait
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). An entry block's
+recovery that ended so is not climbed again in its stretch (`entry_recovery_end` `person_required`)
+until the person's word ends the stretch with the wait. The code's class is `planned_stop`, so no
+default trigger item opens a ladder for it. Fix round 1 (the coordinator's ruling 3): while the
+instance waits, or another member of its device does, the wait holds its ladders as a scheduling
+pause does (A6): whatever triggers one (a startup or connection preparation that failed, a
+stability burst, a direct run under `trigger`, a drill), its admission is refused
+(`recovery_ladder_suppressed` `admission_denied`), a climb under way is interrupted at its next
+holding check (`recovery_admission_denied`; a rung that took the application down hands its
+startup run off behind the routine gate, which the wait holds as well), a recovery the cool-down
+kept and one an unavailable instance's probe held are let go with their record at the lease
+sweep's tick, and an entry block's held recovery waits; so nothing restarts the application or the
+emulator of a waiting device. Its automatic emulator start is held too (`automatic_start_hold`,
+`skip_reason` `person_required`): the configured start at daemon start, the emulator watch's
+restart and recognition, and an idle wake after `stop_emulator`; relief may still stop its
+emulator ("Relief below the start gate"), which then stays stopped until the person's word.
+
+**A game closed for maintenance (MAINT-HOLD, since 0.12.153).** A rung's package run that ends
+with `contained_task_maintenance` (a shared interrupt page whose entry declares `result:
+"maintenance"`) stops the ladder there in the same way, by its code: the rung is recorded `failed`
+with `recovery_ladder_interrupted` caused by that code, and the ladder ends `exhausted` at Warning,
+climbing no further, since no restart opens a game before its maintenance ends. The rung's run
+already counted the instance's `health.application.maintenance` one higher and, where the instance
+declares a startup package, stopped its application. Unlike the two above, the instance's entry block, if
+one stands, ends there and its held recovery is dropped with its record, and the stretch stays open
+to later climbs: once the maintenance deferral's time has passed
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") a candidate is
+dispatched, which is the next try, rather than the instance waiting for a person. Nothing else
+holds its ladders, starts or idle actions.
 
 **Busy ends (#411 B37, slice A35-S1; coordinator decisions Q1 to Q3 of 2026-10-21).** A rung's
 package run that completes `success` on a `scheduling_outcome` mapping its package marks `busy`
@@ -1058,13 +1335,24 @@ declaration, [display-adapter.md](display-adapter.md)). When the frame shows one
 return-home rung runs again at once, as after a settled probe: no changing verdict is recorded
 for that recheck, and the run's end is handled as every return-home end. Since the comparison
 spends part of what the probe's renewal left, the ladder first renews its key to
-`hold.margin_ms`; a renewal refused there is a holding interruption. A package whose entry
-lists no page (`any`, or none) is never compared, and the hold goes on as before. A comparison
-that cannot be made (the package not admitted, the game's standard-pack root refused, the frame
-unreadable, refused by the frame gate or not evaluated) is recorded (`runtime.failed` under the
-frame's links, with its own code) and counts as no entry page shown, so the hold goes on as
-before; only a failure that poisons the Runtime ends it. Nothing new is configured or recorded
-for the comparison itself.
+`hold.margin_ms`; a renewal refused there is a holding interruption. A page-graph package whose
+`entry_page` is `any` (a return-home package starts from any screen) is compared too
+(LADDER-ANY, the coordinator's ruling of 12-10), with the pages its run recognises at its entry:
+every page of the package, the ones its first wait for any page evaluates, in one scene
+evaluation of that one frame, without the wait's loading judgement or a target consensus's
+samples (the rerun's own wait still applies both); the frame shows a page when it matches exactly
+one (more than one is that wait's `contained_task_recognition_conflict`, a comparison that cannot
+be made, as is a package whose pages need a consensus over more than one frame). A rerun that
+ends busy is held as every busy end (`busy.outcome`: its own recheck, limit and `on_exhausted`),
+the screen hold's time not reset. A package whose run
+acts before it looks is never compared: a `linear_steps` package whose first step starts from
+`any`, and a page-graph application entry (its first operation a `from: "any"` application
+effect); nor is a page-graph package without `entry_page`; the hold goes on as before. A
+comparison that cannot be made (the package not admitted, the game's standard-pack root refused,
+the frame unreadable, refused by the frame gate or not evaluated) is recorded (`runtime.failed`
+under the frame's links, with its own code) and counts as no entry page shown, so the hold goes
+on as before; only a failure that poisons the Runtime ends it. Nothing new is configured or
+recorded for the comparison itself.
 
 While a hold waits, `Status` shows it as the instance's `ladder_busy_hold` (#411 A35-S5,
 coordinator decision Q7): `kind` what the ladder waits for, a closed vocabulary (`busy_outcome`
@@ -1123,26 +1411,86 @@ Cool-down: `cooldown_secs` (default 600), overridden per instance by
 `stuck_recovery_cooldown_secs`; at most one ladder per window. The window opens when a ladder
 gets the key under `rules.cooldown_opens_on = admitted` (the default), or whenever an item
 matches under `triggered`. A trigger inside the window whose item respects the cool-down
-records `recovery_ladder_suppressed { reason: "cooldown", until_unix_ms, rule }` and does
-nothing else; a trigger while a ladder holds or waits for the instance (read from the
-scheduler) records `reason: "already_running"` (`until_unix_ms` is the window end) under
+records `recovery_ladder_suppressed { reason: "cooldown", until_unix_ms, rule }` and starts no
+ladder then; since #503 LADDER-HOLD (0.12.112) a scheduled run's task-stage trigger so suppressed
+is not dropped but held for the window's end (below), as AVAIL-1 and ENTRY-A hold theirs, and a
+preparation's or a direct run's still does nothing else; a trigger while a ladder holds or
+waits for the instance (read from the scheduler) records `reason: "already_running"` (`until_unix_ms` is the window end) under
 `rules.already_running = suppress` (the default), and under `queue` waits behind that ladder in
 the same queue and is judged against the cool-down again when it gets the key. Scheduling
 pause, shutdown or capacity denial suppresses admission (`admission_denied`).
+
+Workflow #489 AVAIL-1 (since 0.12.76; [scheduling/README.md](scheduling/README.md), "An
+unavailable instance is probed again"): a trigger the cool-down suppresses (at admission, or a
+queued ladder judged again when it gets the key) while its instance is unavailable by a failed
+device self-check no longer does "nothing else": the recovery is held with the instance until the
+`until_unix_ms` its suppression names. At that time (no later than the lease sweep's next tick)
+the instance's self-check runs as a probe; passing, the instance is available and the held
+recovery is dropped; failing, the instance's window in force is read again (fix round 1): one a
+later climb or a `triggered` admission opened meanwhile keeps the recovery held until its end,
+when the next probe runs; once no window runs, the held recovery is admitted as it would have been
+without the cool-down (the scheduling pause, shutdown, capacity, a blackout and a ladder that holds
+or waits for the instance still decide it), as a new ladder of the same trigger with a request id,
+a causation id, a holder and a claim of its own (a ladder suppressed on its key under `queue` had
+its claim granted and released under its first ids), and its claim queued. The window still holds a recovery back
+while it runs; a person's drill it refuses is not held; a pause, a fence or an idle stop of the
+instance drops a held recovery. Fix round 2 (item 4): one recovery is held per instance, a later
+suppression replaces it, only a failed probe's settlement releases it, and each drop (replaced,
+the instance leaving the unavailable instances, a pause, a fence, an idle stop) writes the dropped
+ladder's own `recovery_ladder_suppressed` `cooldown` once more, its `until_unix_ms` the end it was
+held to; a trigger so ends in `recovery_ladder_started`, a suppression of another reason, or a
+second `cooldown` suppression. Which windows open, and when, is unchanged: a suppression never
+opens the window that suppressed it (the admission reads the window's end before a `triggered`
+item writes a new one), so a `cooldown` suppression names a window an earlier admitted ladder
+(`admitted`) or an earlier matched trigger (`triggered`) opened.
+
+#503 LADDER-HOLD (0.12.112; the third shape of the hole AVAIL-1 and ENTRY-A closed, see
+[scheduling/README.md](scheduling/README.md)): a scheduled run's task-stage trigger the cool-down
+suppresses on an instance that is available and not blocked at its entry (the run's main package
+started and failed, so ENTRY-A blocks nothing) is no longer let go at the run's settlement. The
+instance keeps it, one per instance (a later suppression replaces it, the replaced one's drop
+recorded as AVAIL-1 records its drops), and the lease sweep, after the entry blocks', admits it as
+AVAIL-1 admits its held recovery (the cool-down not read, every other admission rule as for every
+ladder) once the instance's window in force, read again at each tick, has ended and no ladder
+holds or waits for the instance; one window, one ladder still, and no count bounds it. Fix round 2:
+from the moment the lease sweep takes it up until its admission has had its result (its ladder's
+claim queued, or its refusal recorded) the evaluation still reads it as kept, so no evaluation
+finds the instance with neither the kept recovery nor its ladder. While it is kept, a run on the
+instance that succeeds (a scheduled run, a client's or the Lab's, a startup package, a rung's run),
+anything that ends an entry block (a recovery, a fence) and a resume of the instance or the global
+one drop it at once; a pause of the instance or the global one, an idle stop, a blackout that
+covers the instance and an entry block set on it drop it at the lease sweep's next tick; each drop
+writes the same `recovery_ladder_suppressed` `cooldown` once more. It lives in memory only, as the
+window does: a Runtime restart drops it with the window, unrecorded. A trigger so ends in
+`recovery_ladder_started`, a suppression of another reason, or a second `cooldown` suppression; no
+code is added. The pair (instance, task) whose failure started a ladder or had it so suppressed is
+not dispatched again on the instance before that window's end, nor (fix round 1) while a cool-down
+window is in force there or the instance keeps such a recovery, nor (fix round 2) while a ladder
+holds or waits for the instance, each read again at every evaluation, so the kept recovery and the
+window its ladder opens come first; that wait follows the pair's latest failure alone and ends for
+good at the first evaluation that finds none of these ([policy-suspension.md](policy-suspension.md),
+"A pair whose runs keep failing").
 
 The rules that stay in code (M387 §2.2b, Alice 10-10): only a physical instance starts a ladder;
 the ladder's own preparation never does; shutdown and an install drain refuse a trigger and end
 a climb; a lost key ends a climb; a capacity refusal and a scheduling pause refuse a trigger and
 end a climb; an interrupted climb ends `exhausted` at warning and one whose rungs failed on their
 own at error. Once a ladder holds the key (Workflow #369 H-3, ruling Q8), every rung boundary,
-every control step, every readiness poll, every busy-hold poll (#411 B37) and the settle gate's
-probe (#411 A35) checks that it
+every control step, every readiness poll, every busy-hold poll (#411 B37), the settle gate's
+probe (#411 A35) and (#480 PG-2b, since 0.12.73; [scheduling-pause.md](scheduling-pause.md),
+"The dispatch gate") the application rung's first stop (on a member of a device group of several
+the stop of the other members, else the stop of the assigned application), each rung's startup
+package run and the settle gate's rerun of the return-home package, just before them, checks that it
 still holds the key and that no
 scheduling pause or capacity refusal (`recovery_admission_denied`) or shutdown
 (`recovery_ladder_shutdown_requested`; one accepted while the check runs is
 `recovery_ladder_drain_requested`, which an install drain raised until 0.12.62) intervenes; a key it no longer holds is `recovery_ladder_key_lost` (its continuation is
 cancelled). Such an interruption fails the current rung (`recovery_ladder_interrupted`, caused
 by that reason) and ends the ladder `exhausted` at warning, followed by its one release. A
+scheduling pause that interrupts a rung after it took the application down or brought the
+emulator up, before its startup run, leaves that run owed: the rung hands it off as an emulator
+start under a pause hands off its startup package, its claim queued behind the pause (#480
+PG-2b fix round 1; [scheduling-pause.md](scheduling-pause.md), "The dispatch gate"). A
 superseded preparation trigger records `preparation_superseded`; these two reasons use
 `until_unix_ms: 0` (no inferred wake time).
 
@@ -1181,7 +1529,11 @@ starts no ladder while `rules.direct_runs` is `exempt`.
   drill changes nothing the ladder keeps: it opens no cool-down window and leaves a resource
   fence's stage as it was. `mode: device` climbs the rungs on the instance exactly as a real
   ladder does, under the same key, admission guard, fences and holding checks, opens the
-  cool-down window as a ladder that got the key does, and ends as a real climb ends.
+  cool-down window as a ladder that got the key does, and ends as a real climb ends. Since
+  0.12.108 (#503 MEM-3, "Rungs" above) its emulator-restart rung asks the start gate as a real
+  ladder's does, one path: held after its Stop the instance sleeps until its idle wake, held before
+  it the rung is skipped, and the drill's records and its `recovery_ladder_finished` show that end
+  as any rung's. A plan drill reads nothing and asks no gate.
 - **Answer and refusals.** Once the drill is admitted and its claim queued the request completes
   (`request_drill_recovery_ladder_completed`) with `RecoveryLadderDrillQueued { drill:
   {instance_alias, mode, ladder_request_id} }`, before the drill climbs. Refused, after its
@@ -1232,7 +1584,13 @@ ID. Unknown fields are refused.
 `input_unavailable`, `adb_unavailable`, `resource_fence`, `before_start_rung`,
 `device_not_ready` (a handset's start gate held the rung's run before its first step;
 Workflow #398 M398 §6.4, §6.5, written from RD-4 on) or `drill_plan` (a plan drill did not run the rung; Workflow
-#390 DRILL-1). A ladder with no recovery package, no startup package and
+#390 DRILL-1). Since 0.12.77 (Workflow #490 ENTRY-A fix round 4, [policy-suspension.md](policy-suspension.md),
+"Where a block's recovery starts and when") the `emulator_restart` rung of an entry-blocked
+instance's ladder, after a ladder of the instance's stretch of entry blocks ran it already, is
+planned `pending` and recorded `skipped` in its `recovery_rung_finished` with the outcome
+`recovery_rung_skipped_emulator_restarted_in_stretch` and no new skip reason, as a plan drill's
+rungs are: the emulator is restarted at most once in a stretch. A ladder with no recovery package,
+no startup package and
 no emulator control records `recovery_ladder_started` (all rungs skipped), one
 `recovery_rung_finished` (`skipped`) per rung and `recovery_ladder_finished` (`exhausted`,
 `rungs_tried` 0).
@@ -1258,7 +1616,8 @@ emu-watch (Alice's ruling 35: starting the emulators belongs to the Runtime; a p
 dispatches; #414 option 3): a scheduling pause, the instance's own or the global one (a restored
 one included), never holds or queues the claim and never makes it yield. PAUSE-AUTO (since
 0.12.34, "Pauses (PAUSE-AUTO)" below): the instance's own pause keeps the daemon start from
-requesting the claim, and ends one it meets on the claim's key, without a Start. Workflow #429 R-3
+requesting the claim, and ends one it meets on the claim's key, without a Start; #480 PG-1 (since
+0.12.72, "Pauses (PG-1)" below): so does the global pause. Workflow #429 R-3
 (since 0.12.39; [runtime-config.md](runtime-config.md), "Starting an instance's emulator"): the key
 is settable, and the daemon start claims the instances it is on for in effect at that start (the
 file's value or a restored instruction's), not a list taken from the file: the configured ones in
@@ -1306,7 +1665,8 @@ configuration does not carry it (a host started without actingd's manifest).
   - when the instance already runs (an operator started it): it releases its key and does
     nothing;
   - PAUSE-AUTO (since 0.12.34): when the instance's own scheduling pause holds it ("Pauses
-    (PAUSE-AUTO)" below): it releases its key and starts nothing;
+    (PAUSE-AUTO)" below), or (#480 PG-1, since 0.12.72) the global pause: it releases its key and
+    starts nothing;
   - Workflow #429 R-3 (since 0.12.39), after the pause: when the instance's `start_emulator` is
     off in effect (turned off while the claim waited): it releases its key with no `command.*`
     record and no failure pair, starts nothing, and reports `emulator_autostart_skipped`
@@ -1319,8 +1679,9 @@ configuration does not carry it (a host started without actingd's manifest).
   is paused, and the emulators are started by hand for maintenance).** Every automatic emulator
   start asks one question before it starts an emulator: may this instance be started now
   (`automatic_start_hold`, `host/emulator_autostart.rs`, the one place #429 R-7b extends with the
-  player hold). Today the instance's own scheduling pause, in any stage (`draining`, `paused`,
-  `released`, a restored pause included), says no; the global pause does not. The daemon start
+  player hold). The instance's own scheduling pause, in any stage (`draining`, `paused`,
+  `released`, a restored pause included), says no; since 0.12.72 the global pause does too
+  ("Pauses (PG-1)" below). The daemon start
   asks it before it requests a claim: an instance it holds gets no claim and is not counted in
   `emulator_autostart_queued`, and one `emulator_autostart_skipped` (info; `alias`,
   `skip_reason` `instance_paused`, no `watch_kind`; a `device_state_observed` record under the
@@ -1343,10 +1704,205 @@ configuration does not carry it (a host started without actingd's manifest).
   started by the watch (R3, while `emulator_control.watch_enabled`) or by a person. An explicit
   emulator control (the Lab's `emu start|stop|restart`, on the command line and through MCP) never asks it and runs under a pause
   as before. No configuration key.
+- **Pauses (PG-1, since 0.12.72; #480, the owner's requirement on board #480 of 11-17: after
+  "pause all" the Runtime starts no emulator and launches no game by itself, and a pause she
+  presses stands; production 11-17: under the global pause the watch restarted the emulator of the
+  one instance without a pause of its own).** The global pause, a restored one included, holds
+  every automatic emulator start as the instance's own pause does: the configured start at daemon
+  start, the watch's restart and its recognition (both paths), IDLE-1's wake after
+  `stop_emulator`, and on its key every claim of them requested before the global pause began, up
+  to just before the Start (the watch's request given back to its bound, an idle wake owed again);
+  since PG-1's fix round the claim asks once more after its last status read, so a pause pressed
+  while that read runs stops the Start too, and since its fix round 2 once more with the
+  instance's admission guard in hand: as the last thing before the provider's Start (after its
+  wait for that guard, the close of the old session and the renewal), and, for a recognition, once
+  it has that guard, before its preparation reads the status and binds. Since fix round 3 (the
+  coordinator's ruling: a start that a pause stopped was never a command) the start's
+  `command.received` is written only after that last ask, just before the provider's Start, so a
+  start held anywhere before it records no `command.*` and no `runtime.failed` record at all, only
+  its skip, as every held start does; a start that fails before that ask (its fence, the close of
+  the old session, its renewal) records its `command.received` and then its failure pair, as a
+  start refused before anything was driven does. Either then ends as held on its key, as above,
+  nothing started or bound. A person's, an agent's or the Lab's explicit emulator control records
+  its `command.received` first, as before, and its records and their order are unchanged. A pause
+  pressed during the
+  recognition's own bounded status read, under the guard, does not stop its bind; the startup
+  package it queues then waits behind the pause's gate.
+  Its skip is `emulator_autostart_skipped` with `skip_reason` `global_paused` (info; its own word,
+  one cause), once per global pause revision, start and instance, counted against no bound and
+  reporting no used-up bound; a lifted and set again global pause is a new revision and records
+  again. An instance that both pauses hold records `instance_paused` (one stable word: the
+  instance's own pause answers first), and its own resume under the global pause leads to one
+  `global_paused` at the next skip. After the global resume nothing special is owed: the first
+  poll restarts or recognizes as for any instance, and a withheld idle wake is taken up at the
+  next idle check, as after an instance resume. What a person sees: under the global pause an
+  emulator that is off stays off (and a running one is not bound or prepared by the watch); after
+  the resume the watch brings it back. `Status` (the overview's `global_pause` block and the
+  instance's `emulator_state`) already shows both halves of that, so no member is added; the skip
+  is a `device_state_observed` record under the instance and the same daemon report line. A Start
+  that has begun is not interrupted (its readiness wait is shared with a person's control): an
+  instance pause waits it out, with no bound of its own, and is never lifted because of it
+  ([scheduling-pause.md](scheduling-pause.md), "Instance pause: three stages", (c)). An explicit
+  emulator control still never asks.
 - **Order.** The claims holding their keys take a start turn one at a time, the first in
   configuration order first, so their Starts follow one another in that order; a claim that
   waits queued takes part once it is granted. The turn holds no key and no queue position, and
-  a claim waiting for it keeps renewing its key.
+  a claim waiting for it keeps renewing its key. The turn knows a claim by its instance (EMU-HANG
+  F6, 0.12.141): the place is the configuration order at the claim's request and only orders the
+  claims (one place, then by instance), so after an instance is removed while the Runtime runs,
+  two claims whose places came out the same still start one after the other.
+- **Commit headroom and spacing (#503 MEM, since 0.12.102; [v012-register.md](v012-register.md)
+  §1.556).** Each emulator the Runtime starts commits several gibibytes, and a host whose commit
+  reaches its limit fails allocations in every program on it, the Runtime included. So, with the
+  turn in hand and before the last checks and the Start, the claim asks the start gate at every
+  tick. Two configuration keys decide it ([runtime-config.md](runtime-config.md), "The
+  `emulator_control` section"): the host's available commit (on Windows `GlobalMemoryStatusEx`,
+  `ullAvailPageFile`, beside the commit limit `ullTotalPageFile`; a page file that could still
+  grow is not counted) must be at or above `emulator_control.start_commit_reserve_bytes` (default
+  16 GiB; `0` turns the check off and reads nothing), and `emulator_control.start_spacing_ms`
+  (default 30 s; `0` none) must have passed since the latest emulator Start of any kind returned
+  from the provider. The claim reads the commit at once and then every 5 s, and reads both keys
+  in effect at every tick, so an instruction applies at the next tick. While the gate holds, the
+  claim keeps the turn and its key and ticks on, so the claims behind it wait for the turn as
+  before, and whatever ends a hold above ends this wait (a drain or a shutdown, an emulator
+  control waiting on the instance, the pauses, `start_emulator` turned off); the wait has no
+  deadline, so the instance is not handed to nobody and the watch counts no second restart (it
+  requests none while a claim waits). An idle wake held here stays under way and is admitted late,
+  never dropped or moved earlier. What a person and a reader of the state are told (each a
+  `runtime.failed` record under the instance's links, its severity the code's category, and the
+  same report line; the gate's records are not the start's, so a start a pause holds afterwards
+  still records no `command.*` and no `runtime.failed` of its own, as "Pauses (PG-1)" says): `emulator_autostart_commit_short` (warning; `alias` the instance first in line,
+  `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`, and `idle_action`
+  `stop_emulator` for an idle wake) once per short episode for the whole host, from the first
+  short read until an automatic start passes the gate again; `emulator_autostart_commit_ready`
+  (info; `alias`, `elapsed_ms` since the episode began, the read that passed and the reserve) when
+  that start passes; `emulator_autostart_commit_unknown` (warning; `alias`, `failure_code` the
+  read's code, `commit_reserve_bytes`) once per failing streak, from the first failed read until a
+  read succeeds: a read that fails lets the start go on (the spacing still applies), since a guard
+  that cannot see must not stop the starts. The spacing wait alone records nothing: it ends by
+  itself within `start_spacing_ms`. Never held, and never asking the gate: a person's, an agent's
+  or the Lab's emulator control (start, stop, restart), any Stop, a recognition (EMU-BIND, it
+  launches nothing), a startup package and an application start. Their Starts only stamp the time
+  the spacing counts from, so a person's start delays the next automatic one. Since 0.12.108 (#503
+  MEM-3, [v012-register.md](v012-register.md) §1.573) the ladder's emulator-restart rung asks this
+  gate too, through the same function, once before its Start ("Rungs" above): it is held while an
+  automatic start holds the turn (since EMU-HANG H8, not one the gate held short at its latest
+  ask where the rung counts its own Stop) or another rung's Start is under way, and its pass marks
+  its Start as under way until that Start returns (or the rung ends otherwise). While a rung's Start is under
+  way the claim whose turn has come is held after the headroom check, where the spacing holds it,
+  and nothing is told for it; the rung's Start stamps the spacing where it returns, as every Start
+  does, and the pass stamps nothing. The gate's three records are written under whichever asker the
+  episode or the streak meets first. The gate's memory (the latest Start's time, the open episode,
+  the failing streak, the rung's Start under way, and since EMU-HANG H8 whether the start holding
+  the turn was held short at its latest ask) is the Runtime's memory only; a restart begins
+  with none. The network wait, the pauses, the claims and their order are unchanged, and with no
+  rung under way so is everything a claim reads and records.
+- **The share of the emulators just started (#503 MEM-4, since 0.12.120).** An emulator takes its
+  commit over minutes after its Start returns, so the reserve the gate requires, of an automatic
+  start and of the ladder's rung alike, is `start_commit_reserve_bytes` plus
+  `emulator_control.start_ramp_reserve_bytes` (default 6 GiB) for each emulator whose Start of any
+  kind returned within `emulator_control.start_ramp_ms` (default 5 minutes), counted from its
+  latest Start and once. Only a Stop of any kind that returns the emulator stopped ends its share;
+  after a Stop that failed the emulator most likely still runs, and it counts to the window's end.
+  The asker's own instance is never counted: an automatic start (the daemon start's, the watch's
+  restart, an idle wake) asks because its emulator does not run now, so the share its last Start
+  left has no process any more, and the ladder's rung asks for the emulator it stops itself. The
+  gate's records keep the reserve alone in
+  `commit_reserve_bytes` and, while the share is not 0, add it (`commit_ramp_reserve_bytes`) and
+  the emulators counted (`commit_ramp_count`); either key `0`, or the reserve `0`, turns the share
+  off and leaves the gate as it was.
+- **Relief below the start gate (#503 MEM-R, since 0.12.105; [v012-register.md](v012-register.md)
+  §1.561).** The gate looks at the commit only when an automatic start's turn has come; after the
+  starts another program may grow while an emulator runs nothing (blocked at its entry after a
+  failed run, or idle between wakes a few minutes apart). So at every sample of the performance
+  monitor (the host's one periodic sample, every 1 to 5 s as the `performance` section sets it; relief
+  adds no thread and no timer, and a host started without a performance monitor and without frame
+  retention samples nothing and has no relief) the Runtime reads the commit with the gate's own
+  read and judges it against the relief line in effect: the lesser of
+  `emulator_control.relief_commit_bytes` (default 6 GiB) and
+  `emulator_control.start_commit_reserve_bytes`. **Relief needs the gate:** while either key is
+  `0` relief is off and reads nothing, since without the gate an emulator relief stopped would be
+  started again at once. A relief line closer to the reserve than one emulator's commit lets the
+  gate's next start push the headroom below the line, so that another instance's idle emulator is
+  then stopped; the defaults leave about ten gibibytes between them. When every sample has been
+  below the line for `emulator_control.relief_confirm_ms` (default 30 s; `0`: the first sample
+  below it), the Runtime stops one emulator:
+  - **which.** Of the instances the idle check plans for, one whose emulator runs, whose idle
+    action in effect may stop it (`stop_emulator` that can bring it back, with its startup package
+    and its configured emulator start; `auto` where it may take that tier), and on which nothing
+    runs and nothing is held: no lease (a run, a client's session, a recorded press, another claim),
+    no queued request (a dispatch admitted, a person's control), no keyless work on its admission
+    guard (a Lab look, a ladder, a probe), no scheduling pause or blackout (a person's or the Lab's
+    hold, a recording, which holds its instance by a pause), no automatic start held, no dispatch
+    of the policy in flight, no fence, no idle action, rest or wake of its own under way, and no
+    unanswered wake that withholds the stop of its emulator ("What wakes an idle instance" in
+    [runtime-config.md](runtime-config.md)). First an instance blocked at its entry, the
+    longest-blocked first; then the one whose next due time is farthest (none counts as farthest).
+    The gap to its next task, which keeps the idle check from stopping it, is what relief
+    overrides.
+  - **how.** By the idle action's own stop: the planner takes `stop_emulator` on the instance with
+    its wake from the plan (its next due time less `idle.stop_emulator_wake_lead_ms`, at once when
+    that has passed), and the action's emulator-control claim is queued; on its key the stop is
+    checked again as every idle action is (a pause, a queued request, a shutdown leave the
+    instance alone), and held to the policy's runs on the instance, not to the plan's gap. Then,
+    still on the key and just before the stop (since the fix round of 0.12.105), the commit is read
+    once more with the gate's read: at or above the line in effect, or when that read fails (a
+    guard that cannot see stops nothing), the stop is abandoned as an idle action is on its key,
+    the instance is free again and nothing of relief is told for it; the run of samples starts
+    again. The instance then sleeps owing its wake, as after any `stop_emulator`, and its records
+    are those of an idle action (`instance_idle_action`, the stop's command records). What it
+    asks of the instance before its gap is the idle check's own (one rule for both: free, active
+    or rested, no pause, its emulator on, a plan made after its work settled, no unanswered wake
+    that withholds the stop), so a condition added there holds for relief too.
+  - **the hysteresis.** Whatever starts the instance again is an automatic start: its idle wake's
+    configured start, which the start gate holds until the commit is back at the reserve. So an
+    emulator is stopped below the relief line and started at or above the reserve. While the
+    instance is stopped its idle stop owns it: the emulator watch does not restart it, and neither
+    an entry block's held recovery nor an unavailable instance's probe is taken up; once its wake
+    is under way, the wake's claim holds its key while the gate holds it, and a ladder admitted then
+    waits behind it (a ladder's claim neither preempts nor supersedes an autostart claim). If that
+    claim ends without its Start (a status read that fails, a refused renewal, `start_emulator`
+    turned off), the key goes to the ladder waiting behind it, whose emulator-restart rung asks the
+    gate since 0.12.108 (#503 MEM-3, "Rungs" above): held, it leaves the emulator stopped and hands
+    the instance, still woken after `stop_emulator`, back to the idle planner by this same hand-off
+    (it owes its wake again), or, on an instance no wake can bring back, is skipped before its Stop.
+    The rung's Start then goes on below the reserve only where the hand-off finds the instance no
+    longer one its wake can bring back (a person's instruction or a fence since its Stop), and
+    `recovery_emulator_start_hand_off_refused` says so.
+  - **one at a time.** While the stop is under way, and after it, the run of samples starts again,
+    so a second emulator is stopped only if the commit is still below the line for another
+    confirm time.
+  - **told** (each a `runtime.failed` record, its severity the code's category, and the same
+    report line, as the gate's wait is told): `emulator_stopped_commit_short` (warning; under the
+    instance, after the stop's own records; `alias`, `commit_available_bytes` the reading taken on
+    the stop's key, `commit_limit_bytes`, `commit_relief_bytes` the line then in effect,
+    `relief_cause` `entry_blocked` or `idle`) on each stop carried out;
+    `emulator_relief_unavailable` (warning; under the system links; the read and the line) once
+    per episode when the line was confirmed while emulators of the instances the idle check plans
+    for are on and none of them could be stopped (relief goes on looking at every sample and stops
+    one once one is free); with none of those emulators on, a confirmed sample tells nothing;
+    `emulator_relief_ended` (info; under the system links; `elapsed_ms`, the read and the line)
+    once, when a sample at or above the line ends an episode that told either, so an episode that
+    told nothing ends without a word. A sample at which the policy is busy (its plans are read
+    without waiting) chooses nothing and tells nothing, and the next sample asks again. An episode
+    runs from the first sample below the line to the first at or above it. A read that fails does
+    nothing and opens no episode (the run of samples below the line starts again after it); the
+    gate's `emulator_autostart_commit_unknown` says a failing read.
+  - **never stopped:** a run in progress (relief never cuts one, however short the commit), a
+    dispatch admitted, a recording, a lease, a person's or the Lab's hold, an emulator the idle plan
+    may not stop, the Runtime itself, any other program. **An emulator started by hand is not
+    exempt.** A person may stop or start an emulator by hand at any time, and a start by hand is
+    not held by the start gate; but relief stops any emulator that runs nothing and that the idle
+    plan may stop, whoever started it, since relief follows the idle plan's own rule, which also
+    stops an emulator a person started once nothing is due on it. To keep one on, a person pauses
+    its instance (`PauseScheduling` with the instance's scope; the Lab's `pause <instance>`, which
+    a recording's `record start` also takes) or pauses scheduling everywhere (the Lab's `pause`
+    with no instance). The player hold (`AcquirePlayerHold`, the Lab's `hold`) is reserved for
+    #429 R-7b and this build answers it `not_implemented`, so it keeps nothing on yet.
+  - **unchanged:** on a host whose commit never stays below the line for the confirm time, and
+    with relief off, every evaluation, decision, start and stop is as before. Relief's memory (the
+    run of samples, the episode, the stop under way) is the Runtime's memory only, kept with the
+    gate's; a restart begins with none.
 - **The Start.** With the turn, after a last check of the above, the claim drives the operator
   start path ("The operator's claim and the fence") on its own key: its `command.received`
   (Runtime origin, written only now, so a claim that ended before leaves no open command), the
@@ -1370,9 +1926,13 @@ configuration does not carry it (a host started without actingd's manifest).
   self-check after the start did not pass), `emulator_autostart_failed` (`caused_by` the
   failure), `emulator_autostart_network_unready`, `emulator_autostart_superseded`,
   `emulator_autostart_skipped` (already running; PAUSE-AUTO, since 0.12.34: with `skip_reason`,
-  held by the instance's own pause) and `emulator_autostart_interrupted` (a drain
+  held by the instance's own pause; PG-1, since 0.12.72: or by the global pause) and
+  `emulator_autostart_interrupted` (a drain
   or a shutdown), each with the `alias` (emu-watch retires `emulator_autostart_yielded`: no
-  pause makes the claim yield). EMU-BIND (since 0.12.28): `emulator_autostart_skipped` and
+  pause makes the claim yield). #503 MEM (since 0.12.102): the start gate's
+  `emulator_autostart_commit_short`, `emulator_autostart_commit_ready` and
+  `emulator_autostart_commit_unknown` ("Commit headroom and spacing" above) are report lines too,
+  beside their records. EMU-BIND (since 0.12.28): `emulator_autostart_skipped` and
   `emulator_autostart_preparation_failed` with `watch_kind` `recognize` end the emulator watch's
   recognition of a running emulator, which starts nothing ("Emulator watch"). A report line that
   cannot be written never stops the daemon.
@@ -1397,13 +1957,18 @@ the configured starts; the watch ends with the host.
   `runtime.lifecycle_observed` record (phase `device_state_observed`) under the instance carries
   `emulator_watch_state_changed` (info; `alias`, `process_started`, `android_started`,
   `adb_port_present`). A read that fails is `emulator_state_read_failed` (warning; `alias`, the
-  read's failure text its foreign cause), once per failing streak; the reading stays.
+  read's failure text its foreign cause), once per failing streak; the reading stays. Workflow
+  #511 HOSTDESK-HELD (since 0.12.155): a poll reads every instance first and requests the restarts
+  and recognitions below only after its last read, each under its conditions as they stand then,
+  so the first start it requests does not place the emulator host program while the poll's own
+  reads still run the vendor's command line.
 - **Restarts (R3).** An instance configured with `start_emulator` (Workflow #429 R-3, since
   0.12.39: on in effect at the poll, the file's value or an instruction's, read at every poll; its
   claim reads it once more on its key, "Holding checks" above) whose read shows no emulator
   process, whose key no claim holds and on which no autostart or emulator control claim waits
-  (never two starts for one instance at once), is started again unless its own scheduling pause
-  holds it ("Pauses (WATCH-P)" below; the global pause does not):
+  (never two starts for one instance at once), is started again unless a scheduling pause holds
+  it, its own ("Pauses (WATCH-P)" below) or, since 0.12.72, the global one ("Pauses (PG-1)"
+  above):
   `emulator_autostart_queued` (info; `count` 1, `alias`, `attempts`, `limit_count`), then one
   autostart claim marked `watch`, held as a daemon start's claim ("Configured start at daemon
   start"), except that it does not ask whether the binding is pending (an emulator that stopped
@@ -1418,7 +1983,9 @@ the configured starts; the watch ends with the host.
   0.12.34); once they are used up, `emulator_watch_restart_exhausted` (warning; `alias`, `attempts`,
   `limit_count`, `retry_after_ms`) is recorded once, and the instance is not started again until
   the oldest of those restarts leaves the window or a person's emulator control of the instance
-  (the Lab's `emu start|stop|restart`) clears the count. Nothing else starts it meanwhile: the
+  (the Lab's `emu start|stop|restart`) clears the count; since 0.12.139 (EMU-HANG H4) only one
+  granted its key, so a control refused before it (`lease_queue_expired`, a danger state of where
+  the emulator host runs) clears nothing. Nothing else starts it meanwhile: the
   stuck-recovery ladder's direction ① counts no record committed while an autostart claim holds
   the instance's key ("Stuck-recovery ladder", "Triggers"), so the watch's failed Starts never
   admit a ladder whose emulator-restart rung would start the emulator beyond the bound.
@@ -1427,7 +1994,8 @@ the configured starts; the watch ends with the host.
   Runtime holds its endpoint pending or bound to another port, is recognized under the same
   conditions as a restart (its key free, no autostart or emulator control claim waiting, not
   held stopped by its idle action), unless its own scheduling pause holds it ("Pauses
-  (WATCH-P)" below; before 0.12.32 paused or not):
+  (WATCH-P)" below; before 0.12.32 paused or not) or, since 0.12.72, the global pause ("Pauses
+  (PG-1)" above):
   `emulator_autostart_queued` (info; `count` 1, `alias`, `attempts`, `limit_count`,
   `watch_kind` `recognize`), then one autostart claim marked `recognize`. The claim takes no
   network wait and no start turn; inside a blackout of its instance it waits (queued, or holding
@@ -1440,14 +2008,17 @@ the configured starts; the watch ends with the host.
   package is queued and takes the key through the gate (behind a scheduling pause it waits
   queued as a gated entry), or waits behind the ladder a failed preparation admitted; an
   endpoint still pending queues none. It never sends a launch or a shutdown. Its report line is
-  `emulator_autostart_skipped` (`watch_kind` `recognize`) when the self-check passed, or
+  `emulator_autostart_recognized` (info; `alias`, `watch_kind` `recognize`; since 0.12.139,
+  EMU-HANG H4, the coordinator's rulings of 12-06: until then `emulator_autostart_skipped`, one
+  code with two meanings, which keeps only "not needed any more" and "held") when the self-check
+  passed, or
   `emulator_autostart_preparation_failed` (`watch_kind` `recognize`) when it did not, the failing
   step recorded on that instance only (an adb child the ADB wait left unconfirmed fences that
   instance only, #419). The bound is the restarts' (`emulator_control.restart_attempts` within
   `emulator_control.restart_window_ms`), counted apart from them: once used up,
   `emulator_watch_restart_exhausted` with `watch_kind` `recognize`, once, and no recognition
-  until the oldest leaves the window or a person's emulator control of the instance clears both
-  counts. A watch claim (R3) or an idle wake's claim whose read just before its Start finds the
+  until the oldest leaves the window or a person's emulator control of the instance granted its
+  key clears both counts. A watch claim (R3) or an idle wake's claim whose read just before its Start finds the
   emulator so (running, its endpoint pending or bound to another port) recognizes it the same way
   instead of ending as `emulator_autostart_skipped` without it; one that finds the process
   running without Android or a port still ends skipped, and the next poll recognizes it once it
@@ -1488,7 +2059,8 @@ the configured starts; the watch ends with the host.
   `emulator_watch_restart_exhausted`. The resume adds nothing: its reconnect and self-check run
   as before ([scheduling-pause.md](scheduling-pause.md)), and the first poll after the pause is
   gone restarts or recognizes as for any instance, a resume and a new pause starting a new
-  revision. The global pause holds neither. Since 0.12.34 a restart or recognition claim the watch
+  revision. Since 0.12.72 the global pause holds both the same way, with `skip_reason`
+  `global_paused` ("Pauses (PG-1)" above). Since 0.12.34 a restart or recognition claim the watch
   requested before the pause began asks the pause again on its key and, held, releases the key
   and starts, binds and prepares nothing (`emulator_autostart_skipped`, its `watch_kind`,
   `skip_reason` `instance_paused`, once per revision with the polls' skips; "Pauses
@@ -1519,7 +2091,9 @@ the configured starts; the watch ends with the host.
   so. A wake's claim requested before the pause began meets it on its key: it releases the key,
   starts nothing and records the same skip, and the instance owes the wake again, kept closed (not
   woken) with its wake at the time it was woken. The first idle check after the resume queues the
-  wake as before. A `close_app` wake, which starts no emulator, is unchanged.
+  wake as before. A `close_app` wake, which starts no emulator, is unchanged. PG-1 (since 0.12.72):
+  the global pause holds the wake the same way, its skip `skip_reason` `global_paused`, and the
+  first idle check after the global resume queues it.
   IDLE-2 (since 0.12.54): under `idle.action` `auto` the idle stop is the tier a gap of at least
   `idle.stop_emulator_min_gap_ms` (or no next task) takes, on an instance whose emulator the
   Runtime starts; it is this same Stop, held and woken as above, and `idle_action` names
@@ -1534,6 +2108,18 @@ the configured starts; the watch ends with the host.
   instance) says so, and the woken instance is active again once it is free, its emulator left as
   it is (a person's start, or the watch's recognition of a running one, brings it back). A
   wake's claim that meets the key off on its key ends the same way ("Holding checks" above).
+  #486 ASLEEP-1 (since 0.12.77; register §1.497): while the idle stop holds the emulator stopped
+  and nothing else withdrew or holds the instance, the instance is asleep, not unavailable, for the
+  scheduler ([scheduling/README.md](scheduling/README.md), "An asleep instance"): its wake comes for
+  a task that would be dispatched, at once, or at the release of the gate that holds its next task,
+  less the lead. A wake whose claim drove the emulator's Start binds the next idle stop: the idle
+  check does not stop that emulator again until a scheduled run has been admitted on the instance
+  since the wake, and says so once (`instance_idle_stop_withheld`;
+  [runtime-config.md](runtime-config.md), "What wakes an idle instance"); a claim that read the
+  emulator running started nothing and binds nothing. Fix round 1: the daemon-start preparation
+  prepares no instance whose emulator the restored idle stop holds stopped (it withdraws its
+  availability as for every device self-checked instance and opens nothing), so the instance is
+  asleep after a start as before it, and its wake's configured start prepares it.
 
 Each of the watch's records is also a report line, which `actingd` writes as a daemon line. Its
 keys are the `emulator_control` section's ([runtime-config.md](runtime-config.md)). Its codes
@@ -1554,7 +2140,18 @@ daemon start or IDLE-1's wake did not request, or that ended on its key, and `id
 (already on `emulator_autostart_queued`) tells the wake's from the daemon start's. Workflow #429
 R-3 (since 0.12.39) adds no code: the token `start_emulator_off` of `skip_reason` marks a claim that
 met the instance's `start_emulator` off on its key, and an IDLE-1 wake that found it off, and it
-makes the existing key settable.
+makes the existing key settable. #480 PG-1 (since 0.12.72) adds the token `global_paused` of
+`skip_reason` (info), which marks a start the global pause held, and, on the pause's side, one code:
+`scheduling_pause_kept_at_shutdown` (error), the answer of an instance pause whose hand-back a
+shutdown interrupted while it waited for an automatic start alone, or (fix round 3) found nothing
+in the way any more on an instance outside the multi-Nemu gate, whose session it would still have
+closed; it keeps the pause ([scheduling-pause.md](scheduling-pause.md), "Instance pause: three
+stages"). #480 PG-2c (since 0.12.73) makes that code informing (a person's pause kept at a
+shutdown, whatever is in the way, answers Completed with it as the cause) and adds
+`scheduling_pause_standing` (info): a person's pause that answered before its instance was quiet,
+the automatic start among what is in the way (`automatic_start`) when its claim holds the key, its
+Start or bind past its last question included ([scheduling-pause.md](scheduling-pause.md), "Two
+modes", "An automatic start past its last question"; fix round 2 withdrew the commit mark).
 
 ## Client and CLI
 
@@ -1567,11 +2164,13 @@ explicit receipt wait (`emulator_control_response_timeout(action)`) and returns 
   = 220 s; a stop 60 + 120 + 10 s + one 10 s process listing that may straddle the deadline,
   + the 10 s state read after a failure = 210 s; plus the IO margin (230 s), plus at most 5 s
   for the emulator-control claim's turn in the instance's queue (Workflow #369 Q-2, W-3, S5).
-- restart: 745 s (`EMULATOR_RESTART_RESPONSE_TIMEOUT`, Workflow #381 B, coordinator answer D3):
+- restart: 1050 s (`EMULATOR_RESTART_RESPONSE_TIMEOUT`, Workflow #381 B, coordinator answer D3):
   a Stop phase of at most 210 s and a Start phase of at most 220 s, plus the 10 s IO margin
   (440 s), plus the claim's 5 s wait for its turn once, since a restart is one emulator-control
   claim (Workflow #369 S5, D1): 445 s; #411 A50 adds the wait for the old VM between the phases,
-  at most `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s. MCP `ac_emulator` states both figures.
+  at most `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s (745 s); #503
+  EMU-UNSTOP adds the end of the instance's emulator process, 5 s allowed, and a second wait of
+  the same bound. MCP `ac_emulator` states both figures.
 
 ```
 actinglab status <alias>
@@ -1725,8 +2324,13 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
   Win32_Process listing>` (`crates/device/src/discovery.rs`), within
   `MUMU_MANAGER_PROCESS_LIST_TIMEOUT` (10 s), as a Stop's process check lists: the listing is the
   third read of `MumuManagerReads`, `BoundedMumuManagerReads` here, and at its bound only the
-  PowerShell process it started is ended and the discovery is refused (below). check-config and a
-  start still list without a bound of their own. Before it starts anything, actingd makes its own
+  PowerShell process it started is ended and the discovery is refused (below). Since 0.12.102
+  (Workflow #503 NOISE-B, register §1.553) check-config, a start, an on-demand discovery and the
+  debug bridge's and the capture's resolvers, which listed without a bound of their own, list the
+  same way within 60 s (`SYSTEM_PROCESS_LISTING_TIMEOUT`, the watchdog's and the installer's
+  bound of the same query): at the bound only the PowerShell process the listing started is
+  ended, the listing fails as a device failure each caller already handles, and no console
+  window opens. Before it starts anything, actingd makes its own
   stdout and stderr not inheritable, as the daemon does at its start (WD-MT; a failure is the
   warning `host_stdio_inheritance_failed` as a developer line on stderr, and the discovery goes
   on), so no descendant of the vendor tool or of PowerShell holds open the pipe a caller reads the
@@ -1789,3 +2393,173 @@ link. A configuration the module cannot read is its usual `config_unreadable` or
 `install_section_invalid`. The row is `actinglab emulators` on the command line, an operation of
 `actinglab serve --stdio`, and a tool of the Lab's MCP server, as every rescue row the module
 serves.
+
+## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115; HOSTDESK-4, since 0.12.116)
+
+A read of where the emulator host program (the vendor's program that starts the emulators) runs:
+one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
+`Status` answer and for a decision to start an emulator (no thread, no periodic read). It only
+reads: it starts, stops, ends and replaces nothing and creates, opens for writing or switches no
+desktop (the placement below is apart). A read (`placement`) gives:
+
+- `host`, by `kind`: `not_running` (no process of the host program runs), `on_desktop {desktop}`
+  (every top-level window of the host program is on that desktop) or `unreadable {cause,
+  desktop?, os_error?}` (the read could not tell). `cause` is `window_station_unreadable`,
+  `window_station_not_interactive` (the Runtime's window station is not `WinSta0`),
+  `processes_unlisted`, `desktops_unlisted`, `desktop_unopenable` (with `desktop`),
+  `process_identity_changed` (a process whose window counts ended, or its id names another
+  process by its creation time, since the snapshot), `host_without_window`,
+  `host_on_several_desktops` or `read_bound_exceeded`; `os_error` the system's error number.
+- `emulators`: one side `{desktop, instance_indices, unnumbered}` per desktop that holds an
+  emulator's window, one desktop too, its emulators' vendor instance numbers and how many give
+  none; empty when the read failed before the windows (`host` then says why).
+- `service_duplicated`: a service the emulators share runs twice.
+- `runtime_desktop`: the desktop the Runtime itself runs on; absent when it cannot be named.
+
+**Status.** `Status` carries `emulator_host {observed_at_unix_ms, placement, next_start,
+background_desktop, mismatch?}` (`runtime-client` 18): the read made for the answer, the setting
+`emulator_host.next_start` and `emulator_host.background_desktop` in effect
+([runtime-config.md](runtime-config.md), "The `emulator_host` section"), and why the read differs
+from the setting's desktop (`foreground` is the default desktop `Default`): `host_on_other_desktop`
+(the host program runs on another desktop), else `emulators_on_other_desktop` (an emulator's window
+is on another desktop); absent while nothing differs and while `host` is `unreadable`. The answer
+records and holds nothing. The member is absent where the provider has no emulator host to read
+(no instance bound by the vendor's discovery, or not Windows), and on a connection bound to `ui` or
+one that came `via` the UI: a console of `runtime-client` 17 or lower refuses a status that
+carries it. The Lab's `status` (the `emulator_host` block) and its MCP `ac_status` show it.
+
+**Two danger states hold and refuse a start, nothing else does (HOSTDESK-2).** A new emulator
+lands on the host program's desktop while it runs, and on the Runtime's own while it does not
+(the vendor's command line brings the host program up there). Emulators on two desktops do not
+come up together. So a decision to start an emulator reads, and:
+
+- *split*: the emulators' windows are on two desktops or more, or a service runs twice. A service
+  running twice alone (a hand-over shows it for a moment) counts only when a second read,
+  `emulator_host.duplicate_confirm_ms` later on the Runtime clock, finds it again.
+- *misplaced*: every running emulator's window is on one desktop and the new one would land on
+  another.
+
+An automatic start (the daemon start's configured start, the emulator watch's restart, an idle
+wake, the recovery ladder's emulator-restart rung) is held just before the start gate while a
+danger state lasts, reading again every 5 s, and goes on by itself once it is gone:
+`emulator_autostart_host_split` or `emulator_autostart_host_misplaced` once per episode and change
+of state, `emulator_autostart_host_clear` when it ends (the rung's skip or sleep names the state as
+its cause). A person's, an agent's or the Lab's start or restart is refused before its claim and
+before anything is driven, `emulator_control_host_split` or `emulator_control_host_misplaced`
+naming each running emulator's desktop and number (`emulators`) and the desktop it would land on.
+A stop never reads and is never held. **A read that cannot tell holds and refuses nothing**: it is
+told once per change, `emulator_host_unreadable`. **A setting not met holds and refuses nothing**:
+it is a preference, which the status shows and the placement below meets when it may.
+
+**The placement (Workflow #511 HOSTDESK-3, since 0.12.115).** A start decision that nothing held
+or refused places the host program on the setting's desktop before the vendor's command line runs:
+a person's, an agent's or the Lab's start or restart before its claim, an automatic start once its
+start gate opened, the ladder's rung once its gate passed (a recognition starts nothing and places
+nothing). It reads again and acts only on strong evidence: no emulator process, no virtual machine
+of one and no run of the vendor's command line by the process table (not only by the windows), no
+service twice, and a read that could tell.
+
+- The host program does not run and the setting's desktop is not the Runtime's own: the Runtime
+  starts it there, without arguments (as the vendor's shortcut does), in its own directory, with
+  the user's default environment, outside the Runtime's job, creating the desktop when it does not
+  exist and keeping it open while the Runtime runs; then waits until a read sees it alone there.
+- The host program runs on another desktop: replaced back to back. It is ended only while its
+  process id still names the process the read found (its creation time), waited for, and started
+  at once on the setting's desktop with its own arguments; then the helper processes that are its
+  own children (by their parent, created after it) are ended, and no other process. Not while its
+  updater runs (`emulator_host_updater_running`).
+- HOSTDESK-4 (since 0.12.116): when the setting's desktop is the default one (`foreground`), the
+  Runtime starts nothing. A host program running on another desktop is only ended, then its own
+  helpers, while the Runtime's own desktop is the default one (`emulator_host_replaced` without
+  `pid`): the vendor's command line, run next for the start, brings the host program up there. So a
+  host program the Runtime starts only ever runs on a desktop other than the default one, and
+  setting `foreground` again is a way back that always works.
+- Anything else is left as it is. With nothing to do nothing is recorded: the host program is
+  already there; it does not run and the setting's desktop is the Runtime's own (where the
+  vendor's command line brings it up) or the default one (where the Runtime starts none); it runs
+  elsewhere, the setting's desktop is the default one and the Runtime's own is another, so that
+  ending it would not bring it up there; or the Runtime's own desktop, which a start and an end
+  need, could not be named. Workflow #511 HOSTDESK-HELD (since 0.12.155): a start, a replacement
+  or an end that was due but that the process table held is recorded as
+  `emulator_host_placement_held`, its `placement_hold` the first of `emulator_running` (an
+  emulator's process or window), `service_twice`, `host_ambiguous` (more than one host program, or
+  its creation time unread), `changed_meanwhile` (the processes changed under the placement: the
+  read and the listing disagree on whether the host program runs, or a fresh listing just before
+  the end or the start finds an emulator, a busy process or, before a start, a host program) and
+  `busy_process`, with the host program's desktop (`host_desktop`, absent while it does not run)
+  and the image names listed (`running_images`, at most 32).
+- HOSTDESK-HELD: when nothing but a busy process (a virtual machine of an emulator on its way out,
+  or a run of the vendor's command line) holds a due placement, no updater runs and an attempt may
+  be made, the placement waits for it: it reads and lists again every 250 ms. When a third of
+  `emulator_host.placement_wait_ms` since it began has passed first, it is held by
+  `busy_process`. A table found quiet before that is acted on as above once the listing one tick
+  later is quiet as well, within the whole `emulator_host.placement_wait_ms` from the beginning,
+  so the end, the start and the new host program showing keep the rest of the bound. An emulator's
+  process or window holds it at once, with no wait. While an updater runs or within the spacing a
+  busy process holds nothing: the placement does not wait and is `emulator_host_updater_running`
+  or `emulator_host_placement_spaced`, as without it.
+
+**Plain paths, and the rule of the withdrawal (Workflow #511 HOSTDESK-4, since 0.12.116).**
+On 12-02 the first replacement left a host program that the vendor's command line could not drive
+(every `control ... launch` exited `-502` until it was ended); the Runtime had started it by a
+verbatim path (`\\?\`), the vendor's command line starts it by a plain one. Discovery finds the
+vendor's command line by a canonical path, which is verbatim on Windows, and runs it by that path as
+before; the host program's executable is taken from that installation by its plain path (`\\?\X:\`
+as `X:\`, `\\?\UNC\server\share\` as `\\server\share\`), so its executable, its command line and
+its working directory carry no verbatim prefix. An installation whose root has no plain form (a
+volume named by its GUID) is not placed. A replaced host program's own arguments are found after
+its program in either writing, in quotes or not, a plain path with blanks too.
+
+No read-only query of the vendor's command line tells whether a host program takes its commands:
+while the host program of 12-02 refused every launch, discovery's `info -v all` kept answering. Nor
+does a memory of the placements, which a restart of the Runtime loses and a later start decision
+could clear before any launch checked it. So **one rule, nothing remembered**: a host program that
+runs on a desktop other than the default one is the Runtime's to manage, whoever started it; one on
+the default desktop, where a person may be looking at its window, is never withdrawn.
+
+The rule is asked when the vendor's command line refuses a Start's launch (a non-zero exit,
+whatever its code, or an `{"errcode","errmsg"}` envelope with exit 0; not a launch that did not
+run, one that passed its 60 s bound, or one it took and whose readiness wait then failed), whichever
+instance's, before or after a restart of the Runtime. It reads again and ends something only when
+all of this holds: the host program runs, on one desktop it could tell, and that desktop is not the
+default one; no emulator process, virtual machine, run of the vendor's command line or updater runs
+and no service runs twice (the placement's strong evidence); and exactly one host program runs.
+Then it ends that host program only while its process id still names the process of the read's
+creation time (one that has exited by then counts as ended), waited for at most 1 s; once so ended,
+the helper processes that are its own children (by their parent, created after it), of the listing
+before its end and of a second one after it, each only while its id names the process listed and
+waited for at most 1 s; nothing else. When its id names another process by then, nothing is ended.
+What it did is recorded as `emulator_host_placement_failed` with `placement_failure`
+`not_taking_commands`: `desktop` where the host program ran, `pid` the host program, `exit_code`
+the refused launch's, `remaining_count` what could not be ended, and `os_error` when the system did
+not let the host program end (then nothing was ended). Only when it was ended is the launch
+dispatched once more, once, in the same start, on its key renewed to the Start's bound, so that the
+vendor's command line brings the host program up its own way; that launch's answer is the Start's,
+its time (`elapsed_ms`) the whole Start's, the first launch and the withdrawal included, and a
+second refusal fails it as any refused launch (`emulator_control_failed`), with no third. When
+nothing was ended nothing more is dispatched and the start fails as before. The withdrawal is an
+attempt, so the next placement is `emulator_host.placement_spacing_ms` later at the earliest; the
+rule itself is held by no spacing and counts nothing. A second launch only ever follows a
+withdrawal; the recovery ladder's time limits count one launch.
+
+**It holds the start no longer than `emulator_host.placement_wait_ms`** (HOSTDESK-HELD; before,
+it never held it), beside a wait for its turn: placements and withdrawals run one at a time, so a
+start may first wait behind another start's placement or a withdrawal. Whatever it did, the start
+goes on as before. What it did is one record under the instance (an automatic start's also its
+report line): `emulator_host_started`, `emulator_host_replaced`, `emulator_host_placement_failed`
+(the step in `placement_failure`), `emulator_host_breakaway_refused` (the Runtime's job lets no
+child leave it: nothing is started inside it), `emulator_host_updater_running`,
+`emulator_host_placement_spaced` or `emulator_host_placement_held` (HOSTDESK-HELD; once per word
+within `emulator_host.placement_spacing_ms`, host-wide: a placement held by another word, one that
+placed the host program or one with nothing to do tells again from then on). Two attempts are at
+least `emulator_host.placement_spacing_ms` apart on the Runtime clock, by time and never by count; a
+held placement is no attempt. One placement, the wait for a busy process (a third of it at most),
+the exit of the replaced host program and the new one showing included, is bounded by
+`emulator_host.placement_wait_ms`. Placements and withdrawals run one at a time; no thread or timer
+places.
+
+**Not supported.** Whether the emulators on a desktop other than the default one keep running and
+showing frames is not guaranteed after the session is locked and unlocked, after the display has
+slept, or after a remote desktop took the session over. HOSTDESK-4: an installation reached through
+a junction, a `subst` drive or a mapped drive is found by its resolved path, so the Runtime starts
+the host program by that path, not the one the vendor's own tools write.

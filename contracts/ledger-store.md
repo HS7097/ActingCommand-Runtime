@@ -213,6 +213,19 @@ write, so this costs one full read on those starts. An open with fewer than two 
 reads every owner record. Nothing is written: an older build opens the same root
 unchanged.
 
+The runs of a range (Workflow #485 START-1, 0.12.75, register §1.489):
+`GlobalLedger::run_starts_between(after, through)` answers the runs that have a record with
+a sequence after `after` through `through`, each with the sequence of its first record there,
+in that order. It reads the link rows alone: one statement per span of
+`ledger_observer.history_scan_rows` sequences reads `ledger_links` through its integer primary
+key (`NOT INDEXED`, so the run link's index, which would serve the grouping by walking the whole
+history, never drives it), groups the rows that name a run and orders them by their first
+sequence; no record row is read, decoded or authenticated, and the read budget does not stop it
+(a span is bounded by its sequences, as the open's scope extents are). Each span is one writer
+command of kind `Query`; the spans follow each other to `through` or the head. Nothing is
+written and no table, index, schema or record changes: the link rows are those every record
+already has.
+
 `LedgerStore` is private, `Send` and owned by one writer. It exposes append,
 scheduled settlement, query, query page, replay page, latest sequence, commit
 statistics and consuming close. Projection, request validation and subscription
@@ -1003,8 +1016,12 @@ persisted structure.
   (`ERROR_WINDOW_MS`), and the frames the point's event names.
 - **Settled.** The frame's entry is closed, the frame is at least 60 s old, and no run
   on its instance whose first frame is at most 30 s after it is still without a
-  terminal while its epoch goes on. A Lab debug-package run (`task.requested` with the
-  action `runtime.debug_package`) commits no `TerminalCommitted`: its `task.completed`,
+  terminal while its epoch and its lease go on. RUN-LEASE-END: a run's lease has ended
+  once the lease of its first and of its last record that link one each has a
+  `lease.released` or `lease.expired` in the run's epoch, whatever its effect; a run
+  without a lease link holds until its terminal or its epoch's end. A Lab debug-package
+  run (`task.requested` with the action `runtime.debug_package`) commits no
+  `TerminalCommitted`: its `task.completed`,
   `task.failed` or `task.cancelled` is its terminal, and it never holds back the frames of
   its instance. A run closes by its terminal, its capture summary
   and a later `Performed` release of its lease (its own, or a run-less one), or by the
@@ -1042,7 +1059,8 @@ persisted structure.
 
 ### Frame cleaner (Workflow #375 R5d; #422 LN-7c Q)
 
-The cleaner runs in actingd while `frame_retention_enabled` is on. It writes nothing to
+The cleaner always runs in actingd (Workflow #513 A1 retired its switch
+`frame_retention_enabled`, `actingd-config` revision 44). It writes nothing to
 the ledger: no eviction intent or outcome, no proof. It no longer calls eviction
 admission, so the K/T policy, the unlinked-warning latch and the seals gate nothing;
 replay of eviction records already in a ledger, and startup recovery of an intent left
@@ -1062,7 +1080,8 @@ writer keeps no frame facts and answers no frame view.
   (`ledger_io`) or a failed statement (operation `query_frame_retention`) is that round's
   error and not fatal: the next pass starts after the interval.
 - **The statements** (§1.2). W, once per pass: the open runs of the current owner epoch
-  (their instance and first frame time). L, per chunk of at most
+  (their instance and first frame time; RUN-LEASE-END: without a terminal and with their
+  lease not ended, "Settled" above). L, per chunk of at most
   `ledger_observer.frame_query_chunk_frames` (256) live frames due for examination, every
   chunk at the pass start's time, the time W answered at (review F1: a later chunk's time
   would settle a frame captured in the 30 s before the pass start while a run that began
@@ -1071,7 +1090,19 @@ writer keeps no frame facts and answers no frame view.
   `error`, `resource`, `duplicate`, `default`) and action (`running`, `keep`,
   `keep_resource`, `move_lab`, `move_error`, `remove`, `remove_duplicate`,
   `remove_confirmed`). K, per chunk of the kept listing: `keep`,
-  `remove_confirmed` or `remove_expired`. Every access is pinned (`INDEXED BY`,
+  `remove_confirmed` or `remove_expired`. Workflow #503 FR-1 (0.12.84): W names each open
+  run too, and answers the ledger head its snapshot read at; L answers each frame's own
+  links too (its frame, instance, run and lease). C, once per pass after the process's
+  first completed pass, before any chunk: what was recorded after the head the last
+  completed pass's W read at that can end a running frame's wait or a kept frame's keep:
+  the runs a terminal (`task.completed`, `task.failed`, `task.cancelled`) or a capture
+  summary names, the leases a `lease.released` names, the frames a `capture.completed`
+  names, the frames and runs a read confirmation names (`read_confirmed`), and whether a
+  `runtime.started` or `runtime.takeover` was recorded. It reads only the records after
+  that head: the type index and the frame index's sequence index, each from that head
+  on, and the link row of each record found, so its steps follow what was recorded since
+  the last pass, not the ledger's length. A pass that does not complete leaves the head
+  where it was. Every access is pinned (`INDEXED BY`,
   `CROSS JOIN`, unary `+`, `MATERIALIZED`), so a missing index fails the statement instead
   of reading the whole history; their plans on an empty database pass the rule of §1.3
   (no scan of a ledger table, a type index only with a sequence bound, no history-wide
@@ -1090,9 +1121,41 @@ writer keeps no frame facts and answers no frame view.
   link, artifact row or index row, makes it error (E4); a marker counts only when it is
   first on both sides (E5).
 - **The examination schedule** (§1.4) is the process's only memory and never decides a
-  class: a frame answered `keep` is examined again 1 day, one answered `keep_resource` 7
-  days after its ingestion time; a running frame, a busy one and one new to this process
-  are examined at every pass. Every kept frame is examined at every pass.
+  class. Workflow #503 FR-1 (0.12.84): a pass costs what is due; nothing a pass examined
+  is examined again before its answer can have changed.
+  - A frame answered `keep` is examined again 1 day, one answered `keep_resource` 7 days
+    after its ingestion time; a busy one and one new to this process at the next pass.
+  - A frame answered `running` is examined again when what holds it can have ended. One
+    an open run of W held (an open run on its instance whose first frame is at most 30 s
+    after it) is examined at the first pass whose W no longer holds it; while W holds it,
+    it is not examined, whatever else was recorded. One W did not hold (its own run, lease
+    or capture not closed) is examined at the first pass whose C names its run, its lease
+    or its frame, or a start or a takeover.
+  - A frame L gives no row (not settled at the pass start, not known to the ledger by its
+    verified record and its pin, or with an eviction intent) is examined at the next pass;
+    given no row again at a pass start at least 10 minutes after the first, it is unknown
+    to this process (`live_unknown`) and not examined again until a restart.
+  - A kept frame is examined when it is new to this process (its first listing), when it
+    reaches `frame_retention_evidence_max_age_days` (the value at the pass start) after its
+    ingestion time, and at the first pass whose C names a read confirmation of it or of its
+    run; a busy one at the next pass. A kept file K gives no row is looked at once by a
+    process. A kept file a person removed leaves the listing and is forgotten at the next
+    pass start, with no statement about it.
+  - Until a pass of the process completed there is no head for C: every waiting frame and
+    every kept frame is examined.
+- **Running** (Workflow #503 FR-1). A frame is `running` only while its run can still be
+  running: a run of an owner epoch that ended has ended with it, and its frames follow the
+  rules of ended runs, the epoch's end as the run's end ("Settled" above; W lists the open
+  runs of the current owner epoch only). Within the current epoch an open run holds its
+  frames and the frames of its instance captured after it; the pass's line names how many
+  runs are open and the oldest of them, so a run that never ends while its lease is held
+  is seen. (An open run
+  holds the frames of its instance captured from 30 s before its first frame on.)
+  RUN-LEASE-END: a run without a terminal whose lease ended ("Settled" above) is not
+  open: it holds no other frame of its instance, and no pass's line counts it, so such a
+  run holds the frames of others at most as long as its lease lives. Its own frames still
+  wait for their entry to close, which without a terminal is its epoch's end (review of
+  12-08, item 1: a known limit; the run is not named by the pass's line then).
 - **The pace** (§1.5). Each answer carries its statement's SQLite virtual-machine steps
   (the unit is steps, not rows). A statement starts no earlier than the one before plus
   its steps at `ledger_observer.frame_query_steps_per_second` (500 000), read after each
@@ -1179,16 +1242,23 @@ writer keeps no frame facts and answers no frame view.
   the first pass: `actingd frame_retention pass frames=<n> deleted=<n>
   deleted_bytes=<b> moved=<n> moved_bytes=<b> absent=<n> rescanned_absent=<n> busy=<n>
   failed=<n> kept_error=<n> kept_lab=<n> running=<n> rounds=<n> pass_ms=<ms>
-  kept_examined=<n> removed_confirmed=<n> removed_expired=<n> kept_unknown=<n>
-  query_steps=<n>`. `frames` counts the frames the pass queued, live and kept; `deleted`
-  the removals of both; `kept_error` and `kept_lab` the live error and Lab frames its
-  answers move, `running` the live frames answered running; `kept_examined` the kept
+  waiting=<n> open_runs=<n> oldest_open_run=<run id or none> oldest_open_age_ms=<ms>
+  live_unknown=<n> kept_examined=<n> removed_confirmed=<n> removed_expired=<n>
+  kept_unknown=<n> query_steps=<n>`. `frames` counts the frames the pass queued, live and
+  kept; `deleted` the removals of both; `kept_error` and `kept_lab` the live error and Lab
+  frames its answers move, `running` the live frames answered running in this pass;
+  Workflow #503 FR-1 (0.12.84): `waiting` the live frames answered running before that
+  this pass did not examine (nothing that can end their wait happened), `open_runs` the
+  open runs of the current owner epoch W answered, `oldest_open_run` the one whose first
+  frame is the oldest (`none` without one) and `oldest_open_age_ms` how long before the
+  pass start that frame was captured (0 without one), `live_unknown` the live frames this
+  pass found unknown (examined no more by the process); `kept_examined` the kept
   frames K examined; `removed_confirmed` the evidence frames removed as confirmed, live
   and kept; `removed_expired` the kept frames removed at their maximum age;
-  `kept_unknown` as above; `query_steps` the steps of the pass's statements. A pass
-  without a complete frame index prints the `skipped` line above instead. With the
-  cleaner off, actingd prints `actingd frame_retention disabled` once at start and runs
-  no pass. A failed removal or move appends one Warning `runtime.failed` with system
+  `kept_unknown` as above, each kept file at the one look the process gives it;
+  `query_steps` the steps of the pass's statements. A pass
+  without a complete frame index prints the `skipped` line above instead. A failed
+  removal or move appends one Warning `runtime.failed` with system
   links, once per object per process, whose detail carries `host_code=`
   `frame_retention_remove_failed` (`artifact_id`, `io_kind`, `os_error`; for a kept frame,
   or its folder that could not be removed, `entry` too) or
@@ -1259,7 +1329,9 @@ between the two is found by the walk, and a frame found in both places counts
   run's frames. `--error-sequence` keeps the frames of that error point's window; a
   sequence that names no error point is refused.
 - **Output** (`{"command":"frames","data":{…}}`, one JSON object): `through_sequence`,
-  `evaluated_at_unix_ms`, `switches` (`dedup_error`, `dedup_lab`, `retention_enabled`);
+  `evaluated_at_unix_ms`, `switches` (`dedup_error`, `dedup_lab`; Workflow #513 A1 took out
+  `retention_enabled` with the retired switch, and the listing reads past that switch's row in a
+  fact an earlier actingd wrote);
   `totals` per class (`lab`, `error`, `resource`, `duplicate`, `default`): `frames`,
   `bytes`, and `due_now` (what the next sweep deletes), `to_move` (a Lab or error frame
   still at its object key), `in_folder` (found in `kept\` by the walk, whatever its class
@@ -1294,7 +1366,7 @@ between the two is found by the walk, and a frame found in both places counts
   source, surface, client, at_unix_ms, sequence}`: the first confirmation at or after its
   ingestion time, `client` being the identity card declared in its correlation (absent
   when none was).
-- **Refusals.** Usage errors are `invalid_arguments`. A ledger without the three
+- **Refusals.** Usage errors are `invalid_arguments`. A ledger without the two dedup
   switches in its latest `config.parameters.top_level` fact is
   `frame_switches_unavailable`; a frame file that cannot be stat'ed for a reason other
   than its absence is `frame_stat_failed`; a `host.kept_folder_cleared` fact that is not

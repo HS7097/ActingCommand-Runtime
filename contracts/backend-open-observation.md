@@ -103,7 +103,11 @@ The serde codec denies unknown fields and uses closed stage/status/source
 enums. Event sanitization requires a nonzero session generation and the matching
 phase/payload pair. Reports contain at most eight attempts and eight warnings,
 with explicit dropped counts; native detail uses the existing 1,024-byte UTF-8 boundary and
-truncation marker. Native details stay Sensitive. The public projection retains
+truncation marker. A native detail is cleaned as it is made: a control character other than
+`\n` `\r` `\t` becomes U+FFFD, and from the first word that marks a secret (`authorization:`,
+`bearer `, `password=`, `password:`, `secret=`, `secret:`, `token=`, `token:`, any ASCII case) on
+the text is dropped for `[redacted]` and marked truncated; a text that already passes the check is
+kept byte for byte. Native details stay Sensitive. The public projection retains
 typed metadata and removes native attempt text and the raw screen-size response.
 Historical lifecycle events decode with the new optional field absent. The
 legacy `runtime-events.schema.json` describes a separate legacy event protocol;

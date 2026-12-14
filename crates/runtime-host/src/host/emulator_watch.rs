@@ -5,6 +5,8 @@
 //! 5): the Runtime watches the emulators of its instances. WATCH-P (0.12.32, Alice's ruling 112:
 //! 「暂停中的实例，监视只看状态、不重启、不识别绑定，和「玩家持有」一样；恢复时照常检查」): for the
 //! watch, an instance's own scheduling pause holds its restarts and recognitions too (below).
+//! #480 PG-1 (0.12.72, the owner's requirement on board #480: after "pause all" the Runtime starts
+//! no emulator by itself): so does the global pause.
 //!
 //! - **Start and stop.** One watch thread per Runtime, started by actingd
 //!   (`RuntimeHost::start_emulator_watch`) right after the configured starts are enqueued; it
@@ -20,13 +22,15 @@
 //!   Android and an ADB port, as a discovery reads it). When it differs from the reading the
 //!   Runtime held, one `device_state_observed` record `emulator_watch_state_changed` (info) under
 //!   the instance. A failed read is `emulator_state_read_failed` (warning), once per failing
-//!   streak; the reading stays.
+//!   streak; the reading stays. Workflow #511 HOSTDESK-HELD: a poll reads every instance first
+//!   and requests the restarts and recognitions below only after the last read, so the first
+//!   start it requests does not place the emulator host program while its own reads run.
 //! - **Restarts (R3).** A configured instance (`start_emulator` on in effect at the poll, Workflow
 //!   #429 R-3: the file's value or an instruction's, read at every poll; its claim reads it once
 //!   more on its key) whose read shows no emulator
 //!   process, whose key no claim holds and on which no autostart or emulator control claim waits
-//!   (never two starts at once), is started again unless its own scheduling pause holds it
-//!   (WATCH-P, below; the global pause does not): `emulator_autostart_queued`
+//!   (never two starts at once), is started again unless a scheduling pause holds it, its own or
+//!   (#480 PG-1) the global one (WATCH-P, below): `emulator_autostart_queued`
 //!   (info, `count` 1), then one autostart claim marked `watch` (`emulator_autostart`), whose
 //!   Start and result are recorded and reported as every configured start's. At most
 //!   `emulator_control.restart_attempts` restarts of one instance within
@@ -39,7 +43,7 @@
 //!   not, whose read shows its emulator running with Android and an ADB port while the Runtime
 //!   holds its endpoint pending or bound to another port, under the same conditions as a restart
 //!   (key free, no autostart or emulator control claim waiting, not held stopped by IDLE-1),
-//!   unless its own scheduling pause holds it (WATCH-P), gets one autostart claim marked
+//!   unless a scheduling pause holds it (WATCH-P, PG-1), gets one autostart claim marked
 //!   `recognize` (`emulator_autostart_queued`,
 //!   `watch_kind` `recognize`): on its key the self-check's recognition (#411 A48) binds the
 //!   reported port, awaits the ADB baseline and opens input and capture, then the startup package
@@ -69,7 +73,12 @@
 //!   there, starting, binding and preparing nothing (its `watch_kind`, the same skip memory, so
 //!   once per revision with the polls' skips); the request it counted leaves its bound again
 //!   (`refund_watch_request`). The skip memory also counts the daemon start's configured start
-//!   and IDLE-1's wake (`SkippedStart`), each apart.
+//!   and IDLE-1's wake (`SkippedStart`), each apart. #480 PG-1 (0.12.72): the global pause holds
+//!   every one of them the same way, its skip `skip_reason` `global_paused`, once per global
+//!   pause revision, kind and instance (the memory keeps each reason apart, so a lifted and set
+//!   again global pause records again); an instance that both pauses hold records its own pause's
+//!   `instance_paused`. After the global resume the first poll restarts or recognizes as for any
+//!   instance.
 //! - **Blackouts** (Workflow #386 SR-4a3, `scheduling-blackout.md`, "Complete silence"): the
 //!   polls go on (a status read starts nothing). A configured instance found stopped inside a
 //!   blackout gets its one autostart claim as above, which the routine gate holds until the
@@ -113,8 +122,10 @@ pub(super) struct EmulatorWatch {
     recognitions_exhausted: BTreeSet<InstanceId>,
     /// WATCH-P (0.12.32): per instance, the revision of its own scheduling pause whose skipped
     /// restart and recognition were recorded, and which of the two were. PAUSE-AUTO (0.12.34):
-    /// also the daemon start's configured start and IDLE-1's wake (`SkippedStart`).
-    paused_skips: BTreeMap<InstanceId, PausedSkips>,
+    /// also the daemon start's configured start and IDLE-1's wake (`SkippedStart`). #480 PG-1
+    /// (0.12.72): per instance and reason, so the global pause's revision is kept apart from the
+    /// instance pause's.
+    paused_skips: BTreeMap<(InstanceId, WatchSkipReason), PausedSkips>,
     /// The instances whose last status read failed (reported once per failing streak).
     unreadable: BTreeSet<InstanceId>,
     /// Test only: the polls finished so far.
@@ -148,7 +159,8 @@ actingcommand_contract::outcome_vocabulary! {
     /// instance (vocabulary `emulator_autostart_skip_reason`, the `skip_reason` value of
     /// `emulator_autostart_skipped`).
     pub(super) enum WatchSkipReason: "emulator_autostart_skip_reason" {
-        /// The instance's own scheduling pause holds it, in any stage (Alice's ruling 112).
+        /// The instance's own scheduling pause holds it, in any stage (Alice's ruling 112); also
+        /// when the global pause holds it too (#480 PG-1).
         InstancePaused => "instance_paused",
         /// Workflow #429 R-7a (register §1.233): the instance's player hold holds it, in any
         /// phase; first before its own pause (R-7a §2.6). Registered with the contract; R-7b's
@@ -158,6 +170,14 @@ actingcommand_contract::outcome_vocabulary! {
         /// a claim requested while it was on met it off on its key, or IDLE-1's wake after
         /// `stop_emulator` found it off.
         StartEmulatorOff => "start_emulator_off",
+        /// #480 PG-1 (0.12.72; the owner's requirement on board #480): the global scheduling
+        /// pause holds it, a restored one included, and the instance carries no pause of its
+        /// own.
+        GlobalPaused => "global_paused",
+        /// #479 PERSON fix round 1 (since 0.12.116): no pause holds it, and a person's wait does:
+        /// the instance's `health.application.person_required`, or another member's of its device,
+        /// names a page, until a person's word ends the wait.
+        PersonRequired => "person_required",
     }
 }
 
@@ -227,6 +247,19 @@ enum RestartBudget {
 }
 
 impl EmulatorWatch {
+    /// Workflow #513 B1-3a: everything the watch keeps of `instance_id`, an instance removed while
+    /// the Runtime runs, as a start (with no restart, recognition or streak) holds nothing of it.
+    /// The watch reads the registered instances at each poll, so it watches it no more.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.restarts.remove(&instance_id);
+        self.exhausted.remove(&instance_id);
+        self.recognitions.remove(&instance_id);
+        self.recognitions_exhausted.remove(&instance_id);
+        self.paused_skips
+            .retain(|(instance, _), _| *instance != instance_id);
+        self.unreadable.remove(&instance_id);
+    }
+
     /// The bound of `kind` for `instance_id` at `now_ms`: the requests that left the window are
     /// dropped first; an allowed one is counted. EMU-BIND: restarts and recognitions are counted
     /// apart, each against `restart_attempts` within `restart_window_ms`.
@@ -279,19 +312,22 @@ impl EmulatorWatch {
         }
     }
 
-    /// WATCH-P (0.12.32): whether the skip of `start` for `instance_id`'s pause at `revision` is
-    /// the first of that revision, which marks it recorded. A new revision (the instance resumed
-    /// and paused again) starts over. PAUSE-AUTO (0.12.34): the daemon start's configured start
-    /// and IDLE-1's wake are counted apart from the watch's two kinds.
+    /// WATCH-P (0.12.32): whether the skip of `start` for `instance_id` under `hold` (its pause at
+    /// its revision) is the first of that revision, which marks it recorded. A new revision (the
+    /// instance resumed and paused again) starts over. PAUSE-AUTO (0.12.34): the daemon start's
+    /// configured start and IDLE-1's wake are counted apart from the watch's two kinds. #480 PG-1
+    /// (0.12.72): each reason keeps its own revision (the global pause's apart from the instance
+    /// pause's), so a lifted and set again global pause records again.
     fn first_paused_skip(
         &mut self,
         start: SkippedStart,
         instance_id: InstanceId,
-        revision: u64,
+        hold: AutomaticStartHold,
     ) -> bool {
+        let revision = hold.revision;
         let skips = self
             .paused_skips
-            .entry(instance_id)
+            .entry((instance_id, hold.reason))
             .or_insert(PausedSkips::new(revision));
         if skips.revision != revision {
             *skips = PausedSkips::new(revision);
@@ -380,7 +416,10 @@ impl HostShared {
     /// One poll at `now_ms` (R2): the emulator status of every discovery-bound instance, and
     /// (R3) the restart of a configured one found stopped. A failure the Runtime survives is
     /// recorded under its instance and the next instance goes on; one it does not survive is
-    /// returned.
+    /// returned. Workflow #511 HOSTDESK-HELD: every instance is read first; only then are the
+    /// restarts and recognitions the readings call for requested, each under its own conditions,
+    /// checked there as before. So no start the poll requests places the emulator host program
+    /// while the poll's own reads (the vendor's command line) still run.
     fn poll_emulators(&self, settings: &EmulatorWatchConfig, now_ms: u64) -> RuntimeHostResult<()> {
         // Workflow #429 R-3 (register §1.272): the instances whose `start_emulator` is on in
         // effect at this poll, each at its place in the start turn.
@@ -396,7 +435,18 @@ impl HostShared {
             })
             .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
             .collect::<Vec<_>>();
+        let mut readings = Vec::new();
         for (instance_id, alias) in watched {
+            if self.fatal.is_shutdown_requested() {
+                break;
+            }
+            match self.read_watched_emulator(instance_id, &alias) {
+                Ok(Some(state)) => readings.push((instance_id, alias, state)),
+                Ok(None) => {}
+                Err(error) => self.note_watch_failure(instance_id, error)?,
+            }
+        }
+        for (instance_id, alias, state) in readings {
             if self.fatal.is_shutdown_requested() {
                 break;
             }
@@ -404,15 +454,10 @@ impl HostShared {
                 .iter()
                 .find(|(_, configured, _)| *configured == instance_id)
                 .map(|(position, _, _)| *position);
-            match self.watch_emulator(instance_id, &alias, position, settings, now_ms) {
-                Ok(()) => {}
-                Err(error) if error.is_fatal() => return Err(error),
-                Err(error) => self.append_lifecycle_failure(
-                    RuntimeLifecycleFailureStage::OperationCleanup,
-                    RuntimeLifecycleFailure::Host(&error),
-                    self.emulator_watch_links(instance_id)?,
-                    None,
-                )?,
+            if let Err(error) =
+                self.watch_emulator(instance_id, &alias, &state, position, settings, now_ms)
+            {
+                self.note_watch_failure(instance_id, error)?;
             }
         }
         #[cfg(test)]
@@ -423,8 +468,27 @@ impl HostShared {
         Ok(())
     }
 
-    /// One instance of a poll: its status read, and (R3) the restart of a configured instance
-    /// (its place in the configuration `position`) found stopped; R4: an instance without
+    /// A failure of one instance's part of a poll: one the Runtime does not survive is returned;
+    /// any other is recorded under the instance, and the poll goes on.
+    fn note_watch_failure(
+        &self,
+        instance_id: InstanceId,
+        error: RuntimeHostError,
+    ) -> RuntimeHostResult<()> {
+        if error.is_fatal() {
+            return Err(error);
+        }
+        self.append_lifecycle_failure(
+            RuntimeLifecycleFailureStage::OperationCleanup,
+            RuntimeLifecycleFailure::Host(&error),
+            self.emulator_watch_links(instance_id)?,
+            None,
+        )
+    }
+
+    /// One instance of a poll, its status read `state` (HOSTDESK-HELD: made with every other
+    /// instance's before this): (R3) the restart of a configured instance (its place in the
+    /// configuration `position`) found stopped; R4: an instance without
     /// `start_emulator` is never started. EMU-BIND (0.12.28): an instance, configured or not,
     /// found running with Android and an ADB port while the Runtime holds its endpoint pending or
     /// bound to another port is recognized (`recognize_watched_emulator`); EMU-BIND fix 1
@@ -432,20 +496,20 @@ impl HostShared {
     /// is idle (`unprepared_on_reported_port`, `instance_key_idle`). WATCH-P (0.12.32, Alice's
     /// ruling 112): an instance its own scheduling pause holds, in any stage, is read as every
     /// instance, but gets neither; the skip is recorded once per pause revision and kind
-    /// (`skip_start_for_hold`; PAUSE-AUTO, 0.12.34: asked through `automatic_start_hold`).
+    /// (`skip_start_for_hold`; PAUSE-AUTO, 0.12.34: asked through `automatic_start_hold`). #480
+    /// PG-1 (0.12.72): so does an instance the global pause holds.
     fn watch_emulator(
         &self,
         instance_id: InstanceId,
         alias: &str,
+        state: &InstanceState,
         position: Option<usize>,
         settings: &EmulatorWatchConfig,
         now_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let Some(state) = self.read_watched_emulator(instance_id, alias)? else {
-            return Ok(());
-        };
         // PAUSE-AUTO (0.12.34): the one question of every automatic start
-        // (`automatic_start_hold`); for the watch it is WATCH-P's instance pause, in any stage.
+        // (`automatic_start_hold`): WATCH-P's instance pause, in any stage, or (#480 PG-1) the
+        // global pause.
         let held = self.automatic_start_hold(alias, EmulatorWatchLocation::Watch)?;
         if !state.process_started {
             return match (position, held) {
@@ -461,8 +525,8 @@ impl HostShared {
                 }
             };
         }
-        if self.needs_recognition(instance_id, &state)?
-            || (self.unprepared_on_reported_port(instance_id, alias, &state)?
+        if self.needs_recognition(instance_id, state)?
+            || (self.unprepared_on_reported_port(instance_id, alias, state)?
                 && self.instance_key_idle(instance_id)?)
         {
             return match held {
@@ -481,7 +545,8 @@ impl HostShared {
     }
 
     /// WATCH-P (0.12.32, Alice's ruling 112): the restart or recognition the watch does not
-    /// request because `hold` (the instance's own pause) holds it. No claim, no count against
+    /// request because `hold` (the instance's own pause, or since #480 PG-1 the global pause)
+    /// holds it. No claim, no count against
     /// the bound of its kind and no used-up record. PAUSE-AUTO (0.12.34, Alice's ruling 117 A):
     /// also the configured start the daemon start does not request, and the wake after
     /// `stop_emulator` IDLE-1 does not queue (`start`). The first skip of the revision and
@@ -512,7 +577,7 @@ impl HostShared {
             lock(&self.emulator_watch, EmulatorWatchLocation::Watch)?.first_paused_skip(
                 start,
                 instance_id,
-                hold.revision,
+                hold,
             ),
         )
     }
@@ -667,7 +732,7 @@ impl HostShared {
     }
 
     /// R3: the restart of a configured instance whose emulator the poll found stopped and that no
-    /// pause of its own holds (WATCH-P; the caller asks). Never while a claim holds its key or an
+    /// pause holds (WATCH-P, PG-1; the caller asks). Never while a claim holds its key or an
     /// autostart or emulator control claim waits for it (never two starts at once), and within the
     /// bound.
     fn restart_watched_emulator(
@@ -686,7 +751,7 @@ impl HostShared {
 
     /// EMU-BIND (0.12.28): the recognition of an instance whose emulator the poll found running
     /// with Android and an ADB port while the Runtime holds its endpoint pending or bound to
-    /// another port and that no pause of its own holds (WATCH-P; the caller asks), under the same
+    /// another port and that no pause holds (WATCH-P, PG-1; the caller asks), under the same
     /// conditions and bound as a restart, counted apart: one autostart claim marked `recognize`
     /// (`request_watch_recognition`), which starts and stops nothing. `position` is the
     /// instance's place in the configuration, if it names `start_emulator`.
@@ -861,5 +926,51 @@ impl HostShared {
             let left = deadline.checked_duration_since(Instant::now())?;
             watch = self.emulator_watch_polled.wait_timeout(watch, left).ok()?.0;
         }
+    }
+}
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// EMU-HANG H4, tests: `restarts` restarts and `recognitions` recognitions of the watch counted
+    /// for `alias` in its window now, as its polls count the requests they make.
+    pub(crate) fn count_watch_requests_for_test(
+        &self,
+        alias: &str,
+        restarts: usize,
+        recognitions: usize,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(EmulatorWatchLocation::Watch)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let now_ms = shared.monotonic_ms()?;
+        let mut watch = lock(&shared.emulator_watch, EmulatorWatchLocation::Watch)?;
+        watch
+            .restarts
+            .entry(instance_id)
+            .or_default()
+            .extend(std::iter::repeat_n(now_ms, restarts));
+        watch
+            .recognitions
+            .entry(instance_id)
+            .or_default()
+            .extend(std::iter::repeat_n(now_ms, recognitions));
+        Ok(())
+    }
+
+    /// EMU-HANG H4, tests: the restarts and the recognitions the watch counts for `alias` in its
+    /// window, as a person's emulator control clears them.
+    pub(crate) fn watch_requests_for_test(&self, alias: &str) -> RuntimeHostResult<(usize, usize)> {
+        let shared = self.shared_ref(EmulatorWatchLocation::Watch)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let watch = lock(&shared.emulator_watch, EmulatorWatchLocation::Watch)?;
+        let count = |requests: &BTreeMap<InstanceId, VecDeque<u64>>| {
+            requests.get(&instance_id).map_or(0, VecDeque::len)
+        };
+        Ok((count(&watch.restarts), count(&watch.recognitions)))
     }
 }

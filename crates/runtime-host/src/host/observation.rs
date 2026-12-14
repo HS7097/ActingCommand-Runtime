@@ -35,6 +35,13 @@ struct ObserveMarker {
 }
 
 impl ObserveMarks {
+    /// Workflow #513 B1-3a: the latest observe frames of `instance_id`, an instance removed while
+    /// the Runtime runs, as a start (with none) holds none.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.latest
+            .retain(|(instance, _), _| *instance != instance_id);
+    }
+
     fn marker(&self, key: (InstanceId, bool), current: &ObserveMark) -> Option<ObserveMarker> {
         let previous = self.latest.get(&key)?;
         let gap = current
@@ -113,6 +120,8 @@ fn runtime_capture_backend(
         CaptureBackendName::DroidcastRaw => Ok(RuntimeCaptureBackend::DroidcastRaw),
         CaptureBackendName::NemuIpc => Ok(RuntimeCaptureBackend::NemuIpc),
         CaptureBackendName::Scrcpy => Ok(RuntimeCaptureBackend::Scrcpy),
+        // Workflow #479 F-3a: an iOS handset's frame (`runtime-client` 13).
+        CaptureBackendName::AcibScreenCapture => Ok(RuntimeCaptureBackend::AcibScreenCapture),
     }
 }
 
@@ -150,6 +159,12 @@ impl HostShared {
             self.events
                 .request_links(request, Some(resolved.instance_id()), None, None),
             EventAction::RuntimeReadonlyObserve,
+        )?;
+        // Workflow #479 F-2 fix round 1: before the admission, as at every capture.
+        self.refuse_device_system_without_backend(
+            instance_alias,
+            super::lease::DeviceOperation::Capture,
+            ContractLocation::ObserveReadonly,
         )?;
         self.append_scheduler_admitted(request, &resolved, None)?;
         let completed =
@@ -195,6 +210,12 @@ impl HostShared {
             self.events
                 .request_links(request, Some(resolved.instance_id()), None, None),
             EventAction::RuntimeCaptureSequence,
+        )?;
+        // Workflow #479 F-2 fix round 1: before the admission, as at every capture.
+        self.refuse_device_system_without_backend(
+            instance_alias,
+            super::lease::DeviceOperation::Capture,
+            ContractLocation::CaptureSequence,
         )?;
         self.append_scheduler_admitted(request, &resolved, None)?;
         let mut observations = Vec::with_capacity(usize::from(spec.frame_count()));
@@ -248,9 +269,15 @@ impl HostShared {
             artifact_links = artifact_links.with_run_id(run_id);
         }
         let instance_guard = self.instance_guard(instance_id)?;
+        #[cfg(test)]
+        self.run_observation_guard_hook_for_test()?;
         // Workflow #369 Q-6: a read-only observe stays keyless; its guard pumps when dropped, so a
         // claim queued during the observe is granted right after it.
         let admission = self.lock_admission(&instance_guard, instance_id)?;
+        // Workflow #513 B1-3a (the coordinator's ruling 85): under the guard the instance is still
+        // registered; one removed while the observation waited for the guard (a removal holds it
+        // to its end) is `instance_unknown`, before any record of a capture and before the kernel.
+        self.require_physical_instance_id(instance_id)?;
         // Workflow #437 MAPP-1b: under the device's guard, a member of a device group of several
         // is not observed while another member holds the device.
         self.refuse_keyless_observation_of_group(
@@ -386,6 +413,17 @@ impl HostShared {
         owner: FrameOwner,
         admission: &MutexGuard<'_, ()>,
     ) -> Result<CompletedReadonlyObservation, RequestFailure> {
+        // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a
+        // capture of an instance whose device system has no backend of it in this build is
+        // refused here, before it is requested or any backend of its stand-in registration is
+        // looked at: `capture_backend_open_failed` caused by `device_system_backend_missing`,
+        // denied; nothing is recorded or changed. Workflow #479 F-3a: an iOS handset's read-only
+        // capture has its backend (`acib`) and goes on.
+        self.refuse_device_system_without_backend(
+            instance_alias,
+            super::lease::DeviceOperation::Capture,
+            HostLocation::ExecuteCaptureBackend,
+        )?;
         self.require_business_capacity(links.clone())?;
         let requested_sequence = self
             .append_event(

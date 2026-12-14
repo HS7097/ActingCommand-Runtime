@@ -10,6 +10,12 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Workflow #434 LW-1 fix round 1: `core_ops::handed_refusal` and the parsers' `parse_refusal`,
+# which the walk of actinglab-mcp's `gate_434_lw1` runs; its dev-dependency turns it on. (Its
+# first reader, the deleted actingctl's #422 QR-2b gate, left with Workflow #434 LAB-7.)
+test-hooks = []
+
 [dependencies]
 actingcommand-contract = { workspace = true }
 # Workflow #434 LAB-1b: `process_probe`, moved with the shutdown wait `shutdown --wait` reads,

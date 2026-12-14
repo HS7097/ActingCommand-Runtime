@@ -37,6 +37,21 @@ impl HostShared {
         policy: RuntimeMonitorPolicy,
     ) -> Result<OperationSuccess, RequestFailure> {
         let resolved = self.resolve_instance(instance_alias)?;
+        // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a
+        // monitor captures on its own at each probe, so on an instance whose device system has no
+        // backend in this build it is refused here, as its capture would be, and no probe ever
+        // acts on that instance: nothing is recorded or changed.
+        if let Some(refused) = super::lease::device_system_refusal(
+            &resolved,
+            super::lease::DeviceOperation::MonitorCapture,
+            HostLocation::ConfigureMonitorRegistry,
+        ) {
+            return Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
         let links = self.append_client_command_intent(
             original,
             request,
@@ -48,6 +63,9 @@ impl HostShared {
             self.monitor_registry()?,
             HostLocation::ConfigureMonitorRegistry,
         )?;
+        if !registry.allows(instance_alias) {
+            return Err(self.monitor_alias_removed(links, EventAction::MonitorConfigure)?);
+        }
         let update = match registry.prepare_configure(
             instance_alias,
             policy,
@@ -86,6 +104,9 @@ impl HostShared {
             None,
         )?;
         let mut registry = lock(self.monitor_registry()?, HostLocation::ClearMonitorRegistry)?;
+        if !registry.allows(instance_alias) {
+            return Err(self.monitor_alias_removed(links, EventAction::MonitorClear)?);
+        }
         let update = match registry.prepare_clear(instance_alias) {
             Ok(update) => update,
             Err(error) => {
@@ -153,6 +174,39 @@ impl HostShared {
         })
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 85): the registry no longer admits the
+    /// request's alias, an instance being removed (its monitor cleared on record and its alias
+    /// retired before it leaves the registered set): `instance_unknown`, Denied, its
+    /// `command.rejected` recorded, nothing of the monitor changed and the Runtime going on.
+    fn monitor_alias_removed(
+        &self,
+        links: EventLinksDraft,
+        action: EventAction,
+    ) -> Result<RequestFailure, RequestFailure> {
+        let event = self.append_event(
+            EventSeverity::Error,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            CommandPayloadDraft::rejected(
+                action,
+                DiagnosticCode::CommandRejected,
+                EffectDisposition::NotPerformed,
+                AuditInput::new(),
+            ),
+        )?;
+        Ok(RequestFailure::request(
+            RuntimeHostError::request(
+                RuntimeErrorCode::InstanceUnknown,
+                HostLocation::ValidateMonitorInstance,
+                RuntimeErrorCode::InstanceUnknown,
+            ),
+            RuntimeReceiptState::Denied,
+            Some(terminal(&event)),
+        ))
+    }
+
     fn monitor_mutation_failure(
         &self,
         links: EventLinksDraft,
@@ -177,11 +231,22 @@ impl HostShared {
 
     fn run_monitor_probe(&self, probe: &DueMonitorProbe) -> RuntimeHostResult<()> {
         let started_at_unix_ms = unix_ms_now()?;
-        let instance = self.monitor_instance(&probe.instance_alias)?;
+        // Workflow #513 B1-3a: a probe read due before its instance was removed while the Runtime
+        // runs (the removal retires the monitor's alias before the instance's registration, both
+        // under the instance's admission guard) finds the alias gone, before or under the guard:
+        // nothing is probed or recorded.
+        let instance = match self.monitor_instance(&probe.instance_alias) {
+            Ok(instance) => instance,
+            Err(_) if !self.monitor_admits(&probe.instance_alias)? => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let instance_guard = self
             .instance_guard(instance.instance_id())
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
+        if !self.monitor_admits(&probe.instance_alias)? {
+            return Ok(());
+        }
         if instance.provenance() != ExecutionBackendProvenance::PhysicalDevice {
             return Err(RuntimeHostError::fatal(
                 HostCode::FixtureMonitorScopeForbidden,
@@ -783,6 +848,11 @@ impl HostShared {
             }
             Err(_) => Ok(()),
         }
+    }
+
+    /// Workflow #513 B1-3a: whether the monitor registry still admits `instance_alias`.
+    fn monitor_admits(&self, instance_alias: &str) -> RuntimeHostResult<bool> {
+        Ok(lock(self.monitor_registry()?, HostLocation::ReadDueMonitors)?.allows(instance_alias))
     }
 
     fn monitor_instance(&self, instance_alias: &str) -> RuntimeHostResult<RegisteredInstance> {

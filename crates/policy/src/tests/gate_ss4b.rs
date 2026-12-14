@@ -665,6 +665,7 @@ fn ran(task_id: &str, at: u64, terminal_state: TaskTerminalState) -> TaskRuntime
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -767,6 +768,7 @@ fn refresh_inputs() -> FactRefreshInputs {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }],
         instance_facts_loaded_at_unix_ms: Some(TOP - DAY_MS),
         instance_holds: BTreeMap::new(),

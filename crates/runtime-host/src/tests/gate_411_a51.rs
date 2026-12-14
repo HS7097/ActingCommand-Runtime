@@ -84,7 +84,7 @@ fn a51_t3_reads_the_writer_does_not_answer_in_time_latch_nothing() {
     let host = RuntimeHost::start(
         config(&root)
             .with_config_manifest(manifest())
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT),
         Arc::new(FakeProvider::one(
             "node.a",

@@ -667,10 +667,12 @@ fn completed(page: &str, executed_steps: u32, key: Option<&str>) -> ContainedTas
 }
 
 // P4 (S0 §3.2 rule 1, §1.4): both cards are closed, so the policy (`none_allowed`) admits nobody
-// and decides `empty`, with nothing unknown on the step's one frame. The step that declares
-// `on_empty` ends the run Completed on its own page with its key: its record holds the decision,
+// and decides `empty`, with nothing unknown on the step's frame. The step that declares `on_empty`
+// ends the run Completed on its own page with its key: its record holds the decision,
 // `unknown_check` with no unknown instance and no confirmation; its `StepFinished` names the list,
-// and no input, effect intent or completed effect follows.
+// and no input, effect intent or completed effect follows. Re-pinned by EMPTY-CONFIRM
+// (`contracts/selection-graph.md`, "Confirming a one-frame end"): the end is confirmed on the next
+// frame, whose decision is recorded too, so the step writes two alike records.
 #[test]
 fn l4b_run_an_on_empty_end_completes_the_run_on_the_step_page_with_its_key() {
     let task = admit(control(None), on_empty_program(), false);
@@ -684,25 +686,28 @@ fn l4b_run_an_on_empty_end_completes_the_run_on_the_step_page_with_its_key() {
         [
             "step_started",
             "selection_evaluated",
+            "selection_evaluated",
             "step_finished",
             "finalizing"
         ]
     );
     let records = device.records();
-    let [record] = records.as_slice() else {
-        panic!("one decision record: {:?}", device.kinds());
+    let [first, confirming] = records.as_slice() else {
+        panic!("two decision records: {:?}", device.kinds());
     };
-    assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
-    assert_eq!(record.outcome_key, "card_empty");
-    assert_eq!(
-        record.unknown_check,
-        Some(TaskSelectionUnknownCheck {
-            unknown_instances: 0,
-            blocking: TaskSelectionBlocking::None,
-            upper_bound: TaskSelectionUpperBound::NoneUnknown,
-        })
-    );
-    assert_eq!(record.confirmation, TaskSelectionConfirmation::NotAttempted);
+    for record in [first, confirming] {
+        assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
+        assert_eq!(record.outcome_key, "card_empty");
+        assert_eq!(
+            record.unknown_check,
+            Some(TaskSelectionUnknownCheck {
+                unknown_instances: 0,
+                blocking: TaskSelectionBlocking::None,
+                upper_bound: TaskSelectionUpperBound::NoneUnknown,
+            })
+        );
+        assert_eq!(record.confirmation, TaskSelectionConfirmation::NotAttempted);
+    }
     assert!(
         device.traces.contains(&finished(0, "pick", LIST, None)),
         "{:?}",
@@ -717,7 +722,8 @@ fn l4b_run_an_on_empty_end_completes_the_run_on_the_step_page_with_its_key() {
 // S0 §1.4 (run) for a phased route: the first stage taps from the home page into the list and
 // completes; the select step of the second stage ends empty. Its `StepFinished` names the list
 // with its stage not completed, and the run is Completed there, mid-stage, with the `on_empty`
-// key and both steps counted; the only input is the first stage's tap.
+// key and both steps counted; the only input is the first stage's tap. Re-pinned by EMPTY-CONFIRM:
+// the end is recorded on the step's frame and again on the frame that confirmed it.
 #[test]
 fn l4b_run_an_on_empty_end_completes_a_phased_route_mid_stage() {
     let mut program = task_program(vec![
@@ -741,6 +747,7 @@ fn l4b_run_an_on_empty_end_completes_a_phased_route_mid_stage() {
             "effect_completed",
             "step_finished",
             "step_started",
+            "selection_evaluated",
             "selection_evaluated",
             "step_finished",
             "finalizing"
@@ -1003,9 +1010,12 @@ fn l4b_run_expect_identity_of_a_step_that_did_not_choose_fails_no_choice() {
 
 // S0 §1.4 and row L4b ("an `on_empty` end with resource readings on `from` reads them from the
 // last viewport"), with Workflow #384 D2-S2's hand-off: a reading mark on the select step's page.
-// The run reaches the list on its one captured frame, hands that frame to recognition, and the
+// The run reaches the list on its first captured frame, hands that frame to recognition, and the
 // select step on it ends empty; the frame's reading (the count, 42) is joined before `Finalizing`
-// and the run ends with the `on_empty` key.
+// and the run ends with the `on_empty` key. Re-pinned by EMPTY-CONFIRM
+// (`contracts/selection-graph.md`, "Confirming a one-frame end"): the end is confirmed on a second
+// frame of the list, recorded too; that frame, as a selected candidate's confirmation frame, is
+// handed to no reading, so the one frame handed off is still the step's own, the first.
 #[test]
 fn l4b_run_an_on_empty_end_publishes_the_reading_of_its_page() {
     let mut program = on_empty_program();
@@ -1027,18 +1037,32 @@ fn l4b_run_an_on_empty_end_publishes_the_reading_of_its_page() {
             "reading_frame",
             "step_started",
             "selection_evaluated",
+            "selection_evaluated",
             "step_finished",
             "readings",
             "finalizing"
         ]
     );
-    // The step decided on the run's one captured frame, which is the frame handed off.
-    assert_eq!(device.pages(), ["list"]);
-    let last = device.shown.last().expect("a captured frame").0;
+    // The step decided on the run's first captured frame, which is the frame handed off; the
+    // second is the confirmation frame.
+    assert_eq!(device.pages(), ["list", "list"]);
+    let handed_off = device.shown.first().expect("a captured frame").0;
     assert!(
         device
             .traces
-            .contains(&ContainedTaskTrace::ResourceReadingFrame { captured_at: last }),
+            .contains(&ContainedTaskTrace::ResourceReadingFrame {
+                captured_at: handed_off
+            }),
+        "{:?}",
+        device.traces
+    );
+    assert_eq!(
+        device
+            .traces
+            .iter()
+            .filter(|trace| matches!(trace, ContainedTaskTrace::ResourceReadingFrame { .. }))
+            .count(),
+        1,
         "{:?}",
         device.traces
     );
@@ -1057,7 +1081,7 @@ fn l4b_run_an_on_empty_end_publishes_the_reading_of_its_page() {
     let [(captured_at, readings, misses)] = joined.as_slice() else {
         panic!("one joined frame: {:?}", device.traces);
     };
-    assert_eq!(*captured_at, last);
+    assert_eq!(*captured_at, handed_off);
     assert_eq!(*misses, 0);
     assert_eq!(
         readings

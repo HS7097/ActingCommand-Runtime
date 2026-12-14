@@ -157,9 +157,77 @@ pub struct ExecutionFailureContext {
     input_check_stop: Option<actingcommand_device::InputCheckStop>,
     /// #402 HS-3: why a paired Nemu open found no application index, when it refused for that.
     nemu_app_index_problem: Option<actingcommand_device::NemuAppIndexProblem>,
+    /// Workflow #463 KB-1 fix round 1 (R2): the backend refused the input before it sent
+    /// anything, because it does not perform it (the primary device failure's).
+    input_unsupported: bool,
+    /// Workflow #479 F-2: the provider refused the operation before anything was opened, because
+    /// this build has no backend for it on the instance's device system (the primary device
+    /// failure's).
+    device_system_unsupported: bool,
+    /// Workflow #479 F-3a: why an iOS handset's capture through `acib` took no frame (the primary
+    /// device failure's).
+    ios_capture: Option<actingcommand_device::IosCaptureFailure>,
+    /// Workflow #479 F-3a: the capture backend refused the picture it took as no frame and stays
+    /// open holding nothing, so the capture closes no session (the primary device failure's).
+    frame_refused: Option<actingcommand_device::FrameRefusal>,
+    /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed (the
+    /// primary device failure's).
+    ios_application: Option<actingcommand_device::IosApplicationFailure>,
+    /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused (the
+    /// primary device failure's).
+    ios_input: Option<actingcommand_device::IosInputFailure>,
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed an iOS handset's
+    /// gesture whose press is not known to have ended failed (the primary device failure's).
+    ios_input_release: Option<actingcommand_device::IosInputFailure>,
 }
 
 impl ExecutionFailureContext {
+    /// Workflow #479 IOS-RUN: why the iOS handset's input this failure ended failed, when it was
+    /// one (`DeviceError::ios_input_failure`).
+    pub const fn ios_input_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
+        self.ios_input
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed the iOS handset's
+    /// gesture this failure ended failed, when it did (`DeviceError::ios_input_release_failure`).
+    pub const fn ios_input_release_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
+        self.ios_input_release
+    }
+
+    /// Workflow #479 IOS-APP: why the iOS handset's application command this failure ended failed,
+    /// when it was one (`DeviceError::ios_application_failure`).
+    pub const fn ios_application_failure(
+        &self,
+    ) -> Option<actingcommand_device::IosApplicationFailure> {
+        self.ios_application
+    }
+
+    /// Workflow #479 F-3a: why the iOS handset's capture this failure ended took no frame, when it
+    /// was one (`DeviceError::ios_capture_failure`).
+    pub const fn ios_capture_failure(&self) -> Option<actingcommand_device::IosCaptureFailure> {
+        self.ios_capture
+    }
+
+    /// Workflow #479 F-3a: why the capture backend refused its picture as no frame, when it did
+    /// (`DeviceError::frame_refused`): the backend stays open and the session is kept.
+    pub const fn frame_refused(&self) -> Option<actingcommand_device::FrameRefusal> {
+        self.frame_refused
+    }
+
+    /// Workflow #479 F-2: whether the provider refused the operation this failure ended before
+    /// anything was opened, because this build has no backend for it on the instance's device
+    /// system (`DeviceError::device_system_unsupported`, an iOS handset).
+    pub const fn device_system_unsupported(&self) -> bool {
+        self.device_system_unsupported
+    }
+
+    /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R2 of 11-16): whether the input
+    /// backend refused the input this failure ended before it sent anything, because it does not
+    /// perform it (`DeviceError::input_unsupported`): nothing was performed.
+    pub const fn input_unsupported(&self) -> bool {
+        self.input_unsupported
+    }
+
     /// #402 HS-3: why the paired Nemu open this failure ended found no application index, when
     /// the provider refused it for that.
     pub const fn nemu_app_index_problem(
@@ -240,6 +308,15 @@ impl ExecutionFailureContext {
 
     pub fn with_native_detail(mut self, detail: LifecycleNativeDetail) -> Self {
         self.native_detail = Some(Box::new(detail));
+        self.native_detail_is_device_message = false;
+        self
+    }
+
+    /// REC-CONTENT (Runtime host): this context without its native detail, for a failure whose
+    /// record the ledger's content check refused and that is handed on without that text. Every
+    /// other member, the recording identity included, stays.
+    pub fn without_native_detail(mut self) -> Self {
+        self.native_detail = None;
         self.native_detail_is_device_message = false;
         self
     }
@@ -517,6 +594,13 @@ impl ExecutionKernelError {
                 capture_open: error.capture_open_failure().cloned().map(Box::new),
                 input_check_stop: error.input_check_stop(),
                 nemu_app_index_problem: error.nemu_app_index_problem(),
+                input_unsupported: error.input_unsupported(),
+                device_system_unsupported: error.device_system_unsupported(),
+                ios_capture: error.ios_capture_failure(),
+                frame_refused: error.frame_refused(),
+                ios_application: error.ios_application_failure(),
+                ios_input: error.ios_input_failure(),
+                ios_input_release: error.ios_input_release_failure(),
                 causes,
                 resources: error
                     .resource_contributions()
@@ -659,6 +743,15 @@ impl ExecutionKernelError {
     }
     pub const fn resource_quiescence(&self) -> Option<ResourceQuiescence> {
         self.resource_quiescence
+    }
+    /// Workflow #479 F-3a fix round 1: whether this failure is a picture its backend refused as no
+    /// frame ([`ExecutionFailureContext::frame_refused`]) and leaves no resource unconfirmed. Only
+    /// such a failure keeps its session and closes nothing (the kernel, the session's worker and
+    /// the host's close read this one test); one that carries the mark beside an unconfirmed
+    /// resource is an unconfirmed resource and is handled as one.
+    pub fn frame_refused_holding_nothing(&self) -> bool {
+        self.lifecycle.frame_refused().is_some()
+            && self.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
     }
     pub const fn resource_count(&self) -> u16 {
         self.resource_count

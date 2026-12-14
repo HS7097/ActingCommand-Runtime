@@ -20,6 +20,14 @@
         "classes": ["pack_logic_mismatch"]
       },
       {
+        "id": "foreground_lost",
+        "stages": ["stability_warnings"],
+        "codes": ["application_foreground_unknown"],
+        "count": 3,
+        "window_ms": 1800000,
+        "start_rung": 2
+      },
+      {
         "id": "stability_burst",
         "stages": ["stability_warnings"],
         "classes": ["stability_warning", "environment_fault"],
@@ -306,7 +314,9 @@
         "perf_hold_expired",
         "cost_commit_time_insufficient",
         "contained_task_paused",
-        "contained_task_application_update_required"
+        "contained_task_application_update_required",
+        "contained_task_person_required",
+        "contained_task_maintenance"
       ],
       "max_per_occurrence": 2,
       "resume_stage": "s2",
@@ -349,7 +359,9 @@
       "expected_duration_ms": 60000
     },
     "suspension": {
-      "lift_check_min_interval_ms": 60000
+      "lift_check_min_interval_ms": 60000,
+      "break_in_runs": 20,
+      "break_in_ms": 604800000
     },
     "pack_admission": {
       "check_in_check_config": true,
@@ -386,6 +398,12 @@
     "device_group": {
       "switch_failure_cooldown_ms": 300000,
       "max_queue_wait_ms": 1800000
+    },
+    "unavailable_probe": {
+      "first_interval_ms": 60000,
+      "factor": 2,
+      "max_interval_ms": 1800000,
+      "attention_after_ms": 3600000
     }
   },
   "ledger_observer": {
@@ -502,7 +520,21 @@
     "watch_enabled": true,
     "watch_interval_ms": 60000,
     "restart_attempts": 3,
-    "restart_window_ms": 1800000
+    "restart_window_ms": 1800000,
+    "start_commit_reserve_bytes": 17179869184,
+    "start_spacing_ms": 30000,
+    "relief_commit_bytes": 6442450944,
+    "relief_confirm_ms": 30000,
+    "start_ramp_ms": 300000,
+    "start_ramp_reserve_bytes": 6442450944,
+    "end_unstoppable_instance": true
+  },
+  "emulator_host": {
+    "next_start": "foreground",
+    "background_desktop": "ActingCommandHost",
+    "duplicate_confirm_ms": 5000,
+    "placement_spacing_ms": 600000,
+    "placement_wait_ms": 15000
   },
   "standard_packs": {
     "check_interval_ms": 60000,
@@ -533,6 +565,9 @@
     },
     "loading": {
       "mode": "off"
+    },
+    "smoothed_retry": {
+      "enabled": false
     }
   },
   "idle": {

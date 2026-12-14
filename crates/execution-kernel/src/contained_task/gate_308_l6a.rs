@@ -192,7 +192,7 @@ fn operation(value: Value) -> TaskOperation {
 
 fn refusal(end: &OfflineReplayEnd) -> &str {
     match end {
-        OfflineReplayEnd::Refused { outcome } => outcome.code().as_str(),
+        OfflineReplayEnd::Refused { outcome, .. } => outcome.code().as_str(),
         OfflineReplayEnd::Completed { .. } => panic!("expected a refused end, got {end:?}"),
     }
 }
@@ -510,5 +510,118 @@ fn l6a_t4_a_select_step_evaluates_the_facts_snapshot_at_the_instant_it_was_read(
         );
         assert_eq!(unselected.selection_now_unix_ms, Some(instant));
         assert_eq!(unselected.frames_read, 1);
+    }
+}
+
+// REPLAY-BIND test 4 (`contracts/selection-graph.md`, "Offline"): the replay binds every frame it
+// captures to an offline frame identity, and a package without a select over a scan answers what
+// it answered before: no frame identity reaches its answer. The completed replays above, of two
+// click steps (T-01), of a multi-frame consensus whose samples are now compared by their bound
+// geometry (T-03) and of a fixed-slot select whose decision record is confirmed on the next frame
+// (T-01 `--facts`), end and read the frames those tests pin, serialize no frame identity and answer
+// the same bytes twice.
+#[test]
+fn l6a_replay_bind_a_package_without_a_scan_answers_no_frame_identity() {
+    let mut two_steps = task(
+        vec![
+            operation(click("open_middle", "home", json!("middle"))),
+            operation(click("open_terminal", "middle", json!("terminal"))),
+        ],
+        json!("terminal"),
+        pack(false, None),
+    );
+    two_steps.entry_page = Some(RequiredEntryPages::single("neutral/home".to_owned()));
+    assert_answers_no_frame_identity(
+        "two click steps",
+        &two_steps,
+        || {
+            vec![
+                frame("home", READY),
+                frame("middle", READY),
+                frame("terminal", NOT_READY),
+            ]
+        },
+        no_facts,
+        (completed("neutral/terminal", 2), 3),
+    );
+
+    let sampled = task(
+        vec![operation(click("open_terminal", "home", json!("terminal")))],
+        json!("terminal"),
+        pack(true, None),
+    );
+    assert_answers_no_frame_identity(
+        "a multi-frame consensus",
+        &sampled,
+        || {
+            vec![
+                frame("home", READY),
+                frame("home", READY),
+                frame("terminal", NOT_READY),
+                frame("terminal", NOT_READY),
+            ]
+        },
+        no_facts,
+        (completed("neutral/terminal", 1), 4),
+    );
+
+    assert_answers_no_frame_identity(
+        "a fixed-slot select",
+        &select_task(),
+        || {
+            vec![
+                frame("home", READY),
+                frame("home", READY),
+                frame("terminal", NOT_READY),
+            ]
+        },
+        || snapshot_facts(PUBLISHED_AT + 500),
+        (completed("neutral/terminal", 1), 3),
+    );
+}
+
+// `task` replayed twice over `frames` with `facts`: the first replay ends with `end` after
+// `frames_read` frames and its answer holds no frame identity, and the second answers the first's
+// bytes.
+fn assert_answers_no_frame_identity(
+    case: &str,
+    task: &PreparedContainedTask,
+    frames: fn() -> Vec<Frame>,
+    facts: fn() -> OfflineReplayFacts,
+    (end, frames_read): (OfflineReplayEnd, usize),
+) {
+    let first = replay(task, frames(), facts());
+    assert_eq!(first.end, end, "{case}");
+    assert_eq!(first.frames_read, frames_read, "{case}");
+    let bytes = serde_json::to_vec(&first).expect("the answer's JSON");
+    let answer: Value = serde_json::from_slice(&bytes).expect("the answer's JSON");
+    let mut identities = Vec::new();
+    frame_identities(&answer, &mut identities);
+    assert!(identities.is_empty(), "{case}: {identities:?}");
+    let again = serde_json::to_vec(&replay(task, frames(), facts())).expect("the answer's JSON");
+    assert_eq!(again, bytes, "{case}");
+}
+
+// Every string of `value` spelled as a frame identity: `frame_` and 32 hexadecimal digits.
+fn frame_identities(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text)
+            if text.strip_prefix("frame_").is_some_and(|hex| {
+                hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) =>
+        {
+            found.push(text.clone());
+        }
+        Value::Array(items) => {
+            for item in items {
+                frame_identities(item, found);
+            }
+        }
+        Value::Object(members) => {
+            for member in members.values() {
+                frame_identities(member, found);
+            }
+        }
+        _ => {}
     }
 }

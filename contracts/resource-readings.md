@@ -53,6 +53,7 @@ file. The following is the member only, not a complete task:
 | `minimum_confidence_milli` | `1..=1000` | `InvalidValue` @ `…/minimum_confidence_milli` |
 | `valid_for_ms` | `1..=31_536_000_000` | `InvalidValue` @ `…/valid_for_ms` |
 | `agreement` | optional (Workflow #411 B1): `{"frames", "interval_ms", "k"?}`, `frames` `2..=5`, `interval_ms` `1..=1000`, and `k`, when present, equal to `frames`: a mark writes a fact, so every frame must read its value ("Kernel reading" below) | `InvalidValue` @ `…/agreement/frames`, `…/agreement/k`, `…/agreement/interval_ms`; `MissingField`, `InvalidType` and `UnknownField` at their member |
+| `when_seen` | optional (Workflow #506 S5, since 0.12.108): 1 to 4 entries of exactly `target_id` and `value`, the checks of the mark's page that stand for its number ("A check that stands for the number" below); only beside a `value` of type `unsigned_integer` whose `format` is not `current_capacity` or `clock_hms`; each `value` in `min..=max` | `InvalidValue` @ `…/when_seen` (count, a completion time, a format), `…/when_seen/<k>/target_id`, `…/when_seen/<k>/value`; `MissingField`, `InvalidType` and `UnknownField` at their member; a mark whose `min` exceeds its `max` is refused at `…/value/min` before any entry or word is judged (fix round 1); before any input `contained_task_resource_reading_invalid` `<id>:<reason>` naming `…/when_seen/<k>/target_id`, the reason one of `seen_target_repeated`, `seen_target_mark_target`, `seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` (the four of fix round 1 and two of the first build) or `seen_target_no_confidence` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 Wrong JSON types are `InvalidType` and absent members `MissingField` at their own pointer. The
@@ -138,6 +139,70 @@ a countdown the screen shows, the time left until some work is done. Its `value`
   (`resource.<…>.ready.<name>`) and lists the counter prefixes its daily resets clear (model
   D-10, data side).
 
+### A check that stands for the number
+
+Workflow #506 S5 (register §1.571; `package` revision 35, since 0.12.108). After a purchase the
+owner wants the real numbers read back, "sold out" included as an explicit 0. A screen shows that
+nothing is left in one of four ways: a word or a short phrase where the number stands, which the
+number's dictionary reads (`words`, [ocr-fields.md](ocr-fields.md), the paragraph of Workflow
+#506 S5); a stamp or a ribbon over the item's picture, or a grey veil over the whole card, which
+no text read can see and a check of the page can; or the card leaving the list, which a list read
+by identity already reads as no row. A mark says which check stands for which number:
+
+```json
+"when_seen": [{ "target_id": "check/left_none", "value": 0 }]
+```
+
+- **Declaration.** 1 to 4 entries, the table above. Before any input the Runtime refuses an entry
+  whose target is not one the declaration of the mark's page names (as a required, an `any_of`,
+  an optional or a forbidden target: `seen_target_not_of_page`), so it is evaluated on the very
+  frame the mark reads, and one that is not exactly one template, OCR or NN target, the kinds
+  whose evaluation gives a confidence the reading can carry (`seen_target_no_confidence`); each
+  refusal is `contained_task_resource_reading_invalid` with the detail `<id>:<reason>` and the
+  declaration issue at `/resource_readings/<i>/when_seen/<k>/target_id`, as the mark's own target
+  is checked.
+- **A constant reading is refused** (fix round 1), each with its reason, before the two above and
+  in this order: an entry that names the same target as an earlier entry
+  (`seen_target_repeated`); an entry that names the mark's own `target_id`, whose read the check
+  would stand beside (`seen_target_mark_target`); then, of a target the page's declaration names,
+  one that every declaration of the page requires (in `required`, or alone in an `any_of`
+  group), which passes on every frame of the page, so that the text would never be read
+  (`seen_target_required`), and one that each forbids, which never passes
+  (`seen_target_forbidden`). A check stands only where its verdict can go either way: an
+  `optional` target, or one of an `any_of` group of two or more.
+- **A check counts as seen by its own pass rule** (fix round 1, the rule of both forms): the
+  reading it gives carries the check's score where the check has one and none where it has none;
+  a page's reading mark, whose value is published as a fact and must carry a score, refuses a
+  check that has none (`seen_target_no_confidence`), and that difference is deliberate. A card's
+  integer may stand on such a check and then carries no confidence
+  ([business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a
+  number").
+- **Judging.** On each frame the mark reads (its handed-off frame and, with an agreement, each
+  frame its agreement reads), the recognition evaluates the checks in their order, before the
+  mark's text, until one passes. The first that passes holds: the reading is its `value`, checked
+  against the range as every reading is (`out_of_range`), at the confidence the check's
+  evaluation gives (a template's score, an OCR result's confidence, an NN target's selected score,
+  converted to milli as a feature's is; `confidence_missing` when it gives none), and the mark's
+  text is not read on that frame. Only a check that passed gives a reading, so a template check's
+  is always its score; the 1000 less its score that a template check that did not pass carries as
+  a card's `passed` feature plays no part here. The mark's `minimum_confidence_milli` is the floor
+  of its text's read; a check passes by its own declared threshold. Where none passes, the text is
+  read and judged as before.
+- **A check that cannot be judged.** A check whose evaluation fails (its region cannot be placed,
+  its provider fails) counts as not seen, and the next entry, then the text, is judged: a number
+  that is readable is still read, and a number hidden under a stamp the check could not see fails
+  as it does without the member (`invalid_integer` or the read's own problem). A failed check never
+  gives a number, and never fails the run. A card's check is judged otherwise: its failed
+  evaluation fails the card's projection, as every feature's does (register §1.571, fix round 1).
+- **Evidence.** Each check evaluated is recorded on its frame, at the join, before the mark's
+  text's evaluation: a task diagnostic target row of the phase `post_admission` that names the
+  check's id and its verdict (or, when its evaluation failed, a recognition error row of that
+  phase naming it). A reading given by a check has no OCR row of the mark's target on that frame;
+  one given by its text has the OCR row as before. The reading itself is an ordinary published
+  integer: the same `fact.published` record, `source_detector` and confidence member as any.
+- A Runtime before 0.12.108 refuses a mark that declares `when_seen` at its declaration gate
+  (`UnknownField` @ `/resource_readings/<i>/when_seen`).
+
 ### Version gate
 
 The family is accepted in task schema `0.8` and `0.9` only; in `0.3`–`0.7` it is
@@ -200,7 +265,8 @@ the frames it reaches their pages on:
   runtime's join timeout (`scheduling.fact_refresh.recognition_join_timeout_ms`, default
   10000; a runtime without the configuration waits until each recognition returns). Each mark's
   evaluation is recorded in the task diagnostic stream with the phase label `post_admission`, on
-  its frame, then the text is trimmed and parsed and the confidence converted. A reading holds
+  its frame (Workflow #506 S5: after the checks of its `when_seen` it evaluated, and not when one
+  of them passed), then the text is trimmed and parsed and the confidence converted. A reading holds
   when the parse succeeds and the confidence is present and at least `minimum_confidence_milli`.
   For each frame the kernel then records the in-memory trace `ContainedTaskTrace::ResourceReadings
   { captured_at, readings, unresolved }`: per reading that holds the declaration, the key it
@@ -230,11 +296,18 @@ the frames it reaches their pages on:
   instants they convert to (each frame's capture time plus the countdown it shows) lie within
   (`frames` - 1) × `interval_ms` + 1000 ms of one another, the latest minus the earliest;
   otherwise the miss is `no_agreement`. Its reading is the handed-off frame's countdown.
-- **A miss never fails the run.** Each mark that gave no reading is the warning
+- **A mark's miss never fails the run.** Each mark that gave no reading is the warning
   `contained_task_resource_reading_unresolved` (`reading_id`, `fact_key`, `reading_problem`;
-  [Host](#host) writes it), the run settles as it would without the mark, and an earlier fact of
-  the key stays until its own expiry. A run that fails or is cancelled joins nothing and
-  publishes nothing.
+  [Host](#host) writes it, in the run's diagnostic stream and, MARK-LOUD, in the ledger and the
+  daemon's log when it is new for the mark: "A reading the run left unresolved" there), the run
+  settles as it would without the mark, and an earlier fact of the key stays until its own
+  expiry. READ-LOUD (`package` revision 46): this holds for a mark only; a list that gives no
+  reading fails its run unless it declares `on_unresolved: warn`
+  (section "A list that must be read whole" below). A run that fails or is cancelled joins nothing and
+  publishes nothing. Workflow #506 S5: a text that a declared word stands for, and a frame on
+  which a declared check passed, are no miss: each gives its number, a published integer as any
+  ("A check that stands for the number" above); a text no word declares stays
+  `invalid_integer`.
 - **A requested key set** (`PreparedContainedTask::run_for_reading_keys`; the scheduler's
   reading dispatch, D2-S4) reads only the marks of its keys (a mark that writes any key of the
   set, READ-1, gives all its readings). A `linear_steps` package whose path
@@ -254,8 +327,12 @@ the frames it reaches their pages on:
 Before any input, the Runtime refuses a package whose reading target is not one OCR target,
 locates text, or is marked personal by the projection metadata, with
 `contained_task_resource_reading_invalid` and the detail `<id>:<reason>` (`target_not_ocr`,
-`target_locates_text`, `target_personal`). A program that violates the declaration rules is
-refused with the same code and the rule's reason as detail; from Workflow #428 S168-4 (0.12.50) a
+`target_locates_text`, `target_personal`), and (Workflow #506 S5, "A check that stands for the
+number") an entry of `when_seen` with `seen_target_repeated`, `seen_target_mark_target`,
+`seen_target_not_of_page`, `seen_target_required`, `seen_target_forbidden` or
+`seen_target_no_confidence` at `/resource_readings/<index>/when_seen/<k>/target_id`. A program
+that violates the declaration rules is refused with the same code and the rule's reason as
+detail; from Workflow #428 S168-4 (0.12.50) a
 mark's own rule (`ResourceReadingDeclaration::validate`) is `<id>:<reason>`, the mark's id before
 its reason, and the rules of the marks together (their count, a repeated id or key) keep the
 reason alone.
@@ -286,12 +363,53 @@ began or after `Finalizing`, or readings after `Finalizing`
 (`contained_task_resource_reading_duplicate`), a trace without a frame to name
 (`contained_task_resource_reading_frame_missing`), one of another frame
 (`contained_task_resource_reading_frame_mismatch`), and a successful `Finalizing` before every
-handed-off frame is joined (`contained_task_finalizing_state_invalid`) poison the Runtime. The
+handed-off frame is joined (`contained_task_finalizing_state_invalid`) end that run alone with
+their code; they no longer poison the Runtime (since Runtime 0.12.149, a breach of the run's own
+account: [runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's own account"). The
 readings that held travel in memory on the run's terminal draft, frame by frame. Each mark that
 gave no reading is written at once as one task diagnostic row of kind `error`
 (`TaskDiagnosticErrorData::Recognition`, phase `post_admission`, the mark's `target_id`) whose
 `outcome` is the warning `contained_task_resource_reading_unresolved`, on its frame; a mark's
 evaluation is recorded on its frame too.
+
+**A reading the run left unresolved** (MARK-LOUD, since Runtime 0.12.161; the coordinator's ruling
+of 12-13). The diagnostic row above is written by every run and goes when its stream is evicted; a
+successful run also says it in the ledger and in the daemon's log, when something changed:
+
+- The host notes each reading the run judged: a mark on each frame it was read on, an adjustment's
+  amount on its confirmation ("Adjustments" below), a list (a `read_list` step's, by its
+  operation's id, or a field list's, by its id) where it was read. A reading judged more than once
+  in a run counts as read when any judgement read it, else as unresolved with the
+  `reading_problem` of its last miss. A reading the run did not judge (its page not reached, its
+  key not requested) is not noted.
+- Per instance, package and reading, the host keeps in memory the readings that the last
+  successful run that judged them left unresolved, each with its problem; a start keeps none.
+  After the success terminal is committed (`TerminalCommitted`, `success`) and before the run's
+  lease ends, the run's readings are compared with it and the memory takes them:
+  - a reading the run left unresolved that the host did not hold so (the last run read it, or the
+    Runtime has not held it unresolved since its start), or held with another `reading_problem`:
+    the run's one Warning `runtime.failed` record `contained_task_resource_reading_unresolved`,
+    under the run's links: `reading_id`, `fact_key` and `reading_problem` of the first such
+    reading, `reading_misses` (each `reading_id`, `fact_key` and `reading_problem`) every reading
+    the run left unresolved, `instance_id` (the instance's alias), `package_id`, `request_id` and
+    `operation` `run_contained_task`;
+  - a reading the run read that the host held unresolved: the run's one info `runtime.failed`
+    record `contained_task_resource_reading_recovered`, with the same values of those readings,
+    each `reading_problem` the problem its last miss gave;
+  - both, the warning first, when both happened; neither when the run leaves the same readings
+    unresolved with the same problems and reads none the host held unresolved.
+
+  Each record is also handed to the daemon's log, as its developer line (`WARN actingd: …`, or
+  `INFO actingd: …` for the info) and its `OUTCOME actingd:` line. After a restart every reading
+  still unresolved writes the warning once more.
+- A list that does not declare `on_unresolved: warn` fails its run at its miss ("A list that must
+  be read whole" below), so only a mark, an adjustment's amount and a list that warns reach a
+  success unresolved. A run that fails or is cancelled notes nothing and writes neither record, as
+  it publishes nothing.
+- Nothing else changes: the run still succeeds, its receipt, its terminal and the facts it
+  publishes are as above, the diagnostic row is written as before, and the Lab's
+  `unresolved_readings` still reads the stream. A record the ledger refuses stops the Runtime, as
+  every refused record does.
 
 **Run kinds.** A manual `task-run` and a policy dispatch both write. A startup package or a
 stuck-recovery return-home package that declares readings is refused after admission, before
@@ -369,7 +487,11 @@ observations of the frames they were read on, and the rejection is reported on i
 `task.completed` or `task.failed`.
 
 - Success: the frames' recognitions, `Finalizing` (`success`), `fact.published` once per
-  reading that held, `capture.summary_committed`, `TerminalCommitted` (`success`).
+  reading that held, `capture.summary_committed`, `TerminalCommitted` (`success`). MARK-LOUD:
+  then, when the run changed what the host holds unresolved ("A reading the run left unresolved"
+  above), its Warning `runtime.failed` (`contained_task_resource_reading_unresolved`) and its
+  info `runtime.failed` (`contained_task_resource_reading_recovered`), each only when due, before
+  the run's lease ends.
 - Refused in stage 2: `Finalizing` (`success`), the readings published before the refusal,
   `capture.summary_committed`, `TerminalCommitted` (`failure`). This is the same sequence as for
   a refused settlement projection.
@@ -393,14 +515,56 @@ For `contained_task_resource_reading_rejected`, the fact store code can be trace
 - `fact_observation_incomplete_refresh`: the key's active record came from an observation with
   other keys.
 - `fact_observation_in_future`: the Runtime clock is behind the device clock.
-- `fact_store_capacity_exceeded`: the count of active fact identities.
+- `fact_store_capacity_exceeded`: the count of the instance's own active facts against its bound
+  (since Workflow #498, 0.12.76: each instance's own bound, 224; [instance-fact-store.md](instance-fact-store.md),
+  "Capacity ledger"; before it the count of the host's fact identities against 256). The instance
+  was said to be near it first (`fact_store_capacity_share_reached`, a Warning `runtime.failed`
+  under the instance, at 80% of its bound).
+
+Since Workflow #498 (0.12.76) a refusal of the store itself (a record it refused at publication, or
+an adjustment's invalidation it refused) is also the `caused_by` link of the run's failure, on its
+`task.failed` terminal and its answer, so the ledger names the store's code beside the native
+detail; a record refused before it reached the store (`fact_observation_invalid`, an adjustment's
+base replaced) carries no such link, as before. Each refused run records its refusal once, on its
+own terminal; a scheduled run refused so settles as a failure of its task (`failure_streak`), never
+as a success.
 
 The detail `<id>:fact_observation_invalid` also names a reading that a fact record cannot hold.
 
 A refused run is a failed run for the policy (`failure_streak`). None of these codes triggers
 stuck recovery. `contained_task_resource_reading_unresolved` is no failure code since Workflow
-#384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above) and the run
-settles as it would without it; it adds nothing to `failure_streak`.
+#384 D2-S2: a mark that gives no reading is a warning (task diagnostic row above; MARK-LOUD, also
+the run's Warning `runtime.failed` after its terminal when it is new, which is no failure either)
+and the run settles as it would without it; it adds nothing to `failure_streak`. A list that
+gives no reading writes the same warning and then, unless it declares `on_unresolved: warn`, fails its run with
+`contained_task_list_reading_unresolved` (READ-LOUD; "A list that must be read whole" below).
+That code is none of the codes above, and unlike them it can start stuck recovery: its class is
+`pack_logic_mismatch`, so with the shipped triggers a scheduled run's failure on a physical
+instance starts the recovery ladder at its first rung, `return_home` (within the instance's
+cool-down window, the ladder is kept for the window's end), and its pair waits for that window to
+end. For the policy it is a failure that is rerun only, which repeating never pauses; "A list that
+must be read whole" says what follows it.
+
+**What the Lab shows of a miss** (Workflow #482 6a, 0.12.111). The Lab's `run show` and
+`standard-pack trial` answer an ended run's misses, read from its task diagnostic stream, as
+`unresolved_readings`: one row per `contained_task_resource_reading_unresolved` row, in the order
+the run wrote them, `step_index` (the step the run was in; absent outside a step) and then the
+warning's values (`reading_id`, `fact_key`, `reading_problem`, a list's `count`). An answer
+without a miss is unchanged; a stream that could not be read (larger than 8 MiB, evicted, a line
+of a miss that does not decode) is `unresolved_readings_unread` with the read's outcome. It only
+shows: the run's end, its failure count and a trial's record stay as they are.
+
+**What the Lab shows of a pass-over** (Workflow #482 K1-V, 0.12.113). The same read answers what
+the run's steps passed over as `passed_over`: one row per
+`contained_task_resource_reading_passed_over` row (a `read_list` step's list) and per
+`selection_passed_over` row (a select step, [selection-graph.md](selection-graph.md), "Passing
+over a name out of the dictionary") whose `count` is not 0, in the order the run wrote them:
+`step_index` as above, `step_kind` (`list` or `select`), then the note's values (`reading_id` and
+`fact_key`, or `pack_operation_id`; `count`; `passed_over_positions`, and a select step's
+`passed_over_slots`). A note that passed over nothing is not listed, and an answer without one is
+unchanged; a stream that could not be read, or a line of a step's start or of such a note that
+does not decode, is `passed_over_unread` with the read's outcome, as `unresolved_readings_unread`
+is.
 
 **Live pools.** Workflow #390 POOL-1 (forced compromise S-04): a `ledger_fact` pool takes its
 data from readings. A reading, or an adjustment write, of the key the pool observes in the
@@ -488,7 +652,8 @@ at least the OCR target's `minimum_confidence`.
     new value and the adjustment writes nothing. Without one, the key's record is dropped and
     the adjustment is `fact_adjustment_skipped` (`after_read_missing`).
   - With `amount`, in this order: an amount that gave no reading is
-    `contained_task_resource_reading_unresolved` (warning; `reading_id` is the adjustment's id)
+    `contained_task_resource_reading_unresolved` (warning; `reading_id` is the adjustment's id;
+    MARK-LOUD, a reading left unresolved as a mark's miss is, [Host](#host))
     and `fact_adjustment_skipped` (`amount_unresolved`), and the key's record is dropped; a
     reading of the key on the confirmation frame or later, or a current record observed after
     the confirmation or published after its step, is `newer_observation`; no current integer
@@ -574,7 +739,23 @@ facts (D2-S4). It is an ordinary task package that only navigates and reads.
   binding it cannot read or whose marks the configuration claims; the `recognition_packages`
   row of `config.subsystems` notes each such binding as `fact_reader_binding_ignored` (caused by
   its `fact_reader_binding_invalid`) and the start goes on. The scheduler's reading dispatch
-  checks the qualification again when it prepares the package (D2-S4).
+  checks the qualification again when it prepares the package (D2-S4). #503 PLACE-R (since
+  0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode the marks are read
+  again, the same way and each binding at its own location, at each check of the scheduler
+  workbench that finds the files of a game in use's packages changed
+  ([standard-pack-schedule.md](standard-pack-schedule.md), "The workbench reads the declarations
+  again"), so a placement that changes what a reader marks is read without a restart; a binding
+  whose marks cannot be read then binds no key, and every candidate that needs it says so
+  (`fact_refresh_unbound`, `package_unreadable`), as at a start. Nothing is recorded for the read.
+  Fix round 1: such a binding is read again at every later check of the workbench until its marks
+  read (a package half written while it was placed is bound at the next check); a read that fails
+  again records nothing more. **What the re-read does not do** (the coordinator's ruling of 11-29
+  on that round): it reads again the marks of the packages the start kept, and only those; it
+  does not apply the start's judgement of a binding whose marks write a key the configuration's
+  `policy.facts` also declares for the instance (`policy_fact_authority`), and it does not rewrite
+  the start's `recognition_packages` row of `config.subsystems`. So a package that gains such a key
+  by a placement binds it until the next start, which runs without the binding and notes it as
+  before; a binding the start ran without is not taken up again before the next start.
 - **Resource validation.** `package bundle --maintenance` adds one warning
   `recognition_pack_undeclared` (`package_id`) to its output's `warnings` for each pack that
   qualifies as a reader of a server (variant) that declares no `recognition` package. Only the
@@ -594,12 +775,20 @@ read one position per frame into the same fact. An OCR field never becomes a fac
 ([ocr-fields.md](ocr-fields.md)). **Status:** built by
 S168-4, `package` revision 8 ([component-interfaces.md](component-interfaces.md)); a Runtime
 before 0.12.50 refuses a package that declares one (`UnknownField` at
-`/operations/<i>/read_list`).
+`/operations/<i>/read_list`). Workflow #428 S168-LK (Runtime 0.12.78, [v012-register.md](v012-register.md)
+§1.500): a step of a `linear_steps` task may read a list too, declared, read, ended and published
+as here ([linear-steps.md](linear-steps.md), "List reading steps"), `package` revision 22; a
+Runtime before 0.12.78 refuses such a step at admission (`contained_task_linear_invalid`,
+`reason=read_list`). Workflow #503 LIST-A (Runtime 0.12.90, [v012-register.md](v012-register.md)
+§1.533): a reading may want only the keys its identity declares (`others: pass_over`, section "A
+list of the wanted keys only" below), `package` revision 27; a Runtime before 0.12.90 refuses the
+member at its declaration gate (`UnknownField` at `/operations/<i>/read_list/others`).
 
 ### Declaration
 
-A list is read by a step: an operation of a task schema `0.9` page-graph task whose effect is
-`read_list`, beside `click`, `application`, `select` and `wait`. The following is the operation
+A list is read by a step: an operation of a task schema `0.9` task whose effect is `read_list`,
+beside `click`, `application`, `select`, `wait` and, in a step plan, `key`; a page-graph task or
+(Workflow #428 S168-LK, since 0.12.78) a `linear_steps` task. The following is the operation
 only; the numbers and names are neutral examples, not values:
 
 ```json
@@ -616,16 +805,19 @@ only; the numbers and names are neutral examples, not values:
 
 | Member | Rule | Refusal @ pointer |
 | --- | --- | --- |
-| the effect | exactly one of `click`, `application`, `select`, `wait`, `read_list` (and, from Workflow #428 S168-5b, `judge`); task schema `0.9` only; a page-graph task (`navigable_route`, phased or not); the task declares `scheduling_outcome`; at most 16 `read_list` operations in a task | an older schema: `UnconsumedField` @ `/operations/<i>/read_list`; `linear_steps`: `contained_task_linear_invalid`, `reason=read_list`; no outcome: `MissingField` @ `/scheduling_outcome`; a 17th: `InvalidValue` @ `/operations` |
+| the effect | exactly one of `click`, `application`, `select`, `wait`, `read_list`, (from Workflow #428 S168-5b) `judge` and (Workflow #463 KP-1, a step plan's) `key`; task schema `0.9` only; a page-graph task (`navigable_route`, phased or not) or (Workflow #428 S168-LK, since 0.12.78) a `linear_steps` task, which checks these members first and then the rules of [linear-steps.md](linear-steps.md), "List reading steps"; the task declares `scheduling_outcome`; at most 16 `read_list` operations in a task | an older schema: `UnconsumedField` @ `/operations/<i>/read_list`; another effect, a `key` included (since 0.12.78, in either mode): `InvalidValue` @ `/operations/<i>/read_list`; no outcome: `MissingField` @ `/scheduling_outcome`; a 17th: `InvalidValue` @ `/operations` |
 | `to` | the `from` page: the step stays on its page | `InvalidValue` @ `/operations/<i>/to` |
-| `layout_id` | a `repeated_anchor` layout the task declares on the `from` page, whose `unknown_identity` is `reject` | `InvalidValue` @ `…/read_list/layout_id` |
-| `key_feature` | an `identity` feature of the layout; the scan's `identity_feature` | `…/read_list/key_feature` |
+| `layout_id` | a `repeated_anchor` layout the task declares on the `from` page, whose `unknown_identity` is `reject`. Workflow #503 LIST-D (since 0.12.99, `package` revision 31): a layout whose cards need more than 16 OCR and NN evaluations on one viewport (sixteen cards of two fields read on the card are 32) declares its own limit, `provider_evaluations`, 17 to 64, and its reading's step declares the time for it ([selection-graph.md](selection-graph.md), section Rules; [candidate-projection.md](candidate-projection.md), section Budgets) | `InvalidValue` @ `…/read_list/layout_id` |
+| `key_feature` | an `identity` feature of the layout; the scan's `identity_feature`. Its identity is read from text (`ocr_aliases`, a target at an offset) or, since 0.12.93 (Workflow #503 LIST-B, `package` revision 29), from pictures: a `repeated_anchor` layout's picture identity scored against the layout's pool (`icon_templates`, section "A list of cards identified by pictures" below) | `…/read_list/key_feature` |
 | `key_column` | a token `^[a-z][a-z0-9_]{0,31}$`: the row member that holds the business ID | `…/read_list/key_column` |
 | `columns` | 0 to 63 entries `{column, feature}`: `column` a token as `key_column`, distinct, never the `key_column`; `feature` a feature of the layout other than `key_feature`, each at most once, of value `passed` (a `boolean` column), `ocr_integer` (an `integer` column) or `identity` (a string column, the business ID it reads) | `…/read_list/columns/<j>/column`, `…/columns/<j>/feature` |
 | `fact_key` | starts with `inventory.list.`, satisfies the instance fact key rule, and is unique among every key the task writes (each mark's `fact_key` and `capacity_fact_key`, each other list, a field list's included) | `…/read_list/fact_key` |
 | `valid_for_ms` | `1..=31_536_000_000` | `…/read_list/valid_for_ms` |
-| `scan` | required: a select step's `scan` ([selection-graph.md](selection-graph.md), "Select step"), with every static check admission runs on it, but no `early_stop`: every position is read | `MissingField` @ `…/read_list/scan`; `early_stop`: `UnknownField` @ `…/scan/early_stop`; the static checks as a select step's |
+| `scan` | required: a select step's `scan` ([selection-graph.md](selection-graph.md), "Select step"), with every static check admission runs on it, but no `early_stop`: every position is read; so its `end` is required, which a select step's scan may leave out beside `early_stop` since Workflow #463 K-c (0.12.70); a `null` `end` is a missing one, as in a select step's scan (its fix round 1). Workflow #503 LIST-C (since 0.12.97, `package` revision 30): its `end` may write `require_stationary: true`, as a select step's (below, "An end that must also be stationary") | `MissingField` @ `…/read_list/scan`; `early_stop`: `UnknownField` @ `…/scan/early_stop`; no `end`, or a `null` one: `MissingField` @ `…/scan/end`; `require_stationary` written `false`: `InvalidValue`, as anything else but `true`: `InvalidType`, @ `…/scan/end/require_stationary`; another member of `end`: `read_list`, as every malformed scan; the static checks as a select step's |
 | `guard` | required, any guard a select step takes; judged on every viewport | `MissingField` @ `/operations/<i>/guard` |
+| `others` | optional (Workflow #503 LIST-A, since 0.12.90, `package` revision 27): the one word `pass_over` of a closed vocabulary, `null` being an absent member; a card the identity mapping marks none of the wanted keys then makes no row and does not make the list unread (section "A list of the wanted keys only" below). Without it every rule of this section is as before, byte for byte | another word: `InvalidValue` @ `…/read_list/others`; another type: `InvalidType` @ `…/read_list/others`; a Runtime before 0.12.90: `UnknownField` @ `…/read_list/others`; Workflow #503 LIST-B: `pass_over` over a picture identity whose pool holds no `other` entry, which could never pass a card over: admission's `read_list/others` |
+| `passed_over_fact_key` | optional (Workflow #482 K1-L, since 0.12.112, `package` revision 39), beside `others: pass_over` only, `null` being an absent member: the integer instance fact key the count of positions passed over is written under, beside the list read whole (section "How many were passed over" below); a mark's key rule (under `resource.` or `inventory.`, never under `inventory.list.`) and unique among every key the task writes, its own list's included | beside no `others`, under `inventory.list.`, outside a mark's key rule, or a key the task writes elsewhere (a mark's keys, another list's count): `InvalidValue` @ `…/read_list/passed_over_fact_key`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField` |
+| `on_unresolved` | optional (Workflow #482 6b, since 0.12.112, `package` revision 39): a word of a closed vocabulary, `null` being an absent member: `fail`, and (READ-LOUD, `package` revision 46) `warn`. A list that gives no reading fails its run at the step, absent or with `fail`; with `warn` it warns and the run goes on, as every list did before READ-LOUD (section "A list that must be read whole" below) | another word: `InvalidValue` @ `…/read_list/on_unresolved`; another type: `InvalidType`; a Runtime before 0.12.112: `UnknownField`; `warn` before READ-LOUD: `InvalidValue` |
 | the operation's other members | as the table "Members of a `read_list` step" below says | as that table says |
 | any other member of `read_list` | none | `UnknownField` @ `…/read_list/<member>` |
 
@@ -643,15 +835,15 @@ before the common operation checks (as it checks a wait step's members first), r
 | `from` | applies: the step's page, which is the page of its layout, so never `any` | the `layout_id` row above |
 | `to` | the `from` page | the `to` row above |
 | `read_list` | the effect | the rows above |
-| `click`, `application`, `select`, `wait`, `judge` | refused: exactly one effect | the first row above |
+| `click`, `application`, `select`, `wait`, `judge`, `key` | refused: exactly one effect (`key` since Workflow #428 S168-LK, 0.12.78, in either mode: a step plan admits a reading) | the first row above |
 | `guard` | required | the `guard` row above |
-| `when` | applies with its meaning ([resource-declarations.md](resource-declarations.md), "Task schema `0.9` candidate operations"): a step whose `when` does not hold is withdrawn and the page's next candidate is taken; it has not run, so the once-per-run rule below does not pass it over yet | as for every operation |
+| `when` | applies with its meaning ([resource-declarations.md](resource-declarations.md), "Task schema `0.9` candidate operations"): a step whose `when` does not hold is withdrawn and the page's next candidate is taken; it has not run, so the once-per-run rule below does not pass it over yet. A step plan refuses it as it refuses every step's ([linear-steps.md](linear-steps.md), `reason=when`) | as for every operation |
 | `retryable` | `false` or absent: the scan's moves are inputs, and a retry would repeat them | `true`: `InvalidValue` @ `/operations/<i>/retryable` |
 | `max_attempts`, `retry_interval_ms`, `on_error` | refused: the step is never retried, and after its moves the run does not recover within itself (section Reading) | `UnknownField` @ `/operations/<i>/<member>` |
 | `unguarded_trusted_coordinate`, `verify_template` | refused: the step declares its guard; `verify_template` is a click's source form of one | `UnknownField` @ `/operations/<i>/<member>` |
 | `expect_after`, `post_delay_ms`, `input_recheck`, `observation_window`, `on_guard_refused` | refused: the step confirms nothing after its moves (its end check is its evidence), has no tap to wait after or recheck, and a guard refusal on a viewport fails the scan | `UnknownField` @ `/operations/<i>/<member>` |
 | `max_runs`, `on_max_runs` | refused: the step runs once per run by its own rule (below) | `UnknownField` @ `/operations/<i>/<member>` |
-| `transition`, `optional` | refused: `linear_steps` members, and a list reading runs in a page graph | `UnknownField` @ `/operations/<i>/<member>` |
+| `transition`, `optional` | refused: `linear_steps` members, which a list reading takes in neither mode (since Workflow #428 S168-LK a step plan's reading too: it has no input whose intermediate state could be awaited, and its page is its list) | `UnknownField` @ `/operations/<i>/<member>` |
 | `threshold`, `method`, `mask`, `maskRange`, `rect_move`, `maa_task`, `maa_task_id` | refused by the gate's existing rule: only beside `verify_template`, which the step refuses | `UnconsumedField` @ the member |
 | `destructive` | refused, as on every operation | `UnconsumedField` @ the member |
 | `purpose`, `provenance`, `verified_live`, `effect` (the string member, not an effect), `timeout_ms`, `pre_delay_ms`, `pre_wait_freezes_ms`, `post_wait_freezes_ms`, `consumes`, `produces` | apply with their existing meaning: the gate checks their types and the kernel reads none of them (the scan paces its moves by its own `settle`); `purpose`, `consumes` and `produces` go to the step's primitive as for every operation ("Derived documents" below) | as for every operation |
@@ -684,7 +876,11 @@ against the recognition pack), and its other checks stand behind the gate's. A s
 stuck-recovery return-home or prerequisite
 package that declares one is refused as for readings
 (`contained_task_resource_reading_run_kind_unsupported`); a bound recovery entry and
-`recognize_only` take none.
+`recognize_only` take none. Workflow #428 S168-LK (since 0.12.78): a `linear_steps` task runs the
+same member checks first, in `TaskProgram::validate_linear` before its own rules, with the same
+refusals, and then the plan's rules ([linear-steps.md](linear-steps.md), "List reading steps");
+the references and the scan's static checks are the same; a step plan with a reading is no startup,
+return-home or prerequisite package either.
 
 Workflow #448 SBUD-1 (since 0.12.57; [v012-register.md](v012-register.md) §1.333): admission also
 compares the step's sampling with its scan's `max_ms`, capped by the task's `timeout_ms`, as for a
@@ -698,7 +894,9 @@ feature always makes compared. A larger need is refused with `recognition_sample
 operations are chosen without it, as for an operation whose `max_runs` 1 was reached with
 `on_max_runs` `next_candidate` ([README.md](README.md), "Per-run operation caps"). The static walk
 takes it as an edge from its page to the same page and then follows the page's next operation. A
-requested key set (`run_for_reading_keys`) never leaves one out: a page-graph package runs whole.
+requested key set (`run_for_reading_keys`) never leaves one out: a page-graph package runs whole,
+and (Workflow #428 S168-LK) a step plan runs every segment that holds a reading. A step of a step
+plan runs once by the plan.
 
 ### Reading
 
@@ -708,20 +906,22 @@ One `read_list` step runs:
    ([selection-graph.md](selection-graph.md), "Select over a scan"): the dispatched frame settled
    as the first viewport; the start check, with a rewind when declared; then the coverage
    viewports, each with its move, settle, page, guard, alignment, gap and spacing checks and the
-   reading of every position, until the end check passes. No policy is evaluated, so nothing
-   stops it early.
+   reading of every position, until the end check passes (Workflow #503 LIST-C: with
+   `end.require_stationary`, until it passes on the viewport on which the list has stopped
+   moving; below). No policy is evaluated, so nothing stops it early.
 2. **Rows.** Each position's fixed Known reading is one row: `{<key_column>: <business ID>,
    <column>: <value>, …}`, each declared column the fixed reading of its feature. The rows are
    ordered by key, in ascending byte order.
 3. **End.** No `Return`, no `Confirm`, no tap. The kernel records the step's `StepFinished` with
    `page_label` its page as recognized on its last viewport (for a phased task, `phase` with
-   `completed: false`), and the run goes on.
+   `completed: false`), and the run goes on. Workflow #428 S168-LK: in a step plan the next step
+   decides on that last viewport, as the page graph chooses the page's next operation on it.
 
 The list holds only when every position was read. Otherwise it gives no reading:
 
 | `reading_problem` | When |
 | --- | --- |
-| `list_position_unread` | a position that was readable at least once holds no fixed Known reading of its identity or of a column's feature: never Known, contradicted later, or out of the dictionary, which counts as Unknown |
+| `list_position_unread` | a position that was readable at least once holds no fixed Known reading of its identity or of a column's feature: never Known, contradicted later, or out of the dictionary, which counts as Unknown. Workflow #506 S5: an integer column whose feature declares a word that the card's text equals, or a check of the card that passed ([business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a number"), holds that Known number, so a card that shows sold out is a row with its 0 |
 | `list_duplicate_key` | two positions read the same business ID |
 | `list_rows_exceeded` | a 1025th position was read (since S168-LB1a, 0.12.55; before it, a 257th): the list holds more rows than one fact can (1024, before S168-LB1a 256; section "Rows" below). The scan stops there; nothing is cut to fit |
 | `list_bytes_exceeded` (since S168-LB1a, 0.12.55) | the list was read whole, within the row bound, and its record is larger than one observation can hold (512 KiB; section "Rows" below). Nothing is cut to fit. The host finds it when it takes the step's list, measured on the record the run's end would publish. Before S168-LB1a such a list failed its run at publication instead |
@@ -732,10 +932,12 @@ id, `fact_key`, `reading_problem`, and `count`: the unread positions, the repeat
 `count` is an optional value S168-4 adds to that code, [v012-register.md](v012-register.md)
 §1.291 S168C-3),
 written at once as one task diagnostic row of kind `error` (`TaskDiagnosticErrorData::Recognition`,
-phase `post_admission`, without `target_id`) on the step's last viewport. The step completes, the
-run goes on and settles as it would without the list, and the key's earlier record stays until
-its own expiry. A list that gave no reading is never written in part: no row, no empty list and
-no earlier value is published for it.
+phase `post_admission`, without `target_id`) on the step's last viewport, and the key's earlier
+record stays until its own expiry. READ-LOUD: the run then fails at the step (section "A list
+that must be read whole" below), unless the reading declares `on_unresolved: warn`, whose step
+completes and whose run goes on and settles as it would without the list, as every reading did
+before. A list that gave no reading is never written in part: no row, no empty list and no
+earlier value is published for it.
 
 A failure of the scan itself (the start, a settle, an alignment, a gap, the spacing,
 `selection_scan_identity_mismatch`, the end, `selection_scan_bounds_exceeded`, the page, the
@@ -748,6 +950,249 @@ At this step a layout whose anchor template matches nothing on the page cannot b
 list that is really empty: both read zero positions and, when both checks pass, publish an empty
 list. A package must therefore make its start and end checks specific to the list page, so that
 they do not both pass where the list does not show.
+
+**An end that must also be stationary** (Workflow #503 LIST-C, since 0.12.97, `package` revision
+30; [v012-register.md](v012-register.md) §1.541). Where no check on one frame tells the list's foot
+from some positions in its middle (a popup list without a scroll bar or a footer, whose rows stand
+at a fixed pitch), an end check that passes in the middle would write the list without its tail,
+and nothing would say so. The scan's `end` then writes `"require_stationary": true`: the coverage
+is complete only on the viewport on which the list has stopped moving (the second consecutive
+forward viewport that repeats the one before it) and the end check passes there; a pass after which
+the list moves on counts for nothing, and a list that stops where the check does not pass fails
+`selection_scan_end_unconfirmed` at the stage `read_list`. The two repeats are coverage viewports:
+they count against `max_viewports` and `max_ms`. The list is built from every position read, as
+always; its observation (`ListReadingFrame`, `observed_at_unix_ms`) is the frame of the viewport
+that completed the coverage. Nothing else of the step changes, and a reading whose scan does not
+write the member reads as before. The rule, its limit (a list that stops responding at a
+look-alike position passes both tests) and its offline answer are
+[selection-graph.md](selection-graph.md)'s, "An end that must also be stationary" and "Offline".
+
+### A list of the wanted keys only (Workflow #503 LIST-A, since 0.12.90)
+
+[v012-register.md](v012-register.md) §1.533; the coordinator's rulings on board #503. An inventory
+screen is often a grid of cards, and an item held at zero has no card: a reading that looks for
+one card finds nothing, and its fact stays missing. A list read whole counts a key it does not
+hold as 0 ([scheduling/README.md](scheduling/README.md), "A pool read from rows of a list"), but
+a list reading reads every card of its screen, and such a screen shows many cards nobody wants.
+The member `others: pass_over` lets a list want only the keys its key feature's identity declares
+(its entries, [business-identity-consensus.md](business-identity-consensus.md), "Identity and
+readable attributes"); a grid of cards in rows and columns is read as any list, its rows by the
+scan's `spacing.columns`.
+
+- **The mark, one judgement.** Whether a card is none of the wanted keys is a mark the identity
+  mapping of the recognition pack gives each read of its name, beside the known key and the
+  unread reading (`CandidateIdentityDeclaration::mark_ocr`, read on the text and the confidence
+  the projection mapped, `CandidateLayout::name_mark`). A read is *none of the wanted keys* only
+  when all of these hold: its text is not empty; its confidence is at least the identity's
+  `minimum_confidence_milli`; and its distance to every alias of every entry is greater than
+  `max_distance + minimum_margin`. Anything else is the read it was: an empty text, a confidence
+  missing or below the floor, a read near a wanted name that does not match it, an ambiguous one,
+  and every read of an icon identity, which has no text. The feature, its records and the
+  decisions taken on it do not change: a read so marked keeps its Unknown `low_confidence`
+  feature. Readers take the mark; none sorts the feature's reasons itself. Workflow #503 LIST-B
+  (since 0.12.93): a picture identity read from a `repeated_anchor` layout's pool is marked by its
+  own judgement, through the same function of the layout (`CandidateLayout::name_mark`), section
+  "A list of cards identified by pictures" below.
+- **The position, one judgement across viewports.** A position is *passed over* when the mapping
+  marked every read of it none of the wanted keys, on every viewport that read it. A position
+  passed over makes no row and does not make the list unread. A position the mapping marked so on
+  one viewport and not on another (a known key on one, or an unread read) is unread, whatever it
+  fixed: `list_position_unread`, and nothing is written.
+- **Whole, and zero.** The list is whole when the scan reached its declared end and no position is
+  unread: its rows are the wanted keys a card showed, in ascending byte order. A wanted key no card
+  showed has no row, and a pool that reads its row counts it 0 by the rule that exists. A scan in
+  which every card was passed over writes the empty list, at the confidence 1000 an empty list
+  carries, where the rules above write one. Every other rule of this section holds as written:
+  both checks, every miss and its order, the 1025th position read (passed over or not, the scan's
+  bound counts every position it read), the bytes, the publication and its staleness. Fix round 1
+  (the independent review): with the member, a screen that shows only cards nobody wants is an
+  empty list where it was `list_position_unread`. So the rule above, that a package makes its start
+  and end checks specific to the list page, reaches further for such a list: the checks must be
+  specific to the tab and the filter the wanted cards show under too, since on another tab of the
+  same page, or under a filter that hides them, both checks may pass, every card is passed over,
+  and every wanted key reads 0.
+- **What the run says.** A list that declares the member says how many positions it passed over,
+  whole or not: a task diagnostic row of the existing shape (a recognition error row of the
+  post-admission phase, without a target), whose outcome is the info code
+  `contained_task_resource_reading_passed_over` with `reading_id` the operation's id, `fact_key`
+  and `count` (0 included), on the frame the list is observed on (for a miss, before its warning
+  row on the same frame). No card's text is written: a card's name is what the account holds. The
+  run's `ListReading` record carries the count in memory (`ListReadingDeclaration::passed_over`,
+  `None` for a list without the member and for a field list). Workflow #482 K1-L (since 0.12.112):
+  when it passed over any, the row also names where each stands, by numbers only:
+  `passed_over_positions`, in first-seen order, each the coverage viewport that first read it
+  (`viewport_index`) and its index in first-seen order (`position_index`), the place the Lab's
+  offline check names a position by.
+- **The cost.** A wanted card whose name is read wrong, far from every alias, with confidence,
+  every time, reads 0 every time, and the next reading does not correct it. The remedy is an
+  alias for the misreading in the identity's entries. The count in the run's row only says how
+  many positions were passed over; it names none. The check that finds such a misreading is the
+  Lab's offline check of a list reading (Workflow #503 LIST-A3, since 0.12.91; register §1.534):
+  `actinglab package list-check --package <path> --frames <directory> [--step <operation id>]`
+  (MCP `ac_package_list_check`), over frames saved on this machine, prints for every position the
+  step's scan read what it was read as, its confidence, the nearest wanted key and alias with
+  their distance and the limit the distance had to exceed, and the wanted keys no card showed
+  ("Offline" below). A wanted key listed as shown by no card while a position passed over has it
+  as its nearest name is the misreading; the person who writes or accepts the package adds the
+  text it was read as to that key's aliases. The texts go to that answer on this machine and to
+  nothing else: no ledger record, no log, no file. Nothing of the Runtime is paused, held or
+  lowered on a reading of zero: a pool read 0 is read, and its goal and its lines take it as any
+  reading.
+
+A list without the member reads every card as before: an unwanted card is
+`list_position_unread` (READ-LOUD: which fails the run unless the reading declares
+`on_unresolved: warn`), and the run writes no count. A selection step that reads the same mark,
+the end of a field list on a page outside its capture, and a single reading that takes "no card"
+for zero are not part of Workflow #503 LIST-A.
+
+**A passed-over position is judged on its identity alone** (Workflow #503 LIST-B, ruling 6; it
+held in 0.12.90 already, and is pinned since 0.12.93 for both identity kinds). Whether a position is
+passed over is decided by the marks of its identity's reads before anything else of it: what its
+other features read (a count the column's format refuses, an abbreviated number, a column that
+changed) does not make the list unread. A key's position whose column does not read is unread
+(`feature_unread`), as before.
+
+### How many were passed over (Workflow #482 K1-L, since 0.12.112)
+
+A card read so wrongly that it lies far from every alias is passed over as a card nobody wants,
+and the list then reads its key as absent (a `keyed_fact` read gives `absent`, known). A rule that
+must not take such a list for sure declares, beside `others: pass_over`, `passed_over_fact_key`:
+whenever the list is published, the Runtime writes beside it how many positions it passed over,
+an instance fact the rule reads as any integer fact (`{"source": "fact"}`,
+[selection-policy.md](selection-policy.md)), for example a gate that holds only on 0.
+
+- **Beside the list, and only then.** The count is written at the run's successful end with its
+  list, 0 included, and only when the list is: a list that gave no reading (every miss, and
+  `list_bytes_exceeded`) writes neither, and both earlier records stay.
+- **Its record.** The list's scope, `observed_at_unix_ms`, `expires_at_unix_ms`, `ttl_policy`,
+  `source_detector`, `resource_bundle_hash` and `invalidate_on`; the value an inline integer; the
+  confidence 1000 (the scan's own count, which no feature's confidence lowers); the snapshot
+  `run:<run id>/frame:<frame id>/<operation id>/passed_over`. It is its own observation, of the
+  Runtime's ordinary kind, published just before its list, so a refused count publishes no list;
+  a refusal of either fails the run as a list's refusal does (section Publication), and a count
+  published before its list was refused stands beside the list from before.
+- **Its cost.** One more fact identity of the instance's bound, as a list's
+  (section "Capacity and reserved keys").
+
+### A list that must be read whole (Workflow #482 6b, since 0.12.112; READ-LOUD, the default)
+
+A `read_list` that declares `"on_unresolved": "fail"` makes a list that gives no reading a failure
+of its run: after the step records its miss (its warning row is written as for every list, on the
+step's last viewport), the run ends at the step with `contained_task_list_reading_unresolved`
+(error, `pack_logic_mismatch`: `reading_id` the operation's id, `fact_key`, `reading_problem` and
+`count` as the warning gives them, `stage` `read_list`), before any later step, and counts as a
+failed run. `list_bytes_exceeded`, which only the host finds when it takes the list, fails the run
+the same way: the kernel asks the host after every list it handed over whole
+(`ContainedTaskRuntime::list_reading_unkept`). A list read whole ends the run as before.
+
+READ-LOUD (the coordinator's ruling; `package` revision 46): this is the default. A list that
+gives no reading, of a `read_list` step or of a field list ("Lists from fields" below), by any of
+its misses (`list_position_unread`, `list_duplicate_key`, `list_rows_exceeded`, `list_start_unseen`,
+`list_end_unseen`, `list_bytes_exceeded`), fails its run so, whether it declares `fail` or nothing:
+a run that settled as a success without the list's reading said a failure was a success, and the
+warning then reached only the run's diagnostic stream. Only a list that declares
+`"on_unresolved": "warn"` warns and goes on, as every list did before; since MARK-LOUD its miss is
+also a reading left unresolved, told in the ledger and the daemon's log when it is new
+([Host](#host), "A reading the run left unresolved"). A field list fails at its own
+frames: the same code and values, no `stage`, and the warning's `frame_indices` (none for
+`list_bytes_exceeded`); its run ends on the frame the list was decided on, or at its successful end
+for `list_end_unseen`. Nothing else changes: the warning row is written first, the list is written
+whole or not at all, and a key the whole list does not hold still counts 0. The failed run
+publishes none of its other readings either and runs no later step, and a rule's `feedback_stop`
+that reads the run's outcome is no longer met by it (a failed run projects no outcome). What
+follows the failure (READ-LOUD fix round 1; [policy-suspension.md](policy-suspension.md), with the
+shipped values of `distribution/windows/actingd.defaults.json`):
+
+- *Rerun only.* The code is not one of the failures that accumulate (policy-suspension.md, "Which
+  failures accumulate"): its failure identity never repeats the one before, its count of the same
+  error stays 1, and failures in a row never pause the rule. A rule that pauses at a first failure
+  still pauses at this one: a task marked `sensitive`, an `escalation_threshold` of 1, a
+  `retry_limit` of 0 with `action` `pause`.
+- *Stuck recovery.* Its class is `pack_logic_mismatch`, which the shipped trigger `pack_logic` takes
+  at the stage `task`: a scheduled run's failure on a physical instance (its `stuck_recovery` not
+  `false`) starts the recovery ladder at its first rung, `return_home`, or, within the instance's
+  cool-down window (`cooldown_secs`, 600 by default), has it suppressed and kept for that window's
+  end. Either way the pair (instance, task) is not dispatched on that instance again before the
+  window ends, its first failure included (#503 LADDER-HOLD; policy-suspension.md, "A pair whose
+  runs keep failing", *A failure that met the recovery ladder*). A direct run starts no ladder
+  (`rules.direct_runs` `exempt`) and holds nothing.
+- *Failures in a row* (#503 PACE, the same section). From the pair's second failure in a row in one
+  activity window, it waits `scheduling.unavailable_probe`'s interval after each failure's
+  settlement: 1, 2, 4, 8 and 16 minutes, then 30 for every later one, never past the window's end.
+  A failure whose wait is the longest counts against the pair when another scheduled run succeeded
+  on the instance since the pair's previous failure (and its record is not
+  `performance_tax_exempt`); when that count reaches the rule's `on_failure.escalation_threshold`,
+  in a window the policy knows, the pair is set aside on that instance until the window's end,
+  which ends it by itself. While nothing else succeeds there it is never set aside, and once its
+  waits reach the longest it is tried again every 30 minutes.
+
+A mark's miss still never fails its run.
+
+### A list of cards identified by pictures (Workflow #503 LIST-B, since 0.12.93)
+
+[v012-register.md](v012-register.md) §1.536; the coordinator's rulings and Addendum 1 on board
+#503. On many inventory screens a card carries a picture, a count and a rarity colour, and no
+name; the name shows only in a panel for the one selected card. A list reading may read such a
+grid: its layout is a `repeated_anchor` layout whose key feature is a picture identity, scored in
+a region of each card against one pool of pictures declared on the layout for every card
+([selection-graph.md](selection-graph.md), "Rules";
+[business-identity-consensus.md](business-identity-consensus.md), "A layout's pool"). The pool
+holds the pictures of the keys and the pictures of known cards that are none of the keys (`other`
+entries).
+
+- **The mark, one judgement.** The identity mapping judges a read once, from every score of the
+  pool: a key, none of the keys, or unread. A read is *none of the keys* only when the best `other`
+  entry's score is at least the identity's `minimum_score_milli` and exceeds the best key entry's
+  by at least `minimum_margin_milli`; its feature is Unknown `out_of_domain`, the reason that says
+  the read names something outside the identity's domain (a text read none of the keys keeps
+  `low_confidence`, the reason its mapping gave it before LIST-A). An entry whose colour check
+  failed does not compete; one whose colour was not measured (its template did not reach its
+  target's own threshold on the card) competes on its score and holds the others to the margin
+  (fix round 1). The scan of a run and the dry run ask one function of the layout for a
+  position's mark, for a text identity and a picture identity alike (`CandidateLayout::name_mark`);
+  no reader compares scores.
+- **No rule "far below every key".** A card that no picture of the pool recognises is unread,
+  whatever its scores, and the list is not written (`list_position_unread`). The picture of an
+  item the account has never held cannot be checked on a real card; a rule that passed over
+  whatever scored low would read such an item 0 at every run from the day its card appears, with
+  no record saying so. So the first card of a kind the pool has no picture of stops the list,
+  loudly, until its picture is added.
+- **The list.** LIST-A's rules hold as written: with `others: pass_over` a position is passed over
+  when every read of it on every viewport was marked none of the keys; a position marked so on one
+  viewport and not on another is unread (`partly_passed_over` in the dry run); the list is whole
+  when the scan reached its declared end with no unread position; a key no card showed has no
+  row and counts 0 by the rule that exists. A passed-over position is judged on its identity
+  alone (above).
+- **What the run says.** As LIST-A: the info row `contained_task_resource_reading_passed_over`
+  with the count of positions passed over. No card's identity goes anywhere but into the rows,
+  and the pool's scores go nowhere: the mapping's judgement of a read is kept beside the
+  projection for the viewport it was read on, and only the dry run keeps it longer.
+- **The cost.** Every kind of card the view shows needs a picture in the pool, a key's or an
+  `other`; a card of a kind the pool has no picture of makes the list unread until its picture is
+  added, so the form suits a view whose kinds are closed. A key's picture entered as `other` reads
+  that key 0 at every run and nothing corrects it: the offline check shows it ("Offline" below),
+  and the person who accepts such a package compares frames for every key the account holds.
+  Pictures that differ only in colour (the grades of one item) are told apart only by their
+  targets' colour checks, and there a second wrong zero stands (fix round 1, the review): a card
+  whose own entry fails its colour check by a little (a highlight on the selected card, a badge
+  over the patch the check reads) while an `other` entry of the same drawing passes is passed
+  over with confidence, and its key reads 0; where the entry that passes is a key, the card is
+  read as that key. So the colour checks of entries that share a drawing accept disjoint colours
+  in every state a card can show, and the acceptance of such a package compares frames of each
+  state against the offline check
+  ([business-identity-consensus.md](business-identity-consensus.md), "What a colour check
+  risks"). Nothing of the Runtime is paused, held or lowered on a reading of zero.
+- **The bound.** At most 128 templates, each scored once over each of at most 64 instances on a
+  viewport (8192 evaluations), bounded only by the step's deadline (its scan's `max_ms`, checked
+  before each evaluation); no budget of the projection counts them, and the cost was not measured.
+  A deadline that falls inside a pool fails the run (`candidate_sample_deadline_exceeded`, at the
+  list reading), and no list is published; admission does not count a template's time, so a pool
+  too slow for its step is admitted and then fails at every run, which the first run on a device
+  shows.
+- **Not built.** A selection step or a scan that selects over such a layout is refused in this
+  release ([selection-graph.md](selection-graph.md), "Rules"); it is left open, not closed off.
+  An abbreviated count (ten thousand and more) is not read as a number: a key's card whose count
+  is abbreviated is unread, so such an item is not put in such a list.
 
 ### Rows (S168-LB1a, since 0.12.55)
 
@@ -797,7 +1242,8 @@ The host writes the lists, through `publish_facts`, at a successful terminal, in
 successful terminal that carries lists goes through the three stages as one that carries
 readings), and each list is its own single-record observation, published in the order of the capture times of
 the viewports their end checks passed on, after the readings of the same frame. No write site is
-added.
+added. Workflow #482 K1-L: a list whose reading declares `passed_over_fact_key` has its count
+published just before it, in the same stage (section "How many were passed over").
 
 | Field | Value |
 | --- | --- |
@@ -807,7 +1253,7 @@ added.
 | `observed_at_unix_ms` | the device capture time of the viewport the end check passed on |
 | `expires_at_unix_ms` | `observed_at_unix_ms + valid_for_ms` |
 | `ttl_policy` | `{"minimum_ms": valid_for_ms, "maximum_ms": valid_for_ms, "source": "detector_contract"}` |
-| `confidence_milli` | the lowest confidence of the features the rows read that carry one (an identity always does; a `passed` feature of a color or composite target carries none); 1000 for an empty list, whose evidence is its passed start and end checks |
+| `confidence_milli` | the lowest confidence of the features the rows read that carry one (an identity always does; a `passed` feature of a color or composite target carries none); 1000 for an empty list, whose evidence is its passed start and end checks. A `passed` feature whose template did not pass carries how sure its "no" is, 1000 less the template's score ([selection-graph.md](selection-graph.md), "Feature values"), so a column of such misses no longer pulls the record down |
 | `source_detector` | `list_reading:<entry task id>/<operation id>` |
 | `source_snapshot_id` | `run:<run id>/frame:<frame id>/<operation id>`, the frame of the observation time |
 | `schema_version` | `fact.v1` |
@@ -837,18 +1283,40 @@ the run the same way.
   (0.12.55) the scheduler's fact projection leaves every key under `inventory.list.` out,
   and the catalog compile refuses a catalog that names one to read
   ([instance-fact-store.md](instance-fact-store.md), "Projection into the evaluation"): a list is
-  the selection's input, never the scheduler's.
+  the selection's input, never the scheduler's. #455 P1 (0.12.78): a pool may declare that its
+  inventory is read from rows of a list (an observation of the kind `list_rows`,
+  [scheduling/README.md](scheduling/README.md), "A pool read from rows of a list"); the list still
+  does not enter the projection, and its one other reader is the host, from #455 P2 on (0.12.79),
+  which computes the pool's number from the rows before each evaluation (in 0.12.78 nothing read it
+  for a pool). Such a pool asks no refresh either: its unknown reading raises no fact refresh
+  demand, and the package that reads the list is scheduled by its own rule. #455 RR3e (since
+  0.12.104; register §1.560): except once a run leaves such a pool unread (its production told
+  under a goal's gap, or its consumption under a `run_cap`, made the reading stale) while a candidate
+  waits on it: then the task whose scheduled run published the list's record in force is owed a run
+  that reads it, treated as triggered once in the pool's unread episode (`list_reading_owed`) and
+  held by every gate a candidate meets ([scheduling/README.md](scheduling/README.md), "The list's
+  reader"). The fact refresh still never reads a list. Which task that is, the host notes in memory
+  when the run publishes the list; a list a client or the Lab published, and every list after a
+  start until a scheduled run publishes it again, has no reader and waits for its own rule, as
+  before. Fix round 1: a publication the store refuses leaves the list the reader it had; the
+  reading is never owed to a reader that waits on the list itself, nor to one whose own dispatch
+  left the pool unread (that list waits for its own rule, or another run's reading); a consumer the
+  pool's lines or its reserve hold on the unknown amount waits on the list too; and a candidate held
+  as not positive never makes it owed on an instance the idle action closed.
 
 ### Capacity and reserved keys
 
 - Each list is one fact identity, `(instance scope, fact_key)`, whatever its rows and however
-  often they change: the store replaces the record in place. Identities count against the store's
-  256 active facts, shared by the whole host and never reclaimed
-  ([instance-fact-store.md](instance-fact-store.md), "Capacity ledger"). A package may declare
-  several lists, for example one per kind of member, each under its own key: *n* lists cost *n*
-  identities on every instance that runs it. On a full store the publication is refused
-  (`fact_store_capacity_exceeded`, the run fails `contained_task_resource_reading_rejected`);
-  nothing is evicted.
+  often they change: the store replaces the record in place. Since Workflow #498 (0.12.76) an
+  identity counts against the bound of its instance's own active facts, 224 for each instance
+  ([instance-fact-store.md](instance-fact-store.md), "Capacity ledger"; before it the store's 256
+  identities, shared by the whole host and never reclaimed). A package may declare several lists,
+  for example one per kind of member, each under its own key: *n* lists cost *n* identities on
+  every instance that runs it, each of that instance's own bound. On an instance at its bound the
+  publication is refused (`fact_store_capacity_exceeded`, the run fails
+  `contained_task_resource_reading_rejected` with the store's refusal as its cause); nothing is
+  evicted, and the other instances' lists go on. Workflow #482 K1-L: a list that declares
+  `passed_over_fact_key` costs one more identity, its count's.
 - A client never writes a list: a `PublishFact` or `PublishFacts` of a key under
   `inventory.list.` is refused before the fact write gate, as the non-fatal request error
   `list_reading_key_reserved` (`fact_key`), with nothing appended, from every client envelope
@@ -875,9 +1343,102 @@ or of a field list ("Lists from fields" below). The
 The list's evidence is the run's own records: the fact record names the run and the viewport;
 every viewport is a capture with its recognition records and every move a `task.effect_intent`
 with its input, as a scan's; a miss is its warning row. No record type and no member is added.
+Workflow #503 LIST-A: a list that passes over adds its count of positions passed over, a task
+diagnostic row of the existing shape whose outcome is `contained_task_resource_reading_passed_over`
+("A list of the wanted keys only" above).
 The rows are account data: they stay in the instance fact store and the ledger, and no Runtime
 path writes them anywhere else. Offline, `package dry-run` reads no list and reports the task's
 post-admission reading as `pending_real_execution`, as for a task with marks.
+
+### Offline
+
+Workflow #428 S168-LK (since 0.12.78; the coordinator's ruling 6 on board #428, for a later slice:
+the Lab's self-check of a recorded read step on saved frames). The kernel's
+`dry_run_list_reading(task, operation_id, frames)` runs one `read_list` step's scan over saved
+viewports, of a page-graph or a `linear_steps` package alike, and answers what the step's run
+records. The frames are as a select's scan dry run takes them ([selection-graph.md](selection-graph.md),
+"Offline"): the step's dispatched frame, then every capture the scan takes, in order; without a
+target consensus a viewport settles once two captures agree (their anchors in the core of the
+scan's `track.area` pair one to one, each pair within `position_tolerance_px` on both axes, in
+whatever order they lie), so a forward run of viewports v0 … vn is the frames v0, v0, v1, v1, …,
+vn, vn. The dispatched frame must be the step's page
+(`select_page_mismatch`, as for a select's dry run). The scan and its rows are the run's own (one
+function, which the step of either mode calls), within the scan's `max_ms` and with no wait between
+captures; nothing is recorded, published or pressed. The answer, `ListReadingDryRun`, holds the
+list's declaration (the step, `fact_key`, `valid_for_ms`), the coverage viewports in order (each
+with its motion, frame, content offset, counts and the end check it read) and the list whole
+(its rows and confidence) or its miss (`reading_problem` and `count`), whose warning
+(`contained_task_resource_reading_unresolved` with `reading_id`, `fact_key`, `reading_problem` and
+`count`) it gives as a run writes it; the list's byte bound (`list_bytes_exceeded`) is the host's
+and is not judged. Beside the list it holds `unknown`, the positions the scan read but could not
+read whole, in first-seen order, each as a select's dry run lists an unknown position (its index in
+first-seen order, its place in content coordinates, the viewport that first read it, its cause
+`identity_unread`, `feature_unread`, `contradicted` or (Workflow #503 LIST-A3, since 0.12.91)
+`partly_passed_over`, and the identity it kept, if any), so that
+a self-check can name the place that was not read: none for a list read whole, and for
+`list_position_unread` exactly the positions its `count` counts; a run records none of them.
+Workflow #503 LIST-A: a position a list that passes over passed over is not among them, and one the
+identity mapping marked none of the wanted keys on one viewport and not on another is; the
+declaration carries the count of positions passed over, as the run's does. A
+failure of the scan is the error, with the stage `read_list`, as it ends a run; a move backward (a
+rewind or a corrective) or a capture past the last frame is `selection_scan_replay_frame_missing`,
+never a list. An operation that declares no list reading is
+`contained_task_resource_reading_invalid`, `<operation id>:read_list`; an operation the task does
+not declare is `contained_task_operation_missing`. It is in memory only. Workflow #503 LIST-C
+(since 0.12.97): the session being the run's, a scan whose end requires the list to be stationary
+answers here what a run would: on frames that end with the two repeats at the list's foot, the
+run's list; on frames that end at the first viewport whose end check passes, as a recording that
+stopped there saved them, `selection_scan_replay_frame_missing`: the scan asks for its next move's
+frame, as a run moves on, because the list was not yet seen to stop. `package list-check` answers
+the same, through this entry.
+
+Workflow #503 LIST-A3 (since 0.12.91; register §1.534; the coordinator's rulings on board #503).
+The dry run answers, beside the list, every position the scan read, on a list with `others` and on
+one without:
+
+- **Where it stands**, what the scan tracks a position by: its index in first-seen order, its place
+  in content coordinates (the start of its instance rectangle along the scan's axis and across
+  it), the coverage viewport that first saw it and the one that first read it.
+- **The reads of its name**, one for each coverage viewport that read it: the viewport, the read's
+  mark (`known`, `unread` or `none_of_the_keys`, the one a list that passes over judges by) and,
+  for each OCR sample the projection mapped the identity from, the text as read, its confidence,
+  the mark of that sample, why it names no key when it names none (`low_confidence`,
+  `beyond_distance`, `ambiguous` and the other words of a select's `select_name_unread`), and the
+  nearest wanted name: the key, the alias, the distance and the limit `max_distance +
+  minimum_margin` a distance must exceed for a read to be none of the keys. The distance is the
+  true one, not bounded at the margin. It is the identity mapping's
+  ([business-identity-consensus.md](business-identity-consensus.md), "Identity and readable
+  attributes"); the dry run and the Lab compute none themselves. A near miss is a read whose
+  nearest distance is not above the limit. Workflow #503 LIST-B (since 0.12.93): a read of a
+  picture identity of the layout's pool has no OCR sample; it carries `pictures`, one for each
+  sample, as the identity mapping judged it beside the projection: the mark, why it names no key
+  (`out_of_domain` for none of the keys, `low_confidence`, `ambiguous`), the best key entry (its
+  key, variant, target and score), the best `other` entry (its target and score), the threshold
+  `minimum_score_milli` and the margin `minimum_margin_milli` it was judged by, and how many
+  entries did not compete because their colour check failed. The dry run and the Lab carry them
+  and compare no score; a key's picture entered as `other` shows there as a key passed over with
+  that key's target its best `other`.
+- **What it gives the list**, by the one judgement the rows are built by: its known key; passed
+  over; or unread, with its cause, the identity it kept and, when it kept none, why its identity
+  read Unknown. The causes are the dry run's own words, which no record carries: `identity_unread`
+  (no read of its identity was Known), `feature_unread` (its identity was Known and no reading
+  complete), `contradicted` (a later Known reading of a column's feature differed from the fixed
+  one) and `partly_passed_over` (in a list that passes over, the mapping marked one read of it none
+  of the wanted keys and another not: a known key on one viewport passed over on another). When
+  several hold, the first in the order `contradicted`, `partly_passed_over`, `feature_unread`,
+  `identity_unread` is given. Until 0.12.91 the dry run gave `contradicted` to both of the first
+  two; `unknown` holds the unread positions with the same causes.
+- **The list's summary**: whether the list is whole, how many positions the scan read, how many it
+  passed over and how many are unread, the wanted keys (the entries of the key feature's identity)
+  a card showed, read Known by some position on some viewport, and those no card showed.
+
+The reads of a name are kept by the dry run only: a run's scan keeps none, and what a run does,
+records and publishes is unchanged. The texts are in the answer only. The Lab's operation over
+them is `package list-check` ([lab-operations.json](lab-operations.json); `--package`, `--frames`
+as `replay` takes them, `--step`), offline: it answers each checked step in its JSON, and as text
+for a person on the command line without `--json`; a list not whole is
+`package_list_check_not_whole`, a scan that failed its own code, each with the whole answer in its
+details.
 
 ### Derived documents
 
@@ -945,6 +1506,7 @@ names are neutral examples:
 | `valid_for_ms` | `1..=31_536_000_000` | `…/valid_for_ms` |
 | `start` | `{page_ids?, required?, forbidden?}` with at least one condition: `page_ids` 1 or 2 distinct field pages; `required` and `forbidden` each 0 to 8 distinct template or colour targets of the task (no OCR, so a condition makes no provider call) | `…/start`, `…/start/<member>`, `…/start/<member>/<k>` |
 | `end` | `{page_ids, required?, forbidden?}`: `page_ids` 1 or 2 distinct pages, each a field page and a terminal page of the fields' `fields_recorded` mapping; the rest as `start` | `…/end/<member>`, `…/end/<member>/<k>` |
+| `on_unresolved` | optional (READ-LOUD, `package` revision 46): `fail` or `warn`, a `read_list` step's words, `null` being an absent member. Absent or `fail`, a list that gives no reading fails its run; `warn`, it warns and the run goes on, as every field list did before (section "A list that must be read whole" above) | another word: `InvalidValue` @ `…/on_unresolved`; another type: `InvalidType`; a Runtime before READ-LOUD: `UnknownField` |
 | any other member | none | `UnknownField` @ `…/<member>` |
 
 The pointers lie below `/field_lists/<i>`. Wrong JSON types are `InvalidType` and absent members
@@ -978,15 +1540,21 @@ report and its projection do not change.
    rule judges it. Otherwise the list's miss is `list_start_unseen`.
 2. **End.** The first frame that meets `end` ends the list, and the list is decided on that frame.
    The end pages are terminal pages, where the run ends. A frame of the group collected after the
-   list was decided fails the run (`contained_task_state_invalid`, `runtime_invariant`), so a list
-   is never published with a frame after its end. A successful run that collected frames of the
-   group and met no `end` is `list_end_unseen`; so is a run whose end page lay past `max_frames`
-   and was not collected.
+   list was decided fails the run (`contained_task_state_invalid`), so a list is never published
+   with a frame after its end. Workflow #503 LIST-A (since 0.12.90): the refusal's `state_problem`
+   is `frame_after_list_end`, a cause of its own: the package's route brought the run back to a
+   page of the group after the list's end (a stage of a phased route that goes on past the end
+   page, for example), an authoring error of the package and no invariant of the Runtime; before
+   0.12.90 it was `runtime_invariant`. The offline replay answers it by the same name (its refused
+   end's outcome carries the value). A successful run that collected frames of the group and met
+   no `end` is `list_end_unseen`; so is a run whose end page lay past `max_frames` and was not
+   collected.
 3. **A frame's reading.** The key and every column are `resolved` ([ocr-fields.md](ocr-fields.md))
    and each observation's confidence (`ocr_confidence_milli`) is present and at least
    `minimum_confidence_milli`. Otherwise the frame is unresolved: `list_position_unread`. A
-   low-confidence key or value therefore fails the list, never the run (a field the package marks
-   `required` still ends the run when it does not resolve, as every field does).
+   low-confidence key or value therefore fails the list (a field the package marks `required`
+   still ends the run when it does not resolve, as every field does); READ-LOUD: and the list's
+   miss fails the run, unless the list declares `on_unresolved: warn`.
 4. **Repeats.** A key read on two frames of the list, adjacent or not, with equal or different
    columns, is `list_duplicate_key`. The core never folds, never sums and never picks one (the
    coordinator's decision of 11-13: the measured repeats were different items sharing a display
@@ -1024,7 +1592,12 @@ frame indices in ascending order, at most 64 with `frame_indices_total` past tha
 as one task diagnostic row, on the frame the list was decided on, or for `list_end_unseen` on the
 frame captured last at the run's successful end. With the frame index, `run evidence` and the
 fields projection show that frame's text, reason and confidence. A list that is not whole writes
-nothing, in part or empty, and the key's earlier record stays. A failed or cancelled run publishes
+nothing, in part or empty, and the key's earlier record stays. READ-LOUD: after the row the run
+fails with `contained_task_list_reading_unresolved` (`reading_id` the list's `id`, `fact_key`,
+`reading_problem`, `count` and `frame_indices` as the warning gives them, no `stage`), on that
+frame or at that end, unless the list declares `on_unresolved: warn`; `list_bytes_exceeded`, which
+the host finds when it takes the list whole, fails it the same way, the kernel asking after every
+field list it handed over whole as after a `read_list` step's. A failed or cancelled run publishes
 nothing; its fields report is saved as before.
 
 **Bounds.** Rows: at most `max_frames`, at most 256, so the 1024-row bound of a record list
@@ -1051,7 +1624,14 @@ one end and one key per tab or category; a list maximum reads 1 to 16 lists), no
   `ListReading` with the list's declaration (`operation_id` the list's `id`), the frames a miss
   names riding with it. At a successful end, before the readings join, a list that collected frames
   and was not decided records `ListReading` with `list_end_unseen` on the frame captured last; the
-  kernel notes every frame a run captures for it.
+  kernel notes every frame a run captures for it. READ-LOUD: once `ListReading` is recorded, a list
+  that gave no reading (its miss, or `ContainedTaskRuntime::list_reading_unkept` asked after a list
+  handed over whole) fails the run with `contained_task_list_reading_unresolved`, unless the list
+  declares `on_unresolved: warn`. Fix round 1: the kernel judges every list due on the same frame,
+  or at the successful end, and records each one's `ListReading` before it fails the run with the
+  first such list's values, so no list's warning row is lost (this revision admits one list per
+  task; the order holds for more). A record that fails, and a frame collected after its list was
+  decided, still end the run at once.
 - **The host.** Every trace is one the host takes for a `read_list` step, in an order it accepts:
   a whole list is published at the run's successful end with `source_detector`
   `list_reading:<entry task>/<list id>` and `source_snapshot_id`

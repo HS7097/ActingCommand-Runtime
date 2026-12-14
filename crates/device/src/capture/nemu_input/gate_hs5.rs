@@ -150,13 +150,13 @@ fn hs5_main_display_frame_presses_main_display() {
 /// loaded (the in-process callback stands for `nemu_disconnect`), with the paired input of HS-4's
 /// fake device or none (a capture-only open).
 ///
-/// Its session holds the process-wide vendor stdio redirect (A36a) from here until it is closed,
-/// so a test holds one connection at a time and closes it before it makes the next, as every
-/// other test that starts the session does.
+/// Its session takes the process-wide vendor gate (A36a) only for each vendor call
+/// (FOREIGN-WRITE); the tests still hold one connection at a time and close it before they make
+/// the next.
 fn connection(connect_id: i32, paired: bool) -> NemuIpcWorkerState {
     NemuIpcWorkerState {
         library: None,
-        stdio_session: Some(VendorStdioSession::start().expect("the vendor stdio session")),
+        stdio_session: Some(VendorStdioSession::start(None).expect("the vendor stdio session")),
         nemu_folder: Vec::new(),
         instance_id: 1,
         display_id: MAIN_DISPLAY,

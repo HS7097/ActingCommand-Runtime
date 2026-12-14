@@ -890,6 +890,66 @@ fn workspace_sources(directories: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// FOREIGN-WRITE T5 (the coordinator's ruling of 2026-12-13, FW3): the process changes its
+/// standard streams in one place only, a vendor library's load
+/// (`crates/device/src/vendor_stdio/load.rs`). No other Rust file of the workspace calls
+/// `SetStdHandle`, `SetStdHandleEx`, `_dup2`, `freopen`, `_wfreopen`, `freopen_s` or
+/// `_wfreopen_s`: a call is the name followed by `(` with no character of an identifier before
+/// it, outside a `//` comment. Fail-closed: the load's own `SetStdHandle` must be found, so a load
+/// that moved fails here too.
+#[test]
+fn foreign_write_t5_only_a_vendor_librarys_load_changes_the_standard_streams() {
+    const LOAD: &str = "crates/device/src/vendor_stdio/load.rs";
+    const CALLS: &[&str] = &[
+        "SetStdHandle",
+        "SetStdHandleEx",
+        "_dup2",
+        "freopen",
+        "_wfreopen",
+        "freopen_s",
+        "_wfreopen_s",
+    ];
+    let mut sites = Vec::new();
+    for (path, source) in workspace_sources(&["apps", "crates", "providers", "tools"]) {
+        for (index, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            for name in CALLS {
+                if calls_function(code, name) {
+                    sites.push((path.clone(), index + 1, *name));
+                }
+            }
+        }
+    }
+    let elsewhere = sites
+        .iter()
+        .filter(|(path, ..)| path != LOAD)
+        .map(|(path, line, name)| format!("{path}:{line}: {name}"))
+        .collect::<Vec<_>>();
+    assert!(
+        elsewhere.is_empty(),
+        "the standard streams change outside a vendor library's load:\n{}",
+        elsewhere.join("\n")
+    );
+    assert!(
+        sites
+            .iter()
+            .any(|(path, _, name)| path == LOAD && *name == "SetStdHandle"),
+        "{LOAD} calls SetStdHandle no more; move this guard with the load"
+    );
+}
+
+/// Whether the code of one line calls `name`: `name(` with no character of an identifier before
+/// it.
+fn calls_function(code: &str, name: &str) -> bool {
+    let call = format!("{name}(");
+    code.match_indices(&call).any(|(at, _)| {
+        !code[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_')
+    })
+}
+
 // Workflow #314 goal 6: device and kernel input writes take `FencedWrite` and closes take
 // `DeviceCloseAuthority`. The table is printed so its dry-run record stays reproducible.
 #[test]
@@ -2122,9 +2182,10 @@ const RUNTIME_REQUEST_ORIGIN_BRANCHES: &[(&[&str], &[&str], &[&str])] = &[
 /// fails the guard until it joins a refusal branch or this list. Since Workflow #434 LAB-6S1b
 /// that is every operation but the two fact publications, whose content rule is a branch.
 const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
-    // Workflow #434 LAB-6S1b: the kinds of the deleted origin gates.
+    // Workflow #434 LAB-6S1b: the kinds of the deleted origin gates. Workflow #513 A3 (0.12.137):
+    // `AgentSessionStatus`, `RecordAgentResponse`, `ResumeAgentSession` and `StartAgentSession`
+    // left the list with their kinds.
     "AcquirePlayerHold",
-    "AgentSessionStatus",
     "AgentWakeTest",
     "ApplyResourceTargets",
     "AssessPredictiveMaintenance",
@@ -2141,19 +2202,16 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     "ProjectPolicyInputIdentity",
     "PromoteProposal",
     "RecognizeArtifact",
-    "RecordAgentResponse",
     "RecordAuthoringEvent",
     "RecordDebugEvent",
     "RegisterDiagnosticSignature",
     "ReleaseLabPin",
     "ReleasePlayerHold",
     "RequestShutdown",
-    "ResumeAgentSession",
     "ResumeScheduling",
     "RetireDiagnosticSignature",
     "RunContainedLabOperation",
     "SelfCheckInstance",
-    "StartAgentSession",
     // The operations that never had an origin gate.
     "AcquireLease",
     "ApplicationLifecycle",
@@ -2177,6 +2235,20 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // origin gate here; the channel decides at the door (the UI list holds both).
     "EditGoal",
     "GoalView",
+    // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, a general read that takes
+    // no origin gate here; the channel decides at the door (the UI list holds it).
+    "GoalPageView",
+    // Workflow #513 B1-1a: a change of one instance's configuration entry while the Runtime runs,
+    // a general instruction that takes no origin gate here; the channel decides at the door (the
+    // UI list does not hold it).
+    "ApplyInstanceChange",
+    // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size on an
+    // instance, a general read that takes no origin gate here; the channel decides at the door
+    // (the UI list holds it).
+    "DisplayRuleView",
+    // POOL-VIEW (`runtime-client` 23): an application's pools read now, a general read that takes
+    // no origin gate here; the channel decides at the door (the UI list holds it).
+    "PoolView",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

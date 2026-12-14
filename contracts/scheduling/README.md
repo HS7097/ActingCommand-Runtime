@@ -199,6 +199,241 @@ model's export, is marked by the `schedule.json` pool member `valuation_origin` 
 reports tell the two apart ([../standard-pack-schedule.md](../standard-pack-schedule.md),
 "Provenance").
 
+### A goal's step and importance on a pool without a valuation
+
+#455 B3-P (since 0.12.82; register §1.522; the coordinator's rulings of 11-23, not the owner's
+words). In a V2 catalog a pool that writes **no `valuation`** (neither a block nor the pending
+marker) may write `target_defaults`, the gap step and the importance a resource target on the pool
+takes when it carries none of its own:
+
+```json
+"target_defaults": { "scale": 10, "importance_milli": 1000 }
+```
+
+| Field | Bound | Meaning | Diagnostic |
+| --- | --- | --- | --- |
+| `scale` (S) | required, 1..=9,007,199,254,740,991, a target's own `scale`'s bound | the gap at which the target weight equals the importance | `limit_exceeded` at it; missing: `missing_required_field` |
+| `importance_milli` (I) | required, 1..=1,000,000, a target's own `importance_milli`'s bound | extra milli per produced step for each missing step `S` | as `scale` |
+
+A resource target takes its own numbers, else the pool's valuation's (`scale`, `gap.weight_milli`),
+else these ([../resource-targets.md](../resource-targets.md), "Who gives a goal its step and
+importance"), read from the catalog in force at every check and evaluation and copied into no
+stored goal. Refused, each at its pointer: beside a `valuation` block or the pending marker,
+`type_mismatch` at `/pools/<i>/target_defaults` (one source per pool for a goal's step and
+importance); in a V1 document, `unknown_field` there; another member, `unknown_field`. The member
+makes nothing else of the pool valued: no base weight, no part of the net benefit of a judged task
+that touches it (a judged task without a fixed value that touches it stays `benefit_unknown`,
+`valuation_missing`), no part in its lines, and a fixed value beside its production is taken, as
+beside any pool without a valuation ("Fixed values written in the pack"). A `schedule.json` whose
+pool writes it names `pool_target_defaults` in `requires`
+([../standard-pack-schedule.md](../standard-pack-schedule.md), "`requires`"). A pool without it
+serializes, hashes and decides exactly as before.
+
+### A pool whose spending a line governs
+
+#455 SL1 (since 0.12.97; register §1.540; the coordinator's rulings of 11-28, after the owner's
+words that such a currency has a line: above it the spending goes on as today, below it the rules
+that spend are pressed, the harder the farther below, the pressing depends on time, and close to
+the date nothing more may be spent). Some pools are what a player saves for a dated event: they
+carry no valuation and could not carry one (every rule that produces them keeps a fixed value, and
+before #503 FIXV, 0.12.101, a fixed value beside a production of a valued pool was refused; since,
+such a pool's valuation would not be read beside the value: "Fixed values written in the pack",
+"Beside priced productions"). In a V2 catalog a pool that writes
+**neither a `valuation`** (a block or the pending marker) **nor `target_defaults`** may write
+`spend_line`, which declares that a line a person may set governs its spending:
+
+```json
+"spend_line": { "price_milli": 33333, "scale": 6000, "income_floor_milli_per_day": 71429 }
+```
+
+| Field | Bound | What it is read for | Diagnostic |
+| --- | --- | --- | --- |
+| `price_milli` | required, 1..=9,007,199,254,740,991, the upper bound of a task's fixed value | the milli of value of `scale` units of the pool, in the unit the instance's valuations weigh in (as a weight is the milli of value of `Q` steps): the full price of the pressing below a line ("Below a line") | `limit_exceeded` at it; missing: `missing_required_field` |
+| `scale` | required, 1..=9,007,199,254,740,991, the bound of a valuation's `scale` | the amount the price is of, and the shortfall below the line at which the pressing reaches the full price ("Below a line") | as `price_milli` |
+| `income_floor_milli_per_day` | required, 0..=9,007,199,254,740,991 | the thousandths of a unit the pool gains each day at the least, with nothing spent; 0 says nothing is sure; not read by any build (a line is judged by the amount alone, #455 SL3) | as `price_milli` |
+
+The three numbers are validated, serialized, hashed and shown in the compiled catalog. Since #455
+SL3 (0.12.104) `price_milli` and `scale` price the pressing below a line in effect ("Below a line");
+`income_floor_milli_per_day` is still read by nothing. Refused, each at
+its pointer: beside a `valuation` block, the pending marker or `target_defaults`, `type_mismatch` at
+`/pools/<i>/spend_line` (the diagnostic `target_defaults` gets beside a valuation: one reading per
+pool of a goal on it; on such a pool a goal will be the line, never a weight on its producers); in a
+V1 document, `unknown_field` there; another member, `unknown_field`.
+
+What it changes is the net benefit of a judged task that **consumes** the pool ("Net benefit within
+a tier", "A declared 0"): it is no longer unknown for lack of a valuation, and the consumption costs
+nothing while no line is in effect (below a line in effect, "Below a line"). Nothing else reads the
+member. A task that **produces** the pool is
+judged as with any pool without a valuation. Every other reader of a consumption reads the pool as
+it reads any pool without a valuation: the reserve gate holds a consumer whose reading is short
+("Task Reserves"), the forward projection applies the consumption, a run handed a `run_cap` leaves
+the pools its task consumes unread until they are read after it ("Pool lines"), a reserve on the
+pool gives its spend values; the pool's lines and the capped spending order act on valued pools
+only, so the pool stays outside them (`pool_lines_unvalued` if it writes lines). Until #455 SL2
+the goal page and the stored goals were untouched: the pool was not offered as one a goal can be set
+on by `{at_least}`, a goal by its pool id was refused `pool_unvalued`, and the Lab's root check
+refused a `resource` entry on it (`goal_pool_unvalued`).
+
+**With a line** (#455 SL2, since 0.12.101; register §1.547; [../resource-targets.md](../resource-targets.md),
+"A pool's line"). There is now a way to give such a pool its line: a stored target on it is the
+pool's line, set by `{at_least}` alone on the goal page or in a document, with no producer asked,
+listed with the member's `scale` and `price_milli` as its numbers and neither required, and taken by
+a `resource` entry of `goals.json`; no need of the records lands on it. A line has no date of its
+own, and it never weighs: the evaluation reads each stored record without its lines, so the tasks
+that produce the pool are judged as with no target on it. Until #455 SL3 the tasks that consume it
+were judged as above, the consumption still costing nothing; since, the line presses them ("Below a
+line"). The statement of a shortfall on the goal page is a later slice. A `schedule.json` whose
+pool writes the member names `pool_spend_line` in `requires`
+([../standard-pack-schedule.md](../standard-pack-schedule.md), "`requires`"). A pool without it
+serializes, hashes and decides exactly as before.
+
+**Below a line** (#455 SL3, since 0.12.104; register §1.559; the owner's words of 11-28 that a
+currency saved for something has a line, that nothing is forbidden below it but the weight of the
+tasks that spend it is lowered and the spending reduced, the harder the farther below the line; the
+rulings the coordinator's). The walk that reads each instance's stored records without their lines
+hands those lines to the benefit gate (by instance and pool, through the evaluation's one context):
+a line is **in effect** while its record, read whole, is an active policy with the line among the
+targets it weighs (a v1 or v2 document within its lifetime, a v3 target within its own lifetime or
+without one; [../resource-targets.md](../resource-targets.md), "A pool's line"), and `L` is its
+`at_least`. For a judged candidate, on its instance, for each pool it consumes on net that writes
+`spend_line` and has a line in effect there:
+
+- **The amount and the net.** `r` is the pool's amount at the evaluation as the pools' lines read
+  it ("Pool lines", "At each evaluation"): its value in the evaluation's pool values, projected,
+  less the consumption its reading does not show yet (every task dispatched on the instance at or
+  after the reading's observation, each by its own amount in effect), computed in the one function
+  the lines read it by. `c` is the candidate's **net** consumption of the pool for one run,
+  `max(0, consumption − production)` of the pool in thousandths (its consumption in effect on the
+  instance, its production as a run's goal term reads it), in whole units as the hard line's check
+  counts a consumption, `⌈·/1000⌉`: a production is never weighed by the line, and a token
+  production does not take a spending out of it. A net of 0 is not pressed, adds no turns and is
+  not read (its item `<pool>:-0`). `a = r − c`.
+- **At or above the line**, `a ≥ L` (and where `c` takes no unit from below it): nothing is added
+  to the judgement, no term, no reason, the item `<pool>:-0`, as a build without this rule judges
+  it; a dispatch told turns by another term is told at most the line's ("The turns" below), and
+  one told none is byte for byte that build's.
+- **Below the line**, `d = L − a`, the units taken from below the line are `min(c, d)`, and the
+  candidate's exact sum `S` is charged the **pressing**
+  `P = price_milli · min(d, scale) · min(c, d) ÷ scale²` in milli: every unit below the line at the
+  full price of a unit, `price_milli ÷ scale`, times `f = min(1, d ÷ scale)`, which rises with the
+  shortfall and reaches 1 at `d = scale`. `P` is an exact ratio subtracted as a consumed term is
+  (an overflow is the evaluation's overflow error), adds no share to `ε` (it rounds nothing) and no
+  consumed term of the capped spending order (the pool has no valuation), and its item is
+  `<pool>:-⌈P⌉`, rounded up to a whole milli as a valued consumption's item is, so a pressing
+  (always above 0) never reads `-0` and `-0` is an unpressed spend only; `S` and the reason's
+  values stay exact. With a fixed value, `B = V + … − P`. Several such pools: each its own `P`.
+- **What the decision says.** Whenever `P > 0` the decision carries `spend_line_pressed` (info;
+  `pool_id`, `line_at_least` `L`, `pool_reading` `r`, `consumption` `c`, `line_shortfall` `d`,
+  `pressing_milli` ⌊P⌋; its text gives `P` as an exact fraction), one for each such pool in the
+  order its consumption is declared, placed as `benefit_fixed_value` is (after it, before the
+  reasons that decide). The codes that decide are the ones of before: a candidate whose sum is not
+  positive is deferred `policy_benefit_nonpositive`, one within its rounding error
+  `benefit_within_tolerance`, and the pools' lines and every later gate act as before. So no reader
+  of a decision's last reason learns anything new: the idle plan counts a pressed spender held as it
+  counts any not-positive one, neither due nor a wake of its own.
+- **An amount that is not known.** With a line in effect and the pool's value not known at the
+  evaluation (no reading, expired, unread after a run told turns, no reader bound) the candidate's
+  `B` is unknown, `benefit_unknown` `reading_unknown` with the pool (and its key and reason when it
+  reads a fact), and the fact refresh is asked for the reading, as for a regenerating pool's missing
+  reading. A currency under a line is not spent blind. With no line in effect the pool's value is
+  not read.
+- **The turns** (ruling 7, as decided and corrected on 11-29: a run told turns never crosses the
+  line unjudged, and the line adds a turns' term **and nothing else**, only among other terms).
+  Where a candidate's `run_cap` has at least one term without the line, as before this rule (a
+  reserve on a pool it consumes, the lines of a valued pool it consumes;
+  [../remedies.md](../remedies.md), section 4, "Spend values"), each such pool adds one more term,
+  the line's turns: `⌊(r − L) ÷ c⌋` when that is at least 1, so the last turn told still leaves the
+  pool at or above the line and none of them is pressed, else 1, the one turn the gate judged with
+  its pressing; the least of the terms is taken (then the goal term and the ceiling of 1000, as
+  before). The line gives no `spend_allowance` of its own: on a pool the task does not reserve,
+  the dispatch's `policy_dispatch_parameters` differ from those of a build without this rule only
+  in `run_cap`, and only where the line's term is the least. Where the task also reserves the pool,
+  that entry's `spend_allowance` is the less of the reserve's and `max(r − L, c)` (what the pool
+  holds above the line, or the one judged run). A consumption of such a pool that some entry
+  declares by `expected_amount_milli` (not an integer amount) is treated as the same declaration on
+  a reserved pool is ("Expected quantities (v2)", SS-6): one run may spend more than its
+  expectation, so it gives no term but takes `run_cap` away. Such a dispatch is told no `run_cap`,
+  and the other values of before (a reserved pool's `spend_allowance`, a goal's `gap_remaining`),
+  none for the pool the line governs but its reserve's, as before, where the task reserves it (a
+  reserved pool so declared gives no term of its own, SS-2g); a package that reads `run_cap` as
+  its cap ends before any input, as without the value ([../remedies.md](../remedies.md), section
+  4), and one that stops on another pool's allowance alone is in "Limits" below. Where `run_cap`
+  has no other term it has none now either: no `run_cap`, no `spend_allowance`, no dispatch
+  parameters and nothing left unread because of the line. Such a dispatch runs once, and its one
+  consumption is counted by the amount's reading (the consumption dispatched since the reading,
+  "The amount and the net" above), which the next judgement of any spender of the pool reads. The
+  pressing of the one turn judged is the same in every case. With no line in effect, or a net of
+  0, no term and no allowance: the values of before, byte for byte. A package that ignores the
+  turns it is told is the package's matter.
+- **Never pressed:** a production (a line never weighs what produces its pool; a task that also
+  consumes the pool is pressed on its net); whatever the gate does not judge (a manual request, a
+  chain's successor that rides with its chain, the Runtime's own tasks); and the capped order, the
+  stop and hard lines and the trigger line, which are a valued pool's.
+- **The price rises with the shortfall** so that the candidate with the least return for each unit
+  is the first whose `B` falls to 0 and stops, and one that is worth its price still runs: the
+  pressing reduces the spending, it forbids nothing. It is charged on the units below the line only:
+  a spend that stays at or above the line is the one of before.
+- **Limits.** `P` charges every unit below the line at the price of the deepest one, so a spend that
+  starts at the line pays up to twice the integral of the slope: simple, and on the careful side.
+  The price and its slope are the resource side's, and a wrong one makes the line too weak or too
+  strong. A line on a pool nothing reads holds its spenders until a reader is bound or the line is
+  cleared. A pool that regenerates is read again at the next evaluation; its rise wakes none of its
+  own. The amount counts the dispatches of a pair since the reading once (by its latest dispatch),
+  each at its gross consumption, and counts no production since the reading: a pair dispatched
+  twice on one reading (where the no-progress guard does not hold the second) reads the pool too
+  high by one run until it is read again, and an income task run since the reading leaves the
+  spenders pressed harder than due (the careful side). A package that stops on another pool's
+  `spend_allowance` alone, told no `run_cap`, is not stopped by the line on this pool, which no
+  allowance names. Which tasks a line presses: since 0.12.105 the goal page's part `lines` marks
+  which stored targets are lines (#455 RR4b-L) and, for each line the last evaluation had in effect
+  at its amount, the tasks whose decision in it carried `spend_line_pressed` for the pool, read from
+  its decisions as they stand ([../runtime-interface.md](../runtime-interface.md), "The goal page's
+  needs and lines"); it does not repeat the amount the gate read, which the goal page's resource
+  entry shows.
+
+The line is judged by the amount alone: no date, no income and no list of exempt tasks; the
+member's `income_floor_milli_per_day` is not read and nothing dated is stored.
+
+### A goal's gap in two parts
+
+#455 RR3b (since 0.12.98; register §1.542; the owner's ruling of 11-28 that what the characters in
+training lack is pushed hard and what a standing stock lacks gently, the rulings the
+coordinator's). In a V2 catalog a pool may write `goal_tiers`, which weighs the two parts of a
+goal's gap on it with two strengths:
+
+```json
+"goal_tiers": { "need_importance_milli": 100000, "stock_cap_milli": 40 }
+```
+
+| Field | Bound | Meaning | Diagnostic |
+| --- | --- | --- | --- |
+| `need_importance_milli` (`I_n`) | required, 1..=1,000,000, a target's own `importance_milli`'s bound | the importance of the part of a gap that the recorded characters need | `limit_exceeded` at it; missing: `missing_required_field` |
+| `stock_cap_milli` (`C`) | required, 0..=1,000,000, the bound of a gap weight | the most the part a stored goal asks beyond the characters' need may weigh; 0: it weighs nothing | as `need_importance_milli` |
+
+For a target on such a pool with a known holding `c`, `N` the need the records stack on the pool
+at the evaluation ("Needs computed from the records"; 0 without) and `T` what the stored target
+itself asks (its own `at_least`; 0 for the goal the needs alone give the pool): `g_n = max(0,
+N − c)`, `g_s = max(0, T − max(0, c − N))` (the holding goes to the characters first), and over the
+target's one step `S` and its importance `I`, resolved as for any target
+([../resource-targets.md](../resource-targets.md), "Who gives a goal its step and importance"),
+`Γ = min(min(⌊I_n·g_n/S⌋, 1 000 000) + min(⌊I·g_s/S⌋, C), 1 000 000)`. `g_n + g_s` is the gap of
+before, and satisfied, pending and unresolved are judged as before. Every reader of the weight reads
+this one `Γ` over `S`: the production term, a fixed value's goal term, the capped spending order and
+the score stage. A run a goal sends is told the need's part while it is open, else the stock's:
+`gap_remaining` and the goal term of `run_cap` read `g_n` while `g_n > 0`, then `g_s`
+([../remedies.md](../remedies.md), section 4). Below the trigger line of a regenerating pool a task
+with a fixed value consumes, its goal terms on such pools count ("Fixed values written in the
+pack", ruling 9 as A1 reads it). The member may stand beside a `valuation`, beside
+`target_defaults` or alone (a target may carry its own step and importance). Refused, each at its
+pointer: beside `spend_line`, `type_mismatch` at `/pools/<i>/goal_tiers` (on such a pool a goal is
+a line, it weighs no producer); in a V1 document, `unknown_field` there; another member,
+`unknown_field`. The numbers are read from the catalog in force at every evaluation, so a later
+catalog's numbers weigh a stored goal at the next evaluation with nothing set again. A
+`schedule.json` whose pool writes the member names `pool_goal_tiers` in `requires`
+([../standard-pack-schedule.md](../standard-pack-schedule.md), "`requires`"). A pool without it
+weighs the whole gap by one importance, `Γ = min(⌊I·g/S⌋, 1 000 000)`, and serializes, hashes and
+decides exactly as before.
+
 ## Expected quantities (v2)
 
 Each effect has exactly one quantity. `amount` is a positive integer in real inventory
@@ -255,10 +490,18 @@ thousandths over its `consumes` entries for the pool (a pending `amount` adds no
   Reserves"), the consumption a pool's reading does not show yet (the gate's step 3 and SS-6's
   allowance), SS-2's tie key ("Ties and chain heads") and the selection fields
   `task.consumes.<pool>`. The example above reads 3.
-- **SS-6.** A task that reserves a pool it consumes by expectation gets no `run_cap`, as a
-  goal-driven production declared by expectation gives none; its `spend_allowance` is unchanged
-  and is what stops the spend, since one run may spend more than the expectation
-  ([../remedies.md](../remedies.md), section 4, "Spend values").
+- **SS-6.** A task that reserves a pool it consumes by expectation gets no `run_cap`; its
+  `spend_allowance` is unchanged and is what stops the spend, since one run may spend more than
+  the expectation ([../remedies.md](../remedies.md), section 4, "Spend values"). #455 SL3 (since
+  0.12.104): so does a task that consumes by expectation a pool whose spending a line in effect
+  governs, where its `run_cap` has another term ("A pool whose spending a line governs", "The
+  turns"). Until #455 B1
+  (0.12.82) a goal-driven production declared by expectation gave none either; since ruling 10 a
+  goal never takes `run_cap` away: such a production bounds it by ⌈gap·1000 ÷ the expected yield
+  per run in thousandths⌉, at least 1 ([../resource-targets.md](../resource-targets.md), "A goal
+  on what a task with a fixed value produces"). #455 RR3b (since 0.12.98): on a pool that writes
+  `goal_tiers` that gap is the need's part while it is open, else the stock's ("A goal's gap in
+  two parts").
 - **Forward projection** stops before applying it with `effect_evidence_insufficient`, as for an
   expected production.
 
@@ -369,7 +612,8 @@ carries a fallback and the amount is never Unknown.
      the bound `ε` of "Within tolerance" reads the same `C`, and an amount read from a fact is an
      integer, so it adds to no `m`.
   2. *The pool's lines* ("Pool lines"): the reading `r`, which takes off the consumption its
-     reading does not show yet, each other task dispatched since by its own amount in effect; and
+     reading does not show yet, each task dispatched since (the candidate's own included) by its
+     own amount in effect; and
      the hold at the hard line below the trigger line, `r − ⌈C/1000⌉ < H` (`would_cross_hard_line`,
      `amount_after`).
   3. *A pool its lines cannot spend* ("Pool lines"): the decision reason `pool_lines_unspendable`
@@ -393,7 +637,10 @@ carries a fallback and the amount is never Unknown.
   7. *The spend values* (SS-6, [../remedies.md](../remedies.md), section 4): `spend_allowance` (the
      gate's available amount less the consumption its step 3 counts), the gate's hold of an
      allowance below the task's consumption, and `run_cap`, ⌊allowance ÷ one run's amount⌋, which
-     the run reads as `session.dispatch.schedule.run_cap`.
+     the run reads as `session.dispatch.schedule.run_cap`. #477 LF-1 (since 0.12.80): one run's
+     amount of a pool whose lines take part in the spend values ("Task Reserves", "Spend
+     values") is the one in effect as well, and such a pool's allowance is the lines' reading `r`
+     (item 2) less its floor.
   8. *The tie-break* ("Ties and chain heads"): a candidate's runs left, by `c`.
   9. *Forward projection* ("Forward Planning And Maintenance", "Pool Projection"): it reads the
      amount once, from the facts it starts from, and holds it across its horizon, as it holds a
@@ -788,6 +1035,20 @@ read it, and the candidate waits.
   `on_unknown: probe` raises none for its key, which the task's own package
   reads ("Self-read fact probe"); every other unknown key of the same trigger
   raises demand as before.
+  #455 RR3e (since 0.12.104; register §1.560; the coordinator's ruling of
+  11-29): a judged candidate the net-benefit gate holds as not positive
+  (`policy_benefit_nonpositive`, "Net benefit within a tier") raises demand for
+  the key of each pool on which a goal that covers it waits for a reading
+  because the production told under the goal's gap left the pool unread ("Pool
+  lines", "At each evaluation"), with the reason the pool values give it
+  (`fact_stale` for a current reading), as a `resource_projection` on the pool
+  would; one that passes raises none and is not deferred. A pool read from
+  rows of a list raises none; its list's reader is owed a run instead ("A
+  pool read from rows of a list", "The list's reader"). Fix round 1: on an
+  instance the idle action closed such a candidate is not due (IDLE-1P below),
+  and in the host's idle plan its decision, ending in the refresh's reason, is
+  held as one that ends in `policy_benefit_nonpositive` is: not due, and no
+  wake on an instance that can sleep.
   Workflow #411 6438574534 follow-up 2 (since 0.12.26): a task's own placement
   never holds back the demand its undecided trigger or feedback stop raises.
   Whether the reading can be placed is R_I's own gates' to decide (below): an
@@ -809,15 +1070,19 @@ read it, and the candidate waits.
   `feedback_stop_unknown`, as its last reason and with the hold's wake, and no
   fact refresh reason; its decision's detection suggestions name the keys it
   waits for. Nothing is read while the hold lasts; the first round after it
-  ends raises the demand as above. A reader the Runtime's admission holds (a
-  paused pair) is R_I's own limit below: the task names the key and the
-  package under `fact_refresh_exhausted`.
+  ends raises the demand as above. A reader the Runtime's admission holds is
+  R_I's own limit below: the task names the key and the package under
+  `fact_refresh_exhausted`. Workflow #490 FR-1 (since 0.12.81): the admission
+  never holds R_I's pair by a pause ([policy-suspension.md](../policy-suspension.md),
+  "Lifting (R19)"); its rest after failures is its own gate below.
 - **No reader.** A key no reader can serve gives `fact_refresh_unbound` with
   `reader_problem`: `disabled` (`scheduling.fact_refresh.enabled` is off),
   `package_unbound` (the instance has no kept recognition maintenance package),
   `package_unreadable` (the Runtime start could not read its package's marks)
   or `key_not_marked` (its package has no mark for the key).
-- **The reader's candidate.** R_I is requested for the keys its marks write:
+- **The reader's candidate.** R_I is requested for the keys its marks write
+  (#503 REFRESH-MISS: but none a key's own wait holds back, "A key a reading
+  left unknown" below):
   its decision carries one `fact_refresh_requested` (`instance_id`, `fact_key`,
   `unknown_reason`, and `rule_id` when a selection document rule read it) per
   key, and so does its dispatch's reason chain, which is how the run learns its
@@ -830,19 +1095,44 @@ read it, and the candidate waits.
   unlocks and competes with the instance's other candidates; one winner per
   instance and the shared run limits ("Shared Run Limits") apply as usual.
 - **Its own gates**, before the allocation: an instance without an activity
-  profile (a limit, `activity_profile_missing`); its failed runs in a row since
-  its last success reaching `max_consecutive_failures` with its latest run in
-  the current activity day, and its dispatches in the current activity day
-  reaching `daily_limit` (limits, waking when the activity day's window ends);
-  an unavailable instance, a host that cannot take its load (for now); and
-  `task_cooldown_active` until both `min_interval_ms` after its latest dispatch
-  and, after a failed run, `failure_backoff_ms` after that run's end (for now).
+  profile (a limit, `activity_profile_missing`); the rest after failed runs in
+  a row (a limit, `failure_pause`; Workflow #490 FR-1, since 0.12.81): when its
+  latest run failed, its failed runs in a row since its last success reach
+  `max_consecutive_failures` and its latest dispatch lies in the current
+  activity day, R_I rests `failure_backoff_ms × 2^(k+1)`, `k` the failures in
+  the row beyond the threshold (0 at it), at most 7 200 000 ms (two hours),
+  counted from its latest failed dispatch (the admission instant of the pair's
+  latest dispatch, `last_dispatched_unix_ms` of its task snapshot) and never
+  past the end of the current activity window, waking at the rest's end (the
+  earliest instant it may run again: after a long run, with a minimum interval
+  longer than the rest, or with a backoff above two hours, the cooldown gate
+  that follows names the later, real one): with
+  the shipped settings 20 minutes after the third failure in a row, 40 after
+  the fourth, 80 after the fifth and two hours from the sixth on. The rest ends
+  by itself at its end, and at once when a scheduled run of another task of
+  the catalogue on the same instance, dispatched after that latest failed
+  dispatch, succeeded (the instance's task snapshots: each pair's latest
+  admitted dispatch of the scheduler, no direct run, recovery ladder rung or
+  return-home run). A failure of an earlier activity day rests nothing. The
+  arithmetic saturates, and a `failure_backoff_ms` of 0 gives no rest: the
+  minimum interval and the daily limit then bound R_I, as they do below the
+  threshold. Then its
+  dispatches in the current activity day reaching `daily_limit` (a limit,
+  waking when the activity day's window ends); an unavailable instance, a host
+  that cannot take its load (for now); and `task_cooldown_active` until both
+  `min_interval_ms` after its latest dispatch and, after a failed run,
+  `failure_backoff_ms` after that run's end (for now), which is what holds R_I
+  after its rest ends early.
   Past these, #405 IDLE-1P: on an instance the Runtime's idle action closed as
   the cycle starts, R_I waits, with no wake, for the instance's next natural
   wake unless a candidate it reads for is due (its trigger true): its decision
   carries `instance_idle_action` and the candidates `fact_refresh_pending` with
   that `gate_code` (for now), so a reading alone never brings a closed game back
-  ([runtime-config.md](../runtime-config.md), "The `idle` section"). When one
+  ([runtime-config.md](../runtime-config.md), "The `idle` section"). #455 RR3e
+  fix round 1 (since 0.12.104; register §1.560): a candidate the net-benefit
+  gate holds as not positive is not due there, though its trigger is true: its
+  demand ("Demand" above) lets R_I go on only once the instance is awake for
+  another reason. When one
   of the gates above holds R_I there too, its decision keeps that gate's
   reasons and wake and adds `instance_idle_action`, and the candidates keep
   the row that gate gives them (its `gate_code`, or `fact_refresh_exhausted`)
@@ -850,7 +1140,43 @@ read it, and the candidate waits.
   `next_eligible_unix_ms`.
   In the allocation the Runtime's admission defers it like any candidate; a
   closed activity window or a spent activity budget, a spent task budget and a
-  paused pair are limits, everything else is for now.
+  paused pair are limits, everything else is for now (since 0.12.81 the
+  admission never defers R_I as a paused pair, Workflow #490 FR-1).
+- **A key a reading left unknown** (#503 REFRESH-MISS, since 0.12.136; the
+  coordinator's rulings of 12-05). A run of R_I that settled as a success and
+  whose reason chain requested a key left that key unknown, in the sense of
+  row 3 below, when the instance holds no usable reading of the key since the
+  run's dispatch: no record, one observed before that dispatch, or one
+  recognition could not make usable (the key's `unknown_reason` is
+  `fact_low_confidence`, `fact_not_scalar` or `type_mismatch`: such a record is
+  no reading at all, so every such run since L counts). That is a miss of the
+  key. The misses in a row are counted per (instance, key); after `n` of them
+  the key may be requested again `min_interval_ms × 2^(n−1)` after the end of
+  the latest, at most 7 200 000 ms (two hours): with the shipped settings 5,
+  10, 20, 40 and 80 minutes after the first to the fifth and two hours from the
+  sixth on (the arithmetic saturates; a `min_interval_ms` of 0 gives no wait).
+  Until then R_I is not requested for that key, every other key keeps its own
+  pace, and R_I's own gates above are unchanged; each candidate that reads the
+  key waits under `fact_refresh_unresolved` (`package_id`;
+  `next_eligible_unix_ms` the wait's end), the code it shows inside R_I's
+  minimum interval too, and wakes then, but on an instance the idle action
+  closed only a due candidate takes that wake (IDLE-1P), so the key alone never
+  wakes a closed game. While R_I's daily limit or its rest after failures holds
+  it, a key whose own wait has not ended shows this reason first, and the
+  limit's once the wait ends. The count starts again when the key is read (a
+  usable record observed at or after a run's dispatch, whichever run or task
+  wrote it, so a key read that has expired since is no miss), after a restart
+  (a run dispatched before L counts none), and when a check of the scheduler
+  workbench found a game in use's package files changed (every run admitted
+  before it is left out); only the scheduler workbench's mode has that check,
+  so in configured mode a changed package starts no count again. A failed or
+  stopped run neither counts nor ends the count: R_I's rest and backoff above
+  are its. A run that missed counts towards `daily_limit` as every dispatch of
+  R_I does. The count lives in memory only, read from the dispatch journal's
+  latest admitted dispatches of the pair (its latest 64), and nothing is
+  recorded: misses older than those are not counted, so a key whose instance
+  reads other keys often may wait less than its count would give. When every
+  requested key was read, every decision is as before.
 - **Each affected candidate's reason**, per key R_I reads, by the first row that
   matches; the candidate is deferred, never failed, and the round always
   succeeds:
@@ -869,6 +1195,10 @@ read it, and the candidate waits.
   4. anything else: `fact_refresh_pending` with `gate_code` (the code that
      deferred R_I), `failure_code` (the code R_I's latest run failed with, when
      it failed) and `next_eligible_unix_ms` when the gate names one.
+
+  A key its own wait holds back ("A key a reading left unknown") is none of
+  the keys R_I reads: its candidates take row 3's code with the wait's end as
+  `next_eligible_unix_ms`.
 - **Settings.** `scheduling.fact_refresh.enabled`, `min_interval_ms`,
   `daily_limit`, `failure_backoff_ms` and `max_consecutive_failures`
   ([runtime-config.md](../runtime-config.md)), read at every cycle; they are not
@@ -878,7 +1208,9 @@ read it, and the candidate waits.
   task's, under the Runtime-owned task spec, and runs the kept package by its
   location. Before any input the run checks that the package still qualifies as
   a reader; one that no longer does (a designated operation, no marks,
-  `recognize_only`, a stability termination) fails the run with
+  `recognize_only`, a stability termination, or, Workflow #455 TK-1 since 0.12.89,
+  a variable only a rule gives, `rule_given_variable`, which a refresh run can
+  never be given) fails the run with
   `fact_reader_binding_invalid` and its `reader_problem`, which counts as one of
   R_I's failures. The readings are published as instance facts before the run's
   terminal, and the next round scores the candidates that read them. The fact
@@ -927,7 +1259,10 @@ target record `session.remedy.choices` (an overlaid instance fact) and the confi
   pair it serves (at most 16); after the remedy is served, the blocked pair is treated so once,
   with `policy_remedy_retry`. Placement, the feedback stop, the deferrals, budgets, activity
   windows, one winner per instance and the shared run limits still apply. Between several requested
-  providers the ranking of "Score-Assisted Priority" decides, unchanged.
+  providers the ranking of "Score-Assisted Priority" decides, unchanged. #455 RR3e (since 0.12.104;
+  register §1.560): a fourth exists, the owed reading of a list (`list_reading_owed`, "A pool read
+  from rows of a list", "The list's reader"): treated as triggered only, neither promoted nor past
+  its cooldown.
 - **Hold and stop.** While its round is open the blocked pair is deferred with
   `policy_remedy_waiting` at position 8a of the order of deferrals
   ([scheduling-blackout.md](../scheduling-blackout.md)); a stopped round defers it there with
@@ -937,6 +1272,10 @@ target record `session.remedy.choices` (an overlaid instance fact) and the confi
   once the window passed).
 - **Run parameters.** A dispatch of a task whose package declares parameters carries
   `policy_dispatch_parameters` with the values the run reads as `session.dispatch.parameter.*`.
+  #503 PLACE-R fix round 1 (since 0.12.107): a task whose stored value for one of its parameters
+  names no option its package declares is not dispatched by its own rule; it is deferred at
+  position 8a with `policy_remedy_parameter_invalid` (no wake, no clock-slot gate) until the value
+  resolves ([remedies.md](../remedies.md), section 3.3 item 2).
   Workflow #411 B8: a dispatch of a V2 task with `dispatch_parameters: true` carries, on the same
   reason and whether or not remedies are on, its schedule values (`next_occurrence_unix_ms`,
   `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`), which the run
@@ -1081,8 +1420,9 @@ key and no per-instance mode: a deployed Runtime judges every marked task.
   intermediates. `produce(k,p)` is the resource layer's own `r(k,p)` (`amount` or v2
   `expected_amount_milli`; [resource-targets.md](../resource-targets.md), "Resource weights (v2)"),
   `W(k,p)` its effective weight `B_p + Γ` (the base weight plus a covering goal's shortfall
-  weight; Workflow #455 G-R2s, since 0.12.60: `B_p` alone for a task that carries the irreversible
-  mark, [resource-targets.md](../resource-targets.md), "A task that can do something
+  weight; Workflow #455 G-R2s gave `B_p` alone to a task that carried the irreversible mark from
+  0.12.60 to 0.12.76, and G-R2x, 0.12.77, withdrew it: such a task reads `B_p + Γ` as every task
+  does, [resource-targets.md](../resource-targets.md), "A task that can do something
   irreversible"), `consume(k,p)` the task's declared consumption of the pool (its `consumes` amounts;
   SS-2g, since 0.12.34: in thousandths, `C/1000` exactly, an expected consumption included,
   "Expected quantities (v2)"; the reserve gate reads `⌈C/1000⌉`) and `Q_p` the pool's
@@ -1093,22 +1433,60 @@ key and no per-instance mode: a deployed Runtime judges every marked task.
   the task's reserve line on it and its capacity, `P = W·clamp((cap − cur)/(cap − reserve), 0,
   1)`; that discount is retired. A pool that reached its cap is spent by the capped spending order
   ("Capped spending order"), which also gives the head of its order its own `B` (below). Nothing
-  here writes a pool weight (the one-way rule, SS-1).
+  here writes a pool weight (the one-way rule, SS-1). #455 B1 (since 0.12.82; register §1.518):
+  a task with a fixed value reads of what it produces only its goal terms, each at its goal's
+  `scale` ("Fixed values written in the pack" below, "A goal on what it produces"); #503 FIXV
+  (since 0.12.101; register §1.550): each the pool's gap weight `Γ` alone, at the step its term
+  divides by, whatever valuation the pool carries.
 - **Unknown is never 0.** A judged candidate whose task declares no `produces` and no `consumes`
   entry (SCHED-C1a, since 0.12.52: and no fixed value, "Fixed values written in the pack" below,
-  which also leaves its `produces` unread), an entry whose `amount` is the pending marker, a pool it touches whose `valuation` is the
-  pending marker or absent (for the instance), or a regenerating pool it consumes whose reading is
-  unknown or expired (still read, as before, though its cost no longer depends on it) has an
+  which reads of its `produces` only its goal terms, so a pool it produces never makes its `B`
+  unknown), an entry whose `amount` is the pending marker, a pool it touches whose `valuation` is the
+  pending marker or absent (for the instance; #455 SL1: but for a pool that writes `spend_line` and
+  that it consumes, "A declared 0" below), or a regenerating pool it consumes whose reading is
+  unknown or expired (still read, as before, though its cost no longer depends on it), or (#455
+  SL3, since 0.12.104) a pool it consumes whose spending a line in effect governs and whose amount
+  is not known ("A pool whose spending a line governs", "Below a line") has an
   unknown `B`: the known part is never added up. It is not dispatched:
   deferred with `benefit_unknown` (info; `benefit_gap` `no_effects`, `entry_pending`,
   `valuation_pending`, `valuation_missing` or `reading_unknown`; `pool_id`, and `fact_key` with
   `unknown_reason` for an unknown reading of a fact), no wake of its own. An unknown reading also
   asks the fact refresh for it ("Fact Refresh"), as a predicate on it would; that candidate's
   decision then ends with the refresh's reason.
+- **A declared 0** (#455 SL1, since 0.12.97; register §1.540; "A pool whose spending a line
+  governs"). A pool that writes `spend_line` (it writes no valuation) and that a judged task
+  consumes makes no `B` unknown, with or without a fixed value on the task. While no line is set,
+  its consumption adds **no term** to `B` and **no share** to `ε`, whatever its amount, and the
+  judgement's items (`policy_benefit_nonpositive`, `benefit_within_tolerance`) carry
+  `<pool>:-0` at its place in the consumption's declaration order, so a reader of the decision sees
+  the consumption was read and cost nothing. This 0 is a declared one, not an unknown read as 0:
+  the pool says its spending is governed by a line, and no line is set. #455 SL2 (since 0.12.101):
+  with a line set it was the same 0, as the evaluation read no line. #455 SL3 (since 0.12.104;
+  register §1.559): with a line in effect on the instance and a net consumption of the pool above 0
+  (its consumption less its production, a run's) the pool's amount is read, and a consumption
+  whose run stays at or above the line is the same 0, the
+  item `<pool>:-0`; one that would leave the pool below it is charged the exact term `−P`, no share
+  of `ε`, the item `<pool>:-⌈P⌉`, the reason `spend_line_pressed` ("A pool whose spending a line
+  governs", "Below a line"). Without a line in effect its reading is not read for
+  the cost, and the pool takes no part in the pools' lines (below). An entry on it whose `amount`
+  is the pending marker stays `entry_pending`; a task that produces it is judged as with any pool
+  without a valuation (without a fixed value `valuation_missing`). A task without a fixed value
+  whose only effect is such a consumption has `S = ε = 0`, a sum without a rounding bound, which is
+  exact: its known `B = 0` is `policy_benefit_nonpositive`, not within tolerance ("Within
+  tolerance", *Three ways*). No reason code is new. For example, a rule of `V` 500 that consumes
+  120 of such a pool was `benefit_unknown` `valuation_missing` and never ran; it is now `B = 500`,
+  as it was before the consumption was written; a rule of `V` 50 000 that consumes the same 120 and
+  30 of a pool valued 1000 milli a unit is `B = 50 000 − 30 000 = 20 000`, the cost and the `ε` of
+  the valued pool alone.
 - **Not positive.** A judged candidate whose known `B ≤ 0` is not dispatched: deferred with
   `policy_benefit_nonpositive` (info; `benefit_milli`, `expected_duration_ms`); a regenerating
   pool it consumes wakes the evaluation at its next step, as before (SS-2h: its cost no longer
-  falls as it fills, but at its cap the capped spending order takes it).
+  falls as it fills, but at its cap the capped spending order takes it). #455 RR3e (since
+  0.12.104; register §1.560): while a goal that covers it waits on a pool the production told
+  under the goal's gap left unread ("Pool lines", "At each evaluation"), it also asks the fact
+  refresh for that pool's reading ("Fact Refresh"), as a candidate whose only gap is an unknown
+  reading does; its decision then ends with the refresh's reason. A candidate within its rounding
+  bound or held by a pool's lines asks nothing for it.
 - **The pools' lines** (SS-2h, since 0.12.46, register §1.289; "Pool lines", "Capped spending
   order"). After the judgement and before the decision, the lines of every valued pool a judged
   candidate consumes decide. In a capped pool's round the candidates its order tries pass with
@@ -1179,12 +1557,15 @@ key and no per-instance mode: a deployed Runtime judges every marked task.
     `benefit_within_tolerance` (info; `benefit_milli` ⌊S⌋, `tolerance_milli` ⌈ε⌉, `zero_tier`; the
     developer text gives `S` and `ε` as exact fractions). Outside the band the gate is as above:
     `B = ⌊S⌋ > 0` is positive and ranks by `B ÷ E`, any other known `B` is not positive (so a `B` of
-    0 above `ε` is still not dispatched, as before).
+    0 above `ε` is still not dispatched, as before). #455 SL1 (since 0.12.97): a sum whose `ε` is 0
+    has no rounding and is not in the band; only a task without a fixed value whose only effect is
+    a consumption of a pool that writes `spend_line` has one ("A declared 0" above), `S = 0` (#455
+    SL3: or `−P` below a line in effect, which is exact too), not positive.
   - *The zero tier.* A candidate within tolerance whose task carries `benefit_realization: true`
     ([v2/README.md](v2/README.md); the model's verdict that the task is a realization or
     conversion with a real downstream use, one more run wasting nothing), whose `B` is known, that
     produces a pool weighed above 0 on its instance (a model price or a goal's shortfall, which
-    weighs no task that carries the irreversible mark, G-R2s; a pool
+    since G-R2x, 0.12.77, weighs a task that carries the irreversible mark too; a pool
     verified worthless is weighed 0) and whose latest run there did not fail is *released*
     (`zero_tier: released`). It takes part in the allocation after every unjudged and every
     positive judged candidate of the business tier, of every instance, a promotion not lifting
@@ -1227,7 +1608,8 @@ urgency_total_milli / cost_ms`, added to a candidate's `total` whether or not it
 task that writes it enters the score stage); the benefit gate never reads it.
 
 - **The member.** A V2 task may write `benefit_fixed_value_milli`, an integer in
-  `1..=9007199254740991`: `V`, the value of one run of the task without the cost of the pools it
+  `-9007199254740991..=9007199254740991` (#503 FIXV, since 0.12.101, register §1.550; before,
+  `1..=9007199254740991`): `V`, the value of one run of the task without the cost of the pools it
   consumes, in milli of the value unit its instance's valuations weigh in (the unit of `W`: a
   weight is the milli of value of `Q` steps of a pool). It requires `benefit_judged: true`.
   `value_milli` is not reused: its reader, the score stage, multiplies it by urgency and divides it
@@ -1238,37 +1620,165 @@ task that writes it enters the score stage); the benefit gate never reads it.
   catalog writes the task member itself.
 - **Without a consumption** `B = V`, known: such a rule is never `benefit_unknown` for lack of
   effects or of a priced pool. A fixed value is exact, so it adds nothing to `ε` ("Within
-  tolerance"); since `V ≥ 1`, the candidate is positive and ranks by `B ÷ E`.
+  tolerance"); with `V ≥ 1` the candidate is positive and ranks by `B ÷ E` (with `V ≤ 0`, "What 0
+  and below mean" below). #455 B1 (since 0.12.82): plus its goal terms, "A goal on what it
+  produces" below; without one, `B = V`.
 - **With a consumption** `B = V − Σ_p C_p·W_p/(1000·Q_p)`, the cost term of "Net benefit within a
-  tier" unchanged. So below the cap (below the trigger line, "Pool lines") its net benefit is
+  tier" unchanged (#455 B1: plus its goal terms). So below the cap (below the trigger line, "Pool lines") its net benefit is
   `V − W·c` as today, and in a capped round its value without the pool's cost is `V` less the cost
   of the other pools it consumes, ranked by `V ÷ C` as today ("Capped spending order"). A consumed
   pool must be valued for the instance, as before: `W` comes from a valuation the model writes, or
   from a constant valuation the pack declares ("A valuation written in the pack" above); without
   one the candidate stays `benefit_unknown` `valuation_missing` (`valuation_pending` for the
-  marker), and a regenerating pool's unknown reading stays `reading_unknown`. `ε` holds the
-  consumption's terms only. A pool the pack values takes part in the lines and the capped order as
+  marker), and a regenerating pool's unknown reading stays `reading_unknown`; #455 SL1 (since
+  0.12.97): but a pool that writes `spend_line` costs nothing while no line is set ("A declared 0"
+  above), so `B = V` less the other pools' cost. `ε` holds the consumption's terms only. A pool the pack values takes part in the lines and the capped order as
   any valued pool.
-- **Its `produces`** entries are not read by `B`; they keep their other readers (forward
-  projection, resource targets). A produced pool that is priced is refused (below).
+- **Its `produces`** entries are not read by `B` but for its goal terms (#455 B1, the next item);
+  they keep their other readers (forward projection, resource targets, the turns a run is told
+  under a goal, the pools a run leaves unread). #503 FIXV (since 0.12.101): a produced pool may be
+  priced or pending ("Beside priced productions" below).
+- **A goal on what it produces** (#455 B1, since 0.12.82; register §1.518; the coordinator's
+  rulings of 11-23, not the owner's words). Each pool the task produces that a goal in force
+  covers with an open gap adds its *goal term* to `B`: its per-run yield `r(k,p)` times the gap
+  weight `Γ` the resource layer gives the pool for the goal over the step its term divides by
+  ([../resource-targets.md](../resource-targets.md), "Resource weights (v2)": `Γ =
+  min(⌊I·g/S⌋, 1 000 000)`, `S` the goal's step and `I` its importance; the step `Q` the term
+  divides by is the pool's `valuation.scale` for a priced pool, else the goal's `scale`). For a
+  pool without a valuation `Γ` is its whole weight `W = B_p + Γ`, `B_p` 0, as since 0.12.82; #503
+  FIXV: for a priced pool only `Γ` is read, never `B_p`. So `B = V + Σ_g r(k,g)·Γ_g/(1000·Q_g) −
+  Σ_p C_p·W_p/(1000·Q_p)`. An expected yield
+  brings its rounding bound to `ε` as a production term does ("Within tolerance"), and the
+  judgement's items (`policy_benefit_nonpositive`, `benefit_within_tolerance`) name each term as
+  `<pool>:+<term>`, before the consumption's (but not where they are not counted, the next
+  item). Nothing else of `produces` is read: a produced pool
+  no goal covers is not looked up, one whose reading is unknown gives a pending goal (`Γ = 0`) and
+  adds nothing, a met goal adds nothing, and an entry of a goal-covered pool whose amount is the
+  pending marker counts as a yield of 0 (the coordinator's ruling of 11-23): it adds nothing and
+  never makes `B` unknown; a goal never lowers a `B`. Every reader of `B` takes the
+  terms: the order within the business tier (`B ÷ E`) and the reserve gate that takes the
+  candidates in it, the gate's sign and its band (but below the trigger line of a pool it
+  consumes, the next item), a capped round's listing and frozen order (its
+  value without the pool's cost, `S` plus that cost, over the cost) and the head's own `B`
+  ("Capped spending order"). For example, two stages of `V` 40 000 each consume 30 of a pool
+  valued 1000 a unit (`B` 10 000 each, the tie-break deciding between them); one also produces 2
+  a run of a pool without a valuation on which a goal asks for at least 40, `scale` 10,
+  `importance_milli` 1000, read at 10: `g` 30, `Γ = ⌊1000·30/10⌋ = 3000`, its term
+  `2000·3000/(10·1000) = 600`, so it is 10 600 and goes first. The goal's spend values
+  (`gap_remaining` and its part in `run_cap`, [../remedies.md](../remedies.md), section 4) are as
+  before, but that a goal never takes `run_cap` away (ruling 10): an expected yield bounds it by
+  ⌈gap·1000 ÷ the yield in thousandths⌉ runs, at least 1, where before it removed it ("Expected
+  quantities (v2)", SS-6); #455 RR3b (since 0.12.98): on a pool that writes `goal_tiers` the gap a
+  run is bounded by and handed is the need's part while it is open, else the stock's, and the goal
+  term is that pool's `Γ` of two parts ("A goal's gap in two parts"); #503 FIXV (since 0.12.101;
+  the coordinator's ruling 2): for a task with a fixed value the goal's runs bound `run_cap`
+  whatever valuations its produced pools carry (the goal term of `run_cap` makes no base-weight
+  test for it, where a priced product beside the goal's pool would otherwise remove the bound).
+  Without such a goal every value, record, decision and identity is as before; what a
+  catalog accepts or refuses, its hash and the `requires` names are unchanged, and an older
+  Runtime ignores these productions as before.
+- **A goal chooses which task spends a pool, the pool's lines choose when** (#455 B1 ruling 9,
+  since 0.12.82; the coordinator's ruling of 11-23 as corrected after the review of #1884, not the
+  owner's words). Where such a task consumes a pool that regenerates (its `projection` is not
+  `none`) and the pool is below its trigger line ("Pool lines": the `trigger_line`, or the
+  capacity without one) with no capped episode under way, or its lines give no value then
+  (`capped_cap_unknown`, `lines_invalid`: counted as below), whether it may spend is judged by its
+  benefit **without** its goal terms (`S` and `ε` without them, which the judgement keeps beside
+  the sums with them), exactly as before them: a task positive without them spends as before (its
+  hard line still holds it), and its order then reads its `B` with them; a task positive only by a
+  goal term waits, with the reason it carries without the goal (`policy_benefit_nonpositive` with
+  that `benefit_milli`, or `benefit_within_tolerance` with that `S` and `ε`). Ruling 11: that
+  reason's items leave the goal terms out, its detail ends once with
+  ` goal_terms=not_counted_below_trigger_line`, and its `benefit_fixed_value` gives the `B` judged
+  (`fixed_value_milli` `V`); the goal itself shows in the candidate's `resource_targets` and
+  `resource_weights`. At or above the trigger line, and for an episode under way, the capped
+  spending order reads `S` with the terms (its listing, its frozen order, the head's `B`): when the
+  pool reaches its line the task that produces the lacking pool heads the round and sweeps down to
+  the stop line, its `run_cap` the capped rule's (LF-1, "What the head's run is handed"). A
+  consumed pool that does not regenerate (`projection` `none`: a ticket, a shop currency) has no
+  "when": the goal terms count there everywhere, so a rule that spends such a currency for a
+  lacking material runs when the goal makes it worth it, its own cooldown pacing it. A follower
+  of a chain is not judged and is due only after its head's run, so a head waiting below the line
+  holds its chain. A worked timeline: a pool of capacity 180, `trigger_line` 160, `stop_line` 140,
+  `hard_line` 104, regenerating one unit in six minutes, valued 1000 milli a unit; a task of `V`
+  9 500 consumes 10 a run (`B` −500 without the goal, `S − W·c`) and produces 2 a run of a pool a
+  goal lacks 30 of (term 600, `B` 100 with it). From 110 the pool regenerates: from 114 on one run
+  would fit above the hard line, but below 160 the task waits `policy_benefit_nonpositive` −500,
+  as without the goal (its detail ending ` goal_terms=not_counted_below_trigger_line`). At 160 (five hours after 110) the episode begins, the task heads it and is
+  handed `run_cap` min(⌈(160 − 140) ÷ 10⌉, ⌊(160 − 104) ÷ 10⌋, ⌈30 ÷ 2⌉) = 2: one dispatch, two
+  runs, to 140; the pool is read again after that run (LF-1), and the next sweep comes when it is
+  back at 160, two hours later. Without ruling 9 it would have run once each hour from 114 on.
+  #455 RR3b ruling A1 (since 0.12.98; register §1.542; the coordinator's): ruling 9 was made when a
+  goal term had no bound, so any large gap made any rule positive and drained the pool at once;
+  `goal_tiers` is that bound ("A goal's gap in two parts"). A goal term of a pool that writes
+  `goal_tiers` is counted wherever goal terms are counted, **below the trigger line too**: ruling 9
+  leaves out only the goal terms of pools that do not write the member. The judgement keeps,
+  beside the sums with every goal term, the sums the gate reads below the line, those without the
+  goal terms of pools without the member. So a character's need makes its producer positive there,
+  and a stock's capped part lifts a rule that lacks less than the cap gives; such a task then
+  spends as any task positive there does (its hard line, the reserve gate and every other gate
+  still hold it), and the order reads its `B` with all its terms. When every goal term of the task
+  is of a pool with the member, the gate's reason is the ordinary one, without the note; when some
+  are left out, its items name the counted goal terms and its detail ends with the note as above.
+  For example, a rule of `V` 998 consuming 1 a run of a regenerating pool valued 1000 milli a unit
+  is −2 of its own; with a stock's capped term of 4 (`C` 40 at the step 10, one unit a run) it is
+  `B = 2` below the line and spends there; a rule of `V` 900 (−100 of its own) is −96 with the
+  stock's term and waits, and with a need of 2 units (`I_n` 100 000: a term of 2000) it spends. A
+  pool without the member is ruled as above, byte for byte. #503 WAKE (since 0.12.101): on an
+  asleep instance such a task, and any task that passes below the line, waits for the line before
+  it spends there, so the instance is not started for one run each time one run's cost has
+  regenerated; awake, it spends as described here ("An asleep instance", "Below a pool's trigger
+  line").
 - **One scale** (the coordinator's point 3). Static and dynamic candidates of one instance are
   ordered by the keys the business tier already has, with no second stage: `promoted`, the tier,
   SS-2f's turns across instances, then `B ÷ E` compared exactly (`B·E' > B'·E`), then `affinity`
   and the tie-break of "Ties and chain heads"; the zero tier last. A static candidate's `B` is `V`,
-  or `V` less its consumption's cost; a dynamic one's is its modelled sum. In a capped round both
+  or `V` less its consumption's cost (#455 B1: plus its goal terms); a dynamic one's is its
+  modelled sum. In a capped round both
   kinds are listed and frozen by `V ÷ C` alike. They compare because there is one unit per game,
   the unit of its valuations, in which the pack writes its fixed values and its constant valuations
   (`B` of two games is never compared: "Turns across instances").
 - **Refused at compile time** (point 4), each at its pointer: in a V1 document the member is
-  `unknown_field`; a value that is no integer `type_mismatch`, one outside `1..=9007199254740991`
-  `limit_exceeded`; without `benefit_judged: true`, `missing_required_field` at `benefit_judged`.
-  With the new diagnostic `fixed_value_conflict` (error) at `benefit_fixed_value_milli`: (a) a
-  `produces` entry on a pool whose `valuation` is a declared block or the pending marker, since the
-  rule would then have two values, the fixed one and its priced effects. Refusal, not precedence:
-  neither may silently win, and a model export that prices a rule's effects removes its fixed value
-  in the same change. (b) `benefit_realization: true`, since the zero tier reads a modelled value's
-  rounding and a product weighed above 0, which a fixed value does not have. A value of 0 is no
-  value: a rule that must not run is held or not written.
+  `unknown_field`; a value that is no integer `type_mismatch`, one outside
+  `-9007199254740991..=9007199254740991` `limit_exceeded` (#503 FIXV, since 0.12.101: 0 and
+  negative values are taken; before, `1..=9007199254740991`); without `benefit_judged: true`,
+  `missing_required_field` at `benefit_judged`. The diagnostic `fixed_value_conflict` (error) at
+  `benefit_fixed_value_milli` beside `benefit_realization: true`, since the zero tier reads a
+  modelled value's rounding and a product weighed above 0, which a fixed value does not have.
+  Before 0.12.101 it was given beside a `produces` entry on a pool whose `valuation` is a declared
+  block or the pending marker too, as a refusal rather than a precedence, so that neither of the
+  rule's two values (the fixed one and its priced effects) silently won; #503 FIXV replaces that
+  refusal by the precedence of the next item.
+- **Beside priced productions** (#503 FIXV, since 0.12.101; register §1.550; the coordinator's
+  rulings on the owner's direction of 11-28, which has people edit these files and asks that they
+  can write what is true). A task with a fixed value may write a `produces` entry on a pool whose
+  `valuation` is a declared block or the pending marker. The precedence is written, and nothing is
+  counted twice: **with a fixed value the task's base value is `V` alone.** Its productions stay as
+  written and feed everything that is not the base value: the goal terms of "A goal on what it
+  produces" (each pool's gap weight `Γ` alone, never its base valuation `B_p`), the turns a run is
+  told under a goal (`gap_remaining` and the goal term of `run_cap`) and the pools a run told
+  enough turns leaves unread (#455 RR3c, "Pool lines"). A produced pool's pending amount or pending
+  valuation never makes `B` unknown beside `V`, and its reading is read only for a goal on it. So a
+  rule writes its real drops beside its value, and a goal on what it really produces reaches it.
+  Provenance still lists every rule that runs on a fixed value, the list a model export that prices
+  a rule's effects replaces; whether that export then removes the value is the model's choice.
+  Without a goal on such a pool every `B`, `ε`, item and reason is `V`'s and the consumption's
+  alone, as for a rule that wrote no such production.
+- **What 0 and below mean** (#503 FIXV, since 0.12.101). `V` is the value of one run without the
+  cost of what it consumes, in the game's unit, of either sign: 0 says "worth nothing by itself",
+  a negative value "costs more than its priced consumption". With 0 and no consumption and no goal
+  term `S = ε = 0`, exact, so `policy_benefit_nonpositive` with `benefit_milli` 0 (after
+  `benefit_fixed_value` with `fixed_value_milli` 0); with a consumption `B = V − W·c < 0`, the same
+  reason. Such a task runs only where its goal terms make it positive outside the band (and only
+  where they are counted: below the trigger line of a regenerating pool it consumes, only those of
+  pools that write `goal_tiers`), or at an evaluation where it is not judged (a manual request, or
+  a ride in its chain head's run window); within the band it is `benefit_within_tolerance`
+  `unmarked`. In a capped round a consumer is listed only when its value without the pool's cost
+  is above that value's bound, so a `V ≤ 0` without goal terms is never listed. A rule that must
+  not run is still held or not written, and an unknown value is still the pending marker: neither
+  is 0. A step that costs something and yields nothing by itself is **not** helped by a value of 0
+  or below ([../standard-pack-schedule.md](../standard-pack-schedule.md), "What a resource
+  repository writes").
 - **What a person sees** (point 5). The decision of a judged candidate whose `B` was computed from
   a fixed value carries `benefit_fixed_value` (info; `benefit_milli` `B`, `fixed_value_milli` `V`,
   `expected_duration_ms`) before its other reasons, whether it was dispatched, deferred
@@ -1286,8 +1796,19 @@ task that writes it enters the score stage); the benefit gate never reads it.
   writes `valuation_origin`, lists it in `requires`; the composer refuses the file without it, so a
   Runtime that does not name the subsystem refuses the file (`schedule_requires_missing`) instead of
   reading the rule without its value. An older Runtime given a catalog with the member refuses it
-  at its reader (`unknown_field`).
-- **Identity.** A task without the member serializes, hashes and decides byte for byte as before.
+  at its reader (`unknown_field`). #503 FIXV (since 0.12.101): a Runtime that reads a value of any
+  sign and beside priced productions also reports the always-on `fixed_value_any`; a
+  `schedule.json` whose rule's `fixed_value_milli` is 0 or below, or whose rule with a fixed value
+  writes a production of a pool whose `valuation` is a block or the pending marker, lists it beside
+  `benefit_fixed_value` ([../standard-pack-schedule.md](../standard-pack-schedule.md),
+  "`requires`"), so a Runtime before 0.12.101 refuses the file at `requires` and the installer's
+  plan refuses a rollback below it while such a file is in use. A raw V2 catalog carries no
+  `requires`: an older Runtime refuses its value of 0 or below (`limit_exceeded`) or beside a priced
+  product (`fixed_value_conflict`) at its compiler.
+- **Identity.** A task without the member serializes, hashes and decides byte for byte as before;
+  so does one whose value is 1 or more beside no priced or pending product (#503 FIXV: for it the
+  gap weight read equals the weight read before, and the goal term of `run_cap` meets no
+  base-weighted product).
 
 ## Task Reserves (Workflow #411 B16 part 2)
 
@@ -1310,7 +1831,9 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   `effective_milli`, the higher first (a tie in allocation order). A candidate with reserves is
   not admitted this round when, for one of its reserved pools:
   1. the pool's amount is unknown (no usable reading or snapshot, or, #386 CF-5, a capacity fact
-     that gives no capacity), so the reserve cannot be shown to hold;
+     that gives no capacity; #477 LF-1, since 0.12.80: or a reading older than the end of a run
+     that was told its turns, "Pool lines", "At each evaluation"), so the reserve cannot be shown
+     to hold;
   2. `after < at_least`;
   3. `after`, less the declared consumption of every other task whose latest dispatch on the
      instance is at or after the pool's latest observation (a reading that does not show that
@@ -1344,10 +1867,31 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   allowance (the gate's own available amount, its projection less the consumption step 3
   counts as not shown yet, less `at_least`, at least 0), and a run cap from them (at most 1000);
   a task that produces a pool an active goal covers also carries the goal's gap
-  ([../remedies.md](../remedies.md), section 4, "Spend values"); since Workflow #455 G-R2s
-  (0.12.60) a task that carries the irreversible mark carries the values of an instance without a
-  record instead: no gap and no goal term in its run cap. An allowance below the task's
+  ([../remedies.md](../remedies.md), section 4, "Spend values"); from Workflow #455 G-R2s
+  (0.12.60) until G-R2x (0.12.77) a task that carried the irreversible mark carried the values of
+  an instance without a record instead; since G-R2x it carries the goal's gap as every task does.
+  An allowance below the task's
   declared consumption of the pool, 0 included, is never dispatched: the gate holds it.
+  #477 LF-1 (since 0.12.80; register §1.509): a pool's own lines take part too, so a rule needs
+  no reserve to bound its turns. For a judged candidate (the candidates the lines constrain,
+  "Pool lines", "Who is held"), each pool it consumes that has a declared valuation and whose
+  lines in effect on the candidate's instance are written (the instance's own set, else the
+  catalog's; not the defaults) has the floor of its hard line, whether or not the task reserves
+  it; where it does, the floor is the larger of the hard line and `at_least`. Its allowance is
+  the lines' gate's own reading `r` ("Pool lines", "At each evaluation") less the floor, at
+  least 0, at the same entry, and `run_cap` counts it as it counts a reserved pool; on the head of
+  the pool's capped episode its turns stop where the episode is spent ("Capped spending order",
+  "What the head's run is handed"). The lines' gate holds a candidate whose run would leave
+  `r − c` below the hard line, so a dispatched one's allowance pays for at least one run here
+  too. A pool without lines, a pool without a valuation and a candidate the lines do not
+  constrain hand exactly what they handed before.
+  #477 LF-1, after the two reviews of #1872 (since 0.12.80; register §1.509; the coordinator's
+  ruling, not the owner's words): the lines' allowance is the lines' gate's own reading, so the
+  cap and that gate read one number; a reserved pool without lines is read as SS-6 read it. A run
+  told its turns leaves every pool its task consumes unknown until it is read after that run's
+  end ("Pool lines", "At each evaluation"), so no allowance and no `run_cap` is computed from a
+  reading such a run made stale: step 1 holds a task that reserves the pool, and the lines' gate
+  a judged candidate that consumes a pool with lines (`capped_cap_unknown`).
 
 ## Shared Run Limits (Workflow #427-B)
 
@@ -1429,7 +1973,11 @@ package included (register §1.215 UPD-16), meets the game's "client out of date
   (`policy_rerun_owed`, "Condition termination and owed reruns" of
   [policy-suspension.md](../policy-suspension.md)); the rest follow their own triggers. The path
   makes no startup claim. A failed store update run leaves the fact true and the instance held;
-  its task fails as any task does.
+  its task fails as any task does. A successful run of the instance's own startup package clears
+  the fact the same way (#503 UPD-START, since 0.12.122;
+  [instance-fact-store.md](../instance-fact-store.md), "Application update facts"), however it
+  started: for a game without a store update package, a person updates the client and runs the
+  instance's startup package directly.
 - **Explanation.** The Lab's `schedule` (MCP `ac_schedule`) shows `application_update_pending` as a
   held candidate's `why`; `ac_facts --instance` shows the fact and the run that wrote it. The idle
   plan counts a held decision neither due nor as a wake, so it does not wake the instance for it.
@@ -1878,6 +2426,17 @@ projects carries what earlier runs of that task on that instance settled:
   `terminal_state` `cancelled` with its `completed_window`, and `last_duration_ms` and
   `failure_streak` stay those of the pair's latest success or failure, so a `dependency_completed`
   is true after it only where its `terminal_states` names `cancelled`.
+- **A clock occurrence left owed** (#477 CK-2, since 0.12.81; [v012-register.md](../v012-register.md)
+  §1.516; "Clock Sources"): when the pair's latest dispatch settled through the input position as
+  a failure of a task that is not sensitive, interrupted (`policy_settlement_interrupted`) or with
+  a disposition that paused the pair, whatever its class (not a run over its runtime budget that
+  reported its success), and the evaluation instant is still in the activity day that dispatch's
+  admission was counted in (a projection without an instant counts as in it), the snapshot carries
+  `clock_owed: true`, and a clock then reads the pair as never dispatched: every occurrence is
+  unserved, the latest one due. Nothing else reads it. Every other snapshot leaves `clock_owed`
+  out and is byte for byte as before, so a ledger without such a dispatch projects the same
+  snapshots, `fact_snapshot_id` and decision identities; where it is present, `fact_snapshot_id`
+  hashes it.
 
 `eligible_since_unix_ms` is the eligibility age the evaluator turns into
 `aging_ms = now - eligible_since_unix_ms`. The host keeps it in memory only
@@ -1979,7 +2538,13 @@ Time validity is evaluated over the pinned input snapshot. Timeline invalidation
 matches an observation's key prefix and scope (the same scope or a containing
 server/game scope). Outcome keys are `outcome.<task_id>.<outcome_key>`; settled
 execution state without mapped outcomes uses `task.<task_id>.terminal_state`.
-Only schedule occurrences inside the event's V2 half-open validity interval
+A prefix names a rule by the id the game root's files give it (#503 RST-C, since
+0.12.107): the outcomes and settled state of an instance's composed copy
+`<id>@<alias>`, observed on the instance `<alias>`, are matched by their keys and
+by the same keys in `<id>` (`outcome.<id>.<outcome_key>`,
+`task.<id>.terminal_state`), so an event covers such an observation when one of
+its invalidated prefixes is a prefix of either key and keeps it when one of its
+excluded prefixes is. A fact is matched by its key as written. Only schedule occurrences inside the event's V2 half-open validity interval
 invalidate observations. V1 occurrences are unbounded. Duration controls
 availability, including zero-duration resets, and does not undo invalidation.
 An observation at or before the last matching reset is Unknown until replaced
@@ -2028,16 +2593,16 @@ expiry supplies no additional TTL. An enabled feedback stop's activity-window
 closure also bounds freshness and wakes reevaluation. These input projections add no ledger wire or stored
 transaction state.
 
-The evaluator pins the selected activity profile in every dispatch intent. Runtime owns activity sampling, budget counters, retry state, and failure escalation; callers cannot supply remaining-budget values. Admission and execution ledger events record the selected profile, sample seed, activity window, cadence, cumulative task and activity budget receipts, and classified outcome.
+The evaluator pins the selected activity profile in every dispatch intent. Runtime owns activity sampling, budget counters, retry state, and failure escalation; callers cannot supply remaining-budget values. Admission and execution ledger events record the selected profile, sample seed, activity window, cadence, cumulative task and activity budget receipts, and classified outcome. The admission record's activity sample names its window by `window_id` and `local_day` and, since 0.12.86 (#503 CYC-3; [v012-register.md](../v012-register.md) §1.529, `ledger` revision 10), by its end, `window_until_unix_ms`, taken from the one resolution of the window the admission makes; a record written before carries none.
 
-Recoverable failures receive a positive, bounded backoff. Only repeated failures with the same failure code, failure identity and failure class share a consecutive-failure streak, and sensitive or severe failures are never automatically restarted. A failure records its `outcome` (whose category is the record's severity) and, for a scheduled `linear_steps` or (Workflow #390 EXEC-3) page-graph task, its `failure_identity`, which is rerun at once and lifted by a package update (`../policy-suspension.md`). Goal-missed, feasibility-red, and drift-predicted signals are informational planning facts: they do not consume failure tax, advance a failure streak, or pause execution. A run a `StopInstanceRun` stopped (Workflow #429 R-6b, since 0.12.55; [../policy-suspension.md](../policy-suspension.md), "A stopped run") receives none of the failure handling above: no backoff, streak, escalation, pause or ladder, no condition and no owed rerun, and the Runtime's own reruns its dispatch served end with it (since 0.12.55).
+Recoverable failures receive a positive, bounded backoff. Only repeated failures with the same failure code, failure identity and failure class share a consecutive-failure streak, and sensitive or severe failures are never automatically restarted. A failure records its `outcome` (whose category is the record's severity) and, for a scheduled `linear_steps` or (Workflow #390 EXEC-3) page-graph task, its `failure_identity`, which is rerun at once and lifted by a package update (`../policy-suspension.md`). Goal-missed, feasibility-red, and drift-predicted signals are informational planning facts: they do not consume failure tax, advance a failure streak, or pause execution. A run a `StopInstanceRun` stopped (Workflow #429 R-6b, since 0.12.55; [../policy-suspension.md](../policy-suspension.md), "A stopped run") receives none of the failure handling above: no backoff, streak, escalation, pause or ladder, no condition and no owed rerun, and the Runtime's own reruns its dispatch served end with it (since 0.12.55). A scheduled run that failed at its entry (Workflow #490 ENTRY-A, since 0.12.77; register §1.494; [../policy-suspension.md](../policy-suspension.md), "A failure at the entry": its main package executed no step, its failure came from the gate, a prerequisite or return-home layer or the home entry's check, does not accumulate, its code's class is `pack_logic_mismatch` whatever the ladder's `exclude_codes` say of it, and its instance's block has a recovery for it; a code of any other class, the capture backend's, the device link's or a fence's, is settled as before) is a condition of its instance, not a failure of its task: no backoff, streak, escalation, pause or immediate rerun, the counts its admission took given back (so a task's runs of the day are spent only by runs whose entry was reached), and no owed rerun; its instance is blocked until a recovery or a run of it succeeds, a resume lifts a pause of it, a blackout covers it at the lease sweep's tick, a fence takes it or the Runtime restarts ([../scheduling-blackout.md](../scheduling-blackout.md), "Order of the deferrals", position 4b, `instance_entry_blocked`; a store update package's task passes; a recovery the block held when it ends is dropped with its trigger's `recovery_ladder_suppressed` `cooldown` once more). The block's recovery is admitted, held through a cool-down or a transient refusal and tried again (a claim the queue refused on a growing interval, one second to one minute); it climbs from the first rung that restarts the application when no run was let in on the instance since its previous block ended; the first climb of a stretch of blocks with nothing let in between them starts as before, and every later one waits `scheduling.unavailable_probe`'s interval for the stretch's climbs from the previous climb's end, never before the cool-down window ends, whatever ended the previous climb (but a person's pause, under which nothing climbs and whose lifting ends the block); one that ends `exhausted` tells a person once per block and is followed by such a later climb; one the game's update dialog ended tells a person once and nothing climbs again in the stretch (the store update task passes); and a stretch that lasted `scheduling.unavailable_probe.attention_after_ms` is brought to a person once. Fix round 4 ("A pair that keeps failing at its entry"): no failure at the entry counts against its rule; a pair (instance, catalog task) that fails at its entry n times in a row in an activity window is not dispatched on that instance before `scheduling.unavailable_probe`'s interval for n has passed since the end of the block the latest failure set and of any later block of the instance (since the latest settlement until a block ends; `instance_entry_task_waiting`), and once its failures that came although another scheduled run was let in reach its rule's `escalation_threshold` it is set aside until the window's end (`instance_entry_task_set_aside`) and a person is told once (`instance_entry_task_set_aside_reported`); the instance's other tasks run meanwhile, first when a block ends, a store update task's success starts every pair of its instance from nothing, and a catalogue that becomes active releases a pair whose task it binds otherwise, or whose binding before it cannot tell (and drops one whose task it no longer holds), as the scheduler workbench's check that finds a game's packages changed releases the pairs of that game's instances and of any instance whose game it cannot tell; every other pair stays as it was, and a released pair keeps what counts against it and its wait for the cool-down window, and is set aside again only by a failure after another scheduled run got in on its instance since the release (SETASIDE-KEEP; so are #503 PACE's pairs below, by the runs that succeeded). The emulator is restarted at most once in a stretch of blocks. No rule is paused by failures at its entry, however long a condition lasts. A failure in a step of the main package is settled, rerun, counted and paused as before. Since 0.12.100 (#503 PACE; register §1.545; [../policy-suspension.md](../policy-suspension.md), "A pair whose runs keep failing") the immediate rerun costs a pair that keeps failing more than its day's counts: the first rerun after a failure is as immediate as above, but from its second failure in a row (failures no condition settled that left it unpaused, a store update task's excepted) the pair is not dispatched on its instance before `scheduling.unavailable_probe`'s interval for one less than its count has passed since that failure's settlement, never past its window's end (`instance_task_failure_waiting`, one record of it written at that settlement), and once its failures whose wait is the longest interval (the seventh in a row on with the shipped values) that came although another scheduled run succeeded on the instance reach its rule's `escalation_threshold` it is set aside there until its window ends (`instance_task_failure_set_aside`, a person told by `instance_task_failure_set_aside_reported`); memory only, and nothing is paused.
 
 ### Optional run-count bounds
 
 SS-3 (since 0.12.30; Alice's ruling 100 on Workflow #386: dispatch follows live account state, and there is no "run task X N times"; register §1.212). In an `actingcommand.scheduling.v2` catalog a task's `loop_budget` may be left out, and so may each of its three items, `daily_limit`, `window_iteration_limit` and `max_runtime_ms`, on its own; so may each of an activity profile's `daily_budget`, `max_window_iterations` and `session_max_ms`. V1 keeps all six required (`missing_required_field` at the member). In V1 and V2 a bound that is written is a value: an explicit `null` is refused (`type_mismatch`), as the V2 schemas declare and as for an effect's `amount`; it is never read as "not written". A bound that is written applies exactly as before, and must still be above 0 (`loop_budget_missing`); a catalog that writes all of them serializes, hashes, admits, settles and records byte for byte as before. A bound that is not written is no dimension:
 
 - **Admission** reserves nothing for it and never refuses on it (`policy_budget_exhausted` names only a written dimension). The dispatch intent carries only the written items in `prerequisites` (`daily_limit`, `window_iteration_limit`, `max_runtime_ms`), and the intent check requires each one it carries to be above 0 and the intent's expected duration to be within a carried `max_runtime_ms`.
-- **The budget receipt** of `policy.dispatch_admitted` and `policy.dispatch_completed` carries neither member of an unwritten dimension (`task_daily_used`/`task_daily_limit`, `task_window_used`/`task_window_limit`, `task_runtime_reserved_ms`/`task_runtime_limit_ms` and the three activity pairs); a carried dimension holds both members with the count between 1 and the limit, as before, and a receipt with one member of a pair is invalid. The receipt is part of the admission record those two events carry (and the retry round of `policy.control_state_recorded` keeps), and the global ledger query's public projection hands it on unchanged as `PublicPayload.policy_admission`, which reaches clients through runtime-client. The Runtime keeps no count for an unwritten dimension, and a condition rerun's refund gives back only the counts the admission took.
+- **The budget receipt** of `policy.dispatch_admitted` and `policy.dispatch_completed` carries neither member of an unwritten dimension (`task_daily_used`/`task_daily_limit`, `task_window_used`/`task_window_limit`, `task_runtime_reserved_ms`/`task_runtime_limit_ms` and the three activity pairs); a carried dimension holds both members with the count between 1 and the limit, as before, and a receipt with one member of a pair is invalid. The receipt is part of the admission record those two events carry (and the retry round of `policy.control_state_recorded` keeps), and the global ledger query's public projection hands it on unchanged as `PublicPayload.policy_admission`, which reaches clients through runtime-client (since 0.12.86 without its activity sample's `window_until_unix_ms`, #503 CYC-3, so that projection keeps its bytes; the full record carries it). The Runtime keeps no count for an unwritten dimension, and a condition rerun's refund gives back only the counts the admission took. Workflow #490 ENTRY-A (since 0.12.77): a run that failed at its entry gives back its four counts the same way, whatever `scheduling.rerun.refund_counts` says; budgets are still taken at admission, and an immediate rerun of a step failure still costs one.
 - **The retry round** does not judge an unwritten dimension; retries stay bounded by `on_failure` and the round's window.
 - **Settlement** never rewrites a run to `policy_runtime_budget_exceeded` on an unwritten runtime dimension: without `max_runtime_ms` (and `session_max_ms`) a window's cumulative runtime has no bound. The per-run deadline (the contained-task response bound and the package's own timeout) is unchanged, and so are failure retries and escalation, the per-occurrence rerun limit, the recovery ladder, in-pack loop caps and concurrency.
 - **Expected duration E** has no ceiling without `max_runtime_ms` ("Settlement Feedback And Eligibility Age").
@@ -2069,9 +2634,13 @@ Every clock schedule declares exactly one source:
 - `server` uses a pinned timezone identity, base UTC offset, explicit DST offset, and bounded maintenance drift.
 - `reveal` has the same calendar fields plus `reveal_source`, the immutable evidence identity from which the catalog author derived the pinned schedule.
 
-A clock occurrence of a clock without `missed` is owed from the moment it occurs until the task is next dispatched; it has no expiry (Workflow #361). Several occurrences missed in a row collapse into the latest one. An occurrence that fell while the task's activity window was closed, or while no Runtime was running, is dispatched once at the first admissible evaluation of the next window, and that dispatch counts against the loop budget of that window's day. A timeline reset invalidates the task's settled state but does not settle a missed occurrence.
+The calendar kinds reach their local time from the source alone: the evaluation's Unix time less `maintenance_drift_ms`, plus `utc_offset_minutes` and `dst_offset_minutes`; an occurrence goes back to Unix time by the same offsets and the drift. `daily` occurs at each of its `minutes_of_day` of every local day. `weekly` occurs at minute `minute_of_day` (0 to 1439) of its `weekday` (1 Monday to 7 Sunday) of every local week.
 
-A catalog that must skip a missed occurrence instead of replaying it gives the clock `"missed": {"kind": "skip_after", "grace_ms": N}` (Workflow #361 R7; `actingcommand.scheduling.v2` only, `grace_ms` from 60 000 to 604 800 000). Such a clock's latest occurrence O, not yet served, is due only while the evaluation is before `O + grace_ms`, on the schedule's own clock; from that instant the clock is false until its next occurrence, so a skipped occurrence never takes the budget of a later day. A pair that was never dispatched follows the same rule: its latest occurrence is due only inside its grace. While the occurrence is due, the clock's next wake and its freshness end at `O + grace_ms`; once it expired, the clock adds the info reason `clock_occurrence_expired` {`occurrence_unix_ms`, `grace_ms`} to the decision's reason chain (the decision stays `trigger_false` when the clock decides the trigger). The skip is recorded once as `clock_slot_expired` (Workflow #372 K4, below). `missed` is refused under a `not` (`predicate_uncomputable`), in a V1 document as an unknown member, and with a grace outside its bounds (`limit_exceeded` at `…/missed/grace_ms`); an absent `missed` leaves the catalog's serialization and hash unchanged.
+`monthly` (#477 CK-1, since 0.12.83; [v012-register.md](../v012-register.md) §1.510), `{"kind": "monthly", "clock_source", "day_of_month", "minute_of_day"}`, occurs at minute `minute_of_day` (0 to 1439) of day `day_of_month` of every month of the Gregorian calendar (a leap year every fourth year, but not in a century year not divisible by 400), on the local day the weekly kind reaches by the same offsets; the policy crate computes the calendar itself, with no timezone database and no date library. `day_of_month` is 1 to 28, a day every month has, so no month lacks its occurrence: 0, 29, 30 and 31 are refused as an out-of-range `weekday` or `minute_of_day` of the weekly kind is, `predicate_uncomputable` at the clock ("clock schedule is outside the frozen V1 bounds"), and so is minute 1440. In every other respect a monthly clock is a weekly one: in V1 and V2 documents, a task's `clock` (its due and served occurrences, CK-2's owed occurrence below, `missed`, the clock-slot records, the next wake) and a timeline event's `schedule` (its window, its resets, a maintenance blackout) alike, and `local` is refused for it. A standard pack's `schedule.json` that writes one names `clock_monthly` in `requires` ([../standard-pack-schedule.md](../standard-pack-schedule.md), "`requires`"). A catalog document has no `requires`: a build before 0.12.83 refuses one that writes the kind as its reader refuses any unknown kind (`type_mismatch`, the unknown variant `monthly`), the whole catalog with it, and never reads it as another kind. A catalog without the kind serializes, and hashes, exactly as before.
+
+A clock occurrence of a clock without `missed` is owed from the moment it occurs until the task is next dispatched; it has no expiry (Workflow #361). The latest dispatch admitted at or after it serves it, running or settled, except in two cases of a task that is not `sensitive`, in which it stays owed (#477 CK-2, since 0.12.81; [v012-register.md](../v012-register.md) §1.516): a dispatch that settled as interrupted (`policy_settlement_interrupted`), whether its run had started or not (the work order's "never ran" was the coordinator's wrong word: the Runtime's end may cut a run short half way), and one whose failure paused the pair, whatever the failure's class (every `pause_cause` but `sensitive_task`, [../policy-suspension.md](../policy-suspension.md), "Why a pair is paused": a severe failure such as a screen the package never recorded, a streak at `escalation_threshold`, retries used up under `on_failure` `pause`; a pause that a package update lifts is the author's repair, after which the task should run the same day), but for a run over its runtime budget that reported its success (`reported_success`: its work was done). A `sensitive` task never comes back by this rule. The occurrence stays owed only while the evaluation is in the activity day that dispatch's admission was counted in (its activity profile's window open then belongs to that local day, or none is open); in a later activity day the occurrence it answered is served, and only what the ordinary rule owes (an occurrence after that dispatch) is due, so a task limited to one run a day never runs a day's occurrence on the next day's budget. After either, the occurrence stays owed and the pair is dispatched on it as soon as what holds it lets it through: the first interruption in a row holds nothing, so the pair runs again at the next evaluation; a second interruption in a row and a pause hold it until a package update lifts the pause ([../policy-suspension.md](../policy-suspension.md), "Lifting (R19)"), and the pair then runs on the same occurrence, not at the next one. A success, a stop, a run a condition ended, a failure scheduled for a retry or continued (`on_failure` `continue` once its retries are used up) and a sensitive task's failure serve the occurrence as before, and the Runtime's own reruns (the immediate rerun, an owed rerun) keep their rules. A task whose failure passes by itself is therefore not tried again later the same day on its occurrence: that needs a pacing of its own and is not built, and a second occurrence the same day written as a retry is still how a catalog asks for it. The task snapshot says when its latest dispatch left its occurrence owed ("Settlement Feedback And Eligibility Age", `clock_owed`), and a clock under a `not` reads it as well. Several occurrences missed in a row collapse into the latest one. An occurrence that fell while the task's activity window was closed, or while no Runtime was running, is dispatched once at the first admissible evaluation of the next window, and that dispatch counts against the loop budget of that window's day. A timeline reset invalidates the task's settled state but does not settle a missed occurrence.
+
+A catalog that must skip a missed occurrence instead of replaying it gives the clock `"missed": {"kind": "skip_after", "grace_ms": N}` (Workflow #361 R7; `actingcommand.scheduling.v2` only, `grace_ms` from 60 000 to 604 800 000). Such a clock's latest occurrence O, not yet served (as above: since 0.12.81 also O a dispatch that settled as interrupted or whose failure paused the pair left owed), is due only while the evaluation is before `O + grace_ms`, on the schedule's own clock; from that instant the clock is false until its next occurrence, so a skipped occurrence never takes the budget of a later day. A pair that was never dispatched follows the same rule: its latest occurrence is due only inside its grace. While the occurrence is due, the clock's next wake and its freshness end at `O + grace_ms`; once it expired, the clock adds the info reason `clock_occurrence_expired` {`occurrence_unix_ms`, `grace_ms`} to the decision's reason chain (the decision stays `trigger_false` when the clock decides the trigger). The skip is recorded once as `clock_slot_expired` (Workflow #372 K4, below). `missed` is refused under a `not` (`predicate_uncomputable`), in a V1 document as an unknown member, and with a grace outside its bounds (`limit_exceeded` at `…/missed/grace_ms`); an absent `missed` leaves the catalog's serialization and hash unchanged.
 
 A due occurrence that a gate stops, or that a dispatch serves after its activity window opened, leaves one record; so does an occurrence lost to its `missed` grace or to a later occurrence with no other record of it (Workflow #372; "Clock-slot records" below).
 
@@ -2083,7 +2652,7 @@ The catalog contains the effective DST offset instead of consulting a hidden tim
 
 A due clock occurrence that is not dispatched leaves one trace (Workflow #372). The trace is a `policy.planning_signal_observed` record of kind `goal_missed` whose severity is its code's category (`warning` for a refused or superseded slot, `info` for a deferred, owed or expired one): like every planning signal it consumes no failure tax, advances no failure streak, pauses nothing and wakes no agent. `actingd suspended` lists the records with their settled fate (`../policy-suspension.md`), and MCP `ac_diagnose` shows up to 10 of an instance's.
 
-- **Came due, served, owed.** An occurrence O came due for a (task, instance) pair when an evaluation ranks the pair as a candidate (its trigger is true) and O is its due occurrence. A pair whose trigger is false did not come due and leaves nothing: a follower after a failed head or after its group's reset, an occurrence outside its own `timeline_active` window, a true `feedback_stop`. O is served by the pair's first admitted dispatch after O. A selected dispatch is owed when its O lies before the start of the activity window it is selected in; it is a first run when the pair had no dispatch. A dispatch whose run a `StopInstanceRun` stopped (Workflow #429 R-6b, since 0.12.55) served its O as every admitted dispatch does, so the stop does not make O due again.
+- **Came due, served, owed.** An occurrence O came due for a (task, instance) pair when an evaluation ranks the pair as a candidate (its trigger is true) and O is its due occurrence. A pair whose trigger is false did not come due and leaves nothing: a follower after a failed head or after its group's reset, an occurrence outside its own `timeline_active` window, a true `feedback_stop`. O is served by the pair's first admitted dispatch after O (#477 CK-2, since 0.12.81: and owed again while the latest of them settled as interrupted or its failure paused the pair of a task that is not sensitive, in the activity day of its admission, "Clock Sources"). A selected dispatch is owed when its O lies before the start of the activity window it is selected in; it is a first run when the pair had no dispatch. A dispatch whose run a `StopInstanceRun` stopped (Workflow #429 R-6b, since 0.12.55) served its O as every admitted dispatch does but those two kinds, so the stop does not make O due again. #477 CK-2: an O a dispatch left owed is due again, and the records follow it as any due O: the pause that holds its pair is a persistent gate (`clock_slot_refused` with `policy_task_paused` at first sight), and a record of a kind already written for O is not written again, before the dispatch or after it.
 - **Codes.** `clock_slot_refused` (warning): a persistent gate refused a due O. `clock_slot_deferred` (info): a transient gate held it back. `clock_slot_owed` (info): the first evaluation that selects the pair for an owed O. `clock_slot_expired` (info) and `clock_slot_superseded` (warning): an unserved O lost to its clock's `missed` grace or to a later occurrence (Workflow #372 K4, "Lost occurrences" below). A pair with a dispatch in flight gets no record.
 
 | gate | codes | recorded as | when |
@@ -2096,9 +2665,9 @@ A due clock occurrence that is not dispatched leaves one trace (Workflow #372). 
 - **A pair with no dispatch** gets refused and deferred records only at an evaluation where its activity window is open, or when it has no activity profile. An occurrence before that, for example from an activation at night, is covered by the owed record of the pair's first run, which carries `first_run`.
 - **Once per occurrence.** The record's `signal_id` is `signal:clock_slot:<refused|deferred|owed>:<hex>`, where `<hex>` is the lowercase SHA-256 of the UTF-8 bytes `task \0 instance \0 O`, with O in decimal ASCII. It is checked against the planning-signal projection before the record is written, so each kind is written at most once per (pair, O), across restarts too. A refused record stops later deferred ones. A deferred record stops a later refused one only for `policy_activity_window_closed`, the consequence of the pause or wait, not a new cause; a later budget, task-paused or configuration refusal is still written. Within a class the first gate seen wins.
 - **Outcome.** The record's `instance_id` is the instance alias and its `task_id` the task. Its `outcome` is the code with its values (Workflow #378 A2-P): `task_id` and `alias` always, then each present value; an absent value is left out, never written as `none` or `null`. Refused and deferred records carry `gate_code` and `occurrence_unix_ms`, and when known `budget_dimension`, `window_end_unix_ms` (E, the end of the activity window open at the record), `next_eligible_unix_ms` (N) and `next_occurrence_unix_ms` (X). Owed records carry `occurrence_unix_ms` and `window_start_unix_ms`, `next_occurrence_unix_ms` (X) when known, and `first_run: true` for a first run. `gate_code` is a code, `budget_dimension` a vocabulary token, the times are Unix milliseconds and `first_run` is a boolean.
-- **Fate.** A refused or deferred record predicts `same_window` when E is present and N < min(E, X): served late in the same window; `next_window` when N < X and E is absent or N ≥ E: served in the next window as an owed run, which for a daily-limited task displaces that day's own slot; `collapsed` when N ≥ X: absorbed by the next occurrence; and `pending` without N (a pause, a wait, an unavailable instance, a paused task, the configuration). The pair's first admitted dispatch D after the record settles it: `collapsed` when D ≥ X, `same_window` when D < E, `next_window` otherwise; without D, `collapsed` once X has passed. An owed record settles as `served` when D < X, and as `absorbed` when D ≥ X or, without D, once X has passed. An expired record is settled `expired` and a superseded one `collapsed`; a refused or deferred record of an occurrence that has an expired record settles as `expired` (Workflow #372 K4).
+- **Fate.** A refused or deferred record predicts `same_window` when E is present and N < min(E, X): served late in the same window; `next_window` when N < X and E is absent or N ≥ E: served in the next window as an owed run, which for a daily-limited task displaces that day's own slot; `collapsed` when N ≥ X: absorbed by the next occurrence; and `pending` without N (a pause, a wait, an unavailable instance, a paused task, the configuration). The pair's first admitted dispatch D after the record settles it, whatever D's end (#477 CK-2: a D that left O owed settles the record as one that served it does): `collapsed` when D ≥ X, `same_window` when D < E, `next_window` otherwise; without D, `collapsed` once X has passed. An owed record settles as `served` when D < X, and as `absorbed` when D ≥ X or, without D, once X has passed. An expired record is settled `expired` and a superseded one `collapsed`; a refused or deferred record of an occurrence that has an expired record settles as `expired` (Workflow #372 K4).
 - **Fact invalidation.** Planning signals are appended without an instance link, so a clock-slot record invalidates every active fact whose `invalidate_on` lists `policy.planning_signal_observed`, on any instance.
-- **Lost occurrences (Workflow #372 K4).** After the three kinds above, every evaluation reads the pairs of its task snapshots that have a dispatch history. O is unserved when the pair has no admitted dispatch at or after O and none in flight. Over the counted clocks (those reached through `all` and `any`, not under `not`; none when one is an interval under one hour), the evaluation takes the occurrences after the pair's last dispatch, at or before now and within 48 h before now, at most 32, newest first; occurrences of several clocks at one instant are one. With O′ the next occurrence after O over every counted clock:
+- **Lost occurrences (Workflow #372 K4).** After the three kinds above, every evaluation reads the pairs of its task snapshots that have a dispatch history. O is unserved when the pair has no admitted dispatch at or after O and none in flight. Over the counted clocks (those reached through `all` and `any`, not under `not`; none when one is an interval under one hour), the evaluation takes the occurrences after the pair's last dispatch (#477 CK-2, since 0.12.81: from the occurrence that dispatch answered, the latest of the counted clocks at or before it, while the snapshot says it left that one owed, `clock_owed`; so an owed occurrence whose `missed` grace runs out is recorded `clock_slot_expired` once, as any unserved one, and one a later occurrence absorbs with no other record of it `clock_slot_superseded`), at or before now and within 48 h before now, at most 32, newest first; occurrences of several clocks at one instant are one. With O′ the next occurrence after O over every counted clock:
   - `clock_slot_expired` {`occurrence_unix_ms`, `grace_ms`, `next_occurrence_unix_ms` (O′) when known}: O's clock has `missed`, `O + grace_ms` ≤ now, and O′ is absent or `O + grace_ms` ≤ O′. It is written even after a refused or deferred record of O, whose fate then settles as `expired`.
   - `clock_slot_superseded` {`occurrence_unix_ms`, `next_occurrence_unix_ms` (O′)}: O′ ≤ now, O did not expire, and no refused, deferred or expired record of O exists. In a trigger that mixes clocks with and without `missed`, the successor is taken over every counted clock.
   - A record is written only while the pair is live: its task is placed on the instance, and its trigger, evaluated with the evaluation's facts once every counted clock is counted due, is true. A follower whose head failed or a task outside its timeline window gets none. A pair that was never dispatched gets none either: R7's grace bounds its first run, and K2's owed record carries `first_run`. While the Runtime runs, the first evaluation after `O + grace_ms` or O′ comes within one cycle; after a Runtime gap, liveness reads the facts at the restart.
@@ -2141,7 +2710,8 @@ that hold ended.
     `heavy_scene_budget_exhausted`, `heavy_scene_budget_deferred`,
     `policy_concurrent_runs_deferred`, `instance_already_selected`,
     `policy_chain_handover_waiting`, `dispatch_instance_held` (whatever its `holder_kind`),
-    `application_update_pending`, `selection_input_unknown`, `decision_reason_missing`,
+    `application_update_pending`, `person_required_pending` (#479 PERSON, 0.12.116),
+    `selection_input_unknown`, `decision_reason_missing`,
     `device_group_waiting` (whatever its `device_group_wait`; classed by Workflow #437 MAPP-1a,
     [v012-register.md](../v012-register.md) §1.328).
   - *Held, undecidable* (eligibility `unknown`): `trigger_unknown`, `feedback_stop_unknown`.
@@ -2152,7 +2722,8 @@ that hold ended.
     `capped_not_dispatchable` when its `gate_code` is itself held.
   - Never held: what a person, the configuration or the values said (the control gates, a
     suspension, a blackout and its quiet, the day boundary, a closed package, a remedy stopped for
-    a person, a spent budget, a closed activity window, a paused pair, a placement the
+    a person, a spent budget, a closed activity window, a paused pair (told once instead,
+    [policy-suspension.md](../policy-suspension.md), "Telling a pause"), a placement the
     configuration refuses, a reserve, a benefit that is not positive or within its tolerance, lines
     that cannot spend); what waits for a time the decision names (a cooldown, a score deferral, a
     takeover cooldown, an interval, a backoff, a random delay, an owed rerun, a remedy round); and a
@@ -2354,6 +2925,260 @@ An account's cap is read, never written as a constant (Alice 10-26). Two more V2
 - **Refusals**, each at its pointer, as for a reference of a `fact` predicate: in a V1 document, `unknown_field` at `capacity/type` or `value/type`; a key that is no identifier, `type_mismatch` at `…/fact_key`; N outside -9007199254740991..=9007199254740991, `limit_exceeded` at `…/offset`; a reference that names a `scope`, `unknown_field` at `…/scope`. A `type` other than `fact`, or an N that is no integer, is refused by the reader (`type_mismatch`).
 - **Capability.** A Runtime that reads both forms reports the always-on subsystem `pool_fact_reference` in `config.subsystems` ([`actingd-check-config.md`](../actingd-check-config.md)). A `schedule.json` that writes either must list `pool_fact_reference` in `requires` ([`standard-pack-schedule.md`](../standard-pack-schedule.md)); the composer refuses the file without it, so a Runtime that does not name the subsystem refuses the file (`schedule_requires_missing`) instead of misreading it. An older Runtime given a catalog with either refuses it at its reader.
 - For example, a task due while the projected amount is at least the read capacity less 20: the pool `"capacity": {"type": "fact", "fact_key": "resource.neutral.capacity", "offset": 0}` and the trigger `{"kind": "resource_projection", "pool_id": "pool.neutral", "comparison": "greater_than_or_equal", "value": {"type": "fact", "fact_key": "resource.neutral.capacity", "offset": -20}}`.
+- **A pool's own value read from a list** (#455 P1, since 0.12.78): a pool whose inventory is a sum over rows of a list reading writes no fact reference; its `observation` is of the kind `list_rows` ("A pool read from rows of a list" below).
+
+## A pool read from rows of a list (#455 P1, since 0.12.78)
+
+Register §1.504; the coordinator's rulings of 11-21 (board #455), not the owner's words. A game
+with dozens of materials cannot give each its own fact (an instance holds at most 224), and no
+reading by a fixed place on the screen is allowed; what a package reads is a whole list, one fact
+under `inventory.list.` ("Record lists and the projection" below). So a V2 pool may declare that
+its inventory is read from rows of that list ([v2/README.md](v2/README.md);
+`actingcommand.scheduling.v2` only):
+
+```text
+"observation": {"kind": "list_rows", "fact_key": L, "key_column": K, "value_column": V,
+                "rows": [{"key": k1, "factor": f1}, {"key": k2, "factor": f2}, …]},
+"value_source": {"kind": "ledger_fact", "minimum_confidence_milli": C}
+```
+
+- **What it means.** The pool's inventory is `Σ f_j × v_j`, `v_j` the integer the column V holds
+  in the row of the list reading L (in the pool's own scope, an instance) whose column K holds
+  `k_j`. L is read with at least the confidence C, as a `fact` observation reads its key. The list
+  itself enters neither the projection nor the evaluation's `facts`.
+- **Who computes it, and when** (#455 P2, since 0.12.79, register §1.505; the coordinator's
+  rulings of 11-22, not the owner's words). The host, before each evaluation, under the fact write
+  gate it projects the fact pools under: it reads the instance's list fact L at the evaluation's
+  ledger position and computes the sum with one pure function. The number goes where a fact pool's
+  projected reading goes, the pool's snapshot in the evaluation's resources (its value the sum, its
+  observation the list's), so it enters the snapshot's identity and each instance's view identity
+  by the path a fact pool's reading takes; one moment at one ledger position gives one identity,
+  and a catalog without such a pool gives the bytes and identities it gave before. Beside the
+  left-out facts the evaluator is given, in memory only, each such pool's reading: the list's key,
+  its observation time and its expiry, or why there is none. The evaluator reads no list. A
+  forward projection starts from the same reading and carries it across its horizon as it carries
+  a fact reading.
+- **A key the list does not hold counts 0.** A list is written whole or not at all, so a key a
+  list read whole does not hold is not on the screen it was read from. (The cost: a name the
+  reading took for another valid key reads a held item as 0; a producer then runs once too often,
+  which its target caps and the next reading corrects, and a consumer is held by its reserve.)
+  Workflow #503 LIST-A (since 0.12.90): a list that wants only its declared keys
+  ([resource-readings.md](../resource-readings.md), "A list of the wanted keys only") holds no row
+  of a wanted item held at zero, whose screen shows no card of it, so this rule counts that item 0;
+  its own cost, a wanted name read wrong far from every alias with confidence every time, which
+  reads 0 every time and which the next reading does not correct, is written there, with its
+  remedy. Nothing is paused, held or lowered on a reading of 0.
+- **Unknown, never 0**, each a fact reading's reason under the list's key L: no list,
+  `fact_missing`; a list past its expiry, `fact_expired` (the evaluation judges it by the expiry
+  given with the reading); the list's confidence below C, `fact_low_confidence`; a named row's value
+  that is no non-negative integer, or a sum beyond 2^53 − 1, `type_mismatch` (and, as for a fact
+  reading, a sum a constant capacity cannot hold). A list that is not keyed by the pool's columns is
+  `type_mismatch` too (fix round 1): one of its rows holds no text under K, or none of them holds a
+  value under V, so a column name the package that reads the list does not write reads no key as
+  absent. An empty list holds no key and reads 0. A timeline reset that invalidates L in the pool's
+  scope at or after the list's observation leaves the pool without a reading (`fact_missing`), and
+  one still to come bounds its expiry, as for a fact. Freshness is the list's: the consumption a
+  reading does not show yet is that of every task dispatched since the list's observation.
+- **Every reader takes it**: a `resource_projection` on the pool; the net benefit's cost term of a
+  regenerating pool (`benefit_unknown` `reading_unknown` with L and the reason when unknown); the
+  pool's lines and the capped spending order (`pool_line_held` `capped_cap_unknown` with L and the
+  reason when unknown; `capped_spend` shows the sum); the reserve gate (case 1 when unknown); the
+  urgency and the tie-break; the forward projection; a resource target's check, gap, receipt and
+  views (the pool is observable under L; `awaiting_observation` with the reason when unknown); a
+  goal entry's `current`; the suggestion of an unknown reason (L with its reason). The no-progress
+  guard (fix round 1) takes such a pool into a task's basis as it takes a fact pool, a pool the
+  trigger projects or the task reserves: the basis key is L in the pool's instance and its value
+  the sum (when several pools read the one list, each one's sum), captured, observed and held
+  with the readings the evaluation was given; a list read again with the same sum is no progress,
+  one with another sum releases the guard ("No-progress guard").
+- **No refresh is asked for it.** The fact refresh asks the instance's recognition maintenance
+  package for the keys its marks write, and no mark may name a key under `inventory.list.`; so L is
+  left out for the pool's instance with the reading, and an unknown reading raises no refresh demand
+  (no `fact_refresh_*` reason). Nor (fix round 1) is a probe planned for it: a suggestion of a key
+  the left-out set covers for its instance writes no `planning_fact_unknown` and takes no
+  detection allowance. The package that reads the list is scheduled by its own rule; refresh on
+  demand is a later slice. #455 RR3e (since 0.12.104; register §1.560): so a producer held as not
+  positive while its goal on such a pool waits for a reading ("Net benefit within a tier", "Not
+  positive") asks nothing of the fact refresh either; what a run leaves unread is asked of the
+  list's reader instead (below).
+- **The list's reader** (#455 RR3e, since 0.12.104; register §1.560; the coordinator's rulings of
+  11-29, not the owner's words). A run that leaves a pool read from rows of a list unread (its
+  production told under a goal's gap, or its consumption under a `run_cap`, "Pool lines", "At each
+  evaluation") owes the task that reads the list a run, once, while a candidate waits on the pool.
+  - *The binding.* When a scheduled run publishes a list at its end, the host notes in memory, for
+    the list's instance and key, the run's catalog task and the record it published (its
+    `source_snapshot_id` names the run). Beside the readings the evaluation is given, each list
+    whose record in force is the one so noted is bound to that task (by its id in the catalog in
+    force, else the task that continues it). A list a client or the Lab published, or whose record
+    in force a scheduled run published before the host's start, has no reader: it waits for its own
+    rule, as before. Nothing is stored and no catalog member names the reader. A publication the
+    store refuses (not newer, a version conflict, the store's capacity) puts back the note the list
+    had before it, so the record still in force keeps its reader (fix round 1); a fatal refusal halts
+    the Runtime as before.
+  - *Who waits on the list.* On an instance, a candidate whose undecided trigger or feedback stop
+    suggests the list's key, a judged candidate whose net benefit is unknown on a pool read from the
+    list, a judged producer held as not positive while a goal that covers it waits on such a pool
+    ("Fact Refresh", "Demand"), and (fix round 1) a judged consumer that the pools' lines hold
+    (`pool_line_held` `capped_cap_unknown`) or the reserve gate holds (`resource_reserve_insufficient`
+    without `amount_after`) because such a pool's amount is unknown after the runs left it unread:
+    a capped sweep of a pool read from rows of a list owes its list one reading, as a closing
+    dispatch of the produced side does. Each wait says whether its candidate is due: one whose
+    trigger or feedback stop is undecided is due as its eligibility says, one whose net benefit is
+    unknown is due, and one held as not positive, or by the lines or the reserve gate, is not.
+  - *Who is never owed it* (fix round 1). A reader pair that is itself among the candidates that
+    wait on the list, and a reader whose own latest dispatch is among those that leave the pool
+    unread: that dispatch was the episode's reading. Such a list waits for its own rule, or for
+    another run's reading, as before 0.12.104.
+  - *The owed reading.* Where such a list has a reader and a pool read from it is unread, the
+    reader's (task, instance) pair is treated as triggered, with the info reason
+    `list_reading_owed` (`fact_key` the list's key, `pool_id` the first such pool by id): a
+    Runtime-made trigger override beside the owed rerun ("Remedies", "Trigger override and
+    promotion"), which passes no gate. It is not promoted and not put past its cooldown, nor exempt
+    from the no-progress guard; its run limits, its activity window and budget, placement, the
+    pauses, one winner per instance, its pair's failure pacing and the asleep rules apply, and on an
+    instance the idle action closed as the cycle starts it is owed only while a candidate that waits
+    on the list is due: a reading alone never wakes a closed game, as for the fact refresh's reader
+    (IDLE-1P), and a producer held as not positive never makes it due there (fix round 1). It is
+    given when the instance is awake for another reason.
+  - *Once in an unread episode.* An unread episode of the pool is what the dispatches that leave it
+    unread make: for the produced side every dispatch the sum counts once it reaches the gap (#455
+    RR3d), for the consumed side each pair LF-1 reads; it lasts until a reading observed at or after
+    their end. The reading is owed only while the reader pair's latest dispatch was admitted
+    strictly before the latest of those dispatches (in the order the host notes them, their
+    admission's); once one is admitted at or after it, its run open or ended, nothing is owed: one
+    reading for an episode, however many dispatches made it together. A dispatch of the reader
+    that failed at its entry is not noted, so the reading is owed again; its pair's own backoff and
+    pacing then decide.
+  - *How the evaluation finds it.* While a list is bound to a reader, the round is judged first as
+    before; where that judgement finds a reading owed to a reader the override can change the
+    dispatch of, the round is judged again from the same inputs with the reader treated as
+    triggered, the first judgement dropped with the capped episodes it changed and the no-progress
+    guards' released pairs it noted (fix round 1): nothing of it is seen after the second.
+    *Judged once* (fix round 1): a reader whose trigger the first judgement read as true (the
+    override would change nothing but a reason), and one its own cooldown holds at the evaluation's
+    time, as its task snapshot and the task's `cooldown_ms` say, are not treated as triggered; their
+    first judgement's decision carries `list_reading_owed` before its last reason, which stays the
+    deciding one, and a cooled one wakes no later than its cooldown's end, so the evaluation that can
+    dispatch it happens. Without a reading owed, the first judgement is the evaluation, byte for byte
+    as without the binding; without a bound list there is one judgement.
+  - *Known limits.* A producer that reads its own list at its end publishes a reading observed
+    before its own settlement, which does not release the pool: such a list waits for its own rule,
+    or for another run's reading, as before 0.12.104. After a start no list has a reader until a
+    scheduled run publishes it again. The dispatches that leave the pool unread are those the handed
+    runs judge (a task's production is matched by its id across instances, §1.543 ruling 6); a
+    forward projection reads no owed reading. The waits are kept by list, not by pool: a candidate
+    that waits on one row's pool of a list (its row missing, say) makes the list owed for another of
+    its pools a run left unread. Every hold of the reader other than its trigger and its cooldown
+    (its run limits, a closed window, a pause, an entry block, the failure pacing, a run that holds
+    the instance) is met in the second judgement, so while it lasts each evaluation is judged twice
+    (one more evaluator pass of the round, under the policy lock), to be measured on production with
+    the cycle's timing lines. No host test drives a real scheduled run that publishes a list: the
+    binding's tests publish through the call the run's end makes. A list read too rarely for the
+    rules that wait on it is the resource root's: the reader's cooldown and limits are its own, and
+    the Runtime does not step over them.
+- **Wakes.** The reading's expiry wakes the evaluation a millisecond after it, as a fact reading's
+  does; a list's publication wakes it as every fact publication does.
+- **In 0.12.78** (P1) no host computed the reading: every reader met the pool as a `ledger_fact`
+  pool whose fact is missing, under L with `fact_missing`, a resource target on it was refused
+  `resource_not_observable`, and a configured catalog holding one made each evaluation's input
+  `policy_pool_binding_invalid`. From 0.12.79 a configured catalog holding one is accepted.
+- **Refusals**, each at its pointer, with the compile's codes ([v2/README.md](v2/README.md)): in
+  a V1 document `unknown_field` at `observation/kind`; beside `static_snapshot`, which would take
+  the caller's fixed value and never the rows, `limit_exceeded` at the pool, as a `ledger_fact`
+  pool without a fact observation is; a pool whose scope is not an instance (a list reading is a
+  fact of one instance) `type_mismatch` at `observation/kind`; an L not under `inventory.list.`
+  `type_mismatch` at `observation/fact_key`; a K or V that breaks the rule of a list's column names
+  (`^[a-z][a-z0-9_]{0,31}$`) `type_mismatch` at the column, and V the same as K `type_mismatch` at
+  `observation/value_column`; no row or more than 64 `limit_exceeded` at `observation/rows`; a key
+  empty or with a control character `type_mismatch`, longer than 1024 bytes (a fact text's bound)
+  `limit_exceeded`, a key twice `duplicate_id` (at the second), at `observation/rows/<j>/key`; a
+  factor outside `1..=1000000` `limit_exceeded` at `observation/rows/<j>/factor`.
+- **The one member that names the prefix.** An observation of this kind is the only catalog member
+  that may name a key under `inventory.list.`, and it may name no other; every other member that
+  names one stays refused ("Record lists and the projection").
+- **Capability.** The subsystem is `pool_list_rows`. A `schedule.json` whose pool writes the kind
+  must list it in `requires` ([`standard-pack-schedule.md`](../standard-pack-schedule.md)); the
+  composer refuses the file without it (`schedule_invalid` at the first such pool's
+  `observation`). A Runtime names it, always on, from 0.12.79 (#455 P2, `config.subsystems`), and
+  accepts such a file. No Runtime of 0.12.78 names it, so a Runtime of that version refuses such a
+  file (`schedule_requires_missing` at that `requires` entry) and keeps the game's last good rules.
+  A Runtime of 0.12.77 refuses it there too; given a catalog with the kind, its reader refuses it
+  (`type_mismatch`: an unknown `kind`).
+- **Identity.** A pool without the kind serializes, hashes and decides exactly as before; a
+  catalog without it compiles byte for byte as before.
+
+## Needs computed from the records (Workflow #455 RR3, since 0.12.95)
+
+Register §1.538; the coordinator's rulings of 11-28. A person says, on an instance, whom to raise
+and to which grade (a `records` entry's records, the instance fact `session.goal_records`), and the
+game root carries the game's rules for what that takes (`goal-tables.json`). Before every
+evaluation the host computes, for each instance that holds records, how much of each pool the
+recorded characters still need and do not have
+([../standard-pack-goal-tables.md](../standard-pack-goal-tables.md), "What is computed"); the
+evaluator stacks it on the instance's stored goals and raises the producers of what is lacking
+([../resource-targets.md](../resource-targets.md), "Needs computed from the records").
+
+- **Who computes it, and when.** The host, with one pure function, under the fact write gate the
+  evaluation's inputs are projected under, right after the projection: from the instance's stored
+  records, the root's tables as the scheduler workbench keeps them for the generation in force
+  (read from memory before the gates), the instance's progress lists as the fact store holds them
+  (they enter neither the projection nor the evaluation's `facts`, as every list reading), and the
+  holdings, read as the evaluator reads a target's inventory (the time-validity projection of the
+  same facts and readings, the same observation). The admission of an intent computes it again for
+  the intent's instance, the same way, at the intent's evaluation time. #455 RR3c (since 0.12.98;
+  register §1.543): with the handed runs at the inputs' ledger position, the list the evaluation of
+  those inputs is given ("Pool lines", "At each evaluation"), so a holding a run left unread is
+  unread to both.
+- **What the evaluator is given.** Beside the left-out facts, the readings of the pools read from
+  rows of a list and the handed runs, in memory only: per instance, each pool's need (by the id
+  the root's files write it), every part that added nothing with its cause, the tables' sha256,
+  when the records were set and when the set's freshness ends. It lives one evaluation; nothing of
+  it is stored and nothing enters a snapshot.
+- **Goals raise producers.** A pool's stacked goal asks `stock + need`; a pool on which a need
+  lands without a stored goal is judged as if it held one of `need` with its own step and
+  importance. Each covers the pool's producing candidates as a target without `tasks` does, so the
+  pool's shortfall weight `Γ` raises them ("Resource weights (v2)" there); when the gap closes the
+  push is gone. What a goal changes is which task is worth running: when one runs stays with its
+  trigger and the pool's lines. #455 MAKE (since 0.12.104; register §1.558): the pool of an item
+  with a recipe whose items in hand make part of what its holding does not cover asks that made
+  part too, and the goal the needs alone give it covers only its makers (the tasks that can run on
+  the instance, produce the pool and consume the pool of one of the recipe's `from` items), which
+  are told the made part as their gap. On an instance without a maker nothing is made and nothing
+  changes: the host asks the evaluation's own test of a maker before it reads the recipe's items.
+  A goal a person stored on the pool stacks the holding's part alone, as before, maker or not; the
+  makers' goal never lands on a pool that writes `spend_line`.
+- **Identities.** The set's identity is hashed into the decision identity of every candidate of
+  the instance (a change of the tables appends nothing to the ledger, and one identity must never
+  name two decisions) and into the instance's view (`dispatch_view_identity`) after the rest; the
+  admission compares it with the set computed again, so an intent taken on other progress, other
+  records or other tables is `policy_facts_stale` whatever the snapshot's identity. An instance
+  without records has no set: its identities and the bytes they hash are those of before.
+- **Freshness and wakes.** The set's freshness ends with the earliest expiry among the lists and
+  holdings it read; a candidate its goals move is no fresher, and the evaluation wakes a
+  millisecond after, as for a fact that expires. A list's publication wakes an evaluation as every
+  fact publication does.
+- **Known limits.** The forward projection reads no computed need (as it reads no void, "A game
+  whose root cannot be composed" in [../resource-targets.md](../resource-targets.md)); a reading
+  is not made old by a run that has produced into it since (the gap reads the holding as it was
+  read), unless (#455 RR3c, since 0.12.98) that run was told enough turns to close a goal's gap on
+  the pool (#455 RR3d, since 0.12.101: or the runs told under the gap since the reading were,
+  together): then the holding is unread until a reading observed at or after their end ("Pool
+  lines"), the goal on the pool pending and, for an item with a recipe,
+  `goal_records_holding_unknown` with `unknown_reason` `fact_stale`, nothing taken apart below it;
+  a rule that produces an item with a recipe counts for what it produces, not for what it is made
+  from. Since #455 MAKE (0.12.104): the part of such an item its items in hand make now is asked of
+  the rules that make it, and of them alone, so a rule that buys or farms the item ready-made is
+  still not lifted by the need; holdings are taken whole, not shared out among several items that
+  use one of them (two makers that consume one such item are then ordered by their benefit, and
+  the lines' count of the consumption a reading does not show yet holds the second); and a making
+  run leaves the pools of the items it consumed read unless it was handed a `run_cap` (#477 LF-1,
+  "Pool lines"). Fix round 1: where a person stored a goal on the item's pool, the made part is not
+  asked through it (a person who wants the makers asked removes the stored goal); after a maker's
+  told production reaches the made part the item's pool is unread until a reading observed after
+  the run's end, and until then nothing below the item is asked (the resource side reads the item
+  again after a making run); and a maker that pays a `cost` in a currency a line governs is lifted
+  like any maker: what holds its spending below the line is the line's pressing (a slice of its
+  own), not the made part.
 
 ## Pool lines (SS-2h)
 
@@ -2388,12 +3213,104 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   must hold `0 ≤ H < S ≤ cap` (SCHED-C1c, since 0.12.53: `0 ≤ H < S ≤ T ≤ cap`). The reading `r` they are checked against is the pool's projected
   amount less the consumption its reading does not show yet: every task dispatched on the
   instance at or after the reading's observation, by its declared consumption (the reserve gate's
-  step 3, "Task Reserves").
+  step 3, "Task Reserves"), the candidate's own task included; each dispatch counts one run.
+  #455 SL3 (since 0.12.104): one function computes this amount, and the benefit gate reads the
+  amount of a pool whose spending a line governs by it too ("A pool whose spending a line
+  governs", "Below a line"); what the lines answer is unchanged.
+  #477 LF-1 (since 0.12.80; register §1.509; the coordinator's ruling after the two reviews of
+  #1872, not the owner's words): **a run told its turns leaves its pools unread.** A pool read
+  from a fact or from rows of a list (not a static value) is unknown to the whole evaluation (`unknown_reason`
+  `fact_stale`, under the pool's own key) while a (task, instance) pair whose task consumes it
+  (any entry of its `consumes`, whether or not the pool took part in the cap, on any instance)
+  has a latest scheduled dispatch that was handed a `run_cap` (`policy_dispatch_parameters`,
+  [../remedies.md](../remedies.md), section 4) and that has not ended, or ended after the pool's
+  reading was observed. Only a reading observed at or after that end makes the pool known again;
+  one the run wrote while it ran does not. The evaluation's pool values say so, so every reader
+  of them sees the pool unknown: the triggers (`resource_projection` Unknown, the pool's key
+  suggested with `fact_stale`), the net benefit, the lines (`capped_cap_unknown`; an episode under
+  way waits), the reserve gate (its step 1) and the spend values (no `spend_allowance`, no
+  `run_cap`). So nothing is computed from a reading that a run's unknown number of turns made
+  stale, and the pool is read again before anything that needs its value is dispatched. A
+  dispatch handed no `run_cap` leaves the pool known and counts one run, as before. The host gives
+  the evaluation, beside the left-out facts, the pairs whose latest admitted dispatch at the
+  inputs' ledger position carried a `run_cap` on its recorded reasons, each with when its run
+  ended (the observation of its settlement) or that it has not; no record, event or wire member
+  is new, and a start reads the same from the ledger. #455 RR3d (since 0.12.101; register §1.548;
+  the coordinator's rulings of 11-28): **a run that failed at its entry leaves nothing unread.** A
+  dispatch whose execution record, at the inputs' ledger position, is a failure its settlement
+  settled as one at its run's entry (a condition whose failure identity carries the entry mark,
+  [../policy-suspension.md](../policy-suspension.md), "A failure at the entry") is passed over
+  before a pair's latest is chosen: its main package executed no step, so it consumed and produced
+  nothing, and the pair's previous admitted dispatch stands, judged by the same rule. Every other
+  end leaves the pool unknown as before: a success, any other failure (one at the entry of another
+  class and one a start's reconciliation settled included), a stop and an interrupted settlement
+  may each have done some turns, and nothing the host holds says how many. Limits: a package that runs one turn
+  whatever its `run_cap` still leaves the pool unknown until the next reading; a pool whose scope
+  covers several instances is unknown on all of them after such a run on any one; a run whose
+  settlement is not recorded keeps it unknown until it is (a start settles an earlier epoch's
+  runs); a later dispatch of the pair handed no `run_cap` takes the place of the one that was,
+  and a pair whose latest admitted dispatch the host's journal no longer holds is not noted; the
+  resource targets' conditions and a goal's gap read the pool's observation themselves, as
+  before.
+  #455 RR3c (since 0.12.98; register §1.543) and RR3d (since 0.12.101; register §1.548; the
+  coordinator's rulings of 11-28): **the production told under a goal's gap leaves the pool unread
+  once it reaches the gap.** For a pool whose current reading was observed at `t`, take the
+  admitted dispatches the host's journal holds at the inputs' ledger position (of any pair, but one
+  whose run failed at its entry, above) whose run has not ended or ended after `t` and whose
+  recorded `policy_dispatch_parameters` carry `gaps_remaining` with a record
+  `{effect_index: j, gap_remaining: g}`, `g ≥ 1`, whose entry `j` of the task's `produces` (as the
+  catalogue in force at the evaluation declares it; an entry the task no longer has is passed over)
+  is on the pool, in the order of their admission. The pool is unread when for one of them the sum,
+  over it and those before it, of `n·y` reaches `g·1000`, `g` the gap that dispatch was itself told
+  (the least where it was told several on the pool): `n` the `run_cap` each one's reason carries (1
+  without one), `y` its task's production of the pool per run in thousandths as the goal term of
+  `run_cap` reads it (its integer amounts times 1000, else its expected yield; a pending amount
+  yields 0 and the dispatch is passed over), checked arithmetic, an overflow counting as reached.
+  With one such dispatch this is 0.12.98's rule, `n·y ≥ g·1000`, byte for byte. So dispatches that
+  each fall short of the gap but together reach it leave the pool unread (a gap of 6 told 3 twice;
+  a stock gap of 150 at three turns of one unit at its fiftieth dispatch since the reading, read
+  before), and a later dispatch of the pair that carries no gap for the pool (its goal pending, or it
+  ran for another pool) no longer takes the place of one that closed it. Unread means what it means
+  above, for the same span: a pool read from a fact or from rows of a list is unknown to the whole
+  evaluation, `fact_stale` under its own key, for every reader of the pool values (the triggers,
+  which ask the fact refresh for it, the net benefit, the lines, the reserve gate, the spend
+  values; #455 RR3e, since 0.12.104, register §1.560: and a judged producer held as not positive
+  whose covering goal waits on the pool asks for it too, "Fact Refresh"; for a pool read from rows
+  of a list the list's reader is owed a run instead, "A pool read from rows of a list", "The list's
+  reader"), until a reading observed at or after
+  the end of every run of the sum that reached the gap (a reading observed at a run's end or after
+  counts only the dispatches after it); and, for
+  this pool alone, also for the two readers that do not read the pool values: a resource target's
+  observation of it (pending, `Γ` 0, no goal term of `run_cap` and no `gap_remaining` from it;
+  [../resource-targets.md](../resource-targets.md), "Resource weights (v2)") and the holdings of the
+  needs computed from the records ("Needs computed from the records" above). One judgement decides
+  all three, and the host hands the needs and the evaluation the one list, read once under the gates
+  the inputs are projected under. Dispatches whose sum does not reach the gap, and a dispatch that
+  carried no `gaps_remaining`, leave the pool read, as before; the rule above for the pools a run
+  consumes reads each pair's latest dispatch as before, and a pool both name is unknown once. The
+  host notes every admitted dispatch from its recorded reasons, in the order of their admission,
+  with its end, its gaps and its `run_cap`; nothing recorded is new, memory only, and a start reads
+  the same from the ledger. Limits: a pool whose scope covers several instances is unread on all of
+  them after such runs on one; a run that did fewer turns than it was told still counts what it was
+  told until the pool is read; the yield is the catalogue's expectation, so a run with poor drops is
+  read once and sent again; a run that still ran when the reading was observed is counted whole
+  though the reading may show part of what it produced (the sum errs toward unread, at the cost of a
+  reading); a pair's dispatches older than what the host's journal keeps of it (its latest 64
+  admitted dispatches) are not counted, as a pair the journal no longer holds is not noted.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,
   `pool_reading`, `pool_capacity`, `stop_line`, `hard_line`, `amount_after`), waking at a
-  regenerating pool's next step as a not-positive candidate does.
+  regenerating pool's next step as a not-positive candidate does. #455 B1 ruling 9 (since
+  0.12.82): below the trigger line of a pool that regenerates (the capacity without a written
+  `trigger_line`), and while its lines give no value with no episode under way, whether a
+  candidate with a fixed value would pass is judged without its goal terms ("Fixed values written
+  in the pack", "A goal chooses which task spends a pool, the pool's lines choose when"). #503 WAKE
+  (since 0.12.101): on an asleep instance, below the trigger line of a regenerating pool whose
+  lines read, a candidate that would pass and that no line holds waits for the line (or for the end
+  of its chance less its run) with `instance_asleep_below_trigger_line`, and is no reason to wake
+  the instance before then; on an awake instance it spends as above ("An asleep instance", "Below a
+  pool's trigger line").
 - **Unknown or invalid.** A pool that writes its lines and whose capacity, reading or a line's fact
   gives no value enters no capped state, and its judged candidates that would pass are deferred
   with `pool_line_held` `capped_cap_unknown` (`fact_key`, `unknown_reason` when a fact gives
@@ -2438,7 +3355,9 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   Runtime given a catalog with either member refuses it at its reader (`unknown_field`).
   SCHED-C1c (since 0.12.53): `trigger_line` likewise with its own always-on subsystem
   `pool_trigger_line`, which a `schedule.json` whose pool writes it lists in `requires` (a Runtime
-  that names `pool_lines` alone does not read it).
+  that names `pool_lines` alone does not read it). #455 P1 (since 0.12.78): a pool whose
+  `observation` is `list_rows` likewise lists `pool_list_rows`, which a Runtime names from 0.12.79
+  (#455 P2) and no Runtime of 0.12.78 names ("A pool read from rows of a list").
 - **Identity.** A pool without the members serializes, and hashes, exactly as before.
 - For example, a pool whose cap is read, its stop line 40 below the cap and its hard line 76 below
   it: `"capacity": {"type": "fact", "fact_key": "resource.neutral.capacity", "offset": 0}`,
@@ -2509,7 +3428,9 @@ Alice's words. "The trigger line" and "A pool its lines cannot spend" are built 
     holds that carry no lines (`capped_cap_unknown`, `capped_round_empty`, and the
     `capped_not_head` of a block candidate behind its dispatched head) carry none. The
     instance's set names the pool by its id in the instance's `schedule.json`: the evaluation
-    takes it for the catalog pool of that id, or for the instance's copy `<id>@<alias>`.
+    takes it for the catalog pool of that id, or for the instance's copy `<id>@<alias>`. A
+    resource target names its pool by the same rule (#503 GOAL-1, since 0.12.88;
+    [../resource-targets.md](../resource-targets.md), "A target's pool").
   - It replaces the design's SS-2h-c (an optional member `pool_lines` of the resource-targets v3
     document through `ApplyResourceTargets`, waiting for R-13a; design
     `rd-1031/design-c424-redline-1109.md` §4.3).
@@ -2564,7 +3485,10 @@ without a valuation is untouched.
   condition the policy holds passed: the trigger with its counts and preconditions, the feedback
   stop, the cooldown, the no-progress guard, the placement and the score stage) whose value
   without the pool's cost `V = S + C·W/(1000·Q)` is above that value's rounding bound (SS-2d's `ε`
-  without the pool's term); never by their cost. From the second round on, a task marked
+  without the pool's term); never by their cost. #455 B1 (since 0.12.82): a task with a fixed value
+  has its goal terms in `S` and their bounds in `ε` ("Fixed values written in the pack", "A goal on
+  what it produces"), so of two consumers of one value and one cost the one that produces a pool
+  a goal lacks is listed with them and frozen first. From the second round on, a task marked
   `benefit_limited` ([v2/README.md](v2/README.md)) is not listed. The list is frozen for the round
   by `V ÷ C`, the higher first (compared exactly), then by task id: a value that changes during the
   round changes the order at the next round only.
@@ -2594,6 +3518,31 @@ without a valuation is untouched.
   with the hold the round gives it otherwise (`capped_not_head`, or
   `capped_would_cross_hard_line` when the plan skips it). A more urgent tier, and a business
   candidate of a higher `B ÷ E`, go first as always.
+- **What the head's run is handed** (#477 LF-1, since 0.12.80; register §1.509; the
+  coordinator's rulings of 11-22, not the owner's words). The plan counts one run of each planned
+  consumer. A package whose run repeats its turn reads how many from `run_cap`
+  (`session.dispatch.schedule.run_cap`, [../remedies.md](../remedies.md), section 4), and for
+  the pool of the block it is handed the turns the plan would take with that consumer alone, run
+  by run: from `r`, the lines' gate's own reading ("Pool lines", "At each evaluation": the
+  projected amount less every task's consumption the reading does not show yet, the consumer's
+  own included), as many runs of `c` as bring the reading to where the episode is spent
+  (`r ≤ S` and `r < T`, the episode's rule above), and never one that would end below the floor
+  (the hard line, or the task's reserve of the pool where that is larger):
+  `min(⌈(r − s) ÷ c⌉, ⌊(r − floor) ÷ c⌋)`, `s` the largest reading the rule reads as spent: `S`,
+  or `T − 1` when the stop line is the trigger line (one run that leaves exactly `S = T` does not
+  end the episode). Every candidate of the block is handed it, since the one the order dispatches
+  is the head of what it dispatches. Below the trigger line with no episode under way the turns
+  are `⌊(r − floor) ÷ c⌋` ("Task Reserves", "Spend values"). For example, `S` 140, `H` 104, `T`
+  the capacity 180, read at 180, `c` 15: ⌈40 ÷ 15⌉ = 3 runs (to 135; ⌊40 ÷ 15⌋ = 2 would stop at
+  150 and leave the episode under way), the floor allows ⌊76 ÷ 15⌋ = 5: 3. With `S` = `T` = 160
+  read at 175: ⌈(175 − 159) ÷ 15⌉ = 2. The order, the plan, the block, every hold and the
+  episode's rule are unchanged: only the values on `policy_dispatch_parameters` are. After the
+  head's run the pool is unknown until it is read after that run's end ("Pool lines", "At each
+  evaluation"): the episode waits ("Episodes survive" below), and the first evaluation that reads
+  the pool again judges the episode and its next head from that reading. A candidate in the
+  blocks of two pools is the head of the first pool that takes it (pools in id order, the one
+  whose `capped_spend` it carries); for the other pool its turns are `⌊(r − floor) ÷ c⌋`, which
+  may take that pool past its stop line but never below its floor.
 - **A stopped consumer** (Workflow #429 R-6b, since 0.12.55): a consumer whose run a
   `StopInstanceRun` stopped was dispatched in its round (its `last_dispatched_unix_ms`), so the
   plan counts its whole consumption and the round does not list it again; what it spent before
@@ -2726,6 +3675,8 @@ A daily reset that clears a family of readings must not clear the ready times in
 - **Excluded prefixes.** A V2 timeline event may carry `"excludes_fact_prefixes": [P, …]` ([v2/README.md](v2/README.md)): key prefixes it does **not** invalidate. An occurrence of the event invalidates the observation of a key when the key starts with one of its `invalidates_fact_prefixes` and with none of its `excludes_fact_prefixes` ("Runtime Enforcement"); this holds for facts, for `outcome.<task_id>.<outcome_key>` and for `task.<task_id>.terminal_state` alike. An excluded key keeps its observation through the event and expires only by its own `expires_at_unix_ms` (and a predicate's `max_age_ms`), and its expiry is not capped at the event's next occurrence. For example `"invalidates_fact_prefixes": ["resource."], "excludes_fact_prefixes": ["resource.neutral.ready."]` clears every `resource.` reading at the reset except the ready times below `resource.neutral.ready.`, and a `resource.` key added later is cleared without a change to the event.
   - The member is optional; absent, the event and its catalog serialize and hash exactly as before. It holds at most 128 entries, each an identifier (`type_mismatch` at the entry otherwise) that starts with one of the event's `invalidates_fact_prefixes`: an entry below none of them would exclude nothing and is refused as `dangling_reference` at the entry. A V1 document that writes it is refused as `unknown_field` at the member.
   - The event still wakes the evaluation at its occurrences, as before; a wake that clears nothing is harmless.
+  - **A rule's keys when its rule has copies** (#503 RST-C, since 0.12.107, register §1.568). An entry of `invalidates_fact_prefixes` or `excludes_fact_prefixes` names a rule by the file's id, the only id an entry can write (its grammar refuses `@`), and reaches each instance's copy of the rule ([standard-pack-schedule.md](../standard-pack-schedule.md), step 4 "Ids"): the outcomes and the settled state of the copy `<id>@<alias>` on the instance `<alias>` are matched by their keys and by their keys in `<id>`, as the rule's would be in a composition for one instance, dotted ids alike (`task.r.s.` reaches the copies of `r.s`, not those of `r`). For example `"invalidates_fact_prefixes": ["task.", "outcome."], "excludes_fact_prefixes": ["task.r.", "outcome.r."]` keeps the window result of `r@a` on `a` (its key `task.r@a.terminal_state`) through the event, and an entry `task.r.` among the invalidated prefixes clears it. The event's copy for one instance reaches the observations of that instance alone, as the scope of every event does. A task id `<id>@<alias>` beside a task `<id>` that runs on the same instance, which no composition writes, is matched by its own key alone. Facts, the lists pools are read from and progress lists are matched by their keys as written: an entry in `<id>` does not reach a fact whose key holds a copy's id (for example the settlement fact `task.<id>@<alias>.completed_at_unix_ms`).
+  - **Every occurrence.** An event's exclusions hold at every one of its occurrences, the day change included. A rule an event keeps through its midday occurrence is kept through its day-change occurrence as well, and is due again only once its window result lapses otherwise (its activity-window occurrence ends, or an outcome its result is keyed on expires). An author who wants a rule kept through the midday occurrence and due again at the day change writes two events: one at the day change whose invalidated prefixes reach the rule's keys, and one at midday that excludes them.
 - **The task's own last result.** A reset that invalidates `task.<task_id>.terminal_state` clears the task's settled state for everything that reads it as a result of the current period: the window result before `feedback_stop` ("Runtime Enforcement") and a `dependency_completed` of **another** task that names it, which is Unknown (`dependency_state_missing`) until the task settles again. It never clears the task's own last result, which the task's own edges read:
   - a `dependency_completed` whose `task_id` is the task itself reads the task's latest terminal state on the instance, as settled, whatever reset came since;
   - `since_own_run` ("Condition edges") reads this task's own latest run that way, so a reset of the successor alone does not make an edge it already served due again;
@@ -2754,7 +3705,7 @@ A fact that only the task's own package reads (a clear count, an activity level,
 
 Once run counts are optional ("Optional run-count bounds") they no longer stop a task that keeps succeeding without changing anything, so a state guard does (Alice's ruling 105 A: no count-based last line; the no-progress guard and the failure retry cap replace counts; design `rd-1029/design-sch-state.md` §4.7; since 0.12.34, register §1.231). It is an edge, the generalization of `once_per_reading` ("Condition edges"), never a count: when a package spends nothing, a reading is broken or the game does not respond, the task runs at most once more and then waits for a changed reading.
 
-- **The basis.** The basis of a dispatch is the pools, stocks, remaining counts and completion times its admission was decided on, as the evaluation that chose the dispatch held them (after the resets, "Runtime Enforcement"). The trigger is read again part by part as that evaluation read it, and the parts that made it true count: every child of a true `all`, the first true child of an `any` in its order, and below a `not` every fact of the negated predicate. Of those parts: each `resource.` or `inventory.` fact (the families recognition writes, [resource-readings.md](../resource-readings.md)) a `fact` or `record_deadline` names, and a fact reference's ("Fact references"); each fact a `fact_time_reached` names, whatever its family; and the reading, capacity and comparand facts of each pool a `resource_projection` projects ("Pool fact references"). Beside them, the reading and capacity facts of each pool the task reserves, which the reserve gate reads at every admission ("Task Reserves"). A fact of another family (a lock, a health flag, a session value), the feedback stop and a pool the task only consumes or produces are no basis. Each reading is the value present above confidence 0, or none. A dispatch decided by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone (a clock beside a lock; an `any` whose due clock comes first), or one whose trigger is not true as captured (an immediate rerun, a remedy request), has no basis and no guard: those are edges of their own. A basis of more than 32 keys arms none.
+- **The basis.** The basis of a dispatch is the pools, stocks, remaining counts and completion times its admission was decided on, as the evaluation that chose the dispatch held them (after the resets, "Runtime Enforcement"). The trigger is read again part by part as that evaluation read it, and the parts that made it true count: every child of a true `all`, the first true child of an `any` in its order, and below a `not` every fact of the negated predicate. Of those parts: each `resource.` or `inventory.` fact (the families recognition writes, [resource-readings.md](../resource-readings.md)) a `fact` or `record_deadline` names, and a fact reference's ("Fact references"); each fact a `fact_time_reached` names, whatever its family; and the reading, capacity and comparand facts of each pool a `resource_projection` projects ("Pool fact references"). Beside them, the reading and capacity facts of each pool the task reserves, which the reserve gate reads at every admission ("Task Reserves"). Such a pool read from rows of a list (#455 P2 fix round 1, since 0.12.79, register §1.505; "A pool read from rows of a list") is read by its list's key in its instance, and its reading is the sum the host computed for it, the reading the evaluation was given (when several pools read the one list, each one's sum, as rows `{pool_id, value}` in the order of their ids); a key no fact holds is read from those readings, at capture, at release and at the hold. A fact of another family (a lock, a health flag, a session value), the feedback stop and a pool the task only consumes or produces are no basis. Each reading is the value present above confidence 0, or none. A dispatch decided by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone (a clock beside a lock; an `any` whose due clock comes first), or one whose trigger is not true as captured (an immediate rerun, a remedy request), has no basis and no guard: those are edges of their own. A basis of more than 32 keys arms none.
 - **Armed.** The Runtime captures the basis of each new dispatch intent as the evaluation that chose it read its facts, and arms the pair's guard when that intent is admitted, replacing the pair's earlier one. Memory only: no ledger record, state file or snapshot carries it.
 - **Released.** At every evaluated cycle, before the evaluation, a guard one of whose basis keys has a reading whose value differs from the admission's reading (a reading where the admission had none counts) is released, and stays released: a later reading of the old value does not arm it again. Only values are compared: a newer reading of the same value, such as a fact refresh that reads the same stock again, is no progress, and a key a reset cleared, which reads nothing, releases nothing. **Released by another cause** (SS-4b, since 0.12.55, register §1.310): at the evaluation that would hold the pair (below), its trigger is read again part by part as at capture, as it is true now, which gives the basis keys of the trigger as it is true now (with the reserve gate's keys, as at capture). When that basis is empty (the trigger is true now by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone, a clock slot for example), or holds a key the armed guard's basis does not hold, the pair is due for another cause: it is **not held**, and its guard is released and stays released, as a changed reading releases it; the pair's next admitted dispatch arms a new guard on the basis of that dispatch.
 - **Held.** A (task, instance) pair whose guard is armed, whose own latest run (its own last result, which no reset clears, "Reset exclusions and the task's own last result") is the guarded dispatch and **succeeded**, whose catalog generation is the one that dispatch pinned, and which is due **for the cause the guard served** (every key of the basis of its trigger as it is true now, read as under "Released by another cause", is a key of the guard's basis, and, as above, none of them reads another value) is deferred with `policy_no_progress` (info) {`basis_readings` one record per basis key: `fact_key`, and the admission's reading as `reading_value` (its canonical JSON, at most 128 bytes) or `reading_digest` (its SHA-256 when longer) with `observed_at_unix_ms`, nothing more when the key had no reading; `served_by_dispatch_unix_ms` the run's dispatch}, with **no wake**: a reading wakes the scheduler. The bound is 32 records, about 13 KiB at most; real rules name a handful of keys. An operator therefore sees `policy_no_progress` on a pair only while the pair is due for the cause its guarded run was admitted on; once it is due for another (a new completion time, a count, a clock slot), it is a candidate again and its decision reads as any other.
@@ -2765,7 +3716,531 @@ Once run counts are optional ("Optional run-count bounds") they no longer stop a
 - **Chains.** A head held for the cause its guard served is not dispatched, so a successor whose trigger waits for the head's next terminal is not triggered either; the chain waits with its head. A head due for another cause (a clock slot, a completion time its guarded run was not admitted on) is not held: it runs, and its chain follows it. Before SS-4b a head held for one cause waited through every later cause, a clock slot included, until a reading of its basis changed, which only its own chain might have read.
 - **Pauses.** The guard queues nothing and counts nothing: a paused instance dispatches nothing (its candidates wait under the pause as before), and once resumed each pair is held or not by its own guard.
 - **Configuration.** `scheduling.no_progress.enabled` (default `true`), also per instance ([`runtime-config.md`](../runtime-config.md), "No-progress guard"); read at every evaluated cycle. Off on an instance, the evaluation of its pairs is the one before SS-4, the Runtime captures nothing for it and forgets its guards, so turning it off and on releases them. A Runtime start begins with no guard (each pair may run once more before its guard is armed again), and so does a new catalog generation for the pairs it decides.
-- **Entry point.** The policy crate's `evaluate_with_no_progress` takes the armed guards (`NoProgressGuards`) beside the instance holds; `NoProgressMemory` is the Runtime's memory (`capture`, `admit`, `observe`, `guards`, and since SS-4b `forget_released`, which the Runtime calls after every evaluation with the guards it passed, so that a guard the evaluation released for another cause is gone). With no guard the evaluation is `evaluate_with_instance_holds`'s, byte for byte, and a pair held for its served cause decides as before SS-4b.
+- **Entry point.** The policy crate's `evaluate_with_no_progress` takes the armed guards (`NoProgressGuards`) beside the instance holds; `NoProgressMemory` is the Runtime's memory (`capture`, `admit`, `observe`, `guards`, since #455 P2 fix round 1 `capture_with_readings` and `observe_with_readings`, which the Runtime calls with the readings it gave the evaluation, and since SS-4b `forget_released`, which the Runtime calls after every evaluation with the guards it passed, so that a guard the evaluation released for another cause is gone). With no guard the evaluation is `evaluate_with_instance_holds`'s, byte for byte, and a pair held for its served cause decides as before SS-4b.
+
+## An unavailable instance is probed again (Workflow #489 AVAIL-1, since 0.12.76)
+
+Register §1.493. A physical policy instance whose device the Runtime self-checks is available to
+the scheduler only while its stored self-check passes (Workflow #317 sc3): the backend self-check
+gate publishes `session.instance.available` `false` (`backend_selfcheck:<entry>:<generation>`) when
+a recorded open fails its check, and republishes the configured seed when a later one passes. The
+evaluation blocks every candidate of an unavailable instance at placement (`instance_unavailable`,
+`availability_source` `self_check`), so nothing is dispatched to it, and before this slice nothing
+else ran its self-check again: a self-check runs only in a run's, a rung's or a preparation's opens
+(a daemon start, an emulator control, a person's self-check or resume, a ladder, a fence's recheck),
+and a ladder its failure matched could be suppressed by an open cool-down window, which drops it and
+schedules nothing for the window's end. Two instances stayed unavailable for 15 and 16 hours on
+11-20 although a self-check passed at once when a person ran one.
+
+The same hole has three shapes, each closed where it shows: an instance unavailable by its device
+self-check (this section, AVAIL-1); an instance blocked by a failure at the entry
+([policy-suspension.md](../policy-suspension.md), "A failure at the entry", ENTRY-A); and, #503
+LADDER-HOLD (0.12.112), an instance that is available and not blocked, whose scheduled run's main
+package started and failed inside the window: the package left the screen where nothing knows it,
+the ladder recovered it, the same pair was dispatched again seconds later (its first failure's
+immediate rerun) and broke the screen again, and every later trigger in the window was suppressed
+and let go at its run's settlement, so the instance stayed stuck until a failure happened to come
+after the window's end. Now the instance keeps the suppressed recovery, which the lease sweep
+admits at the window's end ([emulator-control.md](../emulator-control.md), "Cool-down"), and the
+pair whose failure started or met the ladder waits for that window's end before it is dispatched
+there again (policy-suspension.md, "A pair whose runs keep failing").
+
+- **Which instances.** The unavailability probed is the device self-check's: one the backend
+  self-check gate holds unavailable (its withdrawal `backend_selfcheck:…` in effect) while its
+  configured seed is available and no fence, device link, device state or device system holds it,
+  after (a) a device self-check that failed (its `device.self_check` record with
+  `failure_code`; `track_unavailability`, called by every decision of the gate), or (b), fix round
+  1 (the coordinator's rulings R1 and R5 of 11-20), any other failing step of a connection
+  preparation, which withdraws it as `backend_selfcheck:unchecked`: a close of the kept session, or
+  the close after the opens, that failed with its resources confirmed released; an open that failed
+  without a report (an instance with an explicit host and port and no discovery binding included,
+  which no emulator watch reads); the preparation's own lease refused
+  (`withhold_after_failed_preparation`, `runtime_facts.rs`, called by `prepare_connection_attempt`
+  and `record_connection_preparation_failure`, `resource_close.rs`). The step's code is the
+  instance's cause, the code that withdrawal already has; no word is added. From there on nothing
+  differs. No `passed` self-check stands for such an instance (R2): the same call drops its
+  `backend.selfcheck.*` facts first unless an entry says `failed`, so the next recorded self-check
+  alone makes it available, and a probe that passes publishes its own facts, its `device.self_check`
+  records and the gate's republication of the configured seed. Fix round 2 (item 3, the
+  coordinator's ruling 甲 of 11-21): also (c) a recorded open whose report leaves an entry
+  `unknown` (its `status`, `connection` or its own check neither `failed` nor all `passed`), after
+  which the gate withdraws the instance under `backend_selfcheck:<entry>:<generation>` with no
+  failure code (`device_self_check`, `runtime_facts.rs`): it enters with **no cause**, and no word
+  is added or borrowed. Its probe records and its warning then carry no `failure_code`; what tells
+  a reader why is the `device.self_check` record of that open (a `runtime.lifecycle_observed`
+  event under the instance) with `status` `unknown` and no `failure_code`, which precedes them
+  (its entry and generation are the withdrawal's snapshot id), and the overview row's `backend_selfcheck`,
+  where that entry shows `unknown`. A later failed step's code becomes its cause as for any other.
+  It stops being one when the gate no longer holds it so (a fenced instance is its fence's, a
+  handset's link its link's). Fix round 2 (item 1): while a probe of the instance is queued or
+  runs, a decision of the gate does not take it out of the set; the probe's settlement decides,
+  reading the gate's hold under the gate's own lock (`settle_unavailable_probe`). A probe whose
+  open passes (the gate republishes the seed) and whose later step fails (the close after the
+  opens, with two Nemu instances; the gate withdraws it again) is one failed probe of the same
+  unavailability, with that step's code as its cause, and its count, interval, `since`, attention
+  and held recovery kept; the seed it republished stood only inside the probe's preparation,
+  which holds the instance's key from the claim's grant until after the preparation's
+  `instance_preparation_finished` (the key is released just before the settlement), so no
+  candidate can be dispatched on it (a dispatch needs a free key). A
+  probe whose preparation ended well leaves the set with `instance_unavailable_probe_passed`. A
+  queued probe that does not run (a hold took the instance meanwhile) settles the gate's decision
+  as the gate would have. A decision of the gate while no probe is queued or runs behaves as
+  before.
+- **Which do not enter, and who owns them** (R3; their paths are unchanged). The preparation's
+  emulator status read (#411 A48, `read_emulator_status_first`) ends the check before any open,
+  and such an instance is the emulator watch's and the idle wake's (`emulator_watch.rs`; register
+  §1.493 for what bounds them):
+  - *the emulator stopped* (`instance_not_running` at `read_instance_state`; also an emulator
+    control's or an idle action's stop, which drops the facts, `invalidate_backend_selfcheck_facts`
+    in `emulator_instance.rs`): the watch restarts a configured instance (`start_emulator` on,
+    `watch_emulator` → `restart_watched_emulator`), the idle wake starts the one its action stopped
+    (#486 ASLEEP-1, since 0.12.77: such an instance is asleep, not unavailable, while nothing else
+    withdrew or holds it, "An asleep instance" below; the evaluation judges it as if it were
+    available, and the wake comes for a task that would be dispatched),
+    and once the emulator runs with Android and an ADB port the watch recognizes it (`needs_recognition`
+    for a pending binding, `unprepared_on_reported_port` for one bound here without self-check
+    facts), each request at most `emulator_control.restart_attempts` within `restart_window_ms`
+    (`EmulatorWatch::restart_budget`);
+  - *the state that could not be read while the binding waits* (`instance_not_running` at
+    `require_bound_adb_endpoint`): the watch's own poll reads it again every `watch_interval_ms`
+    and recognizes or restarts it as above once the read answers;
+  - *a running emulator whose device is not recognized* (`emulator_device_unrecognized`): the watch
+    recognizes it once Android reports its ADB port, as above.
+
+  The daemon start's withdrawal before its preparation is decided again by that preparation (an
+  instance whose pause stands `released` at the start, by the resume's reconnect); a backend
+  switch whose restore the registration refused keeps the instance its failed candidate's
+  preparation took into the probes.
+
+  Fix round 2 (item 5): the watch's code is unchanged, but what it meets is not. Once R2 drops the
+  self-check facts of an instance rule (b) took in, a discovery-bound one (the watch polls only
+  those) that runs with Android on its bound port qualifies for the watch's own recognition
+  (`unprepared_on_reported_port`: bound to the reported port, no `backend.selfcheck.*` fact, no
+  idle hold, no pause in stage `released`, no fence), which an instance taken in by a failed open
+  (its `failed` facts kept) or by an `unknown` one does not. When its key is idle (no claim holds
+  or waits for it, `instance_key_idle`) and no pause holds it (WATCH-P), the watch requests one
+  autostart claim marked `recognize`: on its key it reads the emulator status again and ends
+  without preparing anything when the recognition is no longer needed (`recognition_unneeded`:
+  facts recorded meanwhile, a probe's included); otherwise it starts and stops no emulator, binds
+  the reported port, self-checks the instance (a preparation, as a probe) and queues the
+  instance's startup package as after a start (a package run, when one is configured), which a
+  probe never does. Its bound is the
+  watch's own: `emulator_control.restart_attempts` recognitions within `restart_window_ms`,
+  counted apart from restarts, then `emulator_watch_restart_exhausted` (`watch_kind` `recognize`,
+  once per streak; no fence, no wake) until the oldest leaves the window. It and a probe never run
+  on the instance at once: each is a claim on the
+  instance's key and runs on its worker while it holds the key; the watch asks only while the key
+  is idle and the sweep queues a probe only while it is free, and two claims queued at the same
+  tick run one after the other, each checking again on its key.
+- **The probe** is the device self-check the Lab's `emu selfcheck` makes (a preparation on the
+  instance's key: it closes a retained session, reads the emulator status first, opens the backends
+  and checks capture and input), as the Runtime's own recovery preparation: no game input, no
+  application launch, no emulator start, no ladder of its own, and direction ① counts none of its
+  records. It runs on a self-check claim, which the lease sweep queues only while nothing holds or
+  waits for the instance's key and no takeover cool-down runs (of a member of a device group of
+  several, its device's: below), so it never waits in front of a client's, the Lab's or the
+  scheduler's own work; it holds the key for the preparation alone.
+  Like every preparation, a probe closes a session that a keyless Lab observation kept open on the
+  instance (`prepare_connection_attempt`'s retained close, #191 h3); the instance's admission lock,
+  which the preparation holds throughout and an observation takes, serialises the two, so neither
+  meets the other halfway. A probe whose worker panics ends at the worker's root
+  (`instance_worker_loop`, `end_panicked_unavailable_probe`; fix round 2, item 2, the
+  coordinator's ruling of 11-21, which takes back fix round 1's "the schedule goes on"): the
+  panic is recorded once, the worker's `panic_caught` (failure category `run_unavailable_probe`,
+  under the instance); the instance's entry stays `Panicked`, from which the sweep queues no
+  probe, so **nothing probes the instance again in that unavailability**, whether or not the panic
+  poisoned anything; a person is told at once (below); the climbing mark comes off whatever state
+  the entry is in; and a failure of this clean-up is returned only after the panic's own record
+  and the fence the panic owes (below), and stops the Runtime. The instance leaves that state as it
+  leaves the set: a decision of the gate that no longer holds it (a person's self-check or resume
+  whose self-check passes, any other preparation that passes, a fence, a device link or state, the
+  configuration), or a restart (the set is memory). A person's self-check that fails keeps it
+  there. The panicked payload's key lapses at its TTL, as every panicked payload's does. #503
+  ISO-A (Runtime 0.12.102): a probe whose payload ends with an error its worker contains (an
+  operation's error, recorded once; an instance's, which fences the instance) ends the same way,
+  the person told with the error's own code as `failure_code`; without it the probe would stay
+  queued or running and nothing would probe the instance again, silently.
+- **The device's locks after a panic** (#503 ISO-A, Runtime 0.12.102; until then board issue
+  #496). A panic inside the preparation unwinds through the guard of the device's admission lock
+  (`HostShared::instance_guard`, an `Arc<Mutex<()>>` per device key, held by the probe's
+  `run_unavailable_probe` across `prepare_recovery_connection`) and poisons it. The worker's root
+  clears that poison, and the queue-order lock's, first of all and without waiting, and after the
+  panic's record fences the payload's instance (`instance_lock_poisoned`), so the next lock of
+  either (the emulator watch's poll, the sweep's lease expiry when the panicked key lapses, a later
+  preparation, run or observation of that device) takes it as before and the Runtime goes on; the
+  fence holds the instance until it is lifted as any fence is. Two panics of one worker without a
+  finished payload between them fence the payload's instance (`panic_caught`), and the worker goes
+  on. The locks' sites still take them through the shared `lock`, so a touch in the moment between
+  the unwind and the clear still answers `runtime_state_poisoned` ([runtime-outcomes.md](../runtime-outcomes.md),
+  "Failure scope").
+- **When** (`scheduling.unavailable_probe.*`, [runtime-config.md](../runtime-config.md)):
+  `first_interval_ms` after the instance became one, then after each failed probe the interval
+  times `factor`, at most `max_interval_ms`; an interval counts from the latest of the probe before,
+  the instance's latest recorded self-check or dropped self-check facts, and the latest sweep tick at
+  which a claim held or waited for its key. A probe that passes makes the instance available (the
+  gate republishes the seed) and ends the probes; a probe that fails is recorded with the next one's
+  time.
+- **A member of a device group of several** (Workflow #437 GROUP-PROBE, since 0.12.136; the
+  coordinator's rulings of 12-05, 19 as amended). Its key is its device's, which the other members
+  share ([device-group.md](../device-group.md), "One queue, one worker, one lease per device").
+  Its interval starts again only while a claim of the member itself holds or waits for the device:
+  the device's lease names the member, the member's own policy run is registered, or a claim of
+  the member waits (judged by the member's own gate). Another member's lease, registered run or
+  waiting claim does not start it again, and a due probe is not queued behind that work: it is
+  queued at the first sweep tick (every 50 ms) that finds the device free (no holder, no waiting
+  claim, no takeover cooldown), as an instance's is, and takes the key at once. A dispatch reaches
+  a member only on a free device too, so after another member's run releases the key the probe
+  is queued before that member's next run; and the member keeps no claim waiting in the device's
+  queue, which would refuse a tool's hold of it (`TransferNotSafe`). Nor is a probe queued while
+  the device is held for another member's unconfirmed close (Workflow #437 G1), which would refuse
+  its claim at once (`device_held_for_member_close`): that tick neither counts a probe nor starts
+  the interval again. A pause, a fence, an idle stop and a blackout hold it as they hold an
+  instance's; what the probe does and when it is due are unchanged. An instance alone on its
+  device, an emulator and a handset of no group read their key as before.
+- **A cool-down's end.** A ladder its cool-down suppresses (`recovery_ladder_suppressed`
+  `cooldown`) while the instance is one is held with it, with the `until_unix_ms` its suppression
+  names. From then on (no later than the sweep's next tick) a probe is due whatever its interval:
+  passing, the instance is available and the held recovery is dropped; failing, the instance's
+  cool-down window in force is read again (fix round 1: a later climb, or a `triggered` admission,
+  may have opened one since): while it runs, the recovery stays held until its end, the next
+  probe's time; once none does, the held recovery is admitted after the probe's record as it would
+  have been without the cool-down (every other rule of its admission as for every ladder), as a
+  new ladder of the same trigger with ids and a claim of its own, and its claim queued. The
+  cool-down still holds a recovery back while it runs; a drill is refused to its person as before;
+  `stuck_recovery_cooldown_secs` keeps its meaning.
+- **The held recovery, as a contract** (fix round 2, item 4). At most one recovery is held per
+  instance in the set (`HeldRecovery`: the suppressed ladder and the `until_unix_ms` it is held
+  to). A later suppression of a ladder of the same instance by its cool-down replaces the held
+  one. Only the settlement of a probe that failed releases it, and only once its held end has
+  passed and no cool-down window of the instance is in force (otherwise its held end becomes the
+  window's end, which is also the next probe's time). Released, it is admitted with
+  `respect_cooldown` off and every other admission rule; a refused admission writes that refusal's
+  own `recovery_ladder_suppressed` (`admission_denied`, `blackout` or `already_running`), and an
+  admitted one `recovery_ladder_started`. It is dropped, never taken up, when a later suppression
+  replaces it, when the instance leaves the set (a probe that passed, or any other decision of the
+  gate that no longer holds it: a passing self-check of a person or a preparation, a fence, a
+  device link or state, the configuration), when a scheduling pause (the instance's or the
+  global one), a fence or an idle stop holds the instance at a sweep tick, and at a restart (memory
+  only, nothing recorded). Each drop but a restart's writes one record: the dropped ladder's own
+  `recovery_ladder_suppressed` `cooldown` once more (info, under that ladder's links, its
+  `until_unix_ms` the end it was held to, its `rule` the trigger item that matched): the cool-down
+  suppressed that trigger and nothing starts from it. No code, word or member is added. A trigger
+  therefore ends in exactly one of: `recovery_ladder_started`, a suppression with another reason,
+  or a second `cooldown` suppression. While the instance's key is never free no probe runs and the
+  held recovery waits; that is not a drop. A probe that panicked releases nothing: the recovery
+  stays held until one of the drops above.
+- **What holds the probes.** A scheduling pause of the instance or the global one, in any stage and
+  mode; a fence (its own recheck owns it, and the fenced instance is not one); an emulator the idle
+  action holds stopped (Workflow #486 owns its wake); a blackout that covers the instance (complete
+  silence; probed after it); the Runtime's stop. Each probe is checked again on the key. A pause, a
+  fence or an idle stop also drops a held recovery.
+- **A person is told** once per unavailability that lasted `attention_after_ms`:
+  `instance_unavailable_awaiting_person` (a warning `runtime.failed` record under the instance,
+  handed to the daemon's log too). It ends when the instance is available again; the probes go on
+  meanwhile. UNAVAIL-SINCE (the coordinator's ruling of 12-12): an unavailability counts from the
+  instance's entry into the set (the first failing step that took it in, above), never from an
+  earlier withdrawal of the gate (an idle stop's, an emulator control's, the `unchecked` before a
+  start's preparation), so a wake whose first open fails after hours asleep tells no one at once;
+  this warning's `elapsed_ms` and `instance_unavailable_probe_passed`'s count from that entry too.
+  Fix round 2 (item 2): after a probe's panic the same warning is written at once,
+  unless this unavailability already told a person, with `failure_code` `panic_caught` (the code
+  the worker's own record carries), `elapsed_ms` how long so far, the probes counted and no
+  `next_occurrence_unix_ms`: no probe follows.
+- **Records.** `instance_unavailable_probe_failed` (warning: the probe's number, the failure of
+  its self-check or of a later step of its preparation when one named a code, the next probe's
+  time), `instance_unavailable_probe_passed` (info: the number, how long it was unavailable, its
+  cause when it had one) and `instance_unavailable_awaiting_person`, each a `runtime.failed`
+  record; the probe's own preparation records what every preparation records; a dropped held
+  recovery writes its trigger's `recovery_ladder_suppressed` `cooldown` once more (above).
+- **Status.** The status answers nothing of the probes in 0.12.76 (fix round 1, the coordinator's
+  ruling): `RuntimeInstanceStatus.unavailable` ([runtime-interface.md](../runtime-interface.md)) is
+  declared (`runtime-client` 14) and filled for no instance, since a reader of 0.12.75 refuses a
+  status that carries it; the release that answers it raises the floor to 14. Until then a person
+  or a tool tells such an instance by what 0.12.75 already reads, in `actinglab status` and
+  `ac_status` (and, until Workflow #434 LAB-7, `actingctl overview` and `ac_overview`): `not_running` (`why` `instance_unavailable`,
+  `availability_source` `self_check`) for every instance in the set, and the overview row's
+  `backend_selfcheck` (`{<entry>: {status, checked_at_unix_ms}}`, an entry only while its status
+  fact exists), which differs by how the instance entered (fix round 2, item 5): after a failed
+  open, that entry `failed`; after an open that left an entry `unknown`, that entry `unknown`;
+  after any other failing step of a preparation (rule (b)), whose facts were dropped (R2), an empty
+  object `{}`, and so between its probes, except right after a probe whose own open failed, which
+  shows that `failed` entry until the next probe drops it. And the records above. No console shows
+  the probes yet. Memory only: a restart starts the set again at the gate's next decision.
+
+## An asleep instance (#486 ASLEEP-1, since 0.12.77)
+
+Register §1.497 (the coordinator's rulings 1 to 8 of 11-21 on board #486; the owner's words behind
+them, 11-02: 「没有任务时直接关闭模拟器」). An instance whose emulator its idle action stopped
+(`stop_emulator`, or `auto`'s highest tier) loses its availability with the stop: the stop drops
+its self-check facts and the backend self-check gate withdraws it (`backend_selfcheck:unchecked`).
+Before this slice the evaluation blocked every candidate of it at placement (`instance_unavailable`),
+before any later gate, so the idle plan counted such a candidate due whatever its budget, backoff,
+benefit or pool lines said, and the idle wake started the emulator for a task the next evaluation
+then held back; the idle check stopped it again, with no end.
+
+- **Asleep.** An instance is asleep while its idle action stops or holds its emulator stopped (the
+  idle planner's `stop_emulator` phases: asked for and not ended, its claim holding the key while
+  the stop runs, and done, its wake not come; `IdlePlanner::emulators_held_stopped`) and nothing but
+  that stop withdrew its availability: the availability in effect is the backend self-check gate's
+  withdrawal (the projection's word `self_check`, so its configured seed is available and no device
+  link, device state or device system withdrew it), no fence holds it, and it is no instance the
+  probes above take up (a self-check or a preparation step of its own that failed). An instance the
+  projection holds available is never asleep. The host gives the evaluation the asleep instances as
+  the cycle starts (`HostShared::asleep_for_policy`, `InstanceHolds::mark_asleep`). No fact changes:
+  `session.instance.available` stays `false`, and nothing is dispatched to it.
+- **Judged as available, nothing selected.** The evaluation judges each candidate of an asleep
+  instance as it judges an available instance's: the rest of placement, the order of the deferrals
+  ([scheduling-blackout.md](../scheduling-blackout.md)), the benefit gate, the pool lines and the
+  capped order, the no-progress guard, the ranking, and its recognition maintenance package's own
+  gates. Each candidate carries the decision, reason and wake of the gate that holds it. The one
+  candidate the round would select there is not selected: its decision is deferred with
+  `instance_asleep_wake_due` (`instance_id` its alias) and no wake of its own (#486 ASLEEP-5,
+  since 0.12.83; until then the evaluation's time, so the evaluation's own wake was now, "When the
+  driver looks again" below). It takes its instance and its device for the round, so the
+  candidates behind it wait as behind a selected one (`instance_already_selected`,
+  `device_group_waiting` `selected`, `capped_not_head`); a recognition maintenance package picked so
+  makes its waiting candidates name `instance_asleep_wake_due` as their gate, with no wake. What
+  judging does short of selecting still happens (the admission's preview, a clock slot's random
+  delay drawn and noted, a suspension's lift check); nothing a dispatch alone causes does: no
+  dispatch intent, reason chain or dispatch decision record, no shared run slot taken, no chain step
+  settled as dispatched, no `capped_spend` and no pass of its capped block for its round (its
+  episode does not advance past it), no no-progress basis captured, no budget counted.
+- **The idle plan** follows: the decision above is due and is the task the wake names
+  (`idle_wake_cause` `task_due`); every other decision counts as on an available instance (a spent
+  budget: not due, its wake the release). Fix round 1 (the coordinator's ruling 2 of the round): on
+  an instance whose idle action in effect can stop its emulator (`stop_emulator`, or `auto` with its
+  emulator start), a decision a gate without a time holds (the benefit gate, the no-progress guard,
+  a pool's lines) is not due and names no wake, whatever next time its trigger names; on any other
+  instance it names its own wake as before. The wake is the emulator's start, then the startup
+  package ([runtime-config.md](../runtime-config.md), "What wakes an idle instance"). #503 WAKE
+  (since 0.12.101, register §1.549, ruling 3): on every instance three more answers count as held
+  by a gate without a time, read from the decision's last reason: `fact_refresh_unbound` (a
+  realistic key no reader can read), `selection_input_unknown` (a selection input no reading
+  supplies) and `resource_reserve_insufficient` carrying `amount_after` (a known amount below the
+  reserve). Nothing but a change of the facts, the catalog or the configuration lets them through,
+  and each such change wakes the policy driver, so they are not due; an awake instance whose only
+  candidates are of these kinds now takes its idle action, and an asleep one is not woken for them.
+  The list stays closed: a reserve hold without `amount_after` (its amount unknown, a reading may be
+  what is missing), the shared run limits' waits, `instance_already_selected`, `device_group_waiting`,
+  `policy_chain_handover_waiting` and the fact refresh's waits for a reading stay due as before.
+  The decision a consumer below its pool's trigger line waits with is not due either ("Below a
+  pool's trigger line" below).
+- **After a Runtime start** (fix round 1, ruling 5) the instance is asleep as before it: the start
+  restores it stopped with its wake, withdraws its availability (`backend_selfcheck:unchecked`) and
+  does not prepare it (its emulator is stopped, so a preparation could only fail and take it into
+  the unavailable instances above), so its withdrawal is the gate's `self_check` and the probes do
+  not hold it.
+- **An application closed** (#486 ASLEEP-2, since 0.12.78; register §1.506, the coordinator's
+  rulings of 11-22 on board #486). An instance whose idle action closes or holds its application
+  closed (`close_app`, or `auto`'s `close_app` tier: asked for and not ended, its claim holding the
+  key while the close runs, and done, its wake not come; `IdlePlanner::applications_held_closed`),
+  whose startup package can bring it back and whose availability nothing withdrew (the projection
+  holds it available; no fence; no instance the probes take up) is asleep in the same way. Its
+  snapshot is not changed: the evaluation judges it as it is, selects nothing on it, and defers the
+  one candidate it would select there with `instance_asleep_wake_due`, with no wake of its own
+  since 0.12.83 (#486 ASLEEP-5); the idle plan wakes it for that candidate alone, by its startup package
+  (`InstanceHolds::judge_asleep_as_available` names such an instance asleep as well). The hold in
+  front of its candidates while the close runs is the idle action's own claim on its key (position
+  2, `dispatch_instance_held`); #484's look ahead behind a hold reads no benefit gate, no pool line
+  and no no-progress guard, so on such an instance a candidate it lets through, or that it cannot
+  answer, counts for the idle plan as held back by a later position that names no time (not due,
+  no wake of its own), behind any hold of positions 1 or 2. Its idle plan takes no wake from a
+  decision a gate without a time holds, as for an instance whose idle action can stop its emulator
+  (fix round 1 above; `close_app`, and `auto` at any tier). Ruling 7: on every such instance a
+  decision whose wake is only a regenerating pool's next projection step (the evaluation's next
+  reading of the pool, `pool_projection_steps`; a `trigger_false` on a `resource_projection`
+  among them) names no wake in the idle plan either; the evaluation in which the candidate would
+  be selected wakes the instance. After a Runtime start it is asleep once
+  the start's preparation made it available ([runtime-config.md](../runtime-config.md), "What wakes
+  an idle instance").
+- **A later position that names no time** (#486 ASLEEP-3, since 0.12.79; register §1.512, the
+  coordinator's ruling 3 of 11-22 and its fix round 1). On an instance whose idle action can put
+  it to sleep, asleep or awake, that no hold of positions 1 or 2 holds, a candidate a later
+  position of the order of the deferrals defers with no time of its own (a suspended package, a
+  closed pack schedule's row with no end, since 0.12.81 a value set on the application that
+  excludes the task's rule, Workflow #500 SV-2's position 5a, an owed rerun's pacing, a remedy
+  round, an availability denial with no release) counts for the idle plan as held back with
+  no time, as behind a hold: not due, no wake of its own; "eligible with no wake is due" stays for
+  a hold of the instance itself. Its decision, its reason and the not-run explanation are as
+  before. Before 0.12.79 the plan counted such an eligible decision with no wake due: it woke an
+  asleep instance for a task the next evaluation held back again (production v0.12.78 on 11-22, a
+  closed pack schedule, after a start) and kept an awake one from its action. When the gate opens
+  the evaluation selects the task, or on an asleep instance names it the task the instance is
+  woken for. An entry block's candidates (position 4b) still count due.
+  - **The candidate before its time** (#486 ASLEEP-4, since 0.12.82; register §1.520, the
+    coordinator's rulings 1 to 3 of 11-23). On the same instances, a decision whose own wake is a
+    time that has not come (its trigger's next time, a cooldown's end, the release of a time-bound
+    position such as a blackout) names no wake in the idle plan when one of the positions above
+    would hold the candidate back once that time has come: the idle plan asks them for the
+    candidate as if its earlier position had let it through, each through the reader the
+    evaluation itself asks for an eligible candidate, read only, and judges each answer as above
+    (`PolicyHost::evaluate`, `names_no_time` and `hold_back_with_no_time`; no second list). It asks
+    every such position, not only the first, since one that names no time holds the candidate
+    whatever a time-bound one does before it: the package's suspension (without its lift check, as
+    #484's look ahead), the pack schedule's row, the value set on the application or the rule's
+    value the package refuses, an owed rerun's pacing and a remedy round. It reads nothing the time
+    that has not come decides: no availability (the budgets, the activity window and interval, a
+    backoff and a task's pause are judged on the dispatch the evaluation builds for an eligible
+    candidate, and there is none), no benefit gate, no pool line, no no-progress guard. Where it
+    cannot tell (the task is not in the catalog, a reader fails) the candidate keeps its wake: one
+    wake for nothing is the lesser harm than sleeping through a task; a failure is said in the
+    daemon's log as the look ahead behind a hold says its own. A decision already counted (behind
+    a hold, or held back at an untimed position while eligible) is left as it is. The decision,
+    its reason, its own wake (so the evaluation's next wake and the driver's timer) and the
+    not-run explanation are as before. Production 0.12.81 on 11-23: an instance under
+    `stop_emulator` asleep since 00:07 was woken at 03:34:40 for a reading task whose trigger
+    turned true at 03:39:40; its pack schedule, closed with no end, then held the task back,
+    nothing was admitted, and the emulator was stopped again at 03:49:50. When the holding position
+    opens nothing here changes: a pack schedule's edit and a value set or cleared are facts, which
+    wake the policy driver (`FactsChanged`); that evaluation's look ahead no longer holds the
+    candidate, so its time is the wake again (before it), or the evaluation names it the task the
+    instance is woken for (after it). A package repaired raises no wake; its suspension is lifted
+    by the lift check at position 3 when the candidate reaches it, in the evaluation at the
+    candidate's own time, which wakes the instance then, its lead lost.
+- **At a start** (#486 ASLEEP-3, ruling 3): a wake the start owes waits for the start's first
+  plan and comes as a sleeping instance's, never for a reading alone
+  ([runtime-config.md](../runtime-config.md), "At a start", with its known limit), and the wake a
+  scheduled task's run does not answer withholds the idle action for its hold alone, at least 10
+  minutes and at most two hours, which neither a catalog's activation nor a reading's run ends
+  (the same file, "The withheld action expires by itself").
+- **When the driver looks again** (#486 ASLEEP-5, since 0.12.83; register §1.524, the
+  coordinator's rulings 1 to 3 of 11-23). The task an asleep instance is woken for names no wake in
+  the evaluation: the evaluator does not know when the instance will be awake. Until 0.12.83 it
+  named the evaluation's time, so the evaluation's wake was now, and a round whose idle plan did not
+  wake the instance (a task within its rounding error, which never wakes a closed game; a wake held
+  by a pause; the action's own claim still running) was followed by the next at once, with nothing
+  changed, without end. Now the host says when the policy driver looks again, from what the cycle's
+  idle check did (`PolicyCycle::idle_wake_unix_ms`, beside the evaluation's own wake; the driver
+  wakes no later than the earlier of the two): for an instance the check left closed or stopped,
+  owing its wake, whose plan counts no task due, the plan's own wake when it has not come (what lets
+  a held task through: a blackout's end, an activity window's opening, a later position's release
+  behind a hold, a task's own time); none for every other instance. A wake under way (queued by
+  this check or an earlier one) names no time: each of its claims ends by handing the instance's key
+  back (`lease.released` or `lease.transferred`, whatever its end: the emulator up and the startup
+  package run, a start that failed, a start a pause or `start_emulator` off ended on its key, a
+  start an emulator control superseded or a stop or a drain interrupted), which raises the host's
+  business notification and so the next cycle; a claim cancelled while queued is ended by the
+  control that cancelled it, whose own claim's end does the same. An action under way names none
+  either, for the same reason. A wake a pause holds (PAUSE-AUTO) names none: the lease sweep's
+  idle check, every second, wakes the instance on the same plan once the pause no longer holds the
+  start. A candidate a position with no time holds is no candidate this rule applies to (the
+  closure defers it, with no wake, before the round could pick it); it was never woken by the
+  evaluation's time, and what lifts such a position reaches the driver as before (register §1.524,
+  its table). An asleep instance with a task due and nothing holding it is woken as fast as before:
+  the evaluation that finds the task due is the one at the task's own time (its wake while it was
+  not due yet), and its idle check starts the wake. What a cycle computes is unchanged: the
+  selection, the order of the deferrals, the idle plan's decision to wake, the cool-down. No
+  periodic evaluation is added.
+- **Below a pool's trigger line** (#503 WAKE, since 0.12.101; [v012-register.md](../v012-register.md)
+  §1.549, the coordinator's rulings 1 to 6 after the owner's direction of 11-28 that an asleep
+  instance waits until the pool has reached its trigger line and is then woken to spend it, while an
+  awake one counts goals and spends as before). Before it, a judged consumer of a regenerating pool
+  below its trigger line, with no capped episode under way, had only its hard line to respect
+  ("Pool lines", "Below the cap"): as soon as the pool had regenerated one run's cost above the
+  hard line it passed, became the task an asleep instance is woken for, and the instance was started
+  for one run and stopped again, each time one run's cost had regenerated; the batch at the trigger
+  line never came. Now, on an asleep instance, a candidate to which the pools' lines give their
+  normal answer below the trigger line of a regenerating pool it consumes whose lines read (no line
+  holds it, no episode is under way) and that passes the benefit gate (a positive `B`; one in the
+  zero tier is not touched) is deferred and kept by no later gate: its last reason is
+  `instance_asleep_below_trigger_line` (info; `instance_id`, `pool_id` the pool whose line comes
+  first, `pool_reading` and `trigger_line` as read now, `next_eligible_unix_ms`, `lines_source`),
+  after `benefit_fixed_value` when the task has one, and its wake is its release, the earlier of two
+  times:
+  - *the line*: when the pool's projection, less the consumption its reading does not show yet,
+    reaches the trigger line as read now. With the reading's snapshot `v` at `t0`, its regeneration
+    `a` every `p` milliseconds, the unshown consumption `u` and the trigger line `T`,
+    `r(t) = min(v + ⌊(t − t0) ÷ p⌋·a, cap) − u` is at least `T` from `t_T = t0 + p·⌈(T + u − v) ÷ a⌉`,
+    a step of the projection. There is no such time when `a` is 0, when `T + u` is above the
+    capacity, or when the snapshot is above a capacity read from its fact (it does not regenerate).
+    Over several such pools the candidate consumes, the earliest. A pool without written lines has
+    its capacity as its trigger line, so it waits for its capacity.
+  - *the chance*: the end of the task's chance less its run, the longer of its expected duration
+    `E` as the benefit gate reads it and the one its dispatch would carry (the pair's measured `E`,
+    else the declared one), which the host's day-boundary fit checks, so a release at a window's
+    end is never later than that fit allows (fix round 2 of 0.12.101). Its chance ends at the
+    earliest time at which what lets it run now stops for a reason of time: its trigger's and its
+    feedback stop's own boundaries (a timeline interval's end, a clock's next occurrence or the end
+    of its grace, a fact's freshness end where the decision's wake counts it, a feedback result's
+    expiry), and the end of the activity window open now. The freshness end of a reading a
+    `resource_projection` reads is such an end, the consumed pool's own included: a trigger that
+    reads the consumed pool releases the consumer at that reading's expiry plus one less its run,
+    so the instance is woken before the knowledge lapses, never after (fix round 2, kept as built).
+    A regenerating pool's next projection step is never one, wherever it enters the decision's wake
+    (a `resource_projection` of the trigger or of the feedback stop, alone or under `all`, `any` or
+    `not`): it is when the evaluation reads the pool again. An end is known by where it comes from,
+    never by its value, so a time that is both a pool's step and such a boundary is an end. (Fix
+    round 1 of 0.12.101: the first build dropped the decision's whole wake whenever it equalled a
+    pool's next step, so a chance that ended on a step was missed and the consumer waited for the
+    line past it.)
+  With no time for the line, or a release not after the evaluation, the candidate passes exactly
+  as before. The round goes on to the instance's next candidate through every gate: if that one is
+  eligible it is the task the instance is woken for, as before, and two consumers below the line
+  both wait, neither behind the other. Once the instance is awake for any reason this item no longer
+  applies to it: its consumers below the line are judged and dispatched as on any awake instance.
+  The idle plan does not count the deferred decision due, and its release is its wake on every
+  instance, on one whose idle action can put it to sleep too, even when it is a pool's next
+  projection step (ruling 7 drops such a step as the evaluation's next reading; this one is the time
+  the task is due), so the instance is woken at the release less the wake lead
+  ([runtime-config.md](../runtime-config.md), "What wakes an idle instance"). A time-bound gate that
+  holds the instance as the evaluation runs (a blackout covering it, its activity window closed:
+  the time the idle plan reads for a due decision) holds the release too: its wake is the later of
+  the release and the time that gate lets the instance through, and none when the gate names no
+  time. Before 0.12.101 the eligibility closure deferred the same consumer there with that time,
+  and the instance is not started for a run its admission would refuse (fix round 2 of 0.12.101).
+  Unchanged: every instance not asleep and an evaluation with no asleep instance, byte for byte; on
+  an asleep instance every other candidate (one that does not pass, one a line holds, a pool that
+  does not regenerate, an episode under way, a pool at or above its trigger line); the capped order
+  and its memory, the turns a run is told, the goal terms; every record (the reason lives in the
+  not-run explanation only: no decision record, no `task_held`, no clock-slot record). The hard
+  line, the reserve gate and every later gate still judge whatever runs. Known limits:
+  - *Ends that end nothing*, each costing one early wake, never a chance: an interval clock's next
+    occurrence; an activity window that closes at a day's end to open again at once (a whole-day
+    window's midnight); in an `any`, the time a side that is false turns true, and the end a first
+    true side names while a later side would stay true; a feedback stop's result expiry, at which
+    the stop is false and the task stays eligible.
+  - *Ends not seen*: a trigger that the filling pool turns false, as pool steps are not counted as
+    an end; a goal's lifetime (its inventory's expiry, its validity), so a consumer lifted only by a
+    goal that lapses before the line loses that chance, which is to be settled before deadlines on
+    goals are built; a trigger override (an immediate retry, a remedy request, an owed rerun) keeps
+    the original trigger's end, which may release it early.
+  - *Holds the evaluation does not read*: the eligibility closure's other timed positions (a spent
+    budget, a backoff, since 0.12.100 a failing pair's wait at position 4b, a pack schedule's row
+    with an opening, the quiet before a blackout) and a pack schedule's row or a blackout that
+    closes the task before the line. Reading them for the
+    release needs the host's look ahead, a later slice; until then such a release may start the
+    instance once for a run its admission refuses.
+  - *The wake lead*: a release at an end (a window's, an interval's, a clock's) relies on the wake
+    lead covering the instance's start and its startup package; a start that takes longer
+    dispatches after the release, and at an activity window's end the run is then deferred to the
+    next window.
+  - *A reading the reader refreshes*: with a reader bound for the consumed pool's key, the reading's
+    expiry while the instance sleeps makes the consumer's row `fact_refresh_pending`, which the idle
+    plan counts due, so the instance is woken at the expiry for the reading and, awake, the consumer
+    spends below the line: an installation's asleep instance sleeps no longer than the consumed
+    reading stays valid (host test h5 pins it as built).
+  - *The capacity as the trigger line*: with no written trigger line and a dispatch the reading does
+    not show yet, `T + u` is above the capacity, so there is no time for the line and the consumer
+    passes as before, until a reading taken after that dispatch arrives.
+  - *A device group*: the asleep member's consumer is deferred before the allocation, so it no
+    longer takes the device for the round, and an awake member of the same device that waited
+    behind it (`device_group_waiting`) is selected.
+  - *Ruling 3's held answers*: a key whose only source is a run on the instance itself (its startup
+    package's reading, say) is no longer refreshed by a wake that `fact_refresh_unbound` or
+    `selection_input_unknown` used to cause for nothing ("The idle plan" above).
+
+  Not built: a wake planned while the instance was awake for such a consumer's own later time (its
+  cooldown's end, its clock's next time) still wakes it then less the lead. A consumed pool's
+  reading that expires while the instance sleeps makes the consumer's benefit unknown, as before,
+  unless the trigger reads that pool, whose reading's freshness end then ends the chance and
+  releases the consumer before the expiry (*the chance* above). With no reader bound the consumer's
+  `fact_refresh_unbound` is held by the idle plan ("The idle plan" above and
+  [runtime-config.md](../runtime-config.md)) and the wake planned from the release stays (host test
+  h4); with a reader bound, see the known limits.
+- **Not asleep.** An instance unavailable for any other cause, an application closed among them
+  (its candidates are blocked at placement as before, and #484's fix round 2 holds for it); an
+  instance whose emulator a person stopped. An asleep instance under a person's pause waits for the
+  pause's end as every idle instance does.
 
 ## Runtime Boundary
 
@@ -2792,7 +4267,14 @@ outcome keys (Workflow #390 OUT-1, forced compromise O-03): a package may declar
 outcomes the catalog does not read, and a run may produce one of them. A
 referenced key the package does not declare refuses the run before any effect
 (`policy_run_outcome_declaration_mismatch`). Package validity and execution
-evidence requirements apply in both cases.
+evidence requirements apply in both cases. #503 SPC-1 (register §1.567, since
+0.12.106): the references are collected by the policy crate's one collector
+(`CompiledCatalog::outcome_key_references`, which `referenced_outcome_keys`
+reads) and compared by its one function (`undeclared_outcome_keys`), the ones
+the standard pack's check, the installer's placement and the scheduler
+workbench run over a `schedule.json`, held rules included
+([../standard-pack-schedule.md](../standard-pack-schedule.md), "Outcome keys a
+rule names"); the dispatch's answer is unchanged.
 
 ## Per-Instance Lanes
 
@@ -2833,7 +4315,10 @@ finishes and is settled there whatever the switch says afterwards.
 - **Failures (#419).** The run's failures go through the instance's failure containment: an
   instance-level failure fences that instance and the other lanes go on; only a global fault
   stops the Runtime. A worker panic drops the run (not retried, its lease lapses at its TTL);
-  its registration stays, marked abandoned, so the instance stays occupied. A run whose
+  its registration stays, marked abandoned, so the instance stays occupied. Since #503 ISO-A
+  (Runtime 0.12.102) a run whose worker contained its error at the worker's root (a failure of
+  its settlement that fenced its instance) is dropped the same way and the driver told so; only a
+  failure of the whole still ends the worker. A run whose
   settlement failed without stopping the Runtime is left the same way. Once such a run's lease
   ended, the reconciliation settles it by the start's rule (fix 1, review M1): as at start, a
   lease that already ended without a run-linked release (its expiry, a release without run
@@ -2894,6 +4379,122 @@ finishes and is settled there whatever the switch says afterwards.
   - Before a member's run, the switch brings that member's application to the front ("The switch
     before a run" there).
   - A group of one is today's lane, unchanged.
+
+## The policy driver's clock and the line of a cycle
+
+#503 CYC-1 (0.12.84; [v012-register.md](../v012-register.md) §1.526, the coordinator's rulings 1
+to 3). #503 CYC-2 (0.12.85; §1.528, the coordinator's rulings 1 to 3): the calls of the
+evaluation's setup, the remedy journal's window ends and what of the performance thread wakes the
+driver. #503 CYC-3 (0.12.86; §1.529, the coordinator's rulings 1 to 5): the window end comes from
+the admission record. Not behind the switch.
+
+- **A clock jump.** actingd's policy driver looks at the wall clock at least every half
+  `policy_cadence.clock_jump_threshold_ms` (5 000 ms in the defaults, so every 2.5 s while it
+  waits) and keeps, with each look, its own monotonic clock's reading. A look is a clock jump when
+  the wall clock moved since the last look by more than the threshold more or less than the
+  monotonic clock did, or went backwards. The driver then evaluates at once (the trigger
+  `clock_observed`, the line's wake `clock_jump`), and the cadence takes the cycle as a full one
+  (`ClockJump`), past its cool-down and debounce; it reads the driver's word and judges no jump
+  of its own. However long a cycle or a wait took, both clocks moved by it: a long cycle or a late
+  look is no jump. A time the driver waited for (the evaluation's wake or the host's) is a look
+  that is no jump; its cycle goes through the cool-down and debounce as any trigger. Until
+  0.12.84 the wall clock alone was compared with the last look, so a cycle longer than the
+  threshold (5.2 s on production on 11-26) made the next look a jump, and its cycle followed at
+  once, round after round.
+- **The line of a cycle** (the daemon's stdout, one line a second at most; nothing in the ledger,
+  nothing stored; register §1.524 for its first members, which are unchanged). After `total_ms` it
+  names every other stretch of the host's cycle up to the end of its capped record, in the cycle's
+  order, each from the end of the stretch before it:
+
+  | Member | The stretch |
+  |---|---|
+  | `before_gates_ms` | from the cycle's start to its first gate: a reconciliation's pending settlements, the idle action's instances, the scheduler workbench's check and its tables |
+  | `gates_wait_ms` | the waits to take the detection write gate, the procedure manifest, the outcome gate, the policy lock the outcome keys are read under and the fact write gate |
+  | `gates_held_ms` | the work under those gates, `projection_ms` apart: the manifest's copy, the entry blocks, the verdicts, the outcome keys, the clock sample |
+  | `cycle_inputs_ms` | from the gates' release to the evaluation's policy lock: the left-out lists, the run limits, the pauses and fences, the asleep instances, the queues and device groups, the lift view, the configuration in effect |
+  | `policy_lock_wait_ms` | the wait to take the policy lock the evaluation runs under |
+  | `evaluation_setup_ms` | under it, up to `evaluation_ms`: the outcome keys' validation, the blackouts, the handed runs, and the evaluation's own inputs (the cadence, the remedy table and plan, the evaluation's cost, the random delays, the immediate reruns, the fact refresh's readers, the variable plan, the run slots, the owed reruns, the instances' holds, the pack schedules, the no-progress observation); `evaluation_setup_slowest` names its slowest calls |
+  | `no_progress_ms` | from the evaluation's end through the no-progress guards' capture of the new intents |
+  | `detection_preview_ms`, `detection_preview_store_reads` | the detection planning signals' preview, and its reads of the planning-signal store |
+  | `explanation_ms` | from the clock slots' preview to `held_ms`: the eligibility ages, the queue waits, the not-run explanation and the idle plan's inputs |
+  | `after_held_ms` | from the held observation through the evaluation's last bookkeeping and the reads under the policy lock after it |
+  | `capped_record_ms` | the capped record |
+  | `unattributed_ms` | the time up to the end of the capped record that none of the named parts covers |
+  | `evaluation_setup_slowest` | the three calls of `evaluation_setup_ms` that took longest, `name:milliseconds` each and comma-separated as `wakes` is, the slowest first and of two that took as long the earlier in the cycle's order; `none` when no call took any time; for a line of several cycles, the three slowest of the calls' sums |
+
+  To read one: the named parts (with `projection_ms`, `evaluation_ms`, `clock_slots_ms` and
+  `held_ms`) and `unattributed_ms` add up to `total_ms` less `after_capped_ms`. The waits timed
+  apart are those for the five gates of `gates_wait_ms` and for the policy lock of
+  `policy_lock_wait_ms`; a wait for any other lock (the entry blocks' and the registered
+  instances' locks, the store's shared connection) and a slow read of the store show in the member
+  of the stretch they fall in. `unattributed_ms` of more than a few milliseconds names a stretch no
+  member times yet. Members are only added; none is renamed or dropped.
+- **The detection preview asks nothing it knows.** For a signal id the last preview asked about,
+  the preview takes that answer instead of asking the store; the store's planning signals are
+  written by the Runtime alone and never removed, so an answer that names a signal stays true, and
+  one that names none holds until the Runtime records a signal of that id, which updates it. A
+  quota window the store holds no usage for is kept as one with none, as every reader of the
+  window takes it, until the Runtime records usage for it. The preview asks each id once, however
+  many suggestions name it. What it reserves, records and returns, and in what order, is what
+  asking the store each time gives.
+- **The calls of the evaluation's setup** (CYC-2, ruling 1). Each call of `evaluation_setup_ms` is
+  timed, each from the end of the one before, on the cycle's lap clock, under a fixed word:
+  `outcome_keys`, `blackouts` and `handed_runs` (under the evaluation's policy lock, before the
+  evaluation is entered; #455 RR3c, since 0.12.98: `handed_runs` gives the evaluation the list
+  read once with the needs under the gates, "Pool lines"), then `cadence`, `remedy_table` (the instances waiting for a client update
+  and the remedy table when it is due), `evaluation_cost`, `random_delays`, `immediate_retries`,
+  `fact_refresh_inputs`, `remedy_plan` (the remedy journal and plan), `variable_plan`, `run_slots`,
+  `rerun_plan`, `instance_holds`, `pack_schedule` and `no_progress`. Two waits a call can make are
+  timed apart from the call that made them and named on their own: `catalog_memo_wait`, the waits
+  for the lock of the catalog store's memo of compiled generations, and `catalog_reads`, the reads
+  of a generation from the catalog store's files (its documents read, their digests checked and
+  the generation compiled) when the memo does not hold it. The memo keeps the active generation
+  and `standard_packs.cached_generations` older ones (one by default) in composer mode, eight in
+  configured mode. `evaluation_setup_ms` still covers the whole stretch; the calls' times lie
+  within it.
+- **A remedy run's window end is read once** (CYC-2, ruling 2). The remedy journal gives the
+  remedy plan, for each run it holds, the end of the activity window the run was admitted in, read
+  from the run's own catalog generation by the activity profile its admission names. Until 0.12.85
+  every evaluation read it again for every run the journal holds (up to 64 per pair, back to the
+  pair's last root blocked run), so a run admitted under a generation the memo no longer holds had
+  that generation read from its files and compiled at every cycle, and two such generations in a
+  pair's runs pushed each other out of a memo of one. Now the end is read the first time the
+  journal holds the run and kept, by the run's decision, while the journal holds it: a run's
+  generation and admission never change, so neither does the end. The journal, the plan, and every
+  intent, signal and record are those the reading at every cycle gives.
+- **A remedy run's window end is the admission's** (CYC-3, rulings 1 and 2). Since 0.12.86 every
+  admission records the end of the activity window it was admitted in (`window_until_unix_ms` of
+  its activity sample, `ledger` revision 10), from the one resolution of the window it makes for
+  `window_id` and `local_day`: the same value the run's generation gives, since an admission
+  resolves its window under that generation (the active one, which its intent must name), at its
+  own time, by the profile it records. The remedy journal gives a run that carries it that end,
+  reads no generation for it and keeps nothing; after a start the end comes back with the
+  admission record, so the first cycle reads no generation for such a run. Only a run admitted
+  before 0.12.86, whose record carries no end, is still read once from its generation and kept, as
+  CYC-2 reads it. The end of the window a dispatch's failure at its entry counts in
+  (`dispatch_window_end`) is the recorded one too, when the record carries it.
+- **What of the performance thread wakes the driver** (CYC-2, ruling 3). A record of the
+  performance thread wakes the driver only when it changes an input of the evaluation or of the
+  admission that follows it. The evaluation reads, of the performance state, the pacing stage
+  (the owed reruns' gate), the balance controller's level (the heavy dispatch limit) and its latest
+  observation (the responsiveness and third-party pressure behind the ranking's contention
+  penalty); the admission reads the committed capacity sample (the disk gate). A
+  `perf.pacing_changed`, `perf.dispatch_share_changed`, `perf.run_hold`, `perf.balance_changed`,
+  `perf.pressure_started`, `perf.pressure_ended`, `perf.monitor_degraded` and
+  `perf.monitor_recovered` each wake it at once, as before. A `perf.stutter_detected` (an
+  instance's frames stalling) wakes it never: the frame gap joins the pipeline samples, from which
+  the next control observation reads the responsiveness, and a level that changes from it is a
+  `perf.balance_changed`. A `perf.summary` wakes it only when its capacity sample changes what the
+  disk gate decides on against the last summary recorded (a volume came or went, or a volume's state
+  of sufficient, soft or hard pressure or unknown changed), the admission's own re-sample of a
+  stale fact included; a summary of the interval, or of free bytes moved within a state, wakes it
+  never. The latest observation's responsiveness and third-party pressure change with every sample
+  and no record names them: an evaluation reads them as they are when it runs, as it reads the
+  clock. They enter the ranking only (the contention penalty) and gate nothing, so no task waits
+  for them; a ranking can be that of the last evaluation for at most the reconciliation interval
+  (`policy_cadence.reconciliation_interval_ms`, 60 s by default), after which the driver evaluates
+  whatever happened. The line's `wakes` counts `perf.summary` only for a summary that woke the
+  driver.
 
 ## Evaluation failures
 
@@ -2969,7 +4570,11 @@ long list must not stop the scheduler for every instance.
   evaluation. Before S168-LB1a such a catalog compiled and its predicate read the list record as
   any record list; S168-LB1a read the four resource repositories' `main` before it built the
   refusal and found no catalog that names one (register §1.311). A timeline event's prefixes name keys to invalidate, not to read, and are not
-  refused.
+  refused. **The one exception** (#455 P1, since 0.12.78, register §1.504): a pool's observation
+  of the kind `list_rows` names a key under the prefix, and only under it ("A pool read from rows
+  of a list"). The list itself still does not enter the projection: the host hands the evaluation
+  the number it computes from the list's rows (#455 P2, since 0.12.79; in 0.12.78 no host computed
+  it, and such a pool had no reading).
 - **Another long record list stays one instance's.** A record list of more than 256 rows, the
   policy's own bound, is left out for the instances its scope applies to. The host records the
   warning `policy_fact_rows_exceeded` (since 0.12.55) once for each such record after a start,
@@ -3021,7 +4626,7 @@ The compiler enforces both schema limits and UTF-8 byte limits:
 | Pool valuation name / unit | 128 / 32 UTF-8 bytes |
 | Pool valuation scale | 1..=9,007,199,254,740,991 |
 | Pool valuation base weight / gap weight | 0..=1,000,000 / 1..=1,000,000 milli |
-| A task's fixed value (SCHED-C1a, since 0.12.52) | 1..=9,007,199,254,740,991 milli |
+| A task's fixed value (SCHED-C1a, since 0.12.52; of either sign since #503 FIXV, 0.12.101) | -9,007,199,254,740,991..=9,007,199,254,740,991 milli |
 | A consumption's fallback, and a usable amount read from a fact (SCHED-C1f1, since 0.12.54) | 1..=9,007,199,254,740,991, at most a constant capacity |
 | Rows of a record list in the evaluation's input, and of a predicate's `record_list` value | 256 (since S168-LB1a, 0.12.55, the projection leaves a longer record out, "Record lists and the projection") |
 

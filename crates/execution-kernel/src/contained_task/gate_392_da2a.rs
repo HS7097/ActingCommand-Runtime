@@ -727,12 +727,13 @@ fn da2a_t12_every_capture_entry_passes_a_1920x1080_frame_of_a_1280x720_package()
     }
 }
 
-/// DA2-T3 as this slice requires it (brief rd-1026/brief-da2a: a translation waits for DA-2b):
-/// a 2340x1080 frame of a 1280x720 package is no pure scale. Without a declaration it is
-/// `layout_undeclared`; under one (by height, on the screen) it is a translation, refused
-/// `translation_unsupported`; a run on it ends with that refusal and no input.
+/// DA2-T3, as Workflow #392 DA-2b-A leaves it: a 2340x1080 frame of a 1280x720 package is no
+/// pure scale. Without a declaration it is `layout_undeclared`, as before; under one (by height,
+/// on the screen) it is a translation, which the gate now passes: resampled once by 2/3 to its
+/// 1560x720 scale frame, whose scene carries the map. (Until DA-2b-A it was refused
+/// `translation_unsupported` and a run on it ended there; `gate_392_da2b_a` covers the run.)
 #[test]
-fn da2a_t3_a_translation_waits_for_da_2b_and_sends_nothing() {
+fn da2a_t3_a_translation_passes_the_gate_onto_its_scale_frame() {
     let task = gate_task(BASE, false, None);
     let wide = Frame::from_pixels(
         2340,
@@ -748,25 +749,22 @@ fn da2a_t3_a_translation_waits_for_da_2b_and_sends_nothing() {
         values(&undeclared),
         unresolved("layout_undeclared", (2340, 1080), BASE)
     );
-    let declared = refusal(
-        task.control
-            .resolution
-            .validate_frame(&wide, Some(&declaration())),
-    );
+    let declared = task
+        .control
+        .resolution
+        .validate_frame(&wide, Some(&declaration()))
+        .expect("a translation passes the gate");
+    assert_eq!(declared.map().kind(), DisplayMapKind::Translate);
     assert_eq!(
-        values(&declared),
-        unresolved("translation_unsupported", (2340, 1080), BASE)
+        (declared.map().scale().num(), declared.map().scale().den()),
+        (3, 2)
     );
-
-    let mut runtime =
-        ScriptedRuntime::new(vec![vec![black(2340, 1080)]]).with_display_layout(declaration());
-    let error = run_failure(task.run(&mut runtime));
-    assert_eq!(error.code().as_str(), "display_map_unresolved");
-    assert_eq!(
-        values(&error),
-        unresolved("translation_unsupported", (2340, 1080), BASE)
+    let scene = declared.scene().expect("the scale frame's scene");
+    assert_eq!((scene.width(), scene.height()), (1560, 720));
+    assert!(
+        scene.layout().is_some(),
+        "the scene carries the frame's map"
     );
-    assert!(runtime.inputs().is_empty(), "no input");
 }
 
 /// DA2-T6: positional regions are mapped and never widened. On a 1920x1080 frame of a 1280x720

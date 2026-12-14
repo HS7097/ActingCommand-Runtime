@@ -7,6 +7,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::codes::{ContractLocation, RuntimeErrorCode, SharedCode};
 use actingcommand_contract::outcome::Location;
+use actingcommand_scheduler::{ClaimClass, MemberGates, QueuedCandidate};
 
 #[cfg(test)]
 #[derive(Clone)]
@@ -954,10 +955,17 @@ impl HostShared {
         self.record_expired_queued(expired)
     }
 
+    /// Commits the prepared transfer: the receiver's `lease.transition_intent`, the end of the
+    /// holder's device use with `end`, `lease.transferred` and the grant to the queued claim; its
+    /// `lease.transferred`. Workflow #475: `None` when `end` is a holder's own end (a
+    /// pre-emption's hand-over) whose close met the lapsed lease and is owed
+    /// (`expired_close_owed`): nothing is transferred, the claim stays queued, and the caller
+    /// ends the lease handing the device to no one, which makes that close.
     pub(super) fn perform_transfer(
         &self,
         prepared: Box<PreparedLeaseTransfer>,
-    ) -> Result<PersistedEvent, RequestFailure> {
+        end: LeaseDeviceEnd,
+    ) -> Result<Option<PersistedEvent>, RequestFailure> {
         let from = prepared.from_token().clone();
         let to = prepared.to_token().clone();
         let queued_request_id = prepared.queued_request_id();
@@ -1021,8 +1029,13 @@ impl HostShared {
             ),
         )?;
         // Workflow #191 H: the device session stays with the instance across the transfer; a
-        // Ready transfer has no step in flight.
-        self.end_lease_device_use(&from, prepared.from_connection_id(), LeaseDeviceEnd::Keep)?;
+        // Ready transfer has no step in flight. Workflow #475: a pre-emption hands over a lease
+        // that may have lapsed under an input that outlasted it; a close that lapsed lease refuses
+        // fences the instance and is owed (#458, #461), and the device goes to no one.
+        self.end_lease_device_use(&from, prepared.from_connection_id(), end)?;
+        if end != LeaseDeviceEnd::Keep && self.expired_close_owed(&from)? {
+            return Ok(None);
+        }
         let transferred = self.append_event(
             EventSeverity::Info,
             EventSource::Scheduler,
@@ -1073,7 +1086,7 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         self.persist_active_instances()
             .map_err(RequestFailure::poison_without_terminal)?;
-        Ok(transferred)
+        Ok(Some(transferred))
     }
 
     /// The caller holds the per-instance admission guard, so no lease mutation can invalidate the
@@ -1131,8 +1144,25 @@ impl HostShared {
                     return Ok(None);
                 }
                 let token = prepared.to_token().clone();
-                self.perform_transfer(prepared)
-                    .map(|event| Some((token, event)))
+                let from = prepared.from_token().clone();
+                let from_connection = prepared.from_connection_id();
+                match self.perform_transfer(prepared, LeaseDeviceEnd::HolderEnd)? {
+                    Some(event) => Ok(Some((token, event))),
+                    // Workflow #475: the idle holder's lease had lapsed and its close is owed;
+                    // the pre-emption ends it handing the device to no one, which makes the
+                    // close, and the claim waits in the queue (`cleanup_token_guarded`).
+                    None => {
+                        drop(order);
+                        self.cleanup_token_inner(
+                            &from,
+                            from_connection,
+                            LeaseReleaseReason::Preempted,
+                            None,
+                            Some(_admission),
+                        )?;
+                        Ok(None)
+                    }
+                }
             }
             TransferPreparation::Deferred | TransferPreparation::NoCandidate => Ok(None),
         }
@@ -1227,6 +1257,19 @@ impl HostShared {
                     .request_links(request, Some(resolved.instance_id()), None, None),
                 EventAction::LeaseAcquire,
             )?;
+        }
+        // Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): an
+        // immediate try of a member whose device is held for another member's unconfirmed close
+        // is refused, naming that member, before the scheduler is asked.
+        if let Some(held) = self.device_held_error(instance_id)? {
+            self.append_lease_requested(request, &resolved)?;
+            return Err(self.scheduler_denied_error(
+                request,
+                Some(resolved.instance_id()),
+                None,
+                resolved.audit_endpoint(),
+                held,
+            )?);
         }
         // Workflow #437 MAPP-1d: each claim of the device's queue by its own member's gate.
         let gates = self.device_gates(instance_id)?;
@@ -1696,7 +1739,10 @@ impl HostShared {
         // ("lease already ended"), never a poison.
         let resolved = self.validated_instance(request, token, connection_id)?;
         self.expire_queued_for_instance(token.instance_id())?;
-        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::Keep)?;
+        // #503 HALT-1: a lease that lapses between the validation and the close (a device call or
+        // a ledger write that outlasts it) has that close refused; the refusal is fenced and owed,
+        // and the release answers it, not fatal (`LeaseDeviceEnd::Release`).
+        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::Release)?;
         // Workflow #437 MAPP-1d: each claim of the device's queue by its own member's gate.
         let gates = self.device_gates(token.instance_id())?;
         let gate = |member: InstanceId| gates.gate_of(member);
@@ -1912,7 +1958,23 @@ impl HostShared {
                     )?;
                     return Ok(true);
                 }
-                self.perform_transfer(prepared).map(|_| true)
+                if self
+                    .perform_transfer(prepared, LeaseDeviceEnd::HolderEnd)?
+                    .is_none()
+                {
+                    // Workflow #475: the preempted lease lapsed under the work that outlasted it
+                    // and its close is owed; the pre-emption ends it handing the device to no
+                    // one, which makes the close, and the claim waits in the queue.
+                    drop(order);
+                    self.cleanup_token_inner(
+                        token,
+                        connection_id,
+                        LeaseReleaseReason::Preempted,
+                        None,
+                        Some(_admission),
+                    )?;
+                }
+                Ok(true)
             }
             TransferPreparation::Deferred => Err(RequestFailure::poison_without_terminal(
                 RuntimeHostError::fatal(
@@ -2019,7 +2081,7 @@ impl HostShared {
                 audit_endpoint(resolved.audit_endpoint()),
             ),
         )?;
-        self.perform_transfer(prepared)?;
+        self.perform_transfer(prepared, LeaseDeviceEnd::Keep)?;
         let released = self.append_event(
             EventSeverity::Info,
             EventSource::Scheduler,
@@ -2138,7 +2200,9 @@ impl HostShared {
     /// and `lease.released` under the run's own links (C1, C9). The hand-off bypasses the queue
     /// and capacity (Q-3 (1), C13). The caller holds the admission guard. Returns the ladder
     /// back when there is no key to hand on (the lease already ended, a destructive step is
-    /// open, or the gate closed since the admission).
+    /// open, or the gate closed since the admission), and (Workflow #475) when the run's lease
+    /// owes the close its lapsed lease refused: the key goes to no one, the caller's lease end
+    /// makes that close once, and the ladder then waits as a claim.
     fn hand_off_to_ladder(
         &self,
         token: &LeaseToken,
@@ -2151,8 +2215,27 @@ impl HostShared {
         let instance_id = token.instance_id();
         self.expire_queued_for_instance(instance_id)
             .map_err(|failure| *failure.error)?;
-        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::Keep)
+        // Workflow #475 (`contracts/read-session-resource-close.md`): the hand-over is the run's
+        // own end of its lease, which may meet the lease lapsed before the sweep did; a run whose
+        // lease lapsed before its end began has no end phase that #411 A64 takes (LEASE-GONE fix
+        // round 1, V2: its end phase is marked `lapsed_before`, which `close_lease_lapsed` passes
+        // over), so A64 does not take the refusal. As at a backend failure's end (#461), a close
+        // the lapsed lease refuses is recorded once, fences this instance only and is owed
+        // (`fence_expired_lease_close`).
+        // Owed, from this end or from a close made under the lease before it (a failed input's),
+        // the key is handed to no one: the ladder is returned, the caller's lease end
+        // (`cleanup_token_guarded`, a backend failure's) makes the close once and clears the
+        // entry, and the ladder then waits as a claim, granted by the queue after that close.
+        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::HolderEnd)
             .map_err(|failure| *failure.error)?;
+        if self.expired_close_owed(token)? {
+            // Fix round 1, test only: a test tells this withheld hand-over from a ladder that
+            // never reached it (one that waits in the queue ends the lease the same way).
+            #[cfg(test)]
+            self.ladder_hand_offs_withheld_for_test
+                .fetch_add(1, Ordering::AcqRel);
+            return Ok(Some(ladder));
+        }
         let claim_request = ladder.claim().clone();
         // ISO-5a (#419, ISO-M row B24): an invalid claim of this instance's ladder is an invariant
         // of this instance's data: its boundary fences the instance, never the Runtime.
@@ -2308,7 +2391,8 @@ impl HostShared {
         let instance_guard = self.instance_guard(instance_id)?;
         let _admission = self.lock_admission(&instance_guard, instance_id)?;
         self.expire_queued_for_instance(instance_id)?;
-        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::Keep)?;
+        // #503 HALT-1: as at `release_lease`.
+        self.end_lease_device_use(token, connection_id, LeaseDeviceEnd::Release)?;
         let gate = self.routine_gate(instance_id)?;
         let order_lock = self.queue_order_lock(instance_id)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
@@ -2476,7 +2560,9 @@ impl HostShared {
     /// (`fence_expired_lease_close`; that end handed the device to no one, whatever instance it
     /// serves), the instance's session, closed still under the guard under a session close ahead
     /// (`close_expired_lease_session_guarded`), before the claim that waits first is granted;
-    /// nothing is owed for any other lease end.
+    /// Workflow #461: so for a lease whose close a disconnect or a backend failure's end met
+    /// lapsed, or whose failed input's close met it (`finish_input_failure`); nothing is owed for
+    /// any other lease end.
     fn cleanup_token_guarded(
         &self,
         token: &LeaseToken,
@@ -2511,11 +2597,22 @@ impl HostShared {
         self.expire_queued_for_instance(token.instance_id())
             .map_err(|failure| *failure.error)?;
         // Workflow #191 H: every lease end keeps the instance's session, a HostShutdown too (the
-        // Host close's second pass closes it under a dedicated close lease).
-        let end = if reason == LeaseReleaseReason::Expired {
-            LeaseDeviceEnd::Expiry
-        } else {
-            LeaseDeviceEnd::Keep
+        // Host close's second pass closes it under a dedicated close lease). Workflow #461: a
+        // client's disconnect and a backend failure's end are the holder's own end, which may
+        // meet its lease lapsed before the sweep did; a close that lapsed lease refuses is then
+        // owed as at the expiry, and made below once the lease has ended (`cleanup_token_guarded`).
+        // Workflow #475: so a pre-emption's end of the lease it took (`promote_idle_preemption`,
+        // `transfer_preempted_while_guarded`).
+        let end = match reason {
+            LeaseReleaseReason::Expired => LeaseDeviceEnd::Expiry,
+            LeaseReleaseReason::Disconnect
+            | LeaseReleaseReason::BackendFailure
+            | LeaseReleaseReason::Preempted => LeaseDeviceEnd::HolderEnd,
+            LeaseReleaseReason::Explicit
+            | LeaseReleaseReason::HostShutdown
+            | LeaseReleaseReason::InstancePaused
+            | LeaseReleaseReason::ConnectionPrepared
+            | LeaseReleaseReason::SessionClosed => LeaseDeviceEnd::Keep,
         };
         self.end_lease_device_use(token, connection_id, end)
             .map_err(|failure| *failure.error)?;
@@ -2533,7 +2630,10 @@ impl HostShared {
         // Workflow #437 MAPP-1d: no hand-over while a member of several owes its lapsed close;
         // Workflow #458: nor while any instance owes the close its expiry's lapsed lease refused
         // (fix round 1: an instance alone too, whose transfer would close again under the lapsed
-        // lease).
+        // lease); Workflow #461: nor at a holder's own end that owes it; Workflow #475: nor for a
+        // close the lease owes from a close under it made earlier (a switch, an application
+        // command's preparation, a pre-emption's hand-over, a failed run's hand-over to its
+        // ladder).
         let transfer_reason =
             if self.lapsed_close_owed_in_group(token)? || self.expired_close_owed(token)? {
                 None
@@ -2805,7 +2905,7 @@ impl HostShared {
             LeasePayloadDraft::transition_intent(action, audit_endpoint(resolved.audit_endpoint())),
         )
         .map_err(|failure| *failure.error)?;
-        self.perform_transfer(prepared)
+        self.perform_transfer(prepared, LeaseDeviceEnd::Keep)
             .map_err(|failure| *failure.error)?;
         #[cfg(test)]
         policy_crash_test_barrier("after_lease_transfer_before_release");
@@ -3028,8 +3128,10 @@ impl HostShared {
         }
         for token in due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
-            if self.run_end_keeps_lease(&token, now)? {
+            // ends. LEASE-GONE (the coordinator's ruling of 12-10, G1): a run still running under
+            // it keeps it until its host deadline plus that grace; the scheduler's expiry itself is
+            // unchanged, only this sweep waits.
+            if self.run_keeps_lease(&token, now)? {
                 continue;
             }
             let connection_id = {
@@ -3079,9 +3181,10 @@ impl HostShared {
             .find(|token| token.instance_id() == instance_id);
         if let Some(token) = due {
             // #411 A64 (ruling C-43): a run in its end phase keeps its lease until its end grace
-            // ends.
+            // ends; LEASE-GONE (G1): a run still running under it, until its host deadline plus
+            // that grace. The acquisition then finds the instance held, as while the run runs.
             if self
-                .run_end_keeps_lease(&token, now)
+                .run_keeps_lease(&token, now)
                 .map_err(RequestFailure::poison_without_terminal)?
             {
                 return Ok(());
@@ -3316,6 +3419,43 @@ impl HostShared {
             RuntimeReceiptState::Denied,
             Some(terminal(&rejected)),
         ))
+    }
+
+    /// Workflow #479 F-2 fix round 1: [`device_system_refusal`] of the registered instance
+    /// `instance_alias`; `None` for every other instance (an alias not registered meets its own
+    /// refusal where it is resolved). Only a registry that cannot be read is the error.
+    pub(super) fn device_system_refusal_of(
+        &self,
+        instance_alias: &str,
+        operation: DeviceOperation,
+        location: impl Into<Location>,
+    ) -> Result<Option<RuntimeHostError>, RequestFailure> {
+        Ok(lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .and_then(|instance| device_system_refusal(instance, operation, location)))
+    }
+
+    /// Workflow #479 F-2 fix round 1: [`Self::device_system_refusal_of`] as the denial of the
+    /// request that asked `operation` of `instance_alias`, nothing recorded; `Ok` for every other
+    /// instance.
+    pub(super) fn refuse_device_system_without_backend(
+        &self,
+        instance_alias: &str,
+        operation: DeviceOperation,
+        location: impl Into<Location>,
+    ) -> Result<(), RequestFailure> {
+        match self.device_system_refusal_of(instance_alias, operation, location)? {
+            Some(refused) => Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            )),
+            None => Ok(()),
+        }
     }
 
     /// The admission guard of `instance_id`'s device. Workflow #437 MAPP-1b
@@ -3623,7 +3763,23 @@ impl HostShared {
     /// before the scheduler lock is taken. Workflow #386 SR-4a3: with the instance's blackout
     /// silence laid over it (`silenced_gate`): its startup package and its emulator autostart
     /// wait out a blackout.
+    ///
+    /// #479 PERSON fix round 1 (`contracts/scheduling-blackout.md`, "Order of the deferrals", the
+    /// person's wait): a person's wait of the instance, or of another member of its device, holds
+    /// its routine entries as a pause does (its dispatches, its ladders, its startup package, after
+    /// an emulator start and an idle wake alike), until a person's word ends the wait.
     pub(super) fn routine_gate(&self, instance_id: InstanceId) -> RuntimeHostResult<ClaimGate> {
+        self.routine_gate_as(instance_id, true)
+    }
+
+    /// [`Self::routine_gate`], a person's wait read into it with `person` (#479 PERSON fix round 1);
+    /// without, the gate the pauses, a fence and the blackouts give: what relief's view of an
+    /// instance reads (`idle.rs`), since relief may still stop a waiting instance's emulator.
+    pub(super) fn routine_gate_as(
+        &self,
+        instance_id: InstanceId,
+        person: bool,
+    ) -> RuntimeHostResult<ClaimGate> {
         let alias = lock(
             &self.registered_instances,
             HostLocation::ReadInstanceRegistry,
@@ -3640,6 +3796,7 @@ impl HostShared {
         // Workflow #403: a resource fence holds the instance's routine claims until it is
         // handed to a ladder, whose claim it lets through, and again once it waits for a person.
         let held = held || self.resource_fence_holds_routine(instance_id)?;
+        let held = held || (person && self.person_wait_holds(instance_id)?);
         let gate = if held {
             ClaimGate::RoutineHeld
         } else {
@@ -3656,7 +3813,10 @@ impl HostShared {
     /// nothing: an instance held, in takeover cooldown, without an eligible entry, short of
     /// business capacity for a claim that waits for it (`waits_for_business_capacity`), or whose
     /// admission guard is taken is left as it is (the guard's holder pumps when it drops it; the
-    /// sweep pumps every tick).
+    /// sweep pumps every tick). Workflow #437 G1: the entry granted is the one
+    /// [`Self::queue_grant_choice`] chooses, so that an entry its own member's performance
+    /// directive or ladder wait holds stays in its place and does not hold back the entries of the
+    /// device's other members behind it.
     pub(super) fn pump(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         if self.fatal.is_shutdown_requested() {
             return Ok(());
@@ -3671,35 +3831,15 @@ impl HostShared {
         let gates = self.device_gates(instance_id)?;
         let gate = |member: InstanceId| gates.gate_of(member);
         let names_claims_member = self.pump_names_claims_member();
-        let candidate = {
-            let scheduler = lock(&self.scheduler, HostLocation::ReadQueueGrantCandidate)?;
-            let now_monotonic_ms = self.monotonic_ms()?;
-            let kind = scheduler.grant_candidate(instance_id, gate, now_monotonic_ms);
-            if names_claims_member {
-                kind.zip(
-                    scheduler
-                        .first_eligible_claim(instance_id, gate, now_monotonic_ms)
-                        .map(|(member, _)| member),
-                )
-            } else {
-                kind.map(|candidate| (candidate, instance_id))
-            }
-        };
-        let Some((kind, member)) = candidate else {
+        // Workflow #437 G1 (`contracts/device-group.md`, "One queue, one worker, one lease per
+        // device"): read before the guard, as before, so that a pump that would grant nothing
+        // takes no guard and writes nothing.
+        let Some(candidate) =
+            self.queue_grant_choice(instance_id, gate, self.monotonic_ms()?, names_claims_member)?
+        else {
             return Ok(());
         };
-        // Review L4: a kind that takes today's admission checks is not granted while the
-        // instance's performance-control directive asks for suspension or shutdown.
-        if kind.takes_admission_checks() && self.performance_control_withholds(member)? {
-            return Ok(());
-        }
-        // Workflow #387 D1c (M387 §3.7): a ladder claim whose trigger item starts it after
-        // performance release waits, as a routine claim does, until the instance is released;
-        // every other ladder claim passes as before.
-        if kind == ClaimKind::Ladder && self.ladder_awaits_release(member, gate)? {
-            return Ok(());
-        }
-        if waits_for_business_capacity(kind) {
+        if waits_for_business_capacity(candidate.kind) {
             match self.admit_capacity() {
                 Ok(_) => {}
                 Err(error) if error.is_fatal() => return Err(error),
@@ -3716,14 +3856,55 @@ impl HostShared {
                 return Err(lock_poison_error(HostLocation::PumpInstanceQueue));
             }
         };
+        // Workflow #437 G1 fix round 1: each member's gate, whether the device is held for another
+        // member's unconfirmed close included, is read again now that the device's admission guard
+        // is held: a fence that holds the device is marked under this guard (a lease end's close),
+        // so a gate read before it was marked never grants the device after it. The gates read
+        // above chose only whether to take the guard.
+        let guarded_gates = self.device_gates(instance_id)?;
+        let guarded_gate = |member: InstanceId| guarded_gates.gate_of(member);
         let order_lock = self
             .queue_order_lock(instance_id)
             .map_err(|failure| *failure.error)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        // Test only: read under the queue-order lock, which the test that sets it holds while it
+        // queues its bare entry, so that a pump either ran before the entry or sees the hold.
+        #[cfg(test)]
+        if self.queue_grant_hold_for_test.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.expire_queued_while_ordered(instance_id)
             .map_err(|failure| *failure.error)?;
+        // Workflow #437 G1: the entry is chosen again under the device's admission guard and its
+        // queue-order lock, which every change of the device's queue takes, with the gates read
+        // under the guard and one clock reading; that entry, and no other, is prepared (by its
+        // request) and granted. The entry chosen before the guard is never granted by itself: an
+        // entry that changed since that read was checked here, and a business claim that was not
+        // that read's candidate asks for capacity here.
+        let now_monotonic_ms = self.monotonic_ms()?;
+        let Some(chosen) = self.queue_grant_choice(
+            instance_id,
+            guarded_gate,
+            now_monotonic_ms,
+            names_claims_member,
+        )?
+        else {
+            return Ok(());
+        };
+        if chosen.request_id != candidate.request_id && waits_for_business_capacity(chosen.kind) {
+            match self.admit_capacity() {
+                Ok(_) => {}
+                Err(error) if error.is_fatal() => return Err(error),
+                Err(_) => return Ok(()),
+            }
+        }
         let prepared = lock(&self.scheduler, HostLocation::PrepareQueueGrant)?
-            .prepare_queued_grant(instance_id, gate, self.monotonic_ms()?)
+            .prepare_queued_grant_of(
+                instance_id,
+                chosen.request_id,
+                guarded_gate,
+                now_monotonic_ms,
+            )
             .map_err(|error| {
                 RuntimeHostError::scheduler(HostLocation::PrepareQueueGrant, &error)
             })?;
@@ -3769,20 +3950,48 @@ impl HostShared {
         self.deliver_claim_grant(&context, &token)
     }
 
-    /// Workflow #387 D1c (M387 §3.7): whether the ladder claim the pump would grant on
-    /// `instance_id` waits for performance release while the instance is not released. Workflow
-    /// #437 MAPP-1d: `instance_id` is the member the claim serves, `gate` each member's gate.
-    fn ladder_awaits_release(
+    /// The entry the queue's grant (`pump`) gives `instance_id`'s free device now: the first
+    /// entry of the device's queue, in its order and each by its own member's gate
+    /// (`grant_candidates`), that its own member lets through. Review L4: a kind that takes
+    /// today's admission checks is held back while the member's performance-control directive asks
+    /// for suspension or shutdown; Workflow #387 D1c (M387 §3.7): a ladder claim whose trigger item
+    /// starts it after performance release waits until the member is released. Workflow #437 G1
+    /// (`contracts/device-group.md`, "One queue, one worker, one lease per device"): such an entry
+    /// stays in its place and holds back every later entry of its own member, so that a member's
+    /// order is kept and an instance alone on its device grants nothing behind it, as before; the
+    /// first entry of another member that its own member lets through is the one granted.
+    /// `names_claims_member` false (a test's `mapp1d_off_for_test`): every entry is judged as
+    /// `instance_id`'s, the member whose queue is pumped, as before MAPP-1d.
+    fn queue_grant_choice(
         &self,
         instance_id: InstanceId,
-        gate: impl Fn(InstanceId) -> ClaimGate,
-    ) -> RuntimeHostResult<bool> {
-        let Some(request_id) = lock(&self.scheduler, HostLocation::ReadQueueGrantCandidate)?
-            .grant_candidate_request(instance_id, gate, self.monotonic_ms()?)
-        else {
-            return Ok(false);
-        };
-        self.ladder_claim_awaits_release(request_id, instance_id)
+        gate: impl MemberGates,
+        now_monotonic_ms: u64,
+        names_claims_member: bool,
+    ) -> RuntimeHostResult<Option<QueuedCandidate>> {
+        let candidates = lock(&self.scheduler, HostLocation::ReadQueueGrantCandidate)?
+            .grant_candidates(instance_id, gate, now_monotonic_ms);
+        let mut held_back = BTreeSet::new();
+        for candidate in candidates {
+            let member = if names_claims_member {
+                candidate.instance_id
+            } else {
+                instance_id
+            };
+            if held_back.contains(&member) {
+                continue;
+            }
+            let withheld = (candidate.kind.takes_admission_checks()
+                && self.performance_control_withholds(member)?)
+                || (candidate.kind == ClaimKind::Ladder
+                    && self.ladder_claim_awaits_release(candidate.request_id, member)?);
+            if withheld {
+                held_back.insert(member);
+                continue;
+            }
+            return Ok(Some(candidate));
+        }
+        Ok(None)
     }
 
     /// Workflow #437 MAPP-1d: whether the queue's grant (`pump`) names the member its candidate
@@ -3811,6 +4020,14 @@ impl HostShared {
             lock(&self.host_claim_work, HostLocation::TakeHostClaimWork)?.get(&request_id),
             Some(HostClaimWork::RecoveryLadder(ladder)) if ladder.awaits_performance_release()
         );
+        // Workflow #437 G1, tests: a member whose ladder claims start after performance release.
+        #[cfg(test)]
+        let awaits = awaits
+            || lock(
+                &self.ladder_after_release_for_test,
+                HostLocation::TakeHostClaimWork,
+            )?
+            .contains(&instance_id);
         Ok(awaits && !self.performance_released(instance_id)?)
     }
 
@@ -3828,6 +4045,15 @@ impl HostShared {
     /// Review L4: whether the instance's performance-control directive withholds a new lease of
     /// a kind that takes today's admission checks (read only; the pump writes nothing).
     fn performance_control_withholds(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        #[cfg(test)]
+        if lock(
+            &self.performance_suspended_for_test,
+            HostLocation::GatePumpPerformanceControl,
+        )?
+        .contains(&instance_id)
+        {
+            return Ok(true);
+        }
         let Some(instance_alias) = lock(
             &self.registered_instances,
             HostLocation::ReadInstanceRegistry,
@@ -3995,6 +4221,26 @@ impl HostShared {
         })?;
         let resolved = self.resolve_instance(claim.instance_alias)?;
         let instance_id = resolved.instance_id();
+        // Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): a
+        // person's or a client's claim (an operator claim: a direct run, an input or application
+        // command, a self-check, a resume, a backend switch) of a member whose device is held for
+        // another member's unconfirmed close is refused at once, naming that member; the Runtime's
+        // own routine and internal claims of the member (a ladder, a startup package, an
+        // autostart) wait in the device's queue, held by its gate. A self-check claim is of the
+        // operator's class whoever asks for it: the start preparation the lease sweep queues
+        // (`queue_held_start_preparation`) is refused here too, and its member stays owed.
+        if claim.kind.class() == ClaimClass::Operator
+            && let Some(held) = self.device_held_error(instance_id)?
+        {
+            self.append_lease_requested(&validated, &resolved)?;
+            return Err(self.scheduler_denied_error(
+                &validated,
+                Some(instance_id),
+                None,
+                resolved.audit_endpoint(),
+                held,
+            )?);
+        }
         if claim.kind.takes_admission_checks() {
             self.require_bound_endpoint(
                 &resolved,
@@ -4013,9 +4259,6 @@ impl HostShared {
             priority: claim.priority,
             lease_ttl_ms: claim.lease_ttl_ms,
         };
-        // Workflow #437 MAPP-1d: each claim of the device's queue by its own member's gate.
-        let gates = self.device_gates(instance_id)?;
-        let gate = |member: InstanceId| gates.gate_of(member);
         // Review L5: business capacity is asked before an immediate grant; a refusal queues the
         // claim (writing nothing) instead of failing it, and the pump grants it later. A startup
         // claim is not asked (review C-1).
@@ -4036,6 +4279,29 @@ impl HostShared {
                 .map_err(RequestFailure::poison_without_terminal)?;
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.try_lock_admission(&instance_guard, instance_id)?;
+        // Workflow #437 G1 fix round 1: whether the device is held for another member's
+        // unconfirmed close is read again once the device's admission guard is held, under which a
+        // fence that holds the device is marked (a lease end's close): an operator claim is then
+        // refused as above. Without the guard the claim is only queued, and the queue's grant
+        // judges it under the guard.
+        if admission.is_some()
+            && claim.kind.class() == ClaimClass::Operator
+            && let Some(held) = self.device_held_error(instance_id)?
+        {
+            self.append_lease_requested(&validated, &resolved)?;
+            return Err(self.scheduler_denied_error(
+                &validated,
+                Some(instance_id),
+                None,
+                resolved.audit_endpoint(),
+                held,
+            )?);
+        }
+        // Workflow #437 MAPP-1d: each claim of the device's queue by its own member's gate. G1 fix
+        // round 1: read once the guard is held, so that an immediate grant is judged by gates no
+        // fence marked under the guard can have changed since.
+        let gates = self.device_gates(instance_id)?;
+        let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         if admission.is_some() && capacity_free && !awaits_release {
@@ -4166,23 +4432,35 @@ impl HostShared {
         let context = self.take_queued_context(&removed)?;
         let event = self.append_queue_terminal(&context, DiagnosticCode::LeaseQueueExpired)?;
         drop(order);
+        // Workflow #437 G1 fix round 2: a claim that met the device's admission guard taken was
+        // queued, and while another member's unconfirmed close holds the device its member's gate
+        // holds it in its place; when that hold stands as its wait ends, the expiry names it as
+        // its cause (`device_held_for_member_close`, the fenced member), so the person sees why.
+        let held = self
+            .device_held_error(context.instance.instance_id())
+            .map_err(RequestFailure::poison_without_terminal)?;
         // Q-4: a removed entry may leave an eligible one first on a free instance.
         self.pump(instance_id)?;
         let queue_position = removed.queued().position();
+        let expired = RuntimeHostError::request(
+            actingcommand_contract::codes::SharedCode::LeaseQueueExpired,
+            HostLocation::AwaitOperatorClaim,
+            RuntimeErrorCode::QueueExpired,
+        )
+        // Ledger revision 3: the record's outcome carries the wait as values.
+        .with_outcome_values(|outcome| {
+            let outcome = outcome.timeout_ms(cap_ms).queue_position(queue_position);
+            match holder_kind {
+                Some(kind) => outcome.holder_kind(crate::error::ClaimKindToken(kind)),
+                None => outcome,
+            }
+        });
+        let expired = match held {
+            Some(held) => expired.with_caused_by(held.outcome()),
+            None => expired,
+        };
         Err(RequestFailure::request(
-            RuntimeHostError::request(
-                actingcommand_contract::codes::SharedCode::LeaseQueueExpired,
-                HostLocation::AwaitOperatorClaim,
-                RuntimeErrorCode::QueueExpired,
-            )
-            // Ledger revision 3: the record's outcome carries the wait as values.
-            .with_outcome_values(|outcome| {
-                let outcome = outcome.timeout_ms(cap_ms).queue_position(queue_position);
-                match holder_kind {
-                    Some(kind) => outcome.holder_kind(crate::error::ClaimKindToken(kind)),
-                    None => outcome,
-                }
-            }),
+            expired,
             RuntimeReceiptState::Denied,
             Some(terminal(&event)),
         ))
@@ -4374,4 +4652,240 @@ pub(super) fn instance_not_running(instance: &RegisteredInstance) -> RuntimeHost
     ));
     error.lifecycle.instance_id = Some(instance.instance_id);
     Err(error)
+}
+
+/// Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"; ruling 6 of
+/// the slice's work order): the operations the host refuses on an instance whose device system
+/// this build has no backend for, each with its own failure code, the one the device registry's
+/// own refusal ends it with (`require_bound`), so such an instance is refused in one way wherever
+/// it is met. Fix round 2: and the paths a person starts that would reach the stand-in
+/// registration otherwise, each with its own failure code.
+#[derive(Clone, Copy)]
+pub(super) enum DeviceOperation {
+    /// An input (`input_backend_open_failed`): a coordinate input (a tap, a long tap, a swipe, a
+    /// drag) or a reset. Workflow #479 IOS-RUN: an iOS handset has one, through `acib`.
+    Input,
+    /// Workflow #479 IOS-RUN: a key or a text (`input_backend_open_failed`), which an iOS
+    /// handset's input does not send: `acib` has no command for either.
+    KeyOrText,
+    /// A read-only capture: a read-only observe, a capture sequence, an observation's frames, a
+    /// Lab or recovery look (`capture_backend_open_failed`). Workflow #479 F-3a: an iOS handset
+    /// has one, through `acib`.
+    Capture,
+    /// Workflow #479 F-3a: a run's capture (`capture_backend_open_failed`). Workflow #479 IOS-RUN:
+    /// an iOS handset has one, its frames carrying their geometry (`acib_screenshot`).
+    RunCapture,
+    /// Workflow #479 F-3a: a monitor's configuration, since a monitor captures on its own at each
+    /// probe (`capture_backend_open_failed`); an iOS handset has none, as nothing acts on it
+    /// without a person asking.
+    MonitorCapture,
+    /// An application command (`application_backend_operation_failed`). Workflow #479 IOS-APP:
+    /// an iOS handset has one, through `acib`.
+    Application,
+    /// Fix round 2: a connection preparation a person asks for, a self-check
+    /// (`SelfCheckInstance`; `input_backend_open_failed`, the code such a preparation ends with
+    /// at its first open, the input's). An instance resume's reconnect is not refused: such an
+    /// instance's resume lifts its pause and attempts no reconnect. Workflow #479 IOS-RUN: an iOS
+    /// handset has one: its input's open probes the touch (`acib hid-probe`), its capture takes a
+    /// frame.
+    Preparation,
+    /// Fix round 2: a person's drill of the instance's recovery ladder
+    /// (`recovery_ladder_drill_unsupported`).
+    Drill,
+}
+
+impl DeviceOperation {
+    fn code(self) -> actingcommand_contract::outcome::Code {
+        match self {
+            Self::Input | Self::KeyOrText | Self::Preparation => {
+                actingcommand_contract::codes::DeviceSelfCheckFailure::InputBackendOpenFailed.code()
+            }
+            Self::Capture | Self::RunCapture | Self::MonitorCapture => {
+                actingcommand_contract::codes::DeviceSelfCheckFailure::CaptureBackendOpenFailed
+                    .code()
+            }
+            Self::Application => SharedCode::ApplicationBackendOperationFailed.code(),
+            Self::Drill => HostCode::RecoveryLadderDrillUnsupported.code(),
+        }
+    }
+
+    /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): whether this build
+    /// has a backend of this operation for a handset of `system`. An Android handset has every
+    /// one; an iOS handset only the read-only capture (`acib`), and no input, run's capture,
+    /// monitor, preparation or drill. Workflow #479 IOS-APP: and its application commands
+    /// (`acib launch`, `acib stop`, both `--via appservice`). Workflow #479 IOS-RUN: and its
+    /// coordinate inputs and reset (one `acib` child each), a run's capture and a preparation; a
+    /// key, a text, a monitor and a drill it has none of.
+    pub(super) const fn has_backend_on(self, system: actingcommand_contract::DeviceSystem) -> bool {
+        match system {
+            actingcommand_contract::DeviceSystem::Android => true,
+            actingcommand_contract::DeviceSystem::Ios => matches!(
+                self,
+                Self::Capture
+                    | Self::Application
+                    | Self::Input
+                    | Self::RunCapture
+                    | Self::Preparation
+            ),
+        }
+    }
+
+    /// Workflow #479 IOS-RUN: the operation of an input of `action`: a key or a text is its own
+    /// (`KeyOrText`), every other input (a coordinate input, a reset) the input's.
+    pub(super) const fn of_input(action: &actingcommand_contract::InputAction) -> Self {
+        match action {
+            actingcommand_contract::InputAction::Key { .. }
+            | actingcommand_contract::InputAction::Text { .. } => Self::KeyOrText,
+            _ => Self::Input,
+        }
+    }
+}
+
+/// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "Scheduled like any
+/// instance"; the coordinator's ruling 5 in the work order): what a handset of a device system
+/// needs before anything acts on it without a person asking: an input backend, a run's capture, a
+/// preparation (its self-check) and a foreground gate. Lacking any one, it is inert, and nothing is
+/// scheduled on it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct SchedulingNeeds {
+    pub(super) input: bool,
+    pub(super) run_capture: bool,
+    pub(super) preparation: bool,
+    pub(super) foreground_gate: bool,
+}
+
+impl SchedulingNeeds {
+    /// What this build has for a handset of `system`: an Android handset all four; an iOS handset
+    /// all four since Workflow #479 IOS-RUN (its foreground gate asks `acib front`).
+    pub(super) const fn of(system: actingcommand_contract::DeviceSystem) -> Self {
+        Self {
+            input: DeviceOperation::Input.has_backend_on(system),
+            run_capture: DeviceOperation::RunCapture.has_backend_on(system),
+            preparation: DeviceOperation::Preparation.has_backend_on(system),
+            foreground_gate: match system {
+                actingcommand_contract::DeviceSystem::Android
+                | actingcommand_contract::DeviceSystem::Ios => true,
+            },
+        }
+    }
+
+    /// Whether all four are there: only then is such a handset scheduled.
+    pub(super) const fn all_met(self) -> bool {
+        self.input && self.run_capture && self.preparation && self.foreground_gate
+    }
+}
+
+/// Workflow #479 F-2 fix round 1: the refusal of `operation` at `location` on `instance` when its
+/// device system has no backend in this build (an iOS handset, bound or not): the operation's own
+/// failure code ([`DeviceOperation`]) with the cause `device_system_backend_missing`, of that
+/// instance, not fatal; `None` for every other instance. It is made at the front of the host's
+/// admission, before anything of the instance's stand-in registration is looked at (a key table,
+/// the foreground gate, the ADB baseline, a backend), and records nothing; fix round 2: also at
+/// the entry of a person's self-check and ladder drill (whose own `command.rejected` the drill
+/// writes).
+pub(super) fn device_system_refusal(
+    instance: &RegisteredInstance,
+    operation: DeviceOperation,
+    location: impl Into<Location>,
+) -> Option<RuntimeHostError> {
+    // Workflow #479 F-3a: split by operation: the capture's backend and the input's.
+    if operation.has_backend_on(instance.handset_system()?) {
+        return None;
+    }
+    let mut error =
+        RuntimeHostError::request(operation.code(), location, RuntimeErrorCode::InvalidRequest)
+            .with_caused_by(actingcommand_contract::outcome::Outcome::new(
+                HostCode::DeviceSystemBackendMissing,
+            ));
+    error.lifecycle.instance_id = Some(instance.instance_id);
+    Some(error)
+}
+
+// Workflow #479 IOS-RUN (the coordinator's ruling 5 in rd-1123/brief-479-ios-input.md): a handset of
+// a device system is scheduled only when all four things scheduling needs are there.
+#[cfg(test)]
+mod gate_479_ios_run_needs {
+    use super::*;
+    use actingcommand_contract::{DeviceSystem, InputAction};
+
+    /// An iOS handset has an input (its coordinate inputs and reset), a run's capture, a
+    /// preparation and a foreground gate, so it is scheduled, as an Android handset is; lacking any
+    /// one of the four, a system would not be; its key and text, a monitor and a drill have no
+    /// backend still.
+    #[test]
+    fn ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs() {
+        for system in [DeviceSystem::Android, DeviceSystem::Ios] {
+            let needs = SchedulingNeeds::of(system);
+            assert_eq!(
+                needs,
+                SchedulingNeeds {
+                    input: true,
+                    run_capture: true,
+                    preparation: true,
+                    foreground_gate: true,
+                },
+                "{system:?}"
+            );
+            assert!(needs.all_met(), "{system:?}");
+        }
+        let all = SchedulingNeeds::of(DeviceSystem::Ios);
+        for lacking in [
+            SchedulingNeeds {
+                input: false,
+                ..all
+            },
+            SchedulingNeeds {
+                run_capture: false,
+                ..all
+            },
+            SchedulingNeeds {
+                preparation: false,
+                ..all
+            },
+            SchedulingNeeds {
+                foreground_gate: false,
+                ..all
+            },
+        ] {
+            assert!(!lacking.all_met(), "{lacking:?}");
+        }
+        for (operation, has) in [
+            (DeviceOperation::Input, true),
+            (DeviceOperation::Capture, true),
+            (DeviceOperation::RunCapture, true),
+            (DeviceOperation::Preparation, true),
+            (DeviceOperation::Application, true),
+            (DeviceOperation::KeyOrText, false),
+            (DeviceOperation::MonitorCapture, false),
+            (DeviceOperation::Drill, false),
+        ] {
+            assert_eq!(operation.has_backend_on(DeviceSystem::Ios), has);
+            assert!(operation.has_backend_on(DeviceSystem::Android));
+        }
+        for (action, key_or_text) in [
+            (InputAction::Tap { x: 1, y: 2 }, false),
+            (InputAction::Reset, false),
+            (
+                InputAction::Key {
+                    key: "back".to_owned(),
+                },
+                true,
+            ),
+            (
+                InputAction::Text {
+                    text: "neutral".to_owned(),
+                },
+                true,
+            ),
+        ] {
+            assert_eq!(
+                matches!(
+                    DeviceOperation::of_input(&action),
+                    DeviceOperation::KeyOrText
+                ),
+                key_or_text,
+                "{action:?}"
+            );
+        }
+    }
 }

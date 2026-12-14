@@ -27,6 +27,10 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+// Workflow #463 KB-1 fix round 1: a key on its step's frame reaches the input as one.
+#[cfg(test)]
+mod gate_463_kb1;
+
 const SESSION_CHANNEL_CAPACITY: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,14 +50,23 @@ impl InputFrameContext {
         self.reference
     }
 
-    /// Tests (HS-4): the context of a committed frame `reference` with no Nemu geometry, as a
-    /// host's runtime hands a run for a frame it committed.
-    #[cfg(test)]
-    pub(crate) fn for_test(reference: InputFrameReference) -> Self {
+    /// REPLAY-BIND (`contracts/selection-graph.md`, "Offline"): the context of the frame
+    /// `reference` an offline run of this crate (the dry run and the whole replay, which have no
+    /// session and write no ledger) captured and bound itself, with no Nemu geometry. Only those
+    /// adapters make one; outside this crate a context comes from a session's committed frame
+    /// alone.
+    pub(crate) fn offline(reference: InputFrameReference) -> Self {
         Self {
             reference,
             geometry: None,
         }
+    }
+
+    /// Tests (HS-4): the context of a committed frame `reference` with no Nemu geometry, as a
+    /// host's runtime hands a run for a frame it committed.
+    #[cfg(test)]
+    pub(crate) fn for_test(reference: InputFrameReference) -> Self {
+        Self::offline(reference)
     }
 
     fn captured(frame_id: FrameId, frame: &Frame) -> Self {
@@ -616,6 +629,10 @@ impl ExecutionSession {
     pub fn capture(&self) -> ExecutionKernelResult<Frame> {
         match self.capture_retained() {
             Ok(frame) => Ok(frame),
+            // Workflow #479 F-3a: a picture its backend refused as no frame leaves the backend
+            // open and holding nothing; the session stays for the next capture. Fix round 1: only
+            // when nothing of the failure is unconfirmed.
+            Err(primary) if primary.frame_refused_holding_nothing() => Err(primary),
             Err(primary) => Err(
                 match self.close_with_authority(DeviceCloseAuthority::LocalOnly) {
                     Ok(_) => primary,
@@ -1222,6 +1239,27 @@ fn run_session(
                             DeviceCloseAuthority::LocalOnly,
                         )
                     })?,
+                    // Workflow #479 F-3a (the coordinator's ruling 3 on #479 F-3): the backend
+                    // refused the picture it took as no frame (an all-black picture) and stays
+                    // open holding nothing, so the session goes on: nothing is marked for close
+                    // or retained, and the next capture uses the same backend. Fix round 1: only
+                    // when nothing of the failure is unconfirmed; one that carries the mark beside
+                    // an unconfirmed resource takes the arm below, as every failed capture does.
+                    Err(error) if error.frame_refused_holding_nothing() => {
+                        response.send(Err(error.clone())).map_err(|_| {
+                            close_after_failure(
+                                backends.take(),
+                                ExecutionKernelError::merge(
+                                    error,
+                                    ExecutionKernelError::fatal(
+                                        ExecutionKernelCode::ExecutionSessionResponseLost.code(),
+                                    ),
+                                ),
+                                ResourceCloseOrder::CaptureFirst,
+                                DeviceCloseAuthority::LocalOnly,
+                            )
+                        })?
+                    }
                     Err(error) => {
                         // Workflow #191 H: marked first; the Host may end the lease on this reply.
                         needs_close.store(true, Ordering::Release);
@@ -1954,6 +1992,9 @@ fn execute_capture(
                 ));
             }
         };
+        // Workflow #479 IOS-RUN: a backend that reaches its device anew for each frame (its open
+        // reached nothing) has its connection checked by this frame as well.
+        let connects_per_frame = backend.connects_per_frame();
         // #398 R1 §5.2 (RD-3i): a snapshot backend meets any floor (`capture_fresh` is its
         // `capture_timed`); a stream backend delivers only a frame newer than the floor.
         let captured = backend.capture_fresh(floor);
@@ -1977,6 +2018,14 @@ fn execute_capture(
                     }
                     _ => BackendObservationStatus::Failed,
                 };
+                // A frame that passed its check reached the device; one that did not says
+                // nothing of the connection, whose status stays as the open reported it.
+                if connects_per_frame
+                    && report.capture_check == BackendObservationStatus::Passed
+                    && report.connection == BackendObservationStatus::Unknown
+                {
+                    report.connection = BackendObservationStatus::Passed;
+                }
             }
         }
         captured
@@ -2108,7 +2157,12 @@ fn execute_action(
                 None => backend.segmented_swipe_prepared(witness, plan),
             }
         }
-        PreparedInputAction::Direct(InputAction::Key { key }) => backend.key(witness, key),
+        // Workflow #463 KB-1: the Nemu input presses the back key on its step's frame, under its
+        // check, as a tap.
+        PreparedInputAction::Direct(InputAction::Key { key }) => match context {
+            Some(context) => backend.key_in_frame(witness, key, context),
+            None => backend.key(witness, key),
+        },
         PreparedInputAction::Direct(InputAction::Text { text }) => backend.text(witness, text),
         PreparedInputAction::Direct(InputAction::Reset) => match context {
             Some(context) => backend.reset_with_check(witness, context),

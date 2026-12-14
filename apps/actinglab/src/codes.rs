@@ -46,6 +46,14 @@ actingcommand_contract::outcome_codes! {
         /// Error. The `--scan` file is not one scan declaration of a select step.
         ReplayScanInvalid => "replay_scan_invalid": error / none,
         // ---- end of SEL-L6b
+        // ---- Workflow #503 LIST-A3: `actinglab package list-check` (contracts/resource-readings.md,
+        // "List readings", "Offline").
+        /// Error. The check ran over the frames and the scan of a list reading it checked reached
+        /// the list's end with the list not whole: a position unread, two positions of one key or a
+        /// position past the list's bound (each step's miss in the details, with every position
+        /// it read). A scan that failed before the end answers its own code instead.
+        PackageListCheckNotWhole => "package_list_check_not_whole": error / none,
+        // ---- end of LIST-A3
         // ---- Workflow #331 RSU-1 (pending): `actinglab recognition-regression`.
         /// Error. An `--evidence` file could not be opened or read.
         RecognitionRegressionEvidenceUnreadable => "recognition_regression_evidence_unreadable": error / none,
@@ -154,6 +162,24 @@ actingcommand_contract::outcome_codes! {
         /// `resource verify`'s own do (`standard_pack_` is the contract's and the host's).
         ResourceBuildWriteFailed => "resource_build_write_failed": error / none,
         // ---- end of #464 P2
+        // ---- Workflow #463 S3-7 fix round 2 (pending): `standard-pack build` answers the
+        // readiness of its installed root (contracts/resource-verify.md, "`standard-pack build`").
+        /// Warning. The product is written and the readiness function refused the installed root
+        /// the steps laid out: the answer has no readiness, its `readiness_refused` is the
+        /// refusal, and the build succeeded (keys `path`; the cause the refusal's own code).
+        ResourceBuildReadinessRefused => "resource_build_readiness_refused": warning / none,
+        // ---- end of #463 S3-7
+        // ---- #463 RC-1 (pending): `actinglab resource regression`
+        // (contracts/resource-regression-case.md, "The operation").
+        /// Error. At least one regression case of the checkout failed; every selected case was run.
+        /// Fix round 1: the details are the counts and the short rows of the first cases that did
+        /// not pass, failed first, at most `ROWS_LISTED_MAX` (no keys). Exit 1 on actinglab's own
+        /// line, 2 on the `--via` line.
+        ResourceRegressionFailed => "resource_regression_failed": error / none,
+        /// Warning. #463 RC-1 fix round 1: cases of the run are partial: what ran passed and
+        /// something did not run (key `count`: how many); a run with no failed case succeeds.
+        ResourceRegressionPartial => "resource_regression_partial": warning / none,
+        // ---- end of #463 RC-1
         // ---- Workflow #411 B34 (slice E4, pending): `package check` warns on a click box of one
         // point.
         /// Warning. `package check` admitted the package, and an operation's click declares a
@@ -162,6 +188,14 @@ actingcommand_contract::outcome_codes! {
         /// `pack_operation_id`, `box_x`, `box_y`, `box_width`, `box_height`).
         PackageCheckClickBoxSinglePoint => "package_check_click_box_single_point": warning / none,
         // ---- end of B34
+        // ---- Workflow #482 SC (pending): `package check` warns on a scan's step beyond its window.
+        /// Warning. `package check` admitted the package, and an operation's scan (a select step's
+        /// or a list reading's) declares an advance whose largest step exceeds the window of its
+        /// step, the kernel's `overlap_window` of the scan's declaration: past it two neighbouring
+        /// viewports share the rows an alignment needs or not by where the rows lie. The package
+        /// still passes (keys `pack_operation_id`, `gap_px`: by how many pixels).
+        PackageCheckScanStepBeyondOverlap => "package_check_scan_step_beyond_overlap": warning / none,
+        // ---- end of #482 SC
         // ---- Workflow #433 LABDO-1 (pending): a Lab operation the Runtime answered.
         /// Error. Online `do --capture` sent its request and the Runtime answered it, then a
         /// check of the runtime client after the receipt failed (its event queries or its

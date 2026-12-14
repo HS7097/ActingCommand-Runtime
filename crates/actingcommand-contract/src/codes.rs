@@ -164,10 +164,9 @@ crate::outcome_codes! {
         RecordDebugEventCompleted => "request_record_debug_event_completed": success / none,
         ReleaseLabPinCompleted => "request_release_lab_pin_completed": success / none,
         RecordClientActionCompleted => "request_record_client_action_completed": success / none,
-        StartAgentSessionCompleted => "request_start_agent_session_completed": success / none,
-        ResumeAgentSessionCompleted => "request_resume_agent_session_completed": success / none,
-        AgentSessionStatusCompleted => "request_agent_session_status_completed": success / none,
-        RecordAgentResponseCompleted => "request_record_agent_response_completed": success / none,
+        // Workflow #513 A3 (0.12.137): the success codes of `StartAgentSession`,
+        // `ResumeAgentSession`, `AgentSessionStatus` and `RecordAgentResponse` are retired with
+        // the four request kinds.
         PrepareStrategicReportCompleted => "request_prepare_strategic_report_completed": success / none,
         ProjectPolicyForwardCompleted => "request_project_policy_forward_completed": success / none,
         AssessPredictiveMaintenanceCompleted => "request_assess_predictive_maintenance_completed": success / none,
@@ -208,6 +207,15 @@ crate::outcome_codes! {
         // Workflow #463 V3 (register §1.383): the goal page's read and its one-value edit.
         GoalViewCompleted => "request_goal_view_completed": success / none,
         EditGoalCompleted => "request_edit_goal_completed": success / none,
+        // Workflow #455 RR4b-1 (register §1.557): the goal page in pages.
+        GoalPageViewCompleted => "request_goal_page_view_completed": success / none,
+        // Workflow #513 B1-1a: a change of one instance's configuration entry, assessed (a dry
+        // run) or applied.
+        ApplyInstanceChangeCompleted => "request_apply_instance_change_completed": success / none,
+        // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size.
+        DisplayRuleViewCompleted => "request_display_rule_view_completed": success / none,
+        // POOL-VIEW (`runtime-client` 23): an application's pools read now.
+        PoolViewCompleted => "request_pool_view_completed": success / none,
     }
 }
 
@@ -276,7 +284,8 @@ crate::outcome_codes! {
         /// #378 A6a: the runtime host emits it and the watchdog reads it from a start's terminal
         /// outcome (`panic_unrecovered`), so it is the contract's (it was the runtime host's).
         RuntimeRestartRequired => "runtime_restart_required": error / none,
-        AgentDispatcherConfigInvalid => "agent_dispatcher_config_invalid": error / none,
+        // Workflow #513 A3 (0.12.137): `agent_dispatcher_config_invalid` is retired with the
+        // `agent_dispatcher` section (`actingd-config` revision 46).
         AgentResponseSessionMismatch => "agent_response_session_mismatch": error / none,
         AgentSessionNotActive => "agent_session_not_active": error / none,
         ApplicationBackendOperationFailed => "application_backend_operation_failed": error / environment_fault,
@@ -491,10 +500,74 @@ crate::outcome_codes! {
         // irreversible until it reads (keys `game`, `package_id`). The policy composer finds
         // it; the Runtime's workbench records it once and the resource tools report it.
         StandardPackPackageUnreadable => "standard_pack_package_unreadable": warning / declaration_error,
+        // Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): a game root without
+        // `pack-catalog.json`, a note of `standard-pack check` (keys `game`, `path`); not a
+        // defect, a root's declaration being written over time.
+        StandardPackCatalogAbsent => "standard_pack_catalog_absent": info / none,
+        // PC-1: how many packages of a game root's `bundle.json` its `pack-catalog.json` lists no
+        // entry for, a note of `standard-pack check` (keys `game`, `path`, `count`); the list is
+        // the answer's.
+        StandardPackCatalogCoverage => "standard_pack_catalog_coverage": info / none,
+        // PC-1: a defect of the display part of a game root's `pack-catalog.json` (keys `game`,
+        // `path`, `standard_pack_problem`, `json_pointer`); the package shows with its id and
+        // everything runs. `packs`, `standard-pack check` and `standard-pack catalog` report it.
+        StandardPackCatalogDisplayInvalid => "standard_pack_catalog_display_invalid": warning / declaration_error,
+        // PC-1 fix round 1: `standard-pack catalog` left out of the file it writes something the
+        // root no longer declares (keys `game`, `path`, `standard_pack_problem`
+        // `package_not_listed` for an entry or `catalog_pool_undeclared` for a pool, `json_pointer`
+        // in the existing file, `package_id`; `pool_id` for a pool); the answer's `removed` or
+        // `dropped` lists it too.
+        StandardPackCatalogLeftOut => "standard_pack_catalog_left_out": warning / declaration_error,
+        // PC-1: a pool a package consumes or produces that one of the two files lacks: a rule of
+        // the package in `schedule.json` names it and the package's entry does not list it, or
+        // the reverse (keys `game`, `package_id`, `pool_id`, `catalog_side`,
+        // `catalog_difference`; `task_id` the rule when one names it).
+        StandardPackCatalogScheduleDiffers => "standard_pack_catalog_schedule_differs": warning / declaration_error,
+        // PC-1: `standard-pack catalog` refuses a root that lies inside an installation (keys
+        // `path`, `install_root`): an installed root takes the file through the build and
+        // `place`.
+        StandardPackCatalogRootRefused => "standard_pack_catalog_root_refused": error / none,
+        // PC-1: `standard-pack catalog` could not write `pack-catalog.json` (key `path`); the OS
+        // error is the cause, and the file in place is as it was.
+        StandardPackCatalogWriteFailed => "standard_pack_catalog_write_failed": error / none,
+        // Workflow #477 PC-2 (register §1.462): `standard-pack catalog` refuses a package its
+        // `refresh` names, before anything is written (keys `game`, `package_id`,
+        // `catalog_refresh_problem`: the registry does not hold it, or it is named twice).
+        StandardPackCatalogRefreshRefused => "standard_pack_catalog_refresh_refused": error / none,
+        // PC-2: `standard-pack catalog` refuses the display file its line gives, before anything is
+        // written (keys `game`, `path` the file, `standard_pack_problem` the catalog's own word,
+        // `json_pointer` in that file).
+        StandardPackCatalogDisplayRefused => "standard_pack_catalog_display_refused": error / none,
+        // PC-1: a game root still holds `ui.json`, which no program reads any more; its content
+        // belongs in the display part of `pack-catalog.json` (keys `game`, `path`).
+        StandardPackUiRetired => "standard_pack_ui_retired": warning / declaration_error,
         // Workflow #373 NAV-6: a standard-pack root file breaks its shape, a limit or a
         // reference (keys `game`, `path`, `standard_pack_problem`, `json_pointer`). The Runtime's
         // root reader and check-config report it; the resource tools share the same check.
         StandardPackRootInvalid => "standard_pack_root_invalid": error / declaration_error,
+        // Workflow #506 S4 (register §1.572): a rule of a game root's `schedule.json` (held or
+        // not) does not opt in to the schedule values of its dispatch (`dispatch_parameters`) while
+        // its package's entry task presses a dialog's maximum (keys `game`, `path`, `json_pointer`
+        // the rule, `task_id` the rule, `package_id` its package, `pack_operation_id` the step):
+        // every scheduled run of it would be refused before it touches the device.
+        // `standard-pack check` warns, the workbench records it once per rule at activation.
+        StandardPackRuleMaximumNotOptedIn => "standard_pack_rule_maximum_not_opted_in": warning / declaration_error,
+        // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
+        // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
+        // names an outcome key of a rule (held or not) that the rule's package does not declare
+        // in its entry task's `scheduling_outcome` (keys `game`, `path`, `json_pointer` the key's
+        // member, `task_id` the rule, `package_id` its package, `outcome_key`). `standard-pack
+        // check`, `package bundle --schedule` and `standard-pack adopt` fail, the installer's
+        // `place` refuses the bundle (its cause), the workbench records it once per rule at
+        // activation and activates.
+        StandardPackRuleOutcomeUndeclared => "standard_pack_rule_outcome_undeclared": error / declaration_error,
+        // Workflow #482 K1-C: a rule's `feedback_stop` in a game root's `schedule.json` (held or
+        // not, under `not` or not) names an uncertain end of a rule, a key its package's mapping
+        // declares `"uncertain": true` (keys `game`, `path`, `json_pointer` the key's member,
+        // `task_id` the rule whose end it names, `package_id` its package, `outcome_key`).
+        // `standard-pack check`, `package bundle --schedule` and `standard-pack adopt` fail, the
+        // installer's `place` refuses the bundle (its cause).
+        StandardPackRuleStopUncertain => "standard_pack_rule_stop_uncertain": error / declaration_error,
         // Workflow #357 DB-1 (M-357a v1.1 §2.3, §6.1): a table file of a game root's `tables/`
         // breaks its shape or a limit (keys `game`, `path`, `standard_pack_problem`,
         // `json_pointer`); the Runtime's startup, check-config, `actingctl packs` and the
@@ -578,6 +651,12 @@ crate::outcome_codes! {
         InvalidContainedTaskRecoveryPath => "invalid_contained_task_recovery_path": error / none,
         InvalidContainedTaskPath => "invalid_contained_task_path": error / none,
         InvalidContainedTaskResponseDeadline => "invalid_contained_task_response_deadline": error / none,
+        // Workflow #463 S3-8: a contained task request's `variables` with more values than a
+        // package can declare variables (16).
+        InvalidContainedTaskVariableCount => "invalid_contained_task_variable_count": error / none,
+        // Workflow #463 S3-8: a contained task request's `variables` with a value under a name
+        // outside a variable's form.
+        InvalidContainedTaskVariableName => "invalid_contained_task_variable_name": error / none,
         InvalidEvidenceOutputPath => "invalid_evidence_output_path": error / none,
         InvalidEvidenceZipCount => "invalid_evidence_zip_count": error / none,
         InvalidEvidenceScreenshotCounts => "invalid_evidence_screenshot_counts": error / none,
@@ -641,8 +720,9 @@ crate::outcome_codes! {
         InvalidLabOperationReceipt => "invalid_lab_operation_receipt": error / none,
         InvalidContainedTaskResult => "invalid_contained_task_result": error / none,
         InvalidLabPinReleaseReceipt => "invalid_lab_pin_release_receipt": error / none,
-        InvalidAgentSessionContext => "invalid_agent_session_context": error / none,
-        InvalidAgentSessionStatus => "invalid_agent_session_status": error / none,
+        // Workflow #513 A3 (0.12.137): `invalid_agent_session_context` and
+        // `invalid_agent_session_status`, a receipt check of the retired agent session results,
+        // are retired with them.
         InvalidProposalPreview => "invalid_proposal_preview": error / none,
         InvalidProposalPromotion => "invalid_proposal_promotion": error / none,
         InvalidResourceTargetViewReceipt => "invalid_resource_target_view_receipt": error / none,
@@ -763,13 +843,11 @@ crate::outcome_codes! {
         InstallConfigGenerationMismatch => "install_config_generation_mismatch": error / none,
         InstallProviderGenerationMismatch => "install_provider_generation_mismatch": error / none,
         InstallSelectionSizeInvalid => "install_selection_size_invalid": error / none,
-        // Workflow #429 R-15b (since 0.12.35): the refusals of `InstallSelectionV2` and
-        // `InstallSlotDocument` (contracts/install-cli.md, "The A/B layout").
-        InstallSelectionV2Invalid => "install_selection_v2_invalid": error / none,
-        InstallSlotDocumentMismatch => "install_slot_document_mismatch": error / none,
-        InstallMemberIdentityInvalid => "install_member_identity_invalid": error / none,
-        InstallMemberPairingMismatch => "install_member_pairing_mismatch": error / none,
-        InstallSlotDocumentInvalid => "install_slot_document_invalid": error / none,
+        // Workflow #429 AB-1 (0.12.78): `install_selection_v2_invalid`,
+        // `install_slot_document_mismatch`, `install_member_identity_invalid`,
+        // `install_member_pairing_mismatch` and `install_slot_document_invalid`, the refusals of the
+        // A/B layout's selection v2 and slot document, left the catalogue with them (pending, held
+        // by no release).
         // Workflow #434 LAB-6S4a: `install_previous_transition_mismatch`,
         // `invalid_install_transition_status`, `invalid_install_timeout` and
         // `invalid_install_transition_id` are retired in 0.12.63 with the installer's transition
@@ -805,6 +883,10 @@ crate::outcome_codes! {
         InvalidPlayerHoldReceipt => "invalid_player_hold_receipt": error / none,
         // A status `control` that disagrees with the same status's members (R-7a §2.6 O-7).
         InvalidRuntimeInstanceControl => "invalid_runtime_instance_control": error / none,
+        // Workflow #455 RR4b-1 (register §1.557, since 0.12.104): a `GoalPageView` request whose
+        // part, limit or cursor is of the wrong form, or whose cursor is of another part; and, the
+        // Runtime's own check, a cursor whose `after` passes the rows the part holds.
+        InvalidGoalPageView => "invalid_goal_page_view": error / none,
     }
 }
 
@@ -903,6 +985,7 @@ crate::outcome_codes! {
         InvalidEventQueryInstanceFilter => "invalid_event_query_instance_filter": error / none,
         InvalidEventQueryEventTypeFilter => "invalid_event_query_event_type_filter": error / none,
         InvalidEventQueryFactKeyFilter => "invalid_event_query_fact_key_filter": error / none,
+        InvalidEventQueryPolicyTaskPrefixFilter => "invalid_event_query_policy_task_prefix_filter": error / none,
         FingerprinterFailed => "fingerprinter_failed": error / none,
         InvalidTaskTimingObservations => "invalid_task_timing_observations": error / none,
         InvalidArtifactRetention => "invalid_artifact_retention": error / none,
@@ -1271,7 +1354,6 @@ crate::outcome_locations! {
         ReadSuspensionConfig => "read_suspension_config",
         RebindDiscoveredEndpoint => "rebind_discovered_endpoint",
         RecognizeArtifact => "recognize_artifact",
-        RecordAgentResponse => "record_agent_response",
         RecordApprovalDecision => "record_approval_decision",
         RecordCaptureRecognition => "record_capture_recognition",
         RecordClientAction => "record_client_action",
@@ -1284,12 +1366,10 @@ crate::outcome_locations! {
         RenewLease => "renew_lease",
         RequestRuntimeShutdown => "request_runtime_shutdown",
         ResourceTargetView => "resource_target_view",
-        ResumeAgentSession => "resume_agent_session",
         ResumeScheduling => "resume_scheduling",
         RetireDiagnosticSignature => "retire_diagnostic_signature",
         RunContainedTask => "run_contained_task",
         SampleCapacity => "sample_capacity",
-        StartAgentSession => "start_agent_session",
         SubscribeRuntimeEvents => "subscribe_runtime_events",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",

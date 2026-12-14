@@ -4,8 +4,11 @@
 //! run"): the parts of the switch before a member's run, through the host, and their one entry.
 //!
 //! Three fixture instances A, B and D are one device group of several (`device.one`) and C is
-//! alone on its device; each has its own application and the neutral startup package, whose one
-//! step restarts the application and whose home is the fake device's first frame. The load
+//! alone on its device; each has its own application, and A, B and D the neutral startup package,
+//! whose one step restarts the application and whose home is the fake device's first frame. C
+//! declares no startup package: since SWITCH-LONE (0.12.146) an instance alone that declares one
+//! takes the switch before its runs (`gate_mapp2b`'s `switch_lone_*`), so the lone instance whose
+//! path stays unchanged is one that declares none. The load
 //! refuses every group of several (actingd's MAPP-1 gate), so the host is handed the member →
 //! device key map and the group's name as the assembly builds them. B's run holds the device's
 //! key through an admitted policy dispatch whose lease covers its run (`RUN_DEADLINE_MS`). A
@@ -174,8 +177,8 @@ fn startup_package(root: &TempDir) -> PathBuf {
 }
 
 /// A host whose instances A, B and D are the device group `GROUP` and C is alone, each with its
-/// own application and the startup package, on a manual Runtime clock at the fixture's noon,
-/// stuck recovery off, the catalog of [`sources`] active.
+/// own application, A, B and D with the startup package, on a manual Runtime clock at the
+/// fixture's noon, stuck recovery off, the catalog of [`sources`] active.
 struct Switching {
     host: RuntimeHost,
     clock: Arc<ManualRuntimeClock>,
@@ -256,7 +259,7 @@ impl Switching {
                         .collect(),
                 )
                 .with_startup_packages(
-                    [A, B, C, D]
+                    [A, B, D]
                         .into_iter()
                         .map(|alias| (alias.to_owned(), startup.clone()))
                         .collect(),
@@ -1079,6 +1082,8 @@ fn mapp2a_a_failure_at_each_step_names_its_step_and_its_cause() {
 /// entry; the entry called with C's own key leaves it alone (nothing read, stopped, run or
 /// recorded), and the stop and the borrowed startup run refuse C's key (`instance_mismatch`)
 /// before anything. (The assembly refuses every group of several: actingd's MAPP-1 gate.)
+/// SWITCH-LONE (0.12.146): C declares no startup package; one that declares one takes the switch
+/// before its runs (`gate_mapp2b`'s `switch_lone_*`).
 #[test]
 fn mapp2a_a_lone_instances_request_path_never_reaches_the_switch() {
     let switching = Switching::start();

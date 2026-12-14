@@ -27,6 +27,31 @@ impl CaptureExtent {
     pub const fn height(self) -> u32 {
         self.height.get()
     }
+
+    /// Workflow #479 F-3b (`contracts/display-adapter.md` section 13): whether a display of this
+    /// size is `base`'s display scaled, with no declared rule: of exactly the base's shape (width ×
+    /// base height = height × base width), or within a pixel of it: scaled to the base by its width
+    /// it comes out at the base's height, or scaled by its height at the base's width, each rounded
+    /// to whole pixels (halves up), while neither of its sides is the base's own length (that side
+    /// would not be scaled at all). The display adapter's map without a rule and the client's check
+    /// of a projection frame reduced to a base both ask this one function.
+    pub fn has_shape_of(self, base: CaptureExtent) -> bool {
+        let (width, height) = (u128::from(self.width()), u128::from(self.height()));
+        let (base_width, base_height) = (u128::from(base.width()), u128::from(base.height()));
+        if width * base_height == height * base_width {
+            return true;
+        }
+        width != base_width
+            && height != base_height
+            && (rounds_half_up_to(height * base_width, width, base_height)
+                || rounds_half_up_to(width * base_height, height, base_width))
+    }
+}
+
+/// Whether `numerator / denominator` (a positive denominator) rounded to the nearest whole number,
+/// halves up, is `target`.
+fn rounds_half_up_to(numerator: u128, denominator: u128, target: u128) -> bool {
+    (numerator * 2 + denominator) / (denominator * 2) == target
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -40,6 +65,10 @@ pub enum CaptureBackendName {
     NemuIpc,
     /// #402 RD-3: the scrcpy continuous stream, selectable on real devices only.
     Scrcpy,
+    /// Workflow #479 F-3a: one `acib screenshot` child per frame, an iOS handset's only capture
+    /// (no configuration selects it). Workflow #479 IOS-RUN (`ledger` 12): a run captures through
+    /// it too, so a run's geometry record names it, with the source `acib_screenshot`.
+    AcibScreenCapture,
 }
 
 impl CaptureBackendName {
@@ -52,6 +81,7 @@ impl CaptureBackendName {
             Self::DroidcastRaw => "droidcast_raw",
             Self::NemuIpc => "nemu_ipc",
             Self::Scrcpy => "scrcpy",
+            Self::AcibScreenCapture => "acib_screen_capture",
         }
     }
 }
@@ -127,6 +157,42 @@ pub enum CaptureGeometrySource {
         sdk_display_id: i32,
         adb_display_mapping: CaptureAdbDisplayMapping,
     },
+    /// Workflow #479 IOS-RUN (`ledger` 12; `contracts/device-binding.md`, "An iOS handset", "A
+    /// run's frames"): an iOS handset's screen as `acib screenshot` gives it, in the orientation
+    /// the interface shows (a landscape application in front gives a landscape picture, which is
+    /// never turned). The display is the picture itself, whole and untransformed; `shape` is the
+    /// orientation the picture came in, which must be the display's.
+    AcibScreenshot { shape: CaptureFrameShape },
+}
+
+/// Workflow #479 IOS-RUN: the shape a picture came in: `landscape` when it is wider than it is
+/// high, else `portrait`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureFrameShape {
+    Portrait,
+    Landscape,
+}
+
+impl CaptureFrameShape {
+    /// The shape of a picture of `extent`.
+    pub const fn of(extent: CaptureExtent) -> Self {
+        if extent.width() > extent.height() {
+            Self::Landscape
+        } else {
+            Self::Portrait
+        }
+    }
+
+    /// The rotation a picture of this shape records (`picture_shape`): `r0` for a portrait one,
+    /// `r90` for a landscape one, whichever side the phone was turned to; which landscape side it
+    /// is, the picture does not tell.
+    pub const fn rotation(self) -> CaptureRotation {
+        match self {
+            Self::Portrait => CaptureRotation::R0,
+            Self::Landscape => CaptureRotation::R90,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +233,11 @@ pub enum CaptureRotation {
 pub enum CaptureRotationSource {
     DumpsysDisplayOrientation,
     UserRotation,
+    /// Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture, which comes in the
+    /// orientation the interface shows, says its rotation by its shape alone
+    /// (`CaptureFrameShape::rotation`): `r0` portrait, `r90` landscape, either landscape side. Only
+    /// the source `acib_screenshot` records it.
+    PictureShape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

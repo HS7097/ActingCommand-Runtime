@@ -14,10 +14,20 @@
 //!
 //! - **The root**: the notices directory, 10 (Workflow #444); `goals.json`, 14 (Workflow #455
 //!   G-R1 brought it at 12; Workflow #463 V1 fix round 3, the row 14, brought version 2, the one
-//!   version the Tools read): by its presence, as the installer's `place` reads it, whatever
-//!   version it holds (a version 1 file is the check's `goal_version_retired`, not the table's);
-//!   `interrupts.json`'s `limit_cause` and `result`, 6 (Workflow #411 B43, UPD-1a). The game
-//!   root's tables need none (row 6: no member of a pack reads them).
+//!   version the Tools read; 28 since Workflow #455 RR1, the row 28, which brought version 3):
+//!   by its presence, as the installer's `place` reads it, whatever version it holds (a version 1
+//!   or 2 file is the check's `goal_version_retired`, not the table's); `goal-tables.json`, 28
+//!   (Workflow #455 RR1), by its presence the same way, and 32 (Workflow #455 RR4a, register
+//!   §1.546) when its document writes the member `names`, read from its bytes by the contract
+//!   crate's `goal_tables_package_revision`, as `pack-catalog.json`'s version is;
+//!   `interrupts.json`'s `limit_cause` and `result`, 6 (Workflow #411 B43, UPD-1a), an entry
+//!   without handlers or with the `result` `environment_reset`, 19 (Workflow #463 INT-1), and an
+//!   entry with the `result` `person_required`, 41 (#479 PERSON), and an entry with the `result`
+//!   `maintenance`, 44 (MAINT-HOLD);
+//!   `pack-catalog.json`, 16 (Workflow #477 PC-1 fix round 1), by its presence, and 24 when it is
+//!   of version 2 (Workflow #477 CV-1, register §1.507: the contract crate's
+//!   `catalog_package_revision`). The game root's tables need none (row 6: no member of a pack
+//!   reads them).
 //! - **A pack's loading copy** (`resources/loading.json`, `resources/loading/`), 6 (Workflow #407
 //!   LOAD-1).
 //! - **A member of a pack's file** ([`ROWS`]), read as JSON: of `control.json`, of a task file
@@ -30,20 +40,110 @@
 //!   parser resolves the anchor (fix round 2: [`masked_templates`], [`layout_anchor_masked`]).
 //!   Revisions 13 and 14 (Workflow #463 K1 and V1, after the train 0.12.61a): an operation's
 //!   `select` in a `linear_steps` pack, 13, read where the kernel's admission reads it; a pack's
-//!   `control.json` `variables`, 14, read as `place` reads it.
+//!   `control.json` `variables`, 14, read as `place` reads it. Revision 17 (Workflow #463 KP-1
+//!   fix round 1): an operation's `key` in a `linear_steps` pack, a key step, read where the
+//!   kernel's admission reads it.
 //! - **A `linear_steps` package's ending page**, 15 (Workflow #463 K2, after the train 0.12.61c;
 //!   Workflow #464 P2b): a terminal page of the `scheduling_outcome` of the pack's entry task that
 //!   is none of its target pages and none of its `on_empty` pages, read from the pack's
 //!   `control.json` and its entry task file together, as the kernel's `declares_linear_endings`
 //!   reads the admitted package ([`declares_linear_ending`]).
+//! - **A select step's scan without an end**, 18 (Workflow #463 K-c, register §1.454; S2-9b,
+//!   §1.458): a member left out, which no row of [`ROWS`] can find, so read on its own
+//!   ([`scan_without_end`]).
+//! - **A `repeated_anchor` layout's shared read**, 20 (Workflow #463 SEL-2L, register §1.480): a
+//!   task file's candidate layout of the kind `repeated_anchor` that declares `shared_ocr`, a
+//!   member a row finds only beside its layout's `kind`, so read on its own
+//!   ([`anchored_shared_read`]).
+//! - **The lines of a shared read's name boxes**, 21 (Workflow #463 SEL-GRID G2, register §1.491):
+//!   a task file's `shared_ocr` that declares `lines`, of a layout of either kind, a row of
+//!   [`ROWS`].
+//! - **A `linear_steps` task's list reading**, 22 (Workflow #428 S168-LK, register §1.500): an
+//!   operation's `read_list` in a `linear_steps` pack, read where the kernel's admission reads it,
+//!   as revisions 13 and 17 read a select step and a key step; a page-graph list reading keeps
+//!   revision 8.
+//! - **Variables beside an irreversible capability**, 23 (Workflow #455 G-SLx, register §1.501):
+//!   a pack's `control.json` that declares `variables` beside a `provides` entry marking its
+//!   capability irreversible, two members of one file, so read on its own
+//!   ([`variables_beside_irreversible`]).
+//! - **A `linear_steps` press step's count**, 25 (Workflow #477 LR-1, register §1.513): an
+//!   operation's `presses` in a `linear_steps` pack, read where the kernel's admission reads it,
+//!   as revisions 13, 17 and 22 read a select step, a key step and a list reading, a row of
+//!   [`ROWS`].
+//! - **A variable a rule gives**, 26 (Workflow #455 TK-1, register §1.532): the member `given_by`
+//!   of an entry of a pack's `control.json` `variables`, whatever it holds, a row of [`ROWS`].
+//! - **A list reading of the wanted keys only**, 27 (Workflow #503 LIST-A, register §1.533): the
+//!   member `others` of an operation's `read_list`, in a pack of either mode, a row of [`ROWS`].
+//! - **A `repeated_anchor` layout's picture pool**, 29 (Workflow #503 LIST-B, register §1.536):
+//!   the member `identity_templates` of a candidate layout and the member `region` of a layout's
+//!   feature, whatever they hold, in a pack of either mode, two rows of [`ROWS`].
+//! - **A scan's end that must also be stationary**, 30 (Workflow #503 LIST-C, register §1.541):
+//!   the member `require_stationary` of a scan's `end`, of a select step or of a list reading,
+//!   whatever it holds, in a pack of either mode, a row of [`ROWS`].
+//! - **A layout's own budget of evaluations**, 31 (Workflow #503 LIST-D, register §1.544): the
+//!   member `provider_evaluations` of a candidate layout of either kind, whatever it holds, in a
+//!   pack of either mode, a row of [`ROWS`].
+//! - **A `linear_steps` task's loop**, 33 (Workflow #506 S1, register §1.564): the member `loop`
+//!   of a task file, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
+//!   reads it, a row of [`ROWS`].
+//! - **The readings of a loop's round**, 34 (Workflow #506 S2, register §1.570): the member `reads`
+//!   of a task file's `loop`, whatever it holds, in a `linear_steps` pack, a row of [`ROWS`].
+//! - **What stands for a reading's number**, 35 (Workflow #506 S5, register §1.571): the member
+//!   `words` of a dictionary, `dictionary` of a feature's `integer`, and `when_seen` of a reading
+//!   mark and of a feature's `integer`, whatever they hold, in a pack of either mode, four rows of
+//!   [`ROWS`].
+//! - **A press of a dialog's maximum**, 36 (Workflow #506 S4, register §1.572): the member
+//!   `maximum` of an operation's `presses`, whatever it holds, in a `linear_steps` pack, a row of
+//!   [`ROWS`].
+//! - **A scan that seeks its page**, 37 (Workflow #500 SEEK): the member `seek` of a scan's
+//!   `page_order`, whatever it holds, in a pack of either mode, a row of [`ROWS`].
+//! - **A select step that passes over a name out of its dictionary**, 38 (Workflow #482 K1-S1):
+//!   the member `others` of an operation's `select`, whatever it holds, in a pack of either mode, a
+//!   row of [`ROWS`].
+//! - **A list reading that writes how many it passed over, or must be read whole**, 39 (Workflow
+//!   #482 K1-L and 6b): the members `passed_over_fact_key` and `on_unresolved` of an operation's
+//!   `read_list`, whatever they hold, in a pack of either mode, two rows of [`ROWS`].
+//! - **A second key for a passed-over end**, 39 (Workflow #482 K1-S2): the member
+//!   `passed_over_key` of a select step's `on_empty` and the member `uncertain` of a
+//!   `scheduling_outcome` mapping, whatever they hold, in a pack of either mode, two rows of
+//!   [`ROWS`].
+//! - **A loop's select `first` that declares `on_empty`**, 40 (Workflow #482 LOOP-EMPTY): the
+//!   `on_empty` of the `select` of the operation a task file's `loop` names as its `first`, in a
+//!   `linear_steps` pack, members of an existing select step that no row of [`ROWS`] can tell
+//!   apart, so read on its own ([`loop_opens_with_on_empty`]).
+//! - **A server's application per device system**, 41 (Workflow #479 APP-SYS): the root's
+//!   `applications.json` whose entry of a server writes `system_application_ids`, whatever it
+//!   holds, read from its bytes by the contract crate's `applications_write_system_ids`, as
+//!   `pack-catalog.json`'s version is; a table without the member needs nothing.
+//! - **A seek's drag within its sought page**, 42: the member `within_page` of a scan's `seek`,
+//!   whatever it holds, in a pack of either mode, a row of [`ROWS`].
+//! - **A band of one line of a shared read's name boxes**, 42 (OCR-BAND): the member `band_height`
+//!   of a `shared_ocr`'s `lines`, whatever it holds, in a pack of either mode, a row of [`ROWS`];
+//!   lines without it keep row 21's revision.
+//! - **A select step's own `expect_identity` in a step plan**, 43 (LINEAR-IDENTITY): an operation
+//!   of a task file whose `select` holds an object and whose `expect_after.expect_identity` names
+//!   the operation itself (`choice_of` its `id`), in a `linear_steps` pack, members of a page
+//!   graph's `expect_identity` that no row of [`ROWS`] can tell apart, so read on its own
+//!   ([`select_reads_its_own_identity`]); one on any other step, and a page-graph pack's, keep
+//!   their revision.
+//! - **A `linear_steps` task's block gone through again**, 45 (LINEAR-AGAIN): the member `again`
+//!   of a task file, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
+//!   reads it, a row of [`ROWS`].
+//! - **A list that only warns when it gives no reading**, 46 (READ-LOUD): the word `warn` of a list
+//!   reading's `on_unresolved`, and a field list's `on_unresolved`, whatever it holds, in a pack of
+//!   either mode, two rows of [`ROWS`].
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
 
 use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
-    GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION, STANDARD_PACK_GOALS_FILE,
-    STANDARD_PACK_INTERRUPTS_FILE, TaskSchema, VARIABLES_PACKAGE_REVISION, notice_relative_path,
+    GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
+    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
+    notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +199,107 @@ const ON_EMPTY: &str = "on_empty";
 const SCHEDULING_OUTCOME: &str = "scheduling_outcome";
 const MAPPINGS: &str = "mappings";
 const TERMINAL_PAGES: &str = "terminal_pages";
+/// Revision 18: a select step's scan that declares no end (Workflow #463 K-c, S2-9b), and the
+/// members it reads: an operation's `select`, its `scan`, the scan's `end`.
+const SCAN_WITHOUT_END_REVISION: u64 = 18;
+const SCAN: &str = "scan";
+const END: &str = "end";
+/// Revision 20: a `repeated_anchor` layout's shared read (Workflow #463 SEL-2L), and the members
+/// it reads: a task file's `candidate_layouts`, a layout's `kind` with the value
+/// `repeated_anchor`, and its `shared_ocr`; revision 7's masked anchor ([`layout_anchor_masked`])
+/// reads `candidate_layouts`, `kind` and the value `repeated_anchor` by the same constants, and
+/// not `shared_ocr`.
+const ANCHORED_SHARED_READ_REVISION: u64 = 20;
+/// Revision 21: the lines of a shared read's name boxes (Workflow #463 SEL-GRID G2), the member
+/// `lines` of a `shared_ocr` (a row of [`ROWS`]).
+const SHARED_LINES_REVISION: u64 = 21;
+/// Revision 23: a pack's variables beside a capability its own `provides` marks irreversible
+/// (Workflow #455 G-SLx), and the members it reads: `control.json`'s `variables` and `provides`,
+/// and a `provides` entry's `irreversible`.
+const IRREVERSIBLE_VARIABLES_REVISION: u64 = 23;
+/// Revision 25: a `linear_steps` press step's count (Workflow #477 LR-1), the member `presses` of
+/// an operation (a row of [`ROWS`]).
+const PRESSES_REVISION: u64 = 25;
+/// Revision 27: a list reading that wants only its declared keys (Workflow #503 LIST-A), the
+/// member `others` of an operation's `read_list` (a row of [`ROWS`]).
+const LIST_OTHERS_REVISION: u64 = 27;
+/// Revision 29: a `repeated_anchor` layout's picture pool (Workflow #503 LIST-B), the members
+/// `identity_templates` of a candidate layout and `region` of a layout's feature (two rows of
+/// [`ROWS`]).
+const LAYOUT_POOL_REVISION: u64 = 29;
+/// Revision 30: a scan's end that must also be stationary (Workflow #503 LIST-C), the member
+/// `require_stationary` of a scan's `end` (a row of [`ROWS`]).
+const STATIONARY_END_REVISION: u64 = 30;
+/// Revision 31: a layout's own budget of OCR and NN evaluations (Workflow #503 LIST-D), the member
+/// `provider_evaluations` of a candidate layout (a row of [`ROWS`]).
+const LAYOUT_EVALUATIONS_REVISION: u64 = 31;
+/// Revision 33: a `linear_steps` task's bounded loop (Workflow #506 S1), the member `loop` of a
+/// task file (a row of [`ROWS`]).
+const LOOP_REVISION: u64 = 33;
+/// Revision 34: the readings a loop's round reads for the selects of its body (Workflow #506 S2),
+/// the member `reads` of a task file's `loop` (a row of [`ROWS`]).
+const LOOP_READS_REVISION: u64 = 34;
+/// Revision 35: what stands for a reading's number (Workflow #506 S5), the members `words` of a
+/// dictionary, `dictionary` of a layout feature's `integer`, and `when_seen` of a reading mark and
+/// of a feature's `integer` (four rows of [`ROWS`]).
+const STAND_IN_REVISION: u64 = 35;
+/// Revision 36: a press step that presses a dialog's maximum (Workflow #506 S4), the member
+/// `maximum` of an operation's `presses` (a row of [`ROWS`]).
+const MAXIMUM_PRESS_REVISION: u64 = 36;
+/// Revision 37: a select step's scan that seeks its page by a variable (Workflow #500 SEEK), the
+/// member `seek` of a page-flip advance's `page_order` (a row of [`ROWS`]).
+const SEEK_REVISION: u64 = 37;
+/// Revision 38: a select step that passes over a name out of its dictionary (Workflow #482
+/// K1-S1), the member `others` of an operation's `select` (a row of [`ROWS`]).
+const SELECT_OTHERS_REVISION: u64 = 38;
+/// Revision 39: a list reading that writes how many positions it passed over, or whose list must
+/// be read whole (Workflow #482 K1-L and 6b), the members `passed_over_fact_key` and
+/// `on_unresolved` of an operation's `read_list` (two rows of [`ROWS`]).
+const LIST_PASSED_OVER_REVISION: u64 = 39;
+/// Revision 39: a select step's second key for a passed-over end (Workflow #482 K1-S2), the member
+/// `passed_over_key` of its `on_empty` and the member `uncertain` of a mapping (two rows of
+/// [`ROWS`]).
+const PASSED_OVER_END_REVISION: u64 = 39;
+/// Revision 40: a loop's select `first` that declares `on_empty` (Workflow #482 LOOP-EMPTY), and
+/// the members it reads: a task file's `loop` with its `first`, and an operation's `id` (beside
+/// [`OPERATIONS`], [`SELECT`] and [`ON_EMPTY`]).
+const LOOP_ON_EMPTY_REVISION: u64 = 40;
+/// Revision 41: an `interrupts.json` entry whose `result` is `person_required` (#479 PERSON), a
+/// row of [`ROWS`].
+const PERSON_REQUIRED_REVISION: u64 = 41;
+/// Revision 42: a seek's drag within its sought page, the member `within_page` of a scan's `seek`
+/// (a row of [`ROWS`]).
+const WITHIN_PAGE_REVISION: u64 = 42;
+/// Revision 42: a band of one line of a shared read's name boxes (OCR-BAND), the member
+/// `band_height` of a shared read's `lines` (a row of [`ROWS`]).
+const LINE_BAND_REVISION: u64 = 42;
+/// Revision 44: an `interrupts.json` entry whose `result` is `maintenance` (MAINT-HOLD), a row of
+/// [`ROWS`].
+const MAINTENANCE_REVISION: u64 = 44;
+/// Revision 45: a `linear_steps` task's block gone through again when its round did not take
+/// (LINEAR-AGAIN), the member `again` of a task file (a row of [`ROWS`]).
+const AGAIN_REVISION: u64 = 45;
+/// Revision 46: a list that only warns when it gives no reading (READ-LOUD), the word `warn` of an
+/// operation's `read_list.on_unresolved` and the member `on_unresolved` of a field list (two rows
+/// of [`ROWS`]).
+const READ_LOUD_REVISION: u64 = 46;
+/// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
+/// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
+/// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
+const LINEAR_OWN_IDENTITY_REVISION: u64 = 43;
+const EXPECT_AFTER: &str = "expect_after";
+const EXPECT_IDENTITY: &str = "expect_identity";
+const CHOICE_OF: &str = "choice_of";
+const LOOP: &str = "loop";
+const LOOP_FIRST: &str = "first";
+const OPERATION_ID: &str = "id";
+const VARIABLES: &str = "variables";
+const PROVIDES: &str = "provides";
+const IRREVERSIBLE: &str = "irreversible";
+const CANDIDATE_LAYOUTS: &str = "candidate_layouts";
+const KIND: &str = "kind";
+const REPEATED_ANCHOR: &str = "repeated_anchor";
+const SHARED_OCR: &str = "shared_ocr";
 
 /// The file a row's member stands in.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,6 +350,8 @@ enum Holds {
     Text(&'static str),
     /// An object.
     Object,
+    /// Workflow #463 INT-1: an array with no element.
+    EmptyArray,
 }
 
 /// When a row's member needs its revision.
@@ -217,11 +420,17 @@ const fn when(
     }
 }
 
-/// The members of the bundle's files that the `package` rows 4 to 11, 13 and 14 and the register
-/// sections they cite, and the B train's sections, put into a revision: each with its file, its
-/// place, what it holds, its condition and its revision (`contracts/resource-verify.md`, "The
-/// `package` revision", lists them with their sources).
-const ROWS: [Row; 45] = [
+/// The members of the bundle's files that the `package` rows 4 to 11, 13, 14, 17, (Workflow #463
+/// INT-1) 19, (Workflow #463 SEL-GRID G2) 21, (Workflow #428 S168-LK) 22, (Workflow #477 LR-1) 25,
+/// (Workflow #455 TK-1) 26, (Workflow #503 LIST-A) 27, (Workflow #503 LIST-B) 29, (Workflow #503
+/// LIST-C) 30, (Workflow #503 LIST-D) 31, (Workflow #506 S1) 33, (Workflow #506 S2) 34 and
+/// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
+/// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
+/// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
+/// (READ-LOUD) 46, and the register sections they cite, and the B train's sections, put into a
+/// revision: each with its file, its place, what it holds, its condition and its revision
+/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
+const ROWS: [Row; 77] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -392,6 +601,335 @@ const ROWS: [Row; 45] = [
     // (`check_variables_declared`: `variable_undeclared` below 14); what they declare is the
     // check's.
     row(CONTROL, "variables", Place::Top, VARIABLES_PACKAGE_REVISION),
+    // 17, Workflow #463 KP-1 (§1.448, fix round 1; contracts/linear-steps.md, "Key steps"): a key
+    // step of a `linear_steps` task, an operation whose effect is `key`, found where the kernel's
+    // admission finds it, as row 13 finds a select step: in a pack whose control's
+    // `execution_mode` is `linear_steps`, the member `key` of an element of the task's
+    // `operations`, holding the step's key, an object (`TaskOperation.key`, an `Option` that an
+    // absent member or `null` leaves empty; `TaskProgram::validate_linear` takes `click`,
+    // `application`, `select` and `key` of `(None, None, None, Some(_))` as `LinearEffect::Key`).
+    // A key in a page-graph task is refused by every build, so it needs nothing here.
+    Row {
+        files: TASK,
+        name: "key",
+        place: Place::Under("operations"),
+        holds: Holds::Object,
+        condition: Condition::LinearSteps,
+        revision: 17,
+    },
+    // 19, Workflow #463 INT-1 (§1.473; contracts/package-reference.md, "Standard package root"):
+    // an `interrupts.json` entry that names no handler (`handlers` an empty array, which every
+    // Runtime before it refuses, `packages_count`) and the word `environment_reset` of an entry's
+    // `result` (which every Runtime before it refuses as `malformed`): either makes the whole game
+    // root `standard_pack_root_invalid` there.
+    holding(
+        INTERRUPTS,
+        "handlers",
+        Place::Under("interrupts"),
+        Holds::EmptyArray,
+        19,
+    ),
+    holding(
+        INTERRUPTS,
+        "result",
+        Place::Under("interrupts"),
+        Holds::Text("environment_reset"),
+        19,
+    ),
+    // 21, Workflow #463 SEL-GRID G2 (§1.491; contracts/selection-graph.md, "The lines of a name
+    // box"): a layout's shared read that declares `lines`, of either kind, which every Runtime
+    // before it refuses at its declaration gate (`UnknownField` at
+    // `/candidate_layouts/<i>/shared_ocr/lines`), in a pack of any execution mode.
+    row(
+        TASK,
+        "lines",
+        Place::Under(SHARED_OCR),
+        SHARED_LINES_REVISION,
+    ),
+    // 22, Workflow #428 S168-LK (§1.500; contracts/linear-steps.md, "List reading steps"): a list
+    // reading of a `linear_steps` task, an operation whose effect is `read_list`, found where the
+    // kernel's admission finds it, as rows 13 and 17 find a select step and a key step: in a pack
+    // whose control's `execution_mode` is `linear_steps`, the member `read_list` of an element of
+    // the task's `operations`, holding the reading's declaration, an object (`TaskOperation.
+    // read_list`, an `Option` that an absent member or `null` leaves empty;
+    // `TaskProgram::validate_linear` takes it as `LinearEffect::ReadList`). Every Runtime before
+    // it refuses such a step at its admission (`contained_task_linear_invalid`, `reason=read_list`);
+    // a page-graph list reading keeps row 8's revision.
+    Row {
+        files: TASK,
+        name: "read_list",
+        place: Place::Under("operations"),
+        holds: Holds::Object,
+        condition: Condition::LinearSteps,
+        revision: 22,
+    },
+    // 25, Workflow #477 LR-1 (§1.513; contracts/linear-steps.md, "Pressing on one page"): a press
+    // step's count, found where the kernel's admission finds it, as rows 13, 17 and 22 find a select
+    // step, a key step and a list reading: in a pack whose control's `execution_mode` is
+    // `linear_steps`, the member `presses` of an element of the task's `operations`
+    // (`TaskOperation.presses`), whatever it holds, a whole number, `{fact_key, minus?}` or `null`:
+    // every Runtime before it refuses the member's name at its declaration gate (`UnknownField` at
+    // `/operations/<i>/presses`), whatever it holds, in every pack. A page-graph task's `presses`
+    // is refused by this build too (`presses requires linear_steps`), so it needs nothing here.
+    when(
+        TASK,
+        "presses",
+        Place::Under("operations"),
+        Condition::LinearSteps,
+        PRESSES_REVISION,
+    ),
+    // 26, Workflow #455 TK-1 (§1.532; contracts/package-variables.md, "A variable a rule gives"):
+    // a variable of a pack's `control.json` that says who gives its value (`given_by`), the member
+    // of an entry of `variables`, whatever it holds: every Runtime before it refuses the member at
+    // the declaration (`variables_invalid` at `/variables/<i>/given_by`), in every pack.
+    row(
+        CONTROL,
+        GIVEN_BY_MEMBER,
+        Place::Under(VARIABLES),
+        GIVEN_BY_PACKAGE_REVISION,
+    ),
+    // 27, Workflow #503 LIST-A (§1.533; contracts/resource-readings.md, "List readings", "A list
+    // of the wanted keys only"): a list reading's `others`, the member of the object an
+    // operation's `read_list` holds, whatever it holds and in a pack of either mode: every Runtime
+    // before it refuses the member's name at its declaration gate (`UnknownField` at
+    // `/operations/<i>/read_list/others`), whose `read_list` object denies unknown members.
+    row(
+        TASK,
+        "others",
+        Place::Under("read_list"),
+        LIST_OTHERS_REVISION,
+    ),
+    // 29, Workflow #503 LIST-B (§1.536; contracts/selection-graph.md, "Rules";
+    // contracts/business-identity-consensus.md, "A layout's pool"): a candidate layout's
+    // `identity_templates` (a slot's stands under `slots` and keeps its revision) and a layout
+    // feature's `region`, whatever they hold and in a pack of either mode: every Runtime before it
+    // refuses either member's name at its declaration gate (`UnknownField` at
+    // `/candidate_layouts/<i>/identity_templates` and `/candidate_layouts/<i>/features/<j>/region`).
+    row(
+        TASK,
+        "identity_templates",
+        Place::Under(CANDIDATE_LAYOUTS),
+        LAYOUT_POOL_REVISION,
+    ),
+    row(
+        TASK,
+        "region",
+        Place::Under("features"),
+        LAYOUT_POOL_REVISION,
+    ),
+    // 30, Workflow #503 LIST-C (§1.541; contracts/selection-graph.md, "An end that must also be
+    // stationary"): a scan's `end` that writes `require_stationary`, the scan of a select step or
+    // of a list reading, whatever it holds and in a pack of either mode: every Runtime before it
+    // refuses the member at its admission, whose reader of `end` denies unknown members.
+    row(
+        TASK,
+        "require_stationary",
+        Place::Under(END),
+        STATIONARY_END_REVISION,
+    ),
+    // 31, Workflow #503 LIST-D (§1.544; contracts/candidate-projection.md, "Budgets"): a candidate
+    // layout's `provider_evaluations`, of either kind, whatever it holds and in a pack of either
+    // mode: every Runtime before it refuses the member's name where it reads a layout, the
+    // recognition pack's reader and the declaration gate (`UnknownField` at
+    // `/candidate_layouts/<i>/provider_evaluations`).
+    row(
+        TASK,
+        "provider_evaluations",
+        Place::Under(CANDIDATE_LAYOUTS),
+        LAYOUT_EVALUATIONS_REVISION,
+    ),
+    // 33, Workflow #506 S1 (§1.564; contracts/linear-steps.md, "A bounded loop"): a task's `loop`,
+    // the member of the task file itself, whatever it holds, in a pack whose control's
+    // `execution_mode` is `linear_steps`: every Runtime before it refuses the member's name at its
+    // declaration gate (`UnknownField` at `/loop`), whatever it holds, in every pack. A page-graph
+    // task's `loop` is refused by this build too (`loop requires linear_steps`), so it needs
+    // nothing here.
+    when(
+        TASK,
+        "loop",
+        Place::Top,
+        Condition::LinearSteps,
+        LOOP_REVISION,
+    ),
+    // 34, Workflow #506 S2 (§1.570; contracts/linear-steps.md, "What a round reads"): a loop's
+    // `reads`, the member of the object a task file's `loop` holds, whatever it holds, in a pack
+    // whose control's `execution_mode` is `linear_steps`: a Runtime of 0.12.106 refuses the
+    // member's name at its declaration gate (`UnknownField` at `/loop/reads`), whatever it holds;
+    // every Runtime before it refuses `/loop` itself, which row 33 counts. In a page-graph pack
+    // the loop is refused by this build (`loop requires linear_steps`), so it needs nothing here.
+    when(
+        TASK,
+        "reads",
+        Place::Under("loop"),
+        Condition::LinearSteps,
+        LOOP_READS_REVISION,
+    ),
+    // 35, Workflow #506 S5 (§1.571; contracts/ocr-fields.md, the dictionary's words;
+    // contracts/resource-readings.md, "A check that stands for the number";
+    // contracts/business-identity-consensus.md, "A check that stands for a number"): a
+    // dictionary's `words` (of a reading mark's or a value-test side's `value`, or of a feature's
+    // `integer`), a feature's `integer.dictionary`, and `when_seen` of a reading mark and of a
+    // feature's `integer`, whatever they hold and in a pack of either mode: every Runtime before it
+    // refuses each at its declaration gate (`UnknownField` at `…/dictionary/words` and
+    // `/resource_readings/<i>/when_seen`; a feature's `integer`, which denies unknown members, at
+    // its layout).
+    row(TASK, "words", Place::Under("dictionary"), STAND_IN_REVISION),
+    row(
+        TASK,
+        "dictionary",
+        Place::Under("integer"),
+        STAND_IN_REVISION,
+    ),
+    row(
+        TASK,
+        "when_seen",
+        Place::Under("resource_readings"),
+        STAND_IN_REVISION,
+    ),
+    row(
+        TASK,
+        "when_seen",
+        Place::Under("integer"),
+        STAND_IN_REVISION,
+    ),
+    // 36, Workflow #506 S4 (§1.572; contracts/linear-steps.md, "The maximum"): a press step's
+    // `maximum`, the member of the object an operation's `presses` holds, whatever it holds, in a
+    // pack whose control's `execution_mode` is `linear_steps`: every Runtime before it refuses the
+    // member's name at its declaration gate (`UnknownField` at `/operations/<i>/presses/maximum`),
+    // whatever it holds, and its kernel reader does too. A page-graph task's `presses` is refused
+    // by this build (`presses requires linear_steps`), so it needs nothing here.
+    when(
+        TASK,
+        "maximum",
+        Place::Under("presses"),
+        Condition::LinearSteps,
+        MAXIMUM_PRESS_REVISION,
+    ),
+    // 37, Workflow #500 SEEK (contracts/selection-graph.md, "A scan that seeks its page"): a scan's
+    // `seek`, the member of the object a page-flip advance's `page_order` holds, whatever it holds
+    // and in a pack of either mode (a select step with a scan runs in both): every Runtime before
+    // it refuses the member at its kernel's reader of `page_order`, which denies unknown members
+    // (`contained_task_program_invalid`).
+    row(TASK, "seek", Place::Under("page_order"), SEEK_REVISION),
+    // 38, Workflow #482 K1-S1 (contracts/selection-graph.md, "Passing over a name out of the
+    // dictionary"): a select step's `others`, the member of the object an operation's `select`
+    // holds, whatever it holds and in a pack of either mode (a select step runs in both): every
+    // Runtime before it refuses the member's name at its declaration gate (`UnknownField` at
+    // `/operations/<i>/select/others`), whose `select` object denies unknown members, and at its
+    // kernel's reader of `select`, which denies them too. A list reading's `others` is row 27's.
+    row(TASK, "others", Place::Under(SELECT), SELECT_OTHERS_REVISION),
+    // 39, Workflow #482 K1-L and 6b (contracts/resource-readings.md, "How many were passed over"
+    // and "A list that must be read whole"): a list reading's `passed_over_fact_key` and
+    // `on_unresolved`, the members of the object an operation's `read_list` holds, whatever they
+    // hold and in a pack of either mode (a list reading runs in both): every Runtime before it
+    // refuses either member's name at its declaration gate (`UnknownField` at
+    // `/operations/<i>/read_list/passed_over_fact_key` and `…/on_unresolved`), whose `read_list`
+    // object denies unknown members, and at its kernel's reader of `read_list`, which denies them
+    // too.
+    row(
+        TASK,
+        "passed_over_fact_key",
+        Place::Under("read_list"),
+        LIST_PASSED_OVER_REVISION,
+    ),
+    row(
+        TASK,
+        "on_unresolved",
+        Place::Under("read_list"),
+        LIST_PASSED_OVER_REVISION,
+    ),
+    // 39, Workflow #482 K1-S2 (contracts/selection-graph.md, "A second key for a passed-over
+    // end"): a select step's `on_empty.passed_over_key` and a mapping's `uncertain`, whatever they
+    // hold and in a pack of either mode: every Runtime before it refuses each name at its
+    // declaration gate, whose `on_empty` and mapping objects deny unknown members (`UnknownField`
+    // at `/operations/<i>/select/on_empty/passed_over_key` and at
+    // `/scheduling_outcome/mappings/<j>/uncertain`).
+    row(
+        TASK,
+        "passed_over_key",
+        Place::Under(ON_EMPTY),
+        PASSED_OVER_END_REVISION,
+    ),
+    row(
+        TASK,
+        "uncertain",
+        Place::Under(MAPPINGS),
+        PASSED_OVER_END_REVISION,
+    ),
+    // 41, #479 PERSON (contracts/package-reference.md, "Standard package root"): the word
+    // `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
+    // refuses as `malformed`, so the whole game root is `standard_pack_root_invalid` there.
+    holding(
+        INTERRUPTS,
+        "result",
+        Place::Under("interrupts"),
+        Holds::Text("person_required"),
+        PERSON_REQUIRED_REVISION,
+    ),
+    // 44, MAINT-HOLD (contracts/package-reference.md, "Standard package root"): the word
+    // `maintenance` of an `interrupts.json` entry's `result`, which every Runtime before it refuses
+    // as `malformed`, so the whole game root is `standard_pack_root_invalid` there.
+    holding(
+        INTERRUPTS,
+        "result",
+        Place::Under("interrupts"),
+        Holds::Text("maintenance"),
+        MAINTENANCE_REVISION,
+    ),
+    // 42 (contracts/selection-graph.md, "A scan that seeks its page", "The drag within the sought
+    // page"): a seek's `within_page`, the member of the object a scan's `seek` holds, whatever it
+    // holds and in a pack of either mode (a select step with a scan runs in both): every Runtime
+    // before it refuses the member at its kernel's reader of `seek`, which denies unknown members
+    // (`contained_task_program_invalid`).
+    row(
+        TASK,
+        "within_page",
+        Place::Under("seek"),
+        WITHIN_PAGE_REVISION,
+    ),
+    // 42, OCR-BAND (contracts/selection-graph.md, "A band of one line"): a shared read's lines that
+    // write `band_height`, the member of the object a `shared_ocr`'s `lines` holds, whatever it
+    // holds and in a pack of either mode: every Runtime before it refuses the member's name at its
+    // declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr/lines/band_height`),
+    // whose `lines` object denies unknown members, and so does its recognition pack's reader.
+    row(
+        TASK,
+        "band_height",
+        Place::Under("lines"),
+        LINE_BAND_REVISION,
+    ),
+    // 45, LINEAR-AGAIN (contracts/linear-steps.md, "Going again"): a task's `again`, the member of
+    // the task file itself, whatever it holds, in a pack whose control's `execution_mode` is
+    // `linear_steps`: every Runtime before it refuses the member's name at its declaration gate
+    // (`UnknownField` at `/again`), whatever it holds, in every pack. A page-graph task's `again`
+    // is refused by this build too (`again requires linear_steps`), so it needs nothing here.
+    when(
+        TASK,
+        "again",
+        Place::Top,
+        Condition::LinearSteps,
+        AGAIN_REVISION,
+    ),
+    // 46, READ-LOUD (contracts/resource-readings.md, "A list that must be read whole"): a list
+    // reading's `on_unresolved` holding the word `warn`, which every Runtime before it refuses at
+    // its declaration gate (`InvalidValue` at `/operations/<i>/read_list/on_unresolved`: it took the
+    // word `fail` alone), in a pack of either mode; `fail` and `null` keep row 39's revision. And a
+    // field list's `on_unresolved`, the member of an entry of a task file's `field_lists`, whatever
+    // it holds (`null` too), which every Runtime before it refuses at its declaration gate
+    // (`UnknownField` at `/field_lists/<i>/on_unresolved`), in a pack of either mode.
+    holding(
+        TASK,
+        "on_unresolved",
+        Place::Under("read_list"),
+        Holds::Text("warn"),
+        READ_LOUD_REVISION,
+    ),
+    row(
+        TASK,
+        "on_unresolved",
+        Place::Under("field_lists"),
+        READ_LOUD_REVISION,
+    ),
 ];
 
 /// What the rows read of the document they walk.
@@ -432,6 +970,7 @@ impl Row {
                 Holds::Anything => true,
                 Holds::Text(text) => member.as_str() == Some(text),
                 Holds::Object => member.is_object(),
+                Holds::EmptyArray => member.as_array().is_some_and(Vec::is_empty),
             }
             && match self.condition {
                 Condition::Always => true,
@@ -442,8 +981,12 @@ impl Row {
 }
 
 /// The `package` revision the zip's `entries` (its `interfaces.json` aside) need: the highest any
-/// entry needs, [`LINEAR_ENDINGS_REVISION`] when a pack declares an ending page
-/// ([`declares_linear_ending`]), [`PACKAGE_REVISION`] when nothing needs a later one.
+/// entry needs (a task file with a scan without an end, 18, [`scan_without_end`]; with a
+/// `repeated_anchor` layout's shared read, 20, [`anchored_shared_read`]; of a `linear_steps` pack,
+/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`], and with
+/// a select step's own `expect_identity`, 43, [`select_reads_its_own_identity`]),
+/// [`LINEAR_ENDINGS_REVISION`] when a pack declares an ending page ([`declares_linear_ending`]),
+/// [`PACKAGE_REVISION`] when nothing needs a later one.
 pub(crate) fn content_revision(entries: &BTreeMap<String, Vec<u8>>) -> u64 {
     let linear = linear_packs(entries);
     let masked = masked_templates(entries);
@@ -521,14 +1064,40 @@ fn entry_revision(
     if notice_relative_path(name).is_some() {
         return NOTICES_PACKAGE_REVISION;
     }
-    // `goals.json`, 14 since Workflow #463 V1 fix round 3 (`GOALS_PACKAGE_REVISION`): its name at
-    // the zip's root, as the installer's `place` reads it (`check_goals_declared`), whatever
-    // version it holds; a version 1 file is refused by the check (`goal_version_retired`).
+    // `goals.json`, 14 since Workflow #463 V1 fix round 3, 28 since Workflow #455 RR1
+    // (`GOALS_PACKAGE_REVISION`): its name at the zip's root, as the installer's `place` reads it
+    // (`check_goals_declared`), whatever version it holds; a version 1 or 2 file is refused by the
+    // check (`goal_version_retired`). Workflow #455 RR1: `goal-tables.json` 28 the same way
+    // (`GOAL_TABLES_PACKAGE_REVISION`); Workflow #455 RR4a: 32 when its document writes `names`
+    // (`GOAL_TABLE_NAMES_PACKAGE_REVISION`), a member every reader before it refuses as unknown,
+    // by the contract crate's one reading of the file's bytes, as `pack-catalog.json`'s version
+    // below.
     if name == STANDARD_PACK_GOALS_FILE {
         return GOALS_PACKAGE_REVISION;
     }
+    if name == STANDARD_PACK_GOAL_TABLES_FILE {
+        return goal_tables_package_revision(bytes);
+    }
+    // Workflow #477 PC-1 fix round 1: `pack-catalog.json`, 16 (`CATALOG_PACKAGE_REVISION`), by its
+    // name at the zip's root, so that an installer that knows no such root file refuses the zip at
+    // its `package` edge. Workflow #477 CV-1: 24 (`CATALOG_V2_PACKAGE_REVISION`) for a file of
+    // version 2, which an installer of an earlier build reads as `malformed`.
+    if name == STANDARD_PACK_CATALOG_FILE {
+        return catalog_package_revision(bytes);
+    }
     if name == STANDARD_PACK_INTERRUPTS_FILE {
         return document_revision(bytes, File::Interrupts, false, None);
+    }
+    // Workflow #479 APP-SYS: `applications.json`, 41 (`SYSTEM_APPLICATION_IDS_PACKAGE_REVISION`)
+    // when a server's entry writes `system_application_ids`, whatever it holds, read from its bytes
+    // by the contract crate's one reading, as `pack-catalog.json`'s version above; a table without
+    // it needs nothing of its own.
+    if name == STANDARD_PACK_APPLICATIONS_FILE {
+        return if applications_write_system_ids(bytes) {
+            SYSTEM_APPLICATION_IDS_PACKAGE_REVISION
+        } else {
+            PACKAGE_REVISION
+        };
     }
     let Some((pack, within)) = pack_entry(name) else {
         return PACKAGE_REVISION;
@@ -595,7 +1164,124 @@ fn document_revision(
     {
         revision = revision.max(LAYOUT_ANCHOR_REVISION);
     }
+    if file == File::Task && scan_without_end(&document) {
+        revision = revision.max(SCAN_WITHOUT_END_REVISION);
+    }
+    if file == File::Task && anchored_shared_read(&document) {
+        revision = revision.max(ANCHORED_SHARED_READ_REVISION);
+    }
+    if file == File::Task && linear && loop_opens_with_on_empty(&document) {
+        revision = revision.max(LOOP_ON_EMPTY_REVISION);
+    }
+    if file == File::Task && linear && select_reads_its_own_identity(&document) {
+        revision = revision.max(LINEAR_OWN_IDENTITY_REVISION);
+    }
+    if file == File::Control && variables_beside_irreversible(&document) {
+        revision = revision.max(IRREVERSIBLE_VARIABLES_REVISION);
+    }
     revision
+}
+
+/// Revision 23 (Workflow #455 G-SLx, register §1.501; contracts/component-interfaces.md, the
+/// `package` row 23): the control declaration `control` declares `variables` (the top-level member
+/// present, as row 14 reads it) and its `provides` holds an entry whose `irreversible` is `true`,
+/// a package every Runtime before 23 refuses at admission (`contained_task_control_invalid`,
+/// `reason=variables_on_irreversible json_pointer=/variables`: its reader refused any `variables`
+/// member, whatever it held, beside such a `provides`). A pack that declares no variable, or whose
+/// `provides` marks nothing irreversible, needs nothing here.
+fn variables_beside_irreversible(control: &Value) -> bool {
+    control.get(VARIABLES).is_some()
+        && control
+            .get(PROVIDES)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|provided| provided.get(IRREVERSIBLE).and_then(Value::as_bool) == Some(true))
+}
+
+/// Revision 20 (Workflow #463 SEL-2L, register §1.480; contracts/component-interfaces.md, the
+/// `package` row 20): the task file `task` declares a candidate layout of the kind
+/// `repeated_anchor` with a `shared_ocr`, which every Runtime before 20 refuses at its declaration
+/// gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr`), in a pack of any execution mode
+/// and a task of any schema. A `fixed_slots` layout's `shared_ocr` needs nothing here.
+fn anchored_shared_read(task: &Value) -> bool {
+    task.get(CANDIDATE_LAYOUTS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|layout| layout.get(KIND).and_then(Value::as_str) == Some(REPEATED_ANCHOR))
+        .any(|layout| layout.get(SHARED_OCR).is_some())
+}
+
+/// Revision 18 (Workflow #463 K-c, register §1.454; S2-9b, §1.458;
+/// contracts/component-interfaces.md, the `package` row 18): the task file `task` has an operation
+/// whose `select` holds a `scan` object that declares no `end` (absent or `null`, as the
+/// declaration gate reads it: K-c's `declares`), the scan of a select that scrolls straight to the
+/// item it wants. A Runtime before 18 requires `end` in its declaration gate in every pack,
+/// `linear_steps` or not, so the row has no condition on the execution mode. Whether the scan also
+/// declares `early_stop`, without which this build refuses it, is the declaration gate's.
+fn scan_without_end(task: &Value) -> bool {
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|operation| operation.get(SELECT))
+        .filter_map(|select| select.get(SCAN))
+        .filter_map(Value::as_object)
+        .any(|scan| scan.get(END).is_none_or(Value::is_null))
+}
+
+/// Revision 40 (Workflow #482 LOOP-EMPTY; contracts/component-interfaces.md, the `package` row 40;
+/// contracts/linear-steps.md, "A bounded loop", "A round"): the task file `task` declares a `loop`
+/// whose `first` names an element of its `operations` whose `select` holds an `on_empty` (absent or
+/// `null`, none, as the kernel's `Option` reads it): the select step that opens each round, whose
+/// empty decision then ends the run with that key. Every Runtime before 40 refuses such a package
+/// at admission (`contained_task_linear_invalid`, `reason=loop_select_on_empty`); its members are
+/// those of any select step, so no row of [`ROWS`] can tell it apart. The caller counts it in a
+/// `linear_steps` pack only, as row 33 counts `loop`; an `on_empty` of any other step keeps its
+/// revision.
+fn loop_opens_with_on_empty(task: &Value) -> bool {
+    let Some(first) = task
+        .get(LOOP)
+        .and_then(|declared| declared.get(LOOP_FIRST))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|operation| operation.get(OPERATION_ID).and_then(Value::as_str) == Some(first))
+        .filter_map(|operation| operation.get(SELECT))
+        .filter_map(|select| select.get(ON_EMPTY))
+        .any(|on_empty| !on_empty.is_null())
+}
+
+/// Revision 43 (LINEAR-IDENTITY; contracts/component-interfaces.md, the `package` row 43;
+/// contracts/linear-steps.md, "Select steps"): the task file `task` has an element of its
+/// `operations` whose `select` holds an object (row 13's select step) and whose
+/// `expect_after.expect_identity` names that element itself, its `choice_of` the element's `id`:
+/// the one `expect_identity` a `linear_steps` step plan admits from this revision on. Every Runtime
+/// before 43 refuses such a package at admission (`contained_task_linear_invalid`,
+/// `reason=expect_identity`); its members are those of a page graph's `expect_identity`, which
+/// every build reads, so no row of [`ROWS`] can tell it apart. The caller counts it in a
+/// `linear_steps` pack only; an `expect_identity` absent or `null`, one on any other step and a
+/// page-graph pack's keep their revision.
+fn select_reads_its_own_identity(task: &Value) -> bool {
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|operation| operation.get(SELECT).is_some_and(Value::is_object))
+        .any(|operation| {
+            let choice_of = operation
+                .get(EXPECT_AFTER)
+                .and_then(|expectation| expectation.get(EXPECT_IDENTITY))
+                .and_then(|identity| identity.get(CHOICE_OF))
+                .and_then(Value::as_str);
+            choice_of.is_some() && choice_of == operation.get(OPERATION_ID).and_then(Value::as_str)
+        })
 }
 
 /// Raises `revision` to what `value`, held by the member `holder`, and everything below it need.
@@ -624,11 +1310,11 @@ fn walk(context: &Context<'_>, value: &Value, holder: Option<&str>, revision: &m
 /// `repeated_anchor` layout whose anchor names one of `masked`, the template targets of its pack
 /// that declare a mask or scales ([`masked_templates`]), wherever in the pack they stand.
 fn layout_anchor_masked(task: &Value, masked: &BTreeSet<String>) -> bool {
-    task.get("candidate_layouts")
+    task.get(CANDIDATE_LAYOUTS)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|layout| layout.get("kind").and_then(Value::as_str) == Some("repeated_anchor"))
+        .filter(|layout| layout.get(KIND).and_then(Value::as_str) == Some(REPEATED_ANCHOR))
         .filter_map(|layout| layout.get("anchor").and_then(Value::as_str))
         .any(|anchor| masked.contains(anchor))
 }

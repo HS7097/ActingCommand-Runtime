@@ -384,11 +384,15 @@ jobs:
             throw "outcome_release_gate_failed: outcome-guard release $release exited with code $LASTEXITCODE"
           }
 
+      # Workflow #479 ACIB-0: acib is left out of this cargo run, so its dependencies take no part
+      # in the feature resolution of the Runtime and Tools executables; they are built exactly as
+      # they were before acib joined the workspace. acib is built in a run of its own below.
       - name: Build Windows executables
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           & cargo build --locked --release --target x86_64-pc-windows-msvc `
+            --workspace --exclude actingcommand-ios-bridge `
             --bin actingcommand-actingd `
             --bin actingwatch `
             --bin actingcommand-mcp-entry-g2 `
@@ -399,6 +403,94 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "executable cargo build failed with exit code $LASTEXITCODE"
           }
+
+      # Workflow #479 ACIB-0: acib, the iOS device bridge, is built in a cargo run of its own (see
+      # above). Since 0.12.111 every build builds it, a release's too, and the Tools artifact
+      # carries it, installed as <install root>\tools\acib.exe, where the Runtime's capture of an
+      # iOS handset and the Lab run it (`acib_path`), with its third-party notices beside it.
+      - name: Build acib
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & cargo build --locked --release --target x86_64-pc-windows-msvc `
+            --package actingcommand-ios-bridge `
+            --bin acib
+          if ($LASTEXITCODE -ne 0) {
+            throw "acib cargo build failed with exit code $LASTEXITCODE"
+          }
+
+      # Workflow #479 (since 0.12.111): acib's third-party notices, acib-third-party-notices.md. The
+      # head is the file of that name in distribution/windows; the build appends one table row per
+      # crates.io package `cargo tree` resolves for acib on this target (normal and build edges),
+      # from Cargo.lock and the packages the build above fetched: no other tool, no download. Each
+      # row is a name, a version and the license the package's manifest declares; the workspace's
+      # own crates are left out, a package from any other source or without a license fails the
+      # step, and no row carries a path of this machine.
+      - name: Write acib's third-party notices
+        id: acib_notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $noticesName = 'acib-third-party-notices.md'
+          $outDir = Join-Path $env:RUNNER_TEMP 'acib-notices'
+          New-Item -ItemType Directory -Path $outDir | Out-Null
+          $lines = @(& cargo tree --package actingcommand-ios-bridge --target x86_64-pc-windows-msvc `
+            --edges 'normal,build' --locked --offline --prefix none --format '{p}|{l}')
+          if ($LASTEXITCODE -ne 0) {
+            throw "acib_notices_failed: cargo tree exited $LASTEXITCODE"
+          }
+          $rows = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
+          $left = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+          foreach ($line in $lines) {
+            # A package printed before ends in ' (*)'; ' (proc-macro)' marks a procedural macro.
+            $text = ([string]$line).TrimEnd()
+            if ($text.EndsWith(' (*)', [StringComparison]::Ordinal)) {
+              $text = $text.Substring(0, $text.Length - 4)
+            }
+            $text = $text.Replace(' (proc-macro)', '')
+            if ($text.Length -eq 0 -or $text -cmatch '\A\[(build-|dev-)?dependencies\]\z') {
+              continue
+            }
+            $match = [regex]::Match($text, '\A(?<name>[A-Za-z0-9_-]+) v(?<version>[0-9A-Za-z.+-]+)(?<source>[^|]*)\|(?<license>.*)\z')
+            if (-not $match.Success) {
+              throw "acib_notices_failed: cargo tree printed a line this step does not read: $text"
+            }
+            $name = $match.Groups['name'].Value
+            $version = $match.Groups['version'].Value
+            $source = $match.Groups['source'].Value
+            $license = $match.Groups['license'].Value.Trim()
+            if ($source.Length -ne 0) {
+              # Only a package of the default registry prints no source; a path is a workspace crate.
+              if ($source -cmatch '\A \((?:[A-Za-z]:\\|/)') {
+                [void]$left.Add($name)
+                continue
+              }
+              throw "acib_notices_failed: $name $version is not a crates.io package (source$source)"
+            }
+            if ($license.Length -eq 0 -or $license.Contains('|')) {
+              throw "acib_notices_failed: $name $version declares no license expression this table can hold: '$license'"
+            }
+            $row = "| $name | $version | $license |"
+            $key = "$name $version"
+            if ($rows.ContainsKey($key) -and $rows[$key] -cne $row) {
+              throw "acib_notices_failed: $key is printed with two licenses"
+            }
+            $rows[$key] = $row
+          }
+          if ($rows.Count -eq 0) {
+            throw 'acib_notices_failed: cargo tree printed no crates.io package'
+          }
+          $head = [IO.File]::ReadAllText((Join-Path $PWD "distribution/windows/$noticesName")).Replace("`r`n", "`n").TrimEnd([char]10)
+          if (-not $head.EndsWith("`n|---|---|---|", [StringComparison]::Ordinal)) {
+            throw "acib_notices_failed: distribution/windows/$noticesName does not end with the table's header"
+          }
+          $text = $head + "`n" + (@($rows.Values) -join "`n") + "`n"
+          [IO.File]::WriteAllText((Join-Path $outDir $noticesName), $text, [Text.UTF8Encoding]::new($false))
+          Write-Host "acib notices: $($rows.Count) crates.io packages; workspace crates left out: $(@($left) -join ', ')"
+          Write-Host (@($rows.Values) -join "`n")
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "acib_notices_dir=$outDir"
+          $global:LASTEXITCODE = 0
 
       - name: Test Windows artifact tooling
         shell: pwsh
@@ -641,6 +733,7 @@ jobs:
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
           TREE_SHA: ${{ steps.checkout.outputs.tree_sha }}
           PLATFORM_TOOLS_DIR: ${{ steps.platform_tools.outputs.platform_tools_dir }}
+          ACIB_NOTICES_DIR: ${{ steps.acib_notices.outputs.acib_notices_dir }}
         run: |
           $ErrorActionPreference = 'Stop'
           $targetTriple = 'x86_64-pc-windows-msvc'
@@ -670,16 +763,23 @@ jobs:
             'RELEASE-NOTES.md'
           )
           # Workflow #434 LAB-5G6: the Lab's MCP server and the MCP entry's second generation, in
-          # platform-tools-v3; New-BuildManifest below lists every file of $toolFiles. Workflow #434
-          # LAB-7: the first entry actingcommand-mcp-entry.exe left the list.
+          # platform-tools-v3; New-BuildManifest below lists every file of $toolFiles. Workflow #479
+          # (since 0.12.111): and acib, the iOS device bridge, with its third-party notices, which
+          # the step before wrote. Workflow #434 LAB-7: the first entry actingcommand-mcp-entry.exe
+          # left the list.
           $toolFiles = @(
             'actinglab.exe',
             'actingledger.exe',
             'actingcommand-vision-provider-check.exe',
             'actingwatch.exe',
             'actinglab-mcp.exe',
-            'actingcommand-mcp-entry-g2.exe'
+            'actingcommand-mcp-entry-g2.exe',
+            'acib.exe'
           )
+          $acibNoticeFiles = @('acib-third-party-notices.md')
+          if (-not $env:ACIB_NOTICES_DIR) {
+            throw "acib's third-party notices are missing"
+          }
           # Workflow #337: the official platform-tools files the fetch step verified, under platform-tools/.
           $platformToolsFiles = @(
             (Get-Content -LiteralPath 'scripts/windows-tools/windows-tool-sources.v1.json' -Raw |
@@ -713,7 +813,7 @@ jobs:
           if ($interfaces.schema_version -cne 'actingcommand.component-interfaces.v1') {
             throw "component-interfaces.json: schema_version is not actingcommand.component-interfaces.v1: $($interfaces.schema_version)"
           }
-          foreach ($name in @('actingd-config', 'install-selection', 'install-control', 'install-cli', 'ledger', 'runtime-client', 'package', 'runtime-outcomes')) {
+          foreach ($name in @('actingd-config', 'install-selection', 'install-control', 'ledger', 'runtime-client', 'package', 'runtime-outcomes')) {
             $range = @($interfaces.speaks.$name)
             if ($range.Count -ne 2 -or @($range | Where-Object { "$_" -cnotmatch '\A[0-9]+\z' }).Count -ne 0 -or
                 [int64]"$($range[0])" -gt [int64]"$($range[1])") {
@@ -825,6 +925,7 @@ jobs:
           }
           Write-Host "defaults digest check: $shippedDefaults"
           Copy-BuildFiles -Names $toolFiles -Destination $toolsDir
+          Copy-BuildFiles -Names $acibNoticeFiles -SourceDirectory $env:ACIB_NOTICES_DIR -Destination $toolsDir
           New-Item -ItemType Directory -Path (Join-Path $toolsDir 'platform-tools') | Out-Null
           Copy-BuildFiles -Names $platformToolsFiles -SourceDirectory $env:PLATFORM_TOOLS_DIR -Destination $toolsDir
           New-BuildManifest `
@@ -835,7 +936,7 @@ jobs:
           New-BuildManifest `
             -ArtifactName $toolsArtifactName `
             -Directory $toolsDir `
-            -Names ($toolFiles + $platformToolsFiles) `
+            -Names ($toolFiles + $acibNoticeFiles + $platformToolsFiles) `
             -PlatformToolsLayout
           foreach ($directory in @($runtimeDir, $toolsDir)) {
             $written = (Get-Content -LiteralPath (Join-Path $directory 'BUILD-MANIFEST.json') -Raw |
@@ -850,6 +951,58 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "runtime_artifact_dir=$runtimeDir"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tools_artifact_name=$toolsArtifactName"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tools_artifact_dir=$toolsDir"
+
+      # Workflow #479 (since 0.12.111): every build, a pull request's as a release's, checks that
+      # the staged Tools artifact holds acib.exe and acib-third-party-notices.md, both listed in its
+      # BUILD-MANIFEST.json, and that the notices hold the row of `idevice`, the provenance of its
+      # module read at the tag that row's version names, and no path of this machine.
+      - name: Check acib and its notices in the Tools artifact
+        shell: pwsh
+        env:
+          TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = $env:TOOLS_ARTIFACT_DIR
+          if (-not $dir) {
+            throw 'acib_release_check_failed: the stage step named no Tools artifact folder'
+          }
+          $noticesName = 'acib-third-party-notices.md'
+          $listed = @((Get-Content -LiteralPath (Join-Path $dir 'BUILD-MANIFEST.json') -Raw |
+            ConvertFrom-Json -Depth 20).files | ForEach-Object { [string]$_.path })
+          foreach ($name in @('acib.exe', $noticesName)) {
+            $path = Join-Path $dir $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "acib_release_check_failed: the Tools artifact holds no $name"
+            }
+            if ($listed -cnotcontains $name) {
+              throw "acib_release_check_failed: the Tools BUILD-MANIFEST.json does not list $name"
+            }
+          }
+          $notices = [IO.File]::ReadAllText((Join-Path $dir $noticesName))
+          $row = [regex]::Match($notices, '(?m)^\| idevice \| (?<version>[^ |\n]+) \| [^|\n]+ \|$')
+          if (-not $row.Success) {
+            throw "acib_release_check_failed: $noticesName has no row of idevice"
+          }
+          $tag = "v$($row.Groups['version'].Value)"
+          if (-not $notices.Contains("``$tag``") -or
+              -not $notices.Contains("`n// Jackson Coxson`n// Ported from pymobiledevice3`n")) {
+            throw "acib_release_check_failed: $noticesName does not carry the provenance of idevice's core_device module read at the tag $tag"
+          }
+          $roots = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:RUNNER_TOOL_CACHE, $env:USERPROFILE,
+            $env:HOME, $env:CARGO_HOME, $env:RUSTUP_HOME) | Where-Object { $_ }
+          foreach ($root in $roots) {
+            foreach ($form in @($root, $root.Replace('\', '/'))) {
+              if ($notices.IndexOf($form, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "acib_release_check_failed: $noticesName names a path of this machine"
+              }
+            }
+          }
+          $drive = [regex]::Match($notices, '(?<![A-Za-z0-9])[A-Za-z]:[\\/]')
+          if ($drive.Success) {
+            throw "acib_release_check_failed: $noticesName holds a path ($($drive.Value) at offset $($drive.Index))"
+          }
+          $count = @([regex]::Matches($notices, '(?m)^\| (?!Package \|)[^|\n]+ \| [^|\n]+ \| [^|\n]+ \|$')).Count
+          Write-Host "acib release check: acib.exe and $noticesName listed and staged; $count package rows, idevice at $tag"
 
       - name: Watchdog smoke
         if: ${{ steps.boot_smoke.outputs.boot == 'ok' }}
@@ -1002,6 +1155,17 @@ jobs:
           }
           # The runner ends the step with the last native exit code; every one above was checked.
           $global:LASTEXITCODE = 0
+
+      # Workflow #479 ACIB-0: acib also as an artifact of its own (acib-<sha>), as before; since
+      # 0.12.111 the Tools artifact and a release's Tools zip carry the same file.
+      - name: Upload acib artifact
+        if: ${{ !inputs.release_tag }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: acib-${{ steps.source.outputs.source_sha }}
+          path: target/x86_64-pc-windows-msvc/release/acib.exe
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
 
       # Actions artifacts are acceptance builds only; a release run publishes the Release instead
       # (and keeps the files it publishes, last step below).

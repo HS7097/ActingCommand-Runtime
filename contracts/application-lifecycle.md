@@ -24,7 +24,18 @@ do not keep one geometry (`recognition_sample_geometry_changed`: a target consen
 both sides of the change) ends as a frame that did not confirm the step, in a page graph's step
 confirmation and in a step plan's wait after an input or an application effect, and the wait
 takes its next observation in the same window, after the same pause; a window it spends ends
-the wait with the wait's own code, as before.
+the wait with the wait's own code, as before. A phone's frames turn instead of moving display
+(Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's ruling of 12-02): behind a landscape
+application its screen is its home screen, upright, and an application a `launch` or a `restart`
+has just started turns it a moment later. So the arrival wait after a `launch` or a `restart`
+(a page graph's step confirmation of such a step, a step plan's wait after it), and only it, takes
+a frame the frame gate refuses as turned upright (`display_map_unresolved`,
+`orientation_mismatch`, `display_map_build`) as HS-5d's: a frame that did not confirm the step,
+the next observation in the same window after the same pause, a spent window ending the wait
+with its own code and limit (`page_confirmation_failed`,
+`contained_task_linear_application_unconfirmed`), the gate's code neither the code nor a cause.
+After an input, at the entry and in every other wait such a frame still ends the run
+([display-adapter.md](display-adapter.md) section 8, "The frame gate").
 
 (MAPP, not built yet; Workflow #437, [device-group.md](device-group.md).) Several instances may
 declare one device as a device group. Each is still one application, and everything above and
@@ -33,7 +44,9 @@ member's input with that member's application. In a group of several, before a m
 before every start of a member's application, the Runtime makes the switch: it stops the
 application of the member in front (or of every other member when the front is no member's) and
 runs the member's startup package to its home ("The switch before a run" there). So at most one
-member's application is alive on a device. A group of one is today's instance, byte for byte.
+member's application is alive on a device. A group of one is today's instance, byte for byte, but
+the switch before a run of an iOS handset alone and (since 0.12.146) of an instance alone that
+declares a startup package ("The startup package hook" below).
 
 Before the application write, Host holds the instance's existing admission mutex
 and prepares its retained Session through the original resource-close owner. A
@@ -153,8 +166,12 @@ Before any pointer input (`tap`, `long_tap`, `swipe`, `single_touch_drag_with_ve
 foreground package through ADB and compares it with the instance's `application_id`. The check
 sits in the single input choke point (`HostShared::input`, after the input-frame resolution and
 before the input is prepared), so one check covers the adb and the Nemu touch backends alike, for
-client `Input` requests and for every step of a contained task. `key`, `text` and `reset` inputs
-and fixture instances are not gated.
+client `Input` requests and for every step of a contained task. Since Workflow #463 KB-1
+(0.12.69, `v012-register.md` §1.447) a `key` input passes the same gate as a tap: a package's key
+step and the Lab's `key` alike. So an agent cannot leave another application with the back key:
+a `key back` while another package is in front is refused `application_not_foreground` (or
+`application_foreground_unknown`), nothing sent. `text` and `reset` inputs and fixture instances
+are not gated.
 
 - Query: `adb -s <serial> shell "{ dumpsys activity activities; echo ac_dumpsys_rc=$?; } | grep -e topResumedActivity= -e ResumedActivity: -e ac_dumpsys_rc="`
   (filtered on the device; a missing or non-integer `ac_dumpsys_rc=` status and a non-zero
@@ -340,6 +357,21 @@ connection, origin `(Agent, Adapter)`, hash admission, no lease of its own and t
 `task.*` chain. A configured package is always invoked; no configuration, `stop`, a failed action, or an
 instance found already running at daemon startup pull nothing.
 
+The host also runs it by itself in three more places, each named where it is built: the idle
+action's wake ([runtime-config.md](runtime-config.md), "The `idle` section"), the switch
+before a run of a member of a device group of several or of an iOS handset
+([device-group.md](device-group.md), "The switch before a run", "An iOS handset alone"), and
+(SWITCH-LONE, since 0.12.146; the coordinator's ruling of 12-08) the switch before a run of any
+instance alone on its device that declares a startup package: before each run the policy
+dispatches (a fact refresh's included; a person's direct run takes none) the host reads the
+application in front once, and when it is not the instance's own it records the package read as
+`application.foreground`, runs the startup package on the run's key (renewed first to the startup
+run's own lease time when less is left) and the run goes on after it
+([device-group.md](device-group.md), "An instance alone that declares a startup package"). Seen
+with 0.12.144: the owner used the emulator by hand and left the application in the background,
+and every scheduled run after that was refused by the foreground gate with nothing to bring the
+application back.
+
 The package runs only after ADB is ready: the worker probes the ADB baseline once more
 before admission, and a failed probe is `startup_package_adb_not_ready`
 (`backend_operation_failed`), recorded before the run; the claim's key is then released. A
@@ -354,6 +386,14 @@ before the run as `runtime.failed` (category `startup_package`, stage
 `runtime_lifecycle_operation_cleanup`) under the instance and the causation id. Failures after
 admission are the ordinary contained task failures (`task.failed`, lease
 release, `runtime.failed` on the cleanup path).
+
+#503 UPD-START (since 0.12.122): a successful run of the instance's startup package, however it
+started (an emulator start or restart, a direct run of the package, the switch before a run, a
+ladder rung), records the instance's `health.application.update_required` false before its
+terminal when it is true, as a store update package's own run does
+([instance-fact-store.md](instance-fact-store.md), "Application update facts"). The run's
+package is the startup package when its path and the configured one resolve to one location; a
+copy elsewhere is not.
 
 (MAPP, not built yet; [device-group.md](device-group.md).) Every member of a device group of
 several declares a startup package (`device_group_config_invalid`, `startup_package_missing`,

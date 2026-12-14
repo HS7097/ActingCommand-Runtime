@@ -40,6 +40,14 @@ mod gate_429_r0c;
 mod gate_429_r7a;
 // Workflow #434 LAB-6S1a: a Lab session's initiator in the handshake, its echo and its reconnects.
 mod gate_434_lab6s1a;
+// #480 PG-2d (register §1.481): the resume calls return the receipt's outcome beside the result.
+mod gate_480_pg2d;
+// Workflow #455 RR4b-1 (register §1.557): the goal page in pages, `runtime-client` 15.
+mod gate_455_rr4b1;
+// Workflow #503 FACT-P (register §1.563): the instance fact read in pages, `runtime-client` 16.
+mod gate_503_factp;
+// POOL-VIEW: an application's pools read now, `runtime-client` 23.
+mod gate_pool_view;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,

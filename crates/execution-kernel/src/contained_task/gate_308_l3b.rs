@@ -27,6 +27,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
+// SETTLE-PAIR: a viewport's two captures agree when their core anchors pair one to one within the
+// tolerance, on this gate's strip along x.
+mod settle_pair;
+
 const FRAME: (u32, u32) = (600, 400);
 const ACROSS: [i32; 3] = [20, 140, 260];
 
@@ -127,6 +131,8 @@ fn view(cards: &[Card], offset: i32, start: bool, end: bool) -> View {
                     } else {
                         CandidateFeatureMap::new()
                     },
+                    passed_over: false,
+                    name_read: None,
                 }
             })
         })

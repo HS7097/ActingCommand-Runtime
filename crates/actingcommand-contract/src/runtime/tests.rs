@@ -367,19 +367,20 @@ fn runtime_lifecycle_causes_roundtrip_and_project() {
     let mut overflow = recovery.clone();
     overflow.steps.resize(8, recovery.steps[0].clone());
     assert!(overflow.validate().is_err());
+    // NATIVE-DETAIL (N7): a constructor cleans these texts, so only a value read back holds them,
+    // and the check refuses it.
     for invalid in [
         "x".repeat(1025),
         "token=private".to_owned(),
         "bad\0detail".to_owned(),
     ] {
-        assert!(
-            sanitize(
-                lifecycle
-                    .clone()
-                    .with_native_detail(Some(LifecycleNativeDetail::new(invalid, false)))
-            )
-            .is_err()
-        );
+        let read_back: LifecycleNativeDetail = serde_json::from_value(serde_json::json!({
+            "text": invalid,
+            "truncated": false,
+            "declared_sensitivity": "sensitive"
+        }))
+        .expect("a native detail as a record holds it");
+        assert!(sanitize(lifecycle.clone().with_native_detail(Some(read_back))).is_err());
     }
     let old = EventDraft::new(
         ids.mint_event_id().expect("old event"),
@@ -3124,4 +3125,338 @@ fn a4_contained_task_results_name_their_end_task_result() {
             .expect("cancellation status decodes"),
         cancelled
     );
+}
+
+/// Workflow #437 G1 fix round 2 (register §1.433; `runtime-client` 10): the status member
+/// `device_held` round-trips in its instance's row of a `Status` result, and a row without it has
+/// no `device_held` key; an unknown member of it, and a word other than `close_unconfirmed`, are
+/// refused.
+#[test]
+fn g1_status_device_held_round_trips_and_is_strict() {
+    let ids = issuer();
+    let owner_epoch = *ids.mint_owner_epoch().expect("owner epoch").transport();
+    let instance = |alias: &str| {
+        RuntimeInstanceStatus::new(
+            alias,
+            *ids.mint_instance_id().expect("instance id").transport(),
+            false,
+            0,
+            false,
+            false,
+            false,
+        )
+        .expect("instance status")
+    };
+    let held = InstanceDeviceHeld {
+        device_group_wait: DeviceHeldWait::CloseUnconfirmed,
+        alias: "node.a".to_owned(),
+    };
+    let status = RuntimeControlPlaneStatus::new(
+        owner_epoch,
+        vec![
+            instance("node.a"),
+            instance("node.b").with_device_held(Some(held.clone())),
+        ],
+    )
+    .expect("status");
+    let result = RuntimeResult::Status { status };
+    let encoded = serde_json::to_value(&result).expect("status encodes");
+    let decoded: RuntimeResult = serde_json::from_value(encoded.clone()).expect("status decodes");
+    assert_eq!(decoded, result);
+    let rows = encoded["status"]["instances"]
+        .as_array()
+        .expect("instance rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["instance_alias"], serde_json::json!("node.a"));
+    assert!(rows[0].get("device_held").is_none(), "{encoded}");
+    assert_eq!(rows[1]["instance_alias"], serde_json::json!("node.b"));
+    assert_eq!(
+        rows[1]["device_held"],
+        serde_json::json!({"device_group_wait": "close_unconfirmed", "alias": "node.a"})
+    );
+    let RuntimeResult::Status { status } = decoded else {
+        panic!("a status result");
+    };
+    status.validate().expect("status validates");
+    assert_eq!(status.instances()[0].device_held(), None);
+    assert_eq!(status.instances()[1].device_held(), Some(&held));
+
+    let mut unknown = encoded.clone();
+    unknown["status"]["instances"][1]["device_held"]["unknown_member"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<RuntimeResult>(unknown).is_err());
+    let mut word = encoded;
+    word["status"]["instances"][1]["device_held"]["device_group_wait"] =
+        serde_json::json!("fenced");
+    assert!(serde_json::from_value::<RuntimeResult>(word).is_err());
+}
+
+/// #480 PG-2c (register §1.472; `runtime-client` 12): `PauseScheduling.pause_mode` is `stand` when
+/// absent (the request of a client of revision 11 or lower), each of its two words decodes, it is
+/// written on every request, and a word outside the pair is refused.
+#[test]
+fn pg2c_pause_mode_is_stand_when_absent_and_a_closed_pair() {
+    let operation = |mode: Option<&str>| {
+        let mut wire = serde_json::json!({
+            "operation": "pause_scheduling",
+            "scope": {"kind": "instance", "instance_alias": "node.a"},
+            "pause_reason": "operator",
+            "drain_timeout_ms": 1_000,
+        });
+        if let Some(mode) = mode {
+            wire["pause_mode"] = serde_json::json!(mode);
+        }
+        serde_json::from_value::<RuntimeOperation>(wire)
+    };
+    let mode_of = |decoded: RuntimeOperation| match decoded {
+        RuntimeOperation::PauseScheduling { pause_mode, .. } => pause_mode,
+        other => panic!("a pause: {other:?}"),
+    };
+    assert_eq!(
+        mode_of(operation(None).expect("absent")),
+        SchedulingPauseMode::Stand
+    );
+    assert_eq!(
+        mode_of(operation(Some("stand")).expect("stand")),
+        SchedulingPauseMode::Stand
+    );
+    let hold = operation(Some("quiet_or_lift")).expect("quiet_or_lift");
+    hold.validate().expect("a valid pause");
+    assert_eq!(
+        serde_json::to_value(&hold).expect("encodes")["pause_mode"],
+        serde_json::json!("quiet_or_lift")
+    );
+    assert_eq!(mode_of(hold), SchedulingPauseMode::QuietOrLift);
+    assert!(operation(Some("lift")).is_err(), "a word outside the pair");
+}
+
+/// HOLD-WAIT T5 (`runtime-client` 24; `contracts/scheduling-pause.md`, "Operations and origin
+/// gate"): the Runtime takes every drain the configuration key `install.stop.drain_timeout_ms`
+/// allows (`1_000..=3_600_000`), in either mode, and refuses one millisecond past either bound;
+/// the mode's two words are revision 12's, written as before, so a client of revision 12 to 23
+/// reads and writes them unchanged. The player hold keeps its own bound, `600_000`.
+#[test]
+fn hold_wait_t5_the_runtime_takes_every_drain_the_install_key_allows() {
+    assert_eq!(MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, 1_000);
+    assert_eq!(MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, 3_600_000);
+    assert_eq!(
+        super::player_hold::MAX_PLAYER_HOLD_DRAIN_TIMEOUT_MS,
+        600_000,
+        "the player hold's bound stays"
+    );
+    let operation = |drain_timeout_ms: u64, mode: &str| {
+        serde_json::from_value::<RuntimeOperation>(serde_json::json!({
+            "operation": "pause_scheduling",
+            "scope": {"kind": "instance", "instance_alias": "node.a"},
+            "pause_reason": "lab-place-1",
+            "drain_timeout_ms": drain_timeout_ms,
+            "pause_mode": mode,
+        }))
+        .expect("a pause decodes")
+    };
+    for mode in ["stand", "quiet_or_lift"] {
+        for taken in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+            600_001,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        ] {
+            let pause = operation(taken, mode);
+            pause
+                .validate()
+                .unwrap_or_else(|error| panic!("{mode} {taken}: {error:?}"));
+            assert_eq!(
+                serde_json::to_value(&pause).expect("encodes")["pause_mode"],
+                serde_json::json!(mode),
+                "the word as revision 12 writes it"
+            );
+        }
+        for refused in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS - 1,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS + 1,
+        ] {
+            assert_eq!(
+                operation(refused, mode)
+                    .validate()
+                    .expect_err("out of bounds")
+                    .code()
+                    .as_str(),
+                "invalid_scheduling_pause_drain_timeout",
+                "{mode} {refused}"
+            );
+        }
+    }
+}
+
+/// #480 PG-2c (register §1.472; `runtime-client` 12): a reader of revision 12 reads the instance
+/// pause's `pause_mode` and `in_the_way` in a `Status` result; a pause without them has neither
+/// key (what a reader of revision 11 reads); a word outside `pause_obstacle` is refused at the
+/// decode, a word twice and anything in the way of a `released` pause by the check.
+#[test]
+fn pg2c_status_pause_members_round_trip_and_are_strict() {
+    let ids = issuer();
+    let owner_epoch = *ids.mint_owner_epoch().expect("owner epoch").transport();
+    let pause = |stage: InstancePauseStage, in_the_way: Vec<PauseObstacle>| InstancePauseState {
+        revision: 1,
+        pause_reason: SchedulingPauseReason::new("operator").expect("reason"),
+        since_unix_ms: 10,
+        stage,
+        pause_mode: (!in_the_way.is_empty()).then_some(SchedulingPauseMode::Stand),
+        in_the_way,
+    };
+    let instance = |alias: &str, held: InstancePauseState| {
+        RuntimeInstanceStatus::new(
+            alias,
+            *ids.mint_instance_id().expect("instance id").transport(),
+            false,
+            0,
+            false,
+            false,
+            false,
+        )
+        .and_then(|status| status.with_pause(Some(held)))
+        .expect("instance status")
+    };
+    let standing = pause(
+        InstancePauseStage::Paused,
+        vec![PauseObstacle::Lease, PauseObstacle::QueuedEntry],
+    );
+    let status = RuntimeControlPlaneStatus::new(
+        owner_epoch,
+        vec![
+            instance("node.a", pause(InstancePauseStage::Released, Vec::new())),
+            instance("node.b", standing.clone()),
+        ],
+    )
+    .expect("status");
+    let result = RuntimeResult::Status { status };
+    let encoded = serde_json::to_value(&result).expect("status encodes");
+    let decoded: RuntimeResult = serde_json::from_value(encoded.clone()).expect("status decodes");
+    assert_eq!(decoded, result);
+    let rows = encoded["status"]["instances"]
+        .as_array()
+        .expect("instance rows");
+    let quiet = rows[0]["pause"].as_object().expect("node.a's pause");
+    assert!(
+        !quiet.contains_key("pause_mode") && !quiet.contains_key("in_the_way"),
+        "{encoded}"
+    );
+    assert_eq!(rows[1]["pause"]["pause_mode"], serde_json::json!("stand"));
+    assert_eq!(
+        rows[1]["pause"]["in_the_way"],
+        serde_json::json!(["lease", "queued_entry"])
+    );
+
+    let mut word = encoded;
+    word["status"]["instances"][1]["pause"]["in_the_way"] = serde_json::json!(["in_the_way"]);
+    assert!(serde_json::from_value::<RuntimeResult>(word).is_err());
+    let twice = pause(
+        InstancePauseStage::Paused,
+        vec![PauseObstacle::Lease, PauseObstacle::Lease],
+    );
+    assert!(twice.validate().is_err(), "a word twice");
+    let released = pause(
+        InstancePauseStage::Released,
+        vec![PauseObstacle::ContainedRun],
+    );
+    assert!(
+        released.validate().is_err(),
+        "nothing in the way once released"
+    );
+    standing.validate().expect("a standing pause");
+}
+
+/// #480 PG-2c fix round 3: the completed receipt of a resume of `scope` with `selfcheck`, as the
+/// Runtime builds it.
+fn resumed_receipt(
+    scope: &SchedulingPauseScope,
+    selfcheck: Option<SchedulingResumeSelfCheck>,
+) -> RuntimeContractResult<RuntimeReceipt> {
+    RuntimeReceipt::success(
+        &request(RuntimeOperation::ResumeScheduling {
+            scope: scope.clone(),
+            expected: None,
+            person_dealt_with: false,
+        }),
+        RuntimeReceiptState::Completed,
+        None,
+        RuntimeResult::SchedulingResumed {
+            scope: scope.clone(),
+            revision: 2,
+            selfcheck,
+        },
+    )
+}
+
+/// #480 PG-2c fix round 3 (the coordinator's ruling: the rule stays as v0.12.72 has it): an
+/// instance resume always carries a self-check, so a completed receipt of one without it is still
+/// refused (`invalid_scheduling_pause_receipt`), as every client of an earlier build refuses it.
+#[test]
+fn pg2c_fix3_an_instance_resume_without_a_selfcheck_is_still_refused() {
+    let instance = SchedulingPauseScope::Instance {
+        instance_alias: "node.a".to_owned(),
+    };
+
+    let refused = resumed_receipt(&instance, None).expect_err("an instance resume without one");
+
+    assert_eq!(
+        refused.code().as_str(),
+        "invalid_scheduling_pause_receipt",
+        "{refused:?}"
+    );
+}
+
+/// #480 PG-2c fix round 3 (`contracts/scheduling-pause.md`, "Resume"): the self-check of a resume
+/// that ran no reconnect, both sides `ok: false` with no values and no `failure_code`, validates;
+/// the completed receipt of an instance resume that carries it with
+/// `scheduling_resume_without_reconnect` as its success code's cause
+/// (`RuntimeReceipt::scheduling_resumed`) validates and carries that cause.
+#[test]
+fn pg2c_fix3_a_resume_without_a_reconnect_says_so_on_its_receipt() {
+    let instance = SchedulingPauseScope::Instance {
+        instance_alias: "node.a".to_owned(),
+    };
+    let selfcheck = SchedulingResumeSelfCheck {
+        capture: SchedulingResumeCaptureCheck {
+            ok: false,
+            width: None,
+            height: None,
+            capture_backend: None,
+        },
+        touch: SchedulingResumeTouchCheck {
+            ok: false,
+            backend: None,
+            max_x: None,
+            max_y: None,
+            invasive: false,
+        },
+        failure_code: None,
+    };
+
+    selfcheck
+        .validate()
+        .expect("the self-check of no reconnect");
+    let receipt = RuntimeReceipt::scheduling_resumed(
+        &request(RuntimeOperation::ResumeScheduling {
+            scope: instance.clone(),
+            expected: None,
+            person_dealt_with: false,
+        }),
+        RuntimeResult::SchedulingResumed {
+            scope: instance,
+            revision: 2,
+            selfcheck: Some(selfcheck),
+        },
+        Some(crate::outcome::Outcome::relayed(
+            "scheduling_resume_without_reconnect",
+        )),
+    )
+    .expect("the receipt of a resume without a reconnect");
+    let [cause] = receipt.outcome().causes() else {
+        panic!("one cause: {receipt:?}");
+    };
+    assert_eq!(
+        cause.outcome().code().as_str(),
+        "scheduling_resume_without_reconnect",
+        "{receipt:?}"
+    );
+    assert!(resumed_receipt(&SchedulingPauseScope::Global, None).is_ok());
 }

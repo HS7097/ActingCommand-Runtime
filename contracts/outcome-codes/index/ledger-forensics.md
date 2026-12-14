@@ -15,7 +15,7 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `effective_configuration_source_links_mismatch` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration source links mismatch. |
 | `effective_configuration_source_missing` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration source missing. |
 | `frame_stat_failed` | error | none | 0.12.0 | active | pending | TBD | The frame listing (actingledger frames, Workflow #375 R5e) could not stat a frame's file at its object key for a reason other than its absence. |
-| `frame_switches_unavailable` | error | none | 0.12.0 | active | pending | TBD | The frame listing found no config.parameters.top_level runtime fact naming the three frame retention switches, so it cannot class frames as actingd does. |
+| `frame_switches_unavailable` | error | none | 0.12.0 | active | pending | TBD | The frame listing found no config.parameters.top_level runtime fact naming the two frame retention dedup switches, so it cannot class frames as actingd does. |
 | `instance_binding_malformed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance binding malformed. |
 | `instance_bindings_incomplete` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance bindings incomplete. |
 | `instance_port_conflict` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance port conflict. |

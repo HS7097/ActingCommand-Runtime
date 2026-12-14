@@ -11,7 +11,9 @@
 //!   (`--record-id`, its `lab/out/<package_id>.<zip|json>`) or any content directory or container
 //!   (`--package`); the decision document `actingcommand.pack-decision.v1` ([`Decision`]), which
 //!   holds only what the Lab cannot know and is required on a first adoption; the Lab's state
-//!   directory, which holds the recordings, the kept copies and the check trees.
+//!   directory, which holds the recordings, the kept copies and the check trees. Workflow #463
+//!   S3-4: or, in place of a document, a held decision's reason and reference
+//!   ([`AdoptDecision::Held`]), which are that document of the class `held` and are read as it is.
 //! - **The checks**, every one before the first write, in this order: the repository, no leftover
 //!   of an interrupted call; the recording; the package, admitted as `package preflight` admits
 //!   it, its game and server those of `applications.json`; its `package_id` a directory name and
@@ -20,17 +22,17 @@
 //!   ([`AdoptWorktree`]); the decision, and one role for the package (no business rule beside a
 //!   role another root file gives, no maintenance role by its uses alone beside its business
 //!   rule, without a decision no two roles in the files adopt writes); the review (a class other
-//!   than `held` needs a package run through); no absolute local path in the package's text; the
-//!   root files it must change in their canonical form; then the tree as it would be written, laid
-//!   out in the checkout's own marked check tree `<state>/adopt-check/<checkout>/` (never through
-//!   a link), bundled by `package bundle` with every root file the repository holds, its installed
-//!   layout checked by `standard-pack check`, both composing the schedule with one instance per
-//!   server; every outcome key the compiled schedule reads of the rule (the policy crate's
-//!   `referenced_outcome_keys`: rules, pools, activity targets) and every outcome key the rule
-//!   reads of another task declared by the package of the task read; last, a business rule's value
-//!   (none only for a follower of a chain, never `pending` for one). Each refusal is
-//!   `adopt_refused` naming the check, its member or its pointer, and writes nothing in the
-//!   repository.
+//!   than `held` needs a recording checked offline); no absolute local path in the package's
+//!   text; the root files it must change in their canonical form; then the tree as it would be
+//!   written, laid out in the checkout's own marked check tree `<state>/adopt-check/<checkout>/`
+//!   (never through a link), bundled by `package bundle` with every root file the repository
+//!   holds, its installed layout checked by `standard-pack check`, both composing the schedule
+//!   with one instance per server; every outcome key the compiled schedule reads of the rule (the
+//!   policy crate's `referenced_outcome_keys`: rules, pools, activity targets) and every outcome
+//!   key the rule reads of another task declared by the package of the task read; last, a
+//!   business rule's value (none only for a follower of a chain, never `pending` for one). Each
+//!   refusal is `adopt_refused` naming the check, its member or its pointer, and writes nothing in
+//!   the repository.
 //! - **What is derived** ([`derive`]): every rule member the decision does not give, each answered
 //!   with its value and where it came from (`package`, `file`, `neutral`, `neutral_floor`), so that
 //!   nothing is chosen silently; `feedback_stop` only from the package's own declared keys, never
@@ -73,36 +75,112 @@
 //!   written.
 //! - **`--dry-run`** runs every check, the check tree included, and writes nothing in the
 //!   repository and keeps no copy.
+//! - **The offline review and the trial** (Workflow #463 S3-12, register §1.445): the review's
+//!   `recording_checked` (named `run_through` before) says that the recording was checked offline,
+//!   nothing of a run on a device; `review.trial` is the latest trial record of the content the
+//!   adoption writes (`passed`, `failed` or `none`), read by the trial's own reader from the state
+//!   directory and matched by the trial's own content prefix. Two warnings refuse nothing:
+//!   `enabling_needs_authorization` for a decision of a class that runs, `not_tried` while no
+//!   passed trial of the content is on record. `next` names `ours/model/bindings.json` with the
+//!   rule's two ways to a value while the adopted rule has none. The train of S3-12 and S3-14
+//!   (register §1.445, "Train"): `review.trial` is the trial module's one summary
+//!   (`trial_summary`, with `passed_on_record`), each record judged by `PackTrialRecord::passed`,
+//!   which the status row answers too.
+//! - **The cases** (Workflow #463 AC-1, `contracts/standard-pack-authoring.md`, "The cases"): with
+//!   `--record-id`, the regression cases the recording's last stop wrote beside its package
+//!   (`out/<package_id>.cases/<case>/`, #463 S2-10) become `regression/<game>/<package_id>.<case>/`
+//!   of the checkout, byte for byte. Before the first write each is run by the one runner on the
+//!   package as this adoption writes it (the check tree's copy of it, admitted once by the runner);
+//!   a failing one refuses the adoption, a case not proven whole is taken and named; a destination
+//!   that is no case an adoption took from a recording of this package refuses. With `--replace`
+//!   the cases an earlier adoption took are moved as a set beside the replaced pack directory under
+//!   the state directory. They are written last, each as its `.part` and renamed. The runner and
+//!   the judgement below are the Lab's ([`AdoptLab`]), which this crate does not reach.
+//! - **One judgement of the recording** (Workflow #463 S3-17): with `--record-id` the recording is
+//!   judged by `record ready`'s one function ([`AdoptLab::recording_ready`]); a recording it does
+//!   not call `packaged` is refused `recording_not_current` with its list of what is missing. The
+//!   checks of the recording's own members stay beside it where the two differ: the form of its
+//!   artifact and its package's file, and the members' check when that function cannot read the
+//!   recording. The review (`recording_unreviewed`) stays whole: that function checks a packaged
+//!   recording no further.
+//! - **The recordings' own directory** (Workflow #463 AD-1, `contracts/standard-pack-authoring.md`,
+//!   "The recordings' directory"): with `--record-id` the recording, its package, its cases and
+//!   `record ready`'s judgement of it are read from the directory its source names
+//!   ([`AdoptSource::Recording`]'s `session_state_dir`: `--session-state-dir`, or the state
+//!   directory without it), and only read; everything adoption writes or moves (the check tree,
+//!   the kept copies of a replaced pack directory and of a replaced case set) stays under the state
+//!   directory, and the trial records are read there, as before.
+//! - **The warnings of other packages** (Workflow #463 AD-1, "The warnings of other packages"):
+//!   a warning that names another package of the root than the adopted one, by the one rule a
+//!   readiness row's warnings are read by (`standard_pack_ready::with_packs_named`), is counted by
+//!   its code in `other_packages_warnings`; every other warning (of the adopted package, or of no
+//!   package) is answered whole in `warnings`. No check changes. Fix round 1: when the check
+//!   tree's game root cannot be read again for it, the adoption is not refused, as the readiness
+//!   is not by the same failure: every warning is answered whole, `other_packages_warnings` is
+//!   absent and the warning `adopt_warnings_not_split` says why.
+//! - **The stages and their times** (Workflow #463 S2b-1, `contracts/standard-pack-authoring.md`,
+//!   "The stages and their times"): a call runs the stages of [`AdoptStage`], one after the other,
+//!   in that order, under `--dry-run` too; the answer's `timings` gives the wall-clock milliseconds
+//!   of each and the total, and a call that fails carries the same in its details with the stage it
+//!   stopped in. The clock is read here, in the library (this crate reads `Instant` for its
+//!   deadlines already), and [`AdoptWorktree::stage_started`] is told each stage as it starts.
+//!   **One root check**: the readiness of the check tree's game root takes the warnings of the
+//!   check of that root this call ran, after which nothing under the root was written, instead of
+//!   checking it again (`standard_pack_ready::judge_checked_readiness`).
+//! - **On a switched root** (Workflow #477 CV-2b, register §1.515,
+//!   `contracts/standard-pack-authoring.md`, "On a switched root"): of a checkout whose
+//!   `schedule.json` names `catalog_business`, the call reads its version 2 `pack-catalog.json`
+//!   (missing or of version 1: `repository_invalid` caused by `catalog_missing` or
+//!   `catalog_version_1`), reads the package's rule with the business part the catalog gives it,
+//!   and writes every business member it would write into the rule into the catalog's part for
+//!   that rule instead (`AdoptionCatalog::adopted`: the entry's
+//!   own part for the package's one rule, else a per-rule part), the rule without them; a word
+//!   `requires` gains goes before `catalog_business`. The check of the tree composes both files as
+//!   they would be written, and the catalog is renamed into place right before `schedule.json`
+//!   ([`root_order`]). A root that does not name `catalog_business` is adopted as before, byte for
+//!   byte.
 
-use crate::codes::{AdoptProblem, ResourceToolingCode};
-use crate::package_directory::PACK_DEADLINE;
-use crate::standard_pack_check::{check_standard_pack_root_with_catalog, root_issue_outcome};
+use crate::codes::{AdoptCasesState, AdoptProblem, ResourceToolingCode};
+use crate::package_directory::{PACK_DEADLINE, package_bundle_with};
+use crate::standard_pack_check::{
+    RuleOutcomes, check_standard_pack_root_with_catalog, root_issue_outcome,
+    rule_outcome_undeclared, rule_stop_uncertain,
+};
+use crate::standard_pack_ready::{judge_checked_readiness, with_packs_named};
+use crate::standard_pack_trial::{
+    TrialNotRead, TrialSummary, cause_of, content_hash_prefix_of, trial_summary,
+};
 use crate::{
-    PackageBundleRequest, StandardPackCheckRequest, StandardPackCheckResponse,
-    StandardPackRootFiles, package_bundle,
+    PackReadiness, PackageBundleRequest, StandardPackCheckRequest, StandardPackCheckResponse,
+    StandardPackReadyRequest, StandardPackRootFiles,
 };
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::{Detail, IoOp, Outcome, OutcomeEnvelope};
+use actingcommand_contract::outcome::{Detail, IoOp, Outcome};
 use actingcommand_contract::{
-    BundleMaintenance, LabError, LabErrorClass, LabResult, MaintenanceUse,
-    SCHEDULE_RULE_FIXED_VALUE_MEMBER, SCHEDULE_RULE_FIXED_VALUE_ORIGIN_MEMBER,
-    SCHEDULE_RULE_MAINTENANCE_MEMBER, SCHEDULE_RULE_REALIZATION_MEMBER,
-    SCHEDULE_VALUE_ORIGIN_MODEL, STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOALS_FILE,
-    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
-    STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_PAGES_FILE, STANDARD_PACK_SCHEDULE_FILE,
-    STANDARD_PACK_SCHEDULE_VERSION, ScheduleItem, ScheduleRule, StandardPackClassification,
-    StandardPackRegistry, StandardPackRoot, StandardPackSchedule, canonical_json_bytes,
-    package_id_names_one_path_segment, parse_standard_pack_interrupts,
+    AdoptionCatalog, BundleMaintenance, CatalogAdoption, LabError, LabErrorClass, LabResult,
+    MaintenanceUse, SCHEDULE_RULE_BUSINESS_MEMBERS, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
+    SCHEDULE_RULE_FIXED_VALUE_ORIGIN_MEMBER, SCHEDULE_RULE_MAINTENANCE_MEMBER,
+    SCHEDULE_RULE_REALIZATION_MEMBER, SCHEDULE_VALUE_ORIGIN_MODEL, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_CATALOG_SCHEMA_VERSION_V2, STANDARD_PACK_DISPLAY_LAYOUT_FILE,
+    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_NOTICES_DIRECTORY,
+    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_SCHEDULE_VERSION,
+    ScheduleItem, ScheduleRule, StandardPackClassification, StandardPackProblem,
+    StandardPackRegistry, StandardPackRoot, StandardPackRootIssue, StandardPackSchedule,
+    canonical_json_bytes, package_id_names_one_path_segment, parse_standard_pack_interrupts,
     parse_standard_pack_navigation, parse_standard_pack_pages, parse_standard_pack_schedule,
     reserved_package_id, standard_pack_maintenance_packages,
 };
 use actingcommand_execution_kernel::{PreparedContainedTask, TaskPackageDescriptor};
 use actingcommand_pack_containment::Containment;
 use actingcommand_policy::{
-    BENEFIT_FIXED_VALUE_SUBSYSTEM, BenefitGap, CONSUMPTION_FACT_SUBSYSTEM, CompiledCatalog,
-    FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
-    MAX_QUEUE_WAIT_MEMBER, POOL_FACT_REFERENCE_SUBSYSTEM, PolicyCode, QUEUE_WAIT_SUBSYSTEM,
-    SCHEDULE_RULE_LIMITED_MEMBER, is_judged_rule, is_manual_request,
+    BENEFIT_FIXED_VALUE_SUBSYSTEM, BenefitGap, CATALOG_BUSINESS_SUBSYSTEM,
+    CONSUMPTION_FACT_SUBSYSTEM, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE,
+    FACT_UNKNOWN_PROBE_SUBSYSTEM, MAX_QUEUE_WAIT_MEMBER, OutcomeKeyMember, OutcomeKeyReference,
+    POOL_FACT_REFERENCE_SUBSYSTEM, PolicyCode, QUEUE_WAIT_SUBSYSTEM, SCHEDULE_RULE_LIMITED_MEMBER,
+    StandardPackUncertainStop, StandardPackUndeclaredOutcome, is_judged_rule, is_manual_request,
+    standard_pack_outcome_key_references, standard_pack_schedule_takes_catalog,
+    uncertain_stop_outcome_keys, undeclared_outcome_keys,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -125,6 +203,9 @@ const PACKS_DIRECTORY: &str = "packs";
 /// Below the state directory: the kept copies of replaced pack directories, and the check trees.
 const KEPT_DIRECTORY: &str = "adopt";
 const CHECK_DIRECTORY: &str = "adopt-check";
+/// In a check tree: the repository's pack directories with the adopted package's as it would be
+/// written (Workflow #463 AC-1: the package its cases are run on).
+const CHECK_PACKS_ROOT: &str = "packs-root";
 /// The file adopt writes into the check tree of a checkout, `<state>/adopt-check/<checkout>/`, to
 /// mark it as its own scratch: adopt empties a check tree only when this file is in it, and holds
 /// it locked for the whole call, so that two calls on one checkout never share a tree at once.
@@ -227,7 +308,6 @@ const STRATEGIC_WEIGHT_MILLI: &str = "strategic_weight_milli";
 const LOOP_BUDGET: &str = "loop_budget";
 const RULES: &str = "rules";
 const POOLS: &str = "pools";
-const ACTIVITY: &str = "activity";
 const HELD: &str = "held";
 const REQUIRES: &str = "requires";
 const SCHEMA_VERSION: &str = "schema_version";
@@ -246,28 +326,74 @@ const NEUTRAL_CONFIDENCE_MILLI: u64 = 1_000;
 /// The repository's own items adopt does not write, each named when the checkout holds it.
 const NEXT_FILES: [&str; 2] = ["docs/PACKS.md", "ours/coverage/business-v1.csv"];
 const REGRESSION_DIRECTORY: &str = "regression";
+/// Workflow #463 AC-1: beside a recording's package, the directory of its regression cases,
+/// `out/<package_id>.cases/` (#463 S2-10); the file of a case; and the members of a case's
+/// `source` that `record stop` writes, `{record_id, step}`, `{record_id, final: true}` or
+/// `{record_id, ending}`, by which a case is told to be a recording's.
+const CASES: &str = "cases";
+const CASE_FILE: &str = "case.json";
+const CASE_SOURCE: &str = "source";
+const SOURCE_RECORD_ID: &str = "record_id";
+const SOURCE_STEP: &str = "step";
+const SOURCE_FINAL: &str = "final";
+const SOURCE_ENDING: &str = "ending";
+/// Workflow #463 AC-1: the longest name of a directory entry a file system takes, in bytes; a
+/// case's directory with its `.part` stays within it.
+const NAME_MAX_BYTES: usize = 255;
+/// Workflow #463 S3-12: where a rule's fixed value is registered, relative to `--repo` (the model's
+/// `acmodel.bindings.v1`): by a value binding, which the model's writer `acmodel bindings apply`
+/// writes into the rule with `fixed_value_origin: "model"`, or by a hand entry of a number written
+/// by hand. Named in `next` whenever the adopted rule has no value yet, whether the checkout holds
+/// it or not.
+const BINDINGS_FILE: &str = "ours/model/bindings.json";
 
 /// Where the package to adopt comes from.
 #[derive(Debug, Clone)]
 pub enum AdoptSource {
     /// A stopped recording: its `record_id` and its Lab directory,
-    /// `<state>/record-artifacts/<record>/lab`, which holds `recording.json` and `out/`.
-    Recording { record_id: String, lab_dir: PathBuf },
+    /// `<recordings>/record-artifacts/<record>/lab`, which holds `recording.json` and `out/`.
+    /// Workflow #463 AD-1: `session_state_dir` is the directory the recordings are read from
+    /// (`--session-state-dir`, or the state directory when it is not given), where `record ready`'s
+    /// function reads the recording by its id; adoption only reads it.
+    Recording {
+        record_id: String,
+        lab_dir: PathBuf,
+        session_state_dir: PathBuf,
+    },
     /// A package by its path: a content directory, a `.zip` or a `.json` container.
     Package(PathBuf),
 }
 
+/// Where the adoption's decision comes from (Workflow #463 S3-4).
+#[derive(Debug, Clone)]
+pub enum AdoptDecision {
+    /// `--decide <decision.json>`: the decision document at this path.
+    Document(PathBuf),
+    /// `--held-reason <text> [--held-reference <text>]`: exactly the decision `{schema_version,
+    /// class: "held", held: {reason, reference?}}`, built as that document and read by the
+    /// reader of a document, so that every check and every byte written is the document's.
+    Held {
+        /// The held entry's `reason` text (the name is the one the decision's reader uses for
+        /// it; the outcome guard keeps the word `reason` for typed reasons).
+        rationale: String,
+        reference: Option<String>,
+    },
+}
+
 /// Workflow #464 P1: `actinglab standard-pack adopt --repo <checkout> (--record-id <id> |
-/// --package <path>) [--decide <decision.json>] [--replace] [--state-dir <dir>]` under the
-/// global `--dry-run`.
+/// --package <path>) [--decide <decision.json> | --held-reason <text> [--held-reference <text>]]
+/// [--replace] [--state-dir <dir>]` under the global `--dry-run`. Workflow #463 AD-1: and
+/// `[--session-state-dir <dir>]` with `--record-id`, carried by [`AdoptSource::Recording`].
 #[derive(Debug, Clone)]
 pub struct StandardPackAdoptRequest {
     pub repo: PathBuf,
     pub source: AdoptSource,
-    pub decision: Option<PathBuf>,
+    pub decision: Option<AdoptDecision>,
     pub replace: bool,
     pub dry_run: bool,
-    /// The Lab's state directory: the recordings, the kept copies and the check trees.
+    /// The Lab's state directory: the kept copies, the check trees and the trial records.
+    /// Workflow #463 AD-1: a recording is read from its source's own directory, which is this one
+    /// unless `--session-state-dir` names another.
     pub state_dir: PathBuf,
     /// The operation's time, which names its kept copy.
     pub at_unix_ms: u64,
@@ -293,6 +419,175 @@ pub trait AdoptWorktree {
     /// would.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
+    }
+
+    /// Workflow #463 AC-1: the Lab's own parts adopt calls ([`AdoptLab`]): `record ready`'s one
+    /// function and the one runner of a regression case.
+    fn lab(&self) -> &dyn AdoptLab;
+
+    /// Workflow #463 S2b-1: told as each stage of the adoption starts, in the order they run
+    /// ([`AdoptStage`]), once the stage before it has ended. The times are measured by adopt
+    /// itself; the product's does nothing here. A test sets its own to see the stages, or to
+    /// change the check tree between two of them as another writer would.
+    fn stage_started(&self, _stage: AdoptStage) {}
+}
+
+/// Workflow #463 AC-1 (`contracts/standard-pack-authoring.md`, "The cases" and "One judgement of
+/// the recording"): what adopt asks of the Lab, whose crate this one does not reach (the Lab's
+/// crate depends on this one): the one judgement of what a recording still lacks (`record
+/// ready`'s function, #463 S3-17) and the one runner of a regression case
+/// (`contracts/resource-regression-case.md`). actinglab gives the Lab's own; nothing here judges
+/// a recording or runs a case a second way.
+pub trait AdoptLab {
+    /// `record ready`'s answer for the recording `record_id` of the state directory `state_dir`
+    /// (Workflow #463 AD-1: the directory the recordings are read from, the source's
+    /// `session_state_dir`), whatever instance it is of, by its one function called with no
+    /// option given; when that
+    /// function answers none, its refusal, a recording the Lab cannot read whole told apart from
+    /// every other one ([`ReadyRefused`], fix round 1).
+    fn recording_ready(
+        &self,
+        state_dir: &Path,
+        record_id: &str,
+    ) -> Result<RecordingReady, ReadyRefused>;
+
+    /// The cases `cases`, each run by the one runner on the package directory `package_dir`,
+    /// which it admits once as the runner admits a package: each case's directory read as
+    /// `resource regression` reads a case of a checkout (its `case.json` by the one reader, the
+    /// scene it names), one run of each in the order given. Fix round 1: with the cases that did
+    /// not pass as `resource regression` lists them, by its one rule (the failed ones first, at
+    /// most its bound, each row without a check's `detail`); a refusal when that listing does not
+    /// serialize.
+    fn run_cases(&self, package_dir: &Path, cases: &[AdoptCaseAt]) -> LabResult<AdoptCasesRun>;
+}
+
+/// Workflow #463 AC-1 fix round 1 (the coordinator's ruling): why `record ready`'s function
+/// answered nothing for the recording, as adopt decides by it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadyRefused {
+    /// The Lab cannot read the recording whole: its refusal carries the word
+    /// `lab_recording_unreadable` (a `recording.json` that does not decode as the Lab writes it,
+    /// made by hand or damaged). The check of the recording's own members judges it, as before
+    /// #463 S3-17, so that what adoption accepts and refuses does not move for such a recording.
+    Unreadable(LabError),
+    /// Every other refusal of that function (the state not read, `lab_recording_mismatch`, an
+    /// answer that does not serialize): the adoption is refused (`recording_not_judged`), that
+    /// refusal its cause, nothing written. A failure on the Lab's side is never a pass.
+    Failed(LabError),
+}
+
+/// Workflow #463 AC-1 fix round 1: a case of the recording's set to run ([`AdoptLab::run_cases`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptCaseAt {
+    /// Where the adoption writes it, `regression/<game>/<package_id>.<case>` relative to `--repo`:
+    /// the path its row names, as `resource regression` names a case of the checkout.
+    pub path: String,
+    /// Its directory in the recording's set, `out/<package_id>.cases/<case>/`.
+    pub directory: PathBuf,
+}
+
+/// Workflow #463 AC-1 fix round 1: the cases as the one runner ran them
+/// ([`AdoptLab::run_cases`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdoptCasesRun {
+    /// One run of each case, in the order given.
+    pub runs: Vec<AdoptCaseRun>,
+    /// How many of them did not pass (`failed` and `partial`), as `resource regression` counts
+    /// its `failed_total`.
+    pub not_passed: usize,
+    /// The rows of the first of those, as `resource regression` lists them: the failed ones
+    /// first, each group in the order given, at most its bound (`ROWS_LISTED_MAX`), each `{path,
+    /// id, package_id, verdict, checks, warnings?}` without a check's `detail`.
+    pub listed: Vec<Value>,
+}
+
+/// Workflow #463 S3-17: `record ready`'s answer for a recording, as adopt reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingReady {
+    /// Its status is `packaged`: stopped, its package written and nothing changed since.
+    pub packaged: bool,
+    /// The answer as `record ready` serializes it: `status`, `missing` (each item as that function
+    /// gives it), `missing_total`, `warnings`, `checks`, `checks_after`, `sources`.
+    pub answer: Value,
+}
+
+/// Workflow #463 AC-1: the one runner's verdict of a case, as adopt decides by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdoptCaseVerdict {
+    /// `passed`: every check ran and passed.
+    Passed,
+    /// `failed`: a check failed; the adoption is refused.
+    Failed,
+    /// `partial` or `not_run`: taken, and named with the runner's word for its verdict
+    /// (`verdict`) and its words for the checks that did not run, each once (`reasons`).
+    NotProven {
+        verdict: String,
+        reasons: Vec<String>,
+    },
+}
+
+/// Workflow #463 AC-1: one case as the one runner ran it. Fix round 1: a failing case is listed
+/// as `resource regression` lists it ([`AdoptCasesRun::listed`]), so the run carries no answer of
+/// its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptCaseRun {
+    pub verdict: AdoptCaseVerdict,
+    /// The case's files as they were read and run, each by its name in the case's directory: its
+    /// `case.json` and, when the reader read it, the scene it names. Written byte for byte.
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+/// Workflow #463 S3-17: `record ready`'s function did not read the recording (its refusal), so the
+/// check of the recording's own members judged it, as before that slice. Fix round 1: only for a
+/// recording the Lab cannot read whole ([`ReadyRefused::Unreadable`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReadyNotRead {
+    /// The function's refusal, with its code.
+    pub outcome: Outcome,
+    /// The same in words.
+    pub text: String,
+}
+
+/// Workflow #463 AC-1: a case taken that the one runner did not prove whole.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CaseNotProven {
+    /// The case, by the name of its directory in the recording's set.
+    pub case: String,
+    /// `partial` or `not_run`, the runner's own word.
+    pub verdict: String,
+    /// The runner's words for the checks that did not run (`ocr_unavailable`, `frames_required`,
+    /// `not_evaluated`), each once.
+    pub reasons: Vec<String>,
+}
+
+/// Workflow #463 AC-1 (`contracts/standard-pack-authoring.md`, "The cases"): the regression cases
+/// of the adoption.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AdoptCases {
+    /// `taken`, `none_found` or `package_path` (the vocabulary `adopt_cases`).
+    pub state: AdoptCasesState,
+    /// Where they were read from: the recording's `out/<package_id>.cases/`; with `taken` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The directories written, relative to `--repo`, in the order they were renamed into place
+    /// (also in `written`); empty under `--dry-run`.
+    pub written: Vec<String>,
+    /// Under `--dry-run`: the directories it would write (also in `would_write`).
+    pub would_write: Vec<String>,
+    /// The cases an earlier adoption of the package took from a recording, relative to `--repo`,
+    /// which this one moved (under `--dry-run`: would move) to `kept` before it wrote its own.
+    pub replaced: Vec<String>,
+    /// Where the replaced set was moved, `<state>/adopt/<package_id>.cases.old-<ms>/`; absent when
+    /// none was, and under `--dry-run`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
+    /// The cases taken that the runner did not prove whole, with its words.
+    pub not_proven: Vec<CaseNotProven>,
+}
+
+impl Serialize for AdoptCasesState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -425,9 +720,9 @@ pub enum AdoptCoverage {
 }
 
 /// What the package's provenance says of its recording (ruling 2 on #464: a recording counts as
-/// run through when its cross-check passed, its first decision was evaluated and no step needs
-/// review).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// checked offline when its cross-check passed, its first decision was evaluated and no step needs
+/// review), and (Workflow #463 S3-12) what the trial records say of the content adopted.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordingReview {
     /// The entry task's provenance is a recording's (`source` `lab_record`).
     pub recorded: bool,
@@ -439,9 +734,158 @@ pub struct RecordingReview {
     /// The first decision was simulated: no `first_decision_not_evaluated` warning and no
     /// application step, which the offline simulation never passes.
     pub first_decision_evaluated: bool,
-    /// The steps whose click the recording marked `needs_review`, by their step number.
+    /// The steps whose click the recording marked `needs_review`, by their step number; #463 KR-1
+    /// fix round 1: a key step whose replaced press it marked so.
     pub steps_needing_review: Vec<u64>,
-    pub run_through: bool,
+    /// Workflow #463 S3-12 (the rule of ruling 2 on #464, named for what it is): the recording was
+    /// checked offline, a recording's, its cross-check passed, its first decision evaluated and no
+    /// step needing review. It says nothing of a run on a device; that is [`Self::trial`].
+    pub recording_checked: bool,
+    /// Workflow #463 S3-12: the trials of the content this adoption writes on record in the state
+    /// directory; absent only beside [`Self::trial_not_read`]. The train of S3-12 and S3-14
+    /// (ruling R2): the trial module's one summary, which the status row answers too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial: Option<TrialSummary>,
+    /// Workflow #463 S3-12: why the trial records of the package were not read; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_not_read: Option<TrialNotRead>,
+    /// Workflow #463 S3-17: with `--record-id`, why `record ready`'s function did not read the
+    /// recording, which the check of its own members then judged; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready_not_read: Option<ReadyNotRead>,
+}
+
+/// One of the repository's own items adopt does not write, by its path relative to `--repo`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AdoptNext {
+    pub path: String,
+    /// Workflow #463 S3-12: for `ours/model/bindings.json`, how the adopted rule's fixed value
+    /// gets there; absent for every other item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed_value: Option<NextFixedValue>,
+}
+
+/// Workflow #463 S3-12: the two ways a fixed value of the adopted rule is registered in
+/// `ours/model/bindings.json`, each the entry as that file writes it, the texts adopt cannot know
+/// left blank.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextFixedValue {
+    /// The adopted rule.
+    pub rule_id: String,
+    /// An entry of `bindings`: the model's writer `acmodel bindings apply` writes the value of the
+    /// model's `exports.json` it names (`value`, blank) into the rule's `fixed_value_milli`, with
+    /// `fixed_value_origin: "model"`.
+    pub value_binding: NextValueBinding,
+    /// An entry of `hand`: registers a number written by hand into the rule's
+    /// `fixed_value_milli` (adopt `--replace --decide` with `{fixed_value_milli, origin: "pack"}`),
+    /// how it was had (`status`) and where it comes from (`ref`), both blank.
+    pub hand_entry: NextHandEntry,
+}
+
+/// Workflow #463 S3-12: a value binding of `bindings.json`, `{value, file, rule_id, path}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextValueBinding {
+    /// The id of a value of the model's `exports.json`: blank, the model's to name.
+    pub value: String,
+    /// `schedule.json`.
+    pub file: String,
+    pub rule_id: String,
+    /// `/fixed_value_milli`.
+    pub path: String,
+}
+
+/// Workflow #463 S3-12: a hand entry of `bindings.json`, `{rule_id, status, ref}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextHandEntry {
+    pub rule_id: String,
+    /// How the number was had: blank, the writer's to say.
+    pub status: String,
+    /// Where it comes from (the member `ref`): blank, the writer's to say.
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+
+/// Workflow #463 S3-5: the readiness function refused the check tree's game root (or answered no
+/// row of the adopted pack), so the pack's readiness was not judged; the adoption is the same
+/// without it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReadinessNotJudged {
+    /// The function's refusal, with its code as the function answered it.
+    pub outcome: Outcome,
+    /// The same in words.
+    pub text: String,
+}
+
+/// Workflow #463 AD-1 (`contracts/standard-pack-authoring.md`, "The warnings of other packages"):
+/// the warnings of the check that name another package of the root than the adopted one, which
+/// the answer counts instead of giving each whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OtherPackagesWarnings {
+    /// How many there are.
+    pub total: usize,
+    /// How many there are of each code, by the code.
+    pub counts: BTreeMap<String, usize>,
+}
+
+/// Workflow #463 S2b-1 (`contracts/standard-pack-authoring.md`, "The stages and their times"): the
+/// stages of one adoption, a closed list, in the order a call runs them; a dry run runs each too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdoptStage {
+    /// The checkout read: `applications.json`, `maintenance.json`, `schedule.json`, what an
+    /// interrupted call left.
+    Repository,
+    /// With `--record-id`, the recording read and judged by `record ready`'s one function, its
+    /// package and its cases found; with `--package`, nothing but its path.
+    Recording,
+    /// The package admitted as `package preflight` admits it, and its files read.
+    Package,
+    /// The checks before the check tree (the package's game, server and id, an earlier adoption,
+    /// `--replace`'s version control and volumes, the decision and the role, the review and the
+    /// trial records, local paths) and the plan of what is written.
+    Checks,
+    /// The checkout's check tree made, or locked and emptied of the earlier call's scratch.
+    CheckTree,
+    /// The checkout's other packages copied into the check tree, the package and the root files
+    /// adopt changes written beside them.
+    CopyPackages,
+    /// `package bundle` of the check tree.
+    Bundle,
+    /// The bundle's installed layout copied into the check tree.
+    InstalledTree,
+    /// `standard-pack check` of that installed layout: the one root check of the call.
+    RootCheck,
+    /// The outcome keys the schedule reads and the business rule's value.
+    RuleChecks,
+    /// The regression cases run on the package as written, or, taking none, the checkout's cases
+    /// of the package read.
+    Cases,
+    /// The coverage, the value's wait and the warnings, told apart by the package they name.
+    Warnings,
+    /// The writes; under `--dry-run`, the list of what would be written.
+    Write,
+    /// The adopted pack's readiness on the check tree's game root.
+    Readiness,
+}
+
+/// Workflow #463 S2b-1: the wall-clock time of one stage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdoptStageTime {
+    pub stage: AdoptStage,
+    /// From the stage's start to the next one's, or to the end of the call.
+    pub ms: u64,
+}
+
+/// Workflow #463 S2b-1: the answer's `timings`, and a failed call's `details.timings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdoptTimings {
+    /// Each stage that ran, in the order it ran.
+    pub stages: Vec<AdoptStageTime>,
+    /// The whole call, from its start to its answer.
+    pub total_ms: u64,
+    /// A failed call's: the stage it stopped in, the last of `stages`; absent in an answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_in: Option<AdoptStage>,
 }
 
 /// The answer of `standard-pack adopt`.
@@ -459,7 +903,8 @@ pub struct StandardPackAdoptResponse {
     /// The package was adopted before, and this adoption replaces its directory.
     pub replaced: bool,
     pub review: RecordingReview,
-    /// The package's rule as `schedule.json` holds it after the adoption.
+    /// The package's rule as `schedule.json` holds it after the adoption (Workflow #477 CV-2b: of
+    /// a switched root without its business part, which `catalog_entry` holds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<Value>,
     /// Its `held` entry, for the class `held`.
@@ -468,6 +913,11 @@ pub struct StandardPackAdoptResponse {
     /// Its `maintenance.json` entry, for the class `maintenance` with `uses`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<Value>,
+    /// Workflow #477 CV-2b: of a switched root, the package's entry of `pack-catalog.json` after
+    /// the adoption, its rules' business part in it; absent for any other root, and for a package
+    /// the file lists no entry for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_entry: Option<Value>,
     /// The entries of the root files the adoption removed (a held entry a decision of another
     /// class lifts, a `maintenance.json` entry a decision of another class ends), in order.
     pub removed_entries: Vec<RootEntryChange>,
@@ -498,8 +948,15 @@ pub struct StandardPackAdoptResponse {
     /// manual request): why it is dispatched whatever its value; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_not_judged: Option<ValueNotJudged>,
-    /// Every warning of the check, the game's included, each once.
+    /// Every warning of the check, the game's included, each once. Workflow #463 AD-1: but each
+    /// that names another package of the root, counted in `other_packages_warnings` instead. Fix
+    /// round 1: every one, then `adopt_warnings_not_split`, when the root could not be read again
+    /// to tell which package each names.
     pub warnings: Vec<Outcome>,
+    /// Workflow #463 AD-1: the warnings of the check that name another package of the root than
+    /// the adopted one, counted by code. Fix round 1: absent beside `adopt_warnings_not_split`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_packages_warnings: Option<OtherPackagesWarnings>,
     /// What it wrote in the repository, relative to it, in order; empty under `--dry-run`.
     pub written: Vec<String>,
     /// Under `--dry-run`: what it would write.
@@ -510,27 +967,146 @@ pub struct StandardPackAdoptResponse {
     /// The checkout's check tree, `<state>/adopt-check/<checkout>/`, kept until the next call on
     /// the checkout empties it.
     pub check_tree: String,
+    /// Workflow #463 S3-5: the adopted pack's row of the readiness of the check tree's game root
+    /// `installed/<game>/`, as the readiness function answers it there with no installation (the
+    /// row `standard-pack ready` answers for that root), judged after every check passed, under
+    /// `--dry-run` too; absent only beside `readiness_not_judged`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<PackReadiness>,
+    /// Workflow #463 S3-5: why the readiness was not judged, when the readiness function refused
+    /// the check tree's game root or answered no row of the pack; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readiness_not_judged: Option<ReadinessNotJudged>,
     /// The repository's own items adopt does not write (a regression case, the census row, the
-    /// catalog section), each by its path when the checkout holds it.
-    pub next: Vec<String>,
+    /// catalog section), each by its path when the checkout holds it; Workflow #463 S3-12: and
+    /// `ours/model/bindings.json` with the two ways of the rule's value when the adopted rule has
+    /// no value yet. Workflow #463 AC-1: a regression case only when the adoption took none.
+    pub next: Vec<AdoptNext>,
+    /// Workflow #463 AC-1: the regression cases the adoption took from its recording, or the word
+    /// why it took none.
+    pub cases: AdoptCases,
+    /// Workflow #463 S2b-1: the wall-clock milliseconds of each stage, in order, and the total.
+    pub timings: AdoptTimings,
 }
 
-/// Workflow #464 P1: `actinglab standard-pack adopt` (module doc).
+/// Workflow #463 S2b-1: the member of a failed call's details that holds its [`AdoptTimings`].
+const TIMINGS_MEMBER: &str = "timings";
+
+/// Workflow #463 S2b-1: the wall clock of one adoption's stages. They follow one another: each runs
+/// from the moment it is entered to the moment the next one is, or the call ends.
+struct Stages<'a> {
+    worktree: &'a dyn AdoptWorktree,
+    started: Instant,
+    done: Vec<AdoptStageTime>,
+    running: Option<(AdoptStage, Instant)>,
+}
+
+impl<'a> Stages<'a> {
+    fn start(worktree: &'a dyn AdoptWorktree) -> Self {
+        Self {
+            worktree,
+            started: Instant::now(),
+            done: Vec::new(),
+            running: None,
+        }
+    }
+
+    /// Ends the running stage and starts `stage`, told to the worktree first.
+    fn enter(&mut self, stage: AdoptStage) {
+        self.end();
+        self.worktree.stage_started(stage);
+        self.running = Some((stage, Instant::now()));
+    }
+
+    fn end(&mut self) {
+        if let Some((stage, since)) = self.running.take() {
+            self.done.push(AdoptStageTime {
+                stage,
+                ms: millis_since(since),
+            });
+        }
+    }
+
+    /// The answer's `timings`: the running stage ended, every stage that ran and the total.
+    fn answer(&mut self) -> AdoptTimings {
+        self.end();
+        AdoptTimings {
+            stages: self.done.clone(),
+            total_ms: millis_since(self.started),
+            stopped_in: None,
+        }
+    }
+
+    /// `error`, the failure of the running stage, with the timings in its details: the stages
+    /// that ran, the last the one it stopped in. Every refusal of adoption carries its details as
+    /// an object or none; details that are no object would be left as they are.
+    fn stopped(&mut self, mut error: LabError) -> LabError {
+        let stopped_in = self.running.map(|(stage, _)| stage);
+        let mut timings = self.answer();
+        timings.stopped_in = stopped_in;
+        let mut details = match error.details.take() {
+            Some(Value::Object(details)) => details,
+            None => Map::new(),
+            Some(other) => {
+                error.details = Some(other);
+                return error;
+            }
+        };
+        details.insert(TIMINGS_MEMBER.to_owned(), json!(timings));
+        error.details = Some(Value::Object(details));
+        error
+    }
+}
+
+/// The whole milliseconds since `since`.
+fn millis_since(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Workflow #464 P1: `actinglab standard-pack adopt` (module doc). Workflow #463 S2b-1: each stage
+/// timed, a failure answered with the times of the stages that ran.
 pub fn standard_pack_adopt(
     request: StandardPackAdoptRequest,
     worktree: &dyn AdoptWorktree,
 ) -> LabResult<StandardPackAdoptResponse> {
+    let mut stages = Stages::start(worktree);
+    adopt_in_stages(request, worktree, &mut stages).map_err(|error| stages.stopped(error))
+}
+
+/// The adoption, each of its stages entered in `stages` as it starts.
+fn adopt_in_stages(
+    request: StandardPackAdoptRequest,
+    worktree: &dyn AdoptWorktree,
+    stages: &mut Stages<'_>,
+) -> LabResult<StandardPackAdoptResponse> {
+    stages.enter(AdoptStage::Repository);
     let repo = absolute(&request.repo)?;
     let state = absolute(&request.state_dir)?;
     let root = Repository::read(&repo)?;
-    let (locator, record_id) = match &request.source {
-        AdoptSource::Recording { record_id, lab_dir } => (
-            recorded_package(record_id, lab_dir)?,
-            Some(record_id.clone()),
-        ),
-        AdoptSource::Package(path) => (absolute(path)?, None),
+    // Workflow #463 S3-17: a recording is judged by `record ready`'s one function; Workflow #463
+    // AC-1: with the cases its last stop wrote beside its package. Workflow #463 AD-1: all of it
+    // read from the directory the source names, which nothing here writes.
+    stages.enter(AdoptStage::Recording);
+    let (locator, record_id, recorded, recordings) = match &request.source {
+        AdoptSource::Recording {
+            record_id,
+            lab_dir,
+            session_state_dir,
+        } => {
+            let recordings = absolute(session_state_dir)?;
+            let recorded = recorded_package(record_id, lab_dir, &recordings, worktree.lab())?;
+            (
+                recorded.package.clone(),
+                Some(record_id.clone()),
+                Some(recorded),
+                Some(recordings),
+            )
+        }
+        AdoptSource::Package(path) => (absolute(path)?, None, None, None),
     };
+    stages.enter(AdoptStage::Package);
     let package = Package::read(&locator)?;
+    stages.enter(AdoptStage::Checks);
     let game = package.descriptor.game().to_owned();
     let server = package.descriptor.server().to_owned();
     let package_id = package.descriptor.package_id().to_owned();
@@ -575,11 +1151,51 @@ pub fn standard_pack_adopt(
             interrupted(&repo, &root.leftovers),
         ));
     }
+    // Workflow #463 AC-1: when this adoption takes cases, what the checkout holds of the package's
+    // cases: a case's `.part` an interrupted adoption left, and the set an earlier adoption took
+    // from a recording.
+    let regression_relative = format!("{REGRESSION_DIRECTORY}/{}", root.game);
+    let regression_dir = repo.join(REGRESSION_DIRECTORY).join(&root.game);
+    let taken = recorded.as_ref().and_then(|read| read.cases.as_ref());
+    let checkout_cases = match taken {
+        Some(_) => Some(CheckoutCases::read(
+            &regression_dir,
+            &regression_relative,
+            &package_id,
+        )?),
+        None => None,
+    };
+    if let Some(part) = checkout_cases
+        .as_ref()
+        .and_then(|cases| cases.parts.first())
+    {
+        let entry = format!("{regression_relative}/{part}");
+        return Err(refused(
+            named_package(adopt(AdoptProblem::PackExists), &package_id).entry(&entry),
+            case_part_left(&entry, &package_id),
+        ));
+    }
     let pack_exists = fs::symlink_metadata(&pack_dir).is_ok();
     if !request.replace && (pack_exists || existing.any()) {
         return Err(refused(
             existing.pointing(adopt(AdoptProblem::PackExists), pack_exists, &pack_relative),
             existing.adopted_before(&root, &package_id, pack_exists),
+        ));
+    }
+    if !request.replace
+        && let Some(earlier) = checkout_cases
+            .as_ref()
+            .and_then(|cases| cases.recorded.first())
+    {
+        let entry = format!("{regression_relative}/{earlier}");
+        return Err(refused(
+            named_package(adopt(AdoptProblem::PackExists), &package_id).entry(&entry),
+            format!(
+                "{entry} is a regression case of {package_id} that an earlier adoption took from a \
+                 recording (its case.json names the package and its source a recording); give \
+                 --replace to adopt the package again, which moves the earlier set of its cases \
+                 to the state directory's adopt/; nothing was written"
+            ),
         ));
     }
     let kept_place = state
@@ -635,8 +1251,9 @@ pub fn standard_pack_adopt(
         if checkout_volume != kept_volume {
             let instead = match &request.source {
                 AdoptSource::Recording { .. } => format!(
-                    "; the recording lies in this state directory, so with another --state-dir \
-                     give its package by its path instead of --record-id: --package {}",
+                    "; the recording may stay where it is: name its directory by \
+                     --session-state-dir (adopt only reads it) beside that --state-dir, or give \
+                     its package by its path instead of --record-id: --package {}",
                     locator.display()
                 ),
                 AdoptSource::Package(_) => String::new(),
@@ -656,10 +1273,48 @@ pub fn standard_pack_adopt(
             ));
         }
     }
+    // Workflow #463 AC-1: the earlier set of the package's cases is moved as the replaced pack
+    // directory is, beside it under the state directory: its kept place free and on the
+    // checkout's volume.
+    let cases_kept = state
+        .join(KEPT_DIRECTORY)
+        .join(format!("{package_id}.{CASES}.old-{}", request.at_unix_ms));
+    if request.replace
+        && let Some(earlier) = checkout_cases
+            .as_ref()
+            .and_then(|cases| cases.recorded.first())
+    {
+        if fs::symlink_metadata(&cases_kept).is_ok() {
+            return Err(refused(
+                adopt(AdoptProblem::PackExists).path(&cases_kept),
+                format!(
+                    "the kept place of the earlier cases {} is taken",
+                    cases_kept.display()
+                ),
+            ));
+        }
+        same_volume(
+            worktree,
+            &regression_dir.join(earlier),
+            &cases_kept,
+            &format!("{regression_relative}/{earlier}"),
+        )?;
+    }
 
-    // The decision; without one, the class of the earlier adoption.
+    // The decision; without one, the class of the earlier adoption. Workflow #463 S3-4: a held
+    // decision's two texts are that document, handed to the document's own reader.
     let decision = match &request.decision {
-        Some(path) => Some(Decision::read(&absolute(path)?, &root.schedule)?),
+        Some(AdoptDecision::Document(path)) => {
+            Some(Decision::read(&absolute(path)?, &root.schedule)?)
+        }
+        Some(AdoptDecision::Held {
+            rationale,
+            reference,
+        }) => Some(Decision::of_document(
+            held_document(rationale, reference.as_deref()),
+            Path::new(""),
+            &root.schedule,
+        )?),
         None => None,
     };
     let class = match (
@@ -671,7 +1326,9 @@ pub fn standard_pack_adopt(
         (None, None) => {
             return Err(refused(
                 adopt(AdoptProblem::DecisionInvalid).json_pointer(""),
-                "a first adoption needs --decide <decision.json>".to_owned(),
+                "a first adoption needs --decide <decision.json>, or --held-reason <text> to \
+                 adopt the package as held"
+                    .to_owned(),
             ));
         }
     };
@@ -732,26 +1389,52 @@ pub fn standard_pack_adopt(
         ));
     }
 
-    // The review (ruling 2): a class other than `held` needs a package run through.
+    // The review (ruling 2): a class other than `held` needs a recording checked offline.
+    // Workflow #463 S3-12: and the latest trial of the content this adoption writes, read from the
+    // trial records of the state directory, which the trial keeps by the same content prefix; it
+    // refuses nothing. The train of S3-12 and S3-14 (rulings R1, R2): the trial module's one
+    // summary, and `not_tried` while no record of this content passed.
     let mut review = package.review();
     if review.record_id.is_none() {
         review.record_id = record_id;
     }
-    if class != AdoptClass::Held && !review.run_through {
+    // Workflow #463 S3-17: the recording that `record ready`'s function did not read, judged by the
+    // check of its own members instead, says so.
+    review.ready_not_read = recorded
+        .as_ref()
+        .and_then(|read| read.ready_not_read.clone());
+    let content = content_hash_prefix_of(&package.files);
+    let not_tried = match trial_summary(&state, &package_id, &content) {
+        Ok(trial) => {
+            let untried = !trial.passed_on_record;
+            review.trial = Some(trial);
+            untried
+        }
+        Err(not_read) => {
+            review.trial_not_read = Some(not_read);
+            false
+        }
+    };
+    if class != AdoptClass::Held && !review.recording_checked {
         let outcome = named_package(adopt(AdoptProblem::RecordingUnreviewed), &package_id);
         return Err(refused(
             outcome.clone(),
             format!(
-                "{package_id} is not run through (cross-check {:?}, first decision evaluated \
-                 {}, steps needing review {:?}); adopt it as held",
+                "the recording of {package_id} was not checked offline (cross-check {:?}, first \
+                 decision evaluated {}, steps needing review {:?}); a class other than held needs \
+                 a recording checked offline: adopt it as held",
                 review.cross_check, review.first_decision_evaluated, review.steps_needing_review
             ),
         )
         .with_details(json!({"outcome": outcome.envelope(Detail::Full), "review": review})));
     }
 
-    // No absolute local path in the package's text.
-    let needles = [state.display().to_string(), repo.display().to_string()];
+    // No absolute local path in the package's text. Workflow #463 AD-1: the recordings' own
+    // directory is one too where it is not the state directory, as when both are one.
+    let mut needles = vec![state.display().to_string(), repo.display().to_string()];
+    if let Some(own) = recordings.as_ref().filter(|own| **own != state) {
+        needles.push(own.display().to_string());
+    }
     if let Some((entry, pointer)) = local_path(&package.files, &needles) {
         return Err(refused(
             adopt(AdoptProblem::LocalPath)
@@ -763,6 +1446,7 @@ pub fn standard_pack_adopt(
 
     // The rule, the held entry and the maintenance entry as they would be written.
     let plan = Plan::make(&PlanInputs {
+        repo: &repo,
         root: &root,
         package: &package,
         package_id: &package_id,
@@ -773,15 +1457,19 @@ pub fn standard_pack_adopt(
     })?;
 
     // The tree as it would be written, checked as the Runtime reads it.
-    let check = check_tree(&CheckInputs {
-        repo: &repo,
-        root: &root,
-        state: &state,
-        at_unix_ms: request.at_unix_ms,
-        package_id: &package_id,
-        files: &package.files,
-        plan: &plan,
-    })?;
+    let check = check_tree(
+        &CheckInputs {
+            repo: &repo,
+            root: &root,
+            state: &state,
+            at_unix_ms: request.at_unix_ms,
+            package_id: &package_id,
+            files: &package.files,
+            plan: &plan,
+        },
+        stages,
+    )?;
+    stages.enter(AdoptStage::RuleChecks);
     let rule_id = plan.rule_id();
     if check.answer.warnings.iter().any(|warning| {
         warning.is(SharedCode::StandardPackPackageUnclassified)
@@ -801,12 +1489,39 @@ pub fn standard_pack_adopt(
     // the rule reads of another task, is checked here.
     outcome_keys_declared(&KeyInputs {
         repo: &repo,
+        game: &check.answer.game,
         plan: &plan,
         package: &package,
         decision: decision.as_ref(),
         package_id: &package_id,
         compiled: check.compiled.as_ref(),
     })?;
+    // #503 SPC-1 (register §1.567): then every other rule outcome of the tree a package does not
+    // declare, as `standard-pack check` refuses it. Fix round 1: naming the repository's
+    // `schedule.json` (its pointer in the file as it would be written), as a refusal of the
+    // repository's root file names it, not the check tree's copy, which the message names.
+    if let Some(first) = check.undeclared.first() {
+        let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+        return Err(composed(
+            rule_outcome_undeclared(&check.answer.game, &path, first),
+            &check.tree,
+        ));
+    }
+    // Workflow #482 K1-C: then every other rule's `feedback_stop` of the tree that names an
+    // uncertain end, as `standard-pack check` refuses it, naming the repository's `schedule.json`
+    // alike.
+    if let Some(first) = check.uncertain_stops.first() {
+        let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+        return Err(composed(
+            rule_stop_uncertain(
+                &check.answer.game,
+                &path,
+                &first.reference.file_pointer(),
+                first,
+            ),
+            &check.tree,
+        ));
+    }
     // A business rule's value: none only for a follower of a chain, which is dispatched with its
     // head whatever its own value, and so never `pending` for one.
     let follower = rule_id.as_deref().is_some_and(|rule_id| {
@@ -837,6 +1552,35 @@ pub fn standard_pack_adopt(
             ));
         }
     }
+    // Workflow #463 AC-1: the cases, checked last, before the first write: each names one
+    // directory of the checkout that is free or the earlier set's, and each is run by the one
+    // runner on the package as this adoption writes it, the check tree's copy of it.
+    stages.enter(AdoptStage::Cases);
+    let case_plan = match (taken, &checkout_cases) {
+        (Some(recording_cases), Some(checkout)) => {
+            let package_dir = check.tree.join(CHECK_PACKS_ROOT).join(&package_id);
+            Some(plan_cases(
+                &CaseInputs {
+                    taken: recording_cases,
+                    checkout,
+                    regression_relative: &regression_relative,
+                    package_id: &package_id,
+                    package_dir: &package_dir,
+                },
+                worktree.lab(),
+            )?)
+        }
+        _ => None,
+    };
+    // Fix round 1: an adoption that takes no case (`none_found`, `package_path`) leaves the cases
+    // of the package the checkout holds as they are, neither moved nor run on this content: the
+    // earlier set a recording gave and a case's `.part`; it warns of them.
+    let cases_left = match taken {
+        Some(_) => Vec::new(),
+        None => CheckoutCases::read(&regression_dir, &regression_relative, &package_id)?
+            .left(&regression_relative),
+    };
+    stages.enter(AdoptStage::Warnings);
     let coverage = match (&plan.rule, class) {
         (Some(rule), AdoptClass::Business) if plan.held.is_none() => {
             Some(rule_coverage(rule, &root.schedule.pools, &check.answer))
@@ -879,25 +1623,115 @@ pub fn standard_pack_adopt(
         (Some(rule), Some(_), None) => value_wait(rule, &root.schedule.pools),
         _ => None,
     };
-    let warnings = all_warnings(&check);
+    // Workflow #463 S3-12: the rule has no value yet when it writes no fixed value and the
+    // evaluator holds it until a value is given; `next` then names where its value is registered.
+    let unvalued_rule = match (&plan.rule, &waits_for_value) {
+        (Some(rule), Some(_)) if !rule.contains_key(SCHEDULE_RULE_FIXED_VALUE_MEMBER) => rule_id,
+        _ => None,
+    };
+    let mut warnings = all_warnings(&check);
+    // Workflow #463 S3-12: the two things the owner's rules require before a pack runs, said at
+    // adoption and never refused: a decision of a class that runs is enabled only by a placement
+    // under a named authorization, and a content no trial passed is not tried.
+    if decision
+        .as_ref()
+        .is_some_and(|decision| decision.class != AdoptClass::Held)
+    {
+        warnings.push(named_package(
+            Outcome::new(ResourceToolingCode::EnablingNeedsAuthorization),
+            &package_id,
+        ));
+    }
+    if not_tried {
+        warnings.push(named_package(
+            Outcome::new(ResourceToolingCode::NotTried),
+            &package_id,
+        ));
+    }
+    if !cases_left.is_empty() {
+        warnings.push(
+            named_package(
+                Outcome::new(ResourceToolingCode::AdoptCasesLeft),
+                &package_id,
+            )
+            .paths(cases_left.iter()),
+        );
+    }
+    // Workflow #392 V5b (the coordinator's rulings of 12-06, item 11): the directory `--replace`
+    // replaces carries template variants and the package adopted carries none, so they leave the
+    // pack with it; said, never refused, and the adoption is the same with it or without it.
+    if request.replace
+        && pack_exists
+        && !carries_template_variants(&package.files)
+        && let Some(carried) = template_variants_carried(&pack_dir)
+    {
+        let warning = named_package(
+            Outcome::new(ResourceToolingCode::AdoptTemplateVariantsDropped),
+            &package_id,
+        )
+        .entry(format!("{pack_relative}/{}", template_variants_tree()));
+        warnings.push(match carried {
+            Ok(count) => warning.count(count),
+            Err(error) => warning.caused_by(
+                Outcome::from_io_error(&error, IoOp::Inspect)
+                    .path(pack_dir.join(template_variants_tree())),
+            ),
+        });
+    }
+    // Workflow #463 AD-1: each warning with the pack of the check tree's game root it names, by
+    // the one rule a readiness row's warnings are read by; those that name another package are
+    // counted by code, every other one is answered whole. Fix round 1: a root that cannot be read
+    // again for it refuses nothing, as the readiness's own reading of it does not: every warning is
+    // answered whole, then `adopt_warnings_not_split` with that refusal as its cause, and no count.
+    let (answered_warnings, other_packages_warnings) =
+        match with_packs_named(&check.installed, &root.game, &warnings) {
+            Ok(named) => {
+                let (whole, others) = of_the_package(named, &package_id);
+                (whole, Some(others))
+            }
+            Err(error) => {
+                warnings.push(
+                    Outcome::new(ResourceToolingCode::AdoptWarningsNotSplit)
+                        .path(&check.installed)
+                        .caused_by(cause_of(&error)),
+                );
+                (warnings, None)
+            }
+        };
 
     // What it writes, in the order it renames it into place.
+    stages.enter(AdoptStage::Write);
     let mut changed = vec![pack_relative.clone()];
     for name in root_order(class == AdoptClass::Maintenance) {
-        let changes = if name == STANDARD_PACK_SCHEDULE_FILE {
-            plan.schedule_bytes.is_some()
-        } else {
-            plan.maintenance_bytes.is_some()
+        let changes = match name {
+            STANDARD_PACK_SCHEDULE_FILE => plan.schedule_bytes.is_some(),
+            // Workflow #477 CV-2b: only on a switched root.
+            STANDARD_PACK_CATALOG_FILE => plan.catalog_bytes.is_some(),
+            _ => plan.maintenance_bytes.is_some(),
         };
         if changes {
             changed.push(name.to_owned());
         }
     }
     let replaced = request.replace && pack_exists;
-    let (written, would_write, kept) = if request.dry_run {
-        (Vec::new(), changed, None)
+    // Workflow #463 AC-1: the cases' directories, relative to the checkout, in the order they are
+    // renamed into place, after everything else the adoption writes.
+    let case_directories = case_plan
+        .as_ref()
+        .map(|planned| {
+            planned
+                .cases
+                .iter()
+                .map(|case| format!("{regression_relative}/{}", case.name))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let (written, would_write, kept, cases_kept_at) = if request.dry_run {
+        let mut would_write = changed;
+        would_write.extend(case_directories.iter().cloned());
+        (Vec::new(), would_write, None, None)
     } else {
-        let moved = write_adoption(
+        let (moved, done) = write_adoption(
             &WriteInputs {
                 repo: &repo,
                 files: &package.files,
@@ -908,16 +1742,83 @@ pub fn standard_pack_adopt(
                 plan: &plan,
                 read_schedule: root.schedule_bytes.as_deref(),
                 read_maintenance: &root.maintenance_bytes,
+                read_catalog: root
+                    .catalog
+                    .as_ref()
+                    .map(|catalog| catalog.bytes.as_slice()),
                 maintenance_first: class == AdoptClass::Maintenance,
             },
             worktree,
         )?;
+        let cases_moved = match &case_plan {
+            Some(planned) => write_cases(
+                &CaseWrites {
+                    directory: &regression_dir,
+                    kept: &cases_kept,
+                    plan: planned,
+                },
+                done,
+                worktree,
+            )?,
+            None => None,
+        };
+        let mut written = changed;
+        written.extend(case_directories.iter().cloned());
         (
-            changed,
+            written,
             Vec::new(),
             moved.map(|path| path.display().to_string()),
+            cases_moved.map(|path| path.display().to_string()),
         )
     };
+    // Workflow #463 AC-1: the cases taken, or the word why none was; `next` names a regression
+    // case only when none was taken.
+    let none_taken = case_directories.is_empty();
+    let (cases_written, cases_would_write) = if request.dry_run {
+        (Vec::new(), case_directories)
+    } else {
+        (case_directories, Vec::new())
+    };
+    let cases = match &case_plan {
+        Some(planned) => AdoptCases {
+            state: AdoptCasesState::Taken,
+            from: Some(planned.from.display().to_string()),
+            written: cases_written,
+            would_write: cases_would_write,
+            replaced: planned
+                .replaced
+                .iter()
+                .map(|name| format!("{regression_relative}/{name}"))
+                .collect(),
+            kept: cases_kept_at,
+            not_proven: planned.not_proven.clone(),
+        },
+        None => AdoptCases {
+            state: if recorded.is_some() {
+                AdoptCasesState::NoneFound
+            } else {
+                AdoptCasesState::PackagePath
+            },
+            from: None,
+            written: Vec::new(),
+            would_write: Vec::new(),
+            replaced: Vec::new(),
+            kept: None,
+            not_proven: Vec::new(),
+        },
+    };
+    let next = next_items(&repo, &root.game, unvalued_rule.as_deref(), none_taken);
+    // Workflow #463 S3-5: every check passed (a refused adoption answers no readiness); the
+    // adopted pack's readiness on the game root the check tree laid out, by the same path under
+    // `--dry-run`. It changes nothing of the adoption. Workflow #463 S2b-1: with the warnings of
+    // the check of that root, which nothing has written under since.
+    stages.enter(AdoptStage::Readiness);
+    let (readiness, readiness_not_judged) =
+        match adopted_readiness(&check.installed, &package_id, &check.answer.warnings) {
+            Ok(row) => (Some(row), None),
+            Err(why) => (None, Some(why)),
+        };
+    let timings = stages.answer();
     Ok(StandardPackAdoptResponse {
         status: if request.dry_run {
             "validated".to_owned()
@@ -933,9 +1834,10 @@ pub fn standard_pack_adopt(
         class,
         replaced,
         review,
-        rule: plan.rule.clone().map(Value::Object),
+        rule: plan.written_rule().map(Value::Object),
         held: plan.held.clone(),
         maintenance: plan.maintenance_entry.clone(),
+        catalog_entry: plan.catalog_entry.clone(),
         removed_entries: plan.removed.clone(),
         replaced_entries: plan.replaced.clone(),
         requires_added: plan.requires_added.clone(),
@@ -946,12 +1848,57 @@ pub fn standard_pack_adopt(
         coverage,
         waits_for_value,
         value_not_judged: not_judged,
-        warnings,
+        warnings: answered_warnings,
+        other_packages_warnings,
         written,
         would_write,
         kept,
         check_tree: check.tree.display().to_string(),
-        next: next_items(&repo, &root.game),
+        readiness,
+        readiness_not_judged,
+        next,
+        cases,
+        timings,
+    })
+}
+
+/// Workflow #463 S3-5: the row of the adopted pack `package_id` of the readiness of the check
+/// tree's game root `installed` (`<tree>/installed/<game>/`), judged by the readiness function,
+/// called as it is, with no installation, so `ready_to_place` at best. When that function refuses
+/// the root, or answers no row of the pack (the function's own `package_invalid`, "is no package
+/// of the bundle"), why it was not judged: the refusal's outcome and the same in words. Workflow
+/// #463 S2b-1: the root is not checked a second time: `checked` are the warnings of the check of
+/// this root the call ran and that accepted it ([`check_tree`]), handed to the readiness as that
+/// check's answer.
+fn adopted_readiness(
+    installed: &Path,
+    package_id: &str,
+    checked: &[Outcome],
+) -> Result<PackReadiness, ReadinessNotJudged> {
+    let not_judged = |error: &LabError| ReadinessNotJudged {
+        outcome: cause_of(error),
+        text: format!(
+            "the readiness of {package_id} was not judged on the check tree's game root {}: \
+             {error}; the adoption is answered without it",
+            installed.display()
+        ),
+    };
+    judge_checked_readiness(
+        &StandardPackReadyRequest {
+            root: installed.to_path_buf(),
+            declared_package: None,
+            installation: None,
+        },
+        checked,
+    )
+    .map_err(|error| not_judged(&error))?
+    .packs
+    .into_iter()
+    .find(|pack| pack.package_id == package_id)
+    .ok_or_else(|| {
+        not_judged(&LabError::package_invalid(format!(
+            "{package_id} is no package of the bundle"
+        )))
     })
 }
 
@@ -973,6 +1920,52 @@ struct Repository {
     /// What interrupted adoptions left below `packs/` ([`leftovers`]); a leftover root file is
     /// refused when the checkout is read.
     leftovers: Vec<String>,
+    /// Workflow #477 CV-2b: of a switched root (its `schedule.json` names `catalog_business`), its
+    /// `pack-catalog.json`, of version 2, which holds its rules' business part; `None` otherwise.
+    catalog: Option<SwitchedCatalog>,
+}
+
+/// Workflow #477 CV-2b (`contracts/standard-pack-authoring.md`, "On a switched root"): the
+/// `pack-catalog.json` of a switched root as the call read it: its bytes, and the file as the
+/// contract crate's one reader reads it for an adoption.
+struct SwitchedCatalog {
+    bytes: Vec<u8>,
+    read: AdoptionCatalog,
+}
+
+impl SwitchedCatalog {
+    /// The checkout `repo`'s `pack-catalog.json` (game `game`), which its switched `schedule.json`
+    /// takes every rule's business part from. A root without it, or with one of version 1, is
+    /// refused `repository_invalid` at it, its cause `standard_pack_root_invalid` with the words
+    /// the composer and the writer use (`catalog_missing`, `catalog_version_1`); one its reader
+    /// refuses, with the reader's first error: its business part lives there alone and is
+    /// restored, never made again from the rules, which write none.
+    fn read(repo: &Path, game: &str) -> LabResult<Self> {
+        let path = repo.join(STANDARD_PACK_CATALOG_FILE);
+        let refused_at = |issue: StandardPackRootIssue| {
+            refused(
+                adopt(AdoptProblem::RepositoryInvalid)
+                    .entry(STANDARD_PACK_CATALOG_FILE)
+                    .json_pointer(bounded_pointer(&issue.pointer))
+                    .caused_by(root_issue_outcome(game, &path, &issue)),
+                format!(
+                    "{STANDARD_PACK_CATALOG_FILE}: {issue}; the root is switched: its \
+                     schedule.json names {CATALOG_BUSINESS_SUBSYSTEM}, so its rules write no \
+                     business part, which lives in {STANDARD_PACK_CATALOG_FILE} of version 2 \
+                     alone and must be restored, not rebuilt; nothing was written"
+                ),
+            )
+        };
+        let Some(bytes) = optional_file(&path, STANDARD_PACK_CATALOG_FILE)? else {
+            return Err(refused_at(StandardPackRootIssue {
+                file: STANDARD_PACK_CATALOG_FILE,
+                problem: StandardPackProblem::CatalogMissing,
+                pointer: String::new(),
+            }));
+        };
+        let read = AdoptionCatalog::read(&bytes, game).map_err(refused_at)?;
+        Ok(Self { bytes, read })
+    }
 }
 
 impl Repository {
@@ -997,7 +1990,10 @@ impl Repository {
             .iter()
             .find(|left| !left.starts_with(&pack_prefix))
         {
-            return Err(repository_invalid(part, interrupted(repo, &leftovers)));
+            return Err(repository_invalid(
+                part,
+                interrupted(repo, &with_catalog_part(repo, leftovers.clone())),
+            ));
         }
         let schedule_path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
         let schedule_bytes = optional_file(&schedule_path, STANDARD_PACK_SCHEDULE_FILE)?;
@@ -1013,6 +2009,24 @@ impl Repository {
             })?,
             None => StandardPackSchedule::default(),
         };
+        // Workflow #477 CV-2b: a switched root's catalog, whose `.part` an interrupted call left is
+        // that call's root file as the others are ("If a call was interrupted").
+        let switched = schedule
+            .requires
+            .iter()
+            .any(|name| name == CATALOG_BUSINESS_SUBSYSTEM);
+        let catalog = if switched {
+            let left = with_catalog_part(repo, leftovers.clone());
+            if let Some(part) = left
+                .iter()
+                .find(|left_part| !left_part.starts_with(&pack_prefix))
+            {
+                return Err(repository_invalid(part, interrupted(repo, &left)));
+            }
+            Some(SwitchedCatalog::read(repo, &game)?)
+        } else {
+            None
+        };
         let roles = maintenance_roles(repo, &game, &maintenance);
         Ok(Self {
             game,
@@ -1027,6 +2041,7 @@ impl Repository {
             },
             other_roles: roles.others,
             leftovers,
+            catalog,
         })
     }
 
@@ -1076,6 +2091,26 @@ fn leftovers(repo: &Path) -> LabResult<Vec<String>> {
     Ok(left)
 }
 
+/// Workflow #477 CV-2b: `leftovers` ([`leftovers`]) with `pack-catalog.json.part` first, when it is
+/// there and the checkout's `schedule.json` names `catalog_business`: on a switched root adopt
+/// writes the catalog as one of its root files, and an interrupted call leaves its `.part` as it
+/// leaves theirs. On any other root adopt writes no catalog and its `.part` is not looked at.
+fn with_catalog_part(repo: &Path, mut leftovers: Vec<String>) -> Vec<String> {
+    let part = format!("{STANDARD_PACK_CATALOG_FILE}.{PART}");
+    if switched_on_disk(repo) && fs::symlink_metadata(repo.join(&part)).is_ok() {
+        leftovers.insert(0, part);
+    }
+    leftovers
+}
+
+/// Workflow #477 CV-2b: whether the checkout `repo`'s `schedule.json`, as it stands, names
+/// `catalog_business`: a switched root, whose adoption writes `pack-catalog.json` as one of its
+/// root files ([`with_catalog_part`], [`interrupted`]).
+fn switched_on_disk(repo: &Path) -> bool {
+    fs::read(repo.join(STANDARD_PACK_SCHEDULE_FILE))
+        .is_ok_and(|bytes| standard_pack_schedule_takes_catalog(&bytes))
+}
+
 /// The message of a refusal for what an interrupted adoption left: each leftover by name, what it
 /// tells of that call, and the steps to take from there, each of which a later call accepts
 /// (`contracts/standard-pack-authoring.md`, "If a call was interrupted"). A root file's `.part` is
@@ -1098,18 +2133,38 @@ fn interrupted(repo: &Path, leftovers: &[String]) -> String {
                 .to_owned(),
         );
     }
-    let parts = [STANDARD_PACK_SCHEDULE_FILE, MAINTENANCE_FILE]
-        .into_iter()
+    // Workflow #477 CV-2b (fix round 1): on a switched root the catalog is a root file the call
+    // writes, renamed right before `schedule.json`, whether its `.part` is left or not: the call
+    // may have renamed it already ([`with_catalog_part`] takes its `.part` only there).
+    let switched = switched_on_disk(repo);
+    let root_files: &[&str] = if switched {
+        &[
+            STANDARD_PACK_CATALOG_FILE,
+            STANDARD_PACK_SCHEDULE_FILE,
+            MAINTENANCE_FILE,
+        ]
+    } else {
+        &[STANDARD_PACK_SCHEDULE_FILE, MAINTENANCE_FILE]
+    };
+    let parts = root_files
+        .iter()
+        .copied()
         .filter(|name| leftovers.contains(&format!("{name}.{PART}")))
         .collect::<Vec<_>>();
     if parts.is_empty() {
         return said.join("; ");
     }
+    let renames = if switched {
+        "renames pack-catalog.json, schedule.json and maintenance.json one after the other \
+         (pack-catalog.json right before schedule.json, maintenance.json first for the class \
+         maintenance and last for the others)"
+    } else {
+        "renames schedule.json and maintenance.json one after the other"
+    };
     said.push(format!(
         "that call put its packs/<package_id> in place before it wrote its first root .part, \
-         writes every root .part before it renames the first, and renames schedule.json and \
-         maintenance.json one after the other, so {parts:?} were not renamed and are as they were \
-         before that call"
+         writes every root .part before it renames the first, and {renames}, so {parts:?} were \
+         not renamed and are as they were before that call"
     ));
     let mut trusted = Vec::new();
     let mut cut_off = false;
@@ -1137,6 +2192,29 @@ fn interrupted(repo: &Path, leftovers: &[String]) -> String {
          file and every root file is as it was before that call; renaming does not finish that \
          adoption"
             .to_owned()
+    } else if switched {
+        // Workflow #477 CV-2b: the root files with no `.part` left, of the three.
+        let others = root_files
+            .iter()
+            .copied()
+            .filter(|name| !trusted.contains(name))
+            .collect::<Vec<_>>();
+        if others.is_empty() {
+            "all three were written whole and none was renamed: renaming each over its file, \
+             pack-catalog.json before schedule.json, finishes that adoption and nothing more is \
+             run"
+            .to_owned()
+        } else {
+            format!(
+                "{others:?} were renamed by that call, or were not to change in it, or were to \
+                 change and the call stopped before it wrote their .part: when each already is as \
+                 that call decided it (the package's rule, held entry or maintenance.json entry \
+                 there, or gone where the call ended one, and the business part of its rule in \
+                 pack-catalog.json), renaming each .part left over its file, pack-catalog.json \
+                 before schedule.json, finishes that adoption and nothing more is run; when one \
+                 is not, renaming does not finish it"
+            )
+        }
     } else if let [one] = trusted.as_slice() {
         let other = if *one == STANDARD_PACK_SCHEDULE_FILE {
             MAINTENANCE_FILE
@@ -1156,13 +2234,24 @@ fn interrupted(repo: &Path, leftovers: &[String]) -> String {
             .to_owned()
     };
     said.push(finish);
+    // CV-2b (fix round 1): on a switched root the undo restores the catalog too, which a call that
+    // left `schedule.json.part` alone has replaced already.
+    let restored = if switched {
+        "a root file that call renamed, pack-catalog.json among them (on this switched root that \
+         call renamed it right before schedule.json, so when schedule.json.part is left and \
+         pack-catalog.json.part is not, pack-catalog.json is that call's already: restore it from \
+         the repository's history too, or the rule as it was composes with the new business part \
+         of pack-catalog.json)"
+    } else {
+        "a root file that call renamed"
+    };
     said.push(format!(
         "to run that adoption again instead: move the root .part files out of the checkout; {}; \
-         then run adopt with --replace and the --decide that call was given, if any, which writes \
-         the package's one role from the root files as they are; to undo it: move the root .part \
+         then run adopt with --replace and the decision that call was given (--decide, or \
+         --held-reason, with --held-reference when that call had one), if any, which writes the \
+         package's one role from the root files as they are; to undo it: move the root .part \
          files out, put packs/<package_id> back as it was, and restore with the version control \
-         a root file that call renamed (to its last commit: a change not committed before that \
-         call is not in it)",
+         {restored} (to its last commit: a change not committed before that call is not in it)",
         new_directory_step("packs/<package_id>", "that call")
     ));
     said.join("; ")
@@ -1188,16 +2277,18 @@ fn new_directory_step(pack: &str, who: &str) -> String {
          with its --state-dir); or commit it, after which --replace moves it to its kept place \
          under the state directory's adopt/, so the state directory must lie on the checkout's \
          volume: give a --state-dir there (actinglab's default session directory may lie on \
-         another volume), and with another --state-dir give a recording's package by --package \
-         <its lab/out/ file> instead of --record-id"
+         another volume), and with another --state-dir name a recording's own directory by \
+         --session-state-dir, or give its package by --package <its lab/out/ file> instead of \
+         --record-id"
     )
 }
 
 /// Whether the `.part` of the root file `name` that an interrupted call left in `repo` is that
 /// file whole, as a finished write of adopt leaves it: a file that reads as that root file
-/// (`schedule.json` by the schedule reader, `maintenance.json` as its list of entries) and is in
-/// the canonical form, its final newline included. A `.part` cut off by a crash ends before its
-/// last bracket or its final newline, so it is not. Fix round 4 (the outcome guard's G2): `Err` is
+/// (`schedule.json` by the schedule reader, `maintenance.json` as its list of entries, Workflow
+/// #477 CV-2b `pack-catalog.json` as a document of version 2) and is in the canonical form, its
+/// final newline included. A `.part` cut off by a crash ends before its last bracket or its final
+/// newline, so it is not. Fix round 4 (the outcome guard's G2): `Err` is
 /// the module's own outcome-carrying refusal, `adopt_refused` `repository_invalid` at that `.part`
 /// (`entry` `<name>.part`, the operating system's refusal as the cause where there is one), its
 /// message saying why not, in words, which [`interrupted`] folds into its own.
@@ -1233,6 +2324,18 @@ fn finished_part(repo: &Path, name: &str) -> LabResult<()> {
             .map_err(|issue| {
                 repository_invalid(&part, format!("it does not read as schedule.json: {issue}"))
             })
+    } else if name == STANDARD_PACK_CATALOG_FILE {
+        // Workflow #477 CV-2b: a switched root's catalog, of version 2.
+        if value.get(SCHEMA_VERSION).and_then(Value::as_str)
+            == Some(STANDARD_PACK_CATALOG_SCHEMA_VERSION_V2)
+        {
+            Ok(())
+        } else {
+            Err(repository_invalid(
+                &part,
+                "it does not read as pack-catalog.json of version 2".to_owned(),
+            ))
+        }
     } else {
         serde_json::from_value::<Vec<BundleMaintenance>>(value)
             .map(|_| ())
@@ -1410,7 +2513,7 @@ impl Package {
         self.task.as_ref()?.get("provenance")
     }
 
-    /// What the entry task's provenance says of the recording.
+    /// What the entry task's provenance says of the recording; the trial is the caller's to read.
     fn review(&self) -> RecordingReview {
         let provenance = self.provenance();
         let recorded = provenance
@@ -1446,17 +2549,21 @@ impl Package {
                 steps
                     .iter()
                     .filter(|step| {
-                        step.get("click")
-                            .and_then(|click| click.get("needs_review"))
-                            .and_then(Value::as_bool)
-                            == Some(true)
+                        // #463 KR-1 fix round 1: a key step by the press its key replaced, which
+                        // the step's `key` entry says.
+                        ["click", "key"].into_iter().any(|effect| {
+                            step.get(effect)
+                                .and_then(|entry| entry.get("needs_review"))
+                                .and_then(Value::as_bool)
+                                == Some(true)
+                        })
                     })
                     .filter_map(|step| step.get("step").and_then(Value::as_u64))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
         let first_decision_evaluated = recorded && !not_evaluated && !application;
-        let run_through = first_decision_evaluated
+        let recording_checked = first_decision_evaluated
             && cross_check.as_deref() == Some(CROSS_CHECK_PASSED)
             && steps_needing_review.is_empty();
         RecordingReview {
@@ -1465,7 +2572,10 @@ impl Package {
             cross_check,
             first_decision_evaluated,
             steps_needing_review,
-            run_through,
+            recording_checked,
+            trial: None,
+            trial_not_read: None,
+            ready_not_read: None,
         }
     }
 
@@ -1506,24 +2616,15 @@ impl Package {
         keys
     }
 
-    /// The declared keys of a normal end: every mapping's but a busy one's (an activity still in
-    /// progress, `"busy": true`) and one with a `remedy` (the business result was not the expected
-    /// one), each once, in declaration order.
+    /// The declared keys of a normal end ([`normal_end_keys`] of the entry task's mappings).
     fn normal_outcome_keys(&self) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut keys = Vec::new();
-        for mapping in self.mappings() {
-            let busy = mapping.get("busy").and_then(Value::as_bool) == Some(true);
-            let remedy = mapping.get("remedy").is_some();
-            if let Some(key) = mapping.get("outcome_key").and_then(Value::as_str)
-                && !busy
-                && !remedy
-                && seen.insert(key)
-            {
-                keys.push(key.to_owned());
-            }
-        }
-        keys
+        normal_end_keys(&self.mappings())
+    }
+
+    /// Workflow #482 K1-C: the declared keys of an uncertain end ([`uncertain_end_keys`] of the
+    /// entry task's mappings).
+    fn uncertain_outcome_keys(&self) -> BTreeSet<String> {
+        uncertain_end_keys(&self.mappings())
     }
 
     /// A lower bound of one run, in milliseconds: the sum over its operations of the wait after
@@ -1544,10 +2645,93 @@ impl Package {
     }
 }
 
+/// The declared keys of a normal end among `mappings`, an entry task's `scheduling_outcome`
+/// mappings: every mapping's but a busy one's (an activity still in progress, `"busy": true`), one
+/// with a `remedy` (the business result was not the expected one) and, Workflow #482 K1-S2, an
+/// uncertain one's (`"uncertain": true`: a select step passed over names out of its dictionary and
+/// found none it wants, so whether a wanted one was there is not known), each once, in declaration
+/// order. A `feedback_stop` derived from them never stops a rule on an uncertain end.
+fn normal_end_keys(mappings: &[&Value]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut keys = Vec::new();
+    for mapping in mappings {
+        let busy = mapping.get("busy").and_then(Value::as_bool) == Some(true);
+        let remedy = mapping.get("remedy").is_some();
+        let uncertain = mapping.get("uncertain").and_then(Value::as_bool) == Some(true);
+        if let Some(key) = mapping.get("outcome_key").and_then(Value::as_str)
+            && !busy
+            && !remedy
+            && !uncertain
+            && seen.insert(key)
+        {
+            keys.push(key.to_owned());
+        }
+    }
+    keys
+}
+
+/// Workflow #482 K1-C: the declared keys of an uncertain end among `mappings`, an entry task's
+/// `scheduling_outcome` mappings: those of a mapping that declares `"uncertain": true`, each once.
+/// No rule may stop on one ([`uncertain_stop_refused`]).
+fn uncertain_end_keys(mappings: &[&Value]) -> BTreeSet<String> {
+    mappings
+        .iter()
+        .filter(|mapping| mapping.get("uncertain").and_then(Value::as_bool) == Some(true))
+        .filter_map(|mapping| mapping.get("outcome_key").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+// Workflow #482 K1-S2: the derivation of `feedback_stop` leaves an uncertain end's key out.
+#[cfg(test)]
+#[path = "gate_482_k1s2_adopt.rs"]
+mod gate_482_k1s2;
+
+// Workflow #482 K1-C: the adopted rule's own stop on an uncertain end is refused at the member
+// that gave it.
+#[cfg(test)]
+#[path = "gate_482_k1c_adopt.rs"]
+mod gate_482_k1c;
+
+/// What adopt reads of a stopped recording (`--record-id`).
+struct Recorded {
+    /// The package its last stop generated, `<lab_dir>/out/<package_id>.<ext>`.
+    package: PathBuf,
+    /// Workflow #463 AC-1: the cases that stop wrote beside it; `None` when it wrote none (a stop
+    /// of a build before #463 S2-10).
+    cases: Option<RecordedCases>,
+    /// Workflow #463 S3-17: why `record ready`'s function did not read the recording, which the
+    /// check of its own members judged instead.
+    ready_not_read: Option<ReadyNotRead>,
+}
+
+/// Workflow #463 AC-1: the regression cases a recording's last stop wrote beside its package.
+struct RecordedCases {
+    /// `<lab_dir>/out/<package_id>.cases/`.
+    directory: PathBuf,
+    /// The names of its entries, each a case's directory named by the case's id, in the order of
+    /// the names.
+    names: Vec<String>,
+}
+
 /// The package a stopped recording's last stop generated, `<lab_dir>/out/<package_id>.<ext>`,
-/// when `recording.json` says that stop is the last change: stopped, not marked again since, with
-/// its artifact.
-fn recorded_package(record_id: &str, lab_dir: &Path) -> LabResult<PathBuf> {
+/// when that stop is the recording's last change. Workflow #463 S3-17: the recording is judged by
+/// `record ready`'s one function (`lab`, on `recordings`, the directory the recordings are read
+/// from, Workflow #463 AD-1): a status other than
+/// `packaged` is refused `recording_not_current` with that function's answer in the details
+/// (`record_ready`, its list of what is missing among it). Where the two differ, the check of the
+/// recording's own members stays beside it: its schema and its `record_id`, first, as before; its
+/// `status` and `amended_at_unix_ms` when that function cannot read the recording whole (its
+/// refusal as the cause, or, when they pass, said as `ready_not_read`); and its artifact, which
+/// names the package by a `package_id` of one path segment and a container `zip` or `json`, and
+/// the package's file. Workflow #463 AC-1: with the cases that stop wrote beside the package. Fix
+/// round 1: every other refusal of that function refuses the adoption, `recording_not_judged`.
+fn recorded_package(
+    record_id: &str,
+    lab_dir: &Path,
+    recordings: &Path,
+    lab: &dyn AdoptLab,
+) -> LabResult<Recorded> {
     let path = lab_dir.join(RECORDING_FILE);
     let not_current = |member: Option<&str>, message: String| {
         let outcome = adopt(AdoptProblem::RecordingNotCurrent).path(&path);
@@ -1574,24 +2758,93 @@ fn recorded_package(record_id: &str, lab_dir: &Path) -> LabResult<PathBuf> {
             format!("{} is the recording of another record_id", path.display()),
         ));
     }
-    if text("status") != Some(RECORDING_STOPPED) {
-        return Err(not_current(
-            Some("status"),
-            format!("the recording {record_id} is not stopped; run record stop"),
-        ));
-    }
-    if recording
-        .get("amended_at_unix_ms")
-        .is_some_and(|amended| !amended.is_null())
-    {
-        return Err(not_current(
-            Some("amended_at_unix_ms"),
-            format!(
-                "the recording {record_id} was marked again after its package was generated; run \
-                 record stop"
-            ),
-        ));
-    }
+    // Workflow #463 S3-17: the one judgement of what the recording still lacks, `record ready`'s.
+    let ready_not_read = match lab.recording_ready(recordings, record_id) {
+        Ok(ready) if ready.packaged => None,
+        Ok(ready) => {
+            let status = ready
+                .answer
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let missing = ready
+                .answer
+                .get("missing_total")
+                .and_then(Value::as_u64)
+                .unwrap_or_default();
+            let outcome = adopt(AdoptProblem::RecordingNotCurrent).path(&path);
+            return Err(refused(
+                outcome.clone(),
+                format!(
+                    "the recording {record_id} is {status} by record ready, not packaged: its \
+                     package is not the current one of its last record stop ({missing} missing, \
+                     each as record ready lists it, in the details' record_ready); run record \
+                     stop, or record ready --record-id {record_id} to see what it lacks; nothing \
+                     was written"
+                ),
+            )
+            .with_details(json!({
+                "outcome": outcome.envelope(Detail::Full),
+                "record_ready": ready.answer
+            })));
+        }
+        // Fix round 1 (the coordinator's ruling): a failure on the Lab's side is never a pass. The
+        // function failed otherwise than on a recording it cannot read whole: refused, its
+        // refusal the cause.
+        Err(ReadyRefused::Failed(error)) => {
+            return Err(refused(
+                adopt(AdoptProblem::RecordingNotJudged)
+                    .path(&path)
+                    .caused_by(cause_of(&error)),
+                format!(
+                    "record ready's function did not judge the recording {record_id} ({error}), \
+                     and adopt takes no recording it did not judge; run record ready --record-id \
+                     {record_id} to see why, then adopt again; nothing was written"
+                ),
+            ));
+        }
+        // The function cannot read the recording whole: the check of its own members judges it,
+        // kept beside the function for this difference.
+        Err(ReadyRefused::Unreadable(unread)) => {
+            let cause = cause_of(&unread);
+            let members = |member: &str, message: String| {
+                refused(
+                    adopt(AdoptProblem::RecordingNotCurrent)
+                        .path(&path)
+                        .member(member)
+                        .caused_by(cause.clone()),
+                    message,
+                )
+            };
+            if text("status") != Some(RECORDING_STOPPED) {
+                return Err(members(
+                    "status",
+                    format!("the recording {record_id} is not stopped ({unread}); run record stop"),
+                ));
+            }
+            if recording
+                .get("amended_at_unix_ms")
+                .is_some_and(|amended| !amended.is_null())
+            {
+                return Err(members(
+                    "amended_at_unix_ms",
+                    format!(
+                        "the recording {record_id} was marked again after its package was \
+                         generated ({unread}); run record stop"
+                    ),
+                ));
+            }
+            Some(ReadyNotRead {
+                outcome: cause,
+                text: format!(
+                    "record ready's function did not read the recording {record_id} ({unread}); \
+                     its own members were checked instead: stopped, and not marked again since \
+                     its package was generated"
+                ),
+            })
+        }
+    };
     let artifact = recording.get("artifact");
     let package_id = artifact
         .and_then(|artifact| artifact.get(PACKAGE_ID))
@@ -1616,7 +2869,447 @@ fn recorded_package(record_id: &str, lab_dir: &Path) -> LabResult<PathBuf> {
             format!("{} is missing", locator.display()),
         ));
     }
-    Ok(locator)
+    // Workflow #463 AC-1: the cases that stop wrote beside the package (#463 S2-10); none when it
+    // wrote none.
+    let directory = lab_dir
+        .join(RECORDING_OUT)
+        .join(format!("{package_id}.{CASES}"));
+    let cases = match fs::symlink_metadata(&directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        _ => {
+            let names = case_names(&directory)?;
+            Some(RecordedCases { directory, names })
+        }
+    };
+    Ok(Recorded {
+        package: locator,
+        cases,
+        ready_not_read,
+    })
+}
+
+/// Workflow #463 AC-1: the names of the entries of a recording's cases directory, each a case's
+/// directory, in the order of their names. A directory that cannot be listed, or an entry whose
+/// name is no text, is not as a stop leaves it: `recording_not_current` at it.
+fn case_names(directory: &Path) -> LabResult<Vec<String>> {
+    let unlisted = |error: io::Error| {
+        refused(
+            adopt(AdoptProblem::RecordingNotCurrent)
+                .path(directory)
+                .caused_by(Outcome::from_io_error(&error, IoOp::ReadDir).path(directory)),
+            format!(
+                "{}, the cases of the recording's last stop: {error}",
+                directory.display()
+            ),
+        )
+    };
+    let mut names = fs::read_dir(directory)
+        .map_err(unlisted)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(unlisted)?;
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            name.into_string().map_err(|name| {
+                let entry = directory.join(&name);
+                refused(
+                    adopt(AdoptProblem::RecordingNotCurrent).path(&entry),
+                    format!(
+                        "{} is no case a record stop writes: its name is no text",
+                        entry.display()
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Workflow #463 AC-1: what `regression/<game>/` of the checkout holds of the adopted package's
+/// cases.
+struct CheckoutCases {
+    /// The directories of the package's cases an earlier adoption took from a recording
+    /// ([`recorded_case`]), by name, in the order of the names: replaced as a set.
+    recorded: Vec<String>,
+    /// Every other name there, in ASCII lower case, as a file system that does not tell the
+    /// cases apart compares them: a case's destination named so is taken.
+    others: BTreeSet<String>,
+    /// The `.part` of a case of the package (`<package_id>.<case>.part`) an interrupted adoption
+    /// left, by name.
+    parts: Vec<String>,
+}
+
+impl CheckoutCases {
+    /// Reads `directory`, `regression/<game>/` of the checkout (`relative`), for the cases of
+    /// `package_id`; nothing when it is not there. A directory that cannot be listed is
+    /// `repository_invalid` at it.
+    fn read(directory: &Path, relative: &str, package_id: &str) -> LabResult<Self> {
+        let mut found = Self {
+            recorded: Vec::new(),
+            others: BTreeSet::new(),
+            parts: Vec::new(),
+        };
+        let unlisted = |error: io::Error| {
+            refused(
+                adopt(AdoptProblem::RepositoryInvalid)
+                    .entry(relative)
+                    .caused_by(Outcome::from_io_error(&error, IoOp::ReadDir).path(directory)),
+                format!("{}: {error}", directory.display()),
+            )
+        };
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
+            Err(error) => return Err(unlisted(error)),
+        };
+        let mut names = entries
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(unlisted)?;
+        names.sort();
+        let prefix = format!("{package_id}.");
+        let suffix = format!(".{PART}");
+        for name in names {
+            let Some(text) = name.to_str() else {
+                found
+                    .others
+                    .insert(name.to_string_lossy().to_ascii_lowercase());
+                continue;
+            };
+            let part_of_case = text
+                .strip_prefix(prefix.as_str())
+                .and_then(|rest| rest.strip_suffix(suffix.as_str()))
+                .is_some_and(|case| !case.is_empty() && !case.contains('.'));
+            if part_of_case {
+                found.parts.push(text.to_owned());
+            } else if recorded_case(&directory.join(text), package_id) {
+                found.recorded.push(text.to_owned());
+            } else {
+                found.others.insert(text.to_ascii_lowercase());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Fix round 1: the directories of the package's cases that an adoption taking none leaves as
+    /// they are (the earlier set a recording gave and each case's `.part`), relative to the
+    /// checkout (`relative` is `regression/<game>`), in the order of their names.
+    fn left(&self, relative: &str) -> Vec<String> {
+        let mut names = self.recorded.iter().chain(&self.parts).collect::<Vec<_>>();
+        names.sort();
+        names
+            .into_iter()
+            .map(|name| format!("{relative}/{name}"))
+            .collect()
+    }
+}
+
+/// Workflow #463 AC-1 (`contracts/standard-pack-authoring.md`, "The cases"): whether `directory`
+/// is a case an adoption took from a recording of the package `package_id`, which a later
+/// adoption of the package replaces: a directory (no link) whose `case.json` is a JSON object
+/// whose `package_id` is the package's and whose `source` is a recording's, the form `record stop`
+/// writes (#463 S2-10): an object of `record_id` (a text) and exactly one of `step` (a whole
+/// number), `final` (`true`) and `ending` (a text), and nothing else. The member `source.record_id`
+/// in that form tells it; a case of another source, or of none, is never moved or rewritten.
+fn recorded_case(directory: &Path, package_id: &str) -> bool {
+    if !fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
+        return false;
+    }
+    let Ok(bytes) = fs::read(directory.join(CASE_FILE)) else {
+        return false;
+    };
+    let Ok(Value::Object(case)) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    if case.get(PACKAGE_ID).and_then(Value::as_str) != Some(package_id) {
+        return false;
+    }
+    let Some(Value::Object(source)) = case.get(CASE_SOURCE) else {
+        return false;
+    };
+    let pointers = [
+        source.get(SOURCE_STEP).is_some_and(Value::is_u64),
+        source.get(SOURCE_FINAL) == Some(&Value::Bool(true)),
+        source.get(SOURCE_ENDING).is_some_and(Value::is_string),
+    ];
+    source.get(SOURCE_RECORD_ID).is_some_and(Value::is_string)
+        && source.len() == 2
+        && pointers.iter().filter(|held| **held).count() == 1
+}
+
+/// Workflow #463 AC-1: the message of `pack_exists` at a case's `.part`, `entry` relative to the
+/// checkout, that an interrupted adoption of `package_id` left (`contracts/standard-pack-authoring.md`,
+/// "If a call was interrupted").
+fn case_part_left(entry: &str, package_id: &str) -> String {
+    format!(
+        "{entry} is a regression case's directory that an adoption of {package_id} wrote and had \
+         not put in place when it was interrupted, and adopt deletes nothing; an adoption writes \
+         its cases last, after it renamed packs/{package_id} and the root files into place, so that \
+         call had done everything but its cases. Move the .part out of the checkout by hand; then \
+         {}; then run adopt with --replace and the decision that call was given (--decide, or \
+         --held-reason, with --held-reference when that call had one), if any, which moves the \
+         cases of the package that call took to the state directory's adopt/ and writes the whole \
+         set again",
+        new_directory_step(&format!("{PACKS_DIRECTORY}/{package_id}"), "that call")
+    )
+}
+
+/// Workflow #463 AC-1: `from`, a case directory of the checkout (`entry` relative to it), and its
+/// kept place `kept` lie on one volume, so that the case can be moved there; otherwise
+/// `replace_across_volumes`, as for the replaced pack directory.
+fn same_volume(
+    worktree: &dyn AdoptWorktree,
+    from: &Path,
+    kept: &Path,
+    entry: &str,
+) -> LabResult<()> {
+    let volume = |path: &Path| {
+        worktree.volume(path).map_err(|error| {
+            refused(
+                adopt(AdoptProblem::ReplaceAcrossVolumes)
+                    .entry(entry)
+                    .path(kept)
+                    .caused_by(Outcome::from_io_error(&error, IoOp::Inspect).path(path)),
+                format!(
+                    "the volume of {} cannot be told: {error}; nothing was written",
+                    path.display()
+                ),
+            )
+        })
+    };
+    let checkout_volume = volume(from)?;
+    let kept_volume = volume(kept)?;
+    if checkout_volume == kept_volume {
+        return Ok(());
+    }
+    Err(refused(
+        adopt(AdoptProblem::ReplaceAcrossVolumes)
+            .entry(entry)
+            .path(kept),
+        format!(
+            "--replace moves the earlier cases of the package, {entry} among them, to their kept \
+             place {}, and the checkout's volume {checkout_volume} is not the state directory's \
+             {kept_volume}, where a directory cannot be renamed to; give a --state-dir on the \
+             checkout's volume {checkout_volume} (the recording may stay where it is: name its \
+             directory by --session-state-dir, which adopt only reads); nothing was written",
+            kept.display()
+        ),
+    ))
+}
+
+/// Workflow #463 AC-1: what [`plan_cases`] reads.
+struct CaseInputs<'a> {
+    /// The cases of the recording's last stop.
+    taken: &'a RecordedCases,
+    /// What `regression/<game>/` of the checkout holds of the package's cases.
+    checkout: &'a CheckoutCases,
+    /// `regression/<game>`.
+    regression_relative: &'a str,
+    package_id: &'a str,
+    /// The package as this adoption writes it: the check tree's `packs-root/<package_id>/`, the
+    /// very files it writes into `packs/<package_id>/`.
+    package_dir: &'a Path,
+}
+
+/// Workflow #463 AC-1: the cases an adoption writes, after every check passed.
+struct CasePlan {
+    /// The recording's `out/<package_id>.cases/`.
+    from: PathBuf,
+    /// The cases to write, in the order of their names.
+    cases: Vec<PlannedCase>,
+    /// The earlier set of the package's cases, by their names in `regression/<game>/`, moved
+    /// before the new set is written (with `--replace` only; without it they refuse).
+    replaced: Vec<String>,
+    /// The cases taken that the runner did not prove whole.
+    not_proven: Vec<CaseNotProven>,
+}
+
+/// Workflow #463 AC-1: one case to write.
+struct PlannedCase {
+    /// Its directory's name in `regression/<game>/`, `<package_id>.<case>`.
+    name: String,
+    /// Its files as the runner read and ran them, each by its name in the directory.
+    files: Vec<(String, Vec<u8>)>,
+}
+
+/// Workflow #463 AC-1 (`contracts/standard-pack-authoring.md`, "The cases"): the cases of the
+/// recording's set, each checked before the first write. Its directory `<package_id>.<case>` of
+/// `regression/<game>/` is one path segment whose `.part` stays within a file name, the case's
+/// name holding no dot, so that the name tells its package and its case apart
+/// (`case_name_invalid` otherwise, at the case in the recording); it is free or holds a case of
+/// the earlier set (`case_place_taken` at it otherwise). Then each case is run by the one runner
+/// on the package as this adoption writes it, admitted once (`lab`'s runner): a case whose
+/// verdict is `failed` refuses the adoption (`case_failed`; fix round 1: the details list the
+/// cases that did not pass as `resource regression` lists them, by its one rule, with
+/// `failed_total` and `listed`); `partial` and `not_run` cases are taken and named with the
+/// runner's words.
+fn plan_cases(inputs: &CaseInputs<'_>, lab: &dyn AdoptLab) -> LabResult<CasePlan> {
+    let mut names = Vec::new();
+    for case in &inputs.taken.names {
+        let name = format!("{}.{case}", inputs.package_id);
+        if case.contains('.')
+            || !package_id_names_one_path_segment(&name)
+            || name.len() + PART.len() + 1 > NAME_MAX_BYTES
+        {
+            let at = inputs.taken.directory.join(case);
+            return Err(refused(
+                named_package(adopt(AdoptProblem::CaseNameInvalid), inputs.package_id).path(&at),
+                format!(
+                    "the case {} of the recording names no directory {name} of {}: a case's name \
+                     holds no dot, and {name} with its .{PART} is one path segment of at most \
+                     {NAME_MAX_BYTES} bytes; nothing was written",
+                    at.display(),
+                    inputs.regression_relative
+                ),
+            ));
+        }
+        if inputs.checkout.others.contains(&name.to_ascii_lowercase()) {
+            let entry = format!("{}/{name}", inputs.regression_relative);
+            return Err(refused(
+                named_package(adopt(AdoptProblem::CasePlaceTaken), inputs.package_id).entry(&entry),
+                format!(
+                    "{entry}, where the recording's case {case} goes, is there and is no case an \
+                     adoption took from a recording of {} (no case.json naming the package with a \
+                     recording's source): adopt neither moves nor overwrites it; move it out of \
+                     the checkout or rename it, then run adopt again; nothing was written",
+                    inputs.package_id
+                ),
+            ));
+        }
+        names.push(name);
+    }
+    let at = names
+        .iter()
+        .zip(&inputs.taken.names)
+        .map(|(name, case)| AdoptCaseAt {
+            path: format!("{}/{name}", inputs.regression_relative),
+            directory: inputs.taken.directory.join(case),
+        })
+        .collect::<Vec<_>>();
+    let ran = lab.run_cases(inputs.package_dir, &at)?;
+    if ran.runs.len() != at.len() {
+        return Err(LabError::device(format!(
+            "the Lab answered {} runs for the {} regression cases of the recording; nothing was \
+             written",
+            ran.runs.len(),
+            at.len()
+        )));
+    }
+    let mut failed = 0_usize;
+    let mut first_failed = None;
+    let mut not_proven = Vec::new();
+    let mut cases = Vec::new();
+    for ((case, name), run) in inputs.taken.names.iter().zip(names).zip(ran.runs) {
+        match run.verdict {
+            AdoptCaseVerdict::Failed => {
+                failed += 1;
+                if first_failed.is_none() {
+                    first_failed = Some(case);
+                }
+                continue;
+            }
+            AdoptCaseVerdict::Passed => {}
+            AdoptCaseVerdict::NotProven { verdict, reasons } => {
+                not_proven.push(CaseNotProven {
+                    case: case.clone(),
+                    verdict,
+                    reasons,
+                });
+            }
+        }
+        cases.push(PlannedCase {
+            name,
+            files: run.files,
+        });
+    }
+    // Fix round 1: the failing cases are listed by `resource regression`'s one rule, so that the
+    // refusal fits the Lab's own line and the MCP server's answer budget whatever their number.
+    if let Some(first) = first_failed {
+        let outcome = named_package(adopt(AdoptProblem::CaseFailed), inputs.package_id)
+            .path(&inputs.taken.directory)
+            .count(failed);
+        return Err(refused(
+            outcome.clone(),
+            format!(
+                "{failed} of the {} regression cases of the recording fail on the package as this \
+                 adoption writes it, the first {first}; the details' cases list the first {} of \
+                 the {} cases that did not pass, the failed ones first, as resource regression \
+                 lists them; nothing was written",
+                inputs.taken.names.len(),
+                ran.listed.len(),
+                ran.not_passed
+            ),
+        )
+        .with_details(json!({
+            "outcome": outcome.envelope(Detail::Full),
+            "failed_total": ran.not_passed,
+            "listed": ran.listed.len(),
+            "cases": ran.listed
+        })));
+    }
+    Ok(CasePlan {
+        from: inputs.taken.directory.clone(),
+        cases,
+        replaced: inputs.checkout.recorded.clone(),
+        not_proven,
+    })
+}
+
+/// Workflow #463 AC-1: what [`write_cases`] writes.
+struct CaseWrites<'a> {
+    /// `regression/<game>/` of the checkout.
+    directory: &'a Path,
+    /// Where the earlier set goes, `<state>/adopt/<package_id>.cases.old-<ms>/`.
+    kept: &'a Path,
+    plan: &'a CasePlan,
+}
+
+/// Workflow #463 AC-1 (`contracts/standard-pack-authoring.md`, "What it writes"): the cases,
+/// written last, after `done`, what the adoption wrote and moved before, in order: the earlier
+/// set moved one directory at a time into its kept place, then each case written whole as
+/// `<name>.part/` (its files flushed to the disk) and renamed into place, in the order of the
+/// plan. Every rename goes through `worktree`. A failure is `adopt_write_failed` naming where it
+/// stopped and everything written or moved before; nothing is removed. The kept place, when the
+/// earlier set was moved there.
+fn write_cases(
+    inputs: &CaseWrites<'_>,
+    mut done: Vec<PathBuf>,
+    worktree: &dyn AdoptWorktree,
+) -> LabResult<Option<PathBuf>> {
+    let mut kept = None;
+    if !inputs.plan.replaced.is_empty() {
+        fs::create_dir_all(inputs.kept)
+            .map_err(|error| write_failed(inputs.kept, &done, &error, IoOp::CreateDir))?;
+        for name in &inputs.plan.replaced {
+            let from = inputs.directory.join(name);
+            let to = inputs.kept.join(name);
+            worktree
+                .rename(&from, &to)
+                .map_err(|error| write_failed(&from, &done, &error, IoOp::Rename))?;
+            done.push(to);
+        }
+        kept = Some(inputs.kept.to_path_buf());
+    }
+    fs::create_dir_all(inputs.directory)
+        .map_err(|error| write_failed(inputs.directory, &done, &error, IoOp::CreateDir))?;
+    for case in &inputs.plan.cases {
+        let part = inputs.directory.join(format!("{}.{PART}", case.name));
+        fs::create_dir(&part)
+            .map_err(|error| write_failed(&part, &done, &error, IoOp::CreateDir))?;
+        for (file, bytes) in &case.files {
+            let target = part.join(file);
+            write_flushed(&target, bytes)
+                .map_err(|error| write_failed(&target, &done, &error, IoOp::Write))?;
+        }
+        done.push(part.clone());
+        let target = inputs.directory.join(&case.name);
+        worktree
+            .rename(&part, &target)
+            .map_err(|error| write_failed(&target, &done, &error, IoOp::Rename))?;
+        done.push(target);
+    }
+    Ok(kept)
 }
 
 /// What an earlier adoption of the package left in the checkout.
@@ -1697,16 +3390,18 @@ impl Existing {
             let replace = "--replace moves the committed directory to its kept place under the \
                            state directory's adopt/, so the state directory must lie on the \
                            checkout's volume (a --state-dir there, and with another --state-dir \
-                           a recording's package by --package <its lab/out/ file> instead of \
-                           --record-id)";
+                           a recording's own directory by --session-state-dir, or its package \
+                           by --package <its lab/out/ file> instead of --record-id)";
             return match root.other_role_file(package_id) {
                 Some(file) => format!(
                     "{pack} is there and {file} gives {package_id} a maintenance role, while \
                      schedule.json holds no rule or held entry of it and maintenance.json no \
                      entry of it for its server: the directory belongs to the pack by {file}. \
-                     Adopt takes such a package with --decide of the class held (its hold beside \
-                     that role) or maintenance (a rule by its trigger, or a maintenance.json \
-                     entry by its uses), never business, which is refused beside that role. \
+                     Adopt takes such a package with a decision of the class held (its hold \
+                     beside that role: --held-reason <text> [--held-reference <text>], or \
+                     --decide) or maintenance (--decide: a rule by its trigger, or a \
+                     maintenance.json entry by its uses), never business, which is refused beside \
+                     that role. \
                      {committed}; then, with it absent, run adopt without --replace, or, with it \
                      committed, run adopt with --replace; {replace}; nothing was written"
                 ),
@@ -1717,8 +3412,9 @@ impl Existing {
                      adoption of it was interrupted after it put that directory in place and \
                      before it wrote the root files, or the directory was put there by hand. \
                      {committed}; then, with it absent, run adopt without --replace with \
-                     --decide, as a first adoption, or, with it committed, run adopt with \
-                     --replace and --decide; {replace}; nothing was written"
+                     --decide or --held-reason, as a first adoption, or, with it committed, run \
+                     adopt with --replace and --decide or --held-reason; {replace}; nothing was \
+                     written"
                 ),
             };
         }
@@ -1799,7 +3495,8 @@ impl Existing {
                  directory with changes, and moves a committed one only to a state directory on \
                  the checkout's volume), so nothing comes before: to finish that adoption, run \
                  adopt again with --replace, this --state-dir and the decision that call was given \
-                 (--decide), which writes one role. To undo it: put {pack} back as it was before \
+                 (--decide, or --held-reason, with --held-reference when that call had one), which \
+                 writes one role. To undo it: put {pack} back as it was before \
                  that call (absent, or as its earlier commit) and restore schedule.json and \
                  maintenance.json with the version control. Nothing was written"
             ),
@@ -1845,6 +3542,18 @@ impl Decision {
             fs::read(path).map_err(|error| invalid("", &format!("{}: {error}", path.display())))?;
         let document = serde_json::from_slice::<Value>(strip_bom(&bytes))
             .map_err(|error| invalid("", &format!("not JSON: {error}")))?;
+        Self::of_document(document, path, schedule)
+    }
+
+    /// The document `document` read from `path`, checked on its own and against the file's pools.
+    /// Workflow #463 S3-4: also a document the call built ([`held_document`]), whose `path` is
+    /// empty, as no file was read.
+    fn of_document(
+        document: Value,
+        path: &Path,
+        schedule: &StandardPackSchedule,
+    ) -> LabResult<Self> {
+        let invalid = |pointer: &str, message: &str| decision_invalid(path, pointer, message);
         let Value::Object(document) = document else {
             return Err(invalid("", "the decision is no JSON object"));
         };
@@ -1975,6 +3684,22 @@ impl Decision {
     fn invalid(&self, pointer: &str, message: &str) -> LabError {
         decision_invalid(&self.path, pointer, message)
     }
+}
+
+/// Workflow #463 S3-4: the decision document `{schema_version, class: "held", held: {reason,
+/// reference?}}` of `--held-reason` and `--held-reference`, which [`Decision::of_document`] reads
+/// as it reads a document given by its path; the texts as given, so that its reader checks them.
+fn held_document(rationale: &str, reference: Option<&str>) -> Value {
+    let mut held = Map::new();
+    held.insert(HELD_REASON.to_owned(), json!(rationale));
+    if let Some(reference) = reference {
+        held.insert(HELD_REFERENCE.to_owned(), json!(reference));
+    }
+    let mut document = Map::new();
+    document.insert(SCHEMA_VERSION.to_owned(), json!(PACK_DECISION_SCHEMA));
+    document.insert("class".to_owned(), json!("held"));
+    document.insert(HELD.to_owned(), Value::Object(held));
+    Value::Object(document)
 }
 
 /// `value`: `"pending"`, or `{fixed_value_milli, origin?}` whose origin, when written, is `pack`.
@@ -2148,7 +3873,9 @@ struct Plan {
     /// The entries the bundle declares, and the bytes of `maintenance.json` when it changes.
     check_maintenance: Vec<BundleMaintenance>,
     maintenance_bytes: Option<Vec<u8>>,
-    /// The package's rule after the adoption, as written.
+    /// The package's rule after the adoption, as written. Workflow #477 CV-2b: of a switched root,
+    /// with its business part, which `pack-catalog.json` holds and `schedule.json` does not
+    /// ([`Self::written_rule`]), as the composer reads the rule.
     rule: Option<Map<String, Value>>,
     held: Option<Value>,
     maintenance_entry: Option<Value>,
@@ -2160,10 +3887,22 @@ struct Plan {
     derived: Vec<DerivedMember>,
     drift: Vec<DerivedDrift>,
     model_kept: Vec<String>,
+    /// Workflow #477 CV-2b: the root is switched and the rule's business part is written into
+    /// `pack-catalog.json`, not into the rule.
+    switched: bool,
+    /// CV-2b: of a switched root, the bytes of `pack-catalog.json` the check composes (as read
+    /// when the adoption leaves the file as it is), and those adopt writes when it changes.
+    check_catalog: Option<Vec<u8>>,
+    catalog_bytes: Option<Vec<u8>>,
+    /// CV-2b: of a switched root, the package's entry of `pack-catalog.json` after the adoption;
+    /// `None` when it has none.
+    catalog_entry: Option<Value>,
 }
 
 /// What [`Plan::make`] reads.
 struct PlanInputs<'a> {
+    /// Workflow #477 CV-2b: the checkout, which a refusal of the root as it would be written names.
+    repo: &'a Path,
     root: &'a Repository,
     package: &'a Package,
     package_id: &'a str,
@@ -2195,6 +3934,21 @@ impl Plan {
                 document
             }
         };
+        // Workflow #477 CV-2b (`contracts/standard-pack-authoring.md`, "On a switched root"): of a
+        // switched root, every business member the adoption writes into its rule goes into the
+        // catalog's part for that rule instead. A rule of the package that writes a business member
+        // there itself is not touched: the check of the tree refuses it as the composer does
+        // (`catalog_business_member`), as before this slice.
+        let routing = root.catalog.as_ref().filter(|_| {
+            inputs.existing.rule.is_none_or(|index| {
+                document
+                    .get(RULES)
+                    .and_then(Value::as_array)
+                    .and_then(|rules| rules.get(index))
+                    .and_then(Value::as_object)
+                    .is_none_or(|rule| !writes_business(rule))
+            })
+        });
         let mut plan = Self {
             check_schedule: None,
             schedule_bytes: None,
@@ -2210,7 +3964,15 @@ impl Plan {
             derived: Vec::new(),
             drift: Vec::new(),
             model_kept: Vec::new(),
+            switched: routing.is_some(),
+            check_catalog: root.catalog.as_ref().map(|catalog| catalog.bytes.clone()),
+            catalog_bytes: None,
+            catalog_entry: routing.and_then(|catalog| catalog.read.entry(inputs.package_id)),
         };
+        // CV-2b: where the package's rule stands in the file as it would be written, and its id as
+        // the call read it (none for a rule the call adds).
+        let mut rule_index = None;
+        let mut rule_id_read = None;
         let tier = match inputs.class {
             AdoptClass::Maintenance => Tier::Maintenance,
             _ => Tier::Business,
@@ -2260,6 +4022,17 @@ impl Plan {
                 ));
             };
             let before = rule.clone();
+            rule_id_read = before.get(ID).and_then(Value::as_str).map(str::to_owned);
+            // Workflow #477 CV-2b: of a switched root, the rule with its business part as the
+            // composer gives it the catalog's, for this call's own reading of the rule (a value the
+            // model wrote, what the decision changes, the words `requires` needs, the coverage and
+            // the value's wait); `schedule.json` is written without it.
+            if let Some(catalog) = routing {
+                rule.extend(catalog.read.rule_members(
+                    inputs.package_id,
+                    rule_id_read.as_deref().unwrap_or_default(),
+                ));
+            }
             // A fixed value the model wrote is kept as it is, and answered.
             if rule
                 .get(SCHEDULE_RULE_FIXED_VALUE_ORIGIN_MEMBER)
@@ -2300,20 +4073,30 @@ impl Plan {
             if let Some(slot) = array_member(&mut document, RULES)?.get_mut(index) {
                 *slot = Value::Object(rule.clone());
             }
-            if rule != before {
+            // CV-2b: the entry as `schedule.json` holds it, of a switched root without its
+            // business part.
+            let written = if routing.is_some() {
+                without_business(&rule)
+            } else {
+                rule.clone()
+            };
+            if written != before {
                 plan.replaced.push(RootEntryChange {
                     file: STANDARD_PACK_SCHEDULE_FILE.to_owned(),
                     json_pointer: format!("/{RULES}/{index}"),
                     before: Value::Object(before),
-                    after: Some(Value::Object(rule.clone())),
+                    after: Some(Value::Object(written)),
                 });
             }
             plan.rule = Some(rule);
+            rule_index = Some(index);
         } else if wants_rule {
             let decision = inputs.decision.ok_or_else(|| {
                 refused(
                     adopt(AdoptProblem::DecisionInvalid).json_pointer(""),
-                    "a first adoption needs --decide <decision.json>".to_owned(),
+                    "a first adoption needs --decide <decision.json>, or --held-reason <text> \
+                     to adopt the package as held"
+                        .to_owned(),
                 )
             })?;
             let rule_id = decision
@@ -2323,7 +4106,9 @@ impl Plan {
                 .unwrap_or(inputs.package_id)
                 .to_owned();
             let rule = plan.new_rule(inputs, decision, &inputs_of_rule(&rule_id))?;
-            array_member(&mut document, RULES)?.push(Value::Object(rule.clone()));
+            let rules = array_member(&mut document, RULES)?;
+            rule_index = Some(rules.len());
+            rules.push(Value::Object(rule.clone()));
             plan.rule = Some(rule);
         }
 
@@ -2406,9 +4191,62 @@ impl Plan {
             plan.requires_added = missing.clone();
             let words = missing.into_iter().map(Value::String).collect::<Vec<_>>();
             if document.get(REQUIRES).is_some_and(Value::is_array) {
-                array_member(&mut document, REQUIRES)?.extend(words);
+                // Workflow #477 CV-2b: before `catalog_business`, which a cut-over names last, so
+                // that a switched root names them as adopting before the cut-over and cutting over
+                // would; at the end of a file that does not name it, as before.
+                let names = array_member(&mut document, REQUIRES)?;
+                let at = names
+                    .iter()
+                    .position(|name| name.as_str() == Some(CATALOG_BUSINESS_SUBSYSTEM))
+                    .unwrap_or(names.len());
+                let tail = names.split_off(at);
+                names.extend(words);
+                names.extend(tail);
             } else {
                 document = after_schema_version(document, REQUIRES, Value::Array(words));
+            }
+        }
+
+        // Workflow #477 CV-2b (`contracts/standard-pack-authoring.md`, "On a switched root"): of a
+        // switched root the rule's business part is written into the catalog's part for the rule
+        // (`AdoptionCatalog::adopted`, from the rule as the file holds it with its business members,
+        // read by the schedule's one reader, as the writer's `--refresh` reads a rule), and the rule
+        // is written without it.
+        if let Some(catalog) = routing
+            && let Some(index) = rule_index
+        {
+            let full_bytes = canonical(&Value::Object(document.clone()))?;
+            let as_written = parse_standard_pack_schedule(&full_bytes)
+                .map_err(|issue| root_refused(inputs.repo, &root.game, &issue))?;
+            let adoption = catalog
+                .read
+                .adopted(&as_written, index, rule_id_read.as_deref())
+                .map_err(|issue| root_refused(inputs.repo, &root.game, &issue))?;
+            if let Some(Value::Object(rule)) = array_member(&mut document, RULES)?.get_mut(index) {
+                let stripped = without_business(rule);
+                *rule = stripped;
+            }
+            if let Some(adoption) = adoption
+                && adoption.bytes != catalog.bytes
+            {
+                require_canonical(&catalog.bytes, STANDARD_PACK_CATALOG_FILE)?;
+                let CatalogAdoption {
+                    bytes,
+                    pointer,
+                    before,
+                    after,
+                } = adoption;
+                if let Some(before) = before {
+                    plan.replaced.push(RootEntryChange {
+                        file: STANDARD_PACK_CATALOG_FILE.to_owned(),
+                        json_pointer: pointer,
+                        before,
+                        after: Some(after.clone()),
+                    });
+                }
+                plan.catalog_entry = Some(after);
+                plan.check_catalog = Some(bytes.clone());
+                plan.catalog_bytes = Some(bytes);
             }
         }
 
@@ -2532,6 +4370,18 @@ impl Plan {
             .and_then(|rule| rule.get(ID))
             .and_then(Value::as_str)
             .map(str::to_owned)
+    }
+
+    /// The package's rule as `schedule.json` holds it after the adoption: Workflow #477 CV-2b, of
+    /// a switched root without its business part, which `pack-catalog.json` holds.
+    fn written_rule(&self) -> Option<Map<String, Value>> {
+        self.rule.as_ref().map(|rule| {
+            if self.switched {
+                without_business(rule)
+            } else {
+                rule.clone()
+            }
+        })
     }
 
     /// A first rule: the decision's members, the derived ones, in the order a rule is written.
@@ -3000,8 +4850,8 @@ fn drift(
 
 /// The subsystems `requires` must name for what `rule` writes
 /// (`contracts/standard-pack-schedule.md`, "`requires`"), each once, in this order: a fixed
-/// value, a fact reference, a pool fact reference, a probe, a consumption read from a fact, a
-/// queue wait.
+/// value, a fact reference, a pool fact reference, a probe, a monthly clock, a consumption read
+/// from a fact, a queue wait.
 fn required_words(rule: &Map<String, Value>) -> Vec<&'static str> {
     let mut words = Vec::new();
     if rule.contains_key(SCHEDULE_RULE_FIXED_VALUE_MEMBER) {
@@ -3050,6 +4900,12 @@ fn predicate_words(node: &Value, words: &mut Vec<&'static str>) {
     }
     if kind == Some("fact") && members.contains_key("on_unknown") {
         add_word(words, FACT_UNKNOWN_PROBE_SUBSYSTEM);
+    }
+    // #477 CK-1 (register §1.510): a clock of the kind `monthly`.
+    if kind == Some("clock")
+        && actingcommand_policy::is_monthly_clock_schedule(members.get("schedule"))
+    {
+        add_word(words, actingcommand_policy::CLOCK_MONTHLY_SUBSYSTEM);
     }
     if let Some(Value::Array(children)) = members.get("predicates") {
         for child in children {
@@ -3128,22 +4984,14 @@ fn rule_coverage(
 /// What [`outcome_keys_declared`] reads.
 struct KeyInputs<'a> {
     repo: &'a Path,
+    /// Workflow #482 K1-C: the game, as the check of the tree answers it.
+    game: &'a str,
     plan: &'a Plan,
     package: &'a Package,
     decision: Option<&'a Decision>,
     package_id: &'a str,
     /// The schedule as the check of the tree compiled it, as the Runtime compiles it.
     compiled: Option<&'a CompiledCatalog>,
-}
-
-/// One object of `schedule.json` that reads a task's outcome (`kind` `outcome`): an outcome
-/// predicate of a rule, a pool's observation, an activity target's measure.
-struct OutcomeRead {
-    /// Its pointer in the file as it would be written.
-    pointer: String,
-    task_id: String,
-    /// The key it names; `None` when it names none as a text.
-    key: Option<String>,
 }
 
 /// Workflow #464 P1 (fix rounds 1 and 2): the Runtime refuses every dispatch of a task whose
@@ -3161,6 +5009,12 @@ struct OutcomeRead {
 /// gave the member it lies in (the trigger, `overrides.feedback_stop`), in `schedule.json` as it
 /// would be written otherwise. Its message names who reads (the rule, the pool or the activity
 /// profile, by its id) and its details carry the keys the package of the task read declares.
+///
+/// #503 SPC-1 (register §1.567): both are the policy crate's one comparison
+/// (`undeclared_outcome_keys`), over its one collector: the compiled schedule's references
+/// (`CompiledCatalog::outcome_key_references`) for the adopted rule's own outcome, and the file's
+/// as it would be written (`standard_pack_outcome_key_references`, its composed rules, pools and
+/// profiles, [`composed_outcome_references`]) for where a key is read and what the rule reads.
 fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
     let plan = inputs.plan;
     let (Some(rule_id), None, Some(bytes), Some(compiled)) = (
@@ -3186,22 +5040,19 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
             })
         });
     let declared = inputs.package.declared_outcome_keys();
-    let reads = outcome_reads(&document);
+    let reads = composed_outcome_references(bytes)?;
 
     // The rule's own outcome, every reader of it as the Runtime collects them.
-    let undeclared = compiled
-        .referenced_outcome_keys(&rule_id)
+    let own_references = compiled.outcome_key_references(Some(rule_id.as_str()));
+    let declared_keys = declared.iter().cloned().collect::<BTreeSet<_>>();
+    let undeclared = undeclared_outcome_keys(&own_references, &rule_id, &declared_keys)
         .into_iter()
-        .filter(|key| !declared.contains(key))
+        .map(|reference| reference.outcome_key.clone())
         .collect::<BTreeSet<_>>();
     if !undeclared.is_empty() {
-        let read = reads.iter().find(|read| {
-            read.task_id == rule_id
-                && read
-                    .key
-                    .as_ref()
-                    .is_some_and(|key| undeclared.contains(key))
-        });
+        let read = reads
+            .iter()
+            .find(|read| read.task_id == rule_id && undeclared.contains(&read.outcome_key));
         let Some(read) = read else {
             let error = refused(
                 adopt(AdoptProblem::DecisionInvalid)
@@ -3221,18 +5072,32 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
                 "declared_outcome_keys": declared
             })));
         };
-        let key_pointer = format!("{}/outcome_key", read.pointer);
+        let key_pointer = read.file_pointer();
         let message = format!(
             "{} reads at {key_pointer:?} the rule {rule_id}'s outcome on the key {:?}, which its \
              package {} does not declare (it declares {declared:?}); the Runtime refuses every \
              dispatch of {rule_id}: name one of the declared keys",
-            reader(&document, &read.pointer),
-            read.key,
+            reader(&document, &key_pointer),
+            Some(&read.outcome_key),
             inputs.package_id
         );
         return Err(key_refused(
             inputs, own_index, read, &message, &declared, None,
         ));
+    }
+
+    // Workflow #482 K1-C: no `feedback_stop` stops on an uncertain end of the rule, by the one
+    // comparison over the file's references as it would be written.
+    let uncertain = inputs.package.uncertain_outcome_keys();
+    if let Some(read) = uncertain_stop_outcome_keys(&reads, &rule_id, &uncertain).first() {
+        let place = StopPlace {
+            repo: inputs.repo,
+            game: inputs.game,
+            package_id: inputs.package_id,
+            decision: inputs.decision,
+            own_index,
+        };
+        return Err(uncertain_stop_refused(&place, read));
     }
 
     // What the rule's own predicates read of another task.
@@ -3243,9 +5108,9 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
     let mut declared_by = BTreeMap::<String, Vec<String>>::new();
     for read in reads
         .iter()
-        .filter(|read| read.pointer.starts_with(&own_prefix) && read.task_id != rule_id)
+        .filter(|read| read.file_pointer().starts_with(&own_prefix) && read.task_id != rule_id)
     {
-        let key_pointer = format!("{}/outcome_key", read.pointer);
+        let key_pointer = read.file_pointer();
         let Some(read_package) = package_of_rule(&document, &read.task_id) else {
             let message = format!(
                 "the rule {rule_id} reads at {key_pointer:?} the outcome of the task {}, which no \
@@ -3274,7 +5139,10 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
                 keys
             }
         };
-        if read.key.as_ref().is_some_and(|key| keys.contains(key)) {
+        let keys_declared = keys.iter().cloned().collect::<BTreeSet<_>>();
+        if undeclared_outcome_keys(std::slice::from_ref(read), &read.task_id, &keys_declared)
+            .is_empty()
+        {
             continue;
         }
         let message = format!(
@@ -3282,7 +5150,9 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
              {:?}, which its package {read_package} does not declare (it declares {keys:?}); the \
              Runtime refuses every dispatch of {}, so {rule_id} would never come due by it: name \
              one of the declared keys",
-            read.task_id, read.key, read.task_id
+            read.task_id,
+            Some(&read.outcome_key),
+            read.task_id
         );
         return Err(key_refused(
             inputs,
@@ -3304,12 +5174,12 @@ fn outcome_keys_declared(inputs: &KeyInputs<'_>) -> LabResult<()> {
 fn key_refused(
     inputs: &KeyInputs<'_>,
     own_index: Option<usize>,
-    read: &OutcomeRead,
+    read: &OutcomeKeyReference,
     message: &str,
     declared: &[String],
     other: Option<(&str, &str)>,
 ) -> LabError {
-    let key_pointer = format!("{}/outcome_key", read.pointer);
+    let key_pointer = read.file_pointer();
     // Where the predicate came from: the decision's trigger or stop, else the file.
     let given = own_index.zip(inputs.decision).and_then(|(index, decided)| {
         let rest = key_pointer.strip_prefix(&format!("/{RULES}/{index}"))?;
@@ -3350,66 +5220,73 @@ fn key_refused(
     error.with_details(details)
 }
 
-/// Every object of `document` (`schedule.json` as it would be written) that reads a task's
-/// outcome, in file order, of what the Runtime compiles: the rules the composer composes (not a
-/// held package's), the pools and the activity profiles.
-fn outcome_reads(document: &Value) -> Vec<OutcomeRead> {
-    let held = document
-        .get(HELD)
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| entry.get(PACKAGE_ID).and_then(Value::as_str))
-                .collect::<BTreeSet<_>>()
-        })
-        .unwrap_or_default();
-    let mut reads = Vec::new();
-    for member in [RULES, POOLS, ACTIVITY] {
-        let Some(items) = document.get(member).and_then(Value::as_array) else {
-            continue;
-        };
-        for (index, item) in items.iter().enumerate() {
-            let held_rule = member == RULES
-                && item
-                    .get(PACKAGE_ID)
-                    .and_then(Value::as_str)
-                    .is_some_and(|package_id| held.contains(package_id));
-            if !held_rule {
-                collect_outcome_reads(item, &format!("/{member}/{index}"), &mut reads);
-            }
-        }
-    }
-    reads
+/// Workflow #482 K1-C: where [`uncertain_stop_refused`] names a stop of the adopted rule's outcome.
+struct StopPlace<'a> {
+    /// The checkout.
+    repo: &'a Path,
+    /// The game, as the check of the tree answers it.
+    game: &'a str,
+    /// The adopted package, whose rule's end is named.
+    package_id: &'a str,
+    decision: Option<&'a Decision>,
+    /// The adopted rule's index in `schedule.json` as it would be written.
+    own_index: Option<usize>,
 }
 
-/// Each object below `value` (at `pointer`) that reads a task's outcome, by its pointer.
-fn collect_outcome_reads(value: &Value, pointer: &str, reads: &mut Vec<OutcomeRead>) {
-    match value {
-        Value::Object(members) => {
-            if members.get("kind").and_then(Value::as_str) == Some("outcome")
-                && let Some(task_id) = members.get("task_id").and_then(Value::as_str)
-            {
-                reads.push(OutcomeRead {
-                    pointer: pointer.to_owned(),
-                    task_id: task_id.to_owned(),
-                    key: members
-                        .get("outcome_key")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                });
-            }
-            for (name, member) in members {
-                collect_outcome_reads(member, &format!("{pointer}/{}", segment(name)), reads);
-            }
-        }
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                collect_outcome_reads(item, &format!("{pointer}/{index}"), reads);
-            }
-        }
-        _ => {}
-    }
+/// Workflow #482 K1-C: the refusal of `read`, a `feedback_stop` that names an uncertain end of the
+/// adopted rule (of `place.package_id`): `standard_pack_rule_stop_uncertain`, as `standard-pack
+/// check` refuses it, its `path` and `json_pointer` the decision's member where `read` lies in the
+/// `feedback_stop` the decision gave the adopted rule (at `place.own_index`,
+/// `overrides.feedback_stop`), the checkout's `schedule.json` as it would be written at `read`'s
+/// pointer otherwise; nothing was written.
+fn uncertain_stop_refused(place: &StopPlace<'_>, read: &OutcomeKeyReference) -> LabError {
+    let key_pointer = read.file_pointer();
+    let given = place
+        .own_index
+        .zip(place.decision)
+        .and_then(|(index, decided)| {
+            let tail = key_pointer.strip_prefix(&format!("/{RULES}/{index}/{FEEDBACK_STOP}"))?;
+            let gave = decided.overrides.contains_key(FEEDBACK_STOP);
+            (gave && !decided.path.as_os_str().is_empty()).then(|| {
+                let pointer = format!("/overrides/{FEEDBACK_STOP}{tail}");
+                (decided.path.clone(), pointer)
+            })
+        });
+    let (path, pointer) = given.unwrap_or_else(|| {
+        (
+            place.repo.join(STANDARD_PACK_SCHEDULE_FILE),
+            key_pointer.clone(),
+        )
+    });
+    let found = StandardPackUncertainStop {
+        reference: read.clone(),
+        package_id: place.package_id.to_owned(),
+    };
+    rule_stop_uncertain(place.game, &path, &bounded_pointer(&pointer), &found)
+}
+
+/// Every place `bytes` (`schedule.json` as it would be written) names a task's outcome key, by
+/// the policy crate's one collector (`standard_pack_outcome_key_references`), in file order, of
+/// what the Runtime compiles: the rules the composer composes (not a held package's), the pools
+/// and the activity profiles. #503 SPC-1 (register §1.567): before it, a walk of this module's
+/// own over the file's objects of the kind `outcome`.
+fn composed_outcome_references(bytes: &[u8]) -> LabResult<Vec<OutcomeKeyReference>> {
+    let schedule = parse_standard_pack_schedule(bytes).map_err(|issue| {
+        repository_invalid(
+            STANDARD_PACK_SCHEDULE_FILE,
+            format!("schedule.json as it would be written does not read: {issue}"),
+        )
+    })?;
+    Ok(standard_pack_outcome_key_references(&schedule)
+        .into_iter()
+        .filter(|reference| match reference.member {
+            OutcomeKeyMember::Trigger | OutcomeKeyMember::FeedbackStop => schedule
+                .rules
+                .get(reference.holder_index)
+                .is_some_and(|rule| !schedule.holds(&rule.package_id)),
+            OutcomeKeyMember::Observation | OutcomeKeyMember::GoalMetric => true,
+        })
+        .collect())
 }
 
 /// Who holds the object at `pointer` of `document`: the rule, the pool or the activity profile, by
@@ -3546,6 +5423,9 @@ fn value_wait(rule: &Map<String, Value>, pools: &[ScheduleItem]) -> Option<Value
 /// The check tree and what its checks answered.
 struct Checked {
     tree: PathBuf,
+    /// Workflow #463 S3-5: its game root `installed/<game>/`, the bundle's installed layout the
+    /// check read.
+    installed: PathBuf,
     answer: StandardPackCheckResponse,
     /// The bundle's warnings, which the check of the installed layout does not repeat (the
     /// recognition packages its maintenance declarations leave undeclared).
@@ -3553,6 +5433,13 @@ struct Checked {
     /// The catalog the check's composition of `schedule.json` compiled, as the Runtime compiles
     /// it; `None` without the file.
     compiled: Option<CompiledCatalog>,
+    /// #503 SPC-1: every rule outcome of the tree's `schedule.json` a member names by a key the
+    /// rule's package does not declare, which the check hands back instead of refusing
+    /// ([`RuleOutcomes::Deferred`]): refused after the adopted rule's own keys are judged.
+    undeclared: Vec<StandardPackUndeclaredOutcome>,
+    /// Workflow #482 K1-C: and every rule's `feedback_stop` of the tree that names an uncertain
+    /// end, refused after them.
+    uncertain_stops: Vec<StandardPackUncertainStop>,
     /// The check tree's marker, open and locked until the call ends.
     _marker: File,
 }
@@ -3836,10 +5723,13 @@ fn gone(path: &Path, removed: io::Result<()>) -> LabResult<()> {
 /// every root file the repository holds) and `installed/<game>/` (its installed layout, checked by
 /// `standard-pack check`). Both compose the schedule with one instance per server; a composition
 /// that refuses the file as it would be written is `rule_refused` with the composer's pointer, any
-/// other refusal is answered as it is. Nothing is written in the repository.
-fn check_tree(inputs: &CheckInputs<'_>) -> LabResult<Checked> {
+/// other refusal is answered as it is. Nothing is written in the repository. Workflow #463 S2b-1:
+/// its five stages entered in `stages` (`check_tree` to `root_check`).
+fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Checked> {
+    stages.enter(AdoptStage::CheckTree);
     let (tree, marker) = prepare_check_tree(inputs.state, inputs.repo, inputs.at_unix_ms)?;
-    let packs_root = tree.join("packs-root");
+    stages.enter(AdoptStage::CopyPackages);
+    let packs_root = tree.join(CHECK_PACKS_ROOT);
     create_dir(&packs_root)?;
     let packs = inputs.repo.join(PACKS_DIRECTORY);
     let mut names = fs::read_dir(&packs)
@@ -3869,6 +5759,13 @@ fn check_tree(inputs: &CheckInputs<'_>) -> LabResult<Checked> {
         }
         None => None,
     };
+    // Workflow #477 CV-2b: of a switched root, the catalog as it would be written beside
+    // `schedule.json`, which the bundle's composition takes the rules' business part from.
+    if let Some(bytes) = &inputs.plan.check_catalog {
+        let path = staged_root.join(STANDARD_PACK_CATALOG_FILE);
+        write_new(&path, bytes).map_err(|error| tree_failed(&path, &error, IoOp::Write))?;
+    }
+    stages.enter(AdoptStage::Bundle);
     let present = |name: &str| {
         let path = inputs.repo.join(name);
         fs::metadata(&path)
@@ -3877,26 +5774,33 @@ fn check_tree(inputs: &CheckInputs<'_>) -> LabResult<Checked> {
     };
     let notices = inputs.repo.join(STANDARD_PACK_NOTICES_DIRECTORY);
     let bundle_dir = tree.join("bundle");
-    let bundle = package_bundle(PackageBundleRequest {
-        applications: inputs.repo.join(APPLICATIONS_FILE),
-        packs_root,
-        out: bundle_dir.clone(),
-        source: None,
-        maintenance: Some(inputs.plan.check_maintenance.clone()),
-        root_files: StandardPackRootFiles {
-            pages: present(STANDARD_PACK_PAGES_FILE),
-            interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
-            navigation: present(STANDARD_PACK_NAVIGATION_FILE),
-            schedule,
-            display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
-            loading: present(STANDARD_PACK_LOADING_FILE),
-            notices: fs::metadata(&notices)
-                .is_ok_and(|metadata| metadata.is_dir())
-                .then_some(notices),
-            goals: present(STANDARD_PACK_GOALS_FILE),
+    // #503 SPC-1 fix round 1: the rule outcomes are judged by the root check of the installed
+    // tree below (deferred there too), the adopted rule's own keys first, not by the bundle step.
+    let bundle = package_bundle_with(
+        PackageBundleRequest {
+            applications: inputs.repo.join(APPLICATIONS_FILE),
+            packs_root,
+            out: bundle_dir.clone(),
+            source: None,
+            maintenance: Some(inputs.plan.check_maintenance.clone()),
+            root_files: StandardPackRootFiles {
+                pages: present(STANDARD_PACK_PAGES_FILE),
+                interrupts: present(STANDARD_PACK_INTERRUPTS_FILE),
+                navigation: present(STANDARD_PACK_NAVIGATION_FILE),
+                schedule,
+                display_layout: present(STANDARD_PACK_DISPLAY_LAYOUT_FILE),
+                loading: present(STANDARD_PACK_LOADING_FILE),
+                notices: fs::metadata(&notices)
+                    .is_ok_and(|metadata| metadata.is_dir())
+                    .then_some(notices),
+                goals: present(STANDARD_PACK_GOALS_FILE),
+                goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
+            },
         },
-    })
+        RuleOutcomes::Deferred,
+    )
     .map_err(|error| composed(error, &tree))?;
+    stages.enter(AdoptStage::InstalledTree);
     let installed = tree.join("installed").join(&inputs.root.game);
     fs::create_dir_all(&installed)
         .map_err(|error| tree_failed(&installed, &error, IoOp::CreateDir))?;
@@ -3931,14 +5835,28 @@ fn check_tree(inputs: &CheckInputs<'_>) -> LabResult<Checked> {
             copy_tree(&source, &installed.join(&name))?;
         }
     }
-    let (answer, compiled) =
-        check_standard_pack_root_with_catalog(StandardPackCheckRequest { root: installed })
-            .map_err(|error| composed(error, &tree))?;
+    // Workflow #477 CV-2b: of a switched root, the catalog in the installed layout too, as the
+    // build carries it into the zip and `place` lays it beside `bundle.json`.
+    if let Some(bytes) = &inputs.plan.check_catalog {
+        let target = installed.join(STANDARD_PACK_CATALOG_FILE);
+        write_new(&target, bytes).map_err(|error| tree_failed(&target, &error, IoOp::Write))?;
+    }
+    stages.enter(AdoptStage::RootCheck);
+    let (answer, compiled, deferred) = check_standard_pack_root_with_catalog(
+        StandardPackCheckRequest {
+            root: installed.clone(),
+        },
+        RuleOutcomes::Deferred,
+    )
+    .map_err(|error| composed(error, &tree))?;
     Ok(Checked {
         tree,
+        installed,
         answer,
         bundle_warnings: bundle.warnings,
         compiled,
+        undeclared: deferred.undeclared,
+        uncertain_stops: deferred.uncertain_stops,
         _marker: marker,
     })
 }
@@ -3948,29 +5866,35 @@ fn check_tree(inputs: &CheckInputs<'_>) -> LabResult<Checked> {
 /// repository.
 fn composed(mut error: LabError, tree: &Path) -> LabError {
     let cause = cause_of(&error);
-    let at_schedule = error.code == SharedCode::StandardPackRootInvalid.as_str()
-        && text_value(&cause, "path")
-            .and_then(|path| Path::new(path).file_name())
-            .and_then(|name| name.to_str())
-            == Some(STANDARD_PACK_SCHEDULE_FILE);
-    if !at_schedule {
+    // Workflow #477 CV-2b: or `pack-catalog.json`, which of a switched root the check composes
+    // beside it, as it would be written; no other root's check tree holds one.
+    let file = text_value(&cause, "path")
+        .and_then(|path| Path::new(path).file_name())
+        .and_then(|name| name.to_str())
+        .and_then(|name| {
+            [STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_CATALOG_FILE]
+                .into_iter()
+                .find(|root_file| *root_file == name)
+        })
+        .filter(|_| error.code == SharedCode::StandardPackRootInvalid.as_str());
+    let Some(file) = file else {
         error.message = format!(
             "{}; nothing was written in the repository; the check tree is at {}",
             error.message,
             tree.display()
         );
         return error;
-    }
+    };
     let pointer = text_value(&cause, "json_pointer")
         .map(bounded_pointer)
         .unwrap_or_default();
     refused(
         adopt(AdoptProblem::RuleRefused)
-            .entry(STANDARD_PACK_SCHEDULE_FILE)
+            .entry(file)
             .json_pointer(pointer.clone())
             .caused_by(cause),
         format!(
-            "the composer refuses schedule.json as it would be written at {pointer:?}: {}; the \
+            "the composer refuses {file} as it would be written at {pointer:?}: {}; the \
              check tree is at {}",
             error.message,
             tree.display()
@@ -3993,6 +5917,31 @@ fn all_warnings(check: &Checked) -> Vec<Outcome> {
     all
 }
 
+/// Workflow #463 AD-1 (`contracts/standard-pack-authoring.md`, "The warnings of other packages"):
+/// the warnings `named`, each beside the pack it names ([`with_packs_named`]), as the answer gives
+/// them: whole and in their order, each that names the adopted package `package_id` or no package
+/// of the root; counted by code, each that names another package. None is left out.
+fn of_the_package(
+    named: Vec<(Outcome, Option<String>)>,
+    package_id: &str,
+) -> (Vec<Outcome>, OtherPackagesWarnings) {
+    let mut whole = Vec::new();
+    let mut others = OtherPackagesWarnings::default();
+    for (warning, pack) in named {
+        match pack {
+            Some(pack) if pack != package_id => {
+                others.total += 1;
+                *others
+                    .counts
+                    .entry(warning.code().as_str().to_owned())
+                    .or_default() += 1;
+            }
+            _ => whole.push(warning),
+        }
+    }
+    (whole, others)
+}
+
 /// What [`write_adoption`] writes.
 struct WriteInputs<'a> {
     repo: &'a Path,
@@ -4008,21 +5957,36 @@ struct WriteInputs<'a> {
     /// plan was computed from.
     read_schedule: Option<&'a [u8]>,
     read_maintenance: &'a [u8],
+    /// Workflow #477 CV-2b: of a switched root, `pack-catalog.json` as the call read it.
+    read_catalog: Option<&'a [u8]>,
     /// The class is maintenance: `maintenance.json` is renamed before `schedule.json`
     /// ([`root_order`]).
     maintenance_first: bool,
 }
 
-/// The order the two root files are renamed in: first the file that gives the package its new
-/// role (`maintenance.json` for the class maintenance, `schedule.json` for the others), then the
-/// file that ends its old one, so that a call interrupted between the two renames leaves the
-/// `.part` of the file not renamed, which the next call tells, and never ends the old role before
-/// the new one is written.
-fn root_order(maintenance_first: bool) -> [&'static str; 2] {
+/// The order the root files are renamed in: first the file that gives the package its new role
+/// (`maintenance.json` for the class maintenance, `schedule.json` for the others), then the file
+/// that ends its old one, so that a call interrupted between the two renames leaves the `.part` of
+/// the file not renamed, which the next call tells, and never ends the old role before the new one
+/// is written. Workflow #477 CV-2b: `pack-catalog.json`, which only a switched root's adoption
+/// changes, right before `schedule.json`: a call interrupted after it renamed the catalog and
+/// before it renamed `schedule.json` leaves a catalog whose new part stands for no rule that runs
+/// yet (a package's first rule) or that the old `requires` does not cover (the composer refuses
+/// it), never a new rule without its business part, which would compose as a rule with none; and
+/// it leaves `schedule.json.part`, which the next call tells.
+fn root_order(maintenance_first: bool) -> [&'static str; 3] {
     if maintenance_first {
-        [MAINTENANCE_FILE, STANDARD_PACK_SCHEDULE_FILE]
+        [
+            MAINTENANCE_FILE,
+            STANDARD_PACK_CATALOG_FILE,
+            STANDARD_PACK_SCHEDULE_FILE,
+        ]
     } else {
-        [STANDARD_PACK_SCHEDULE_FILE, MAINTENANCE_FILE]
+        [
+            STANDARD_PACK_CATALOG_FILE,
+            STANDARD_PACK_SCHEDULE_FILE,
+            MAINTENANCE_FILE,
+        ]
     }
 }
 
@@ -4034,26 +5998,30 @@ fn root_order(maintenance_first: bool) -> [&'static str; 2] {
 /// overwrites another's work). Every file it renames into place, or whose directory it renames
 /// into place, is flushed to the disk first ([`write_flushed`]). Every rename goes through
 /// `worktree`. A failure names where it stopped and what was done before; nothing is removed. The
-/// kept place, when a directory was moved there.
+/// kept place, when a directory was moved there; Workflow #463 AC-1: and what it wrote and moved,
+/// in order, after which the cases are written ([`write_cases`]).
 fn write_adoption(
     inputs: &WriteInputs<'_>,
     worktree: &dyn AdoptWorktree,
-) -> LabResult<Option<PathBuf>> {
+) -> LabResult<(Option<PathBuf>, Vec<PathBuf>)> {
     let mut done: Vec<PathBuf> = Vec::new();
-    let root_writes = root_order(inputs.maintenance_first).map(|name| {
-        if name == STANDARD_PACK_SCHEDULE_FILE {
-            (
-                name,
-                inputs.plan.schedule_bytes.as_deref(),
-                inputs.read_schedule,
-            )
-        } else {
-            (
-                name,
-                inputs.plan.maintenance_bytes.as_deref(),
-                Some(inputs.read_maintenance),
-            )
-        }
+    let root_writes = root_order(inputs.maintenance_first).map(|name| match name {
+        STANDARD_PACK_SCHEDULE_FILE => (
+            name,
+            inputs.plan.schedule_bytes.as_deref(),
+            inputs.read_schedule,
+        ),
+        // Workflow #477 CV-2b: written only on a switched root.
+        STANDARD_PACK_CATALOG_FILE => (
+            name,
+            inputs.plan.catalog_bytes.as_deref(),
+            inputs.read_catalog,
+        ),
+        _ => (
+            name,
+            inputs.plan.maintenance_bytes.as_deref(),
+            Some(inputs.read_maintenance),
+        ),
     });
     // Before the first write: each root file it will rename is still the one it read.
     for (name, bytes, read) in root_writes {
@@ -4137,7 +6105,7 @@ fn write_adoption(
             .map_err(|error| write_failed(&target, &done, &error, IoOp::Rename))?;
         done.push(target);
     }
-    Ok(moved)
+    Ok((moved, done))
 }
 
 /// The root file `name` of `repo` is still `read` (`None`: absent), the bytes the call computed
@@ -4178,8 +6146,9 @@ fn unchanged(
         format!(
             "written or moved before: {listed:?}; nothing is removed: compare with the version \
              control; move the root .part files this call wrote out of the checkout; {}; then run \
-             adopt again with --replace and this call's --decide, if any, which reads the root \
-             files as they are now",
+             adopt again with --replace and this call's decision (--decide, or --held-reason, with \
+             --held-reference when this call had one), if any, which reads the root files as they \
+             are now",
             new_directory_step(pack, "this call")
         )
     };
@@ -4203,15 +6172,46 @@ fn noted(mut error: LabError, note: &str) -> LabError {
 }
 
 /// The repository's own items adopt does not write, each by its path when the checkout holds it.
-fn next_items(repo: &Path, game: &str) -> Vec<String> {
+/// Workflow #463 S3-12: then, when the adopted rule `unvalued_rule` has no value yet,
+/// `ours/model/bindings.json` with the two ways its value is registered there. Workflow #463
+/// AC-1: a regression case only when the adoption took none (`none_taken`).
+fn next_items(
+    repo: &Path,
+    game: &str,
+    unvalued_rule: Option<&str>,
+    none_taken: bool,
+) -> Vec<AdoptNext> {
+    let item = |path: String| AdoptNext {
+        path,
+        fixed_value: None,
+    };
     let mut next = Vec::new();
-    if repo.join(REGRESSION_DIRECTORY).is_dir() {
-        next.push(format!("{REGRESSION_DIRECTORY}/{game}/"));
+    if none_taken && repo.join(REGRESSION_DIRECTORY).is_dir() {
+        next.push(item(format!("{REGRESSION_DIRECTORY}/{game}/")));
     }
     for file in NEXT_FILES {
         if repo.join(file).is_file() {
-            next.push(file.to_owned());
+            next.push(item(file.to_owned()));
         }
+    }
+    if let Some(rule_id) = unvalued_rule {
+        next.push(AdoptNext {
+            path: BINDINGS_FILE.to_owned(),
+            fixed_value: Some(NextFixedValue {
+                rule_id: rule_id.to_owned(),
+                value_binding: NextValueBinding {
+                    value: String::new(),
+                    file: STANDARD_PACK_SCHEDULE_FILE.to_owned(),
+                    rule_id: rule_id.to_owned(),
+                    path: format!("/{SCHEDULE_RULE_FIXED_VALUE_MEMBER}"),
+                },
+                hand_entry: NextHandEntry {
+                    rule_id: rule_id.to_owned(),
+                    status: String::new(),
+                    reference: String::new(),
+                },
+            }),
+        });
     }
     next
 }
@@ -4328,6 +6328,39 @@ fn array_member<'a>(
                 format!("schedule.json: {member} is no list"),
             )
         })
+}
+
+/// Workflow #477 CV-2b: whether `rule` writes one of a rule's business members
+/// (`SCHEDULE_RULE_BUSINESS_MEMBERS`), which a rule of a switched root writes none of.
+fn writes_business(rule: &Map<String, Value>) -> bool {
+    SCHEDULE_RULE_BUSINESS_MEMBERS
+        .iter()
+        .any(|member| rule.contains_key(*member))
+}
+
+/// Workflow #477 CV-2b: `rule` without its business members (`SCHEDULE_RULE_BUSINESS_MEMBERS`),
+/// every other member as it stands, in its order: the rule as a switched `schedule.json` holds it.
+fn without_business(rule: &Map<String, Value>) -> Map<String, Value> {
+    rule.iter()
+        .filter(|(name, _)| !SCHEDULE_RULE_BUSINESS_MEMBERS.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// Workflow #477 CV-2b: the refusal of the root of the checkout `repo` (game `game`) as it would
+/// be written: `rule_refused`, at `issue`'s member of the root file it names, the issue
+/// (`standard_pack_root_invalid`) its cause. Nothing was written.
+fn root_refused(repo: &Path, game: &str, issue: &StandardPackRootIssue) -> LabError {
+    refused(
+        adopt(AdoptProblem::RuleRefused)
+            .entry(issue.file)
+            .json_pointer(bounded_pointer(&issue.pointer))
+            .caused_by(root_issue_outcome(game, &repo.join(issue.file), issue)),
+        format!(
+            "{} as it would be written: {issue}; nothing was written",
+            issue.file
+        ),
+    )
 }
 
 /// A root file adopt must change is in the canonical form already.
@@ -4498,19 +6531,38 @@ fn text_value<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
     outcome.value(key).and_then(Value::as_str)
 }
 
-/// The outcome a Lab error carries in its details, else the outcome of its code.
-fn cause_of(error: &LabError) -> Outcome {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("outcome"))
-        .and_then(|outcome| serde_json::from_value::<OutcomeEnvelope>(outcome.clone()).ok())
-        .map(OutcomeEnvelope::into_outcome)
-        .unwrap_or_else(|| Outcome::relayed(&error.code))
-}
-
 fn adopt(problem: AdoptProblem) -> Outcome {
     Outcome::new(ResourceToolingCode::AdoptRefused).adopt_problem(problem)
+}
+
+/// Workflow #392 V5b: where a pack directory keeps its template variants, relative to it
+/// (`contracts/package-reference.md`, "Template variants").
+fn template_variants_tree() -> String {
+    format!(
+        "resources/{}",
+        actingcommand_contract::TEMPLATE_VARIANTS_DIRECTORY
+    )
+}
+
+/// Workflow #392 V5b: whether the package's files (`control.json` and `resources/**`) carry a
+/// template variant, a file below [`template_variants_tree`].
+fn carries_template_variants(files: &BTreeMap<String, Vec<u8>>) -> bool {
+    let prefix = format!("{}/", template_variants_tree());
+    files.keys().any(|path| path.starts_with(&prefix))
+}
+
+/// Workflow #392 V5b: the template variants the pack directory `pack_dir` carries, the entries of
+/// its [`template_variants_tree`]: how many, or why they could not be listed; `None` when it has no
+/// such directory, or an empty one.
+fn template_variants_carried(pack_dir: &Path) -> Option<io::Result<usize>> {
+    match fs::read_dir(pack_dir.join(template_variants_tree())) {
+        Ok(entries) => {
+            let count = entries.count();
+            (count > 0).then_some(Ok(count))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(error)),
+    }
 }
 
 /// `outcome` with `package_id` where the key table's bound takes it.

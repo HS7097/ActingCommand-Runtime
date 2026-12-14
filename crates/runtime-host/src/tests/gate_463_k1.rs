@@ -173,9 +173,11 @@ fn linear_select_package() -> Vec<u8> {
 
 // A.3, end to end: every card is read and none is listed, so the decision is `empty` with nothing
 // unknown, and the step's `on_empty` ends the run Completed on the list after one step, with no
-// input. The ledger holds the step's start, its one decision record and its finish on the list,
-// and no effect intent or completed effect; the terminal's scheduling disposition carries the
-// `on_empty` key with no designated effect.
+// input. The ledger holds the step's start, its decision records and its finish on the list, and
+// no effect intent or completed effect; the terminal's scheduling disposition carries the
+// `on_empty` key with no designated effect. Re-pinned by EMPTY-CONFIRM
+// (`contracts/selection-graph.md`, "Confirming a one-frame end"): the end is confirmed on the next
+// frame, whose decision the ledger holds too, so the step has two decision records.
 #[test]
 fn k1_a_linear_select_that_ends_empty_gets_its_on_empty_key_from_the_host() {
     let root = TempDir::new().expect("tempdir");
@@ -251,7 +253,8 @@ fn k1_a_linear_select_that_ends_empty_gets_its_on_empty_key_from_the_host() {
         })
         .collect::<Vec<_>>();
 
-    // The step: its start, its decision and its finish on the list, and no effect.
+    // The step: its start, its decision on its frame and on the frame that confirmed it, and its
+    // finish on the list, and no effect.
     let step = facts
         .iter()
         .filter_map(|fact| match fact {
@@ -277,6 +280,7 @@ fn k1_a_linear_select_that_ends_empty_gets_its_on_empty_key_from_the_host() {
         step,
         [
             ("step_started", "pick"),
+            ("selection_evaluated", "pick"),
             ("selection_evaluated", "pick"),
             ("step_finished", "pick")
         ]

@@ -10,11 +10,10 @@
 //! the host records it as the `config.subsystems` and `config.parameters.<section>` facts.
 
 use crate::codes::ActingdCode;
-use crate::monitor_retry::PolicyMonitorSettings;
 use actingcommand_contract::outcome::{CauseRelation, Code, Outcome};
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSubsystem, DeviceDiagnosticMode, FactScalar,
-    InstanceId, RuntimeConfigManifest,
+    ConfigParameter, ConfigParameterSource, ConfigSubsystem, FactScalar, InstanceId,
+    RuntimeConfigManifest,
 };
 use actingcommand_device::{
     MUMU_MANAGER_CONTROL_TIMEOUT, MUMU_MANAGER_STATE_WAIT_START, MUMU_MANAGER_STATE_WAIT_STOP,
@@ -32,9 +31,6 @@ use std::time::Duration;
 pub(super) struct ManifestInputs<'a> {
     pub(super) host: &'a RuntimeHostConfig,
     pub(super) bind_port_explicit: bool,
-    pub(super) device_diagnostic_mode_explicit: bool,
-    /// The file's `frame_retention_enabled` as declared; the subsystem outcome names it.
-    pub(super) frame_retention_enabled: Option<bool>,
     /// Whether the file named `frame_retention_dedup_error` / `frame_retention_dedup_lab`.
     pub(super) dedup_error_explicit: bool,
     pub(super) dedup_lab_explicit: bool,
@@ -49,13 +45,9 @@ pub(super) struct ManifestInputs<'a> {
     pub(super) ignored_env_overrides: &'a [&'static str],
     /// Whether the file named a `governance` section (Workflow #318 cfg4).
     pub(super) governance_allowed_clients_explicit: bool,
-    /// `(max_attempts, max_session_ms, max_projection_events)` of a present section.
-    pub(super) agent_dispatcher: Option<(u16, u64, u16)>,
     pub(super) policy_configured: bool,
     /// The configured `policy.catalog_transition` (Workflow #361 A), reported only when set.
     pub(super) catalog_transition: Option<&'a CatalogTransitionRequest>,
-    /// `policy.monitor` (Workflow #397), reported with an assembled `policy` section.
-    pub(super) policy_monitor: Option<PolicyMonitorParameters>,
     pub(super) vision_provider_configured: bool,
     pub(super) instances_count: usize,
     pub(super) instances_deferred_count: usize,
@@ -66,22 +58,9 @@ pub(super) struct ManifestInputs<'a> {
     pub(super) mechanism_parameters: Vec<ConfigParameter>,
 }
 
-/// The effective `policy.monitor` settings (Workflow #397) and which of them the file named.
-/// They are actingd's own, not the host's, so they are reported as `assemble` resolved them.
-#[derive(Clone, Copy)]
-pub(super) struct PolicyMonitorParameters {
-    pub(super) settings: PolicyMonitorSettings,
-    pub(super) io_timeout_explicit: bool,
-    pub(super) retry_limit_explicit: bool,
-    pub(super) retry_backoff_explicit: bool,
-    pub(super) retry_backoff_max_explicit: bool,
-}
-
 pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest, Code> {
     let host = inputs.host;
     let bind_address = host.bind_address();
-    let device_diagnostic_mode = host.device_diagnostic_mode();
-    let frame_retention_enabled = host.frame_retention_enabled();
     let capacity_thresholds = host.capacity_thresholds();
     let scheduler = host.scheduler();
     let policy_cadence = host.policy_cadence();
@@ -110,16 +89,13 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
         }
     };
     let subsystems = vec![
+        // Workflow #513 A1: the frame cleaner always runs; `frame_retention_enabled` is retired.
         subsystem(
             "frame_retention",
-            frame_retention_enabled,
-            Outcome::new(flag_state(inputs.frame_retention_enabled)),
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
-        subsystem(
-            "agent_dispatcher",
-            inputs.agent_dispatcher.is_some(),
-            Outcome::new(present(inputs.agent_dispatcher.is_some())),
-        ),
+        // Workflow #513 A3: the `agent_dispatcher` row is retired with its section.
         subsystem("governance", true, governance),
         subsystem(
             "policy_driver",
@@ -215,6 +191,80 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             true,
             Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
+        // #455 P2 (register §1.505): this build gives a pool whose `observation` is `list_rows`
+        // its reading, computed from its instance's list before each evaluation; a
+        // `schedule.json` whose pool writes the kind requires it, so an older Runtime refuses the
+        // file instead of reading the pool without its rows.
+        subsystem(
+            actingcommand_policy::POOL_LIST_ROWS_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // #455 B3-P (register §1.522): this build reads a pool's `target_defaults`, the step and
+        // the importance a goal on a pool without a valuation takes when it carries none of its
+        // own; a `schedule.json` whose pool writes it requires it, so an older Runtime refuses the
+        // file instead of leaving every goal on the pool without a step.
+        subsystem(
+            actingcommand_policy::POOL_TARGET_DEFAULTS_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // #455 SL1 (register §1.540): this build reads a pool's `spend_line`, which says a line
+        // governs the pool's spending, and judges a task that consumes such a pool with that
+        // consumption costing nothing while no line is set; a `schedule.json` whose pool writes
+        // it requires it, so an older Runtime refuses the file instead of leaving every rule that
+        // spends the pool waiting for a valuation.
+        subsystem(
+            actingcommand_policy::POOL_SPEND_LINE_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // #455 RR3b (register §1.542): this build reads a pool's `goal_tiers`, which weighs the part
+        // of a goal's gap the recorded characters need by its own importance and caps the part a
+        // stored goal asks beyond it; a `schedule.json` whose pool writes it requires it, so an
+        // older Runtime refuses the file instead of weighing the whole gap by one importance.
+        subsystem(
+            actingcommand_policy::POOL_GOAL_TIERS_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // #503 FIXV (register §1.550): this build reads a task's fixed value of either sign, 0
+        // included, and beside a production of a priced or pending pool, the fixed value then the
+        // task's base value alone; a `schedule.json` whose rule writes such a value requires it, so
+        // an older Runtime refuses the file instead of refusing it at the rule's value.
+        subsystem(
+            actingcommand_policy::FIXED_VALUE_ANY_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // Workflow #477 CV-2 (register §1.508): this build's composer takes a game root's business
+        // part from its version 2 `pack-catalog.json`; a `schedule.json` that names it writes none
+        // of its rules' business members, so an older Runtime refuses the file instead of
+        // composing its rules without their effects, values and marks.
+        subsystem(
+            actingcommand_policy::CATALOG_BUSINESS_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // Workflow #500 SV-2 (register §1.511): this build hands a dispatch of a rule the values
+        // the rule carries for its package's variables and holds back a rule whose value is not
+        // the one set on the application; a `schedule.json` whose rule carries `variables`
+        // requires it, so an older Runtime refuses the file instead of composing a task member it
+        // cannot read.
+        subsystem(
+            actingcommand_policy::RULE_VARIABLES_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
+        // #477 CK-1 (register §1.510): this build reads a clock of the kind `monthly` (a minute of
+        // a day of every calendar month); a `schedule.json` whose rule's clock or timeline event
+        // writes one requires it, so an older Runtime refuses the file instead of meeting a kind
+        // its compiler does not know.
+        subsystem(
+            actingcommand_policy::CLOCK_MONTHLY_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
         // SCHED-C1f1 (register §1.303): this build reads a `consumes` entry's `amount` written as
         // a fact with a fallback (one run's amount read from the instance's fact at each
         // evaluation); a `schedule.json` whose rule writes one requires it, so an older Runtime
@@ -290,20 +340,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             settable: false,
         },
         ConfigParameter {
-            key: "device_diagnostic_mode".to_owned(),
-            value: FactScalar::String(
-                device_diagnostic_mode_name(device_diagnostic_mode).to_owned(),
-            ),
-            source: explicit_or_default(inputs.device_diagnostic_mode_explicit),
-            settable: false,
-        },
-        ConfigParameter {
-            key: "frame_retention_enabled".to_owned(),
-            value: FactScalar::Boolean(frame_retention_enabled),
-            source: explicit_or_default(inputs.frame_retention_enabled.is_some()),
-            settable: false,
-        },
-        ConfigParameter {
             key: "frame_retention_dedup_error".to_owned(),
             value: FactScalar::Boolean(host.frame_retention_dedup_error()),
             source: explicit_or_default(inputs.dedup_error_explicit),
@@ -347,35 +383,8 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             ),
         ]);
     }
-    if let Some(monitor) = inputs.policy_monitor {
-        let settings = monitor.settings;
-        parameters.extend([
-            ConfigParameter {
-                key: "policy.monitor.io_timeout_ms".to_owned(),
-                value: duration_ms(settings.io_timeout)?,
-                source: explicit_or_default(monitor.io_timeout_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_limit".to_owned(),
-                value: FactScalar::Integer(i64::from(settings.retry_limit)),
-                source: explicit_or_default(monitor.retry_limit_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_backoff_ms".to_owned(),
-                value: duration_ms(settings.retry_backoff)?,
-                source: explicit_or_default(monitor.retry_backoff_explicit),
-                settable: false,
-            },
-            ConfigParameter {
-                key: "policy.monitor.retry_backoff_max_ms".to_owned(),
-                value: duration_ms(settings.retry_backoff_max)?,
-                source: explicit_or_default(monitor.retry_backoff_max_explicit),
-                settable: false,
-            },
-        ]);
-    }
+    // Workflow #513 A2: `policy.monitor` is retired, so a `policy` section reports no
+    // `policy.monitor.*` row.
     if let Some(mumu_root) = inputs.mumu_root {
         parameters.push(explicit(
             "mumu_root",
@@ -473,22 +482,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             settable: false,
         },
     ]);
-    if let Some((max_attempts, max_session_ms, max_projection_events)) = inputs.agent_dispatcher {
-        parameters.extend([
-            explicit(
-                "agent_dispatcher.max_attempts",
-                FactScalar::Integer(i64::from(max_attempts)),
-            ),
-            explicit(
-                "agent_dispatcher.max_session_ms",
-                FactScalar::DurationMs(max_session_ms),
-            ),
-            explicit(
-                "agent_dispatcher.max_projection_events",
-                FactScalar::Integer(i64::from(max_projection_events)),
-            ),
-        ]);
-    }
     parameters.extend([
         default(
             "mumu_manager.control_timeout_ms",
@@ -635,12 +628,14 @@ pub(super) fn agent_wake_subsystem(
     Ok(subsystem("agent_wake", section.enabled, outcome))
 }
 
-/// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`.
+/// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`. Workflow #513
+/// A3 retired that row, so it goes right after `frame_retention`, the row before it, and keeps its
+/// place among the others.
 pub(super) fn insert_agent_wake(manifest: &mut RuntimeConfigManifest, row: ConfigSubsystem) {
     let at = manifest
         .subsystems
         .iter()
-        .position(|subsystem| subsystem.name == "agent_dispatcher")
+        .position(|subsystem| subsystem.name == "frame_retention")
         .map_or(0, |at| at + 1);
     manifest.subsystems.insert(at, row);
 }
@@ -682,12 +677,4 @@ fn duration_ms(value: Duration) -> Result<FactScalar, Code> {
     u64::try_from(value.as_millis())
         .map(FactScalar::DurationMs)
         .map_err(|_| ActingdCode::ConfigManifestValueOutOfRange.code())
-}
-
-/// The wire spelling of the mode (`serde` snake case); a closed match so a new mode
-/// cannot be reported under a stale name.
-const fn device_diagnostic_mode_name(mode: DeviceDiagnosticMode) -> &'static str {
-    match mode {
-        DeviceDiagnosticMode::Shadow => "shadow",
-    }
 }

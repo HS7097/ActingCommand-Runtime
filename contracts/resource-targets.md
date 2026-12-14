@@ -36,10 +36,10 @@ it was stored).
 **One-way guard.** Resource weight feeds task weight, never the reverse (ruling 100). The
 resource layer, the pool weights `W = B + Γ` and each task's term `R`, reads the pools'
 valuation, the instance's inventory readings, the stored targets and each task's own `produces`
-only, and, since Workflow #455 G-R2s (0.12.60), each task's composer mark `irreversible_reach`,
-which decides only whether the targets weigh that task's own candidate ("A task that can do
-something irreversible" below): never a task's enablement, an instance override, a priority, a
-manual offset or a run state. Changing any of them for one task changes no pool weight and no
+only (Workflow #455 G-R2s, 0.12.60 to 0.12.76, also read each task's composer mark
+`irreversible_reach`; G-R2x, 0.12.77, withdrew it: "A task that can do something irreversible"
+below): never a task's enablement, an instance override, a priority, a manual offset or a run
+state. Changing any of them for one task changes no pool weight and no
 other task's term. A
 target that names a task an instance override disables keeps covering it (the task has no
 candidate, and the disablement is only reported in `resource_target_tasks_unevaluable`); a v2
@@ -50,10 +50,10 @@ override disables ("Evaluation" below).
 Two document versions exist. `actingcommand.resource-targets.v1` (Workflow #308 RT-S1) is
 frozen: its fields, rejections, rows and identity stay exactly as specified here, and its
 evaluation too, except that since SS-1 (0.12.30) its `U` includes the named tasks an instance
-override disables ("One-way guard" above, "Evaluation" below), and that since Workflow #455 G-R2s
-(0.12.60) a candidate whose task carries the irreversible mark meets no effect of it, though it
-names the task, while the other tasks' `U` keeps counting that task's yield ("A task that can do
-something irreversible" below); its override still supersedes the manual offset. `actingcommand.resource-targets.v2` (Workflow #335 S2b) weighs every
+override disables ("One-way guard" above, "Evaluation" below), and that from Workflow #455 G-R2s
+(0.12.60) until its withdrawal by G-R2x (0.12.77) a candidate whose task carried the
+irreversible mark met no effect of it ("A task that can do something irreversible" below); its
+override still supersedes the manual offset. `actingcommand.resource-targets.v2` (Workflow #335 S2b) weighs every
 produced resource of the instance with the pool's declared `valuation`
 (`contracts/scheduling/README.md`, "Pool Valuation") plus its target's shortfall ("Document
 `actingcommand.resource-targets.v2`" and "Resource weights (v2)" below). Agents submit v2; a v1
@@ -66,73 +66,85 @@ evaluator reads its targets as a v2 policy's.
 
 ## A task that can do something irreversible
 
-Workflow #455 G-R2s (0.12.60; register §1.369; the coordinator's rulings of 11-14 on board #455).
-**A goal never raises the weight of a task whose package can do something irreversible**, for
-every version of the record. The standard-pack composer marks such a task `irreversible_reach:
-true` (its package, or a rule that follows it by a chain link, directly or further down, can do
-something irreversible by the whole game root's declarations, its remedies included since fix
-round 3, or a package of its game root could not be read:
-[standard-pack-schedule.md](standard-pack-schedule.md), "The irreversible mark"). A
-candidate of a
-marked task on an instance that holds a target record (v1, v2 or v3; active, expired or unreadable)
-is computed **exactly as if the instance had no target record**: its instance is resolved once
-more as without the record (a server- or game-scoped record it ignores stays ignored), and the
-candidate reads that resolution for everything the record would give it:
+Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's withdrawal of 11-21 on board
+#455, on the owner's decisions 79 of 10-28, that an account handed to the Runtime's scheduling is
+the Runtime's to develop, and 234 of 11-18, that the scheduler may spend premium currency and
+tickets). **A goal raises the weight of every task that produces its pool, a package that can do
+something irreversible included.** Workflow #455 G-R2s (0.12.60, register §1.369) had built the
+opposite line, a goal never raising such a task: the standard-pack composer marked it
+`irreversible_reach: true` and the evaluator computed a marked candidate on an instance holding a
+target record as on an instance without one, with the reason
+`resource_target_package_irreversible`. That rule is withdrawn:
 
-- **The score stage.** No target term: under a v1 record the effect, its override and its wakes
-  are dropped and the base term is kept; under a v2 or v3 record the whole term `R` is dropped and
-  the base-valuation term of an instance without a record (`W = B`, `policy=none`) is used, which is
-  computed for such an instance too. A target's explicit `tasks` and its `apply.mode: override` are
-  void for the candidate: it meets the normal thresholds again.
-- **The net benefit** of a judged candidate reads the pools' base weights only.
-- **Its dispatch's values**: its `gap_remaining` facts and the goal term of its `run_cap` take the
-  values of an instance without a record (none and no goal term).
-- **Its reasons** are those of an instance without a record: the record's policy-level reasons
-  (`resource_target_policy_unreadable`, `resource_target_policy_expired`,
-  `resource_target_tasks_unevaluable`) are not attached to it, and the base term's
-  `resource_weights` (`policy=none`) is; and it carries one reason more,
-  `resource_target_package_irreversible` (info, no key), after the reasons of the resolution
-  without the record and before `resource_weights`.
+- **The evaluator weighs every candidate alike.** A candidate whose task carries the mark is
+  computed with its instance's target record as any other candidate is, for every version of the
+  record (v1, v2 or v3; active, expired or unreadable): the score stage's target term (a v1
+  record's effect, override and wakes on a task it names; a v2 or v3 record's term `R`), the net
+  benefit, its dispatch's values (`gap_remaining` and the goal term of `run_cap`) and the record's
+  policy-level reasons. `resource_target_package_irreversible` is retired (0.12.77); no candidate
+  carries it.
+- **The composer writes no mark** ([standard-pack-schedule.md](standard-pack-schedule.md), "The
+  irreversible mark"). The member stays readable in a V2 catalog, without effect, because a catalog
+  generation of 0.12.60 to 0.12.76 carries it ([scheduling/v2/README.md](scheduling/v2/README.md)).
+- **A candidate whose task never carried the mark keeps its own numbers.** The record's own
+  resolution, which every such candidate read under G-R2s and reads now, is the one G-R2s left as it
+  was; only the candidates of tasks that carried the mark read it now instead of the resolution
+  without the record. So such a candidate keeps its own score-stage numbers and its net benefit.
+  What can change on its instance is the competition and every record that lists competitors: the
+  winner's lead (`rank_breakdown`'s `lead`), the decision record's rows of the candidates passed
+  over (`decision_candidate_not_selected`, their `total` and `behind_by`), the order of a capped
+  round by value per unit ([scheduling/README.md](scheduling/README.md), "Capped spending order"),
+  the reserve gate ("Task Reserves" there) and the heavy-scene slots ("Shared Run Limits" there),
+  because a candidate that carried the mark can now be raised by a goal. That is the purpose of the
+  withdrawal. On an instance without a target record nothing changes.
+- **Goals and variables govern such packages too** since Workflow #455 G-SLx (0.12.78, register
+  §1.501, the owner's decision): the goal check's refusal of an entry that governs one
+  (`goal_governs_irreversible`, [standard-pack-goals.md](standard-pack-goals.md), "What is not this
+  file's"), kernel admission's refusal of `variables` on one (`variables_on_irreversible`),
+  `standard-pack check`'s `variable_irreversible_by_root` and the judgement that such a variable
+  does not apply ([package-variables.md](package-variables.md)), which stayed here until 0.12.77,
+  are lifted. A value set on an application for a variable of such a package is that package's
+  run's like any other. Real money stays out by the packages themselves: no package holds a press
+  that leads to a platform payment. The capability's `irreversible` mark stays in its declaration
+  (the remedy layer reads it), and the contract crate's `IrreversiblePackages` stays for the
+  composer's warning of a package that cannot be read and the standard-pack trial's mark.
 
-**No other candidate's number changes.** The record's own resolution, which every unmarked
-candidate reads, is left as it is: a v2 or v3 target still resolves and lapses as before, and a v1
-target's best useful contribution `U` keeps counting the marked task's yield (as it keeps an
-instance override's disabled task). Only the marked candidate is computed apart. On an instance
-without a record a marked candidate is the one of before: there is nothing to leave out and it
-carries no new reason. A marked candidate's rank can fall, so another candidate can be selected in
-its place; its numbers are its own. Its dispatch's `decision_record` still names the instance's
-targets as they are (`targets=` the instance's record, fix round 1): that field says what the
-instance holds, not what weighed the candidate; the new reason says the record was left out.
+## A game whose root cannot be composed
 
-**A game whose root cannot be composed has no goals in effect until it composes** (round 2, the
-coordinator's ruling of 11-14). The active catalog generation carries the marks of the
-declarations it was composed from; while the Runtime's scheduler workbench cannot compose a game's
-root as it is now (the root's metadata cannot be read, the root is damaged, the composition is
-refused as a whole, or a refused composition cannot be narrowed to a game it composed), a package
-of that game may have changed into one the active generation does not mark. So every candidate of
-that game's instances is computed exactly as a marked candidate is, as on an instance without a
-target record, through the same code path, and carries `resource_target_root_uncomposed` (info)
-in place of `resource_target_package_irreversible`, also when its task carries the mark. The
-workbench voids games at a check that keeps the active generation, by these rules (fix rounds 3
-and 4, the coordinator's rulings of 11-14):
+**A game whose root cannot be composed has no goals in effect until it composes** (Workflow #455
+G-R2s round 2, 0.12.60, the coordinator's ruling of 11-14; under the heading of the irreversible
+task until 0.12.77, standing on its own since Workflow #455 G-R2x, register §1.499, which withdrew
+the mark and left this rule exactly as it was). While the Runtime's scheduler workbench cannot
+compose a game's root as it is now (the root's metadata cannot be read, the root is damaged, the
+composition is refused as a whole, or a refused composition cannot be narrowed to a game it
+composed), the active catalog generation may not hold that game as its files give it now; with no
+composition of its tasks there is nothing to weigh by its goals. So every candidate of that game's
+instances, on an instance that holds a target record, is computed exactly as on an instance
+without a target record: its instance is resolved once more as without the record (a server- or game-scoped record
+it ignores stays ignored), and the candidate reads that resolution for everything the record would
+give it (the score stage's target term, the net benefit on base weights, no `gap_remaining` and no
+goal term in `run_cap`, none of the record's policy-level reasons), and carries
+`resource_target_root_uncomposed` (info) after the reasons of that resolution and before the base
+term's `resource_weights`. The record's own resolution is left as it is. The workbench voids games
+at a check that keeps the active generation, by these rules (fix rounds 3 and 4, the coordinator's
+rulings of 11-14):
 
 - **A game whose own root fails** (its metadata cannot be read, or it is damaged) is voided. The
   check still marks, reads and composes every other game, and does not activate that composition:
   the failed game keeps the active generation's rules.
 - **While a game's own root fails, a game the active generation holds otherwise is voided too**:
-  a game for which the active generation lacks the marks the present composition of its files
-  gives it, or holds a task that composition does not give (a task of the game in the active
-  generation that the composition does not compose with the same id and procedure, or that the
-  composition marks and the active generation does not). Otherwise a task newly marked in a composition that cannot be activated would still
-  take a goal's boost. The check records each game voided this way: one
-  `resource_target_root_uncomposed` (info) naming it (`game`) at each check that voids it; a game
-  whose own root fails is named by that root's own record. Every other game keeps its goals, so one
-  failing root voids only its own game, at the first check after a start too.
+  a game of which the active generation holds a task that the present composition of its files
+  does not compose with the same id and procedure. (Until 0.12.77 also a task that composition
+  marked irreversible and the active generation did not; that comparison went with the mark.) The
+  check records each game voided this way: one `resource_target_root_uncomposed` (info) naming it
+  (`game`) at each check that voids it; a game whose own root fails is named by that root's own
+  record. Every other game keeps its goals, so one failing root voids only its own game, at the
+  first check after a start too.
 - **When the composition is refused as a whole** (or no refused game can be taken out), no
   composition of the others exists: every game in use whose files the check did not find unchanged
   since its last composed read is voided, with the failed games (a game whose files have not
-  changed is composed in the active generation as it is now). The workbench holds no marks at the
-  first check after a start, so there such a refusal voids every game in use.
+  changed is composed in the active generation as it is now). The workbench holds no file marks at
+  the first check after a start, so there such a refusal voids every game in use.
 
 Every void ends at the first composition of every game that succeeds; until then each check reads
 and composes again. The Runtime tells the evaluator per instance, in memory only: never a fact or
@@ -180,7 +192,7 @@ mismatches are refused with a line and column.
 | `valid_until_unix_ms` | required when `targets` is non-empty, with `now < v <= now + 31_536_000_000`; absent when `targets` is empty | `missing_field` / `validity_out_of_range` / `invalid_value` @ `/valid_until_unix_ms` |
 | `targets` | `0..=16` entries; `[]` withdraws every target | `out_of_range` @ `/targets` |
 | `targets[i].id` | scheduling identifier `^[a-z0-9][a-z0-9._:-]*$`, at most 128 bytes, unique in the document | `invalid_value` / `duplicate_id` @ `/targets/i/id` |
-| `resource` | a pool id of the active catalog whose `observation` is `fact` with a `fact_key` of the `resource.` or `inventory.` family and whose scope covers the instance | `unknown_resource` / `resource_not_observable` / `resource_out_of_scope` @ `/targets/i/resource` |
+| `resource` | a pool of the active catalog, named as the game root's files write its id (#503 GOAL-1, since 0.12.88: "A target's pool" below), whose `observation` is `fact` with a `fact_key` of the `resource.` or `inventory.` family, or (#455 P2, since 0.12.79) `list_rows` (its list's key under `inventory.list.`; "A pool read from rows of a list" below), and whose scope covers the instance | `unknown_resource` / `resource_not_observable` / `resource_out_of_scope` @ `/targets/i/resource` |
 | `condition` | `{"kind": "at_least", "amount": 1..=2^53-1}`, the only v1 condition | `invalid_type` / `out_of_range` @ `/targets/i/condition/amount` |
 | `scale` | `1..=2^53-1`: the gap at which the target weight equals `importance_milli` | `out_of_range` @ `/targets/i/scale` |
 | `importance_milli` | `1..=1_000_000` | `out_of_range` @ `/targets/i/importance_milli` |
@@ -219,6 +231,50 @@ The policy identity `policy_sha256` is `sha256:<hex>` of the policy crate's cano
 serialization of the document (sorted keys, no whitespace), so documents that differ only in
 key order or whitespace are the same policy.
 
+### A target's pool
+
+#503 GOAL-1 (since 0.12.88; register §1.531). A target names its pool as the game root's files
+write it: its `resource` is the pool's id in the instance's `schedule.json` (the id a `goals.json`
+resource entry's `governs.pool` names), in catalog mode the catalog's id, a scheduling identifier;
+so in a document of every version, in an `EditGoal` value and in the stored record. The
+composition gives a pool it copies to two or more instances the id `<id>@<alias>` in each copy
+([standard-pack-schedule.md](standard-pack-schedule.md), composition step 4, "Ids"): that suffix
+comes of how many instances the installation has, is not what a person said, and is never stored.
+
+For one instance, the pool a target's `resource` names is the catalog pool of that id whose scope
+covers the instance, else the instance's copy `<id>@<alias>`, else the first catalog pool the files
+name so (which is then refused as every pool is judged: `resource_not_observable` where its
+observation is none a target reads, else, its scope not covering the instance,
+`resource_out_of_scope`); a text that is no scheduling identifier, a copy's id among them, names no
+pool (`unknown_resource`). It is the rule the lines
+given for one instance read a pool by ([scheduling/README.md](scheduling/README.md), "Lines for one
+instance"). One function of the policy crate gives that pool, and every reader of a target's
+`resource` takes it from there: a document's check, the targetable lists below, the conditions of
+the view and of a receipt, the goal page's check and capacity ("One value by name"), and every
+evaluation that applies a target, scores its tasks, or names the tasks an expired or lapsed target
+would have weighed. A record therefore holds the same bytes on a game with one instance and on a
+game with two, and a record written while the game had one instance names the same pool after a
+second is added, and the other way round; the record's format does not change.
+
+A copy's id is no scheduling identifier, so no record can hold one, and a document that names one
+is refused `unknown_resource` @ `/targets/i/resource`. Until 0.12.88 a v2 or v3 document that named
+the instance's own copy was taken and left a record its reader refuses (`malformed_rows`), and one
+that named another instance's copy was `resource_out_of_scope`. Where such a record stands, the
+instance's evaluation weighs no target, both views and the goal page refuse it, and so does every
+`EditGoal` of the instance, a clear by name among them; a new document through
+`ApplyResourceTargets`, a withdrawal among them, replaces it. A target's `tasks` name the
+catalog's task ids, as before; a copy's id there is no identifier either and is refused
+`unknown_task` @ `/targets/i/tasks/j` (naming a rule as the file writes it is not built, register
+§1.531). A condition (of the view's `active`, of a receipt) names its pool as its target does, the
+file's id: a composed copy's id is in no answer of the two views or of the two requests' receipts
+(fix round 1). What an evaluation says of a candidate (its `resource_targets` items, a pool line's
+values) names the catalog pool, as before: on a game with two instances that is the instance's copy.
+On a game with one instance every stored byte and every evaluation is as before, and so is every
+answer but two: an `EditGoal` value whose `resource` is no identifier is `wrong_type` at
+`/resource`, where it was `pool_not_targetable` ("One value by name"); and, in an installation that
+also has a game with two instances, a `not_targetable` list names each pool of that other game once,
+by the file's id, where it named each copy.
+
 ## Document `actingcommand.resource-targets.v2`
 
 Workflow #335 S2b. The same entry, parser, size bound and general reasons as v1; the closed
@@ -245,12 +301,13 @@ reason set is unchanged.
 | --- | --- | --- |
 | `instance`, `valid_until_unix_ms`, `targets` (`0..=16`, `[]` withdraws), `id`, `condition` | as v1 | as v1 |
 | `resource` | the v1 pool checks; at most one target per resource in the document | as v1; `duplicate_id` @ `/targets/j/resource` |
-| `scale` | optional, `1..=2^53-1`: the gap step `S`; absent takes the pool's `valuation.scale`, so it is required when the pool declares no valuation | `out_of_range` / `missing_field` @ `/targets/i/scale` |
-| `importance_milli` | optional, `1..=1_000_000`: `I`; absent takes the pool's `valuation.gap.weight_milli`, so it is required when the pool declares no `gap` | `out_of_range` / `missing_field` @ `/targets/i/importance_milli` |
+| `scale` | optional, `1..=2^53-1`: the gap step `S`; absent takes the pool's `valuation.scale`, else (#455 B3-P, since 0.12.82) its `target_defaults.scale`, so it is required when the pool declares neither ("Who gives a goal its step and importance") | `out_of_range` / `missing_field` @ `/targets/i/scale` |
+| `importance_milli` | optional, `1..=1_000_000`: `I`; absent takes the pool's `valuation.gap.weight_milli`, else (#455 B3-P) its `target_defaults.importance_milli`, so it is required when the pool declares neither a `gap` nor `target_defaults` | `out_of_range` / `missing_field` @ `/targets/i/importance_milli` |
 | `rule` | optional, `shortfall_linear` only; absent takes the pool's `valuation.gap.rule`, and `shortfall_linear` without a gap block | `invalid_type` |
 | `apply.mode`, `apply.weight` | as v1 | as v1 |
 | `apply.manual_offset` | optional, `keep` or `supersede`, only in `override` mode; absent is `keep` | `invalid_value` @ `/targets/i/apply/manual_offset` in `adjust` mode; `invalid_type` for another value |
 | `tasks` | optional in `adjust` mode, required in `override` mode; when given, the v1 task checks; when absent, at least one task of the instance (scope covers it, not disabled) must produce the resource (`r > 0`) | `missing_field` @ `/targets/i/tasks`; as v1 @ `/targets/i/tasks/j`; `unmapped_task` @ `/targets/i/resource` |
+| a line (#455 SL2, since 0.12.101) | a target whose pool writes `spend_line` is the pool's line ("A pool's line"): `at_least` and no `scale`, `importance_milli` or `tasks`, checked right after its resource, in that order; no task need produce the pool; a v1 target on such a pool (it always writes its own terms) is refused at its `scale` | `unknown_field` @ `/targets/i/scale`, `/targets/i/importance_milli` or `/targets/i/tasks` |
 
 **Version probe.** The Runtime first reads the document as plain JSON: exactly when its
 top-level `schema_version` is the string `actingcommand.resource-targets.v2` it takes the v2
@@ -600,7 +657,10 @@ expiry. An expired policy stays stored until replaced; applying the same documen
 refused because its lifetime has passed (`validity_out_of_range`).
 
 **The formal entries only.** `ApplyResourceTargets` and, since Workflow #463 V3 (0.12.61),
-`EditGoal` ("One value by name", below) are the two formal entries of this key.
+`EditGoal` ("One value by name", below) are the two formal entries of this key. (Since Workflow
+#455 RR2, 0.12.94, `EditGoal` writes a records entry's records into another key,
+`session.goal_records`, of which it is the one entry: [instance-fact-store.md](instance-fact-store.md),
+"Goal records facts".)
 `PublishFact` / `PublishFacts` refuse any record of this key as
 the non-fatal `resource_targets_formal_entry_required`, before the fact write gate. A
 configured policy input fact of this key fails every authoritative projection, so the daemon's
@@ -610,8 +670,9 @@ supplying it is refused; both as `resource_targets_key_reserved`.
 **Identity and budget.** The policy is not excluded from the overlay: it reaches
 `EvaluationFacts.facts`, the combined `fact_snapshot_id`, admission staleness
 (`policy_facts_stale`), the `FactsChanged` trigger and forward projections like every overlaid
-fact. Each instance's policy takes one of the store's 256 active fact identities; each
-inventory key it reads takes its own.
+fact. Each instance's policy takes one of the store's active facts, since Workflow #498 one of
+the instance's own 224 ([instance-fact-store.md](instance-fact-store.md), "Capacity ledger"; before
+it one of the host's 256 identities); each inventory key it reads takes its own.
 
 ### One value by name
 
@@ -627,10 +688,17 @@ another request wrote with who set them:
   included), so no stored value is left that nobody can remove.
 - **A resource entry** of `goals.json` (`set` with `{at_least}`) and **an other target** (a name
   no entry has, `set` with `{resource, at_least}`): one target row, mode `adjust`, weight
-  `score_stage`, its step and importance the pool's valuation's (a pool whose valuation lacks
-  either is refused `pool_unvalued`), no tasks and no lifetime; it replaces the target on that pool
+  `score_stage`, its step and importance the pool's valuation's, or (#455 B3-P, since 0.12.82) its
+  `target_defaults` on a pool without a valuation, read at each evaluation and never written in the
+  row (a pool that gives neither is refused `pool_unvalued`; "Who gives a goal its step and
+  importance"; #455 SL2, since 0.12.101: on a pool that writes `spend_line` the target is the pool's
+  line, which gives none and is taken, "A pool's line"), no tasks and no lifetime; it replaces the target on that pool
   whatever its id (the answer's `replaced_target_id`) and a target of the same id on another pool.
-  `clear` removes the target and its task rows.
+  `clear` removes the target and its task rows. #503 GOAL-1 (since 0.12.88; "A target's pool"):
+  the row's `resource` is the pool's id as the game root's files write it, the resource entry's
+  `governs.pool` or the other target's `resource`; an other target's `resource` that is no pool
+  identifier (a composed copy's id among them) is refused `wrong_type` at `/resource`, one that
+  no pool of the instance has `pool_not_targetable`, both before anything is composed.
 - **Over a v2 policy** its targets become v3 targets with the policy's lifetime and no setter, as
   under a v2 document applied over a v3 record; a v1 policy or rows no reader reads are refused
   `record_unreadable`; a record left with no target and no entry is the withdrawal.
@@ -638,9 +706,22 @@ another request wrote with who set them:
   without one), the one `GoalView` answers; a stored record of entries alone has that version too,
   where `ResourceTargetView`'s `active.version` reads `0`. It is compared under the fact write
   gate first; only then are the name and the value checked against the record about to change.
+  Workflow #455 RR2 (since 0.12.94; [instance-fact-store.md](instance-fact-store.md), "Goal
+  records facts"): the goal page keeps one version over this record and the instance's
+  `session.goal_records` record, the records of its `records` entries, which `EditGoal` alone
+  writes: the greater of the two sequences (`0` without either), the one `GoalView` answers and
+  every `EditGoal`'s `expected_version` is compared with, so an edit of either record refuses a
+  stale edit of the other; the answer's `version` is that version after the edit, and a refused
+  stale edit names the page's version as `current_version` with the key of the record that holds
+  it. An application that holds no goal records record compares exactly as before.
+  `ApplyResourceTargets` compares its own `expected_version` with this record's alone, as before.
 
 The whole record is read back by the v3 reader before it is published, as one `fact.published`
-keeping the request's origin, under the fact write gate.
+keeping the request's origin, under the fact write gate. #503 GOAL-1 (since 0.12.88): a composed
+record that does not read back is a refusal of that request, Denied with
+`resource_targets_record_invalid` (an error; its daemon line is written), nothing appended and the
+stored record as it was; it latches nothing, so the Runtime and its other instances go on. Until
+0.12.88 it was fatal and stopped the Runtime.
 
 ## Evaluation
 
@@ -684,9 +765,9 @@ effect:
 
 A named task that can have no candidate on the instance (unknown, out of scope or disabled) is
 listed on every candidate of the instance as `resource_target_tasks_unevaluable`, so a target
-never lapses silently. Since Workflow #455 G-R2s (0.12.60) a candidate whose task carries the
-irreversible mark meets the effect `none` whatever names it, and carries none of these reasons
-("A task that can do something irreversible" above).
+never lapses silently. From Workflow #455 G-R2s (0.12.60) until G-R2x (0.12.77) a candidate whose
+task carried the irreversible mark met the effect `none` whatever named it; since G-R2x it meets
+its effect as any named task does ("A task that can do something irreversible" above).
 
 "Unchanged" in this table is the target's own part only: since SS-1 every effect leaves the base
 term of a candidate that produces a valued pool in place ("Base valuation on every instance"
@@ -790,11 +871,13 @@ each with the v2 document's lifetime as its own, weighs byte for byte as that v2
 identity aside. Entry rows are read by nothing yet.
 
 **Per evaluation.** Each target is resolved once for the instance against the active catalog:
-its pool (as v1), then `S = scale ?? valuation.scale` and `I = importance_milli ??
-valuation.gap.weight_milli` (the rule is `shortfall_linear`, the only one), then its named
-tasks (as v1), then its inventory in the time-validity projected facts (as v1). A left-out term
-whose pool no longer declares it (a catalog update removed `valuation` or `gap`) makes the
-target *unresolved*: it contributes no shortfall weight and says so, never silently zero.
+its pool (as v1), then `S = scale ?? valuation.scale ?? target_defaults.scale` and
+`I = importance_milli ?? valuation.gap.weight_milli ?? target_defaults.importance_milli` (#455
+B3-P, since 0.12.82: the third source; "Who gives a goal its step and importance"; the rule is
+`shortfall_linear`, the only one), then its named tasks (as v1), then its inventory in the
+time-validity projected facts (as v1). A left-out term whose pool no longer declares it (a catalog
+update removed `valuation` or `gap`, and wrote no `target_defaults`) makes the target
+*unresolved*: it contributes no shortfall weight and says so, never silently zero.
 
 A target without `tasks` *lapses* when the active catalog no longer supports it on the
 instance: its pool no longer resolves (`unknown_resource`, `resource_not_observable`,
@@ -820,22 +903,39 @@ target t (at most one per pool) of pool p:
   scope(t) = t.tasks; without tasks every candidate of i with r(k,p) > 0
   with a known inventory c and g = max(T - c, 0) >= 1:
       Γ_t = min(floor(I * g / S), 1_000_000)          ("capped" at the bound)
+    #455 RR3b, on a pool p that writes goal_tiers {I_n, C} instead, with N the need
+    the records stack on p (0 without) and T_s = T - N what the stored target asks:
+      g_n = max(N - c, 0)                             what the characters need
+      g_s = max(T_s - max(c - N, 0), 0)               the stock, on what they leave
+      Γ_t = min(min(floor(I_n * g_n / S), 1_000_000) + min(floor(I * g_s / S), C), 1_000_000)
+                                                      (g_n + g_s = g; "capped" at 1_000_000)
   otherwise (satisfied, pending, unresolved): Γ_t = 0
 W(k,p) = B_p + (k in scope(t) ? Γ_t : 0)             effective resource weight, <= 2_000_000
-Q_p    = p.valuation.scale, else t.scale
+Q_p    = p.valuation.scale, else t.scale, else p.target_defaults.scale (#455 B3-P)
 T(k,p) = floor(r(k,p) * W(k,p) / Q_p)
 F(k,p) = fractional remainder of r(k,p) * W(k,p) / Q_p for pools with an explicit expected effect; 0 otherwise
 R(k)   = min(sum of T(k,p) + floor(sum of F(k,p)), 1_000_000) ("capped" at the bound)
 ```
 
+**Two parts of one gap** (#455 RR3b, since 0.12.98; register §1.542; the owner's ruling of 11-28
+that what the characters in training lack is pushed hard and what a standing stock lacks gently,
+the rulings the coordinator's). On a pool that writes `goal_tiers`
+([scheduling/README.md](scheduling/README.md), "A goal's gap in two parts") a target's gap is weighed
+in the two parts above, over its one step `S`: what the recorded characters need by the pool's
+`I_n`, enough for one missing unit to put a rule first that a character's need should send; what
+the stored target asks beyond it by the target's own `I`, at most the pool's `C`, enough to choose
+among rules about worth running anyway and never enough to outrank a need. Every reader of `Γ`
+(this section's `W`, a fixed value's goal term, the capped spending order, the score stage) reads
+the one sum; none computes its own. With a need of 30, a stock of 200, `S` 10, `I` 1000, `I_n`
+100 000 and `C` 40: held 50, `g_n` 0 and `g_s` 180, `Γ = min(18 000, 40) = 40`; held 10, `g_n` 20
+and `g_s` 200, `Γ = 200 000 + 40 = 200 040`; the pool without the member, `Γ` 18 000 and 22 000. A
+pool without the member weighs the whole gap as before, byte for byte.
+
 A pool takes part for `k` when `r(k,p) > 0` and it declares a valuation or a target covering
 `k` names it. `W` belongs to the resource; a target's scope only decides who gets the
-shortfall part. Since Workflow #455 G-R2s (0.12.60) a candidate whose task carries the irreversible
-mark is computed apart: the record's own resolution, `scope(t)` included, is left as it is (a
-marked task a target names stays in its `scope(t)`, and its yield still counts where the record
-reads it), and the marked candidate reads, in its place, the resolution of its instance without
-the record, so for it `W(k,p) = B_p` and none of the rest of this section applies ("A task that
-can do something irreversible" above). Only `produces` count: `consumes` still drives urgency alone. `Γ`, `W`, `T` and
+shortfall part. From Workflow #455 G-R2s (0.12.60) until G-R2x (0.12.77) a candidate whose task
+carried the irreversible mark read `W(k,p) = B_p`; since G-R2x it reads this section as every
+candidate does ("A task that can do something irreversible" above). Only `produces` count: `consumes` still drives urgency alone. `Γ`, `W`, `T` and
 `R` never fall as the gap grows; at `g = 0` the base weight stays. A task's catalog `reserves`
 (Workflow #411 B16 part 2) are a separate hard gate after the score stage, not a term of `R`:
 of two candidates whose consumption fits a reserve alone but not together, the one with the
@@ -887,11 +987,11 @@ projections run the same evaluator and include the resource term.
 
 | Code | Detail |
 | --- | --- |
-| policy level (as v1, at most one) | `resource_target_policy_ignored`, `resource_target_policy_unreadable` or `resource_target_tasks_unevaluable` (items in target order, `<target>/<task>:<why>` for a named task as v1 and `<id>@<pool>:<unknown_resource\|resource_not_observable\|resource_out_of_scope\|no_producing_task>` for a lapsed target without `tasks`, joined by `,`, at most 1010 bytes, the rest as `+<n>more`), on every candidate of the instance but one whose task carries the irreversible mark (G-R2s, which carries `resource_target_package_irreversible` instead); after expiry `resource_target_policy_expired` on every candidate the policy would weigh |
-| `resource_targets` | the targets covering the candidate in document order, joined by `; `, each `<id>@<pool>:applied current=<c> at_least=<T> gap=<g> step=<S> importance=<I> gap_weight=<Γ>[ capped]`, `<id>@<pool>:satisfied current=<c> at_least=<T> gap=0 gap_weight=0`, `<id>@<pool>:pending reason=<missing\|expired\|low_confidence\|invalid_value> gap_weight=pending` or `<id>@<pool>:unresolved why=<valuation_missing\|gap_missing> gap_weight=0` |
+| policy level (as v1, at most one) | `resource_target_policy_ignored`, `resource_target_policy_unreadable` or `resource_target_tasks_unevaluable` (items in target order, `<target>/<task>:<why>` for a named task as v1 and `<id>@<pool>:<unknown_resource\|resource_not_observable\|resource_out_of_scope\|no_producing_task>` for a lapsed target without `tasks`, joined by `,`, at most 1010 bytes, the rest as `+<n>more`), on every candidate of the instance (a candidate whose task carried the irreversible mark included since G-R2x, 0.12.77; under G-R2s it carried `resource_target_package_irreversible` instead, retired) but one of a game whose root cannot be composed ("A game whose root cannot be composed" above, `resource_target_root_uncomposed` instead); after expiry `resource_target_policy_expired` on every candidate the policy would weigh |
+| `resource_targets` | the targets covering the candidate in document order, joined by `; `, each `<id>@<pool>:applied current=<c> at_least=<T> gap=<g> step=<S> importance=<I> gap_weight=<Γ>[ capped]` (#455 RR3b, since 0.12.98: on a pool that writes `goal_tiers`, and only there, followed by ` need_gap=<g_n> need_importance=<I_n> need_weight=<Γ_n> stock_gap=<g_s> stock_weight=<Γ_s> stock_cap=<C>`, `gap` and `gap_weight` staying the totals), `<id>@<pool>:satisfied current=<c> at_least=<T> gap=0 gap_weight=0`, `<id>@<pool>:pending reason=<missing\|expired\|low_confidence\|invalid_value> gap_weight=pending` or `<id>@<pool>:unresolved why=<valuation_missing\|gap_missing> gap_weight=0` |
 | `resource_target_unmapped` | as v1, for a task a target names explicitly |
 | `resource_target_override` | `superseded score=<s\|none>; offset=<o> kept (manual_offset=keep); utility kept` or `superseded score=<s\|none> offset=<o> (manual_offset=supersede); utility kept` |
-| `resource_weights` | `policy=<sha>@<applied_at> term=<R>[ capped] items=<pool>:r=<r>,per=<Q>,base=<B>,gap=<Γ>,effective=<W>,term=<T>;…`, items by `T` descending then pool id; only for a candidate with at least one item. On an instance that is not enabled (SS-1), and for a candidate whose task carries the irreversible mark on any instance (G-R2s), the base term alone, `policy=none` and every `gap=0`, after the reasons of its record (of no record for the marked candidate) |
+| `resource_weights` | `policy=<sha>@<applied_at> term=<R>[ capped] items=<pool>:r=<r>,per=<Q>,base=<B>,gap=<Γ>,effective=<W>,term=<T>;…`, items by `T` descending then pool id; only for a candidate with at least one item. On an instance that is not enabled (SS-1), and for a candidate of a game whose root cannot be composed on any instance (G-R2s round 2; until G-R2x, 0.12.77, also a candidate whose task carried the irreversible mark), the base term alone, `policy=none` and every `gap=0`, after the reasons of its record (of no record for the candidate left out) |
 
 List details are counted while joining and stay within 1010 bytes; items that do not fit fold
 into `+<n>more`. On an enabled instance `score_computed` ends with ` resources=<R>` and, under an
@@ -913,9 +1013,360 @@ above are unchanged. A pool whose `valuation` is the pending marker has no valua
 SS-2d (since 0.12.35; register §1.235): the same `W(k,p)` and `Q_p` bound the rounding of that
 net benefit (scheduling/README.md, "Within tolerance"), and a candidate within it is released only
 while a pool it produces has `W(k,p) > 0` on its instance, a goal's shortfall `Γ` included; a goal
-that lifts the benefit above the bound makes it positive. Nothing here changes. G-R2s (since
-0.12.60): a candidate whose task carries the irreversible mark reads the base weights only, so no
-goal lifts its benefit ("A task that can do something irreversible" above).
+that lifts the benefit above the bound makes it positive. Nothing here changes. From G-R2s
+(0.12.60) until G-R2x (0.12.77) a candidate whose task carried the irreversible mark read the base
+weights only; since G-R2x a goal lifts its benefit as any candidate's ("A task that can do
+something irreversible" above).
+
+**A goal on what a task with a fixed value produces** (#455 B1, since 0.12.82; register §1.518;
+the coordinator's rulings of 11-23, not the owner's words). A task whose benefit is a fixed value
+`V` produced only pools without a valuation before 0.12.101 (a priced or pending one beside `V` was
+refused; since #503 FIXV it is taken, below), so this section weighs such a pool for it only
+through a target that covers it: `B_p` 0, `W(k,p) = Γ` and
+`Q_p = t.scale`, the target's own `scale` and `importance_milli`, which the entry requires for a
+pool without a valuation, or (#455 B3-P, since 0.12.82) the pool's `target_defaults` where the
+target carries none, from the same resolution ("Who gives a goal its step and importance").
+Each such pool whose `W(k,p)` is above 0 (a known gap `g ≥ 1`) adds its
+production term `r(k,p)·W(k,p)/Q_p` to the task's net benefit `V − cost`, with its share of the
+rounding bound; a satisfied, pending or unresolved target (`Γ = 0`) adds nothing, and no other
+pool it produces is read. So a goal on a pool without a valuation now moves the fixed-value
+stages that produce it within their tier and in a capped round; before, it reached only their
+score-stage term `R`. Ruling 9 (a goal chooses which task spends a pool, the pool's lines choose
+when): below the trigger line of a regenerating pool such a stage consumes (its capacity without a
+written `trigger_line`), whether it may spend is judged without its goal terms, as before; at the
+line, in the capped spending order, and for a pool that does not regenerate, they count
+([scheduling/README.md](scheduling/README.md), "Fixed values written in the pack"). #455 RR3b ruling
+A1 (since 0.12.98): a goal term of a pool that writes `goal_tiers`, whose `Γ` is bounded, counts
+below that line too; only the goal terms of pools without the member are left out there. `R` and
+every reason above are unchanged, and so is `gap_remaining`.
+
+#503 FIXV (since 0.12.101; register §1.550; the coordinator's rulings on the owner's direction of
+11-28, and of the slice's fix round 1). A task with a fixed value may also produce a priced or
+pending pool. For it the net benefit reads of each produced pool **only its gap weight `Γ`** (the
+resource layer's term gives it beside
+the effective weight, `PoolWeight::gap_weight_milli`), at the step `Q_p` its term divides by (a
+priced pool's `valuation.scale`, else the target's or the pool's `target_defaults` step as above):
+`r(k,p)·Γ/(1000·Q_p)`. The pool's base valuation `B_p` is never added to `V`, so without a target
+on it a priced product adds nothing, and with one its gap term is added once. For a pool without a
+valuation `Γ` is `W(k,p)`, so nothing above changes for it. The goal term of `run_cap` makes no
+base-weight test for such a task: the goal's runs bound the turns a run is told whatever
+valuations its produced pools carry (the coordinator's ruling 2). So a rule whose value would pay
+for a run on its own is still told no more turns than its goals need while a goal on what it
+produces is open, and what is left of the pool it consumes is spent by a later dispatch, once the
+produced pool is read again: this keeps such rules as they were before 0.12.101, when every pool a
+fixed-value task produced was goal-driven (fix round 1, the coordinator's ruling 2). The score
+stage reads the same (fix round 1, ruling 1): for a task with a fixed value the resource layer
+counts `B_p` as 0 in each product's term, `⌊r(k,p)·Γ/(1000·Q_p)⌋`, so `R` holds the gaps' part
+alone, and the `resource_weights` item says `base=0` with `effective` equal to `gap` (a priced
+product no goal covers weighs 0 and adds nothing to `R`); the same rule without a value carries
+`B_p + Γ`. So no base valuation beside `V` reaches an order through `R` either: neither the score
+stage's total nor a selection document's promotion, which sorts a candidate before every tier. A
+unit the task consumes of a pool it also produces still costs `B_p + Γ` in its net benefit. A
+catalogue that writes no priced product beside a value is weighed as before: `B_p` is 0 for every
+pool its fixed-value tasks produce.
+
+**A goal never takes `run_cap` away** (#455 B1 ruling 10, since 0.12.82; register §1.518). The
+goal term of `run_cap` ([remedies.md](remedies.md), section 4, "Spend values") of a produced pool
+with an open gap `g` that some `produces` entry declares by `expected_amount_milli` is
+⌈g·1000 / `r(k,p)`⌉ runs, `r(k,p)` its expected yield per run in thousandths, at least 1; a pool
+that yields nothing per run (its amount pending) bounds nothing. Before, such a pool removed
+`run_cap` whole, the lines' and reserves' part included, so a sweep that reads it ran to its floor
+or ended unresolved. `run_cap` is the least of the bounds that exist (the lines' or reserves'
+runs, the goal's, 1 000) and is absent only where it was before for another reason (no consumed
+pool takes part, one's reading or line is unknown, a consumed amount per run that is no integer).
+An integer yield is bounded as before, and a task with no goal on what it produces is handed the
+`run_cap` of before. A target needs nothing new: its pool is observed by a fact under `inventory.`
+or `resource.` (or rows of a list), as every target's.
+
+**The gap a run is told** (#455 RR3b ruling 4, since 0.12.98). On a pool that writes `goal_tiers`,
+the gap `gap_remaining` hands and the goal term of `run_cap` divides is `g_n` while it is above 0,
+and `g_s` once it is 0: a rule that goes first because a character lacks two units is told two
+units' worth of runs, not the stock's hundred and fifty, and the stock is asked for by a dispatch of
+its own, judged with the stock's part alone. Both read the one number. A pool without the member is
+told its whole gap as before.
+
+**A pool a run was told enough to close the gap on** (#455 RR3c, since 0.12.98; register §1.543;
+the coordinator's rulings of 11-28). A dispatch handed `gap_remaining` `g` on a pool whose turns
+could close it (the `run_cap` it carried, 1 without one, times the task's production of the pool
+per run in thousandths, at least `g·1000`; [scheduling/README.md](scheduling/README.md), "Pool
+lines") leaves the pool's reading unbelieved until one observed at or after that run's end. Till
+then a target on the pool, on every instance its scope covers, is pending as a stale reading makes
+it (`<id>@<pool>:pending reason=expired gap_weight=pending`): `Γ = 0`, so it weighs nothing in `W`,
+the goal terms of a fixed value and the capped order, and its gap is unknown, so no goal term of
+`run_cap` and no `gap_remaining` come from it. The one judgement the evaluation's pool values read
+decides it; an observation pending for its own reason keeps that reason. A stale reading would
+otherwise keep a need of two looking open after the run that met it, and send a rule of a negative
+value of its own first again and again until some scheduled reading came.
+
+#455 RR3d (since 0.12.101; register §1.548; the coordinator's rulings of 11-28). **The production
+told under the gap adds up since the pool's reading.** The dispatches counted are every admitted
+dispatch the host's journal holds whose run has not ended, or ended after the reading was observed,
+and that was handed `gap_remaining` on the pool, of any task and pair, in the order of their
+admission; the pool is unread once, for one of them, the turns times the production per run of it
+and of those before it reach the gap it was itself told. With one dispatch this is the rule above,
+byte for byte. So runs that each fall short of the gap but together reach it leave the pool unread
+too: a stock gap of 150 at three turns of one unit is read through its 49th dispatch since the
+reading and unread at its 50th, where until 0.12.100 it was sent on that one reading again and
+again; and a later dispatch of the same pair that carries no `gap_remaining` for the pool (its
+goal pending, or it ran for another pool) no longer takes the place of the one that closed the gap.
+**A run that failed at its entry counts for nothing** (its record a condition whose failure identity
+carries the entry mark, [policy-suspension.md](policy-suspension.md), "A failure at the entry"): its
+main package executed no step, so the reading is as true as before; every other end (a success,
+any other failure, a stop, an interrupted settlement) counts what the run was told, since it may
+have done some turns. Limits: a pair's dispatches older than what the journal keeps of it (its
+latest 64 admitted dispatches) are not counted; a run that still ran when the reading was observed
+is counted whole though the reading may show part of what it produced (the sum errs toward
+unread, at the cost of a reading); a pool whose scope covers several instances is unread on all of
+them, as before ([scheduling/README.md](scheduling/README.md), "Pool lines", "At each
+evaluation").
+
+#455 RR3e (since 0.12.104; register §1.560; the coordinator's ruling of 11-29). **Who asks for the
+reading.** While the goal is pending so, a judged producer it covers that the net-benefit gate holds
+as not positive (`policy_benefit_nonpositive`) asks the fact refresh for the pool's reading: the
+pool's key, with the reason the evaluation's pool values give it (`fact_stale` for a current
+reading), as a trigger that reads the pool asks for it. From there it is the existing fact refresh
+([scheduling/README.md](scheduling/README.md), "Fact Refresh"): the instance's recognition
+maintenance package for the keys its marks write, its own gates, and its codes on the producer's
+decision (`fact_refresh_pending`, `fact_refresh_exhausted`, `fact_refresh_unresolved`, or
+`fact_refresh_unbound` with its `reader_problem`). A producer that passes on its own value asks
+nothing and is not deferred; a candidate within its rounding bound or held by a pool's lines asks
+nothing for it. A pool read from rows of a list is not asked of the fact refresh, whose reader never
+reads a list: the task whose scheduled run published the list is owed a run instead, treated as
+triggered once in the pool's unread episode (`list_reading_owed`) and held by every gate a
+candidate meets, its own cooldown and limits included ("A pool read from rows of a list", "The
+list's reader" there); a list no such task is bound to waits for its own rule, as before. Fix round
+1 (the coordinator's rulings of 11-29 on its review): such a producer is not due, so on an instance
+the idle action closed neither its fact refresh nor its list's reading is given until the instance
+is awake for another reason, and the host's idle plan holds its decision as one that ends in
+`policy_benefit_nonpositive`; a producer that reads its own list is owed nothing, nor is a reader
+whose own dispatch left the pool unread: such a list waits for its own rule, or for another run's
+reading. Before
+0.12.104 the pending goal asked for nothing, a pool read from a fact was read again only when a
+trigger or a regenerating pool's cost term happened to ask for its key, and one read from rows of a
+list only when the list's own rule came round.
+
+## Needs computed from the records
+
+Workflow #455 RR3 (since 0.12.95; register §1.538; the coordinator's rulings of 11-28, on the
+owner's words that a goal on a material has two layers, the stock a person wants and what a
+character being raised still needs and does not have, and that what is in hand goes to the
+character first). Before every evaluation the host computes, for each instance that holds stored
+records (`session.goal_records`), what the recorded characters still need of each pool
+([standard-pack-goal-tables.md](standard-pack-goal-tables.md), "What is computed"), and gives it to
+the evaluator in memory, one more kind beside the left-out facts and the readings of the pools read
+from rows of a list ([scheduling/README.md](scheduling/README.md), "Needs computed from the
+records"). The evaluator stacks it on the instance's stored record for that evaluation alone:
+
+- **The gap.** On a pool, `max(0, need + stock − held)`: what is in hand goes to the characters
+  first, and the stock a person asked for is counted on what is left. With a need of 30, a stock of
+  200 and 50 held the gap is 180 (30 of the 50 go to the characters, 20 count for the stock); with
+  10 held it is 220. #455 RR3b (since 0.12.98): it has two parts, the need's `max(0, need − held)`
+  and the stock's `max(0, stock − max(0, held − need))`, the holding filling the need's first (held
+  50: 0 and 180; held 10: 20 and 200); on a pool that writes `goal_tiers` each part is weighed by
+  its own strength ("Resource weights (v2)", "Two parts of one gap"), on any other pool the sum is
+  weighed whole as before.
+- **A pool with a stored goal** (a v2 record's target, a v3 record's live target) keeps that goal's
+  step, importance, mode and coverage and is judged as if it asked `stock + need`.
+- **A pool without one**, on which a need lands (the pool of an item without a recipe), is judged
+  as if it held a goal of `need`, adjusting every producing candidate, with the pool's own step and
+  importance ("Who gives a goal its step and importance"); its `resource_targets` item names it
+  `goal_records@<pool>`. The pool of an item with a recipe gains no goal of its own while its need
+  is the part its holding covers alone, which only stacks on a stored goal there. #455 MAKE (since
+  0.12.104; register §1.558): when the items in hand make part of what the holding does not cover
+  ([standard-pack-goal-tables.md](standard-pack-goal-tables.md), "What is computed", "The made
+  part"), its need is the holding and the made part, `held + made`, and the made part is asked of
+  its makers: it gains the goal `goal_records@<pool>` of that need with the pool's own step and
+  importance, but that goal **covers only the pool's makers**, the candidates whose task can run
+  on the instance (its scope covers it and no instance override disables it), that produce the
+  pool (one run's production at least 1) and whose `consumes` names the pool one of the recipe's
+  `from` items names for the instance (a target's pool, "A target's pool"). The tasks'
+  declarations, scopes and overrides decide it, never a run state; a task an override disables
+  has no candidate, so which makers are disabled moves no weight of another task. A rule that buys
+  or farms the item ready-made is not a maker and is not lifted by the need, as before; nor is a
+  rule that declares none of the `from` items' pools among its `consumes`. **On an instance with
+  no maker nothing is made**: the host asks the same test of a maker, on the same catalog and
+  instance, before it reads the recipe's items, so the pool's need is the holding's part and the
+  set, its identity, its freshness and everything that follows are as before; the evaluation
+  passes such a goal over as well (no `resource_targets` item, no `goal_records_need`, no
+  `resource_target_tasks_unevaluable`), and it never lands on a pool that writes `spend_line`
+  ("A pool's line"). A maker is told the made part as its gap by the members that tell any goal's
+  gap (`gap_remaining`, the goal term of `run_cap`; on a pool that writes `goal_tiers`, the need's
+  part), and a run told enough to close it leaves the pool unread as any goal's ("A pool a run was
+  told enough to close the gap on"). **A stored goal on such a pool stacks the holding's part
+  alone**, `stock + held`, as on a pool whose items make nothing: its `at_least`, its gap, its
+  tiers, the gap it tells, its coverage and its `goal_records_need` are as before the slice, and
+  the made part is asked only where no stored goal names the pool, by the makers' goal; a person
+  who wants the makers asked removes the stored goal. Why the
+  made part and not all the part not covered: that part would ask the same units of the makers and
+  of the producers of the recipe's items at once, tell a maker more makings than its items in hand
+  pay for (so that it is sent again and again on one reading), and lift the rules that buy the item
+  ready-made, among them those that pay in a currency whose spending costs nothing while no line
+  presses it; the made part asks a maker exactly when it can work and for no more than it can do,
+  and the items' own gaps ask exactly what cannot be made yet.
+- **No stored goal at all.** An instance with records and no stored record (or a record of entries
+  alone) is evaluated for goals all the same: it reads as an active v2 policy of the computed goals
+  alone, whose `resource_weights` names it `goal-records:<identity>` at the time its records were
+  set. A v2 policy past its lifetime (every target of a v3 record lapsed) reads as one of the
+  computed goals with its own targets kept as lapsed, so a candidate they covered still says
+  `resource_target_policy_expired`. On a v1 policy, which weighs its named tasks alone, nothing is
+  stacked, and every candidate of the instance says `goal_records_not_stacked` (warning); an
+  unreadable record stacks nothing either (`resource_target_policy_unreadable` says that the
+  instance runs base scheduling).
+- **Nothing a person stored is replaced.** The stored record is not rewritten, a computed goal is
+  never stored, and the sixteen targets a record holds count no computed one. `ResourceTargetView`
+  and the goal page show the stored record as it is.
+- **What the run says.** Each candidate a stacked goal covers carries, after its own reasons,
+  `goal_records_need` (info, `pool_id`) for each such pool: what the characters need, the stock, the
+  holding, how much of it goes to the characters, the gap and the tables' sha256, in its text, as
+  the existing reasons' numbers are; the holding and what follows from it read `pending` while the
+  evaluation does not know it; #455 MAKE: on a pool whose need holds a made part and that no
+  stored goal names, ` made=<n>` last, there only. Then every candidate of the instance carries the
+  notes of the
+  computed set, one reason for each code and value: `goal_records_not_applied` (warning,
+  `goal_problem`), `goal_records_not_held`, `goal_records_progress_unknown` (`fact_key`,
+  `unknown_reason`), `goal_records_row_missing` (`fact_key`; fix round 1, apart from the next),
+  `goal_records_reading_missing` (`fact_key`), `goal_records_position_unknown`,
+  `goal_records_holding_unknown` (`pool_id`, `unknown_reason` when the observation gives one),
+  `goal_records_item_unweighed` and `goal_records_condition`, each listing its records, columns or
+  items. Nothing goes to a log.
+- **A holding a run left unread** (#455 RR3c, since 0.12.98; register §1.543). The needs read a
+  holding through the judgement the evaluation reads ("Resource weights (v2)", "A pool a run was
+  told enough to close the gap on"): the host hands their computation the handed runs the
+  evaluation is given, the one list, read once. While a run told enough turns to close a goal's gap
+  on the pool of an item with a recipe (#455 RR3d, since 0.12.101: or the runs told under the gap
+  since the reading, together) has not been followed by a reading observed at or after its end,
+  that holding is not known: the item's whole need is its pool's, nothing below it is taken
+  apart, and the note is `goal_records_holding_unknown` with `unknown_reason` `fact_stale` (the
+  lower bound RR3 keeps). The goal a need of an item without a recipe gives its pool is pending
+  then, as every target on the pool is.
+- **Identity, freshness, wakes.** The computed set's identity is hashed into the decision identity
+  of every candidate of the instance, and into the instance's view at admission
+  ([scheduling/README.md](scheduling/README.md)), so an intent evaluated on other progress, other
+  records or other tables is refused `policy_facts_stale`. The stacked policy's lifetime ends no
+  later than the set's freshness (the earliest expiry among the lists and holdings it read), so a
+  candidate it moves is that fresh and the evaluation wakes a millisecond after, as for a fact
+  that expires.
+- **A game whose root cannot be composed** voids the computed goals with the stored ones ("A game
+  whose root cannot be composed").
+- **Nothing moved.** An instance without stored records is given no set: every byte of its
+  evaluation, its identities and its dispatches is as before.
+
+## Who gives a goal its step and importance
+
+#455 B3-P (since 0.12.82; register §1.522; the coordinator's rulings of 11-23, not the owner's
+words). A v2 or v3 target's gap step `S` and importance `I` come from three sources, in this order,
+each number on its own:
+
+1. **the target's own** `scale` and `importance_milli`;
+2. **the pool's valuation**: `valuation.scale` and `valuation.gap.weight_milli`;
+3. **the pool's `target_defaults`**: `target_defaults.scale` and `target_defaults.importance_milli`
+   ([scheduling/README.md](scheduling/README.md), "A goal's step and importance on a pool without a
+   valuation"), which only a pool that writes no `valuation` (neither a block nor the pending
+   marker) may declare, so the second and the third never meet on one pool.
+
+The pool's part (the second and the third) is read in one place of the policy crate
+(`pool_target_terms`), from the catalogue in force at each check and each evaluation, and by every
+reader of a target's terms: the entry's check of a target (`target_terms`, for v2 and v3 documents
+and the goal page's edits), the evaluation's `Γ` (`target_terms`) and its `Q_p` (`weigh_production`:
+the pool's valuation, else the covering target's own `scale`, else the pool's defaults), so B1's goal
+term of a fixed-value task ("A goal on what a task with a fixed value produces") takes the same
+`S` and `I`; and `ResourceTargetView`'s `default_scale` / `default_importance_milli` (with
+`scale_required` / `importance_required` false). Nothing of it is copied into a stored goal: a goal
+set by name, or a target without the two numbers, keeps none in its row, so when a later catalogue
+changes a pool's `target_defaults` every goal already set weighs by the new numbers at the next
+evaluation, with nothing set again. Where none of the three gives a number the target is refused
+`missing_field` at its `scale` or `importance_milli` (the entry), the goal page answers
+`pool_unvalued` and the Lab's check of `goals.json` `goal_pool_unvalued`, as before.
+
+`target_defaults` makes nothing else of the pool valued: its base weight `B_p` stays 0, a fixed
+value beside its production is taken, a judged task that consumes it or produces it without a fixed
+value still has an unknown benefit (`valuation_missing`), its lines take no part, and a pool without
+the member reads, hashes and decides exactly as before.
+
+**The need's importance and the stock's cap** (#455 RR3b, since 0.12.98; register §1.542). On a
+pool that writes `goal_tiers` the target's `S` and `I`, from the three sources above, weigh both
+parts and the stock's part; the need's importance `I_n` and the stock's cap `C` come from one place
+only, the pool's `goal_tiers`, read from the catalogue in force at each evaluation by the one
+function that computes a v2 target's `Γ` (`gap_weight`, in the policy crate). A target carries no
+`I_n` and no `C` of its own, and nothing of them is copied into a stored goal: a later catalogue's
+numbers weigh every goal already set at the next evaluation, with nothing set again.
+
+## A pool's line
+
+#455 SL2 (since 0.12.101; register §1.547; the coordinator's rulings of 11-28, after the owner's
+that a goal never changes the weights of the business layer and that a line on a currency saved for
+something has no date). A stored target on a pool that writes `spend_line`
+([scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs") is that
+pool's **line**: what a person wants kept of a currency that is spent with care. It is not a goal to
+produce. Whether a target is a line is read from the pool's declaration in the catalogue in force,
+in one place of the policy crate (`line_pool`), and nowhere copied.
+
+- **What it carries.** `at_least` and nothing else of a target's terms. A `scale`, an
+  `importance_milli` or `tasks` written on it is refused `unknown_field` at that member, the first of
+  them in that order, in a v2 and in a v3 document; a v1 target, which always writes its own terms
+  and tasks, is refused `unknown_field` at its `scale`. `rule` and `apply` are read as on every
+  target and change nothing. A line needs no producer: the rule that some task of the instance
+  produces a target's pool (`unmapped_task` at `/targets/i/resource`) is not asked of it.
+- **Where it is set.** By `ApplyResourceTargets` and by the goal page. `ResourceTargetView`'s
+  targetable list names the pool whatever its producers, its `default_scale` and
+  `default_importance_milli` the pool's `spend_line.scale` and `spend_line.price_milli` (read from
+  the catalogue at each listing, never written in a row) and neither term required, so `EditGoal`
+  takes `{at_least}` on the pool's `resource` entry and `{resource, at_least}` by its pool id with
+  the check of any pool ("One value by name"): `by_unix_ms` is still `deadline_unsupported`, an
+  amount outside 1 and the pool's capacity `out_of_range`. Its row is a target row like any other,
+  with fewer members. The Lab's check of `goals.json` takes a `resource` entry on such a pool
+  ([standard-pack-goals.md](standard-pack-goals.md), the row of `goal_pool_unvalued`); no need of
+  the records lands on it ([standard-pack-goal-tables.md](standard-pack-goal-tables.md), the row of
+  `table_pool_unvalued`).
+- **It never weighs.** The evaluation reads each stored record without its lines
+  (`weighed_policies_and_lines`, before the needs computed from the records are stacked): a line
+  adds nothing to the weighing of any task. It covers no producer in the resource weights (no `Γ`,
+  no `resource_targets` item, no override), gives no `gap_remaining` and no goal term of `run_cap`,
+  leaves no pool unread after a run, takes no part in the two tiers (`goal_tiers` is never written
+  beside `spend_line`) and takes no stacked need; a line past a v3 target's own lifetime says no
+  expiry either. So a task that produces the pool is judged exactly as with no target on it, and a
+  record of lines alone is read as a record that holds no target (no policy).
+- **It presses the spenders below it** (#455 SL3, since 0.12.104; register §1.559). The same walk
+  over the same records is a partition: its other half, the lines **in effect**, goes to the benefit
+  gate through the evaluation's one context. A line is in effect on its record's instance while the
+  record, read whole by its own reader, is an active policy with the line among the targets it
+  weighs: a v1 or v2 document within its lifetime, a v3 target within its own lifetime or without
+  one. Its `at_least` is the line `L` on the catalogue pool its `resource` names for the instance
+  ("A target's pool"). A judged candidate that consumes the pool on net (its consumption less its
+  production of it, a run's) is judged against it by the pool's amount and that net
+  ([scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs", "Below a
+  line"): at or above the line its judgement is unchanged (its item `<pool>:-0`, as in 0.12.99),
+  below it its net benefit is charged for the units it takes from below the line and its decision
+  carries `spend_line_pressed`; with a line in effect and the pool's amount not known its benefit is
+  unknown (`reading_unknown`). A dispatch told turns by another term (a reserve, a valued pool's
+  lines) is told at most the turns that keep the pool at or above the line, or the one turn judged;
+  one told none runs once, and the reading counts its consumption ("The turns" there). A line on an
+  instance's pool presses nothing on another instance.
+- **No end of its own.** Nothing gives a line a date. A document's own validity and a v3 target's
+  own lifetime apply to it as to every row: past them it is not in effect and presses nothing.
+- **Shown as a goal is shown.** `ResourceTargetView`'s `active` lists it as stored, with its
+  condition, and the goal page lists the entry with its `{at_least}`, who set it, the pool's
+  reading and the gap, how far the holding is below the line, by the code that shows any resource
+  entry. No wire member of `GoalView` is new.
+- **The mark** (#455 RR4b-L, since 0.12.105; register §1.562; `runtime-client` 16). What tells a
+  line from a stock goal on the page is the part `lines` of `GoalPageView`
+  ([runtime-interface.md](runtime-interface.md), "The goal page's needs and lines"): one row
+  `{target_id, pool, entry?, at_least}` for each stored target whose pool, as the record's instance
+  resolves it in the catalogue in force, writes `spend_line`, read through the policy crate's one
+  public reading of the check (`line_pool_of`, around `line_pool`), which the evaluation's walk
+  leaves lines out by too; `entry` the `resource` entry of `goals.json` that shows it. Every other
+  stored target is a stock goal, whose gap is what is still to produce. Since the slice's fix round
+  the row also says the spenders the line pressed: `pressed`, the tasks whose decision in the last
+  evaluation carried `spend_line_pressed` for the pool, with `pressed_total`, collected from that
+  evaluation's decisions as they stand and changing none, where it had the line in effect at the
+  row's amount (an empty list: nothing pressed); a line it did not judge (stored or set again since,
+  not in effect then) has neither member. The row carries no reading of the pool, which the
+  evaluation knows there only where it pressed something; the goal page's resource entry shows it.
+- **A target with its own terms stored before.** The builds of 0.12.97 to 0.12.100 took a target
+  with its own `scale` and `importance_milli` on such a pool, which then weighed its producers. A
+  stored record is never checked again, so this build loads such a record as it is, reads that
+  target as the pool's line (it weighs nothing) and shows it; only applying the same document again
+  is refused at its `scale`.
 
 ## Choosing scale and importance
 
@@ -973,6 +1424,16 @@ urgency or value (`Δ = 5000` plus the aging difference in seconds):
 The flip gap is 501 (`c <= 9499`) at equal aging, 507 (`c <= 9493`) when the competitor waited
 60 s longer and 861 (`c <= 9139`) after one hour. The example document's `importance_milli`
 of 100000 is sized this way; 1000 would weigh like a single priority level.
+
+**A pool with `goal_tiers`** (#455 RR3b, since 0.12.98). One missing unit the characters need adds
+`r·I_n/(1000·S²)` milli to the net benefit of a rule that produces `r` thousandths of a unit a run,
+so choose `I_n` so that this already outweighs what the worst rule that should still be sent for a
+need lacks to be worth running (with `S` 10 and one unit a run, `I_n` 100 000 gives 1000 a unit
+against a rule of −100 of its own). The stock adds at most `r·C/(1000·S)`, so choose `C` so that
+this stays below what the best rule that should not be sent for a stock lacks (with `S` 10 and one
+unit a run, `C` 40 gives at most 4: a rule of −2 of its own is sent for the stock, one of −100 is
+not). Keep `C` below `I_n/S`, the weight of one missing unit, so that no stock outranks a
+character's need.
 
 ## Choosing valuation and target values (v2)
 
@@ -1039,10 +1500,23 @@ between the phases is named by `checked_catalog_hash`.
   `inventory.` fact and is in the instance's scope (else `resource_not_observable` or
   `resource_out_of_scope`), and some task of the instance produces at least one unit per run
   (else `unmapped_task`). `default_scale` / `default_importance_milli` are the pool valuation's
-  `scale` / `gap.weight_milli`; `scale_required` / `importance_required` say a target must
-  state its own. `observation` reads the inventory through the time-validity projection
+  `scale` / `gap.weight_milli`, else (#455 B3-P, since 0.12.82) its `target_defaults`' `scale` /
+  `importance_milli` ("Who gives a goal its step and importance"); `scale_required` /
+  `importance_required` say a target must state its own. #455 SL2 (since 0.12.101; "A pool's
+  line"): a pool that writes `spend_line` is targetable whatever its producing tasks (none
+  included), its `default_scale` / `default_importance_milli` its `spend_line`'s `scale` /
+  `price_milli`, the numbers its line is pressed by, and neither is required, as a line carries
+  `at_least` alone. `observation` reads the inventory through the time-validity projection
   exactly as a target condition does: `current` and `observed_at_unix_ms`, or `pending` with
   its reason. Without an active catalog both lists are empty and `catalog_hash` is absent.
+  #455 P2 (since 0.12.79): a pool read from rows of a list is targetable under its list's key,
+  its `observation` the reading the host computed under the same locks ("A pool read from rows
+  of a list" below). #503 GOAL-1 (since 0.12.88; "A target's pool"): each list names a pool by
+  the one form a target takes, its id as the game root's files write it, each once, and judges it
+  as a target of that name: an instance's own copy is listed under the file's id; another
+  instance's copy of a pool this instance has is no second pool of the instance and is not
+  listed; the copies of a pool of other instances are one entry, by the file's id, with the
+  reason a target of that name meets. With no copy in the catalog the lists are as before.
 - `active` is the instance's stored policy as the evaluator reads it (the v1 or v2 row decoders
   and the active or expired state), with the `fact.published` event that holds it (`version`,
   `event_id`), `expired` once `valid_until_unix_ms` has passed, the targets in document form
@@ -1074,6 +1548,22 @@ ended before the receipt header does `RuntimeClient::resource_target_view(alias)
 and, when the same owner epoch answers, report `runtime_operation_unsupported`; any other
 failure is returned unchanged; the skill then
 falls back to reading the scheduling catalog.
+
+## A pool read from rows of a list
+
+#455 P2 (since 0.12.79; register §1.505; the coordinator's rulings of 11-22, not the owner's
+words; [scheduling/README.md](scheduling/README.md), "A pool read from rows of a list"). A pool
+whose `observation` is of the kind `list_rows` is observable, under its list's key L (under
+`inventory.list.`, so of the `inventory.` family): a v1, v2 or v3 target may name it, and its
+check refuses it no more with `resource_not_observable` (in 0.12.78 it did, as for a pool observed
+by an outcome). Its inventory is the reading the host computed from the instance's list under the
+same locks as the projection, never the list itself: known, the number projected by the pool's
+regeneration rule, its `observed_at_unix_ms` the list's and its freshness the list's expiry;
+unknown, `awaiting_observation` with the reading's reason (`missing` without a list or after a
+reset that invalidated it, `low_confidence`, `expired`, `invalid_value` for a value that is no
+non-negative integer or a sum beyond 2^53 − 1). The check, the receipt's `conditions`, the
+evaluation's gap and weights (applied, satisfied, pending), `ResourceTargetView` (`targetable`
+and `active`) and a goal entry's `current` all read it; no member and no word is added.
 
 ## Client and CLI
 

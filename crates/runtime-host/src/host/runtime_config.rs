@@ -185,6 +185,99 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-1b (`instance_add.rs`): the configuration facts of a change of one
+    /// instance applied while the Runtime runs, those a start of the applied file records or reads
+    /// back, in the start's order (their observation times are set when recorded): before the
+    /// restore's notes, `config.subsystems` and `config.selection` of the file (`manifest`,
+    /// `selection`); after them, `host.config_overrides` when its rows over the file (`applied`)
+    /// are not those in effect (`current`), and each `config.parameters.<section>` whose rows
+    /// differ, a section the file no longer has empty. Pure: the apply checks every record before
+    /// it records any ([`RuntimeFactRecord::validate`]).
+    pub(super) fn applied_config_facts(
+        manifest: &RuntimeConfigManifest,
+        selection: Option<&ConfigSelection>,
+        current: &EffectiveConfig,
+        applied: &EffectiveConfig,
+    ) -> AppliedConfigFacts {
+        let mut before_notes = vec![manifest.subsystems_fact_record(0, OriginModule::Runtime)];
+        before_notes
+            .extend(selection.map(|selection| selection.to_fact_record(0, OriginModule::Runtime)));
+        let mut after_notes = Vec::new();
+        let rows = applied.override_rows();
+        if rows != current.override_rows() {
+            after_notes.push(overrides_record(rows));
+        }
+        let (now, over) = (current.manifest(), applied.manifest());
+        let sections = now
+            .parameter_sections()
+            .into_iter()
+            .chain(over.parameter_sections())
+            .collect::<BTreeSet<_>>();
+        for section in sections {
+            let was = now.parameter_section_fact_record(section, 0, OriginModule::Runtime);
+            let is = over.parameter_section_fact_record(section, 0, OriginModule::Runtime);
+            if was.value != is.value {
+                after_notes.push(is);
+            }
+        }
+        AppliedConfigFacts {
+            before_notes,
+            after_notes,
+        }
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): records the configuration facts of an applied
+    /// change ([`Self::applied_config_facts`]) with each note of an instruction value the restore
+    /// over the file did not keep as it was (`notes`, all of the one instance's rows) between
+    /// them, as a start records them; the caller holds `config_override_gate`. Nothing changes in
+    /// memory ([`Self::take_applied_config`] does).
+    pub(super) fn record_applied_config(
+        &self,
+        facts: AppliedConfigFacts,
+        notes: &[RestoreNote],
+    ) -> RuntimeHostResult<()> {
+        let AppliedConfigFacts {
+            before_notes,
+            after_notes,
+        } = facts;
+        for record in before_notes {
+            self.record_config_fact(record)?;
+        }
+        for note in notes {
+            self.record_restore_note(note)?;
+        }
+        for record in after_notes {
+            self.record_config_fact(record)?;
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): the configuration over the applied file in
+    /// effect from now on, its facts recorded first ([`Self::record_applied_config`]); the
+    /// caller holds `config_override_gate`. Its readers take it as after an instruction (the
+    /// ladder's section, the scrub's rate, the stream's chunk), and the instance `instance_alias`
+    /// takes its backends in effect when its registration names others, by the start's step for
+    /// one instance (`apply_restored_backends_of`).
+    pub(super) fn take_applied_config(
+        &self,
+        applied: EffectiveConfig,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self.runtime_config,
+            ConfigHostLocation::RecordRuntimeConfig,
+        )? = applied;
+        self.refresh_ladder_config()?;
+        self.refresh_ledger_scrub_rate()?;
+        self.refresh_stream_admit_chunk()?;
+        for (alias, backends) in self.backends_in_effect()? {
+            if alias == instance_alias {
+                self.apply_restored_backends_of(&alias, &backends)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
     /// `{owner_epoch, first_start, tagged_state}`, its owner epoch, whether it found no earlier
     /// start record (`first_start`: the root's first start, which writes no seeding marker, so the
@@ -870,6 +963,21 @@ impl HostShared {
             })
     }
 
+    /// #503 EMU-UNSTOP: `emulator_control.end_unstoppable_instance` in effect, read at every Stop
+    /// and at every restart whose old emulator still runs at its bound.
+    pub(super) fn end_unstoppable_instance(&self) -> RuntimeHostResult<bool> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .end_unstoppable_instance()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// emu-watch: the emulator watch's keys of the `emulator_control` section in effect
     /// (`watch_enabled`, `watch_interval_ms`, `restart_attempts`, `restart_window_ms`), read at
     /// every tick of the watch.
@@ -878,6 +986,44 @@ impl HostShared {
     ) -> RuntimeHostResult<actingcommand_runtime_config::EmulatorWatchConfig> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .emulator_watch()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// Workflow #511 HOSTDESK-2: the `emulator_host` section in effect (`next_start`,
+    /// `background_desktop`, `duplicate_confirm_ms`), read at every `Status` answer that carries
+    /// `emulator_host` and at every start decision whose read finds only a service running twice,
+    /// so an instruction applies from the next one. HOSTDESK-3: also at every placement of the
+    /// host program (`placement_spacing_ms`, `placement_wait_ms`).
+    pub(super) fn emulator_host_settings(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::EmulatorHostConfig> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .emulator_host()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// #503 MEM (register §1.556): the automatic starts' gate keys of the `emulator_control`
+    /// section in effect (`start_commit_reserve_bytes`, `start_spacing_ms`), read at every tick of
+    /// the claim that holds the start turn, so an instruction applies from the next tick.
+    pub(super) fn emulator_start_gate_settings(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::EmulatorStartGateConfig> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .emulator_start_gate()
             .map_err(|failure| {
                 RuntimeHostError::fatal(
                     failure.failure_code(),
@@ -1121,6 +1267,21 @@ impl HostShared {
         )
     }
 
+    /// Workflow #489 AVAIL-1 (`contracts/scheduling/README.md`, "An unavailable instance is
+    /// probed again"): `scheduling.unavailable_probe.*` in effect, read at every lease sweep tick
+    /// while an instance is unavailable by its device self-check, so an instruction applies from
+    /// the next tick.
+    pub(super) fn unavailable_probe_config(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::UnavailableProbeConfig> {
+        Ok(
+            lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+                .scheduling()
+                .map_err(remedy_config_failure)?
+                .unavailable_probe,
+        )
+    }
+
     /// Workflow #386 SR-2b-1: the `scheduling.rerun` values in effect, read at each live
     /// settlement and online reconciliation, which decide a run's `condition` by them.
     pub(super) fn rerun_condition_rule(
@@ -1145,6 +1306,21 @@ impl HostShared {
         Ok(crate::policy_control::RerunGateSettings::from_config(
             &scheduling.rerun,
         ))
+    }
+
+    /// Workflow #463 U1b: `scheduling.suspension.break_in_runs` and
+    /// `scheduling.suspension.break_in_ms` in effect, read before each scheduled run executes.
+    pub(super) fn break_in_settings(&self) -> RuntimeHostResult<(u32, u64)> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .break_in()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
     }
 
     /// Workflow #336 PKG-S3: `scheduling.suspension.lift_check_min_interval_ms` in effect, read
@@ -1575,6 +1751,79 @@ impl HostShared {
         .with_still_limit_ms(still_limit_ms))
     }
 
+    /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template score
+    /// allowance in effect for the instance `instance_alias` (`EffectiveConfig::
+    /// template_allowance_milli` by its registry id; an alias the registry does not hold reads its
+    /// own key, which no configuration carries, so none), read each time the host prepares a
+    /// package or an observation for the instance. Workflow #392 DA-V (`contracts/runtime-config.md`,
+    /// "Template variants"): with the instance's template variants in effect
+    /// (`EffectiveConfig::template_variants`, read the same way at the same moment), so every place
+    /// that prepares a package for the instance takes both from this one read.
+    pub(super) fn instance_templates(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<InstanceTemplates> {
+        let instance_id = lock(
+            &self.registered_instances,
+            ConfigHostLocation::ReadRuntimeConfig,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        let id = instance_id.as_deref().unwrap_or(instance_alias);
+        let refused = |failure: actingcommand_runtime_config::ConfigFailure| {
+            RuntimeHostError::fatal(
+                failure.failure_code(),
+                ConfigHostLocation::ReadRuntimeConfig,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+            .with_outcome_values(|outcome| failure.with_values(outcome))
+        };
+        let allowance = config
+            .template_allowance_milli(id)
+            .map(actingcommand_recognition_pack::TemplateAllowance::from_milli)
+            .map_err(refused)?;
+        let variants = config.template_variants(id).map_err(refused)?;
+        // Workflow #392 RM-1: the host-wide switch of the second comparison on a resampled frame,
+        // read at the same moment.
+        let smoothed_retry = config.smoothed_retry_enabled().map_err(refused)?;
+        Ok(InstanceTemplates {
+            allowance,
+            variants,
+            smoothed_retry,
+        })
+    }
+
+    /// Workflow #392 DA-2b-B (`contracts/runtime-config.md`, "An instance's display layout"): the
+    /// display layout rule the instance `instance_alias` declares in effect
+    /// (`EffectiveConfig::display_layout_rule` by its registry id; an alias the registry does not
+    /// hold reads its own keys, which no configuration carries, so none), read each time the host
+    /// prepares a run for the instance.
+    pub(super) fn display_layout_rule(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::InstanceDisplayRule>> {
+        let instance_id = lock(
+            &self.registered_instances,
+            ConfigHostLocation::ReadRuntimeConfig,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        config
+            .display_layout_rule(instance_id.as_deref().unwrap_or(instance_alias))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// LOAD-3 (Workflow #407, register §1.260): `execution.loading.mode` in effect for the instance
     /// `instance_alias` (`EffectiveConfig::loading_mode` by its registry id; an alias the registry
     /// does not hold takes the section's), read at each step of a contained run and handed to the
@@ -1869,6 +2118,20 @@ pub(super) struct SharedRunLimits {
     pub(super) max_concurrent_runs: Option<u16>,
 }
 
+/// Workflow #513 B1-1b: the configuration facts an applied change of one instance records, those
+/// before the restore's notes and those after them ([`HostShared::applied_config_facts`]).
+pub(super) struct AppliedConfigFacts {
+    before_notes: Vec<RuntimeFactRecord>,
+    after_notes: Vec<RuntimeFactRecord>,
+}
+
+impl AppliedConfigFacts {
+    /// Every record, in the order they are recorded.
+    pub(super) fn records(&self) -> impl Iterator<Item = &RuntimeFactRecord> {
+        self.before_notes.iter().chain(&self.after_notes)
+    }
+}
+
 /// The `host.config_overrides` fact of these rows; its observation time is set when recorded.
 fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
     RuntimeFactRecord {
@@ -1931,6 +2194,44 @@ pub(super) fn ladder_profile(
         InstanceDeviceKind::Emulator
     };
     Ok(ladder.profile_for(&instance, kind).cloned())
+}
+
+/// Workflow #392 DA-V: what the host reads of an instance's configuration each time it prepares a
+/// package or an observation for it, in one read ([`HostShared::instance_templates`]): its
+/// template allowance (#479 TPL-ALLOW) and its template variants, in order. Every place that
+/// prepares a package for an instance hands both on through [`Self::task`] or
+/// [`Self::observation`]; an instance with neither prepares as before, byte for byte. Workflow #392
+/// RM-1: with them, read at the same moment, the host-wide switch of the second comparison on a
+/// resampled frame (`execution.smoothed_retry.enabled`), so an instruction that changes it takes
+/// effect at the next preparation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InstanceTemplates {
+    pub(super) allowance: actingcommand_recognition_pack::TemplateAllowance,
+    pub(super) variants: Vec<String>,
+    pub(super) smoothed_retry: bool,
+}
+
+impl InstanceTemplates {
+    /// `prepared`, a package prepared for the instance, judging every template comparison under
+    /// its allowance, reading its templates for its variants and comparing a second time on a
+    /// resampled frame by the switch.
+    pub(super) fn task(&self, prepared: PreparedContainedTask) -> PreparedContainedTask {
+        prepared
+            .with_template_allowance(self.allowance)
+            .with_template_variants(&self.variants)
+            .with_smoothed_retry(self.smoothed_retry)
+    }
+
+    /// `observer`, an observation prepared for the instance, likewise.
+    pub(super) fn observation(
+        &self,
+        observer: actingcommand_execution_kernel::PreparedPageObservation,
+    ) -> actingcommand_execution_kernel::PreparedPageObservation {
+        observer
+            .with_template_allowance(self.allowance)
+            .with_template_variants(&self.variants)
+            .with_smoothed_retry(self.smoothed_retry)
+    }
 }
 
 /// The canonical text of an opaque identifier (an owner epoch, a request or instance id).

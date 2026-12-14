@@ -11,6 +11,8 @@ mod compiler;
 mod compose;
 mod evaluator;
 mod forward;
+// Workflow #455 RR3: what the stored records still need, computed by the host, given in memory.
+mod record_needs;
 mod remedy;
 mod resource_targets;
 mod schema;
@@ -28,6 +30,7 @@ pub use compiler::*;
 pub use compose::*;
 pub use evaluator::*;
 pub use forward::*;
+pub use record_needs::*;
 pub use remedy::*;
 pub use resource_targets::*;
 pub use schema::*;
@@ -169,8 +172,9 @@ mod tests {
     // Workflow #455 G-R2a (0.12.60; register §1.361): the goal document's value store, a v3
     // record whose targets weigh as a v2 record's.
     mod gate_455_gr2a;
-    // Workflow #455 G-R2s (0.12.60; register §1.369): a goal never raises the weight of a task
-    // whose package can do something irreversible.
+    // Workflow #455 G-R2s (0.12.60; register §1.369), withdrawn by G-R2x (0.12.77; register
+    // §1.499): a goal raises the weight of every task that produces its pool, a package that can
+    // do something irreversible included.
     mod gate_455_gr2s;
     // Workflow #463 V2 (0.12.61; register §1.382): the values a selected dispatch hands its run
     // for its package's variables.
@@ -178,10 +182,119 @@ mod tests {
     // Workflow #463 V3 (0.12.61; register §1.383): the record one `EditGoal` writes, and the goal
     // page's reading of a stored record.
     mod gate_463_v3;
+    // #486 ASLEEP-1 (0.12.77; register §1.497): an asleep instance is judged as if it were
+    // available, and nothing is selected on it.
+    mod gate_486_asleep;
+    // #455 P1 (0.12.78; register §1.504): a pool may declare that its inventory is read from rows
+    // of a list (`list_rows`); its checks, the composer's `requires`, and no reading before P2.
+    mod gate_455_p1;
+    // #455 P2 (0.12.79; register §1.505): the evaluator is given the reading the host computed for
+    // a pool read from rows of a list, and every reader of a pool's reading takes it.
+    mod gate_455_p2;
+    // #477 CV-2 (0.12.80; register §1.508): a `schedule.json` that names `catalog_business` takes
+    // its rules' business part from the root's version 2 `pack-catalog.json`.
+    mod gate_477_cv2;
+    // #477 LF-1 (0.12.80; register §1.509): the turn cap a dispatch carries counts the lines of the
+    // pools its task consumes.
+    mod gate_477_lf1;
+    // #500 SV-2 (0.12.81; register §1.511): a rule of `schedule.json` carries values for its
+    // package's variables.
+    mod gate_500_sv2;
+
+    // #477 CK-2 (0.12.81; register §1.516): a clock occurrence stays owed when its dispatch never
+    // ran or its failure paused the pair.
+    mod gate_477_ck2;
+
+    // #455 B1 (0.12.82; register §1.518): a task with a fixed value counts a goal's gap on the
+    // pools it produces that declare no valuation.
+    mod gate_455_b1;
+
+    // #455 B3-P (0.12.82; register §1.522): a pool that declares no valuation may declare the step
+    // and the importance a goal on it takes (`target_defaults`).
+    mod gate_455_b3p;
+
+    // #477 CK-1 (0.12.83; register §1.510): a clock that occurs once a month.
+    mod gate_477_ck1;
+
+    // #503 GOAL-1 (0.12.88; register §1.531): a target names its pool as the game root's files
+    // write it, and the same record gives the instance's pool for one instance and for two.
+    mod gate_503_goal1;
+
+    // #455 TK-1 (0.12.89; register §1.532): a package variable only a rule gives.
+    mod gate_455_tk1;
+
+    // #455 RR3 (0.12.95; register §1.538): the needs computed from the stored records stack on the
+    // stored goals and enter each candidate's decision identity.
+    mod gate_455_rr3;
+
+    // #455 SL1 (0.12.97; register §1.540): a pool that declares no valuation may declare that a
+    // line governs its spending (`spend_line`), and its consumption costs nothing while no line is
+    // set.
+    mod gate_455_sl1;
+
+    // #455 RR3b (0.12.98; register §1.542): a pool may write `goal_tiers`, and a goal's gap on it
+    // is weighed in two parts over one step: the recorded characters' need by its own importance,
+    // a stored goal's stock beyond it capped.
+    mod gate_455_rr3b;
+
+    // #455 RR3c (0.12.98; register §1.543): a run told enough turns to close a goal's gap leaves
+    // the pool it produced unread, for the pool values, a resource target's observation and the
+    // needs' holdings, until a reading observed at or after its end.
+    mod gate_455_rr3c;
+
+    // #455 RR3d (0.12.101; register §1.548): the production told under a pool's gap adds up over
+    // the dispatches since the pool's reading, a later dispatch of the pair erasing nothing.
+    mod gate_455_rr3d;
+
+    // #455 RR3e (0.12.104; register §1.560): a producer held as not positive while a goal that
+    // covers it waits on a pool the production told under its gap left unread asks the fact
+    // refresh for that pool's reading.
+    mod gate_455_rr3e;
+
+    // #455 SL2 (0.12.101; register §1.547): a stored target on a pool that writes `spend_line` is
+    // that pool's line: `at_least` alone, no producer asked, and it never weighs.
+    mod gate_455_sl2;
+
+    // #503 FIXV (0.12.101; register §1.550): a task's fixed value may be 0 or negative and may
+    // stand beside productions into priced pools; the base value is then the fixed value alone,
+    // and the productions feed only the goal layer.
+    mod gate_503_fixv;
+
+    // #503 WAKE (0.12.101; register §1.549): on an asleep instance a consumer below a regenerating
+    // pool's trigger line waits for the line, or for the end of its chance less its run.
+    mod gate_503_wake;
+
+    // #455 MAKE (0.12.104; register §1.558): the goal the needs give the pool of an item with a
+    // recipe, the part its items in hand make now, covers the rules that make it alone.
+    mod gate_455_make;
+
+    // #455 SL3 (0.12.104; register §1.559): below its line a pool's spenders are charged for the
+    // units they take from below it, the more for each unit the farther below.
+    mod gate_455_sl3;
+
+    // #503 SPC-1 (0.12.106; register §1.567): the one collector of the outcome keys a catalogue
+    // names and the one comparison with what a rule's package declares, held rules included.
+    mod gate_503_spc1;
+
+    // #506 S3 (0.12.106; register §1.565): a dispatch of a task that opts in is told whether
+    // anything of the evaluation bounds what it may spend (`spend_bounded`).
+    mod gate_506_s3;
+
+    // #503 RST-C (0.12.107; register §1.568): a reset's key prefix that names a rule by the file's
+    // id reaches each instance's copy of the rule, in the time-validity projection.
+    mod gate_503_rstc;
+
+    // #482 P (0.12.110): a package only another package names as its prerequisite is classified
+    // `prerequisite`, not unclassified; nothing composed moves.
+    mod gate_482_p;
+
+    // Workflow #482 K1-C (0.12.112): the comparison of the stops with a package's uncertain keys,
+    // beside the comparison with its declared keys.
+    mod gate_482_k1c;
 
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
-    /// registry lists reads and provides nothing, so nothing is marked: the gate tests' roots hold
-    /// no package files.
+    /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
+    /// roots hold no package files.
     fn readable_root(
         root: &actingcommand_contract::StandardPackRoot,
     ) -> actingcommand_contract::IrreversiblePackages {
@@ -194,6 +307,8 @@ mod tests {
                         Some(actingcommand_contract::DeclaredCapabilities {
                             provides: std::collections::BTreeMap::new(),
                             remedies: std::collections::BTreeSet::new(),
+                            variables: Some(Vec::new()),
+                            prerequisite: None,
                         }),
                     )
                 })

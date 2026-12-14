@@ -586,6 +586,13 @@ pub(crate) struct PacingShadow {
 }
 
 impl PacingShadow {
+    /// Workflow #513 B1-3a: the scope and the backends of `instance_alias`, an instance removed
+    /// while the Runtime runs.
+    pub(crate) fn forget_instance(&mut self, instance_alias: &str) {
+        self.instances.remove(instance_alias);
+        self.backends.remove(instance_alias);
+    }
+
     /// Takes one sample for the next evaluation; the oldest goes when too many wait.
     pub(crate) fn record(&mut self, sample: PacingSample) {
         self.pending.push_back(sample);

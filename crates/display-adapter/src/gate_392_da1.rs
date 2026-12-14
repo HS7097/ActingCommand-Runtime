@@ -237,7 +237,8 @@ fn da1_t4_portrait_translation_moves_the_three_rows_by_0_140_and_280() {
 
 /// DA1-T5: each of the nine anchors moves a box that crosses both third lines as one piece,
 /// by its own share of the room, and keeps its size; without an anchor the same box stretches
-/// as a search hint and is refused as a positional box.
+/// as a search hint and (Workflow #392 DA-2b-A) moves whole with the zone of its centre as a
+/// positional box, where it was refused before.
 #[test]
 fn da1_t5_each_explicit_anchor_moves_a_crossing_box_rigidly() {
     // 2400×1200 for a 1280×720 package, by height on the safe area (120 inset at the top): s =
@@ -276,9 +277,10 @@ fn da1_t5_each_explicit_anchor_moves_a_crossing_box_rigidly() {
         map.map_region(crossing, None, RegionClass::SearchHint),
         Ok(rect(340, 160, 920, 480))
     );
+    // Its centre (640, 360) is in the middle both ways: moved by 160 and 40, as with `center`.
     assert_eq!(
-        problem(map.map_region(crossing, None, RegionClass::Positional)),
-        Some(DisplayProblem::StraddlesZones)
+        map.map_region(crossing, None, RegionClass::Positional),
+        Ok(rect(500, 200, 600, 400))
     );
 }
 
@@ -328,9 +330,11 @@ fn da1_t6_third_lines_belong_to_the_middle_and_open_ends_decide_the_far_corner()
         map.map_region(rect(0, 0, 399, 100), None, RegionClass::Positional),
         Ok(rect(0, 0, 399, 100))
     );
+    // Workflow #392 DA-2b-A: a positional box across the first third line is placed by its
+    // centre (200), in the start: not moved, where it was refused before.
     assert_eq!(
-        problem(map.map_region(rect(0, 0, 400, 100), None, RegionClass::Positional)),
-        Some(DisplayProblem::StraddlesZones)
+        map.map_region(rect(0, 0, 400, 100), None, RegionClass::Positional),
+        Ok(rect(0, 0, 400, 100))
     );
 }
 
@@ -620,8 +624,9 @@ fn da1_t11_the_rotation_table_has_four_rows() {
 }
 
 /// DA1-T12: the rounding table: points and lengths to the nearest, input boxes inward,
-/// evidence boxes outward; an input box with less than one pixel left, and a narrow crossing
-/// box on a narrower scale space, are `collapsed`.
+/// evidence boxes outward; an input box with less than one pixel left inward takes the pixel
+/// holding its centre (Workflow #392 DA-2b-B fix round 1; `collapsed` before), one with no width
+/// and a narrow crossing box on a narrower scale space are `collapsed`.
 #[test]
 fn da1_t12_the_rounding_table_holds() {
     // s = 3/2 (1920×1080 for 1280×720).
@@ -652,10 +657,17 @@ fn da1_t12_the_rounding_table_holds() {
         assert_eq!(map.device_length(length), device, "{length}");
     }
     // s = 4/3 (1280×720 for 960×540): (1, 1, 1, 1) spans 4/3 .. 8/3, no whole pixel inward.
+    // Workflow #392 DA-2b-B fix round 1 (the coordinator's ruling, replacing DA-NEAREST's
+    // `collapsed`): it takes the pixel holding the range's centre, 2 (3/2 · 4/3 = 2) on each axis.
+    // Only a box with no width is `collapsed`.
     let thirds = self::map((960, 540), plain(1280, 720), None);
+    assert_eq!(
+        thirds.device_input_box(rect(1, 1, 1, 1)),
+        Ok(rect(2, 2, 1, 1))
+    );
     let collapsed = thirds
-        .device_input_box(rect(1, 1, 1, 1))
-        .expect_err("no whole pixel inside");
+        .device_input_box(rect(1, 1, 0, 1))
+        .expect_err("no width");
     assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
     assert_eq!(collapsed.stage, DisplayLocation::InputMap);
     // 1440×1080 by height: scale space 960×720, room -320; a box from the left column (400)
@@ -796,14 +808,19 @@ fn da1_t15_a_cropped_frame_moves_regions_up_and_inputs_down_by_its_offset() {
     );
 }
 
-/// DA1-T16: each of the six `display_problem` tokens, reached through its own path, is the code
-/// `display_map_unresolved` (category error, ladder class `declaration_error`) with that token,
-/// its stage and the frame's and the base's sizes.
+/// DA1-T16: each of the `display_problem` tokens the map gives, reached through its own path, is
+/// the code `display_map_unresolved` (category error, ladder class `declaration_error`) with that
+/// token, its stage and the frame's and the base's sizes (Workflow #392 DA-2b-A: five of the six;
+/// `straddles_zones` is no longer given; Workflow #392 DA-2b-B adds `between_zones`, a found box
+/// the map places no base box onto).
 #[test]
 fn da1_t16_every_display_problem_is_display_map_unresolved() {
-    let translated = map((1280, 720), plain(2340, 1080), Some(BY_HEIGHT));
     let narrow = map((1280, 720), plain(1440, 1080), Some(BY_HEIGHT));
     let cropped_map = map((1080, 2340), cropped(), None);
+    // Workflow #392 DA-2b-B: on 1560x720 by height (room 280) a box found with its centre at 505
+    // of the scale space lies between the start's stretch (centres below 426 2/3) and the
+    // middle's (from 566 2/3): no base box is placed there.
+    let wide = map((1280, 720), plain(1560, 720), Some(BY_HEIGHT));
     let rows = [
         refusal(build((1280, 720), plain(2340, 1080), None)),
         refusal(build((1280, 720), plain(960, 540), None)),
@@ -813,10 +830,9 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         cropped_map
             .map_region(rect(0, 2338, 100, 2), None, RegionClass::Positional)
             .expect_err("outside the frame"),
-        translated
-            .map_region(rect(400, 300, 60, 40), None, RegionClass::Positional)
-            .expect_err("crosses a third line"),
         refusal(build((1280, 720), plain(720, 1280), None)),
+        wide.base_input_box(rect(500, 0, 10, 10))
+            .expect_err("between the zones"),
     ];
     let expected = [
         (
@@ -844,15 +860,15 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
             (1080, 2340),
         ),
         (
-            DisplayProblem::StraddlesZones,
-            DisplayLocation::RegionMap,
-            (2340, 1080),
-            (1280, 720),
-        ),
-        (
             DisplayProblem::OrientationMismatch,
             DisplayLocation::MapBuild,
             (720, 1280),
+            (1280, 720),
+        ),
+        (
+            DisplayProblem::BetweenZones,
+            DisplayLocation::InputMap,
+            (1560, 720),
             (1280, 720),
         ),
     ];
@@ -893,10 +909,16 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         }
     }
     // Workflow #392 DA-2a adds three tokens the map itself never gives (the frame gate's
-    // `translation_unsupported`, the input side's `input_scale_unsupported` and the host's
-    // `safe_area_unavailable`), and Workflow #392 DA-4b-D four the host's safe-area declarations
-    // give; every other token of the vocabulary has its row here.
+    // `translation_unsupported`, the input side's `input_scale_unsupported`, which no input is
+    // refused with from Workflow #392 DA-NEAREST on, and the host's
+    // `safe_area_unavailable`), Workflow #392 DA-4b-D four the host's safe-area declarations
+    // give, and Workflow #392 DA-L0 one the Lab's layout probe gives (`ratio_below_base`);
+    // Workflow #392 DA-2b-A retires `straddles_zones`, which nothing gives any more; Workflow #392
+    // (`runtime-client` 22) adds two `DisplayRuleView` gives without a base (`base_undeclared`,
+    // `base_not_unique`) and one it gives without a known rotation (`rotation_unknown`); every
+    // other token of the vocabulary has its row here.
     let outside_the_map = [
+        DisplayProblem::StraddlesZones,
         DisplayProblem::TranslationUnsupported,
         DisplayProblem::InputScaleUnsupported,
         DisplayProblem::SafeAreaUnavailable,
@@ -904,6 +926,10 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         DisplayProblem::SafeAreaModelRepeated,
         DisplayProblem::SafeAreaModelUndeclared,
         DisplayProblem::SafeAreaFormUndeclared,
+        DisplayProblem::RatioBelowBase,
+        DisplayProblem::BaseUndeclared,
+        DisplayProblem::BaseNotUnique,
+        DisplayProblem::RotationUnknown,
     ];
     assert_eq!(
         seen,

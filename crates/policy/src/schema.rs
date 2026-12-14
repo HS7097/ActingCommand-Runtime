@@ -6,11 +6,22 @@ use actingcommand_contract::outcome::Code;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+// Workflow #477 CV-1 (register §1.507): a task's resource effect, its members' own bounds and the
+// identifier's length are the contract crate's one definition, which a version 2
+// `pack-catalog.json` shares; they were defined here until 0.12.78.
+pub(crate) use actingcommand_contract::resource_effect::CONSUMPTION_FACT_MEMBERS;
+pub use actingcommand_contract::resource_effect::{
+    ConsumptionFact, EffectAmount, EffectDirection, FACT_REFERENCE_TYPE,
+    MAX_EFFECT_CONFIDENCE_MILLI, MAX_EFFECTS_PER_TASK, ObservationSource, PENDING_MARKER,
+    ResourceEffectSpec,
+};
+
 pub const SCHEDULING_SCHEMA_VERSION: &str = "actingcommand.scheduling.v1";
 pub const SCHEDULING_SCHEMA_VERSION_V2: &str = "actingcommand.scheduling.v2";
 pub const MAX_DOCUMENT_BYTES: usize = 1_048_576;
 pub const MAX_CATALOG_BYTES: usize = 4_194_304;
-pub const MAX_ID_BYTES: usize = 128;
+pub const MAX_ID_BYTES: usize =
+    actingcommand_contract::resource_effect::MAX_SCHEDULING_IDENTIFIER_BYTES;
 pub const MAX_TEXT_BYTES: usize = 1_024;
 pub const MAX_APPROVAL_REFS: usize = 64;
 pub const MAX_TASKS: usize = 4_096;
@@ -19,7 +30,6 @@ pub const MAX_ACTIVITY_PROFILES: usize = 1_024;
 pub const MAX_TIMELINE_EVENTS: usize = 4_096;
 pub const MAX_PREDICATE_DEPTH: usize = 16;
 pub const MAX_PREDICATE_NODES: usize = 512;
-pub const MAX_EFFECTS_PER_TASK: usize = 128;
 pub const MAX_REFERENCES_PER_TASK: usize = 128;
 pub const MAX_WINDOWS_PER_PROFILE: usize = 128;
 pub const MAX_GOALS_PER_PROFILE: usize = 128;
@@ -135,8 +145,9 @@ pub enum CatalogDiagnosticCode {
     /// SS-2h fix 1 (register §1.289; a warning): a pool writes `stop_line` and `hard_line` but no
     /// declared valuation, so its lines change nothing.
     PoolLinesUnvalued,
-    /// SCHED-C1a (register §1.299): a task's `benefit_fixed_value_milli` beside a `produces` entry
-    /// on a pool whose valuation is declared or pending, or beside `benefit_realization: true`.
+    /// SCHED-C1a (register §1.299): a task's `benefit_fixed_value_milli` beside
+    /// `benefit_realization: true`. #503 FIXV (register §1.550): no longer beside a `produces` entry
+    /// on a pool whose valuation is declared or pending, which stands beside it.
     FixedValueConflict,
     /// SCHED-C1c (register §1.299; a warning): a valued pool's lines cannot spend it: every judged
     /// consumer's run consumes more than the pool's capacity less its hard line.
@@ -405,10 +416,12 @@ pub struct TaskSpec {
     /// of a judged task without the cost of the pools it consumes, in milli of the value unit its
     /// instance's valuations weigh in (`contracts/scheduling/README.md`, "Fixed values written in
     /// the pack"). With it the task's net benefit is `V` less the cost of what it consumes, and
-    /// its `produces` are not read by that benefit. The standard-pack composer writes it from the
-    /// `schedule.json` rule member `fixed_value_milli`; a V2 catalog may write it directly. The
-    /// compiler holds it to `1..=2^53−1` and `benefit_judged: true`, and refuses it beside a
-    /// priced product or `benefit_realization: true` (`fixed_value_conflict`). It is not
+    /// its `produces` are read by that benefit only for their goal terms (a goal's gap weight).
+    /// The standard-pack composer writes it from the `schedule.json` rule member
+    /// `fixed_value_milli`; a V2 catalog may write it directly. #503 FIXV (register §1.550): the
+    /// compiler holds it to `−(2^53−1)..=2^53−1`, 0 included, and to `benefit_judged: true`, and
+    /// refuses it beside `benefit_realization: true` (`fixed_value_conflict`); a priced or pending
+    /// product beside it stands, its base valuation not read by the benefit. It is not
     /// `value_milli`, the score stage's utility term. Absent, the member serializes as nothing at
     /// all, so a catalog without it keeps its hash; an explicit `null` is refused
     /// (`type_mismatch`).
@@ -432,25 +445,37 @@ pub struct TaskSpec {
         deserialize_with = "written_bound"
     )]
     pub max_queue_wait_ms: Option<u64>,
-    /// Workflow #455 G-R2s (register §1.369, `actingcommand.scheduling.v2` only): `true` marks a
-    /// task whose package, or a rule that follows it by a chain link, can do something irreversible
-    /// by its game root's declarations, or whose game root has a package that could not be read
-    /// (`contracts/standard-pack-schedule.md`, "The irreversible mark"). A goal never raises such
-    /// a task's weight: its candidate is weighed as on an instance without a resource target
-    /// record (`contracts/resource-targets.md`, "A task that can do something irreversible").
-    /// The standard-pack composer writes it; a `schedule.json` rule that writes it is refused.
-    /// `false` is as without the member. Absent, the member serializes as nothing at all, so a
-    /// catalog without it keeps its hash.
+    /// Workflow #455 G-R2s (register §1.369, `actingcommand.scheduling.v2` only), withdrawn by
+    /// Workflow #455 G-R2x (register §1.499, 0.12.77): the irreversible mark the standard-pack
+    /// composer of 0.12.60 to 0.12.76 wrote, `true`, on a task whose package could do something
+    /// irreversible (`contracts/standard-pack-schedule.md`, "The irreversible mark"). It stays
+    /// readable and **has no effect**: a catalog generation those releases composed carries it,
+    /// its catalog hash is computed over it, and the Runtime compiles every generation its
+    /// dispatches and decision memories name at its start, so the member is read, kept as read
+    /// and hashed as before, and nothing reads its value. No composer writes it any more, a
+    /// `schedule.json` rule that writes it is still refused, and a V1 document that names it is
+    /// still refused as an unknown member. Absent, the member serializes as nothing at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub irreversible_reach: Option<bool>,
+    /// Workflow #500 SV-2 (register §1.511, `actingcommand.scheduling.v2` only): the values a
+    /// dispatch of the task hands its run for its package's variables, by the variable's name (the
+    /// `schedule.json` rule member `variables`, which the standard-pack composer passes through and
+    /// holds to the package's declaration; `contracts/package-variables.md`, "The run"). A
+    /// variable the task carries is handed its value with the source `rule`; while a value set on
+    /// the application for it differs, the task's candidate there is held back. The compiler holds
+    /// it to 1 to [`MAX_TASK_VARIABLES`] names of a variable's form, each with a value of a
+    /// variable's kind whose compact text is at most 1024 bytes. Absent, the member serializes as
+    /// nothing at all, so a catalog without it keeps its hash; an explicit `null` is refused
+    /// (`type_mismatch`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "written_bound"
+    )]
+    pub variables: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 impl TaskSpec {
-    /// G-R2s: whether the catalog marks the task as one a goal never weighs.
-    pub fn is_irreversible_reach(&self) -> bool {
-        self.irreversible_reach == Some(true)
-    }
-
     /// SS-2b: whether the catalog marks the task as judged by its net benefit.
     pub fn is_benefit_judged(&self) -> bool {
         self.benefit_judged == Some(true)
@@ -466,12 +491,6 @@ impl TaskSpec {
         self.benefit_limited == Some(true)
     }
 }
-
-/// SS-2b (register §1.225): the explicit marker a resource side writes where a value is not
-/// known yet (Alice's ruling 116: 「无害占位符或者空值」): a pool's `valuation` and an effect's
-/// `amount` may each be this string instead of their value (`actingcommand.scheduling.v2`
-/// only). It changes nothing but the net benefit of a judged candidate, which it makes unknown.
-pub const PENDING_MARKER: &str = "pending";
 
 /// Workflow #411 B16 part 2: one reserve of a task, in the pool's real inventory units.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -593,195 +612,10 @@ pub enum FailureAction {
     Pause,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResourceEffectSpec {
-    pub pool_id: String,
-    pub direction: EffectDirection,
-    /// A positive integer in real inventory units, or (SS-2b, V2 only) the marker
-    /// [`PENDING_MARKER`]: the quantity is not known yet; or (SCHED-C1f1, register §1.303, a V2
-    /// `consumes` entry only) one run's amount read from a fact ([`ConsumptionFact`]). Read it
-    /// through [`ResourceEffectSpec::units`], [`ResourceEffectSpec::is_pending`] and
-    /// [`ResourceEffectSpec::fact_amount`].
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "effect_amount"
-    )]
-    pub amount: Option<EffectAmount>,
-    /// Expected quantity per completed run, in thousandths of a real inventory unit: a V2
-    /// production's or (SS-2g, register §1.232) a V2 consumption's.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "effect_quantity"
-    )]
-    pub expected_amount_milli: Option<u64>,
-    pub observation_source: ObservationSource,
-    pub confidence_milli: u16,
-}
-
-fn effect_quantity<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
-    u64::deserialize(deserializer).map(Some)
-}
-
-/// An effect's written `amount` (SS-2b, register §1.225; SCHED-C1f1, register §1.303).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EffectAmount {
-    /// A non-negative integer as written; the compiler requires it to be positive.
-    Units(u64),
-    /// The marker [`PENDING_MARKER`]: the quantity is not known yet.
-    Pending,
-    /// SCHED-C1f1 (register §1.303 SC1F-1; `contracts/scheduling/README.md`, "A run's
-    /// consumption read from a fact"): `{"type": "fact", "fact_key": B, "fallback": F}`, written
-    /// with exactly these members, `fact_key` a string and `fallback` an unsigned integer. The
-    /// compiler checks the rest (a V2 `consumes` entry only, B an identifier, F in
-    /// `1..=2^53−1` and at most a constant capacity).
-    Fact(ConsumptionFact),
-    /// SCHED-C1f1: an object `amount` that is not [`EffectAmount::Fact`] as the format writes it
-    /// (another `type`, a member missing, of another kind, or one the form does not have), kept as
-    /// written only so that the compiler refuses it at its member; a compiled catalog holds none.
-    Malformed(serde_json::Map<String, serde_json::Value>),
-}
-
-/// SCHED-C1f1 (register §1.303 SC1F-1): one run's amount of a pool read from the instance fact
-/// `fact_key` (B) in the scope of the instance an evaluation decides for, and `fallback` (F), the
-/// amount while B gives no usable reading. It names no scope and no offset: the fact holds the
-/// amount itself, which the evaluation resolves once per instance (the evaluator's
-/// `consumption` module).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsumptionFact {
-    pub fact_key: String,
-    pub fallback: u64,
-}
-
 /// SCHED-C1f1 (register §1.303 SC1F-6): the configuration-manifest subsystem of a Runtime that
 /// reads a `consumes` entry's `amount` written as a fact; a `schedule.json` whose rule writes one
 /// names it in `requires`, so an older Runtime refuses the file instead of misreading it.
 pub const CONSUMPTION_FACT_SUBSYSTEM: &str = "consumption_fact";
-
-/// SCHED-C1f1: the members of [`ConsumptionFact`]'s wire form, in the order the format writes
-/// them.
-pub(crate) const CONSUMPTION_FACT_MEMBERS: [&str; 3] = ["type", "fact_key", "fallback"];
-
-/// The wire form of a [`ConsumptionFact`].
-#[derive(Serialize)]
-struct ConsumptionFactWire<'a> {
-    #[serde(rename = "type")]
-    kind: FactReferenceTag,
-    fact_key: &'a str,
-    fallback: u64,
-}
-
-impl ConsumptionFact {
-    /// The amount an object `amount` writes: [`EffectAmount::Fact`] when it is the form exactly
-    /// (the three members, `type` the fact reference's, a string key and an unsigned fallback),
-    /// else [`EffectAmount::Malformed`] as written.
-    fn read(members: serde_json::Map<String, serde_json::Value>) -> EffectAmount {
-        let [kind, fact_key, fallback] = CONSUMPTION_FACT_MEMBERS;
-        let form = members.len() == CONSUMPTION_FACT_MEMBERS.len()
-            && members.get(kind).and_then(serde_json::Value::as_str) == Some(FACT_REFERENCE_TYPE);
-        match (
-            form,
-            members.get(fact_key).and_then(serde_json::Value::as_str),
-            members.get(fallback).and_then(serde_json::Value::as_u64),
-        ) {
-            (true, Some(key), Some(amount)) => EffectAmount::Fact(Self {
-                fact_key: key.to_owned(),
-                fallback: amount,
-            }),
-            _ => EffectAmount::Malformed(members),
-        }
-    }
-}
-
-impl Serialize for EffectAmount {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Units(amount) => serializer.serialize_u64(*amount),
-            Self::Pending => serializer.serialize_str(PENDING_MARKER),
-            Self::Fact(form) => ConsumptionFactWire {
-                kind: FactReferenceTag::Fact,
-                fact_key: &form.fact_key,
-                fallback: form.fallback,
-            }
-            .serialize(serializer),
-            Self::Malformed(members) => members.serialize(serializer),
-        }
-    }
-}
-
-/// An `amount` member: an unsigned integer, the string [`PENDING_MARKER`], or (SCHED-C1f1) an
-/// object, read by [`ConsumptionFact::read`] and checked by the compiler. Every other value,
-/// `null` included, is refused (`type_mismatch`), as an integer-only `amount` refused it before.
-fn effect_amount<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<EffectAmount>, D::Error> {
-    struct AmountVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for AmountVisitor {
-        type Value = EffectAmount;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(
-                formatter,
-                "u64, the string \"{PENDING_MARKER}\" or a consumption read from a fact"
-            )
-        }
-
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<EffectAmount, A::Error> {
-            let members = serde_json::Map::<String, serde_json::Value>::deserialize(
-                serde::de::value::MapAccessDeserializer::new(map),
-            )?;
-            Ok(ConsumptionFact::read(members))
-        }
-
-        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<EffectAmount, E> {
-            Ok(EffectAmount::Units(value))
-        }
-
-        fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<EffectAmount, E> {
-            u64::try_from(value)
-                .map(EffectAmount::Units)
-                .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(value), &"u64"))
-        }
-
-        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<EffectAmount, E> {
-            if value == PENDING_MARKER {
-                Ok(EffectAmount::Pending)
-            } else {
-                Err(E::invalid_value(serde::de::Unexpected::Str(value), &self))
-            }
-        }
-    }
-
-    deserializer.deserialize_any(AmountVisitor).map(Some)
-}
-
-impl ResourceEffectSpec {
-    /// The written integer `amount`; `None` for an `expected_amount_milli` entry (a production or,
-    /// SS-2g, a consumption), for a pending quantity and (SCHED-C1f1) for an amount read from a
-    /// fact, which only the evaluator's resolution reads.
-    pub fn units(&self) -> Option<u64> {
-        match &self.amount {
-            Some(EffectAmount::Units(amount)) => Some(*amount),
-            _ => None,
-        }
-    }
-
-    /// SS-2b: whether the effect's `amount` is the marker [`PENDING_MARKER`].
-    pub fn is_pending(&self) -> bool {
-        matches!(self.amount, Some(EffectAmount::Pending))
-    }
-
-    /// SCHED-C1f1 (register §1.303): the effect's `amount` read from a fact, when it writes one.
-    pub fn fact_amount(&self) -> Option<&ConsumptionFact> {
-        match &self.amount {
-            Some(EffectAmount::Fact(form)) => Some(form),
-            _ => None,
-        }
-    }
-}
 
 /// A member that must be present and may be null: with `deserialize_with`, an absent member is
 /// `missing field`, not `None`.
@@ -789,21 +623,6 @@ fn required_nullable_u64<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<u64>, D::Error> {
     Option::<u64>::deserialize(deserializer)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EffectDirection {
-    Consume,
-    Produce,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ObservationSource {
-    SelfReported,
-    ScanVerified,
-    Inferred,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -939,7 +758,30 @@ pub enum ClockSchedule {
         weekday: u8,
         minute_of_day: u16,
     },
+    /// #477 CK-1 (register §1.510): minute `minute_of_day` (0 to 1439) of day `day_of_month` (1 to
+    /// [`MAX_CLOCK_DAY_OF_MONTH`], a day every month has) of every month of the Gregorian
+    /// calendar, in the clock source's local time, reached as [`ClockSchedule::Weekly`] reaches
+    /// it. A `schedule.json` that writes one names [`CLOCK_MONTHLY_SUBSYSTEM`] in `requires`.
+    Monthly {
+        clock_source: ClockSource,
+        day_of_month: u8,
+        minute_of_day: u16,
+    },
 }
+
+/// #477 CK-1 (register §1.510): the `kind` of [`ClockSchedule::Monthly`], as written.
+pub const CLOCK_MONTHLY_KIND: &str = "monthly";
+
+/// #477 CK-1: the last day of the month a monthly clock may name (the first is 1): 29, 30 and 31
+/// are not days of every month.
+pub const MAX_CLOCK_DAY_OF_MONTH: u8 = 28;
+
+/// #477 CK-1 (register §1.510; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a clock of the kind `monthly`; a
+/// `schedule.json` whose rule's clock or timeline event writes one names it in `requires`. No
+/// Runtime of 0.12.82 names it, so every Runtime of that version refuses such a file
+/// (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const CLOCK_MONTHLY_SUBSYSTEM: &str = "clock_monthly";
 
 /// Selects the independently pinned clock coordinate used by a schedule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -989,8 +831,6 @@ pub enum FactValue {
     RecordList(Vec<BTreeMap<String, FactScalar>>),
 }
 
-/// #386 CF-4: the `type` of a `fact` predicate's `value` that names another fact.
-pub const FACT_REFERENCE_TYPE: &str = "fact";
 /// #386 CF-4: the configuration-manifest subsystem of a Runtime that reads fact references; a
 /// `schedule.json` that writes one names it in `requires`.
 pub const FACT_REFERENCE_SUBSYSTEM: &str = "fact_reference";
@@ -1186,6 +1026,15 @@ pub const POOL_LINES_SUBSYSTEM: &str = "pool_lines";
 /// (a literal outside the registry would repeat a registered name).
 pub const BENEFIT_FIXED_VALUE_SUBSYSTEM: &str = PolicyCode::BenefitFixedValue.as_str();
 
+/// #503 FIXV (register §1.550; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a task's `benefit_fixed_value_milli`
+/// of any sign and beside a production of a priced or pending pool; a `schedule.json` names it
+/// beside [`BENEFIT_FIXED_VALUE_SUBSYSTEM`] when a rule's `fixed_value_milli` is 0 or below, or when
+/// a rule with a fixed value writes a production of a pool whose `valuation` is written (a block or
+/// the pending marker). No Runtime before 0.12.101 names it, so every such Runtime refuses such a
+/// file (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const FIXED_VALUE_ANY_SUBSYSTEM: &str = "fixed_value_any";
+
 /// SCHED-C1c (register §1.299): the configuration-manifest subsystem of a Runtime that reads a
 /// pool's `trigger_line`; a `schedule.json` whose pool writes it names it in `requires` (beside
 /// [`POOL_LINES_SUBSYSTEM`], which its two lines need): a Runtime that names `pool_lines` alone
@@ -1316,6 +1165,75 @@ pub struct PoolSpec {
     /// which a capped episode begins. Absent, it is the capacity and the catalog keeps its hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_line: Option<PoolLine>,
+    /// #455 B3-P (register §1.522; V2 only): the step and the importance a resource target on the
+    /// pool takes when it carries none of its own ([`PoolTargetDefaults`]), written only on a pool
+    /// that writes no `valuation`. It makes nothing else of the pool valued. Absent, the catalog
+    /// keeps its hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_defaults: Option<PoolTargetDefaults>,
+    /// #455 SL1 (register §1.540; V2 only): the pool's spending is governed by a line a person may
+    /// set ([`PoolSpendLine`]), written only on a pool that writes neither a `valuation` nor
+    /// `target_defaults`. A judged task that consumes such a pool is judged with that consumption
+    /// costing nothing while no line is set. Absent, the catalog keeps its hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_line: Option<PoolSpendLine>,
+    /// #455 RR3b (register §1.542; V2 only): a goal's gap on the pool is weighed in two parts
+    /// ([`PoolGoalTiers`]): what the recorded characters need by its own importance, what a stored
+    /// goal asks beyond that by the goal's importance, bounded. Written beside a `valuation`,
+    /// beside `target_defaults` or alone, never beside `spend_line`. Absent, the gap is weighed
+    /// whole as before and the catalog keeps its hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_tiers: Option<PoolGoalTiers>,
+}
+
+/// #455 RR3b (register §1.542; `contracts/scheduling/README.md`, "A goal's gap in two parts"): a
+/// pool's `goal_tiers`. A target's gap on the pool, with the holding `c`, the need `N` the records
+/// stack and the target's own `T`, is `g_n = max(0, N − c)` and `g_s = max(0, T − max(0, c − N))`;
+/// `Γ = min(min(⌊I_n·g_n/S⌋, 1 000 000) + min(⌊I·g_s/S⌋, C), 1 000 000)` over the one step `S`.
+/// Both are required; read at every evaluation from the catalog in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolGoalTiers {
+    /// `I_n`, the importance of the part of a gap the recorded characters need, in
+    /// `1..=1 000 000` (the bound of a target's own `importance_milli`).
+    pub need_importance_milli: u64,
+    /// `C`, the most the part a stored goal asks beyond the characters' need may weigh, in
+    /// `0..=1 000 000` (the bound of a gap weight); 0 says it weighs nothing.
+    pub stock_cap_milli: u64,
+}
+
+/// #455 SL1 (register §1.540; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs"): a pool's `spend_line`, the three numbers a line on the pool is read with. All three
+/// are required, each within `MAX_CANONICAL_INTEGER`, validated, serialized and hashed. #455 SL3
+/// (register §1.559): `price_milli` and `scale` price the pressing of the pool's spenders below a
+/// line in effect; `income_floor_milli_per_day` is read by nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolSpendLine {
+    /// The milli of value of `scale` units of the pool, in the unit the instance's valuations
+    /// weigh in: the full price of the pressing below a line. In `1..=2^53 − 1`.
+    pub price_milli: u64,
+    /// The amount `price_milli` is the price of, and the shortfall below a line at which the
+    /// pressing reaches the full price. In `1..=2^53 − 1`.
+    pub scale: u64,
+    /// The thousandths of a unit the pool gains each day at the least with nothing spent; 0 says
+    /// nothing is sure. In `0..=2^53 − 1`; read for a dated line.
+    pub income_floor_milli_per_day: u64,
+}
+
+/// #455 B3-P (register §1.522; `contracts/scheduling/README.md`, "A goal's step and importance on
+/// a pool without a valuation"): a pool's `target_defaults`, the gap step `S` and the importance `I`
+/// a resource target on the pool takes when it carries none of its own, after the target's own and
+/// a valuation's (the pool writes none), at every evaluation from the catalog in force. Both are
+/// required, within the goal document's bounds of a target's own: `scale` in `1..=2^53 − 1`,
+/// `importance_milli` in `1..=1 000 000`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolTargetDefaults {
+    /// `S`, the gap step.
+    pub scale: u64,
+    /// `I`, extra milli per produced step for each missing step `S`.
+    pub importance_milli: u64,
 }
 
 impl PoolSpec {
@@ -1506,7 +1424,86 @@ pub enum ObservationRef {
         task_id: String,
         outcome_key: String,
     },
+    /// #455 P1 (register §1.504; `contracts/scheduling/README.md`, "A pool read from rows of a
+    /// list"; `actingcommand.scheduling.v2` only, with a `ledger_fact` value source): the pool's
+    /// inventory is the sum, over `rows`, of the integer `value_column` holds in the row of the
+    /// list reading `fact_key` (a key under `inventory.list.`) whose `key_column` is the row's
+    /// `key`, times its `factor`. The kind is [`POOL_LIST_ROWS_KIND`]. The host computes that sum
+    /// before each evaluation from a later slice on; until then no evaluation is given one, and a
+    /// pool of this kind has no reading.
+    ListRows {
+        fact_key: String,
+        key_column: String,
+        value_column: String,
+        rows: Vec<PoolListRow>,
+    },
 }
+
+/// #455 P1 (register §1.504): one row a `list_rows` observation reads: the list's row whose key
+/// column holds `key`, its value column counted `factor` times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolListRow {
+    pub key: String,
+    pub factor: u64,
+}
+
+/// #455 P1 (register §1.504): the `kind` of [`ObservationRef::ListRows`], as written.
+pub const POOL_LIST_ROWS_KIND: &str = "list_rows";
+
+/// #455 P1: the most rows one `list_rows` observation names (at least one).
+pub const MAX_POOL_LIST_ROWS: usize = 64;
+
+/// #455 P1: the largest `factor` of one row of a `list_rows` observation (the least is 1).
+pub const MAX_POOL_LIST_ROW_FACTOR: u64 = 1_000_000;
+
+/// #455 P1 (register §1.504): the configuration-manifest subsystem of a Runtime that reads a pool
+/// whose observation is `list_rows`; a `schedule.json` whose pool writes one names it in
+/// `requires`. No Runtime of 0.12.78 names it, so every Runtime of that version refuses such a
+/// file (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const POOL_LIST_ROWS_SUBSYSTEM: &str = "pool_list_rows";
+
+/// #455 B3-P (register §1.522; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a pool's `target_defaults`; a
+/// `schedule.json` whose pool writes it names it in `requires`. No Runtime of 0.12.81 names it, so
+/// every Runtime of that version refuses such a file (`schedule_requires_missing`) and keeps the
+/// game's last good rules.
+pub const POOL_TARGET_DEFAULTS_SUBSYSTEM: &str = "pool_target_defaults";
+
+/// #455 SL1 (register §1.540; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a pool's `spend_line`; a
+/// `schedule.json` whose pool writes it names it in `requires`. No Runtime of 0.12.96 names it, so
+/// every Runtime of that version refuses such a file (`schedule_requires_missing`) and keeps the
+/// game's last good rules.
+pub const POOL_SPEND_LINE_SUBSYSTEM: &str = "pool_spend_line";
+
+/// #455 RR3b (register §1.542; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a pool's `goal_tiers`; a
+/// `schedule.json` whose pool writes it names it in `requires`. No Runtime of 0.12.97 names it, so
+/// every Runtime of that version refuses such a file (`schedule_requires_missing`) and keeps the
+/// game's last good rules.
+pub const POOL_GOAL_TIERS_SUBSYSTEM: &str = "pool_goal_tiers";
+
+/// Workflow #477 CV-2 (register §1.508; `contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime whose composer takes a game root's business part
+/// from its version 2 `pack-catalog.json`; a `schedule.json` that names it writes none of its
+/// rules' business members, and the composer takes each rule's from the catalog. No Runtime of
+/// 0.12.79 names it, so every Runtime of that version refuses such a file
+/// (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const CATALOG_BUSINESS_SUBSYSTEM: &str = "catalog_business";
+
+/// Workflow #500 SV-2 (register §1.511; `contracts/standard-pack-schedule.md`, "A rule's variable
+/// values"): the configuration-manifest subsystem of a Runtime that hands a dispatch of a rule the
+/// values the rule carries for its package's variables (its `variables`), holds back a rule whose
+/// value differs from the one set on the application, and reads the composed task's `variables`;
+/// a `schedule.json` any of whose rules carries `variables` names it in `requires`. No Runtime of
+/// 0.12.80 names it, so every Runtime of that version refuses such a file
+/// (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const RULE_VARIABLES_SUBSYSTEM: &str = "rule_variables";
+
+/// Workflow #500 SV-2 (register §1.511): the most values a task's `variables` carries, as many as a
+/// package declares variables.
+pub const MAX_TASK_VARIABLES: usize = actingcommand_contract::MAX_PACKAGE_VARIABLES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1635,14 +1632,29 @@ impl TimelineEvent {
     /// `key`: the key starts with one of `invalidates_fact_prefixes` and with none of
     /// `excludes_fact_prefixes`.
     pub fn invalidates_key(&self, key: &str) -> bool {
+        self.invalidates_either_key(key, None)
+    }
+
+    /// #503 RST-C (0.12.107; register §1.568; `contracts/scheduling/README.md`, "Reset exclusions
+    /// and the task's own last result"): whether an occurrence of this event invalidates the
+    /// observation known by `key` and, when given, by `file_key` too (an instance copy's outcome or
+    /// settled run, keyed by the file's id): one of `invalidates_fact_prefixes` is a prefix of
+    /// either key and none of `excludes_fact_prefixes` is a prefix of either. Without `file_key`
+    /// this is [`TimelineEvent::invalidates_key`].
+    pub(crate) fn invalidates_either_key(&self, key: &str, file_key: Option<&str>) -> bool {
+        let below = |prefix: &str| {
+            key.starts_with(prefix) || file_key.is_some_and(|form| form.starts_with(prefix))
+        };
         self.invalidates_fact_prefixes
             .iter()
-            .any(|prefix| key.starts_with(prefix.as_str()))
+            .map(String::as_str)
+            .any(below)
             && !self
                 .excludes_fact_prefixes
                 .iter()
                 .flatten()
-                .any(|prefix| key.starts_with(prefix.as_str()))
+                .map(String::as_str)
+                .any(below)
     }
 }
 
@@ -1947,6 +1959,41 @@ mod tests {
         }
     }
 
+    /// #477 CK-1: the `kind` of each variant of [`ClockSchedule`], in its order, as it is written.
+    fn clock_schedule_kinds() -> Vec<serde_json::Value> {
+        let source = ClockSource::Local;
+        [
+            ClockSchedule::Interval {
+                clock_source: source.clone(),
+                every_ms: 1,
+                anchor_ms: 0,
+            },
+            ClockSchedule::At {
+                clock_source: source.clone(),
+                at_ms: 0,
+            },
+            ClockSchedule::Daily {
+                clock_source: source.clone(),
+                minutes_of_day: vec![0],
+            },
+            ClockSchedule::Weekly {
+                clock_source: source.clone(),
+                weekday: 1,
+                minute_of_day: 0,
+            },
+            ClockSchedule::Monthly {
+                clock_source: source,
+                day_of_month: 1,
+                minute_of_day: 0,
+            },
+        ]
+        .iter()
+        .map(|schedule| {
+            serde_json::to_value(schedule).expect("a clock schedule serializes")["kind"].clone()
+        })
+        .collect()
+    }
+
     #[test]
     fn published_schema_bounds_match_compiler_constants() {
         let [(_, v1), (_, v2)] = published_schema_sets();
@@ -2012,6 +2059,26 @@ mod tests {
                     "{set}"
                 );
             }
+            // #477 CK-1 (register §1.510): the published kinds are the enum's, in its order, and
+            // the monthly kind's members and bounds are the compiler's.
+            let kinds = schedules
+                .iter()
+                .map(|schedule| schedule["properties"]["kind"]["const"].clone())
+                .collect::<Vec<_>>();
+            assert_eq!(kinds, clock_schedule_kinds(), "{set}");
+            let monthly = &schedules[4];
+            assert_eq!(
+                monthly["required"],
+                serde_json::json!(["kind", "clock_source", "day_of_month", "minute_of_day"]),
+                "{set}"
+            );
+            assert_eq!(monthly["additionalProperties"], false, "{set}");
+            let day_of_month = &monthly["properties"]["day_of_month"];
+            assert_eq!(day_of_month["minimum"], 1, "{set}");
+            assert_eq!(day_of_month["maximum"], MAX_CLOCK_DAY_OF_MONTH, "{set}");
+            let minute_of_day = &monthly["properties"]["minute_of_day"];
+            assert_eq!(minute_of_day["minimum"], 0, "{set}");
+            assert_eq!(minute_of_day["maximum"], 1439, "{set}");
             for variant in [1, 2] {
                 let properties = &common["$defs"]["clockSource"]["oneOf"][variant]["properties"];
                 assert_eq!(
@@ -2075,5 +2142,13 @@ mod tests {
         assert_eq!(continues_from["minItems"], 1);
         assert_eq!(continues_from["maxItems"], 8);
         assert_eq!(continues_from["maxItems"], MAX_CONTINUED_TASK_IDS);
+
+        // #503 FIXV (register §1.550): V2 alone carries a task's `benefit_fixed_value_milli`, an
+        // integer of either sign, and its bounds are the ones the compiler holds it to.
+        assert!(task(&v1).get("benefit_fixed_value_milli").is_none());
+        let fixed_value = &task(&v2)["benefit_fixed_value_milli"];
+        assert_eq!(fixed_value["type"], "integer");
+        assert_eq!(fixed_value["minimum"], MIN_CANONICAL_INTEGER);
+        assert_eq!(fixed_value["maximum"], MAX_CANONICAL_INTEGER);
     }
 }

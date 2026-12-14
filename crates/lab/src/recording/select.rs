@@ -2,11 +2,14 @@
 
 //! #463 R1 (`contracts/lab-recording.md`, "Selecting in a list"): a recording step that chooses
 //! in a list of fixed slots by the name read in each slot. A request's `select` declares the slots,
-//! the OCR read of their names, the identity domain (`names`), the wanted value (`wanted`, a
-//! constant of the package until a later slice reads it as a variable) and the name the agent
-//! presses now (`pressed`); the step's click is then the click box of the slot the decision
-//! selects for the pressed name on the primary frame (`source: "select"`), which `do --capture
-//! --record` presses as any recorded click.
+//! the OCR read of their names, the identity domain (`names`), the wanted value (`wanted`; #463
+//! S2-6 fix round 1: in the package an `ordered` variable of its name, its default `[default]`)
+//! and the name the agent presses now (`pressed`); the step's click is then the click box of the
+//! slot the decision selects for the pressed name on the primary frame (`source: "select"`), which
+//! `do --capture --record` presses as any recorded click. #463 SEL-F (`contracts/lab-recording.md`,
+//! "A select the package fixes"): `wanted.fixed` in place of `wanted.default` gives the names the
+//! package itself looks for, in an order of preference, and the package declares no variable for
+//! the step.
 //!
 //! The mark-time self-test is the kernel's own dry run of the select step (`dry_run_select`),
 //! called on a probe package that holds the step as `record stop` generates it: on every live
@@ -14,10 +17,28 @@
 //! name must select a slot on the primary frame (`select_pressed_absent`) and the executed press
 //! must lie in that slot (`select_press_mismatch`); the default's decision is reported per frame
 //! by its kind. Fix 1: the page of another step the mark knows must not pass on those frames
-//! (`select_other_page_passes`, checked in `steps.rs`). Without an OCR model the select is
+//! (`select_other_page_passes`, checked in `steps.rs`); #463 SC-1: and on the frames of the step
+//! before it (fix round 1: the frames its confirmation can meet besides its own), where the select
+//! step's page passes, no other page may pass beside it (`select_page_passes_on_other_frame`, also
+//! in `steps.rs`). Without an OCR model the select is
 //! `not_evaluated` (`lab_ocr_unavailable`), never passed. Every declaration that cannot hold is
 //! `record_select_invalid` with its `select_problem`; `clear_select` takes a select off again.
+//!
+//! #463 S2-6 (`contracts/lab-recording.md`, "Marking a choice first"): a request's `choice: true`
+//! only marks that the step holds a choice, its press the demonstration ([`apply_choice`]); the
+//! step's select refines it later, on the active or the stopped recording, as a select is declared
+//! on any step whose press is recorded. A step marked so keeps a select step's rules from its mark
+//! on ([`check_select_rules`]); `record stop` generates no package while one is not refined (the
+//! pre-check `select_unrefined`, `generate::survey`). The mark means only that: fix round 1, the
+//! wanted value of every select step is the package's `ordered` variable, marked or not, which the
+//! self-test reads at its default ([`decide`]); `choice: false` on a step without the mark is
+//! refused (`no_choice`).
+//!
+//! #482 S1 (`contracts/lab-recording.md`, "Checks on a card"; `super::checks`): a select's checks
+//! are measured on the primary frame, reported for every slot on every frame, and the slot the
+//! demonstration pressed must pass them (`select_check_failed`).
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::frames::{LoadedFrame, rect_inside};
 use super::generate::{
     SELECT_FEATURE, done_key, render, select_policy_document, select_probe_plan,
@@ -26,20 +47,24 @@ use super::marks::MarkRejection;
 use super::model::{
     ClickSpec, LabRecording, MarkRequest, RecordPoint, RecordRect, RecordedFrame, RecordedMark,
     RecordingStep, SelectClickBefore, SelectDecision, SelectFrameDecision, SelectSelfTest,
-    SelectSpec, SelfTestStatus, StepClick, StepSelect,
+    SelectSpec, SelfTestStatus, StepChoice, StepClick, StepSelect,
 };
 use super::store::{blocked, invalid, now_unix_ms, with_details};
 use crate::LabOcr;
 use crate::codes::{LabCode, SelectProblem};
-use actingcommand_contract::candidate_projection::{CandidateFeature, ProjectedCandidate};
+use actingcommand_contract::candidate_projection::{
+    CandidateFeature, CandidateUnknownReason, ProjectedCandidate,
+};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    InstanceFactContext, InstanceFactSnapshot, LabError, LabResult, TaskSelectionOutcome,
+    InstanceFactContext, InstanceFactSnapshot, LabError, LabResult, MAX_GOAL_ORDERED_COUNT,
+    TaskSelectionOutcome,
 };
 use actingcommand_device::Frame;
-use actingcommand_execution_kernel::{PreparedContainedTask, dry_run_select};
+use actingcommand_execution_kernel::{PreparedContainedTask, RunParameters, dry_run_select};
 use actingcommand_recognition_pack::{
     CandidateIdentityDeclaration, CandidateIdentityEntry, CandidateIdentityRecognition,
+    CandidateNameBlock, CandidateNameRead, CandidateUnreadCause,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -60,6 +85,14 @@ pub(crate) const SELF_TEST_ERROR: &str = "self_test_error";
 /// Fix 1: the page of another effective step passes on a live frame of the select step too, so
 /// the run's select would not know its page there (the kernel's `select_page_mismatch` at stop).
 pub(crate) const OTHER_PAGE_PASSES: &str = "select_other_page_passes";
+/// #463 SC-1: the other way round: the select step's page passes on a live frame its confirmation
+/// can meet that is not its own (fix round 1: a frame of the step before it, its page transition's
+/// when it has one), and so does another page of the package there. The run's select confirms on
+/// a fresh frame that exactly one page of the whole package is recognised
+/// (`contained_task_recognition_conflict` otherwise), so on such a screen it would fail; the cause
+/// is the select step's own page, which holds on another step's screen. A frame after the select
+/// step's press is no such frame: there it is the warning `record_select_page_passes_after_press`.
+pub(crate) const PAGE_PASSES_ON_OTHER_FRAME: &str = "select_page_passes_on_other_frame";
 /// The instance the probe package is admitted for.
 const PROBE_INSTANCE: &str = "lab.record.select";
 /// The time the probe's admission may take, as `record stop`'s.
@@ -94,6 +127,26 @@ pub(crate) fn on_empty_key(task_id: &str, select: &SelectSpec) -> String {
         .unwrap_or_else(|| format!("{task_id}_not_found"))
 }
 
+/// #482 L1 (`contracts/linear-steps.md`, "A bounded loop"): whether an empty decision of `select`
+/// ends the whole run normally, the select declaring `on_empty`: every select that can end a run
+/// so (`scan::ends_empty`) but the one whose empty decision ends the loop it opens (`ends_loop`)
+/// and hands the run to the step after the loop's last. LAB-SELECT-B: that is the select that opens
+/// each round of a loop that does not declare `empty_ends_run`
+/// ([`super::looped::empty_ends_loop_at`]); where the loop declares it, the select ends the run as
+/// any other does, its `on_empty` the loop page's (the kernel's LOOP-EMPTY).
+pub(crate) fn ends_run_empty(select: &SelectSpec, ends_loop: bool) -> bool {
+    !ends_loop && super::scan::ends_empty(select)
+}
+
+/// #463 S2-9b: the `on_empty` key of a select that ends a run normally when the wanted name is in
+/// no slot or row ([`on_empty_key`]); `None` for a scrolling select straight to the wanted item
+/// without an end mark, which declares no `on_empty` (`scan::ends_empty`), and (#482 L1) for the
+/// select whose empty decision ends the loop it opens (`ends_loop`, [`ends_run_empty`]), so that
+/// none of the key's rules applies to it.
+pub(crate) fn empty_end_key(task_id: &str, select: &SelectSpec, ends_loop: bool) -> Option<String> {
+    ends_run_empty(select, ends_loop).then(|| on_empty_key(task_id, select))
+}
+
 /// `^[a-z][a-z0-9_]{0,63}$`: the parameter grammar of a name's id and of the wanted value's name.
 fn name_id_valid(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -126,8 +179,9 @@ fn click_gesture(click: &ClickSpec) -> bool {
         || click.path_drag.is_some()
 }
 
-/// The identity declaration the layout of a select declares for its names.
-fn identity(select: &SelectSpec) -> CandidateIdentityDeclaration {
+/// The identity declaration the layout of a select declares for its names; LINEAR-IDENTITY: and by
+/// which a mark of the next step that reads its choice back is mapped (`super::identity`).
+pub(crate) fn identity(select: &SelectSpec) -> CandidateIdentityDeclaration {
     CandidateIdentityDeclaration {
         entries: select
             .names
@@ -222,7 +276,10 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
         ))
     };
     let slots = super::model::LAB_RECORDING_MAX_SELECT_SLOTS;
-    if !(1..=slots).contains(&select.slots.len()) {
+    // #463 S2-9a: a scrolling select declares rows and a scan in place of slots.
+    if select.rows.is_some() || select.scan.is_some() {
+        super::scan::validate_scan_shape(step, select)?;
+    } else if !(1..=slots).contains(&select.slots.len()) {
         return Err(shape(format!("needs 1..={slots} slots")));
     }
     for (index, slot) in select.slots.iter().enumerate() {
@@ -253,6 +310,29 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
         return Err(shape(
             "read needs non-empty languages, timeout_ms > 0, minimum_confidence_milli in \
              1..=1000, a model_ref and a lowercase 64-hex model_sha256"
+                .to_string(),
+        ));
+    }
+    // #463 SEL-2L-a: `blocks` and `line_merge` come together or not at all, as `rows` and `scan`
+    // do: a name read by detecting its blocks says how their lines are merged.
+    let missing = match (&read.blocks, &read.line_merge) {
+        (Some(_), None) => Some("blocks without line_merge"),
+        (None, Some(_)) => Some("line_merge without blocks"),
+        _ => None,
+    };
+    if let Some(missing) = missing {
+        return Err(shape(format!(
+            "read declares {missing}: names read by detecting their blocks need both, \
+             \"blocks\": \"detect\" and \"line_merge\" ({{\"gap_factor\": n}} or \"none\"); give \
+             both or neither"
+        )));
+    }
+    // #463 SEL-GRID G2: the lines of a name box are those of the select's shared read, which only
+    // a read by detecting blocks makes.
+    if read.lines.is_some() && read.blocks.is_none() {
+        return Err(shape(
+            "read declares lines without blocks: the lines of a name box are those of the \
+             select's shared read; give \"blocks\": \"detect\" and \"line_merge\" with them"
                 .to_string(),
         ));
     }
@@ -288,13 +368,76 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
             ),
         );
     }
-    if !ids.contains(select.wanted.default.as_str()) {
+    // #463 SEL-F: the wanted value is the default of the package's variable, or the names the
+    // package fixes, one of the two.
+    let wanted = &select.wanted;
+    // LAB-SELECT-B: or neither, a rule giving the variable's value, which has no default, so that
+    // `pressed` alone names the demonstrated name (a paged choice's own words refused a default,
+    // fixed names or no pressed name beside its seek, `scan::validate_scan_shape`).
+    if wanted.rule_given() {
+        if wanted.default.is_some() || wanted.fixed.is_some() {
+            return Err(shape(
+                "wanted gives given_by \"rule\" beside a default or fixed names: a rule gives the \
+                 value of the package's variable, which has no default; give wanted its name and \
+                 given_by alone"
+                    .to_string(),
+            ));
+        }
+        if select.pressed.is_none() {
+            return Err(shape(
+                "wanted gives given_by \"rule\" and the select names no pressed name: no default \
+                 stands for the name the demonstration pressed; give pressed"
+                    .to_string(),
+            ));
+        }
+    }
+    let looked_for = match (&wanted.default, &wanted.fixed) {
+        // #500 SEEK-REC: a rule gives the value of a paged choice's variable, which has no
+        // default (`scan::validate_scan_shape` refused a default or fixed names beside it).
+        // LAB-SELECT-B: so does a rule the variable of a select whose wanted says so.
+        (None, None) if super::scan::seeks_page(select) || wanted.rule_given() => Vec::new(),
+        (Some(_), None) => wanted.looked_for(),
+        (None, Some(fixed)) => {
+            // The count a value of the variable form holds: 1 to `min(32, names)`.
+            let most = u64::try_from(select.names.len())
+                .unwrap_or(MAX_GOAL_ORDERED_COUNT)
+                .min(MAX_GOAL_ORDERED_COUNT);
+            let count = u64::try_from(fixed.len()).unwrap_or(u64::MAX);
+            if !(1..=most).contains(&count) {
+                return Err(shape(format!(
+                    "wanted.fixed needs 1..={most} names (at most 32, and at most the names \
+                     declared), got {}",
+                    fixed.len()
+                )));
+            }
+            let mut once = BTreeSet::new();
+            if let Some(twice) = fixed.iter().find(|name| !once.insert(name.as_str())) {
+                return Err(shape(format!(
+                    "wanted.fixed gives the name '{twice}' twice; each name once, in an order of \
+                     preference"
+                )));
+            }
+            wanted.looked_for()
+        }
+        _ => {
+            return Err(shape(
+                "wanted needs exactly one of default (the default of the package's variable, a \
+                 choice of taste a person makes) and fixed (the names the package itself looks \
+                 for, in an order of preference; no variable), or given_by \"rule\" alone (a \
+                 rule gives the variable's value)"
+                    .to_string(),
+            ));
+        }
+    };
+    if let Some(absent) = looked_for.into_iter().find(|name| !ids.contains(name)) {
+        let what = if wanted.is_fixed() {
+            "a name of wanted.fixed"
+        } else {
+            "the wanted default"
+        };
         return refuse(
             SelectProblem::DefaultNotInNames,
-            format!(
-                "the wanted default '{}' is no id of the select's names",
-                select.wanted.default
-            ),
+            format!("{what} '{absent}' is no id of the select's names"),
         );
     }
     if let Some(pressed) = &select.pressed
@@ -313,7 +456,8 @@ fn validate_select_shape(step: Option<u32>, select: &SelectSpec) -> LabResult<()
             format!("the on_empty key '{key}' must match ^[a-z0-9][a-z0-9_]{{0,127}}$"),
         );
     }
-    Ok(())
+    // #482 S1: the checks each card must pass.
+    super::checks::validate_checks(step, select)
 }
 
 /// The request's select becomes the step's effect (before its click guard is applied): the
@@ -443,6 +587,8 @@ pub(crate) fn declare_select(step: &mut RecordingStep, request: &MarkRequest) ->
             frames: Vec::new(),
         },
         click_before,
+        scan: None,
+        measured: Vec::new(),
     });
     Ok(fresh)
 }
@@ -501,11 +647,14 @@ pub(crate) fn clear_select(step: &mut RecordingStep) -> LabResult<()> {
 
 /// The rules a select step keeps after every `record mark` of it, whatever the command changed:
 /// it is not optional, has no application operation, and its click declares no retry, gesture or
-/// follow.
+/// follow. #463 S2-6: a step marked as holding a choice keeps them too, with the same words, since
+/// its select refines it.
 pub(crate) fn check_select_rules(step: &RecordingStep) -> LabResult<()> {
-    if step.select.is_none() {
-        return Ok(());
-    }
+    let what = match (&step.select, &step.choice) {
+        (Some(_), _) => "selects in a list",
+        (None, Some(_)) => "holds a choice",
+        (None, None) => return Ok(()),
+    };
     let index = step.index;
     let refuse = |problem: SelectProblem, message: String| {
         Err(select_invalid(Some(index), problem, message))
@@ -513,34 +662,81 @@ pub(crate) fn check_select_rules(step: &RecordingStep) -> LabResult<()> {
     if step.optional.is_some() {
         return refuse(
             SelectProblem::OnOptionalStep,
-            format!("step {index} selects in a list and cannot be optional: its page is its list"),
+            format!("step {index} {what} and cannot be optional: its page is its list"),
         );
     }
     if step.application.is_some() {
         return refuse(
             SelectProblem::WithApplication,
-            format!("step {index} selects in a list; one step has one effect"),
+            format!("step {index} {what}; one step has one effect"),
         );
     }
     if let Some(click) = &step.click {
         if click.retry.is_some() {
             return refuse(
                 SelectProblem::WithRetry,
-                format!("step {index} selects in a list and declares no retry"),
+                format!("step {index} {what} and declares no retry"),
             );
         }
         if click.gesture.is_some() {
             return refuse(
                 SelectProblem::WithGesture,
-                format!("step {index} selects in a list and taps once"),
+                format!("step {index} {what} and taps once"),
             );
         }
         if click.follow.is_some() {
             return refuse(
                 SelectProblem::WithFollow,
-                format!("step {index} selects in a list; its click is the slot it chooses"),
+                format!("step {index} {what}; its click is the slot it chooses"),
             );
         }
+    }
+    Ok(())
+}
+
+/// #463 S2-6 (`contracts/lab-recording.md`, "Marking a choice first"): the request's `choice` on
+/// `step`: `true` marks it (a mark already there keeps its time), `false` takes the mark off,
+/// absent leaves it. Fix round 1: `false` on a step without the mark has nothing to take off and
+/// is refused (`no_choice`), as `clear_select` on a step without a select is (`no_select`); on a
+/// refined step it takes off the mark alone, the select staying, and the package is the same. A
+/// step marked so on the last step of a stopped recording (`final_of_stopped`) is refused as a
+/// select there is (`on_final_step`): the package ends on that page, which only recognizes. The
+/// rules the mark keeps beside the rest of the step are [`check_select_rules`]'s.
+pub(crate) fn apply_choice(
+    step: &mut RecordingStep,
+    request: &MarkRequest,
+    final_of_stopped: bool,
+) -> LabResult<()> {
+    let index = step.index;
+    match request.choice {
+        None => {}
+        Some(false) if step.choice.is_none() => {
+            return Err(select_invalid(
+                Some(index),
+                SelectProblem::NoChoice,
+                format!(
+                    "step {index} is not marked as holding a choice, so choice false has nothing \
+                     to take off; nothing was written"
+                ),
+            ));
+        }
+        Some(false) => step.choice = None,
+        Some(true) => {
+            step.choice.get_or_insert_with(|| StepChoice {
+                marked_at_unix_ms: now_unix_ms(),
+            });
+        }
+    }
+    if step.choice.is_some() && final_of_stopped {
+        return Err(select_invalid(
+            Some(index),
+            SelectProblem::OnFinalStep,
+            format!(
+                "step {index} is the last step of the stopped recording: the package ends on its \
+                 page, and the last step only recognizes; a choice stands on a step with a next \
+                 screen; nothing was written"
+            ),
+        ));
     }
     Ok(())
 }
@@ -579,16 +775,17 @@ pub(crate) struct SelectProbe {
 pub(crate) fn check_step_select(
     recording: &LabRecording,
     stopped: bool,
-    probe: SelectProbe,
+    mut probe: SelectProbe,
     frames: &[SelectFrame<'_>],
     fresh: bool,
     ocr: &LabOcr,
 ) -> LabResult<Option<SelectChecked>> {
-    let Some(current) = probe.step.select.clone() else {
+    let Some(mut current) = probe.step.select.clone() else {
         return Ok(None);
     };
     let index = probe.step.index;
-    let spec = &current.declaration;
+    let declaration = current.declaration.clone();
+    let spec = &declaration;
     let refuse = |problem: SelectProblem, message: String| {
         Err(select_invalid(
             Some(index),
@@ -602,6 +799,8 @@ pub(crate) fn check_step_select(
             "the recording has no frame, so it has no coordinate space",
         )
     })?;
+    // A scrolling select has no slots; its regions are checked with its screens
+    // (`scan::check_scan_select`).
     for (slot, declared) in spec.slots.iter().enumerate() {
         if [declared.rect, declared.click_rect(), declared.name]
             .into_iter()
@@ -617,6 +816,8 @@ pub(crate) fn check_step_select(
             );
         }
     }
+    // #482 S1: where each check is measured lies inside the frame.
+    super::checks::check_froms(index, spec, size)?;
     if stopped && super::steps::last_effective(recording) == Some(index) {
         return refuse(
             SelectProblem::OnFinalStep,
@@ -627,8 +828,14 @@ pub(crate) fn check_step_select(
             ),
         );
     }
-    let key = on_empty_key(&recording.task_id, spec);
-    if key == done_key(&recording.task_id) {
+    // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules; #482 L1:
+    // nor does the one whose empty decision ends the recording's loop (LAB-SELECT-B: not one whose
+    // loop declares `empty_ends_run`, whose key is the run's).
+    let opening = super::looped::empty_ends_loop_at(recording);
+    let key = empty_end_key(&recording.task_id, spec, opening == Some(index));
+    if let Some(key) = &key
+        && *key == done_key(&recording.task_id)
+    {
         return refuse(
             SelectProblem::OnEmptyKeyReserved,
             format!("the on_empty key '{key}' is the usual ending's key"),
@@ -642,7 +849,15 @@ pub(crate) fn check_step_select(
         let Some(other_select) = &other.select else {
             continue;
         };
-        if on_empty_key(&recording.task_id, &other_select.declaration) == key {
+        if let Some(key) = &key
+            && empty_end_key(
+                &recording.task_id,
+                &other_select.declaration,
+                opening == Some(other.index),
+            )
+            .as_ref()
+                == Some(key)
+        {
             return refuse(
                 SelectProblem::OnEmptyKeyTaken,
                 format!(
@@ -663,10 +878,11 @@ pub(crate) fn check_step_select(
     }
     // #463 R2 fix 1: the key is no ending's, also for a select declared after the ending; the
     // ending's own check at record stop (`key_of_select`) would refuse it there otherwise.
-    if recording
-        .endings
-        .iter()
-        .any(|ending| ending.outcome_key == key)
+    if let Some(key) = &key
+        && recording
+            .endings
+            .iter()
+            .any(|ending| ending.outcome_key == *key)
     {
         return refuse(
             SelectProblem::OnEmptyKeyOfEnding,
@@ -677,9 +893,38 @@ pub(crate) fn check_step_select(
         );
     }
 
+    // #463 S2-9a: a scrolling select reads its list over the screens of the demonstration folded
+    // into the step, and is self-tested there (`scan::check_scan_select`).
+    if spec.rows.is_some() {
+        return super::scan::check_scan_select(recording, probe, frames, ocr, current).map(Some);
+    }
+
+    // #482 S1: the checks' colours and digests measured on the primary frame, kept with the
+    // select and held by the probe's step, as `record stop` reads them.
+    let own = frames
+        .iter()
+        .find(|frame| frame.entry.role == "primary")
+        .map(|frame| frame.loaded);
+    if let Some(own) = own {
+        current.measured = super::checks::measure(spec, own)?;
+        if let Some(select) = probe.step.select.as_mut() {
+            select.measured.clone_from(&current.measured);
+        }
+    }
+
     // The probe package: the step as `record stop` generates it, admitted by the kernel.
     let plan = select_probe_plan(recording, &probe.step, probe.marks)?;
-    let entries = render(&plan, None, &probe.crops)?;
+    // #482 S1: and the pictures of its template checks, cut from the primary frame.
+    let mut crops = probe.crops;
+    if let Some(own) = own {
+        crops.extend(super::checks::check_crops(
+            &plan,
+            &plan.steps[0],
+            spec,
+            own,
+        )?);
+    }
+    let entries = render(&plan, None, &crops)?;
     let prepared = PreparedContainedTask::load_content_entries(
         PROBE_INSTANCE,
         entries,
@@ -702,7 +947,7 @@ pub(crate) fn check_step_select(
         refused
     })?;
     let operation = plan.operation_id(&plan.steps[0]);
-    let override_document = (spec.pressed_name() != spec.wanted.default)
+    let override_document = (!spec.keeps_pressed_alone())
         .then(|| select_policy_document(&plan, &plan.steps[0], spec, spec.pressed_name()));
 
     if ocr.ocr_provider().is_none() {
@@ -739,13 +984,22 @@ pub(crate) fn check_step_select(
         .and_then(|click| click.execution.as_ref())
         .map(|execution| execution.point);
     let instant = recording.record_started_at_unix_ms;
+    // LAB-SELECT-B: a variable a rule gives is tried at the pressed name.
+    let given = rule_value(spec);
     let mut decisions = Vec::new();
     let mut rejections = Vec::new();
     let mut click_rect = None;
     for frame in frames {
         let frame_id = frame.entry.frame_id.as_str();
         let primary = frame.entry.role == "primary";
-        let default = match decide(&prepared, &operation, &frame.loaded.frame, None, instant)? {
+        let default = match decide(
+            &prepared,
+            &operation,
+            &frame.loaded.frame,
+            None,
+            &given,
+            instant,
+        )? {
             Ok(decided) => decided,
             Err(failure) => {
                 rejections.push(MarkRejection::new(
@@ -759,20 +1013,24 @@ pub(crate) fn check_step_select(
         // Fix 1: the refusal names the default's decision on the frame too (`blocked`: the run
         // would fail there).
         if let Some((slot, cause)) = default.unread.first() {
+            // #463 SEL-GRID G2: with what the refused slot's read saw.
             rejections.push(MarkRejection::new(
                 SELECT_REJECTION_ID,
                 NAME_UNREAD,
-                json!({
-                    "frame_id": frame_id,
-                    "slot": slot,
-                    "cause": cause,
-                    "unread": default
-                        .unread
-                        .iter()
-                        .map(|(slot, cause)| json!({"slot": slot, "cause": cause}))
-                        .collect::<Vec<_>>(),
-                    "default": default.kind
-                }),
+                default.with_blocks(
+                    json!({
+                        "frame_id": frame_id,
+                        "slot": slot,
+                        "cause": cause,
+                        "unread": default
+                            .unread
+                            .iter()
+                            .map(|(slot, cause)| json!({"slot": slot, "cause": cause}))
+                            .collect::<Vec<_>>(),
+                        "default": default.kind
+                    }),
+                    *slot,
+                ),
             ));
             continue;
         }
@@ -784,6 +1042,7 @@ pub(crate) fn check_step_select(
                     &operation,
                     &frame.loaded.frame,
                     Some(document),
+                    &given,
                     instant,
                 )? {
                     Ok(decided) => decided.kind,
@@ -799,6 +1058,34 @@ pub(crate) fn check_step_select(
             }
         };
         if primary {
+            // #482 S1: the card the demonstration pressed passes every check of the select.
+            let bare = || -> LabResult<Option<u32>> {
+                let document = without_check_gates(&select_policy_document(
+                    &plan,
+                    &plan.steps[0],
+                    spec,
+                    spec.pressed_name(),
+                ));
+                Ok(decide(
+                    &prepared,
+                    &operation,
+                    &frame.loaded.frame,
+                    Some(&document),
+                    &given,
+                    instant,
+                )?
+                .ok()
+                .and_then(|decided| decided.kind.slot()))
+            };
+            if let Some(mut detail) = demonstrated_failure(spec, &default, executed, bare)? {
+                detail["frame_id"] = json!(frame_id);
+                rejections.push(MarkRejection::new(
+                    SELECT_REJECTION_ID,
+                    CHECK_FAILED,
+                    detail,
+                ));
+                continue;
+            }
             let Some(slot) = pressed.slot() else {
                 rejections.push(MarkRejection::new(
                     SELECT_REJECTION_ID,
@@ -839,6 +1126,8 @@ pub(crate) fn check_step_select(
             frame_id: frame_id.to_string(),
             pressed,
             default: default.kind,
+            // #482 S1: each slot's checks on the frame.
+            checks: slot_verdicts(spec, &default),
         });
     }
     if rejections.is_empty() && click_rect.is_none() {
@@ -875,18 +1164,138 @@ pub(crate) struct Decided {
     pub(crate) kind: SelectDecision,
     pub(crate) clicks: BTreeMap<u32, RecordRect>,
     pub(crate) unread: Vec<(u32, Value)>,
+    /// #463 S2-9a: every instance the projection holds, as a scrolling select reads its rows.
+    pub(crate) instances: Vec<DecidedInstance>,
+    /// #463 SEL-GRID G2: what each actionable instance's name read saw (the kernel's dry run,
+    /// `SelectionDryRun::name_reads`), by its index.
+    pub(crate) reads: BTreeMap<u32, CandidateNameRead>,
+    /// #482 S1: each actionable instance's boolean features besides its name (the select's
+    /// checks), by its index: the value read, `None` where the feature is unknown.
+    pub(crate) booleans: BTreeMap<u32, BTreeMap<String, Option<bool>>>,
+}
+
+impl Decided {
+    /// #463 SEL-GRID G2 (`contracts/lab-recording.md`, the refusal `select_name_unread`): the
+    /// refusal `detail` of the name of the instance `index` with what its read saw, so that an
+    /// author sets the name box, the lines and the chain from it: `blocks`, the blocks its name box
+    /// held, each with its `rect`, `height` and `text` and a cut block with its `strips` (each its
+    /// `rect`, `height` and `text`), and, when there are any, `below_floor`, the blocks lower than
+    /// half a line that were not read, each with its `rect` and `height`. A detail that is no
+    /// object, or an instance whose name was not read from OCR, is left as it is.
+    pub(crate) fn with_blocks(&self, mut detail: Value, index: u32) -> Value {
+        let Some(read) = self.reads.get(&index) else {
+            return detail;
+        };
+        if let Some(object) = detail.as_object_mut() {
+            insert_blocks(object, read);
+        }
+        detail
+    }
+}
+
+/// #463 SEL-GRID G2: the members [`Decided::with_blocks`] adds for `read`.
+fn insert_blocks(object: &mut serde_json::Map<String, Value>, read: &CandidateNameRead) {
+    let block_json = |block: &CandidateNameBlock| {
+        let mut value = json!({
+            "rect": block.rect,
+            "height": block.rect.height,
+            "text": block.text
+        });
+        if !block.strips.is_empty() {
+            value["strips"] = Value::Array(
+                block
+                    .strips
+                    .iter()
+                    .map(|strip| {
+                        json!({
+                            "rect": strip.rect,
+                            "height": strip.rect.height,
+                            "text": strip.text
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        value
+    };
+    object.insert(
+        "blocks".to_string(),
+        Value::Array(read.blocks.iter().map(block_json).collect()),
+    );
+    if !read.below_floor.is_empty() {
+        object.insert(
+            "below_floor".to_string(),
+            Value::Array(
+                read.below_floor
+                    .iter()
+                    .map(|rect| json!({"rect": rect, "height": rect.height}))
+                    .collect(),
+            ),
+        );
+    }
+}
+
+/// #463 S2-9a: one instance of a dry run's projection: its index, whether it is actionable (its
+/// rectangle and click box inside the readable band; a row cut by the list's edge is not), its
+/// rectangle, the name its identity feature read and, when it read none, why.
+pub(crate) struct DecidedInstance {
+    pub(crate) index: u32,
+    pub(crate) actionable: bool,
+    pub(crate) rect: RecordRect,
+    pub(crate) name: Option<String>,
+    pub(crate) unread: Option<Value>,
+}
+
+/// LAB-SELECT-B (`contracts/lab-recording.md`, "A variable a rule gives"): the value a trial of
+/// the Lab hands the variable of `select` when a rule gives it (`wanted.given_by: "rule"`), which
+/// the package declares without a default: the name the demonstration pressed, `[(name,
+/// ["<pressed>"])]`, the form an `ordered` value takes. None for every other select, tried at its
+/// variable's default as before, and for a paged choice (#500 SEEK-REC), whose own runs hand each
+/// page its names ([`super::scan::rule_given_values`] hands the whole package's).
+pub(crate) fn rule_value(select: &SelectSpec) -> Vec<(String, Value)> {
+    if select.wanted.rule_given() && !super::scan::seeks_page(select) {
+        vec![(select.wanted.name.clone(), json!([select.pressed_name()]))]
+    } else {
+        Vec::new()
+    }
+}
+
+/// LAB-SELECT-B: what a trial of `prepared` reads without a dispatch: every parameter and variable
+/// the package declares at its default, and each value of `given` (a variable a rule gives, at the
+/// pressed name) in its place, judged by the kernel's one judgement of a given value
+/// (`given_variable_values`). With nothing given it is exactly `default_run_values`, as before.
+pub(crate) fn trial_values(
+    prepared: &PreparedContainedTask,
+    given: &[(String, Value)],
+) -> LabResult<RunParameters> {
+    if given.is_empty() {
+        return Ok(prepared.default_run_values());
+    }
+    let values = prepared.given_variable_values(given).map_err(|refusal| {
+        invalid(
+            "validation_failed",
+            format!("the package's variables take no value of {given:?}: {refusal:?}"),
+        )
+    })?;
+    Ok(prepared.default_run_parameters().with_variables(values))
 }
 
 /// The kernel's dry run of the select operation `operation` of `prepared` on `frame`
 /// (`dry_run_select`, called, never copied), with the package's sealed policy document or with
-/// `override_document`, an empty fact snapshot and the instant `now_unix_ms` (the document reads
-/// no fact, so the instant decides nothing). A refusal of the dry run (the frame shows another
-/// page, a name read fails, …) is its outcome, with the kernel's code and detail.
+/// `override_document`, an empty fact snapshot and the instant `now_unix_ms`. #463 S2-6: the run
+/// reads what a run without a dispatch reads, every variable the package declares at its default
+/// (`default_run_values`; a package that declares none reads its parameters alone, as before), so
+/// the policy of every select step (fix round 1) reads its wanted value's default; the overlay is
+/// observed at `now_unix_ms`, so the instant decides nothing. LAB-SELECT-B: a variable a rule gives
+/// reads its value of `given` ([`rule_value`], [`trial_values`]). A refusal of the dry run (the
+/// frame shows another page, a name read fails, …) is its outcome, with the kernel's code and
+/// detail.
 pub(crate) fn decide(
     prepared: &PreparedContainedTask,
     operation: &str,
     frame: &Frame,
     override_document: Option<&Value>,
+    given: &[(String, Value)],
     now_unix_ms: u64,
 ) -> LabResult<Result<Decided, Value>> {
     let snapshot = InstanceFactSnapshot {
@@ -899,7 +1308,7 @@ pub(crate) fn decide(
         },
         records: Vec::new(),
     };
-    let parameters = prepared.default_run_parameters();
+    let parameters = trial_values(prepared, given)?;
     let run = match override_document {
         None => dry_run_select(
             prepared,
@@ -936,14 +1345,28 @@ pub(crate) fn decide(
         }
     };
     let candidates = dry.candidate_projection.candidates();
+    // #463 SEL-GRID G2: what each instance's name read saw, the first read of its name.
+    let mut reads = BTreeMap::new();
+    for read in &dry.name_reads {
+        if read.feature == SELECT_FEATURE {
+            reads
+                .entry(read.instance_index)
+                .or_insert_with(|| read.clone());
+        }
+    }
+    let cause_of = |candidate: &ProjectedCandidate| unread_cause(candidate, &reads);
     let unread = candidates
         .iter()
-        .filter_map(|candidate| {
-            unread_cause(candidate).map(|cause| (candidate.instance_index, cause))
-        })
+        .filter_map(|candidate| cause_of(candidate).map(|cause| (candidate.instance_index, cause)))
         .collect::<Vec<_>>();
     // Fix 1: the decision by its kind, as the run takes it: an empty or insufficient decision
-    // while a slot reads no known name is blocked (S0 §3.2 rule 2, which the run applies).
+    // while a slot reads no known name is blocked (S0 §3.2 rule 2, which the run applies). #463
+    // S2-9a fix round 1: counted over the actionable candidates, the ones the kernel evaluates and
+    // counts unknown (a row the list's edge cuts reads no name and blocks nothing; a fixed slot is
+    // always actionable).
+    let blocking = candidates
+        .iter()
+        .any(|candidate| candidate.actionable && cause_of(candidate).is_some());
     let kind = match mirrored_outcome(&dry.decision.outcome)? {
         TaskSelectionOutcome::Selected { .. } => {
             let [id] = dry.decision.selected.as_slice() else {
@@ -967,9 +1390,7 @@ pub(crate) fn decide(
                 })?;
             SelectDecision::Selected { slot }
         }
-        TaskSelectionOutcome::Empty | TaskSelectionOutcome::Insufficient { .. }
-            if !unread.is_empty() =>
-        {
+        TaskSelectionOutcome::Empty | TaskSelectionOutcome::Insufficient { .. } if blocking => {
             SelectDecision::Blocked
         }
         TaskSelectionOutcome::Empty => SelectDecision::Empty,
@@ -977,6 +1398,42 @@ pub(crate) fn decide(
         TaskSelectionOutcome::Ambiguous { .. } => SelectDecision::Ambiguous,
         TaskSelectionOutcome::Unknown { .. } => SelectDecision::Unknown,
     };
+    let instances = candidates
+        .iter()
+        .map(|candidate| DecidedInstance {
+            index: candidate.instance_index,
+            actionable: candidate.actionable,
+            rect: RecordRect {
+                x: candidate.rect.x,
+                y: candidate.rect.y,
+                width: candidate.rect.width,
+                height: candidate.rect.height,
+            },
+            name: match candidate.features.get(SELECT_FEATURE) {
+                Some(CandidateFeature::Identity { value, .. }) => Some(value.clone()),
+                _ => None,
+            },
+            unread: cause_of(candidate),
+        })
+        .collect();
+    // #482 S1: the checks' features of every actionable instance, as the policy reads them.
+    let booleans = candidates
+        .iter()
+        .filter(|candidate| candidate.actionable)
+        .map(|candidate| {
+            let read = candidate
+                .features
+                .iter()
+                .filter(|(name, _)| name.as_str() != SELECT_FEATURE)
+                .filter_map(|(name, feature)| match feature {
+                    CandidateFeature::Boolean { value, .. } => Some((name.clone(), Some(*value))),
+                    CandidateFeature::Unknown { .. } => Some((name.clone(), None)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            (candidate.instance_index, read)
+        })
+        .collect();
     Ok(Ok(Decided {
         kind,
         clicks: candidates
@@ -984,13 +1441,16 @@ pub(crate) fn decide(
             .map(|candidate| (candidate.instance_index, click_of(candidate)))
             .collect(),
         unread,
+        instances,
+        reads,
+        booleans,
     }))
 }
 
 /// Fix 1: the kernel's decision outcome as the contract mirrors it (`TaskSelectionOutcome`,
 /// through their shared serde shape, as the run's record takes it): the evaluator's `detail`
 /// text of an unknown outcome stays out, as the record leaves it out.
-fn mirrored_outcome(outcome: &impl Serialize) -> LabResult<TaskSelectionOutcome> {
+pub(crate) fn mirrored_outcome(outcome: &impl Serialize) -> LabResult<TaskSelectionOutcome> {
     let mut value = serde_json::to_value(outcome).map_err(|error| {
         invalid(
             "validation_failed",
@@ -1018,11 +1478,27 @@ fn click_of(candidate: &ProjectedCandidate) -> RecordRect {
 }
 
 /// Why a slot's name read no known name: the identity feature's typed reason, or `missing` when
-/// the slot has no identity feature at all.
-fn unread_cause(candidate: &ProjectedCandidate) -> Option<Value> {
+/// the slot has no identity feature at all. #463 SEL-GRID G2: a `low_confidence` whose read passed
+/// the confidence and matched no alias within `max_distance` is `beyond_distance`, the cause the
+/// kernel's mapping gives that read (`CandidateIdentityDeclaration::map_ocr_with_cause`, called on
+/// the read in the dry run, `reads`), where the feature keeps its reason.
+fn unread_cause(
+    candidate: &ProjectedCandidate,
+    reads: &BTreeMap<u32, CandidateNameRead>,
+) -> Option<Value> {
     match candidate.features.get(SELECT_FEATURE) {
         Some(CandidateFeature::Identity { .. }) => None,
-        Some(CandidateFeature::Unknown { reason, .. }) => Some(json!(reason)),
+        Some(CandidateFeature::Unknown { reason, .. }) => {
+            let beyond = *reason == CandidateUnknownReason::LowConfidence
+                && reads
+                    .get(&candidate.instance_index)
+                    .is_some_and(|read| read.unread == Some(CandidateUnreadCause::BeyondDistance));
+            Some(if beyond {
+                json!(CandidateUnreadCause::BeyondDistance)
+            } else {
+                json!(reason)
+            })
+        }
         Some(_) | None => Some(json!("missing")),
     }
 }

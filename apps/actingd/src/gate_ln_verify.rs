@@ -31,7 +31,7 @@ fn closed_root(root: &Path) {
     })
     .expect("a registry without instances");
     RuntimeHost::start(
-        RuntimeHostConfig::new(root, SALT.as_bytes()).with_frame_retention_enabled(false),
+        RuntimeHostConfig::new(root, SALT.as_bytes()).with_frame_cleaner_held_for_test(),
         Arc::new(provider),
     )
     .expect("runtime host")

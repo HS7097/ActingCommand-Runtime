@@ -9,8 +9,8 @@
 //!    repository root's directory `notices` as `--notices` when it holds one;
 //! 2. the index and copy checks of the written bundle;
 //! 3. `interfaces.json` (`package` [3, 3], or [10, 10] with the notices directory, the contract
-//!    crate's `NOTICES_PACKAGE_REVISION`; validated with this build's head), beside `bundle.json`
-//!    in the zip only;
+//!    crate's `NOTICES_PACKAGE_REVISION`, or (Workflow #455 GOALS-PACK-1) [14, 14] with
+//!    `goals.json`; validated with this build's head), beside `bundle.json` in the zip only;
 //! 4. `out/<game>-resources-<sha7>.zip`, entries in ordinal order, and `out/SHA256SUMS`;
 //! 5. the zip read back into `read-back/<game>/`;
 //! 6. the installed root `installed/<game>/` (the root files beside `bundle.json` and, Workflow
@@ -22,31 +22,80 @@
 //! Nothing is deleted; a failed `package bundle` leaves its `bundle.part`.
 //!
 //! Workflow #464 P2: for `standard-pack build` ([`StepsFor::Build`]) the step is the same, and
-//! besides: `package bundle` is given `goals.json` too when the repository holds it (`--goals`);
-//! the repository's tables (`tables/<table_id>.json`, read as the Runtime reads a game root's
-//! tables) go into the zip as `tables/<file>`, listed in its `bundle.json` `tables`, and into the
-//! installed root; and `interfaces.json` declares the `package` revision the zip's content needs
-//! (`revision.rs`). For `resource verify` every byte the step writes is what it wrote before.
+//! besides: the repository's tables (`tables/<table_id>.json`, read as the Runtime reads a game
+//! root's tables) go into the zip as `tables/<file>`, listed in its `bundle.json` `tables`, and
+//! into the installed root; and `interfaces.json` declares the `package` revision the zip's
+//! content needs (`revision.rs`). For `resource verify` every byte the step writes is what it
+//! wrote before.
+//!
+//! Workflow #455 GOALS-PACK-1 (register §1.498; contracts/standard-pack-goals.md, "Who reads it"):
+//! for both rows, a repository that holds `goals.json` has it checked and carried
+//! ([`lay_goals`]): once `package bundle` wrote the bundle, the file is held to the game root it
+//! makes by the one goal check `package bundle --goals` and `standard-pack check` run (the
+//! resource tooling's `check_bundle_goals`); a refused file fails the step with every problem, as
+//! `standard_pack_root_invalid` (`game`, `path`, `standard_pack_problem`, `json_pointer`), the
+//! index and copy checks still run on the bundle without it (fix round 1), and no zip is made; an
+//! accepted one is laid beside `bundle.json` byte for byte, as `package bundle --goals` lays it,
+//! goes into the zip, the read-back and the installed root with the other root files, and is named
+//! in the counts (`goals`). `resource verify`'s `interfaces.json` then declares `package` [14, 14]
+//! (`GOALS_PACKAGE_REVISION`), the highest of 3, 10 with the notices directory and 14 with the file
+//! ([`package_revision`]; it reads no pack's content). A repository without the file is bundled
+//! and declared byte for byte as before. (Workflow #464 P2 gave `standard-pack build`'s `package
+//! bundle` the file as `--goals`, which names only the first problem of a refused one.)
+//!
+//! Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): `standard-pack build` carries
+//! the repository's `pack-catalog.json` into the zip's root, byte for byte, when the contract
+//! crate's reader takes its business part against the zip's `bundle.json` and the repository's
+//! `schedule.json` (each error fails the step, `standard_pack_root_invalid`, and the file is not
+//! carried); the zip names it among its root files (`build.json`'s `root_files`), the installed
+//! root's check reads it, and its SHA-256 is the placement's item digest. `ui.json` is carried no
+//! more: a repository that still holds one gets the warning `standard_pack_ui_retired`.
+//!
+//! Workflow #477 CV-2 fix round 1 (register §1.508): `resource verify` carries the file too, as
+//! the build does, when the repository's `schedule.json` names `catalog_business` (its rules take
+//! their business part from the file, and the installed root's check composes them with it), and
+//! its `interfaces.json` then declares the highest of what its root carries and the file's
+//! revision. A repository whose `schedule.json` does not name it is verified as before.
+//!
+//! Workflow #455 RR1 (register §1.535; contracts/standard-pack-goal-tables.md): a repository's
+//! `goal-tables.json` is checked and carried as `goals.json` is, by the same check and in the same
+//! place ([`lay_goals`]): a refused file fails the step with every problem and no zip is made; an
+//! accepted one is laid, zipped, read back and installed with the other root files and named in
+//! the counts (`goal_tables`: the game, the path and how many tables and items it declares); the
+//! zip then declares `package` 28 (`GOAL_TABLES_PACKAGE_REVISION`), as one that carries
+//! `goals.json` of version 3 does. A repository with neither file is verified as before.
+//!
+//! Workflow #455 RR4a (register §1.546; contracts/standard-pack-goal-tables.md, "Interface"): a
+//! laid `goal-tables.json` that writes `names` makes the zip declare 32
+//! (`GOAL_TABLE_NAMES_PACKAGE_REVISION`), read from its bytes by the contract crate's
+//! `goal_tables_package_revision`, which the revision table calls too; one without keeps 28.
 
 use super::revision::content_revision;
 use super::steps::{
     Applications, PackIdentity, admission_failure, declaration_invalid, developer_line,
     foreign_json, preflight, relayed,
 };
-use super::{Counts, StepRun, StepsFor, ZipCounts, path_value, pointer_value, sha256_hex};
+use super::{
+    Counts, GoalsCounts, StepRun, StepsFor, ZipCounts, path_value, pointer_value, sha256_hex,
+};
 use crate::CliError;
 use crate::codes::{ActinglabCode, BundleProblem, LayoutProblem, ReadbackProblem, VerifyStep};
 use actingcommand_contract::codes::{ContractCode, SharedCode};
-use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
+use actingcommand_contract::outcome::{IoOp, Outcome, OutcomeEnvelope, RawSource};
 use actingcommand_contract::{
-    BundleIndex, BundleMaintenance, BundleSource, NOTICES_PACKAGE_REVISION,
-    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_NOTICES_DIRECTORY,
-    STANDARD_PACK_TABLES_DIRECTORY, STANDARD_PACK_UI_FILE, StandardPackRegistry,
-    notice_relative_path, parse_standard_pack_ui, read_standard_pack_tables,
+    BundleIndex, BundleMaintenance, BundleSource, CatalogScheduleFacts,
+    GOAL_TABLES_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
+    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_RETIRED_UI_FILE,
+    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackRegistry,
+    catalog_package_revision, goal_tables_package_revision, notice_relative_path,
+    parse_standard_pack_catalog_with, read_standard_pack_tables, retired_ui_outcome,
 };
+use actingcommand_policy::standard_pack_schedule_takes_catalog;
 use actingcommand_resource_tooling::{
-    PackageBundleRequest, ResourceToolingCode, StandardPackCheckRequest, StandardPackNotices,
-    StandardPackRootFiles, check_standard_pack_root, package_bundle,
+    BundleGoalFile, BundleGoalsRequest, BundleGoalsVerdict, PackageBundleRequest,
+    ResourceToolingCode, StandardPackCheckRequest, StandardPackNotices, StandardPackRootFiles,
+    check_bundle_goals, check_standard_pack_root, package_bundle,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,15 +176,20 @@ struct BundleTally {
     zip: Option<ZipCounts>,
     /// The `package` revision the zip's `interfaces.json` declares, once it is written.
     revision: Option<u64>,
+    /// Workflow #455 GOALS-PACK-1: the repository's `goals.json`, once it was accepted and laid.
+    goals: Option<GoalsCounts>,
+    /// Workflow #455 RR1: the repository's `goal-tables.json`, once it was accepted and laid.
+    goal_tables: Option<GoalsCounts>,
 }
 
 pub(super) fn bundle(inputs: &BundleInputs<'_>) -> StepRun {
     let mut run = StepRun::start(VerifyStep::Bundle);
-    // Workflow #464 P2: `standard-pack build` carries `goals.json` too.
-    let goals = (inputs.steps_for == StepsFor::Build).then_some(STANDARD_PACK_GOALS_FILE);
+    // Workflow #455 GOALS-PACK-1: `goals.json` is a root file of both rows (Workflow #464 P2 gave
+    // it to `standard-pack build` only), checked and laid by the step itself ([`lay_goals`]);
+    // Workflow #455 RR1: so is `goal-tables.json`.
     let root_files = ROOT_FILES
         .into_iter()
-        .chain(goals)
+        .chain([STANDARD_PACK_GOALS_FILE, STANDARD_PACK_GOAL_TABLES_FILE])
         .filter(|name| is_file(&inputs.repo.join(name)))
         .collect::<Vec<_>>();
     // Workflow #444 NOTICES-3: the notices directory, found as the root files are.
@@ -150,19 +204,33 @@ pub(super) fn bundle(inputs: &BundleInputs<'_>) -> StepRun {
         bytes: tally.bytes,
         zip: tally.zip,
         root_files: root_files.iter().map(|name| (*name).to_owned()).collect(),
-        package_revision: tally.revision.unwrap_or_else(|| package_revision(notices)),
+        package_revision: tally
+            .revision
+            .unwrap_or_else(|| package_revision(notices, &root_files)),
+        goals: tally.goals,
+        goal_tables: tally.goal_tables,
     };
     run.finish()
 }
 
-/// The `package` revision the zip declares: [`PACKAGE_REVISION`], or the contract crate's
-/// `NOTICES_PACKAGE_REVISION` when the bundle carries the notices directory.
-fn package_revision(notices: bool) -> u64 {
+/// The `package` revision `resource verify`'s zip declares: the highest of [`PACKAGE_REVISION`],
+/// the contract crate's `NOTICES_PACKAGE_REVISION` when it carries the notices directory
+/// (Workflow #444 NOTICES-3), (Workflow #455 GOALS-PACK-1) `GOALS_PACKAGE_REVISION` when its root
+/// files (`root_files`) hold `goals.json` and (Workflow #455 RR1) `GOAL_TABLES_PACKAGE_REVISION`
+/// when they hold `goal-tables.json`. What its packs need is read by `standard-pack build` only
+/// (`revision.rs`).
+fn package_revision(notices: bool, root_files: &[&str]) -> u64 {
+    let mut revision = PACKAGE_REVISION;
     if notices {
-        NOTICES_PACKAGE_REVISION
-    } else {
-        PACKAGE_REVISION
+        revision = revision.max(NOTICES_PACKAGE_REVISION);
     }
+    if root_files.contains(&STANDARD_PACK_GOALS_FILE) {
+        revision = revision.max(GOALS_PACKAGE_REVISION);
+    }
+    if root_files.contains(&STANDARD_PACK_GOAL_TABLES_FILE) {
+        revision = revision.max(GOAL_TABLES_PACKAGE_REVISION);
+    }
+    revision
 }
 
 /// The step's work. A failure it cannot go on after is the error; the others are recorded as
@@ -210,21 +278,32 @@ fn lay_out(
             display_layout: root_file("display-layout.json"),
             loading: root_file(LOADING_FILE),
             notices: notices.then(|| inputs.repo.join(STANDARD_PACK_NOTICES_DIRECTORY)),
-            // Workflow #455 G-R1 (register §1.356): `resource verify` does not pass `goals.json`
-            // and declares no `package` 12 (`goals.json` is none of its root files); the packer of
-            // a bundle that carries it declares [12, 12], since Workflow #463 V1 fix round 3
-            // (register §1.378) [14, 14], the revision of version 2. Workflow #464 P2:
-            // `standard-pack build` passes it, and its revision is computed from the content.
-            goals: root_file(STANDARD_PACK_GOALS_FILE),
+            // Workflow #455 GOALS-PACK-1: `goals.json` is checked and laid by the step once the
+            // bundle is written ([`lay_goals`]), so that a refused file names every problem;
+            // `--goals` would name its first only. Workflow #455 RR1: `goal-tables.json` the same
+            // way.
+            goals: None,
+            goal_tables: None,
         },
     })
     .map_err(|error| lab_failure(&error))?;
     for warning in response.warnings {
         run.warn(warning);
     }
+    // Workflow #455 GOALS-PACK-1: a refused `goals.json` fails the step; the index and copy checks
+    // still run, on the bundle without it, so that one run names every error of the step, and
+    // then the step stops before any zip is made (fix round 1). Workflow #455 RR1: so does a
+    // refused `goal-tables.json`.
+    let refused = lay_goals(inputs.repo, root_files, &bundle_dir, run, tally)?;
+    let goals_refused = !refused.is_empty();
+    let laid_root_files = root_files
+        .iter()
+        .copied()
+        .filter(|name| !refused.contains(name))
+        .collect::<Vec<_>>();
     let index = check_index(
         inputs,
-        root_files,
+        &laid_root_files,
         notices,
         &maintenance,
         &response.index,
@@ -234,6 +313,9 @@ fn lay_out(
     tally.packs = index.packs.len();
     tally.files = index.packs.iter().map(|pack| pack.file_count).sum();
     tally.bytes = index.packs.iter().map(|pack| pack.byte_count).sum();
+    if goals_refused {
+        return Ok(());
+    }
 
     // The zip: the bundle directory and interfaces.json, entries in ordinal order.
     let game = index.game.clone();
@@ -256,11 +338,17 @@ fn lay_out(
         // The bundle root check named it already; the zip cannot hold a second one.
         return Ok(());
     }
-    // Workflow #464 P2: `standard-pack build` carries the repository's tables; fix round 1: and
-    // its `ui.json`, checked against the zip's `bundle.json`.
+    // Workflow #464 P2: `standard-pack build` carries the repository's tables; Workflow #477 PC-1:
+    // and its `pack-catalog.json`, read against the zip's `bundle.json` (fix round 1 carried
+    // `ui.json`, which nothing reads any more).
+    let mut carried_catalog = false;
     if inputs.steps_for == StepsFor::Build {
         carry_tables(inputs.repo, &game, &mut entries, run)?;
-        carry_ui(inputs.repo, &game, &mut entries, run)?;
+        carried_catalog = carry_catalog(inputs.repo, &game, &mut entries, run)?;
+    } else if switched_root(inputs.repo)? {
+        // Workflow #477 CV-2 fix round 1: `resource verify` carries the catalog of a root whose
+        // rules take their business part from it, which the installed root's check composes with.
+        carried_catalog = carry_catalog(inputs.repo, &game, &mut entries, run)?;
     }
     // Workflow #444 NOTICES-3: what the check of the installed root must count of the notices
     // directory the zip carries; nothing without it.
@@ -275,9 +363,25 @@ fn lay_out(
             bytes: files.iter().sum(),
         }
     });
-    // Workflow #464 P2: `standard-pack build` declares the revision its content needs.
+    // Workflow #464 P2: `standard-pack build` declares the revision its content needs; Workflow
+    // #455 GOALS-PACK-1: `resource verify` the highest of what its root carries (Workflow #477 CV-2
+    // fix round 1: a switched root's catalog's too).
+    // Workflow #455 RR4a: and its `goal-tables.json`'s, 32 when the file writes `names`, read from
+    // the laid file's bytes by the one function the revision table calls.
     let revision = match inputs.steps_for {
-        StepsFor::Verify => package_revision(notices),
+        StepsFor::Verify => {
+            let carried = package_revision(notices, root_files);
+            let catalog = entries
+                .get(STANDARD_PACK_CATALOG_FILE)
+                .map_or(carried, |bytes| {
+                    carried.max(catalog_package_revision(bytes))
+                });
+            entries
+                .get(STANDARD_PACK_GOAL_TABLES_FILE)
+                .map_or(catalog, |bytes| {
+                    catalog.max(goal_tables_package_revision(bytes))
+                })
+        }
         StepsFor::Build => content_revision(&entries),
     };
     tally.revision = Some(revision);
@@ -392,8 +496,10 @@ fn lay_out(
         Err(error) => run.fail(lab_failure(&error)),
         Ok(checked) => {
             let read_root_files = checked.root_files.iter().copied().collect::<BTreeSet<_>>();
+            // Workflow #477 PC-1: with the package declaration the build carried.
             let expected = std::iter::once("bundle.json")
                 .chain(root_files.iter().copied())
+                .chain(carried_catalog.then_some(STANDARD_PACK_CATALOG_FILE))
                 .collect::<BTreeSet<_>>();
             if read_root_files != expected
                 || checked.pack_count != index.packs.len()
@@ -452,6 +558,67 @@ fn read_maintenance(repo: &Path) -> Result<Vec<BundleMaintenance>, Outcome> {
         .map_err(|error| declaration_invalid("maintenance.json", foreign_json(&error.to_string())))
 }
 
+/// Workflow #455 GOALS-PACK-1 (register §1.498; contracts/standard-pack-goals.md, "Who reads it"):
+/// the repository `repo`'s `goals.json` held to the game root the bundle written into
+/// `bundle_dir` makes, by the resource tooling's `check_bundle_goals`, which runs the reader and the
+/// check `standard-pack check` and `package bundle --goals` run (called, not copied). A refused
+/// file: each of its problems fails the step, `standard_pack_root_invalid` with `game`, `path`,
+/// `standard_pack_problem` and `json_pointer`, in file order, and the answer is `false`. An
+/// accepted one: its bytes as the check read them are laid beside `bundle.json`, as `package bundle
+/// --goals` lays them, the counts name it, and the answer is `true`. A bundle, a root file or a
+/// package the check cannot read is the step's error. Workflow #455 RR1: `goal-tables.json` too,
+/// both held by the one call of the check when `root_files` (the repository's) holds them; the
+/// answer is the names of the files refused (empty: every file it holds is laid).
+fn lay_goals(
+    repo: &Path,
+    root_files: &[&'static str],
+    bundle_dir: &Path,
+    run: &mut StepRun,
+    tally: &mut BundleTally,
+) -> Result<Vec<&'static str>, Outcome> {
+    let held = |name: &str| root_files.contains(&name).then(|| repo.join(name));
+    let request = BundleGoalsRequest {
+        bundle: bundle_dir.to_owned(),
+        goals: held(STANDARD_PACK_GOALS_FILE),
+        goal_tables: held(STANDARD_PACK_GOAL_TABLES_FILE),
+    };
+    if request.goals.is_none() && request.goal_tables.is_none() {
+        return Ok(Vec::new());
+    }
+    let checked = check_bundle_goals(&request).map_err(|error| lab_failure(&error))?;
+    let mut refused = Vec::new();
+    for (name, file) in [
+        (STANDARD_PACK_GOALS_FILE, checked.goals),
+        (STANDARD_PACK_GOAL_TABLES_FILE, checked.goal_tables),
+    ] {
+        let Some(BundleGoalFile { bytes, verdict }) = file else {
+            continue;
+        };
+        match verdict {
+            BundleGoalsVerdict::Refused(problems) => {
+                for problem in problems {
+                    run.fail(problem);
+                }
+                refused.push(name);
+            }
+            BundleGoalsVerdict::Accepted(entries) => {
+                write_new(&bundle_dir.join(name), &bytes)?;
+                let counts = Some(GoalsCounts {
+                    game: checked.game.clone(),
+                    path: name.to_owned(),
+                    entries,
+                });
+                if name == STANDARD_PACK_GOALS_FILE {
+                    tally.goals = counts;
+                } else {
+                    tally.goal_tables = counts;
+                }
+            }
+        }
+    }
+    Ok(refused)
+}
+
 /// Workflow #464 P2: the tables of the repository `repo` (`tables/<table_id>.json` at its root,
 /// read as the Runtime reads a game root's tables, `read_standard_pack_tables`) carried into the
 /// zip's `entries` of `game` as `tables/<file>`, byte for byte, and listed in its `bundle.json`
@@ -506,22 +673,31 @@ fn carry_tables(
     Ok(())
 }
 
-/// Workflow #464 P2 fix round 1: the repository `repo`'s `ui.json`, a root file of the standard
-/// package root (contracts/package-reference.md, "Standard package root") that `place` places and
-/// sets aside when a zip carries none, carried into the zip's `entries` of `game` byte for byte
-/// when its reader, `parse_standard_pack_ui`, takes it against the zip's `bundle.json`. Each
-/// violation of a refused file fails the step as `standard_pack_root_invalid` (`game`, `path`,
-/// `standard_pack_problem`, `json_pointer`), and the file is not carried; a repository without the
-/// file leaves the entries as they are.
-fn carry_ui(
+/// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): the repository `repo`'s
+/// `pack-catalog.json`, a root file of the standard package root (contracts/package-reference.md,
+/// "Standard package root") that `place` places and sets aside when a zip carries none, carried
+/// into the zip's `entries` of `game` byte for byte when its reader,
+/// `parse_standard_pack_catalog_with`, takes its business part against the zip's `bundle.json`
+/// and the pools the repository's `schedule.json` declares (none without the file; Workflow #477
+/// CV-1: and, of version 2, its rules and valuations). Each error of a refused file fails the step
+/// as `standard_pack_root_invalid` (`game`, `path`, `standard_pack_problem`, `json_pointer`), and
+/// the file is not carried; its display defects are the installed root's check's warnings. A
+/// repository without the file leaves the entries as they are. A repository that still holds
+/// `ui.json` (Workflow #464 P2 fix round 1 carried it) gets the warning `standard_pack_ui_retired`:
+/// the zip never carries it. Answers whether the file was carried.
+fn carry_catalog(
     repo: &Path,
     game: &str,
     entries: &mut BTreeMap<String, Vec<u8>>,
     run: &mut StepRun,
-) -> Result<(), Outcome> {
-    let path = repo.join(STANDARD_PACK_UI_FILE);
+) -> Result<bool, Outcome> {
+    let retired = repo.join(STANDARD_PACK_RETIRED_UI_FILE);
+    if is_file(&retired) {
+        run.warn(retired_ui_outcome(game, &retired));
+    }
+    let path = repo.join(STANDARD_PACK_CATALOG_FILE);
     if !is_file(&path) {
-        return Ok(());
+        return Ok(false);
     }
     let bytes = fs::read(&path)
         .map_err(|error| read_failed(&path, &error, BundleProblem::RootFileDiffers))?;
@@ -529,9 +705,18 @@ fn carry_ui(
         .get(STANDARD_PACK_BUNDLE_FILE)
         .and_then(|index| StandardPackRegistry::from_bundle_bytes(index, game).ok())
         .ok_or_else(|| mismatch(STANDARD_PACK_BUNDLE_FILE, BundleProblem::IndexSchema))?;
-    match parse_standard_pack_ui(&bytes, game, &registry) {
+    // `package bundle` already composed the repository's `schedule.json`, so its reader takes it.
+    // Workflow #477 CV-1: its pools and, of a version 2 file, its rules and valuations.
+    let schedule_path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+    let schedule = is_file(&schedule_path)
+        .then(|| fs::read(&schedule_path))
+        .transpose()
+        .map_err(|error| read_failed(&schedule_path, &error, BundleProblem::RootFileDiffers))?;
+    let facts = CatalogScheduleFacts::from_schedule_bytes(schedule.as_deref());
+    match parse_standard_pack_catalog_with(&bytes, game, &registry, facts.as_ref()) {
         Ok(_) => {
-            entries.insert(STANDARD_PACK_UI_FILE.to_owned(), bytes);
+            entries.insert(STANDARD_PACK_CATALOG_FILE.to_owned(), bytes);
+            Ok(true)
         }
         Err(issues) => {
             for issue in issues {
@@ -543,9 +728,24 @@ fn carry_ui(
                         .json_pointer(pointer_value(&issue.pointer)),
                 );
             }
+            Ok(false)
         }
     }
-    Ok(())
+}
+
+/// Workflow #477 CV-2 fix round 1 (register §1.508): whether the repository `repo`'s
+/// `schedule.json` names `catalog_business`, so that its rules take their business part from
+/// `pack-catalog.json` and `resource verify`'s zip carries that file as `standard-pack build`'s
+/// does ([`carry_catalog`]). A repository without the file, or with one its reader refuses (which
+/// `package bundle` refused already), is not.
+fn switched_root(repo: &Path) -> Result<bool, Outcome> {
+    let path = repo.join(STANDARD_PACK_SCHEDULE_FILE);
+    if !is_file(&path) {
+        return Ok(false);
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| read_failed(&path, &error, BundleProblem::RootFileDiffers))?;
+    Ok(standard_pack_schedule_takes_catalog(&bytes))
 }
 
 /// The index and copy checks (`bundle.ps1:316-380`); every difference is recorded. `notices`:
@@ -754,17 +954,26 @@ fn write_zip(path: &Path, entries: &BTreeMap<String, Vec<u8>>) -> Result<(), Out
 }
 
 /// A failure of `package bundle` or `standard-pack check` as an outcome, caused by the
-/// admission's code where the refusal carries one.
+/// admission's code where the refusal carries one; else (the coordinator's ruling of 12-08 on the
+/// Lab's gaps, second slice, fix round 1) by the refusal's own outcome where it carries one
+/// (`details.outcome`: of `standard-pack check`'s refusal, its first problem with its values, the
+/// package, its `control.json` and the pointer of the declaration), so the report's JSON says
+/// what was refused and not its code alone.
 fn lab_failure(error: &CliError) -> Outcome {
     developer_line(VerifyStep::Bundle, error);
     let outcome = relayed(error);
-    match error
-        .details
-        .as_ref()
+    let details = error.details.as_ref();
+    if let Some(code) = details
         .and_then(|details| details.get("code"))
         .and_then(serde_json::Value::as_str)
     {
-        Some(code) => outcome.caused_by(Outcome::relayed(code)),
+        return outcome.caused_by(Outcome::relayed(code));
+    }
+    match details
+        .and_then(|details| details.get("outcome"))
+        .and_then(|envelope| serde_json::from_value::<OutcomeEnvelope>(envelope.clone()).ok())
+    {
+        Some(envelope) => outcome.caused_by(envelope.into_outcome()),
         None => outcome,
     }
 }

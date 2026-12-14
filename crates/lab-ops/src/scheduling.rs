@@ -10,12 +10,30 @@
 //!   it read (`SchedulingPauseExpectation`);
 //! - `offset` (`actingctl task-offset`): one manual priority offset through the ordinary fact
 //!   publication, `PublishFacts` (Workflow #308 slice 4a-2).
+//!
+//! #463 S1-7 (`contracts/lab-recording.md`, "A recording holds its instance"): the hold of a
+//! recording, which the Lab's `record` commands take and release through these: `record start`
+//! reads the pause the instance shows ([`instance_pause_reason`]) and, when it shows none, writes
+//! its session header naming its own hold and then pauses the instance's scheduling as `pause`
+//! does ([`pause_for_recording`]; fix round 2: the header first, so that a start that is killed in
+//! the drain leaves a header that names the pause); #480 PG-2a: a pause the Runtime refused left
+//! no pause, and of a pause that failed in a stage the status tells whether one stands
+//! ([`failed_pause`]). The end of the recording resumes only the pause that shows its reason,
+//! found by that reason as the rescue module's `release_own` finds its own
+//! ([`release_recording_hold`]), and each `--record` press or application operation reads whether
+//! the instance is held ([`instance_scheduling_paused`]).
 
+use crate::codes::ActingctlCode;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    EventId, FactObservation, FactRecord, FactScope, OwnerEpoch, RuntimeResult, SanitizationError,
-    SchedulingPauseExpectation, SchedulingPauseReason, SchedulingPauseScope,
+    EventId, FactObservation, FactRecord, FactScope, InstancePauseStage, InstancePauseState,
+    OwnerEpoch, PauseObstacle, RuntimeControlPlaneStatus, RuntimeReceipt, RuntimeReceiptState,
+    RuntimeResult, SanitizationError, SchedulingPauseExpectation, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
+use actingcommand_runtime_client::{
+    RuntimeClient, RuntimeClientError, SchedulingPauseAnswer, SchedulingResumeAnswer,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +47,9 @@ pub const CLI_DRAIN_TIMEOUT_MS: u64 = 60_000;
 pub const MCP_PAUSE_REASON: &str = "mcp.pause";
 pub const MCP_DRAIN_TIMEOUT_S: u64 = 60;
 pub const MCP_MAX_DRAIN_TIMEOUT_S: u64 = 600;
+/// The drain of the Lab's `pause` row when none is given (the operation table's `drain` default,
+/// 300 s); #463 S1-7: a recording's hold waits as that pause waits.
+pub const LAB_PAUSE_DRAIN_TIMEOUT_MS: u64 = 300_000;
 /// `source_detector` of the priority offsets `offset` publishes.
 const TASK_OFFSET_DETECTOR: &str = "actingctl.task-offset";
 
@@ -44,7 +65,8 @@ pub fn pause_scope(instance_alias: Option<String>) -> SchedulingPauseScope {
 // named, went with the provenance before a write.
 
 /// `pause`: scheduling paused on `scope` for `reason`, an instance's runs drained within
-/// `drain_timeout_ms`; the Runtime's result.
+/// `drain_timeout_ms`; the Runtime's result. #480 PG-2c: a person's pause (`stand`), as
+/// the Lab's `pause` and its MCP tool send it.
 pub fn pause(
     client: &RuntimeClient,
     scope: SchedulingPauseScope,
@@ -52,6 +74,19 @@ pub fn pause(
     drain_timeout_ms: u64,
 ) -> Result<RuntimeResult, RuntimeClientError> {
     client.pause_scheduling(scope, reason, drain_timeout_ms)
+}
+
+/// #480 PG-2c (register §1.472; `contracts/scheduling-pause.md`, "Two modes"): the Lab's `pause`
+/// row (its command line and `ac_pause`): a person's or an agent's pause, `stand` always, with the
+/// receipt's outcome, whose cause says when the pause answered before its instance was quiet
+/// (`scheduling_pause_standing`) or a shutdown or a resume ended its stages.
+pub fn pause_standing(
+    client: &RuntimeClient,
+    scope: SchedulingPauseScope,
+    reason: SchedulingPauseReason,
+    drain_timeout_ms: u64,
+) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
+    client.pause_scheduling_as(scope, reason, drain_timeout_ms, SchedulingPauseMode::Stand)
 }
 
 /// MCP's answer of a pause: `{paused, owner_epoch}`, the epoch `resume` expects back.
@@ -76,9 +111,199 @@ pub fn resume_expected(
     client.resume_scheduling_expected(scope, expected)
 }
 
+/// #480 PG-2d (register §1.481; `contracts/scheduling-pause.md`, "Resume"): the Lab's `resume` row
+/// (its command line and `ac_resume`): [`resume`] with the receipt's outcome, whose cause says when
+/// the Runtime ran no reconnect, one of two: it lifted a person's pause that was not quiet yet
+/// (`scheduling_resume_without_reconnect`), or (Workflow #479 F-2) the instance's device system has
+/// no backend in this build, an iOS handset (`scheduling_resume_without_backend`).
+pub fn resume_as(
+    client: &RuntimeClient,
+    scope: SchedulingPauseScope,
+) -> Result<SchedulingResumeAnswer, RuntimeClientError> {
+    client.resume_scheduling_as(scope)
+}
+
+/// #480 PG-2d: [`resume_expected`] with the receipt's outcome, for the Lab's `resume` row.
+pub fn resume_expected_as(
+    client: &RuntimeClient,
+    scope: SchedulingPauseScope,
+    expected: SchedulingPauseExpectation,
+) -> Result<SchedulingResumeAnswer, RuntimeClientError> {
+    client.resume_scheduling_expected_as(scope, expected)
+}
+
+/// #479 PERSON fix round 1 (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"): the
+/// Lab's `resume` row given `dealt_with`, a person's word that the page the instance waits on is
+/// dealt with: [`resume_as`], or with `expected` [`resume_expected_as`], whose request also ends the
+/// instance's wait for a person. No tool's own release of its hold sends it.
+pub fn resume_dealt_with_as(
+    client: &RuntimeClient,
+    scope: SchedulingPauseScope,
+    expected: Option<SchedulingPauseExpectation>,
+) -> Result<SchedulingResumeAnswer, RuntimeClientError> {
+    client.resume_scheduling_dealt_with_as(scope, expected)
+}
+
 /// MCP's answer of a resume: `{resumed}`.
 pub fn resumed_answer(resumed: &RuntimeResult) -> Value {
     json!({"resumed": resumed})
+}
+
+/// #463 S1-7: `record start`'s status read on `client`: the reason of the pause it shows on the
+/// instance `alias`, or none. A status the Runtime refuses, or does not answer, is the error.
+pub fn instance_pause_reason(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<Option<SchedulingPauseReason>, RuntimeClientError> {
+    let status = client.status()?;
+    Ok(instance_pause(&status, alias).map(|pause| pause.pause_reason.clone()))
+}
+
+/// #463 S1-7: `record start`'s pause of the instance `alias` on `client` for the recording's own
+/// reason `hold`, with the `pause` row's drain ([`LAB_PAUSE_DRAIN_TIMEOUT_MS`]): the answer waits
+/// for a run in flight to end (the client waits for the receipt the drain, the pause's checkpoint
+/// grace and its IO timeout, with no shorter bound of its own). The Runtime's result. #480 PG-2c: a
+/// tool's hold, so `quiet_or_lift`, set here and never a parameter: the instance quiet within that
+/// time, or the pause fails and is lifted (a shutdown too), so `scheduling_pause_kept_at_shutdown`
+/// never answers it. HOLD-WAIT: the hold asks no run to stop; a run still in flight at the end of
+/// that time fails it `scheduling_pause_drain_incomplete` (`count` the runs) and goes on, nothing
+/// held. Fix round 1 (item 9): the result with its receipt's outcome, which the hold reads
+/// ([`answered_unquiet`]).
+pub fn pause_for_recording(
+    client: &RuntimeClient,
+    alias: &str,
+    hold: SchedulingPauseReason,
+) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
+    client.pause_scheduling_as(
+        pause_scope(Some(alias.to_owned())),
+        hold,
+        LAB_PAUSE_DRAIN_TIMEOUT_MS,
+        SchedulingPauseMode::QuietOrLift,
+    )
+}
+
+/// #480 PG-2c fix round 1 (item 9): whether a tool's hold's pause, answered Completed, did not get
+/// its instance quiet: its receipt's outcome has a cause under its success code (one of the
+/// informing causes `scheduling_pause_standing`, `scheduling_pause_kept_at_shutdown`,
+/// `scheduling_pause_lifted_by_resume`, which only a person's pause, `stand`, is given). With
+/// `quiet_or_lift` a Runtime never answers so; a hold that meets it fails as its other failures of
+/// its pause do. Decided by the presence of a cause, never by its code.
+pub fn answered_unquiet(answer: &SchedulingPauseAnswer) -> bool {
+    !answer.outcome.causes().is_empty()
+}
+
+/// #480 PG-2c fix round 2 (item 3; one code, one cause): the failure of a tool's hold whose pause
+/// was answered before its instance was quiet ([`answered_unquiet`]), `None` for a quiet answer:
+/// `scheduling_hold_not_quiet`, an error that refuses the hold, whose values are what the receipt
+/// said and nothing else: `receipt_cause` the code of its cause, `pause_stage` and `in_the_way` as
+/// that cause carried them (each left out where the cause carried none this build reads).
+pub fn hold_not_quiet(answer: &SchedulingPauseAnswer) -> Option<Outcome> {
+    let cause = answer.outcome.causes().first()?.outcome();
+    let mut failure = Outcome::new(ActingctlCode::SchedulingHoldNotQuiet);
+    if let Some(code) = cause.code().registered() {
+        failure = failure.receipt_cause(code);
+    }
+    if let Some(stage) = cause
+        .value("pause_stage")
+        .and_then(|stage| serde_json::from_value::<InstancePauseStage>(stage.clone()).ok())
+    {
+        failure = failure.pause_stage(stage);
+    }
+    if let Some(in_the_way) = cause
+        .value("in_the_way")
+        .and_then(|words| serde_json::from_value::<Vec<PauseObstacle>>(words.clone()).ok())
+    {
+        failure = failure.in_the_way(in_the_way);
+    }
+    Some(failure)
+}
+
+/// #480 PG-2a: what the failure of a pause says about the pause, by the Runtime's own receipt of
+/// it, which the client keeps as the received one, and that receipt's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailedPause {
+    /// The receipt is `Denied`: by the pause's rules (`contracts/scheduling-pause.md`) the Runtime
+    /// denies a pause only before its gate closes (the request's own checks, an instance that is
+    /// unknown or a fixture's, `scheduling_already_paused`); every failure after that is `Failed`,
+    /// a poisoned request included. The request changed nothing, and no pause of it stands.
+    Refused,
+    /// The receipt is `Failed`: a stage of the pause failed, which lifts the gate it closed (the
+    /// recording's hold is `quiet_or_lift` since #480 PG-2c, so no shutdown keeps it), but a
+    /// poisoned lift may leave it. Whether a pause stands is not in the receipt: the status tells.
+    Failed,
+    /// No receipt of the Runtime's (the connection lost, the wait for the receipt ended, a receipt
+    /// that did not match the request): whether the pause was made is not known.
+    Unanswered,
+}
+
+/// #480 PG-2a (in the place of fix round 2's `pause_refused`, which took every received receipt
+/// for a pause that left nothing): what the failure `error` of a pause says about it, by the state
+/// of the receipt it carries ([`FailedPause`]).
+pub fn failed_pause(error: &RuntimeClientError) -> FailedPause {
+    match error.received_receipt().map(RuntimeReceipt::state) {
+        Some(RuntimeReceiptState::Denied) => FailedPause::Refused,
+        Some(_) => FailedPause::Failed,
+        None => FailedPause::Unanswered,
+    }
+}
+
+/// #463 S1-7: what the release of a recording's own hold did.
+#[derive(Debug)]
+pub enum RecordingHoldReleased {
+    /// The instance's pause that showed the hold's reason was resumed by the pause it showed: the
+    /// Runtime's result.
+    Resumed(Box<RuntimeResult>),
+    /// No pause of the instance showed the hold's reason: the reason of the pause it showed
+    /// instead (another party's), or none. Nothing was sent.
+    Gone(Option<SchedulingPauseReason>),
+}
+
+/// #463 S1-7: the release of the recording's own hold `hold` on the instance `alias`, as the
+/// rescue module's `release_own` releases its own: one status read; only the instance's pause
+/// that shows exactly `hold` is resumed, by the pause it shows now (that owner epoch, that
+/// revision: the Runtime's restore numbers every pause anew, so a remembered revision is not
+/// enough); a pause with another reason, or none, is left as it is. A status or resume the
+/// Runtime refuses, or does not answer, is the error: the hold stays.
+pub fn release_recording_hold(
+    client: &RuntimeClient,
+    alias: &str,
+    hold: &SchedulingPauseReason,
+) -> Result<RecordingHoldReleased, RuntimeClientError> {
+    let status = client.status()?;
+    let shown = instance_pause(&status, alias);
+    let Some(pause) = shown.filter(|pause| pause.pause_reason == *hold) else {
+        return Ok(RecordingHoldReleased::Gone(
+            shown.map(|pause| pause.pause_reason.clone()),
+        ));
+    };
+    let expected = SchedulingPauseExpectation {
+        owner_epoch: status.owner_epoch(),
+        revision: pause.revision,
+    };
+    resume_expected(client, pause_scope(Some(alias.to_owned())), expected)
+        .map(|resumed| RecordingHoldReleased::Resumed(Box::new(resumed)))
+}
+
+/// #463 S1-7: whether one status read shows the scheduling of the instance `alias` paused: its
+/// own pause, or the global pause.
+pub fn instance_scheduling_paused(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<bool, RuntimeClientError> {
+    let status = client.status()?;
+    Ok(status.scheduling_pause().is_some() || instance_pause(&status, alias).is_some())
+}
+
+/// The pause the status `status` shows on the instance `alias`, if any.
+fn instance_pause<'a>(
+    status: &'a RuntimeControlPlaneStatus,
+    alias: &str,
+) -> Option<&'a InstancePauseState> {
+    status
+        .instances()
+        .iter()
+        .find(|instance| instance.instance_alias() == alias)
+        .and_then(|instance| instance.pause())
 }
 
 /// Why `offset` published nothing.

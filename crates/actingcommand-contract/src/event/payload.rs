@@ -148,6 +148,16 @@ impl Sha256Fingerprint {
         &self.0
     }
 
+    /// Workflow #479 F-2: a fingerprint made before and kept, an iOS handset's device key from
+    /// the private binding file (made by `acib` under the installation's own secret, by the
+    /// function of [`SecretField::DeviceSerial`]): `sha256:` and 64 lowercase hexadecimal digits,
+    /// as a stored fingerprint is read back.
+    pub fn stored(candidate: impl Into<String>) -> Result<Self, SanitizationError> {
+        let fingerprint = Self(candidate.into());
+        fingerprint.validate_stored()?;
+        Ok(fingerprint)
+    }
+
     fn validate_for(&self, original: &str) -> Result<(), SanitizationError> {
         validate_fingerprint(&self.0, original)
     }
@@ -930,10 +940,18 @@ pub enum OwnerResourceDisposition {
     Unconfirmed,
 }
 
-/// Text a third party produced (a backend's output, an OS or store error message), bounded to
-/// 1 KiB. Ledger revision 3 carries it as `raw_text` on a `foreign_*` link of the failure's
-/// outcome ([`LifecycleNativeDetail::outcome`]), with its declared sensitivity; only the typed
-/// ADB recovery evidence still holds it as a member (B5 moves device evidence to links).
+/// Text a third party produced (a backend's output, an OS or store error message), cleaned as
+/// it is made ([`Self::new`], which [`Self::bounded`] takes): at most its first 1 KiB is kept; a
+/// control character other than `\n` `\r` `\t` becomes U+FFFD; from the first word that marks a
+/// secret (`authorization:`, `token=`, ...) on, the text is dropped and `[redacted]` put in its
+/// place, a word that control characters split counting too (one found with the text's ANSI CSI
+/// sequences and other refused control characters taken out, the text dropped from where its
+/// first letter stood); and it ends within 1 KiB on a character boundary. `truncated` is set when
+/// a byte was dropped. A text [`Self::validate`] takes as it is stays byte for byte; a value read
+/// back from a record is not cleaned. Ledger revision 3 carries it as `raw_text` on a `foreign_*`
+/// link of the failure's outcome ([`LifecycleNativeDetail::outcome`]), with its declared
+/// sensitivity; only the typed ADB recovery evidence still holds it as a member (B5 moves device
+/// evidence to links).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifecycleNativeDetail {
@@ -969,6 +987,7 @@ impl std::fmt::Debug for LifecycleNativeDetail {
 }
 
 impl LifecycleNativeDetail {
+    /// `text`'s first 1 KiB as a native detail ([`Self::new`]); none for an empty text.
     pub fn bounded(text: &str) -> Option<Self> {
         if text.is_empty() {
             return None;
@@ -980,9 +999,12 @@ impl LifecycleNativeDetail {
         Some(Self::new(&text[..end], end < text.len()))
     }
 
+    /// `text` cleaned as the type says, `truncated` kept and set when cleaning dropped a byte. An
+    /// empty text stays empty (no detail passes [`Self::validate`] empty).
     pub fn new(text: impl Into<String>, truncated: bool) -> Self {
+        let (text, truncated) = cleaned_native_text(text.into(), truncated);
         Self {
-            text: text.into(),
+            text,
             truncated,
             declared_sensitivity: Sensitivity::Sensitive,
             source: NativeTextSource::Other,
@@ -1051,23 +1073,11 @@ impl LifecycleNativeDetail {
         let lower = self.text.to_ascii_lowercase();
         if self.text.is_empty()
             || self.text.len() > MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES
-            || self
-                .text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || self.text.chars().any(refused_native_control)
             || self.declared_sensitivity < Sensitivity::Sensitive
-            || [
-                "authorization:",
-                "bearer ",
-                "password=",
-                "password:",
-                "secret=",
-                "secret:",
-                "token=",
-                "token:",
-            ]
-            .iter()
-            .any(|marker| lower.contains(marker))
+            || NATIVE_DETAIL_SECRET_MARKERS
+                .iter()
+                .any(|marker| lower.contains(marker))
         {
             return Err(SanitizationError::new(
                 SanitizationCode::InvalidLifecycleNativeDetail,
@@ -1077,6 +1087,151 @@ impl LifecycleNativeDetail {
         Ok(())
     }
 }
+
+/// The words after which a third party's text may hold a secret, matched ASCII
+/// case-insensitively: [`LifecycleNativeDetail::validate`] refuses a text that holds one, and
+/// [`LifecycleNativeDetail::new`] drops a text from the first of them on. The one table of both.
+const NATIVE_DETAIL_SECRET_MARKERS: [&str; 8] = [
+    "authorization:",
+    "bearer ",
+    "password=",
+    "password:",
+    "secret=",
+    "secret:",
+    "token=",
+    "token:",
+];
+
+/// What [`LifecycleNativeDetail::new`] puts where it dropped a text from a secret's word on.
+const NATIVE_DETAIL_REDACTED: &str = "[redacted]";
+
+/// A control character a native detail does not hold: any but `\n`, `\r` and `\t`.
+fn refused_native_control(character: char) -> bool {
+    character.is_control() && !matches!(character, '\n' | '\r' | '\t')
+}
+
+/// The longest start of `text` of at most `limit` bytes that ends on a character boundary.
+fn native_text_prefix(text: &str, limit: usize) -> usize {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// NATIVE-DETAIL: `text` as [`LifecycleNativeDetail::new`] keeps it, and whether a byte of it is
+/// missing (`truncated` kept). Its first 1 KiB is read, so a secret's word past it goes with the
+/// rest; from the first such word in it on ([`native_secret_start`]) the text is dropped (the word
+/// starts on a character boundary: it is ASCII and ASCII lowercasing moves no byte); a refused
+/// control character becomes U+FFFD; and the text, the placeholder whole after it, ends within
+/// 1 KiB. A text the check takes is returned as it came.
+fn cleaned_native_text(mut text: String, mut truncated: bool) -> (String, bool) {
+    let read = native_text_prefix(&text, MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES);
+    if read < text.len() {
+        text.truncate(read);
+        truncated = true;
+    }
+    let secret = native_secret_start(&text);
+    if let Some(start) = secret {
+        text.truncate(start);
+        truncated = true;
+    }
+    if text.chars().any(refused_native_control) {
+        text = text
+            .chars()
+            .map(|character| {
+                if refused_native_control(character) {
+                    char::REPLACEMENT_CHARACTER
+                } else {
+                    character
+                }
+            })
+            .collect();
+    }
+    let room = if secret.is_some() {
+        MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES - NATIVE_DETAIL_REDACTED.len()
+    } else {
+        MAX_DIAGNOSTIC_DETAIL_MESSAGE_BYTES
+    };
+    let kept = native_text_prefix(&text, room);
+    if kept < text.len() {
+        text.truncate(kept);
+        truncated = true;
+    }
+    if secret.is_some() {
+        text.push_str(NATIVE_DETAIL_REDACTED);
+    }
+    (text, truncated)
+}
+
+/// Where the first secret's word of `text` starts, if it holds one: the first word of the table as
+/// [`LifecycleNativeDetail::validate`] finds it in the text itself and, when the text holds a
+/// refused control character, the first one in its skeleton ([`native_text_skeleton`]), which
+/// starts where its first byte stood in the text; the earlier of the two. A word that control
+/// characters split (a NUL inside it, UTF-16 read as UTF-8, a colour sequence inside or around it)
+/// is so a word too. A text without a refused control character is its own skeleton: only the
+/// text itself is read.
+fn native_secret_start(text: &str) -> Option<usize> {
+    let itself = first_native_secret_word(&text.to_ascii_lowercase());
+    if !text.chars().any(refused_native_control) {
+        return itself;
+    }
+    let (skeleton, stood_at) = native_text_skeleton(text);
+    let skeletal =
+        first_native_secret_word(&skeleton.to_ascii_lowercase()).map(|start| stood_at[start]);
+    itself.into_iter().chain(skeletal).min()
+}
+
+/// Where the first word of the table starts in `lower`, an ASCII-lowercased text.
+fn first_native_secret_word(lower: &str) -> Option<usize> {
+    NATIVE_DETAIL_SECRET_MARKERS
+        .iter()
+        .filter_map(|marker| lower.find(marker))
+        .min()
+}
+
+/// `text` without its ANSI CSI sequences ([`ansi_csi_length`]) and its other refused control
+/// characters, and where each byte of it stood in `text`.
+fn native_text_skeleton(text: &str) -> (String, Vec<usize>) {
+    let mut skeleton = String::with_capacity(text.len());
+    let mut stood_at = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(character) = text[at..].chars().next() {
+        if let Some(length) = ansi_csi_length(&text.as_bytes()[at..]) {
+            at += length;
+            continue;
+        }
+        let width = character.len_utf8();
+        if !refused_native_control(character) {
+            skeleton.push(character);
+            stood_at.extend(at..at + width);
+        }
+        at += width;
+    }
+    (skeleton, stood_at)
+}
+
+/// The length of the ANSI CSI sequence `rest` starts with: ESC, `[`, any parameter bytes
+/// `0x30`..=`0x3F`, any intermediate bytes `0x20`..=`0x2F` and one final byte `0x40`..=`0x7E`.
+/// All of it is ASCII, so it ends on a character boundary.
+fn ansi_csi_length(rest: &[u8]) -> Option<usize> {
+    if !rest.starts_with(b"\x1b[") {
+        return None;
+    }
+    let mut length = 2;
+    while let Some(0x30..=0x3f) = rest.get(length).copied() {
+        length += 1;
+    }
+    while let Some(0x20..=0x2f) = rest.get(length).copied() {
+        length += 1;
+    }
+    matches!(rest.get(length).copied(), Some(0x40..=0x7e)).then_some(length + 1)
+}
+
+// NATIVE-DETAIL (the coordinator's ruling of 12-10, N8): what the two constructors make of a third
+// party's text, against the check it is to pass.
+#[cfg(test)]
+mod gate_native_detail;
 
 /// A `foreign_*` link carrying third-party text verbatim.
 fn foreign_text_outcome(
@@ -1940,9 +2095,13 @@ pub enum RuntimeLifecyclePhase {
     /// Workflow #398 RD-2 (model-398 v1.1 §4.2, §4.3, §4.7): the wired device link of a handset
     /// changed, or the device-link watch did. `outcome` is `device_link_waiting` (warning; the
     /// handset left `device`, linked to its instance), `device_link_restored` (info; it is back
-    /// and its preparation passed, linked to its instance), `device_watch_restarted` (warning)
-    /// or `device_watch_failed` (error; every handset is then `unwatched`), the last two with
-    /// system links. No value names a device serial: a handset is its label `handset:<alias>`.
+    /// and its preparation passed, linked to its instance), `device_watch_restarted` (warning,
+    /// with system links) or `device_watch_failed` (error): without `device_label`, the watch
+    /// failed and every handset is then `unwatched`, with system links; Workflow #513 B1-H1 (since
+    /// 0.12.134), with `device_label`, the watch that would list that handset, added while the
+    /// Runtime runs, could not start: the running watch goes on and that handset alone is
+    /// `unwatched`, linked to its instance. No value names a device serial: a handset is its label
+    /// `handset:<alias>`.
     DeviceLinkObserved {
         outcome: Outcome,
     },
@@ -2126,10 +2285,19 @@ impl RuntimeInstanceDeviceBinding {
 }
 
 /// Workflow #398 RD-1b: the device of a handset instance as the Runtime holds it; sanitization
-/// keeps only the serial's fingerprint.
+/// keeps only the serial's fingerprint. Workflow #479 F-2: or an iOS handset's device key, which
+/// is that fingerprint already and is kept as it is.
 pub struct InstanceDeviceBindingDraft {
     kind: crate::InstanceDeviceKind,
-    bound: Option<(String, u64, crate::DeviceBoundVia)>,
+    bound: Option<(BoundDeviceDraft, u64, crate::DeviceBoundVia)>,
+}
+
+/// Workflow #479 F-2: what a bound handset's draft holds of its device.
+enum BoundDeviceDraft {
+    /// An Android handset's adb serial, fingerprinted by the sanitization.
+    Serial(String),
+    /// An iOS handset's device key: already the fingerprint under the installation's own secret.
+    Key(Sha256Fingerprint),
 }
 
 impl InstanceDeviceBindingDraft {
@@ -2141,7 +2309,29 @@ impl InstanceDeviceBindingDraft {
     ) -> Self {
         Self {
             kind: crate::InstanceDeviceKind::Handset,
-            bound: Some((serial.into(), bound_at_unix_ms, bound_via)),
+            bound: Some((
+                BoundDeviceDraft::Serial(serial.into()),
+                bound_at_unix_ms,
+                bound_via,
+            )),
+        }
+    }
+
+    /// Workflow #479 F-2: an iOS handset bound to the phone of `device_key` at
+    /// `bound_at_unix_ms`, by `bound_via`: the key is recorded as the device's fingerprint as it
+    /// is (it is one, under the installation's own secret).
+    pub fn keyed_handset(
+        device_key: Sha256Fingerprint,
+        bound_at_unix_ms: u64,
+        bound_via: crate::DeviceBoundVia,
+    ) -> Self {
+        Self {
+            kind: crate::InstanceDeviceKind::Handset,
+            bound: Some((
+                BoundDeviceDraft::Key(device_key),
+                bound_at_unix_ms,
+                bound_via,
+            )),
         }
     }
 
@@ -2157,7 +2347,7 @@ impl InstanceDeviceBindingDraft {
         self,
         fingerprinter: &dyn SecretFingerprinter,
     ) -> Result<RuntimeInstanceDeviceBinding, SanitizationError> {
-        let Some((serial, bound_at_unix_ms, bound_via)) = self.bound else {
+        let Some((device, bound_at_unix_ms, bound_via)) = self.bound else {
             return Ok(RuntimeInstanceDeviceBinding {
                 kind: self.kind,
                 fingerprint: None,
@@ -2165,12 +2355,24 @@ impl InstanceDeviceBindingDraft {
                 bound_via: None,
             });
         };
-        let fingerprint = fingerprinter
-            .fingerprint(SecretField::DeviceSerial, &serial)
-            .map_err(|_| {
-                SanitizationError::new(SanitizationCode::FingerprinterFailed, "device_serial")
-            })?;
-        fingerprint.validate_for(&serial)?;
+        let fingerprint = match device {
+            BoundDeviceDraft::Serial(serial) => {
+                let fingerprint = fingerprinter
+                    .fingerprint(SecretField::DeviceSerial, &serial)
+                    .map_err(|_| {
+                        SanitizationError::new(
+                            SanitizationCode::FingerprinterFailed,
+                            "device_serial",
+                        )
+                    })?;
+                fingerprint.validate_for(&serial)?;
+                fingerprint
+            }
+            BoundDeviceDraft::Key(device_key) => {
+                device_key.validate_stored()?;
+                device_key
+            }
+        };
         Ok(RuntimeInstanceDeviceBinding {
             kind: self.kind,
             fingerprint: Some(fingerprint),
@@ -2869,6 +3071,14 @@ pub struct PolicyActivitySample {
     pub profile_id: String,
     pub local_day: i64,
     pub window_id: String,
+    /// #503 CYC-3 (register §1.529, ledger revision 10): the end of the activity window
+    /// `window_id` names, the window the run was admitted in, in Unix milliseconds, from the one
+    /// resolution of the window the admission makes; later than `admitted_at_unix_ms`. Every
+    /// admission since 0.12.86 records it; a record written before carries none (it serializes as
+    /// nothing at all), and its run's window end is read from its own catalog generation. The
+    /// public projection carries the admission without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_until_unix_ms: Option<u64>,
     pub admitted_at_unix_ms: u64,
     pub seed: u64,
     pub interval_ms: u64,
@@ -2971,6 +3181,18 @@ pub const POLICY_RUNTIME_BUDGET_EXCEEDED: crate::outcome::Code =
 pub struct PolicyAdmissionRecord {
     pub activity: PolicyActivitySample,
     pub budget: PolicyBudgetReceipt,
+}
+
+impl PolicyAdmissionRecord {
+    /// #503 CYC-3 (register §1.529): the admission as the public projection carries it, without
+    /// the window end, so that projection is byte for byte the one of a record written before
+    /// ledger revision 10 (as Workflow #463 CH-1 keeps its admission members out of it); the full
+    /// record carries the window end.
+    fn public_summary(&self) -> Self {
+        let mut admission = self.clone();
+        admission.activity.window_until_unix_ms = None;
+        admission
+    }
 }
 
 /// A failed run as the policy records it (Workflow #378 A2-P). `outcome` is the run's failure:
@@ -4052,6 +4274,10 @@ impl TaskGeometryObservation {
                     | CaptureBackendName::AdbScreencapRawGzip
                     | CaptureBackendName::DroidcastRaw
                     | CaptureBackendName::Scrcpy
+            ) | (
+                // Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture is its display.
+                crate::CaptureGeometrySource::AcibScreenshot { .. },
+                CaptureBackendName::AcibScreenCapture
             )
         );
         if geometry.backend != frame.backend
@@ -4120,6 +4346,11 @@ impl TaskGeometryObservation {
                 "geometry",
             ));
         }
+        // Workflow #479 IOS-RUN (`ledger` 12; `contracts/component-interfaces.md`, the `ledger` row
+        // of revision 12): a run captures from an iOS handset, so its geometry record names
+        // `acib_screen_capture` with the source `acib_screenshot`. F-3a's refusal of the value,
+        // which kept it out of every record of `ledger` 11 and lower, is gone with this revision;
+        // a reader of 11 or lower refuses such a record.
         if let Some(frame) = &self.frame {
             validate_geometry_source(&frame.producer)?;
         }
@@ -4170,6 +4401,11 @@ fn same_geometry_source_binding(
                 ..
             },
         ) => left_instance == right_instance && left_display == right_display,
+        // Workflow #479 IOS-RUN: an iOS handset's pictures, of one handset whatever their shape.
+        (
+            crate::CaptureGeometrySource::AcibScreenshot { .. },
+            crate::CaptureGeometrySource::AcibScreenshot { .. },
+        ) => true,
         _ => false,
     }
 }
@@ -4180,6 +4416,38 @@ fn validate_geometry_source(
     if let crate::CaptureGeometryObservation::Observed(geometry) = observation {
         if let crate::CaptureGeometrySource::AdbDefaultDisplay { serial, .. } = &geometry.source {
             validate_task_semantic_label(serial, "geometry_adb_source")?;
+        }
+        // Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture is its display, whole and
+        // untransformed, of the shape it names, its rotation the one that shape says; and only it
+        // records a rotation by the picture's shape.
+        let picture_shape = matches!(
+            geometry.rotation,
+            crate::CaptureRotationObservation::Observed {
+                source: crate::CaptureRotationSource::PictureShape,
+                ..
+            }
+        );
+        let consistent = match geometry.source {
+            crate::CaptureGeometrySource::AcibScreenshot { shape } => {
+                geometry.backend == crate::CaptureBackendName::AcibScreenCapture
+                    && shape == crate::CaptureFrameShape::of(geometry.logical_display_extent)
+                    && geometry.rotation
+                        == crate::CaptureRotationObservation::Observed {
+                            rotation: shape.rotation(),
+                            source: crate::CaptureRotationSource::PictureShape,
+                        }
+                    && matches!(
+                        geometry.frame_transform,
+                        None | Some(crate::CaptureFrameTransform::Identity)
+                    )
+            }
+            _ => !picture_shape,
+        };
+        if !consistent {
+            return Err(SanitizationError::new(
+                SanitizationCode::InvalidTaskSemanticPayload,
+                "geometry_acib_source",
+            ));
         }
         // Workflow #383 register X6: the insets leave a safe area inside the display.
         if !geometry.safe_insets_fit_display() {
@@ -4251,16 +4519,88 @@ pub struct RecognizedTarget {
     pub region: Option<crate::page_projection::Rect>,
 }
 
+/// Ledger revision 9 (Workflow #463 CH-1, register §1.455; `contracts/package-variables.md`, "The
+/// run's admission record"): one value handed to a run from outside, as the run's admission record
+/// (`PackageAdmitted`, `task.requested`) carries it under `variables`: the variable's name, and the
+/// value's compact JSON text whole when it is at most [`crate::MAX_VARIABLE_VALUE_JSON_BYTES`]
+/// (1024) bytes, else that text's SHA-256 and length only. Only recorded: nothing reads it to
+/// decide, and the public projection does not carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdmittedVariable {
+    pub variable_name: String,
+    /// The value's compact JSON text, of at most 1024 bytes; absent for a longer value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_json: Option<String>,
+    /// A longer value's text's SHA-256, 64 lowercase hexadecimal digits; absent beside
+    /// `value_json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_sha256: Option<String>,
+    /// A longer value's text's length in bytes, above 1024; absent beside `value_json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_bytes: Option<u64>,
+}
+
+impl AdmittedVariable {
+    /// The record of a value handed to the run for the variable `name`, given as its compact JSON
+    /// text `value_json` (what `serde_json::Value`'s `Display` writes): the text whole when it is at
+    /// most [`crate::MAX_VARIABLE_VALUE_JSON_BYTES`] bytes, else its SHA-256 and length only. Fix
+    /// round 1: the one place a value becomes a recorded value and the one rule of its form, which
+    /// the record's validation checks (`validate_admitted_variables`); it takes the text, so that
+    /// no public function of the event module takes a `serde_json::Value`.
+    pub fn of(name: &str, value_json: String) -> Self {
+        if value_json.len() <= crate::MAX_VARIABLE_VALUE_JSON_BYTES {
+            Self {
+                variable_name: name.to_owned(),
+                value_json: Some(value_json),
+                value_sha256: None,
+                value_bytes: None,
+            }
+        } else {
+            Self {
+                variable_name: name.to_owned(),
+                value_json: None,
+                value_sha256: Some(format!("{:x}", Sha256::digest(value_json.as_bytes()))),
+                value_bytes: Some(value_json.len() as u64),
+            }
+        }
+    }
+
+    /// The records of `values`, `(name, compact JSON text)` each ([`Self::of`]), sorted by name;
+    /// `None` when there is none, so a run handed no value writes no `variables` member.
+    pub fn list<'a>(values: impl IntoIterator<Item = (&'a str, String)>) -> Option<Vec<Self>> {
+        let mut values = values.into_iter().collect::<Vec<_>>();
+        values.sort_unstable_by_key(|(name, _)| *name);
+        let list = values
+            .into_iter()
+            .map(|(name, value_json)| Self::of(name, value_json))
+            .collect::<Vec<_>>();
+        (!list.is_empty()).then_some(list)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskSemanticFact {
     /// Workflow #336 PKG-S2 (option 丙): the package is named by its `package_id`
-    /// (`package_label`); no content digest is recorded.
+    /// (`package_label`). Ledger revision 9 (Workflow #463 CH-1, register §1.455; the owner's
+    /// ruling of 11-16 on board #463, option A of question 220, which relaxes option 丙 in this
+    /// one respect, computing and recording): `content_hash`, the content hash the admission of
+    /// the run's package by its path measured once on the bytes it read, by containment's one
+    /// measure (`contracts/policy-suspension.md`, "Content hash"), 64 lowercase hexadecimal
+    /// digits; and `variables`, the values handed to the run from outside, sorted by name
+    /// ([`AdmittedVariable`]). Both are only computed and recorded: nothing compares them,
+    /// nothing is refused for them, and the public projection carries neither. A record without
+    /// them keeps its revision-8 bytes.
     PackageAdmitted {
         package_label: String,
         task_label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         response_deadline_monotonic_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_hash: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variables: Option<Vec<AdmittedVariable>>,
     },
     RunStarted,
     EvidenceIndexed {
@@ -4779,6 +5119,14 @@ pub struct SchedulingOutcomeMapping {
     /// serializes as before. Joins package revision 6.
     #[serde(default, skip_serializing_if = "is_false")]
     busy: bool,
+    /// Workflow #482 K1-S2 (`contracts/selection-graph.md`, "A second key for a passed-over
+    /// end"): a run that ends on this key ended where a select step passed over names out of its
+    /// dictionary and found none it wants, so whether a wanted one was among them is not known.
+    /// Its key is the step's `on_empty.passed_over_key`; two mappings overlap only when both or
+    /// neither declare it. Never with `busy` or `remedy`. Absent (`false`), the mapping
+    /// serializes as before. Joins package revision 39.
+    #[serde(default, skip_serializing_if = "is_false")]
+    uncertain: bool,
 }
 
 impl SchedulingOutcomeMapping {
@@ -4802,6 +5150,12 @@ impl SchedulingOutcomeMapping {
     /// #411 B37 (A35-S1): whether a run that ends on this key is still busy.
     pub const fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Workflow #482 K1-S2: whether a run that ends on this key is an uncertain end, a select
+    /// step's end on its `passed_over_key`.
+    pub const fn uncertain(&self) -> bool {
+        self.uncertain
     }
 }
 
@@ -4853,6 +5207,14 @@ impl SchedulingOutcomeDeclaration {
         &self.mappings
     }
 
+    /// #503 SPC-1 (register §1.567): the outcome keys the mappings declare, in mapping order: the
+    /// keys a catalogue may name of the outcome of a task that runs the package.
+    pub fn outcome_keys(&self) -> impl Iterator<Item = &str> {
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.outcome_key.as_str())
+    }
+
     pub fn validate(&self) -> Result<(), SanitizationError> {
         if let Some(operation) = &self.designated_operation {
             validate_task_semantic_label(operation, "designated_operation")?;
@@ -4901,6 +5263,14 @@ impl SchedulingOutcomeDeclaration {
                     "busy",
                 ));
             }
+            // Workflow #482 K1-S2: an uncertain end is neither still busy nor served by a remedy,
+            // which would spend for an end that is not known to want it.
+            if mapping.uncertain && (mapping.busy || mapping.remedy.is_some()) {
+                return Err(SanitizationError::new(
+                    SanitizationCode::InvalidSchedulingOutcomeDeclaration,
+                    "uncertain",
+                ));
+            }
             if mapping.terminal_pages.is_empty() || mapping.terminal_pages.len() > 64 {
                 return Err(SanitizationError::new(
                     SanitizationCode::InvalidSchedulingOutcomeDeclaration,
@@ -4916,7 +5286,9 @@ impl SchedulingOutcomeDeclaration {
                         "terminal_pages",
                     ));
                 }
-                if !conditions.insert((mapping.effect, page.as_str())) {
+                // Workflow #482 K1-S2: an uncertain mapping and an ordinary one map different ends
+                // of one page, so they overlap only with a mapping of their own kind.
+                if !conditions.insert((mapping.effect, mapping.uncertain, page.as_str())) {
                     return Err(SanitizationError::new(
                         SanitizationCode::InvalidSchedulingOutcomeDeclaration,
                         "mapping_overlap",
@@ -5305,6 +5677,18 @@ impl TaskSemanticFact {
     fn public_summary(&self) -> Self {
         let mut fact = self.clone();
         match &mut fact {
+            // Workflow #463 CH-1 (the coordinator's ruling): the projection a client reads carries
+            // neither the admitted content hash nor the run's values (no data value leaves
+            // through it), so it is byte for byte the projection of a revision-8 record; the full
+            // record keeps both.
+            Self::PackageAdmitted {
+                content_hash,
+                variables,
+                ..
+            } => {
+                *content_hash = None;
+                *variables = None;
+            }
             Self::EntryRecoveryFailed { outcome, .. }
             | Self::TerminalRejected { outcome, .. }
             | Self::InterruptHandled { outcome, .. }
@@ -5421,6 +5805,8 @@ impl TaskSemanticFact {
                 package_label,
                 task_label,
                 response_deadline_monotonic_ms,
+                content_hash,
+                variables,
             } => {
                 validate_task_semantic_label(package_label, "package_label")?;
                 validate_task_semantic_label(task_label, "task_label")?;
@@ -5429,6 +5815,20 @@ impl TaskSemanticFact {
                         SanitizationCode::InvalidTaskResponseDeadline,
                         "response_deadline_monotonic_ms",
                     ));
+                }
+                // Ledger revision 9 (Workflow #463 CH-1): the content hash is 64 lowercase
+                // hexadecimal digits; the values are 1 to 16, sorted by name, each in its form.
+                if content_hash
+                    .as_deref()
+                    .is_some_and(|hash| !is_lower_hex_64(hash))
+                {
+                    return Err(SanitizationError::new(
+                        SanitizationCode::InvalidTaskSemanticPayload,
+                        "content_hash",
+                    ));
+                }
+                if let Some(variables) = variables {
+                    validate_admitted_variables(variables)?;
                 }
             }
             Self::RunStarted => {}
@@ -5897,6 +6297,55 @@ fn validate_task_semantic_label(value: &str, field: &'static str) -> Result<(), 
     } else {
         Ok(())
     }
+}
+
+/// Ledger revision 9 (Workflow #463 CH-1): 64 lowercase hexadecimal digits, the form of a
+/// content hash and of a value's SHA-256 on the admission record.
+fn is_lower_hex_64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+/// Ledger revision 9 (Workflow #463 CH-1): the admission record's `variables`, 1 to
+/// [`crate::MAX_PACKAGE_VARIABLES`] entries in strictly ascending order of their names, each a
+/// variable's name ([`remedy_token_valid`]) with either its value's JSON text of 1 to 1024 bytes
+/// alone, or that text's SHA-256 and a length above 1024 alone; otherwise
+/// `invalid_task_semantic_payload` at `variables`.
+fn validate_admitted_variables(variables: &[AdmittedVariable]) -> Result<(), SanitizationError> {
+    let whole = crate::MAX_VARIABLE_VALUE_JSON_BYTES;
+    let in_form = |variable: &AdmittedVariable| {
+        remedy_token_valid(&variable.variable_name)
+            && match (
+                &variable.value_json,
+                &variable.value_sha256,
+                variable.value_bytes,
+            ) {
+                (Some(text), None, None) => {
+                    !text.is_empty()
+                        && text.len() <= whole
+                        && serde_json::from_str::<serde_json::Value>(text).is_ok()
+                }
+                (None, Some(sha256), Some(bytes)) => {
+                    is_lower_hex_64(sha256) && bytes > whole as u64
+                }
+                _ => false,
+            }
+    };
+    if variables.is_empty()
+        || variables.len() > crate::MAX_PACKAGE_VARIABLES
+        || !variables
+            .windows(2)
+            .all(|pair| pair[0].variable_name < pair[1].variable_name)
+        || !variables.iter().all(in_form)
+    {
+        return Err(SanitizationError::new(
+            SanitizationCode::InvalidTaskSemanticPayload,
+            "variables",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_task_frame_dimensions(width: u32, height: u32) -> Result<(), SanitizationError> {
@@ -8011,10 +8460,16 @@ fn validate_policy_dispatch_fields(
 fn validate_policy_admission(value: &PolicyAdmissionRecord) -> Result<(), SanitizationError> {
     validate_policy_token(&value.activity.profile_id, "activity_profile_id")?;
     validate_policy_token(&value.activity.window_id, "activity_window_id")?;
+    // #503 CYC-3 (register §1.529, ruling 4): a window end the sample carries is later than the
+    // admission, which its window holds; a sample without one is checked as before.
     if value.activity.admitted_at_unix_ms == 0
         || value.activity.next_eligible_unix_ms < value.activity.admitted_at_unix_ms
         || value.activity.next_eligible_unix_ms - value.activity.admitted_at_unix_ms
             != value.activity.interval_ms
+        || value
+            .activity
+            .window_until_unix_ms
+            .is_some_and(|until| until <= value.activity.admitted_at_unix_ms)
     {
         return Err(SanitizationError::new(
             SanitizationCode::InvalidPolicyActivitySample,
@@ -13296,6 +13751,18 @@ impl EventPayload {
     }
 
     pub fn public_projection(&self) -> PublicEventPayload {
+        self.public_projection_of(None)
+    }
+
+    /// Workflow #392 (`runtime-client` 22): [`Self::public_projection`] that carries an effect
+    /// intent's input sampling evidence as its record keeps it (`sampling`, unchanged); every other
+    /// record, and an effect intent recorded without one, projects exactly as
+    /// [`Self::public_projection`] does.
+    pub fn public_projection_with_sampling(&self) -> PublicEventPayload {
+        self.public_projection_of(effect_intent_sampling(self))
+    }
+
+    fn public_projection_of(&self, sampling: Option<&InputSamplingEvidence>) -> PublicEventPayload {
         let event_type = self.event_type();
         let detail = self.family_payload().detail();
         let authoring = resource_authoring(self);
@@ -13408,7 +13875,10 @@ impl EventPayload {
                     .clone()
                     .map(String::into_boxed_str)
             }),
-            policy_admission: policy_dispatch.and_then(|value| value.admission.clone()),
+            // #503 CYC-3 (register §1.529): the admission without its window end.
+            policy_admission: policy_dispatch
+                .and_then(|value| value.admission.as_deref())
+                .map(|recorded| Box::new(recorded.public_summary())),
             policy_execution_outcome: policy_execution
                 .map(|value| Box::new(value.policy_result.codes_only())),
             policy_signal_id: policy_signal.map(|value| value.signal_id.clone().into_boxed_str()),
@@ -13460,6 +13930,7 @@ impl EventPayload {
             agent_attempt_limit: agent_wake
                 .map(|value| value.budget().max_attempts())
                 .or_else(|| agent_session.map(|value| value.status().budget().max_attempts())),
+            sampling: sampling.map(|value| Box::new(value.clone())),
         };
         match self {
             Self::Provider(_) => PublicEventPayload::Provider(payload),
@@ -13715,6 +14186,19 @@ fn task_semantic_fact(payload: &EventPayload) -> Option<&TaskSemanticFact> {
     }
 }
 
+/// Workflow #392: the input sampling evidence an effect intent's record keeps; `None` for every
+/// other record (no other fact may carry one, `TaskSemanticPayload::validate`).
+fn effect_intent_sampling(payload: &EventPayload) -> Option<&InputSamplingEvidence> {
+    match payload {
+        EventPayload::Task(TaskPayload::Semantic(value))
+            if matches!(value.fact(), TaskSemanticFact::EffectIntent { .. }) =>
+        {
+            value.sampling()
+        }
+        _ => None,
+    }
+}
+
 fn policy_dispatch(payload: &EventPayload) -> Option<&PolicyDispatchPayload> {
     match payload {
         EventPayload::Policy(PolicyPayload::DispatchIntent(value))
@@ -13905,9 +14389,21 @@ pub struct PublicPayload {
     agent_attempts_used: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_attempt_limit: Option<u16>,
+    /// Workflow #392 (since 0.12.137; `runtime-client` 22): an effect intent's input sampling
+    /// evidence as its record keeps it, only on a page asked `with_sampling`
+    /// ([`EventPayload::public_projection_with_sampling`]); absent on every other projection, which
+    /// serializes byte for byte as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sampling: Option<Box<InputSamplingEvidence>>,
 }
 
 impl PublicPayload {
+    /// Workflow #392: the effect intent's input sampling evidence, on a page asked
+    /// `with_sampling`.
+    pub fn sampling(&self) -> Option<&InputSamplingEvidence> {
+        self.sampling.as_deref()
+    }
+
     pub fn backend_open(&self) -> Option<&crate::BackendOpenSummary> {
         self.backend_open.as_deref()
     }

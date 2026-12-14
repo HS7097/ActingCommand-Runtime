@@ -55,9 +55,10 @@
 //!   emulator watch does not start it again. PAUSE-AUTO (0.12.34, Alice's ruling 117 A): the
 //!   exception is a wake after `stop_emulator`, whose first work starts the emulator: while an
 //!   automatic start may not start it (`automatic_start_hold`: the instance's own scheduling
-//!   pause, in any stage) the wake is not queued, the instance stays closed owing it, and one
-//!   `emulator_autostart_skipped` (`skip_reason` `instance_paused`, `idle_action`
-//!   `stop_emulator`) per pause revision says so; a wake whose configured start meets the hold on
+//!   pause, in any stage, or, #480 PG-1, the global pause) the wake is not queued, the instance
+//!   stays closed owing it, and one `emulator_autostart_skipped` (`skip_reason` `instance_paused`
+//!   or `global_paused`, `idle_action` `stop_emulator`) per pause revision says so; a wake whose
+//!   configured start meets the hold on
 //!   its key starts nothing and is owed again (`withhold_idle_wake`). The first check after the
 //!   resume queues it. A `close_app` wake (its startup package alone) is unchanged. Workflow #429
 //!   R-3 (register §1.272): the configured emulator start is the instance's `start_emulator` in
@@ -67,10 +68,34 @@
 //!   again once it is free, its emulator left as it is.
 //! - **Records.** One `instance_idle_action` record per action and per wake (`operation`
 //!   `run_idle_action` or `queue_idle_wake`, `idle_action` naming the action), a
-//!   `device_state_observed` record under the instance and the same report line. An instance
+//!   `device_state_observed` record under the instance and the same report line. #484 IDLE-W2
+//!   (0.12.75): a wake's record says why it came (`idle_wake_cause`: `task_due` with the due task's
+//!   `task_id`, `action_changed`, `owed_at_start`, `planned_time_reached`), and a task is due only
+//!   when it can be dispatched now: one a pause or a held key defers while a later gate (a spent
+//!   budget, a backoff, the activity interval among them) would hold it back wakes nothing, so an
+//!   evaluation inside the action's own claim, a client's run or a start's preparation no longer
+//!   wakes the application the action just closed. #486 ASLEEP-3 (0.12.79, register §1.512,
+//!   ruling 2): the one `instance_idle_stop_withheld` of a wake no scheduled run answered says when
+//!   its hold ends (`next_eligible_unix_ms`: from the first check that withheld the action, the
+//!   larger of twice the wake lead in effect and 10 minutes, doubled for each consecutive unanswered
+//!   wake of the instance before it, at most two hours); the action taken after it is an ordinary
+//!   `instance_idle_action`. An instance
 //!   whose action in effect cannot bring it back (no startup package, or for `stop_emulator` no
 //!   configured emulator start) never acts and gets one `instance_idle_action_unsupported`
 //!   warning (`member` naming what it lacks) per action in effect, not a silent skip.
+//! - **Awake again** (#503 IDLE-AWAKE, 0.12.113; production 0.12.111 on 12-01: a person started
+//!   the emulator of an instance asleep after `stop_emulator` through the Runtime, and its planned
+//!   wake later ran the startup package against the open game, which failed as a cold start). An
+//!   instance asleep after `stop_emulator`, its wake not owed to the start, whose emulator the
+//!   planner knows stopped in this sleep (the action's own stop, or a check that read it not
+//!   running) and the registry now shows on with its endpoint bound (what the check reads as
+//!   `emulator_on`) is turned awake by the check: one `instance_idle_action` (`operation`
+//!   `check_idle_instances`, `idle_action` `stop_emulator`, `idle_wake_cause` `emulator_running`,
+//!   `at_unix_ms` the wake it no longer owes), nothing queued, a pause or not, and its row leaves
+//!   `host.idle_state`, so a restart does not bring the sleep back. The next check takes its action
+//!   by the plan as on any active instance. An instance a start restored asleep whose emulator no
+//!   check has read stopped since (one started outside the Runtime while it was down reads running
+//!   at the start) is as before.
 //! - **Blackouts** (Workflow #386 SR-4a3, `scheduling-blackout.md`, "Complete silence"): a
 //!   blackout that covers the instance holds its action as a scheduling pause does, so the
 //!   Runtime closes or stops nothing inside it. A wake due inside it queues its claims as usual;
@@ -88,6 +113,16 @@
 //!   - a `close_app` whose stop request failed (`application_control` or after it) may have
 //!     closed the application, so it is indeterminate: the instance owes its wake as after a
 //!     close that succeeded, and no `instance_idle_action` record says the action ran.
+//!   - EMU-HANG H1 (0.12.139; the coordinator's rulings of 12-06): a `stop_emulator` whose
+//!     readiness wait expired waits for the old emulator to exit as a restart's Stop does, the
+//!     instance's one own emulator process ended at the bound (`drive_idle_stop`); read stopped,
+//!     it is done. H2: one not performed holds the instance's idle actions, and relief's stop of
+//!     it, back for a hold counted from its end (`IdlePlanner::finished_at`: the larger of twice
+//!     the `stop_emulator` wake lead in effect and 10 minutes, doubled for each idle stop of the
+//!     instance that failed in a row before it, at most two hours; a stop done ends the streak).
+//!     The first check it holds back records `instance_idle_held_after_failed_stop` once
+//!     (`idle_action` the action held back, `attempts` the failed stops in a row,
+//!     `next_eligible_unix_ms` the hold's end); the instance stays usable meanwhile.
 //! - **Across a start** (IDLE-1P, #405; 10-27: a restart at 17:32 forgot a game closed since 14:35
 //!   and its 17:54 wake, and the 18:01 task met the closed game): every change of the closed
 //!   instances is recorded as the runtime fact `host.idle_state`, tagged so the next start loads
@@ -105,7 +140,16 @@
 //!   (0.12.25): a woken instance stays in the record, closed and woken, until its startup
 //!   package has run, so a restart while the startup package waits queued in memory (behind a
 //!   pause or a deploy's hold) wakes it again. The configured emulator start at start leaves an
-//!   emulator the action holds stopped to its wake.
+//!   emulator the action holds stopped to its wake. #486 ASLEEP-3 (0.12.79, register §1.512,
+//!   ruling 3; production v0.12.78 on 11-22: a deploy's start restored an instance closed whose
+//!   emulator in fact ran, and its first check woke it for a task its pack's closed schedule held
+//!   back): a wake the start owes (restored woken, or with no usable record) waits for the start's
+//!   first plan and comes as a sleeping instance's (a task the evaluation, judged with every gate
+//!   the dispatch applies, counts due; a switched action; the plan's own time), never at the time
+//!   the start owed it at, and (fix round 1) never for a reading alone. One restored after
+//!   `stop_emulator` whose emulator in fact runs, and for which no wake comes, gets the ordinary
+//!   check's action (its emulator stopped, with its wake from the plan) with no startup package
+//!   first.
 //! - **A startup package queued behind a pause** (W2-B, 0.12.26; review W1-6 M1): the same record
 //!   keeps each instance whose startup package an emulator start (an operator's `start` /
 //!   `restart`, or a configured start) queued behind a scheduling pause, from the hand-off until
@@ -141,10 +185,10 @@ use super::lease::HostClaim;
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
-use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation};
+use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
 use crate::idle_action::{
-    IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle, KeptState,
-    REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork,
+    FailedStopHold, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle,
+    KeptState, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork, WithheldStop,
 };
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
@@ -200,10 +244,39 @@ pub(super) struct PendingIdleAction {
     /// IDLE-3 (#447): the gap the step is taken from (`idle_action::action_min_gap_ms`; a rest's
     /// `idle.return_home_min_gap_ms`), which the latest plan is held to again on the key.
     min_gap_ms: u64,
+    /// #486 ASLEEP-3 fix round 2 (register §1.512, ruling 4): the ordinary check's action on an
+    /// instance the start restored closed, which the latest plan is held to on the key with its
+    /// reading left out, as it was decided (`IdlePlanner::readings_apart`).
+    readings_apart: bool,
     /// The game and the server the instance's policy identity names, when one does.
     identity: Option<(String, String)>,
     /// Shared by the claim's request and the action's own requests.
     causation_id: actingcommand_contract::IssuedCausationId,
+    /// #503 MEM-R (register §1.561): the stop is relief's, with what it read and why it chose the
+    /// instance; none for every action the idle check decides.
+    relief: Option<super::emulator_relief::ReliefStop>,
+}
+
+/// #503 MEM-R (register §1.561): where an instance relief may stop stands in relief's order,
+/// smallest first: one blocked at its entry (`idle` false) before an idle one, the longest-blocked
+/// first, then the one whose next due time is farthest (`nearness`, `u64::MAX` less that time;
+/// `0` when none is planned, the farthest); by alias at last, so the choice is the same every
+/// time.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ReliefOrder {
+    idle: bool,
+    blocked_since_unix_ms: u64,
+    nearness: u64,
+    alias: String,
+}
+
+/// #503 MEM-R: the instance relief chooses so far, with what its stop needs.
+struct ReliefCandidate {
+    order: ReliefOrder,
+    instance_id: InstanceId,
+    config: actingcommand_runtime_config::IdleConfig,
+    plan: IdlePlan,
+    cause: ReliefCause,
 }
 
 /// IDLE-1P (#405): the start anchor that wrote a `host.idle_state` record (#405 N-2) and what it
@@ -300,6 +373,83 @@ fn idle_outcome(
     }
 }
 
+/// #484 IDLE-W2 (register §1.488): a wake's `instance_idle_action` (`queue_idle_wake`) for `alias`
+/// after `action`, with why it was queued (`idle_wake_cause`) and, for a task due, the task it is
+/// for (`task_id`, a catalog task's id, nothing of an account).
+fn wake_outcome(
+    alias: &str,
+    action: IdleAction,
+    cause: Option<IdleWakeCause>,
+    due_task: Option<&str>,
+) -> Outcome {
+    let outcome = idle_outcome(alias, action.as_str(), IdleLocation::Wake, None, None);
+    let Some(cause) = cause else {
+        return outcome;
+    };
+    let outcome = outcome.idle_wake_cause(cause);
+    match due_task.filter(|_| cause == IdleWakeCause::TaskDue) {
+        Some(task_id) => outcome.task_id(task_id),
+        None => outcome,
+    }
+}
+
+/// #503 IDLE-AWAKE (0.12.113): the `instance_idle_action` (`check_idle_instances`) of `alias`,
+/// asleep after `action` (`stop_emulator`), which the check found awake (`idle_wake_cause`
+/// `emulator_running`: its emulator runs as the Runtime's registry shows it): `at_unix_ms`, the
+/// wake it no longer owes, when one was planned. Nothing is queued with it.
+fn awake_outcome(alias: &str, action: IdleAction, wake_at_unix_ms: Option<u64>) -> Outcome {
+    idle_outcome(
+        alias,
+        action.as_str(),
+        IdleLocation::Check,
+        None,
+        wake_at_unix_ms,
+    )
+    .idle_wake_cause(IdleWakeCause::EmulatorRunning)
+}
+
+/// #486 ASLEEP-1 (register §1.497, ruling 6): `instance_idle_stop_withheld` for `alias`, the
+/// warning of a wake (`withheld`: why it came, the task it named, when it was queued) after which
+/// the idle check did not stop the instance's emulator again, no scheduled run having been
+/// admitted on the instance since. #486 ASLEEP-2 (register §1.506, ruling 3): `action`, the action
+/// the wake brought the instance back from and the check did not take again (`stop_emulator`, or
+/// `close_app`). #486 ASLEEP-3 (register §1.512, ruling 2): `hold_end`, when the hold of the wake
+/// ends and the check takes that action again (`next_eligible_unix_ms`).
+fn withheld_stop_outcome(
+    alias: &str,
+    action: IdleAction,
+    withheld: &WithheldStop,
+    hold_end: Option<u64>,
+) -> Outcome {
+    let outcome = Outcome::new(IdleCode::StopWithheld)
+        .operation(IdleLocation::Check)
+        .alias(alias)
+        .idle_action(action.as_str())
+        .idle_wake_cause(withheld.cause)
+        .at_unix_ms(withheld.woken_at_unix_ms);
+    let outcome = match hold_end {
+        Some(at) => outcome.next_eligible_unix_ms(at),
+        None => outcome,
+    };
+    match withheld.task_id.as_deref() {
+        Some(task_id) => outcome.task_id(task_id),
+        None => outcome,
+    }
+}
+
+/// EMU-HANG H2 (the coordinator's rulings of 12-06): `instance_idle_held_after_failed_stop` for
+/// `alias`, the record of the hold of a failed idle stop (`held`): the action the check held back
+/// (`idle_action`), the instance's idle stops that failed in a row (`attempts`) and when the hold
+/// ends (`next_eligible_unix_ms`).
+fn failed_stop_hold_outcome(alias: &str, held: FailedStopHold) -> Outcome {
+    Outcome::new(IdleCode::HeldAfterFailedStop)
+        .operation(IdleLocation::Check)
+        .alias(alias)
+        .idle_action(held.action)
+        .attempts(held.failures)
+        .next_eligible_unix_ms(held.next_eligible_unix_ms)
+}
+
 /// A failure of one instance's idle action, `code` at `operation`, with `detail` as its foreign
 /// cause.
 fn idle_error(
@@ -314,6 +464,79 @@ fn idle_error(
     error
 }
 
+/// #479 APP-SYS: why [`declared_application_id`] gives no application; its text is the detail of
+/// the idle action's `invalid_application_identity`, the text of before for a table without
+/// `system_application_ids`.
+#[derive(Debug)]
+pub(crate) enum DeclaredApplicationMiss {
+    /// `applications.json` does not read.
+    Unreadable(std::io::Error),
+    /// It is no JSON.
+    NotJson(serde_json::Error),
+    /// It declares no application of the server for the system, or the server's
+    /// `system_application_ids` breaks its rules (with its place).
+    Table(actingcommand_contract::DeclaredApplicationIssue),
+}
+
+impl std::fmt::Display for DeclaredApplicationMiss {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(error) => {
+                write!(formatter, "{APPLICATIONS_FILE} does not read: {error}")
+            }
+            Self::NotJson(error) => write!(formatter, "{APPLICATIONS_FILE} is no JSON: {error}"),
+            Self::Table(actingcommand_contract::DeclaredApplicationIssue::Undeclared) => write!(
+                formatter,
+                "{APPLICATIONS_FILE} declares no servers.<server>.application_id for the instance's server"
+            ),
+            Self::Table(actingcommand_contract::DeclaredApplicationIssue::Rows(issue)) => {
+                write!(formatter, "{APPLICATIONS_FILE}: {issue}")
+            }
+        }
+    }
+}
+
+/// #479 APP-SYS (`contracts/resource-declarations.md`, "The applications table"): the application
+/// the game root `game_root`'s `applications.json` (a leading byte order mark skipped) declares for
+/// the server `server` on the device system `system`, by the contract crate's one rule
+/// (`server_application_id`: the system's row of `system_application_ids`, else
+/// `application_id`); otherwise why not.
+pub(crate) fn declared_application_id(
+    game_root: &Path,
+    server: &str,
+    system: actingcommand_contract::DeviceSystem,
+) -> Result<String, DeclaredApplicationMiss> {
+    let bytes =
+        fs::read(game_root.join(APPLICATIONS_FILE)).map_err(DeclaredApplicationMiss::Unreadable)?;
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let value = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(DeclaredApplicationMiss::NotJson)?;
+    actingcommand_contract::server_application_id(&value, server, system)
+        .map(str::to_owned)
+        .map_err(DeclaredApplicationMiss::Table)
+}
+
+/// #503 MEM-R (register §1.561): the wake of the idle plan's stop relief takes, from the plan's
+/// next due time `next_due_unix_ms` less the wake lead of `stop_emulator` in effect under `config`
+/// (at once when that is now or has passed; none when no task wakes). #503 MEM-3 (register
+/// §1.573): the ladder rung's hand-off plans its wake with this one function too.
+fn stop_wake_at(
+    config: &actingcommand_runtime_config::IdleConfig,
+    next_due_unix_ms: Option<u64>,
+) -> Option<u64> {
+    next_due_unix_ms.map(|due| due.saturating_sub(config.wake_lead_ms(IdleAction::StopEmulator)))
+}
+
+/// #503 MEM-3: a failure of the rung's hand-off to cancel the instance's queued startup claims,
+/// where the ladder can return a Runtime error only: one that poisons the Runtime is fatal.
+fn hand_off_failure(failure: RequestFailure) -> RuntimeHostError {
+    if failure.poison_runtime {
+        (*failure.error).into_fatal()
+    } else {
+        *failure.error
+    }
+}
+
 impl HostShared {
     /// The idle check of every registered physical instance now: at every policy cycle (after
     /// its evaluation) and, `from_sweep`, at most every second of the lease sweep, which skips
@@ -321,18 +544,20 @@ impl HostShared {
     /// instance is contained to it and the next instance goes on; only a failure the Runtime does
     /// not survive is the error.
     pub(super) fn check_idle_instances(&self, from_sweep: bool) -> RuntimeHostResult<()> {
-        self.check_idle(from_sweep, None, None)
+        self.check_idle(from_sweep, None, None, None)
     }
 
     /// [`Self::check_idle_instances`]; `plans`, when given (tests), stand for the scheduler's
     /// latest plan of the instances they name, and an instance they leave out has none;
     /// `identities`, when given (tests, IDLE-2), stand for the game and the server the policy
-    /// identities name, by alias.
+    /// identities name, by alias; `due_tasks`, beside `plans` (tests, #484 IDLE-W2), for the task
+    /// each plan counts due, by alias.
     fn check_idle(
         &self,
         from_sweep: bool,
         plans: Option<&BTreeMap<String, IdlePlan>>,
         identities: Option<&BTreeMap<String, (String, String)>>,
+        due_tasks: Option<&BTreeMap<String, String>>,
     ) -> RuntimeHostResult<()> {
         if self.fatal.is_shutdown_requested() || self.lifecycle_draining()? {
             return Ok(());
@@ -360,9 +585,14 @@ impl HostShared {
                 })
                 .unwrap_or_default(),
         };
+        // Workflow #479 F-2 fix round 1: an instance inert by design (a handset whose device
+        // system has no backend in this build) has no idle action: none is planned for it.
         let instances = lock(&self.registered_instances, IdleLocation::Check)?
             .values()
-            .filter(|instance| instance.provenance() == ExecutionBackendProvenance::PhysicalDevice)
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_not_schedulable().is_none()
+            })
             .map(|instance| {
                 (
                     instance.instance_id(),
@@ -384,8 +614,10 @@ impl HostShared {
             return Ok(());
         }
         // The scheduler's latest plan of each configured instance (IDLE-1P: its tasks and its
-        // fact-refresh reading apart) and (IDLE-3, #447) whether it fails to count the end of a run
-        // the policy dispatched on the instance, both read under one policy guard.
+        // fact-refresh reading apart), (IDLE-3, #447) whether it fails to count the end of a run
+        // the policy dispatched on the instance, (#484 IDLE-W2) the task it counts due and (#486
+        // ASLEEP-1, ruling 6) the latest admission of a scheduled run on it, all read under one
+        // policy guard.
         let latest = {
             let read = |policy: &crate::policy_host::PolicyHost| {
                 configured
@@ -393,7 +625,12 @@ impl HostShared {
                     .map(|(_, alias, _, _)| {
                         (
                             alias.clone(),
-                            (policy.idle_plan(alias), !policy.idle_runs_counted(alias)),
+                            (
+                                policy.idle_plan(alias),
+                                !policy.idle_runs_counted(alias),
+                                policy.idle_due_task(alias),
+                                policy.idle_latest_admission(alias),
+                            ),
                         )
                     })
                     .collect::<BTreeMap<_, _>>()
@@ -419,12 +656,68 @@ impl HostShared {
             }
             // PAUSE-AUTO (0.12.34): whether an automatic start may start the emulator now.
             let hold = self.automatic_start_hold(&alias, IdleLocation::Check)?;
-            let (latest_plan, run_uncounted) = latest.get(&alias).copied().unwrap_or((None, false));
+            let (latest_plan, run_uncounted, latest_due_task, latest_admission) = latest
+                .get(&alias)
+                .cloned()
+                .unwrap_or((None, false, None, None));
             let view = self.idle_view(instance_id, emulator_on, hold.is_some(), run_uncounted)?;
+            // #479 PERSON fix round 1: a person's wait of the instance, or of another member of
+            // its device, leaves it alone as a pause does: no action and no rest closes or moves
+            // the screen a person is to deal with (relief alone may stop its emulator).
+            let view = IdleView {
+                latest_admission,
+                paused: view.paused || self.person_wait_holds(instance_id)?,
+                ..view
+            };
             let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
-            let Some(step) = planner.check(&alias, &config, view, plan, now_unix_ms) else {
+            // #484 IDLE-W2: the task the plan counts due, which a wake for it names.
+            let due_task = if plans.is_some() {
+                due_tasks.and_then(|given| given.get(&alias).cloned())
+            } else {
+                latest_due_task
+            };
+            let step = planner.check_with_due_task(
+                &alias,
+                &config,
+                view,
+                plan,
+                now_unix_ms,
+                due_task.as_deref(),
+            );
+            // #486 ASLEEP-1 (register §1.497, ruling 6): the one warning of a wake that started the
+            // instance's emulator, the first time the check did not stop that emulator again
+            // because no scheduled run has been admitted on the instance since (#486 ASLEEP-2,
+            // ruling 3: or of a wake whose startup package started its application, the first time
+            // the check did not close it again). #486 ASLEEP-3 (register §1.512, ruling 2): with
+            // when its hold ends. A record that fails is this instance's failure (#419).
+            if let Some((withheld_action, withheld)) = planner.take_withheld(&alias)
+                && let Err(error) = self.record_idle(
+                    self.idle_links(instance_id)?,
+                    withheld_stop_outcome(
+                        &alias,
+                        withheld_action,
+                        &withheld,
+                        planner.hold_end(&alias),
+                    ),
+                )
+            {
+                self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+            }
+            // EMU-HANG H2: the one record of the hold of a failed idle stop, the first time the
+            // check held an action back for it. A record that fails is this instance's failure.
+            if let Some(held) = planner.take_failed_stop_hold(&alias, &config)
+                && let Err(error) = self.record_idle(
+                    self.idle_links(instance_id)?,
+                    failed_stop_hold_outcome(&alias, held),
+                )
+            {
+                self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+            }
+            let Some(step) = step else {
                 continue;
             };
+            // #486 ASLEEP-3 fix round 2 (ruling 4): an action decided with the readings left out.
+            let readings_apart = planner.readings_apart(&alias);
             let pending = |work: IdleWork,
                            next_due_unix_ms: Option<u64>,
                            wake_at_unix_ms: Option<u64>,
@@ -437,12 +730,14 @@ impl HostShared {
                     next_due_unix_ms,
                     wake_at_unix_ms,
                     min_gap_ms,
+                    readings_apart,
                     identity: identities.get(&alias).cloned(),
                     causation_id: self
                         .events
                         .issuer()
                         .mint_causation_id()
                         .map_err(|_| runtime_identifier_error())?,
+                    relief: None,
                 })
             };
             let taken = match step {
@@ -466,9 +761,14 @@ impl HostShared {
                     None,
                     within_ms,
                 )?),
-                IdleStep::Wake { action, work } => {
-                    self.queue_idle_wake(instance_id, &alias, action, work)
-                }
+                IdleStep::Wake { action, work } => self.queue_idle_wake(
+                    instance_id,
+                    &alias,
+                    action,
+                    work,
+                    planner.woken_by(&alias),
+                    due_task.as_deref(),
+                ),
                 // PAUSE-AUTO: the planner holds a wake only while `hold` is some.
                 IdleStep::WakeHeld => hold.map_or(Ok(()), |hold| {
                     self.skip_start_for_hold(SkippedStart::IdleWake, instance_id, &alias, hold)
@@ -476,6 +776,15 @@ impl HostShared {
                 IdleStep::Unsupported { action, missing } => {
                     self.record_idle_unsupported(instance_id, &alias, action, missing)
                 }
+                // #503 IDLE-AWAKE: awake again with its emulator running; only its record. The
+                // keep below no longer holds it closed.
+                IdleStep::Awake {
+                    action,
+                    wake_at_unix_ms,
+                } => self.record_idle(
+                    self.idle_links(instance_id)?,
+                    awake_outcome(&alias, action, wake_at_unix_ms),
+                ),
             };
             if let Err(error) = taken {
                 if matches!(step, IdleStep::Act { .. } | IdleStep::Rest { .. }) {
@@ -490,10 +799,35 @@ impl HostShared {
         self.keep_idle_state(&mut planner)
     }
 
+    /// #486 ASLEEP-5 (register §1.524, ruling 2; `contracts/runtime-config.md`, "What wakes an
+    /// idle instance"): after a cycle's idle check, when the policy driver looks again for the
+    /// instances that check left closed or stopped, owing their wake, beside the evaluation's own
+    /// wake: the earliest time `IdlePlanner::look_again_unix_ms` names for one of them on its
+    /// latest plan; none when none names one. Each lock is taken alone, the planner's, then the
+    /// policy's for the plans, then the planner's again, as the idle check takes them.
+    pub(super) fn idle_look_again(&self) -> RuntimeHostResult<Option<u64>> {
+        let owing = lock(&self.idle, IdleLocation::Check)?.owing_wakes();
+        if owing.is_empty() {
+            return Ok(None);
+        }
+        let plans = {
+            let policy = lock(self.policy()?, IdleLocation::Check)?;
+            owing
+                .iter()
+                .map(|alias| (alias.as_str(), policy.idle_plan(alias)))
+                .collect::<Vec<_>>()
+        };
+        let planner = lock(&self.idle, IdleLocation::Check)?;
+        Ok(plans
+            .into_iter()
+            .filter_map(|(alias, plan)| planner.look_again_unix_ms(alias, plan))
+            .min())
+    }
+
     /// IDLE-1P (#405): records `host.idle_state` when the planner's closed instances changed since
     /// it was last recorded. The caller holds the planner, so the records follow its changes in
     /// order.
-    fn keep_idle_state(&self, planner: &mut IdlePlanner) -> RuntimeHostResult<()> {
+    pub(super) fn keep_idle_state(&self, planner: &mut IdlePlanner) -> RuntimeHostResult<()> {
         #[cfg(test)]
         if self.idle_state_unkept_for_test {
             return Ok(());
@@ -605,6 +939,117 @@ impl HostShared {
             .collect())
     }
 
+    /// #486 ASLEEP-1 (register §1.497): the instances whose emulator their idle action stops or
+    /// holds stopped as a cycle starts (the planner's `stop_emulator` phases: the action asked for
+    /// and not ended, its claim holding the key while its stop runs, and the action done, its wake
+    /// not come), by alias; read with the closed instances, before any other lock of the cycle.
+    pub(super) fn idle_emulators_held_stopped(&self) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(lock(&self.idle, IdleLocation::Check)?.emulators_held_stopped())
+    }
+
+    /// #486 ASLEEP-2 (register §1.506): the instances whose application their idle action closes
+    /// or holds closed as a cycle starts (the planner's `close_app` phases: the action asked for
+    /// and not ended, its claim holding the key while the close runs, and the action done, its wake
+    /// not come), by alias; read with the closed instances, before any other lock of the cycle.
+    pub(super) fn idle_applications_held_closed(&self) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(lock(&self.idle, IdleLocation::Check)?.applications_held_closed())
+    }
+
+    /// #486 ASLEEP-1 fix round 1 (register §1.497; `contracts/runtime-config.md`, "What wakes an
+    /// idle instance"): the instances whose idle action in effect can stop their emulator, by
+    /// alias: of the instances the idle check plans for (a registered physical instance with a
+    /// device system it can drive), each whose configuration names `stop_emulator` with its
+    /// startup package and its configured emulator start in effect (the check's
+    /// `IdleView::emulator_wakeable`). #486 ASLEEP-2 (register §1.506, ruling 2): and each whose
+    /// idle action in effect can close its application, `close_app` or `auto` at any tier, with its
+    /// startup package (`IdleView::app_wakeable`). The idle plan of each takes no wake from a
+    /// decision a gate without a time holds (`schedule_explanation::IdleDraft::add`). Read as a
+    /// cycle starts, before the policy's lock; each lock is taken alone.
+    pub(super) fn idle_sleepers_for_policy(&self) -> RuntimeHostResult<BTreeSet<String>> {
+        let instances = lock(&self.registered_instances, IdleLocation::Check)?
+            .values()
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_not_schedulable().is_none()
+            })
+            .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
+            .collect::<Vec<_>>();
+        let startup_packages = self.startup_packages()?;
+        let mut sleepers = BTreeSet::new();
+        for (instance_id, alias) in instances {
+            let Some(config) = self.idle_settings(instance_id)? else {
+                continue;
+            };
+            if !startup_packages.contains_key(&instance_id) {
+                continue;
+            }
+            let sleeps = match config.action {
+                IdleAction::StopEmulator => self.start_emulator_in_effect(instance_id)?,
+                IdleAction::CloseApp | IdleAction::Auto(_) => true,
+                IdleAction::None => false,
+            };
+            if sleeps {
+                sleepers.insert(alias);
+            }
+        }
+        Ok(sleepers)
+    }
+
+    /// #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep instance"):
+    /// of `held_stopped` ([`Self::idle_emulators_held_stopped`]), the instances asleep as the
+    /// cycle's inputs were projected: the backend self-check gate alone withdrew the availability
+    /// in effect (`withdrawals`, the projection's word `self_check`: its configured seed is
+    /// available, and no device link, device state or device system withdrew it), no fence holds
+    /// it (`fenced`, the cycle's own), and it is no instance AVAIL-1's probes take up (a self-check
+    /// or a preparation step of its own that failed). An instance the projection holds available
+    /// is in no withdrawal, so it is never asleep for its stopped emulator. By alias.
+    ///
+    /// #486 ASLEEP-2 (register §1.506; the same section of the contract): with them, of
+    /// `held_closed` ([`Self::idle_applications_held_closed`]), each instance whose application
+    /// its idle action closes or holds closed: the projection holds it available (`instances`, the
+    /// cycle's own; the close withdraws nothing, so nothing withdrew it), its startup package can
+    /// bring it back, no fence holds it and it is no instance the probes take up. A closed instance
+    /// whose availability is withdrawn, whatever withdrew it, is not asleep, as before.
+    pub(super) fn asleep_for_policy(
+        &self,
+        held_stopped: &BTreeSet<String>,
+        held_closed: &BTreeSet<String>,
+        instances: &[actingcommand_policy::InstanceSnapshot],
+        withdrawals: &crate::policy_host::AvailabilityWithdrawals,
+        fenced: &BTreeSet<String>,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        if held_stopped.is_empty() && held_closed.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let startup_packages = self.startup_packages()?;
+        let idle = lock(&self.registered_instances, IdleLocation::Check)?
+            .values()
+            .filter(|instance| {
+                held_stopped.contains(&instance.instance_alias)
+                    || held_closed.contains(&instance.instance_alias)
+            })
+            .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
+            .collect::<Vec<_>>();
+        let probed = lock(&self.unavailable_instances, IdleLocation::Check)?;
+        Ok(idle
+            .into_iter()
+            .filter(|(alias, instance_id)| {
+                let sleeps = if held_stopped.contains(alias) {
+                    withdrawals.get(alias).is_some_and(|withdrawal| {
+                        withdrawal.source == crate::codes::AvailabilitySource::SelfCheck
+                    })
+                } else {
+                    instances
+                        .iter()
+                        .any(|instance| instance.instance_id == *alias && instance.available)
+                        && startup_packages.contains_key(instance_id)
+                };
+                sleeps && !fenced.contains(alias) && !probed.contains_key(instance_id)
+            })
+            .map(|(alias, _)| alias)
+            .collect())
+    }
+
     /// IDLE-1P (#405): restores the idle planner at start, after the runtime facts, the
     /// settlement of direct runs and the scheduling pauses and before any instance is prepared,
     /// as the pauses are restored:
@@ -623,9 +1068,12 @@ impl HostShared {
     ///   build wrote under its owner epoch is one), the start does not know what the action left:
     ///   every such instance whose action in effect could have run on it (not `none`, its startup
     ///   package configured, and for `stop_emulator` its emulator start) comes back idle, closed
-    ///   rather than open, owing its wake at the start's time (review N-1): the start's first idle
-    ///   check wakes it once, its startup package waiting behind any pause, and the next plan
-    ///   closes it again with its wake;
+    ///   rather than open, owing its wake to the start (review N-1; the record keeps the start's
+    ///   time): #486 ASLEEP-3 (register §1.512, ruling 3), the first idle check with the start's
+    ///   first plan wakes it as a sleeping instance is woken (a task due, a switched action, the
+    ///   plan's time; a reading alone never), its startup package waiting behind any pause; one
+    ///   restored after `stop_emulator` whose emulator in fact runs gets the ordinary check's action
+    ///   instead when no wake comes;
     /// - on the ledger's first start nothing was closed.
     ///
     /// W2-B (0.12.26): that current record also names the instances whose startup package an
@@ -649,9 +1097,14 @@ impl HostShared {
         }
         // #405 N-2: every record from now on names this start's anchor.
         lock(&self.idle, IdleLocation::Restore)?.bind_start(anchors.current);
+        // Workflow #479 F-2 fix round 1: an instance inert by design has no idle action, so none
+        // is restored for it.
         let instances = lock(&self.registered_instances, IdleLocation::Restore)?
             .values()
-            .filter(|instance| instance.provenance() == ExecutionBackendProvenance::PhysicalDevice)
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_not_schedulable().is_none()
+            })
             .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
             .collect::<Vec<_>>();
         let startup_packages = self.startup_packages()?;
@@ -739,22 +1192,17 @@ impl HostShared {
                 }
             }
             None => {
-                // Review N-1: each such instance owes its wake at the start, so the start's first
-                // idle check brings it back once through its startup package (which waits behind
-                // any pause or install hold, as after every wake), and the next plan closes it
-                // again with its proper wake. Without it, an instance whose only work waits for a
-                // status reading that expired meanwhile would get no wake at all.
+                // Review N-1: each such instance owes its wake to the start. #486 ASLEEP-3 (register
+                // §1.512, ruling 3; fix round 1, ruling 1): the start's first plan decides it as for a
+                // sleeping instance (a task due, a switched action, the plan's time; a reading alone
+                // never), its startup package waiting behind any pause or install hold as after
+                // every wake. The known limit: an instance none of whose tasks can be selected
+                // without a fresh reading sleeps until a task with a real time comes due. #484
+                // IDLE-W2: a wake the start owes (`owed_at_start`).
                 let started_at_unix_ms = self.runtime_clock_sample()?.unix_ms;
                 for (alias, (action, wakeable)) in &configured {
                     if *action != IdleAction::None && *wakeable {
-                        planner.restore(
-                            alias,
-                            KeptIdle {
-                                action: *action,
-                                wake_at_unix_ms: Some(started_at_unix_ms),
-                                woken: false,
-                            },
-                        );
+                        planner.restore_owed(alias, *action, started_at_unix_ms);
                     }
                 }
             }
@@ -923,8 +1371,10 @@ impl HostShared {
         run_uncounted: bool,
     ) -> RuntimeHostResult<IdleView> {
         // Workflow #386 SR-4a3: a blackout that covers the instance holds its action as a pause
-        // does (complete silence); a wake's claims wait at the gate for its end.
-        let gate = self.routine_gate(instance_id)?;
+        // does (complete silence); a wake's claims wait at the gate for its end. #479 PERSON fix
+        // round 1: without a person's wait, which relief does not read (it may stop a waiting
+        // instance's emulator); the idle check reads it beside this view (`check_idle`).
+        let gate = self.routine_gate_as(instance_id, false)?;
         let paused = gate.routine_held() || gate.blackout();
         let (leased, queued) = {
             let scheduler = lock(&self.scheduler, IdleLocation::Check)?;
@@ -941,19 +1391,35 @@ impl HostShared {
             Err(TryLockError::WouldBlock) => true,
             Err(TryLockError::Poisoned(_)) => return Err(lock_poison_error(IdleLocation::Check)),
         };
-        let startup_package = self.startup_packages()?.contains_key(&instance_id);
-        // Workflow #429 R-3: the configured emulator start as `start_emulator` is in effect now.
-        let configured_start = self.start_emulator_in_effect(instance_id)?;
+        let wakeable = self.wakeable_view(instance_id)?;
         Ok(IdleView {
             leased,
             queued,
             manual,
             paused,
             emulator_on,
-            app_wakeable: startup_package,
-            emulator_wakeable: startup_package && configured_start,
             start_held,
             run_uncounted,
+            // #486 ASLEEP-1 (ruling 6): the check sets the latest admission it read with the plan.
+            latest_admission: None,
+            ..wakeable
+        })
+    }
+
+    /// What can bring the instance back after an idle action, as the idle check's view says it:
+    /// after `close_app` its startup package (`IdleView::app_wakeable`), after `stop_emulator`
+    /// that package and its configured emulator start (`IdleView::emulator_wakeable`); every other
+    /// member of the view is its default. #503 MEM-3 fix round 1 (register §1.573, ruling 3): the
+    /// idle check's view (`idle_view`, which relief judges by) and the ladder rung's judgement
+    /// (`rung_wake_config`) read it here alike.
+    fn wakeable_view(&self, instance_id: InstanceId) -> RuntimeHostResult<IdleView> {
+        let startup_package = self.has_startup_package(instance_id)?;
+        // Workflow #429 R-3: the configured emulator start as `start_emulator` is in effect now.
+        let configured_start = self.start_emulator_in_effect(instance_id)?;
+        Ok(IdleView {
+            app_wakeable: startup_package,
+            emulator_wakeable: startup_package && configured_start,
+            ..IdleView::default()
         })
     }
 
@@ -1041,19 +1507,19 @@ impl HostShared {
     /// The wake of an idle instance after `action`: its record, then `work` queued in order. The
     /// configured emulator start hands the key to the startup package itself, so nothing after
     /// it is queued here; #405 O-2 (review M-1): a wake's start that finds the emulator already
-    /// running queues the startup package itself too.
+    /// running queues the startup package itself too. #484 IDLE-W2: the record says why
+    /// (`cause`, the planner's) and, for a task due, which (`due_task`).
     fn queue_idle_wake(
         &self,
         instance_id: InstanceId,
         alias: &str,
         action: IdleAction,
         work: &[WakeWork],
+        cause: Option<IdleWakeCause>,
+        due_task: Option<&str>,
     ) -> RuntimeHostResult<()> {
         let links = self.idle_links(instance_id)?;
-        self.record_idle(
-            links.clone(),
-            idle_outcome(alias, action.as_str(), IdleLocation::Wake, None, None),
-        )?;
+        self.record_idle(links.clone(), wake_outcome(alias, action, cause, due_task))?;
         for item in work {
             match item {
                 WakeWork::EmulatorStart => {
@@ -1133,12 +1599,23 @@ impl HostShared {
             }
         };
         let alias = pending.instance_alias.as_str();
-        let gate = self.routine_gate(pending.instance_id)?;
+        // #479 PERSON fix round 1: an action the idle check decided meets a person's wait as a
+        // pause; relief's stop does not read it, as its choice did not.
+        let gate = self.routine_gate_as(pending.instance_id, pending.relief.is_none())?;
         let paused = gate.routine_held() || gate.blackout();
         let queued =
             lock(&self.scheduler, IdleLocation::Action)?.queued_count(pending.instance_id) > 0;
-        // IDLE-3 (#447): the latest plan read again, by the rule the step was decided by.
-        let outdated = !self.idle_step_stands(pending)?;
+        // IDLE-3 (#447): the latest plan read again, by the rule the step was decided by. #503
+        // MEM-R: relief's stop is not held to the plan's gap, which it overrides; it is held to the
+        // runs the policy dispatched on the instance, as relief chose it, and (fix round 1, ruling
+        // 4) to the commit read once more here, whose reading its warning then carries.
+        let (outdated, relief) = match pending.relief {
+            Some(_) => {
+                let relief = self.relief_stands_on_key(pending)?;
+                (relief.is_none(), relief)
+            }
+            None => (!self.idle_step_stands(pending)?, None),
+        };
         // IDLE-2: the planner asks only for a tier, never for `auto` itself.
         let no_tier = matches!(action, IdleAction::None | IdleAction::Auto(_));
         if paused || queued || outdated || no_tier || self.fatal.is_shutdown_requested() {
@@ -1182,7 +1659,21 @@ impl HostShared {
             _ if stop_sent => IdleEnd::Indeterminate,
             _ => IdleEnd::NotPerformed,
         };
-        let kept = self.end_idle_action(|planner| planner.finished(alias, end));
+        // EMU-HANG H2: the end is reported with its time, from which a failed stop's hold counts.
+        // A clock that cannot be read still reports the end (with no hold) and is the end's
+        // failure.
+        let kept = match self.runtime_clock_sample() {
+            Ok(sample) => {
+                self.end_idle_action(|planner| planner.finished_at(alias, end, sample.unix_ms))
+            }
+            Err(error) => self
+                .end_idle_action(|planner| planner.finished(alias, end))
+                .and(Err(error)),
+        };
+        // #484 IDLE-W2 fix round 1, tests: the planner knows the action's end and its claim still
+        // holds the key, as an evaluation meets them in the action's own half second.
+        #[cfg(test)]
+        self.idle_action_finished_for_test();
         let released = held
             .as_ref()
             .map_or(Ok(()), |key| self.release_host_key(key));
@@ -1211,7 +1702,13 @@ impl HostShared {
             Some(application_id) => outcome.application_id(application_id),
             None => outcome,
         };
-        self.record_idle(links, outcome)
+        self.record_idle(links, outcome)?;
+        // #503 MEM-R: relief's stop is told after the stop's own records, with the reading taken on
+        // its key (fix round 1, ruling 4).
+        match relief {
+            Some(relief) => self.record_relief_stop(pending.instance_id, alias, relief),
+            None => Ok(()),
+        }
     }
 
     /// IDLE-2: a granted rest's claim on its instance's worker. On the key the instance is checked
@@ -1433,6 +1930,13 @@ impl HostShared {
             let policy = lock(self.policy()?, IdleLocation::Action)?;
             (policy.idle_plan(alias), policy.idle_runs_counted(alias))
         };
+        // #486 ASLEEP-3 fix round 2 (register §1.512, ruling 4): the ordinary check's action on an
+        // instance the start restored closed is held to the plan's tasks alone, as it was decided.
+        let plan = if pending.readings_apart {
+            plan.map(crate::idle_action::IdlePlan::without_reading)
+        } else {
+            plan
+        };
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         Ok(crate::idle_action::stands_on_key(
             plan,
@@ -1440,6 +1944,315 @@ impl HostShared {
             pending.min_gap_ms,
             now_unix_ms,
         ))
+    }
+
+    /// #503 MEM-R (register §1.561): whether relief's stop still stands on its claim's key, and
+    /// with what it is told: the scheduler's latest plan counts the end of every run the policy
+    /// dispatched on the instance (`PolicyHost::idle_runs_counted`; no plan, no evaluated cycle
+    /// since the start, leaves it as it was chosen, as [`crate::idle_action::stands_on_key`]
+    /// does); then (fix round 1, ruling 4) the host's commit, read once more with the gate's own
+    /// read (`read_commit`), is still below the line in effect now. The stop then goes on, told
+    /// with that reading, that line and the cause relief chose it for. At or above the line, with
+    /// relief off by now, or when the read fails (a guard that cannot see stops nothing), it does
+    /// not stand: the caller abandons it as every action abandoned on its key, and nothing of
+    /// relief is told for it. A pause, a queued request and a shutdown are read beside it as for
+    /// every action.
+    fn relief_stands_on_key(
+        &self,
+        pending: &PendingIdleAction,
+    ) -> RuntimeHostResult<Option<super::emulator_relief::ReliefStop>> {
+        let Some(chosen) = pending.relief else {
+            return Ok(None);
+        };
+        let alias = pending.instance_alias.as_str();
+        let counted = {
+            let policy = lock(self.policy()?, IdleLocation::Action)?;
+            policy.idle_plan(alias).is_none() || policy.idle_runs_counted(alias)
+        };
+        if !counted {
+            return Ok(None);
+        }
+        let Some(line_bytes) = self.emulator_start_gate_settings()?.relief_line_bytes() else {
+            return Ok(None);
+        };
+        Ok(self
+            .read_commit()
+            .ok()
+            .filter(|sample| sample.available_bytes < line_bytes)
+            .map(|sample| super::emulator_relief::ReliefStop {
+                sample,
+                line_bytes,
+                cause: chosen.cause,
+            }))
+    }
+
+    /// #503 MEM-R (register §1.561; `contracts/emulator-control.md`, "Relief below the start
+    /// gate"): relief's choice once the host's available commit (`sample`) stayed below the line
+    /// in effect (`line_bytes`) for the confirm time, and its stop. Of the instances the idle check
+    /// plans for, each whose emulator runs, whose idle action in effect may stop it and on which
+    /// nothing runs or is held (`IdlePlanner::may_relieve`, on the view the idle check reads,
+    /// `idle_view`) and no fence lies; first one blocked at its entry, the longest-blocked first,
+    /// then the one whose next wake is farthest (none counts as farthest). The one chosen takes
+    /// the idle plan's stop: the planner acts on `stop_emulator` with its wake from the plan (its
+    /// next due time less the wake lead) and the action's emulator-control claim is queued, as for
+    /// an action the check decided, so the instance sleeps and its wake is an automatic start
+    /// the start gate holds. `plans`, when given (tests), stand for the scheduler's latest plan of
+    /// the instances they name, each counting the end of every run; otherwise they are read under
+    /// the policy guard without waiting, and a busy policy leaves the choice to the next sample.
+    /// Fix round 1 (ruling 5): with no emulator of such an instance on, nothing is chosen and
+    /// nothing is told (`NoneOn`); `Unavailable` is for emulators on of which none may be stopped.
+    /// Each lock is taken as the idle check takes it. A failure to queue the claim is this
+    /// instance's (#419); only a failure the Runtime does not survive is the error.
+    pub(super) fn relief_pick(
+        &self,
+        sample: actingcommand_host_metrics::CommitSample,
+        line_bytes: u64,
+        plans: Option<&BTreeMap<String, IdlePlan>>,
+    ) -> RuntimeHostResult<super::emulator_relief::ReliefPick> {
+        use super::emulator_relief::{ReliefPick, ReliefStop};
+        if self.fatal.is_shutdown_requested() || self.lifecycle_draining()? {
+            return Ok(ReliefPick::Busy);
+        }
+        let instances = lock(&self.registered_instances, IdleLocation::Check)?
+            .values()
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_not_schedulable().is_none()
+                    && matches!(instance.emulator_state, EmulatorRunningState::On { .. })
+                    && !instance.endpoint_pending()
+            })
+            .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
+            .collect::<Vec<_>>();
+        let mut configured = Vec::with_capacity(instances.len());
+        for (instance_id, alias) in instances {
+            if let Some(config) = self.idle_settings(instance_id)? {
+                configured.push((instance_id, alias, config));
+            }
+        }
+        // Fix round 1 (ruling 5): with no emulator of an instance the idle check plans for on,
+        // there is nothing to stop and nothing to tell.
+        if configured.is_empty() {
+            return Ok(ReliefPick::NoneOn);
+        }
+        let blocked = self.entry_block_gates()?;
+        let latest = match plans {
+            Some(given) => configured
+                .iter()
+                .map(|(_, alias, _)| (alias.clone(), (given.get(alias).copied(), false)))
+                .collect::<BTreeMap<_, _>>(),
+            None => {
+                let policy = self.policy()?;
+                let read = |policy: &crate::policy_host::PolicyHost| {
+                    configured
+                        .iter()
+                        .map(|(_, alias, _)| {
+                            (
+                                alias.clone(),
+                                (policy.idle_plan(alias), !policy.idle_runs_counted(alias)),
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                };
+                match policy.try_lock() {
+                    Ok(policy) => read(&policy),
+                    Err(TryLockError::WouldBlock) => return Ok(ReliefPick::Busy),
+                    Err(TryLockError::Poisoned(_)) => {
+                        return Err(lock_poison_error(IdleLocation::Check));
+                    }
+                }
+            }
+        };
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let mut planner = lock(&self.idle, IdleLocation::Check)?;
+        let mut chosen = None::<ReliefCandidate>;
+        for (instance_id, alias, config) in configured {
+            if self.resource_fenced(instance_id)? {
+                continue;
+            }
+            // #479 PERSON fix round 1 (the coordinator's ruling 4): relief may stop a waiting
+            // instance's emulator (its life first); its wake is then held owed by the person's
+            // wait (`automatic_start_hold`) until a person's word ends it.
+            let hold = self.automatic_start_hold_as(&alias, IdleLocation::Check, false)?;
+            let (plan, run_uncounted) = latest.get(&alias).copied().unwrap_or((None, false));
+            let view = self.idle_view(instance_id, true, hold.is_some(), run_uncounted)?;
+            if !planner.may_relieve(&alias, &config, view, plan, now_unix_ms) {
+                continue;
+            }
+            let Some(plan) = plan else {
+                continue;
+            };
+            let (order, cause) = match blocked.get(&alias) {
+                Some(gate) => (
+                    ReliefOrder {
+                        idle: false,
+                        blocked_since_unix_ms: gate.since_unix_ms,
+                        nearness: 0,
+                        alias,
+                    },
+                    ReliefCause::EntryBlocked,
+                ),
+                None => (
+                    ReliefOrder {
+                        idle: true,
+                        blocked_since_unix_ms: 0,
+                        // The farthest next due time first; none counts as farthest.
+                        nearness: plan.next_due_unix_ms().map_or(0, |due| u64::MAX - due),
+                        alias,
+                    },
+                    ReliefCause::Idle,
+                ),
+            };
+            if chosen.as_ref().is_none_or(|best| order < best.order) {
+                chosen = Some(ReliefCandidate {
+                    order,
+                    instance_id,
+                    config,
+                    plan,
+                    cause,
+                });
+            }
+        }
+        let Some(ReliefCandidate {
+            order,
+            instance_id,
+            config,
+            plan,
+            cause,
+        }) = chosen
+        else {
+            return Ok(ReliefPick::Unavailable);
+        };
+        let alias = order.alias;
+        // The wake as after an action the check decided, from the plan's next due time (at once
+        // when that is now or has passed).
+        let next_due_unix_ms = plan.next_due_unix_ms();
+        let wake_at_unix_ms = stop_wake_at(&config, next_due_unix_ms);
+        if !planner.relieve(&alias, wake_at_unix_ms) {
+            return Ok(ReliefPick::Unavailable);
+        }
+        let pending = PendingIdleAction {
+            instance_id,
+            instance_alias: alias.clone(),
+            work: IdleWork::Act(IdleAction::StopEmulator),
+            next_due_unix_ms,
+            wake_at_unix_ms,
+            min_gap_ms: crate::idle_action::action_min_gap_ms(&config, IdleAction::StopEmulator),
+            readings_apart: false,
+            identity: None,
+            causation_id: self
+                .events
+                .issuer()
+                .mint_causation_id()
+                .map_err(|_| runtime_identifier_error())?,
+            relief: Some(ReliefStop {
+                sample,
+                line_bytes,
+                cause,
+            }),
+        };
+        if let Err(error) = self.request_idle_action(pending) {
+            // The claim was not queued: nothing was sent, and the instance is active again.
+            planner.abandoned(&alias);
+            self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+        }
+        // IDLE-1P: the closed instances as relief leaves them, kept for the next start.
+        self.keep_idle_state(&mut planner)?;
+        Ok(ReliefPick::Stopping(alias))
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3 with the coordinator's fifth condition): whether the
+    /// idle planner's wake could bring `instance_id` (`alias`) back if the ladder's
+    /// emulator-restart rung left its emulator stopped (`rung_wake_config`). Judged at the rung's
+    /// holding check before its Stop, on the ladder's key and under the instance's admission guard,
+    /// and asked again by the hand-off (`sleep_after_rung`).
+    pub(super) fn rung_wake_brings_back(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        Ok(self.rung_wake_config(instance_id, alias)?.is_some())
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3): the idle keys in effect of `instance_id` (`alias`)
+    /// when the idle planner's wake could bring it back after the ladder's emulator-restart rung
+    /// left its emulator stopped, none when it could not. It asks what relief asks of an instance
+    /// it stops, with relief's own functions: the idle check plans for it (its idle keys are in
+    /// effect, `idle_settings`); fix round 1, the idle plan may stop its emulator
+    /// (`IdleView::may_stop_emulator` of its configured action on the view's own members,
+    /// `wakeable_view`: `stop_emulator`, or `auto` allowing that tier, with a startup package and
+    /// its `start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and
+    /// (the coordinator's fifth condition) the planner holds it in a phase relief's hand-off takes
+    /// as it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
+    /// `stop_emulator`). The planner's lock is taken here as the rung's owed startup run takes it
+    /// under the same guard (`keep_startup_package`). While the ladder holds the key the planner's
+    /// phase of the instance can only go from failed or rested to active (an idle check that finds
+    /// it in use; relief, an idle action and a wake's claim need the key or a free instance); what
+    /// can change between the look before the Stop and the hand-off is the configuration (a
+    /// person's instruction) and a fence, which the hand-off's own look sees.
+    fn rung_wake_config(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::IdleConfig>> {
+        let Some(config) = self.idle_settings(instance_id)? else {
+            return Ok(None);
+        };
+        if !self
+            .wakeable_view(instance_id)?
+            .may_stop_emulator(config.action)
+            || self.resource_fenced(instance_id)?
+            || !lock(&self.idle, IdleLocation::Check)?.takes_relief_hand_off(alias)
+        {
+            return Ok(None);
+        }
+        Ok(Some(config))
+    }
+
+    /// #503 MEM-3 (register §1.573, ruling 3): the ladder's emulator-restart rung, whose Start the
+    /// start gate held after its Stop, leaves the emulator of `instance_id` (`alias`) stopped and
+    /// hands the instance to the idle planner exactly as relief's stop does, by relief's own
+    /// hand-off. It first asks again whether the planner's wake could bring the instance back
+    /// (`rung_wake_config`, fix round 1). Then the instance's queued startup claims are cancelled
+    /// (`cancel_queued_startup_claims`, as a stop's hold cancels them), then an active or rested
+    /// instance takes the idle plan's stop (`IdlePlanner::relieve`, its wake planned as relief
+    /// plans it, `stop_wake_at`, from the scheduler's latest plan read without waiting as relief
+    /// reads it; a busy policy leaves the wake to the next check's plan) and that stop's end as
+    /// done (`IdlePlanner::finished`), and one woken after `stop_emulator` owes that wake again
+    /// (`IdlePlanner::wake_held`, as a wake whose start a hold met); either is kept in
+    /// `host.idle_state`. Called on the ladder's worker before the ladder releases its key, under
+    /// the instance's admission guard: it takes the policy without waiting, and the scheduler, the
+    /// planner and the fact store as the rung's owed startup run takes them there. `true` when the
+    /// planner took the instance. `false` when it would not: when the look again says no (an
+    /// instruction or a fence since the Stop), nothing was cancelled or changed; when the planner
+    /// refused it after the startup claims were cancelled (its phase changed between the look and
+    /// the hand-off, which by reading cannot happen while the ladder holds the key), those claims
+    /// stay cancelled and the planner is as it was. On `false` the rung starts the emulator and
+    /// runs the startup package itself, and says so (`recovery_emulator_start_hand_off_refused`).
+    pub(super) fn sleep_after_rung(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        let Some(config) = self.rung_wake_config(instance_id, alias)? else {
+            return Ok(false);
+        };
+        let plan = match self.policy()?.try_lock() {
+            Ok(policy) => policy.idle_plan(alias),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(_)) => return Err(lock_poison_error(IdleLocation::Check)),
+        };
+        self.cancel_queued_startup_claims(instance_id)
+            .map_err(hand_off_failure)?;
+        let mut planner = lock(&self.idle, IdleLocation::Check)?;
+        let wake_at_unix_ms = stop_wake_at(&config, plan.and_then(|plan| plan.next_due_unix_ms()));
+        let taken = if planner.relieve(alias, wake_at_unix_ms) {
+            planner.finished(alias, IdleEnd::Done);
+            true
+        } else {
+            planner.wake_held(alias)
+        };
+        self.keep_idle_state(&mut planner)?;
+        Ok(taken)
     }
 
     /// `close_app` on the claim's `key`: the declared application, the check that it is the
@@ -1647,9 +2460,11 @@ impl HostShared {
     }
 
     /// The application id `<standard_packs.root>/<game>/applications.json` declares for the
-    /// instance's server (`servers.<server>.application_id`); `invalid_application_identity`
-    /// (with what is missing) when there is no root, no file, no such member, or the file does
-    /// not read.
+    /// instance's server (`servers.<server>.application_id`); #479 APP-SYS: on the instance's
+    /// device system, its registration's (a handset's own system, an emulator's Android), by the
+    /// one rule [`declared_application_id`] reads it with. `invalid_application_identity` (with
+    /// what is missing) when there is no root, no file, no such member, the file does not read,
+    /// or its `system_application_ids` breaks its rules.
     fn declared_application(&self, pending: &PendingIdleAction) -> RuntimeHostResult<String> {
         let missing = |detail: String| {
             idle_error(
@@ -1673,24 +2488,13 @@ impl HostShared {
             .standard_packs
             .root()
             .ok_or_else(|| missing("no standard_packs.root is configured".to_owned()))?;
-        let path = root.join(game).join(APPLICATIONS_FILE);
-        let bytes = fs::read(&path)
-            .map_err(|error| missing(format!("{APPLICATIONS_FILE} does not read: {error}")))?;
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-        let value = serde_json::from_slice::<serde_json::Value>(bytes)
-            .map_err(|error| missing(format!("{APPLICATIONS_FILE} is no JSON: {error}")))?;
-        value
-            .get("servers")
-            .and_then(|servers| servers.get(server))
-            .and_then(|server| server.get("application_id"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|application_id| !application_id.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                missing(format!(
-                    "{APPLICATIONS_FILE} declares no servers.<server>.application_id for the instance's server"
-                ))
-            })
+        // #479 APP-SYS: the instance's device system, as its registration holds it.
+        let system = lock(&self.registered_instances, IdleLocation::Action)?
+            .get(&pending.instance_id)
+            .and_then(RegisteredInstance::handset_system)
+            .unwrap_or(actingcommand_contract::DeviceSystem::Android);
+        declared_application_id(&root.join(game), server, system)
+            .map_err(|miss| missing(miss.to_string()))
     }
 
     /// One instance's idle failure through the one decision point (#419): a failure of the
@@ -1783,6 +2587,20 @@ impl HostShared {
         self.idle_action_ended.notify_all();
     }
 
+    /// #484 IDLE-W2 fix round 1, test only: runs, once, the hook a test set for the moment an
+    /// action carried out has told the planner its end while its claim still holds the key.
+    #[cfg(test)]
+    fn idle_action_finished_for_test(&self) {
+        let hook = self
+            .idle_action_finished_hook_for_test
+            .lock()
+            .ok()
+            .and_then(|mut hook| hook.take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
     /// Test only: the number of idle actions whose worker ended, once it reaches `ended`,
     /// waiting at most `wait`; `None` when it did not in time.
     #[cfg(test)]
@@ -1808,7 +2626,18 @@ impl RuntimeHost {
         plans: &BTreeMap<String, IdlePlan>,
     ) -> RuntimeHostResult<()> {
         self.shared_ref(IdleLocation::Check)?
-            .check_idle(false, Some(plans), None)
+            .check_idle(false, Some(plans), None, None)
+    }
+
+    /// #484 IDLE-W2, tests: [`Self::check_idle_instances_for_test`] with `due_tasks` standing for
+    /// the task each plan counts due, by alias (a wake for a due task names it).
+    pub(crate) fn check_idle_instances_with_due_tasks_for_test(
+        &self,
+        plans: &BTreeMap<String, IdlePlan>,
+        due_tasks: &BTreeMap<String, String>,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(IdleLocation::Check)?
+            .check_idle(false, Some(plans), None, Some(due_tasks))
     }
 
     /// IDLE-2, tests: [`Self::check_idle_instances_for_test`] with `identities` standing for the
@@ -1820,7 +2649,7 @@ impl RuntimeHost {
         identities: &BTreeMap<String, (String, String)>,
     ) -> RuntimeHostResult<()> {
         self.shared_ref(IdleLocation::Check)?
-            .check_idle(false, Some(plans), Some(identities))
+            .check_idle(false, Some(plans), Some(identities), None)
     }
 
     /// IDLE-3 (#447), tests: the scheduler's latest plan of `alias` and whether it counts the end
@@ -1833,6 +2662,40 @@ impl RuntimeHost {
         let shared = self.shared_ref(IdleLocation::Check)?;
         let policy = lock(shared.policy()?, IdleLocation::Check)?;
         Ok((policy.idle_plan(alias), policy.idle_runs_counted(alias)))
+    }
+
+    /// #484 IDLE-W2, tests: the task the scheduler's latest plan of `alias` counts due
+    /// (`PolicyHost::idle_due_task`), read under the policy guard as the idle check reads it.
+    pub(crate) fn idle_due_task_for_test(&self, alias: &str) -> RuntimeHostResult<Option<String>> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let policy = lock(shared.policy()?, IdleLocation::Check)?;
+        Ok(policy.idle_due_task(alias))
+    }
+
+    /// #486 ASLEEP-1 (ruling 6), tests: the latest admission of a scheduled run on `alias` the
+    /// policy's dispatch journal holds (`PolicyHost::idle_latest_admission`), read under the policy
+    /// guard as the idle check reads it.
+    pub(crate) fn idle_latest_admission_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let policy = lock(shared.policy()?, IdleLocation::Check)?;
+        Ok(policy.idle_latest_admission(alias))
+    }
+
+    /// #484 IDLE-W2 fix round 1, tests: runs `hook` once, on the instance's worker, when the next
+    /// idle action carried out has told the planner its end and before its claim releases the key.
+    pub(crate) fn run_when_idle_action_finished_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(IdleLocation::Action)?;
+        *lock(
+            &shared.idle_action_finished_hook_for_test,
+            IdleLocation::Action,
+        )? = Some(hook);
+        Ok(())
     }
 
     /// IDLE-1, tests: the number of idle actions whose worker ended, once it reaches `ended`,

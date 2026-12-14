@@ -413,7 +413,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
   input (`contracts/application-lifecycle.md`). The gate records the fact only
   when the observed value differs from the stored one, so a run that stays in
   one application appends one record; two observations inside one millisecond
-  keep the first. Invalidated with `device_closed` after emulator `stop`, with
+  keep the first. Since 0.12.146 the switch before a run records it too, by the
+  same rule, when it reads another package in front and is about to run the
+  startup package (`contracts/device-group.md`, "An instance alone that declares
+  a startup package"). Invalidated with `device_closed` after emulator `stop`, with
   `adb_unreachable` on an ADB failure, and with `runtime_takeover` like every
   device-bound family. Never written for a fixture instance.
 - `task.game` and `task.server` (Workflow #191, slice g) — instance scope,
@@ -600,10 +603,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
     reports whether the `ACTINGCOMMAND_*` environment fallbacks are read; the
     `env_overrides` subsystem's reason names every set but ignored variable as
     `env_override_ignored:<VAR>` (`contracts/actingd-check-config.md`,
-    "Environment overrides"). With a `policy` section, Workflow #397 adds
-    `policy.monitor.io_timeout_ms`, `policy.monitor.retry_limit`,
-    `policy.monitor.retry_backoff_ms` and `policy.monitor.retry_backoff_max_ms`, actingd's own
-    policy monitor settings as assembly resolved them, each `explicit` when the file named it.
+    "Environment overrides"). Workflow #513 A2 (0.12.130) retired the four
+    `policy.monitor.*` rows Workflow #397 added with a `policy` section; a
+    `config.parameters.policy` fact an earlier start recorded with them is recorded
+    again at the next start, with this start's `policy` rows, or empty when the
+    manifest has none (a section the manifest no longer has is recorded empty).
 - `config.start` (Workflow #454, 0.12.59; register §1.348) — runtime scope, `record_list`, no
   lifetime, source `runtime`: what this start found, one row `{owner_epoch, first_start,
   tagged_state}`: the start's owner epoch (as the status spells it), whether it found no earlier
@@ -639,7 +643,41 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the earlier epochs' runs to the next start. Without the fact a start
   settles the runs of the epoch before its own. A value that is not the
   Runtime's integer or names no earlier start event fails the start with
-  `contained_settlement_anchor_invalid`.
+  `contained_settlement_anchor_invalid`. Since 0.12.75 (Workflow #485
+  START-1, register §1.489) the settlement does not read the range whole: the
+  runs with a record in it come from the ledger's link rows alone
+  ([ledger-store.md](ledger-store.md), "The runs of a range"), its semantic
+  terminals (`task.completed`, `task.failed`, `task.cancelled`) and package
+  admissions (`task.requested`) are read by type, and a run with one terminal
+  and at most one package admission there is finished and not read. Every
+  other run is read: its records of the range by its run link (the first
+  semantic fact is the run's, and a semantic fact without the run's whole
+  identity fails the start with `contained_task_identity_missing`), then as
+  before by its request, its run and its lease, in the order of the runs'
+  first facts. On a sound ledger the runs settled, the records written and
+  their order are those of the whole read. A finished run is no longer checked
+  at the start for its identity across its request's records
+  (`contained_task_recovery_identity_invalid`) or for the identity of each of
+  its semantic facts (`contained_task_identity_missing`). A double package
+  admission (`contained_task_request_package_reused`) or a double terminal
+  (`contained_task_terminal_state_inconsistent`) is found at the start only
+  when both records lie in the range on one run's link: those reads by type
+  count them by run, and such a run is read and checked as before. A pair
+  across the anchor is not found at the start, and was not before 0.12.75
+  either (a request with a semantic fact before the range is left before
+  those checks). Neither `ledger-maintenance verify --full` nor the
+  background scrub finds what the start no longer checks: they find a record
+  changed after it was written, not one the Runtime itself wrote wrongly.
+  Only a later request naming the run's request reads its records again: a
+  direct run sent again with that request id refuses two package admissions
+  or another correlation or instance (`Denied`), and on two terminals,
+  another task, run or lease, or a semantic fact without the whole identity
+  it is `poison_without_terminal`, which latches the running Runtime; a
+  cancellation of that request latches it on two terminals or a terminal
+  without its lease link. Nothing else finds them (register §1.489). The
+  developer line
+  `actingd contained_settlement runs=<n> finished=<n> read=<n> records=<n>`
+  says what one settlement read.
 - `host.idle_state` (#405 IDLE-1P, 0.12.20) — runtime scope, `record_list`,
   no lifetime: the instances the idle action closed, or is closing. The first
   row names the writer, `start_anchor` alone (an integer, since 0.12.25, #405
@@ -893,7 +931,11 @@ close of a retained session and before its opens:
 A check that ends there writes one connection-preparation `runtime.failed`
 record with its code, values and step, then `instance_preparation_finished`,
 and answers that code as the self-check's `failure_code`, never
-`input_backend_open_failed`. An instance without a discovery binding, and
+`input_backend_open_failed`. #486 ASLEEP-4 (since 0.12.82): a check that finds
+no emulator process on an instance whose idle action holds its emulator stopped
+writes neither record and answers `instance_not_running` as before
+([emulator-control.md](emulator-control.md), "An instance asleep by its idle
+action"). An instance without a discovery binding, and
 every other preparation (daemon start, emulator control, ladder, handset
 restore), reads no status. Before A48 a self-check of an emulator started
 outside the Runtime opened nothing and reported `input_backend_open_failed`

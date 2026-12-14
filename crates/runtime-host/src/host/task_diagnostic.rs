@@ -133,6 +133,12 @@ fn target_payload(
             // Ledger revision 4 (register §1.153 LR-2, Workflow #411 B13): present only for a
             // target that declares `luma_floor`.
             luma: value.luma,
+            // Ledger revision 12 (#479 TPL-ALLOW): present only on the frame of an instance whose
+            // template allowance is above 0.
+            allowance: value.allowance,
+            // Ledger revision 13 (Workflow #392 RM-1): present only for a match found by the
+            // second comparison on a resampled frame, both sides smoothed.
+            smoothed: value.smoothed,
         }),
         color: target.color.map(|value| TaskDiagnosticColorData {
             distance: value.distance,
@@ -852,6 +858,63 @@ impl RuntimeContainedTask<'_> {
         ppocr_diagnostic::finish_task_ppocr_record(recorded, reports, primary)
     }
 
+    /// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"):
+    /// one evaluation of a check of a reading mark's `when_seen` on the frame handed to
+    /// recognition, written as a target row of the post-admission phase (the check's id, its
+    /// verdict and its evidence), or, when its evaluation failed (the check could not be judged and
+    /// counted as not seen), as a recognition error row of that phase, with the PP-OCR reports it
+    /// made, as a guard's evaluation is written.
+    pub(super) fn diagnostic_reading_check(
+        &mut self,
+        target: &str,
+        result: &RecognitionPackResult<TargetEvaluation>,
+    ) -> Result<(), RequestFailure> {
+        let reports = match result {
+            Ok(value) => value.ppocr_diagnostics().to_vec(),
+            Err(error) => error.ppocr_diagnostics().clone(),
+        };
+        let primary = result.as_ref().err().map(|error| {
+            ppocr_diagnostic::attach_ppocr_source(
+                ppocr_diagnostic::task_ppocr_failure(
+                    actingcommand_execution_kernel::target_evaluation_failure_code(
+                        error,
+                        SharedCode::ContainedTaskPostAdmissionOcrFailed.code(),
+                    ),
+                    error.to_string(),
+                    &reports,
+                ),
+                crate::error::PpocrFailureSource::Recognition(Box::new(error.clone())),
+            )
+        });
+        self.archive_task_ppocr_diagnostics(
+            &reports,
+            "post_admission",
+            Some(target),
+            primary.clone(),
+        )?;
+        let recorded = match result {
+            Ok(value) => self.diagnostic_target(
+                None,
+                value,
+                TaskDiagnosticTargetSource::Guard {
+                    phase: "post_admission".to_owned(),
+                },
+                None,
+            ),
+            Err(error) => self
+                .diagnostic(
+                    None,
+                    Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
+                        phase: "post_admission".to_owned(),
+                        target_id: Some(target.to_owned()),
+                        error: recognition_error(error),
+                    })),
+                )
+                .map(|_| ()),
+        };
+        ppocr_diagnostic::finish_task_ppocr_record(recorded, &reports, primary)
+    }
+
     /// Workflow #384 D2-S2 (model §3.5): a reading mark that gave no reading on the frame
     /// `frame_id` handed to recognition, written as a recognition error row of the
     /// post-admission phase whose outcome is the warning
@@ -882,6 +945,8 @@ impl RuntimeContainedTask<'_> {
     /// `read_list` step's list that gave no reading, written on the frame `frame_id` (the step's
     /// last viewport) as a recognition error row of the post-admission phase, without a target,
     /// whose outcome is the warning `contained_task_resource_reading_unresolved` (`outcome`).
+    /// Workflow #503 LIST-A: the same row carries the note of a list that passes over
+    /// (`contained_task_resource_reading_passed_over`, info), on the frame the list is observed on.
     pub(super) fn diagnostic_list_miss(
         &mut self,
         frame_id: IssuedFrameId,
@@ -941,6 +1006,79 @@ impl RuntimeContainedTask<'_> {
             None,
             Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
                 phase: "action_gap".to_owned(),
+                target_id: None,
+                error: TaskDiagnosticRecognitionError {
+                    region: None,
+                    timing: None,
+                    sample: None,
+                    outcome,
+                },
+            })),
+        )
+        .map(|_| ())
+    }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): one end of a linear loop
+    /// (`contained_task_loop_condition_not_met`, `contained_task_loop_rounds_reached` or
+    /// `contained_task_loop_time_short`, info), written on the frame the run captured last, the one
+    /// the end was decided on, as a recognition error row of the phase `loop`, as ACT-2's rows of the
+    /// phase `action_gap` are: no new row shape, no ledger record.
+    pub(super) fn diagnostic_loop_exit(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_loop_row(outcome)
+    }
+
+    /// Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+    /// reads"): what a round of a loop that declares `reads` judged by
+    /// (`contained_task_loop_round_read`, info), written when the readings are judged, before the
+    /// round's select decides, on the frame the run captured last, the one they were judged on: the
+    /// row of a loop's end ([`Self::diagnostic_loop_exit`]), no new row shape, no ledger record.
+    /// The stream keeps every row written, and a run that fails seals it with its terminal row as
+    /// one that completes does.
+    pub(super) fn diagnostic_loop_round(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_loop_row(outcome)
+    }
+
+    /// Workflow #506: a row of the phase `loop`, a recognition error row without a target carrying
+    /// `outcome`, on the frame the run captured last.
+    fn diagnostic_loop_row(&mut self, outcome: Outcome) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("loop", outcome)
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+    /// `again` that did not take (`contained_task_again_round_not_taken`, info), written on the
+    /// frame the run captured last, the one the block's page passed on, as a recognition error row
+    /// of the phase `again`, as a loop's rows are of the phase `loop`: no new row shape, no ledger
+    /// record.
+    pub(super) fn diagnostic_again_round(
+        &mut self,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("again", outcome)
+    }
+
+    /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+    /// dictionary"): what a select step that declares `others: pass_over` passed over
+    /// (`selection_passed_over`, info: how many cells and which, no text read), written once its
+    /// decision is recorded, on the frame the run captured last, as a recognition error row of the
+    /// phase `select` without a target, as a loop's rows are: no new row shape, no ledger record.
+    pub(super) fn diagnostic_select_passed_over(
+        &mut self,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
+        self.diagnostic_phase_row("select", outcome)
+    }
+
+    /// A recognition error row of the phase `phase` without a target carrying `outcome`, on the
+    /// frame the run captured last.
+    fn diagnostic_phase_row(
+        &mut self,
+        phase: &str,
+        outcome: Outcome,
+    ) -> Result<(), RequestFailure> {
+        self.diagnostic(
+            None,
+            Payload::Error(Box::new(TaskDiagnosticErrorData::Recognition {
+                phase: phase.to_owned(),
                 target_id: None,
                 error: TaskDiagnosticRecognitionError {
                     region: None,
@@ -1153,16 +1291,19 @@ mod tests {
                         text: "GAMMA".to_owned(),
                         rect: rect(60, 130, 80, 30),
                         confidence: Some(0.9),
+                        strips: Vec::new(),
                     },
                     OcrTextEvidence {
                         text: "ALPHA".to_owned(),
                         rect: rect(200, 400, 80, 30),
                         confidence: Some(0.93),
+                        strips: Vec::new(),
                     },
                 ],
                 located,
                 preprocess: None,
                 shared_read: None,
+                below_floor: Vec::new(),
             })),
             nn: None,
             color_digest: None,
@@ -1361,6 +1502,7 @@ mod tests {
             rect: rect(40, 120, 600, 480),
             detected: Some(3),
             limit: Some(64),
+            served: None,
             kept_milli: Some(183),
             threshold_value: None,
         });
@@ -1507,6 +1649,8 @@ mod tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,
@@ -1558,6 +1702,182 @@ mod tests {
             Some(&serde_json::json!("template"))
         );
         assert_eq!(failure.value("margin_milli"), Some(&serde_json::json!(50)));
+    }
+
+    // #479 TPL-ALLOW (ledger revision 12): a template row records the declared threshold, the
+    // score and, under an allowance, the allowance and how the score stood, so a required mark
+    // seen and a forbidden mark counted present by the allowance alone (`reached` `allowance`)
+    // tell themselves from one that reached its threshold; both round-trip. Without an allowance
+    // the row carries no `allowance` member, its bytes those of a row made before it.
+    #[test]
+    fn tpl_allow_a_template_row_tells_a_pass_by_the_allowance_and_round_trips() {
+        let template = |allowance| TemplateEvaluation {
+            x: 40,
+            y: 30,
+            width: 24,
+            height: 18,
+            raw_score: 0.946,
+            score: 0.946,
+            threshold: 0.97,
+            scale_milli: None,
+            luma: None,
+            allowance,
+            smoothed: None,
+        };
+        let target = |template: TemplateEvaluation, passed: bool| TargetEvaluation {
+            id: "icon/mark".to_owned(),
+            kind: TargetKind::Template,
+            passed,
+            template: Some(template),
+            color: None,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            composite: None,
+            failure: None,
+            value_test: None,
+            uniqueness: None,
+            message: "template passed".to_owned(),
+            sampling: None,
+            sample_evaluations: Vec::new(),
+        };
+        let page = |role: &str| TaskDiagnosticTargetSource::Page {
+            role: role.to_owned(),
+            group_index: None,
+            target_index: 0,
+            target_id: "icon/mark".to_owned(),
+            passed: true,
+        };
+        let allowance = actingcommand_recognition_pack::TemplateAllowance::from_milli(30);
+        let by_allowance = template(allowance.evidence(0.946, 0.97));
+        for role in ["required", "forbidden"] {
+            let row = record(
+                1,
+                None,
+                Payload::Target(Box::new(target_payload(
+                    &target(by_allowance, true),
+                    page(role),
+                ))),
+            );
+            let read = round_trip(&row);
+            assert_eq!(read, row, "{role}");
+            let Payload::Target(data) = &read.payload else {
+                panic!("a target row");
+            };
+            let written = data.template.as_ref().expect("the template row");
+            assert_eq!(written.threshold, 0.97, "{role}");
+            assert_eq!(written.score, 0.946, "{role}");
+            assert_eq!(
+                written.allowance,
+                Some(actingcommand_contract::TemplateAllowanceEvidence {
+                    allowance_milli: 30,
+                    reached: actingcommand_contract::TemplateReach::Allowance,
+                }),
+                "{role}"
+            );
+            let bytes = serde_json::to_string(&row).expect("serialize the row");
+            assert!(
+                bytes.contains(r#""allowance":{"allowance_milli":30,"reached":"allowance"}"#),
+                "{bytes}"
+            );
+        }
+
+        let plain = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(
+                &target(template(None), false),
+                page("required"),
+            ))),
+        );
+        assert_eq!(round_trip(&plain), plain);
+        let bytes = serde_json::to_string(&plain).expect("serialize the row");
+        assert!(!bytes.contains("allowance"), "{bytes}");
+    }
+
+    // Workflow #392 RM-1 (ledger revision 13; the coordinator's rulings of 12-06, test 12): a
+    // template row a Runtime of revision 12 wrote, which carries no `smoothed` member, reads back
+    // as a row without one and writes the same bytes again; a row of a match the second comparison
+    // on a resampled frame found carries the member and round-trips, and a row of any other match
+    // carries none, its bytes those of a row made before revision 13.
+    #[test]
+    fn rm1_t12_a_template_row_written_before_revision_13_reads_back_and_a_smoothed_row_round_trips()
+    {
+        let earlier = r#"{"x":41,"y":8,"width":10,"height":10,"raw_score":0.5,"score":0.5,"threshold":0.75,"allowance":{"allowance_milli":30,"reached":"neither"}}"#;
+        let read: TaskDiagnosticTemplateData =
+            serde_json::from_str(earlier).expect("a revision-12 template row reads");
+        assert_eq!(read.smoothed, None);
+        assert_eq!(
+            serde_json::to_string(&read).expect("serialize the template row"),
+            earlier
+        );
+
+        let template = |smoothed| TemplateEvaluation {
+            x: 41,
+            y: 8,
+            width: 10,
+            height: 10,
+            raw_score: 0.875,
+            score: 0.875,
+            threshold: 0.75,
+            scale_milli: None,
+            luma: None,
+            allowance: None,
+            smoothed,
+        };
+        let target = |template: TemplateEvaluation| TargetEvaluation {
+            id: "icon/fixed".to_owned(),
+            kind: TargetKind::Template,
+            passed: true,
+            template: Some(template),
+            color: None,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            composite: None,
+            failure: None,
+            value_test: None,
+            uniqueness: None,
+            message: "template passed".to_owned(),
+            sampling: None,
+            sample_evaluations: Vec::new(),
+        };
+        let page = || TaskDiagnosticTargetSource::Page {
+            role: "required".to_owned(),
+            group_index: None,
+            target_index: 0,
+            target_id: "icon/fixed".to_owned(),
+            passed: true,
+        };
+        let found = actingcommand_contract::TemplateSmoothingEvidence {
+            sigma_milli: 1000,
+            scale_milli: 1000,
+            dx: 1,
+            dy: 0,
+        };
+        let row = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(
+                &target(template(Some(found))),
+                page(),
+            ))),
+        );
+        assert_eq!(round_trip(&row), row);
+        let bytes = serde_json::to_string(&row).expect("serialize the row");
+        assert!(
+            bytes.contains(r#""smoothed":{"sigma_milli":1000,"scale_milli":1000,"dx":1,"dy":0}"#),
+            "{bytes}"
+        );
+
+        let plain = record(
+            1,
+            None,
+            Payload::Target(Box::new(target_payload(&target(template(None)), page()))),
+        );
+        assert_eq!(round_trip(&plain), plain);
+        let bytes = serde_json::to_string(&plain).expect("serialize the row");
+        assert!(!bytes.contains("smoothed"), "{bytes}");
     }
 
     // Workflow #396 REC-6: a value test's guard row carries its sides, comparison and result, a

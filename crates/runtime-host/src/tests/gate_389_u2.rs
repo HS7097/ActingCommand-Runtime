@@ -518,7 +518,7 @@ fn gate_u2_a_connection_that_never_binds_reads_the_answers_it_read_before_u2() {
     let root = TempDir::new().expect("tempdir");
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_runtime_clock(Arc::new(ManualRuntimeClock::new(
                 POLICY_NOW_UNIX_MS,
                 POLICY_NOW_UNIX_MS,

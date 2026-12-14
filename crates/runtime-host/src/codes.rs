@@ -171,6 +171,160 @@ actingcommand_contract::outcome_codes! {
         /// with the failure pair under the claim and the claim releases its key (Workflow #369
         /// S6c, P3; keys `alias`, `elapsed_ms`). Also its report line.
         EmulatorAutostartNetworkUnready => "emulator_autostart_network_unready": error / environment_fault,
+        // #503 MEM begin: the start gate of the automatic emulator starts (register §1.556).
+        /// Warning (#503 MEM). Automatic emulator starts are held: the host's available commit is
+        /// below `emulator_control.start_commit_reserve_bytes`. Once per short episode, host-wide,
+        /// for the instance first in line (keys `alias`, `commit_available_bytes`,
+        /// `commit_limit_bytes`, `commit_reserve_bytes`, `idle_action` for an idle wake; #503
+        /// MEM-4: `commit_ramp_reserve_bytes` and `commit_ramp_count`, the share of the emulators
+        /// just started, while it is not 0). A `runtime.failed` record under the instance's links
+        /// and its report line.
+        EmulatorAutostartCommitShort => "emulator_autostart_commit_short": warning / none,
+        /// Info (#503 MEM). The host's available commit is back at or above the reserve and the
+        /// held automatic start goes on (keys `alias`, `elapsed_ms` since the episode began,
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`; #503 MEM-4: the
+        /// share as on the short line). A `runtime.failed` record under the instance's links and
+        /// its report line.
+        EmulatorAutostartCommitReady => "emulator_autostart_commit_ready": info / none,
+        /// Warning (#503 MEM). The host's commit could not be read; the automatic start goes on
+        /// without the headroom check. Once per failing streak (keys `alias`, `failure_code` the
+        /// read's code, `commit_reserve_bytes`). A `runtime.failed` record under the instance's
+        /// links and its report line.
+        EmulatorAutostartCommitUnknown => "emulator_autostart_commit_unknown": warning / none,
+        // #503 MEM end
+        // #503 MEM-R begin: relief below the start gate (register §1.561).
+        /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
+        /// effect for the confirm time, and the Runtime stopped the emulator of an instance that
+        /// ran nothing, by the idle plan's stop (keys `alias`, `commit_available_bytes`,
+        /// `commit_limit_bytes`, `commit_relief_bytes`, `relief_cause`). A `runtime.failed` record
+        /// under the instance's links and its report line, after the stop.
+        EmulatorStoppedCommitShort => "emulator_stopped_commit_short": warning / none,
+        /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
+        /// effect for the confirm time and no emulator could be stopped: each one on runs or is
+        /// held (keys `commit_available_bytes`, `commit_limit_bytes`, `commit_relief_bytes`).
+        /// Once per episode, a `runtime.failed` record under the system links and its report line.
+        EmulatorReliefUnavailable => "emulator_relief_unavailable": warning / none,
+        /// Info (#503 MEM-R). The available commit is back at or above the relief line: the
+        /// episode that told a person ends (keys `elapsed_ms` since the episode began,
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_relief_bytes`). Once per
+        /// episode, a `runtime.failed` record under the system links and its report line.
+        EmulatorReliefEnded => "emulator_relief_ended": info / none,
+        // #503 MEM-R end
+        // #503 MEM-3 begin: the ladder's emulator-restart rung asks the start gate (register
+        // §1.573).
+        /// Warning (#503 MEM-3). The start gate held the Start of the recovery ladder's
+        /// emulator-restart rung: the host's available commit is below
+        /// `emulator_control.start_commit_reserve_bytes` (keys `commit_available_bytes`,
+        /// `commit_limit_bytes`, `commit_reserve_bytes`; #503 MEM-4: plus the share of the
+        /// emulators just started, `commit_ramp_reserve_bytes` and `commit_ramp_count`, while it is
+        /// not 0). The cause of the rung's
+        /// `recovery_ladder_interrupted` (the instance sleeps until its idle wake), or of its
+        /// `recovery_rung_skipped_start_held` (it stopped nothing).
+        RecoveryEmulatorStartCommitShort => "recovery_emulator_start_commit_short": warning / none,
+        /// Info (#503 MEM-3). The start gate held the Start of the recovery ladder's
+        /// emulator-restart rung: another automatic emulator start holds the start turn, or
+        /// `emulator_control.start_spacing_ms` has not passed since the latest emulator Start
+        /// (`retry_after_ms`, what is left of it, when the spacing held it). The cause of the rung's
+        /// `recovery_ladder_interrupted`, or of its `recovery_rung_skipped_start_held`.
+        RecoveryEmulatorStartBehindAnother => "recovery_emulator_start_behind_another": info / none,
+        /// Info (#503 MEM-3). The recovery ladder's emulator-restart rung, on an instance its idle
+        /// wake could not bring back, was skipped before its Stop: the start gate would hold its
+        /// Start (`caused_by` what held it); nothing was stopped (the rung's
+        /// `recovery_rung_finished` outcome, `skipped`).
+        RecoveryRungSkippedStartHeld => "recovery_rung_skipped_start_held": info / none,
+        /// Warning (#503 MEM-3 fix round 1). The start gate held the Start of the recovery
+        /// ladder's emulator-restart rung after its Stop, and the idle planner would not take
+        /// the stopped instance, so the rung starts the emulator all the same (keys `alias`;
+        /// `caused_by` what held the Start). A `runtime.failed` record under the instance.
+        RecoveryEmulatorStartHandOffRefused => "recovery_emulator_start_hand_off_refused": warning / none,
+        /// Info (EMU-HANG H3, since 0.12.139; the coordinator's rulings of 12-06). The start gate
+        /// let the recovery ladder's emulator-restart rung of an instance its idle wake cannot
+        /// bring back go on before its Stop only because it counted the commit that Stop frees:
+        /// the emulator read running, and the available commit plus
+        /// `emulator_control.start_ramp_reserve_bytes` reached the reserve (keys `alias`,
+        /// `commit_available_bytes`, `commit_limit_bytes`, `commit_reserve_bytes`,
+        /// `commit_stop_credit_bytes`; the share of the emulators just started,
+        /// `commit_ramp_reserve_bytes` and `commit_ramp_count`, while it is not 0). A
+        /// `runtime.failed` record under the instance and its report line.
+        RecoveryEmulatorStartStopCredited => "recovery_emulator_start_stop_credited": info / none,
+        // #503 MEM-3 end
+        // Workflow #511 HOSTDESK-2 begin: where the emulator host program runs, read at a start
+        // decision (`contracts/emulator-control.md`, "Where the emulator host runs").
+        /// Warning (Workflow #511 HOSTDESK-2). Automatic emulator starts are held: the emulators'
+        /// windows are on two desktops or more, or a service of the emulators runs twice (keys
+        /// `alias` of the start first in line, `emulators` one record per running emulator with
+        /// its `desktop` and its `instance_index`, `service_duplicated`). Once per episode and
+        /// danger state, host-wide; a `runtime.failed` record under the instance and its report
+        /// line. The cause of the recovery rung's skip when the rung asked.
+        EmulatorAutostartHostSplit => "emulator_autostart_host_split": warning / none,
+        /// Warning (Workflow #511 HOSTDESK-2). Automatic emulator starts are held: every running
+        /// emulator's window is on one desktop and an emulator started now would land on another
+        /// (`landing_desktop`; keys `alias`, `emulators`, `landing_desktop`). Once per episode and
+        /// danger state, host-wide; a `runtime.failed` record under the instance and its report
+        /// line. The cause of the recovery rung's skip when the rung asked.
+        EmulatorAutostartHostMisplaced => "emulator_autostart_host_misplaced": warning / none,
+        /// Info (Workflow #511 HOSTDESK-2). The danger state is gone and a held automatic start
+        /// goes on (keys `alias`, `elapsed_ms` since the episode began). A `runtime.failed` record
+        /// under the instance and its report line.
+        EmulatorAutostartHostClear => "emulator_autostart_host_clear": info / none,
+        /// Error (Workflow #511 HOSTDESK-2). A person's, an agent's or the Lab's emulator start or
+        /// restart is refused before anything is driven: the emulators' windows are on two
+        /// desktops or more, or a service of the emulators runs twice (keys `alias`, `emulators`,
+        /// `service_duplicated`).
+        EmulatorControlHostSplit => "emulator_control_host_split": error / none,
+        /// Error (Workflow #511 HOSTDESK-2). A person's, an agent's or the Lab's emulator start or
+        /// restart is refused before anything is driven: every running emulator's window is on
+        /// one desktop and the emulator would land on another (keys `alias`, `emulators`,
+        /// `landing_desktop`).
+        EmulatorControlHostMisplaced => "emulator_control_host_misplaced": error / none,
+        /// Warning (Workflow #511 HOSTDESK-2). A start decision's read could not tell where the
+        /// emulator host program runs; nothing is held for it (keys `alias`,
+        /// `placement_unreadable`, `desktop`, `os_error`). Once per change of what the reads find,
+        /// host-wide; a `runtime.failed` record under the instance.
+        EmulatorHostUnreadable => "emulator_host_unreadable": warning / none,
+        // Workflow #511 HOSTDESK-2 end
+        // Workflow #511 HOSTDESK-3 begin: the Runtime places the emulator host program on the
+        // desktop `emulator_host.next_start` names, at a start decision, never holding the start.
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program did not run and the Runtime
+        /// started it on the setting's desktop, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's also
+        /// its report line.
+        EmulatorHostStarted => "emulator_host_started": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). The emulator host program ran on another desktop
+        /// while no emulator ran; the Runtime ended it and started it again on the setting's
+        /// desktop with its own arguments, where it was seen (keys `alias`, `desktop`, `pid`,
+        /// `replaced_pid`, `count` of its helpers ended, `remaining_count` of those that could not
+        /// be, `elapsed_ms`). A `runtime.failed` record under the instance; an automatic start's
+        /// also its report line.
+        EmulatorHostReplaced => "emulator_host_replaced": info / none,
+        /// Warning (Workflow #511 HOSTDESK-3). A placement of the emulator host program failed at
+        /// one step (keys `alias`, `desktop`, `placement_failure`, `os_error`, `pid` of the one
+        /// started, `replaced_pid` of the one ended); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementFailed => "emulator_host_placement_failed": warning / none,
+        /// Warning (Workflow #511 HOSTDESK-3). The Runtime's job lets no child leave it, or that
+        /// could not be read, so the emulator host program was not started (keys `alias`,
+        /// `desktop`, `os_error`, `replaced_pid` when one was ended first); the start goes on. A
+        /// `runtime.failed` record under the instance; an automatic start's also its report line.
+        EmulatorHostBreakawayRefused => "emulator_host_breakaway_refused": warning / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due while the emulator host program's
+        /// updater runs, so nothing was done (keys `alias`, `desktop`, `pid` of the updater); the
+        /// start goes on, the next start decision looks again. A `runtime.failed` record under the
+        /// instance; an automatic start's also its report line.
+        EmulatorHostUpdaterRunning => "emulator_host_updater_running": info / none,
+        /// Info (Workflow #511 HOSTDESK-3). A placement was due within
+        /// `emulator_host.placement_spacing_ms` of the latest attempt, so nothing was done (keys
+        /// `alias`, `desktop`, `retry_after_ms`); the start goes on. A `runtime.failed` record
+        /// under the instance; an automatic start's also its report line.
+        EmulatorHostPlacementSpaced => "emulator_host_placement_spaced": info / none,
+        // Workflow #511 HOSTDESK-3 end
+        /// Warning (Workflow #511 HOSTDESK-HELD). A placement of the emulator host program was
+        /// due before a start and the process table held it, so nothing was done (keys `alias`,
+        /// `desktop`, `placement_hold`, `host_desktop` when the host program runs,
+        /// `running_images`); the start goes on. Once per word within
+        /// `emulator_host.placement_spacing_ms`, host-wide. A `runtime.failed` record under the
+        /// instance; an automatic start's also its report line.
+        EmulatorHostPlacementHeld => "emulator_host_placement_held": warning / none,
         /// Info. A configured start was performed and the connection preparation after it passed
         /// (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartStarted => "emulator_autostart_started": info / none,
@@ -197,6 +351,12 @@ actingcommand_contract::outcome_codes! {
         /// claim so ended; with `watch_kind`, also a watch restart or recognition claim requested
         /// before the pause so ended.
         EmulatorAutostartSkipped => "emulator_autostart_skipped": info / none,
+        /// Info (EMU-HANG H4, since 0.12.139; the coordinator's rulings of 12-06). An autostart
+        /// claim's recognition of a running emulator (EMU-BIND: `watch_kind` `recognize`) ran on its
+        /// key and the self-check after it passed: the reported port is bound and the instance
+        /// prepared (keys `alias`, `watch_kind`). A report line. Until 0.12.139 this was
+        /// `emulator_autostart_skipped`, which now keeps only "not needed any more" and "held".
+        EmulatorAutostartRecognized => "emulator_autostart_recognized": info / none,
         /// Info. A drain or a shutdown ended the autostart claim before its Start; it releases
         /// its key (Workflow #369 S6c; keys `alias`). A report line.
         EmulatorAutostartInterrupted => "emulator_autostart_interrupted": info / none,
@@ -267,6 +427,124 @@ actingcommand_contract::outcome_codes! {
         /// `instance_id`, `attempts` the passing recheck's number, `limit_count`).
         InstanceResourcesFenceRecheckPassed => "instance_resources_fence_recheck_passed": info / none,
         // Workflow #403 end
+        // Workflow #489 AVAIL-1 begin: an instance its device self-check made unavailable is
+        // probed again.
+        /// Warning (Workflow #489 AVAIL-1). A probe of an instance its device self-check made
+        /// unavailable (its device self-check only) did not pass; the instance stays unavailable.
+        /// One `runtime.failed` record per probe (keys `instance_id`, `attempts` the probe's
+        /// number, `failure_code` the self-check's failure or the refusal of its claim,
+        /// `next_occurrence_unix_ms` the next probe's time).
+        InstanceUnavailableProbeFailed => "instance_unavailable_probe_failed": warning / none,
+        /// Info (Workflow #489 AVAIL-1). A probe of an instance its device self-check made
+        /// unavailable passed: the instance is available to the scheduler again. One
+        /// `runtime.failed` record (keys `instance_id`, `attempts` the probe's number,
+        /// `elapsed_ms` how long it was unavailable, `failure_code` the cause it had).
+        InstanceUnavailableProbePassed => "instance_unavailable_probe_passed": info / none,
+        /// Warning (Workflow #489 AVAIL-1). An instance stayed unavailable by its device self-check
+        /// for `scheduling.unavailable_probe.attention_after_ms`: a person is told, once per
+        /// unavailability (keys `instance_id`, `elapsed_ms`, `limit_ms` the configured time,
+        /// `attempts` the probes so far, `failure_code` its cause, `next_occurrence_unix_ms` the
+        /// next probe's time).
+        InstanceUnavailableAwaitingPerson => "instance_unavailable_awaiting_person": warning / none,
+        // Workflow #489 AVAIL-1 end
+        // Workflow #490 ENTRY-A begin: a run that failed at its entry blocks its instance.
+        /// Info (Workflow #490 ENTRY-A). The candidate's instance is entry-blocked: a scheduled run
+        /// there failed at its entry (its main package executed no step, its failure's class
+        /// `pack_logic_mismatch`), and since then no recovery and no run of the instance
+        /// succeeded, no resume lifted a pause of it, and no blackout covered it and no fence took
+        /// it. Every candidate of the instance but a store update package's task is deferred with
+        /// no wake of its own, the fact refresh naming it as its gate (keys `instance_id`,
+        /// `task_id` and `decision_id` of the run that blocked it, `failure_code` its failure,
+        /// `observed_at_unix_ms` when it was blocked).
+        InstanceEntryBlocked => "instance_entry_blocked": info / none,
+        /// Warning (Workflow #490 ENTRY-A). An entry-blocked instance waits for a person, once per
+        /// stretch of blocks with nothing let in between them: the stretch lasted
+        /// `scheduling.unavailable_probe.attention_after_ms` (`elapsed_ms`, `limit_ms`), whatever
+        /// holds it, while no pause, fence or idle stop owns the instance (keys `instance_id`,
+        /// `task_id`, `decision_id`, `failure_code`, `observed_at_unix_ms` as above).
+        InstanceEntryBlockedAwaitingPerson => "instance_entry_blocked_awaiting_person": warning / none,
+        /// Warning (Workflow #490 ENTRY-A). One of an entry-blocked instance's own recoveries ended
+        /// without recovering (`entry_recovery_end`: its ladder exhausted, the game's update
+        /// dialog ended a rung's run, its worker panicked, its worker's payload ended with an
+        /// error the worker contained; `trigger_rule` the trigger item it was admitted under): the
+        /// instance stays blocked, once per block; after an exhausted climb the block climbs again
+        /// by itself (`next_occurrence_unix_ms` its earliest time), after the update dialog no
+        /// climb again in the stretch, after a panicked or failed worker none in the block (keys
+        /// as above).
+        InstanceEntryBlockedRecoveryFailed => "instance_entry_blocked_recovery_failed": warning / none,
+        /// Info (Workflow #490 ENTRY-A fix round 4, ruling 2). The candidate's task failed at its
+        /// entry on its instance `count` times in a row in its activity window, the latest
+        /// (`decision_id`, `failure_code`, settled at `observed_at_unix_ms`) less than
+        /// `scheduling.unavailable_probe`'s interval for `count` before now, counted from the end
+        /// of the block it set and of any later block of the instance (from its settlement until a
+        /// block ends): it is not dispatched there
+        /// before `next_eligible_unix_ms` (never after the window's end), when it wakes; the fact
+        /// refresh names it as its gate (keys `instance_id`, `task_id` as well). Fix round 5: past
+        /// `max_interval_ms` one more `first_interval_ms` per further failure in a row, and a
+        /// scheduled run let in on the instance ends the wait at once.
+        InstanceEntryTaskWaiting => "instance_entry_task_waiting": info / none,
+        /// Info (Workflow #490 ENTRY-A fix round 4, ruling 3). The candidate's task is set aside on
+        /// its instance until its activity window ends (`window_end_unix_ms`), when it wakes: in
+        /// that window `count` of its failures at the entry came although the instance had let
+        /// another scheduled run in since its previous one, reaching its rule's
+        /// `escalation_threshold` (`limit_count`); its latest `decision_id`, `failure_code`,
+        /// `observed_at_unix_ms` (keys `instance_id`, `task_id` as well). The fact refresh names it
+        /// as its gate.
+        InstanceEntryTaskSetAside => "instance_entry_task_set_aside": info / none,
+        /// Warning (Workflow #490 ENTRY-A fix round 4, ruling 3). A person is told, once per task,
+        /// instance and window (and again when it is set aside again after a release, by a
+        /// catalogue that binds its task otherwise or a changed package of its game, SETASIDE-KEEP,
+        /// or after a Runtime start cleared the counts; fix round 5, ruling 6), that a task is
+        /// set aside on its instance until its activity window ends
+        /// (`window_end_unix_ms`): `count` of its failures at the entry in that window came
+        /// although the instance had let another scheduled run in since its previous one, which
+        /// reached its rule's `escalation_threshold` (`limit_count`); keys `instance_id`, `task_id`,
+        /// `decision_id`, `failure_code`, `observed_at_unix_ms` of the failure that reached it.
+        InstanceEntryTaskSetAsideReported => "instance_entry_task_set_aside_reported": warning / none,
+        /// Warning (Workflow #490 ENTRY-A, the owner's ruling of 12-08, E5; since 0.12.144). A
+        /// task has failed at its entry on its instance `count` times in a row with no run let in
+        /// on the instance since the first, for `scheduling.unavailable_probe.attention_after_ms`
+        /// (`elapsed_ms` from the first, `limit_ms`), the latest blocking nothing: a person is told
+        /// once per such series; the task is still tried at its intervals (keys `instance_id`,
+        /// `task_id`, `decision_id`, `failure_code`, `observed_at_unix_ms` of the latest).
+        InstanceEntryTaskFailingAwaitingPerson => "instance_entry_task_failing_awaiting_person": warning / none,
+        /// Info (Workflow #490 ENTRY-A fix round 4, ruling 4). An entry-blocked instance's ladder
+        /// did not run its emulator restart rung: a ladder of the instance's stretch of entry
+        /// blocks (blocks with no run let in between them) has run that rung already, and the
+        /// emulator is restarted at most once in a stretch (the rung's `recovery_rung_finished`
+        /// outcome, `skipped`; the climb's plan lists the rung pending, as a plan drill's does).
+        RecoveryRungSkippedEmulatorRestartedInStretch => "recovery_rung_skipped_emulator_restarted_in_stretch": info / none,
+        // Workflow #490 ENTRY-A end
+        // #503 PACE begin: a pair whose scheduled runs keep failing waits between its dispatches.
+        /// Info (#503 PACE). The candidate's task failed on its instance `count` times in a row
+        /// in its activity window (failures with no condition that left it unpaused), the latest
+        /// (`decision_id`, `failure_code`, settled at `observed_at_unix_ms`) less than
+        /// `scheduling.unavailable_probe`'s interval for `count` − 1 before now: it is not
+        /// dispatched there before `next_eligible_unix_ms` (never after the window's end), when it
+        /// wakes; the fact refresh names it as its gate (keys `instance_id`, `task_id` as well).
+        /// The settlement of each failure that sets such a wait writes it once too, as a
+        /// `runtime.failed` record under the instance with the same keys; no evaluation does.
+        InstanceTaskFailureWaiting => "instance_task_failure_waiting": info / none,
+        /// Info (#503 PACE). The candidate's task is set aside on its instance until its activity
+        /// window ends (`window_end_unix_ms`), when it wakes: in that window `count` of its
+        /// failures in a row, each setting `scheduling.unavailable_probe`'s longest interval as
+        /// its wait (fix round 2), came although another scheduled run had succeeded on the
+        /// instance since its previous one, reaching its rule's `escalation_threshold`
+        /// (`limit_count`); its latest `decision_id`, `failure_code`, `observed_at_unix_ms` (keys
+        /// `instance_id`, `task_id` as well). The fact refresh names it as its gate.
+        InstanceTaskFailureSetAside => "instance_task_failure_set_aside": info / none,
+        /// Warning (#503 PACE). A person is told, once per task, instance and window (and again
+        /// when it is set aside again after a release, by a catalogue that binds its task
+        /// otherwise or a changed package of its game, SETASIDE-KEEP, or after a store update
+        /// task's success on the instance or a Runtime start cleared the counts), that a task is
+        /// set aside on its instance until its activity window ends
+        /// (`window_end_unix_ms`): `count` of its failures in a row in that window, each setting
+        /// the longest interval as its wait (fix round 2), came although another scheduled run had
+        /// succeeded on the instance since its previous one, which reached its rule's
+        /// `escalation_threshold` (`limit_count`); keys `instance_id`, `task_id`, `decision_id`,
+        /// `failure_code`, `observed_at_unix_ms` of the failure that reached it.
+        InstanceTaskFailureSetAsideReported => "instance_task_failure_set_aside_reported": warning / none,
+        // #503 PACE end
         // Workflow #387 D1c begin
         /// Info. A ladder skipped a rung before the start rung its trigger item names (the
         /// rung's `recovery_rung_finished` outcome; M387 §4.1).
@@ -347,40 +625,10 @@ actingcommand_contract::outcome_codes! {
         // Workflow #390 DRILL-1 end
         ActionIdIssueFailed => "action_id_issue_failed": error / none,
         ActiveLeaseInstanceMissing => "active_lease_instance_missing": error / none,
-        AgentContextInvalid => "agent_context_invalid": error / none,
-        AgentDispatcherConfigMissing => "agent_dispatcher_config_missing": error / none,
-        AgentDispatcherDisabled => "agent_dispatcher_disabled": error / none,
-        AgentEventFamilyInvalid => "agent_event_family_invalid": error / none,
-        AgentLedgerFailure => "agent_ledger_failure": error / none,
-        AgentResponseRequestConflict => "agent_response_request_conflict": error / none,
-        AgentResponseRequestMissing => "agent_response_request_missing": error / none,
-        AgentResumeCorrelationMissing => "agent_resume_correlation_missing": error / none,
-        AgentResumeRequestConflict => "agent_resume_request_conflict": error / none,
-        AgentResumeRequestMissing => "agent_resume_request_missing": error / none,
-        AgentSessionEventInvalid => "agent_session_event_invalid": error / none,
-        AgentSessionExpired => "agent_session_expired": error / none,
-        AgentSessionInvalid => "agent_session_invalid": error / none,
-        AgentSessionLinksInvalid => "agent_session_links_invalid": error / none,
-        AgentSessionResponseInvalid => "agent_session_response_invalid": error / none,
-        AgentSessionResponseMissing => "agent_session_response_missing": error / none,
-        AgentSessionResumeInvalid => "agent_session_resume_invalid": error / none,
-        AgentSessionResumeMissing => "agent_session_resume_missing": error / none,
-        AgentSessionScopeConflict => "agent_session_scope_conflict": error / none,
-        AgentSessionStartConflict => "agent_session_start_conflict": error / none,
-        AgentSessionTerminalInvalid => "agent_session_terminal_invalid": error / none,
-        AgentSessionTerminalMissing => "agent_session_terminal_missing": error / none,
-        AgentSessionTransitionInvalid => "agent_session_transition_invalid": error / none,
-        AgentSessionUnknown => "agent_session_unknown": error / none,
-        AgentTimeoutResponseInvalid => "agent_timeout_response_invalid": error / none,
-        AgentTimeoutStatusInvalid => "agent_timeout_status_invalid": error / none,
-        AgentWakeIdentityConflict => "agent_wake_identity_conflict": error / none,
-        AgentWakeInstanceUnknown => "agent_wake_instance_unknown": error / none,
-        AgentWakeIssueFailed => "agent_wake_issue_failed": error / none,
-        AgentWakeLinksInvalid => "agent_wake_links_invalid": error / none,
-        AgentWakeSourceInvalid => "agent_wake_source_invalid": error / none,
-        AgentWakeTriggerConflict => "agent_wake_trigger_conflict": error / none,
-        AgentWakeTriggerInvalid => "agent_wake_trigger_invalid": error / none,
-        AgentWakeUnknown => "agent_wake_unknown": error / none,
+        // Workflow #513 A3 (0.12.137): the 34 `agent_*` codes of the agent dispatcher, its three
+        // requests and its start-up check (`agent_context_invalid` through `agent_wake_unknown`;
+        // the `agent_wake_*` codes of Workflow #432 above are another thing and stay) are
+        // retired with it, and `session_timeout` below.
         ApplicationForegroundUnknown => "application_foreground_unknown": error / environment_fault,
         ApplicationLifecycleActionIdMissing => "application_lifecycle_action_id_missing": error / none,
         ApplicationLifecycleDurableStateInconsistent => "application_lifecycle_durable_state_inconsistent": error / none,
@@ -565,6 +813,11 @@ actingcommand_contract::outcome_codes! {
         ContainedTaskPostAdmissionOcrStateInvalid => "contained_task_post_admission_ocr_state_invalid": error / none,
         ContainedTaskPrerequisiteAdmissionFailed => "contained_task_prerequisite_admission_failed": error / declaration_error,
         ContainedTaskPrerequisiteFinalPageMissing => "contained_task_prerequisite_final_page_missing": error / pack_logic_mismatch,
+        /// Error (Workflow #482 T, since 0.12.110). A direct run's request gives the path of a
+        /// prerequisite package (`prerequisite_paths`) that no declared layer of its chain takes:
+        /// an id the chain does not declare, a return-home layer's or an id given twice (key
+        /// `package_id`). Denied in the run's preparation, before any record, claim or lease.
+        ContainedTaskPrerequisitePathUnused => "contained_task_prerequisite_path_unused": error / none,
         ContainedTaskPreviousAttemptIncomplete => "contained_task_previous_attempt_incomplete": error / none,
         ContainedTaskRecognitionIdentityMissing => "contained_task_recognition_identity_missing": error / none,
         ContainedTaskRecognitionStateInvalid => "contained_task_recognition_state_invalid": error / none,
@@ -583,6 +836,10 @@ actingcommand_contract::outcome_codes! {
         ContainedTaskResourceReadingRunKindUnsupported => "contained_task_resource_reading_run_kind_unsupported": error / none,
         ContainedTaskSamplingSeedEncodeFailed => "contained_task_sampling_seed_encode_failed": error / none,
         ContainedTaskSamplingSeedMissing => "contained_task_sampling_seed_missing": error / none,
+        /// Error. A run asked for an action seed it had been handed already (operation
+        /// `derive_contained_task_action_seed`): only that run fails, not severe, before the
+        /// input the seed was asked for is sent; its failure terminal is written and its lease
+        /// ended as for any failure of a run in its course, and the Runtime goes on.
         ContainedTaskSamplingSeedReused => "contained_task_sampling_seed_reused": error / none,
         ContainedTaskSelectionRecordUnreturned => "contained_task_selection_record_unreturned": error / none,
         ContainedTaskStabilityBaselineInvalid => "contained_task_stability_baseline_invalid": error / none,
@@ -731,6 +988,10 @@ actingcommand_contract::outcome_codes! {
         HostTestObservationSinkLockPoisoned => "host_test_observation_sink_lock_poisoned": error / none,
         InputExecutionPlanInvalid => "input_execution_plan_invalid": error / none,
         InputFrameUnavailable => "input_frame_unavailable": error / none,
+        // Workflow #463, the key train (register §1.447, "Train"): a key the instance's input
+        // backend does not send, on an input other than the Nemu input that sends the back key
+        // alone (`adb_shell_input`); refused before anything is sent and before an intent.
+        InputKeyUnsupported => "input_key_unsupported": error / none,
         // Workflow #434 LAB-6S4a: `install_abort_state_invalid`, `install_fact_clock_overflow`,
         // `install_fact_field_invalid`, `install_identity_encode_failed`,
         // `install_identity_required`, `install_not_drained`, `install_owner_mismatch`,
@@ -849,6 +1110,10 @@ actingcommand_contract::outcome_codes! {
         // instance's backends did not switch them (keys `alias`, `backend_switch_problem`; the
         // failure behind it is its `caused_by`).
         BackendSwitchRefused => "backend_switch_refused": error / none,
+        // Workflow #513 B1-1a: an `ApplyInstanceChange` was refused (keys
+        // `instance_change_problem`, and `alias`, `keys` or `aliases` as the problem names them;
+        // the refusal behind it is its `caused_by`). Nothing was recorded or changed.
+        InstanceChangeRefused => "instance_change_refused": error / none,
         NonfatalErrorMarkedFatal => "nonfatal_error_marked_fatal": error / none,
         // ---- Workflow #378 A6a (model section 7.4): the host's facts actingd writes as daemon
         // lines.
@@ -874,6 +1139,10 @@ actingcommand_contract::outcome_codes! {
         /// Info. The start dropped an instance's scheduling pause because the instance is not
         /// registered (keys `alias`).
         SchedulingPauseDropped => "scheduling_pause_dropped": info / none,
+        /// Info. Workflow #513 B1-3a: the start's load of the monitor registry dropped the records
+        /// of an alias that is not registered (keys `alias`), as the pause of such an alias is
+        /// dropped.
+        MonitorRecordDropped => "monitor_record_dropped": info / none,
         /// Info. `actingd suspended` compares no error frames: a run of the pair recorded none
         /// (the comparison's `outcome`; was the text `frame_missing`).
         SuspendedFrameMissing => "suspended_frame_missing": info / none,
@@ -1007,6 +1276,11 @@ actingcommand_contract::outcome_codes! {
         PolicyAdmissionContextUntrusted => "policy_admission_context_untrusted": error / none,
         PolicyAdmissionEventInvalid => "policy_admission_event_invalid": error / none,
         PolicyApprovalFactMissing => "policy_approval_fact_missing": error / none,
+        /// Warning (Workflow #463 U1b fix round 2, since 0.12.63). The break-in of a scheduled
+        /// run's pair could not be established before the run executed; the run went on as one
+        /// outside its break-in (`contracts/policy-suspension.md`, "Only during a package's
+        /// break-in"). Fix round 3: which half, `break_in_problem` ([`BreakInProblem`]).
+        PolicyBreakInUnread => "policy_break_in_unread": warning / none,
         PolicyBudgetCounterOverflow => "policy_budget_counter_overflow": error / none,
         PolicyBudgetExhausted => "policy_budget_exhausted": error / budget_or_permission,
         PolicyBudgetReceiptInvalid => "policy_budget_receipt_invalid": error / none,
@@ -1268,6 +1542,13 @@ actingcommand_contract::outcome_codes! {
         ResourceTargetsKeyReserved => "resource_targets_key_reserved": error / none,
         ResourceTargetsRecordInvalid => "resource_targets_record_invalid": error / none,
         ResourceTargetsRejected => "resource_targets_rejected": error / none,
+        // Workflow #455 RR2 (register §1.537; `contracts/instance-fact-store.md`, "Goal records
+        // facts"): the key `session.goal_records` mirrors `session.resource_targets`, whose three
+        // codes above name that key: its formal entry, its reservation in the projection's inputs
+        // and a record the Runtime built that its reader does not take.
+        GoalRecordsFormalEntryRequired => "goal_records_formal_entry_required": error / none,
+        GoalRecordsKeyReserved => "goal_records_key_reserved": error / none,
+        GoalRecordsRecordInvalid => "goal_records_record_invalid": error / none,
         RestoreArtifactSizeOverflow => "restore_artifact_size_overflow": error / none,
         RestoreSourceChanged => "restore_source_changed": error / none,
         RestoreStateHasAdvanced => "restore_state_has_advanced": error / none,
@@ -1298,6 +1579,14 @@ actingcommand_contract::outcome_codes! {
         // Workflow #386 SR-6b, MCP-19a: a schedule explanation read whose reply exceeds one IPC
         // frame.
         RuntimeScheduleExplanationTooLargeForFrame => "runtime_schedule_explanation_too_large_for_frame": error / none,
+        /// Error (Workflow #503 FACT-P, since 0.12.105). A read that changes nothing (class read,
+        /// no G14 copy) whose answer, encoded as its connection would write it, takes more bytes
+        /// (`actual_bytes`) than one frame carries (`limit_bytes`), and that no cut of a
+        /// subscription batch brings within it (fix round 1: the batch's first event alone passes
+        /// it, named by `ledger_sequence`, or the cut, measured once more, still does): Denied,
+        /// nothing of the answer is sent, nothing is changed or recorded, the connection goes on.
+        /// Before it the frame write failed and the connection ended without a receipt.
+        RuntimeReadTooLargeForFrame => "runtime_read_too_large_for_frame": error / none,
         RuntimeFactStale => "runtime_fact_stale": error / none,
         RuntimeFactStoreDesync => "runtime_fact_store_desync": error / none,
         RuntimeFrameEncodeFailed => "runtime_frame_encode_failed": error / none,
@@ -1329,6 +1618,13 @@ actingcommand_contract::outcome_codes! {
         RuntimeProtocolInvalid => "runtime_protocol_invalid": error / none,
         RuntimeReferenceLeaked => "runtime_reference_leaked": error / none,
         RuntimeShutdownDenied => "runtime_shutdown_denied": error / none,
+        /// Error (Workflow #503 SD-1, since 0.12.83). A shutdown request of this Runtime's own
+        /// target found nothing that refuses it but lifecycle work in flight on other threads, and
+        /// that work did not end within the request's settle: the settling window opens (no new
+        /// policy cycle, no new performance tick, until it ends by itself or a shutdown is
+        /// accepted), and the request is refused with `retry_after_ms`, when to ask again. Its
+        /// Runtime error code is `runtime_busy`.
+        RuntimeShutdownSettling => "runtime_shutdown_settling": error / none,
         RuntimeSocketModeFailed => "runtime_socket_mode_failed": error / none,
         RuntimeStatePoisoned => "runtime_state_poisoned": error / none,
         RuntimeStatusProjectionInvalid => "runtime_status_projection_invalid": error / none,
@@ -1429,7 +1725,8 @@ actingcommand_contract::outcome_codes! {
         RecoveryRungSkippedCaptureUnavailable => "recovery_rung_skipped_capture_unavailable": info / none,
         RecoveryRungSkippedInputUnavailable => "recovery_rung_skipped_input_unavailable": info / none,
         RecoveryRungSkippedAdbUnavailable => "recovery_rung_skipped_adb_unavailable": info / none,
-        SessionTimeout => "session_timeout": warning / budget_or_permission,
+        // Workflow #513 A3 (0.12.137): `session_timeout`, the response the agent dispatcher
+        // recorded for a session past `agent_dispatcher.max_session_ms`, is retired with it.
         RecoveryLadderExhausted => "recovery_ladder_exhausted": error / environment_fault,
         RecoveryLadderInterrupted => "recovery_ladder_interrupted": warning / planned_stop,
         // ---- #389 U-0 registrations (pending): the unified interface's host codes, registered
@@ -1490,14 +1787,22 @@ actingcommand_contract::outcome_codes! {
         /// Error. A shared interrupt page was seen once more than the run may handle it (keys
         /// `page_id`, `count`, `limit_count`).
         ContainedTaskInterruptLimitReached => "contained_task_interrupt_limit_reached": error / pack_logic_mismatch,
-        /// Error. A shared interrupt page whose `then` is `end_run` was handled (keys
-        /// `page_id`).
+        /// Error. A shared interrupt page whose `then` is `end_run` was handled, or (Workflow #463
+        /// INT-1) met where its entry names no handler (keys `page_id`).
         ContainedTaskInterruptEscalated => "contained_task_interrupt_escalated": error / pack_logic_mismatch,
         /// Error. Workflow #411 B43: a shared interrupt page whose `limit_cause` is
         /// `environment` was seen once more than its `max_per_run` (keys `page_id`, `count`,
         /// `limit_count`); rerun only, it never accumulates toward a pause.
         ContainedTaskInterruptEnvironmentLimitReached => "contained_task_interrupt_environment_limit_reached": error / budget_or_permission,
         // ---- Workflow #373 NAV-6: end
+        // ---- Workflow #463 INT-1 (register §1.473): begin
+        /// Error. A shared interrupt page whose `interrupts.json` entry declares `result`
+        /// `environment_reset` ended the run (`then: end_run`), after its handler or, where the
+        /// entry names none, at once with nothing pressed: the environment took the game out of
+        /// the task (keys `page_id`). Named outside the prefix whose failures accumulate, so it is
+        /// rerun only; no default trigger item reads its class.
+        ContainedTaskEnvironmentReset => "contained_task_environment_reset": error / budget_or_permission,
+        // ---- Workflow #463 INT-1: end
         // ---- Workflow #357 DB-1 (shared tables, M-357a v1.1 §2.2, register §1.65 TB3): begin
         /// Warning. A column of a standard-pack table declares `valid_until_unix_s` and that
         /// second has passed: every cell of the column reads `null` (keys `game`, `path`,
@@ -1575,7 +1880,9 @@ actingcommand_contract::outcome_codes! {
         DeviceWatchRestarted => "device_watch_restarted": warning / none,
         /// Error. The device-link watch could not start, read an output of unknown shape, or
         /// ended more often than its restart budget allows: every handset is `unwatched` and
-        /// unavailable until a person's self-check (keys `device_watch_problem`).
+        /// unavailable until a person's self-check (keys `device_watch_problem`). Workflow #513
+        /// B1-H1: one with `device_label` is the watch that would list that handset, added while
+        /// the Runtime runs: it alone is `unwatched`, and the running watch goes on.
         DeviceWatchFailed => "device_watch_failed": error / none,
         /// Warning. The one reconnect of an `offline` handset's transport
         /// (`device_link.offline_action = kick_once`) failed; the Runtime waits for the link as
@@ -1616,6 +1923,19 @@ actingcommand_contract::outcome_codes! {
         /// Stop's failure is its `caused_by` link.
         EmulatorRestartPreviousInstanceRunning => "emulator_restart_previous_instance_running": error / environment_fault,
         // ---- #411 A50: end
+        // ---- #503 EMU-UNSTOP (0.12.128): the instance's own emulator process that the vendor's
+        // Stop could not stop: begin
+        /// Info. Just before a Stop of any kind was sent, the Runtime read the instance's own
+        /// processes, ending nothing (keys `alias`, `count` of its own emulator processes,
+        /// `virtual_machine_found`, `instance_process_problem` when no one of them would be
+        /// ended). A `runtime.failed` record under the instance and a daemon line.
+        EmulatorInstanceProcessesRead => "emulator_instance_processes_read": info / none,
+        /// Warning. A restart whose old emulator still ran at
+        /// `emulator_control.restart_exit_wait_ms` ended the instance's one own emulator process
+        /// (keys `alias`, `count`, `pid`). A `runtime.failed` record under the instance and a
+        /// daemon line.
+        EmulatorInstanceProcessEnded => "emulator_instance_process_ended": warning / none,
+        // ---- #503 EMU-UNSTOP: end
         // ---- Workflow #437 MAPP-1b (`contracts/device-group.md`, "Device-level actions"): begin
         /// Error. A device-level action on a member of a device group of several, refused before
         /// any device step: an operator's emulator control (start, stop, restart) of the member,
@@ -1632,6 +1952,208 @@ actingcommand_contract::outcome_codes! {
         /// the package the step concerned; the step's failure is its cause).
         ApplicationSwitchFailed => "application_switch_failed": error / none,
         // ---- Workflow #437 MAPP-2a: end
+        // ---- SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): begin
+        /// Warning (since 0.12.147). The switch before a run of an instance has failed `count`
+        /// times in a row (`application_switch_failed`, each step's own code of no class
+        /// `planned_stop`) with nothing ending the series, for
+        /// `scheduling.unavailable_probe.attention_after_ms` (`elapsed_ms` from the first,
+        /// `limit_ms`): a person is told once per series (keys `instance_id`, and
+        /// `application_switch_step` and `failure_code` of the latest), at a lease sweep tick at
+        /// which nothing owns the instance (a pause, a fence, an idle stop, or a wait for a
+        /// person, the instance's own or another member's of its device).
+        InstanceSwitchFailingAwaitingPerson => "instance_switch_failing_awaiting_person": warning / none,
+        // ---- SWITCH-ALERT: end
+        // ---- RUN-SCOPE (`contracts/runtime-outcomes.md`, "A breach of one run's own account")
+        // begin
+        /// Warning (since 0.12.149). A check of what one run's kernel sent the host, or of the
+        /// host's own state of that run, failed (a breach of the run's own account): only that
+        /// run ends, with the check's own code (`failure_code`, at `operation`), its failure
+        /// terminal written and its lease ended; nothing more of the run reaches the device or the
+        /// ledger. Once per run, under the run's links (keys `alias`, `request_id`).
+        ContainedTaskBreachContained => "contained_task_breach_contained": warning / none,
+        // ---- RUN-SCOPE: end
+        // ---- Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): begin
+        /// Error. A request of a member of a device group of several that asks for the device (a
+        /// client's lease, a Lab operation, a direct run, an input or application command, a
+        /// self-check, a resume, a backend switch, the member's own connection preparation) while
+        /// another member of the device is fenced (Workflow #403): the device is held for that
+        /// member's unconfirmed close until a preparation of it whose self-check passes lifts the
+        /// fence. Nothing was granted (keys `alias` the fenced member).
+        DeviceHeldForMemberClose => "device_held_for_member_close": error / none,
+        // ---- Workflow #437 G1: end
+        // ---- Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): begin
+        /// Error. An operation on an iOS handset refused before anything was opened or run: this
+        /// build has no backend of that operation for that device system (the stage
+        /// `device_system_unsupported`). The `caused_by` of the operation's own failure; only that
+        /// instance's operation fails. Fix round 2: also of a person's self-check and ladder drill
+        /// on it, each refused at its entry (its pause and its resume are not refused). Workflow
+        /// #479 F-3a: its read-only capture has one (`capture_ios_failed`); an input, a run's
+        /// capture and a monitor's configuration stay refused. Workflow #479 IOS-APP: its
+        /// application commands have one too (`application_ios_failed`). Workflow #479 IOS-RUN:
+        /// and its coordinate inputs and reset, a run's capture and a self-check; a key, a text,
+        /// a monitor's configuration and a drill stay refused.
+        DeviceSystemBackendMissing => "device_system_backend_missing": error / declaration_error,
+        /// Error. Workflow #479 F-2 fix round 2: a person's drill of the recovery ladder of an
+        /// instance whose device system has no backend in this build (an iOS handset, bound or
+        /// not) was refused at its entry, before any ladder was admitted or anything of the
+        /// instance's stand-in registration was asked: no rung can act on it (the command's
+        /// `command.rejected` and the receipt, caused by `device_system_backend_missing`).
+        RecoveryLadderDrillUnsupported => "recovery_ladder_drill_unsupported": error / none,
+        /// Info. Workflow #479 F-2 fix round 2, the coordinator's follow-up: a resume (a person's
+        /// or a tool's) of an instance whose device system has no backend in this build (an iOS
+        /// handset, bound or not) lifted its pause and attempted no reconnect: there is nothing to
+        /// reconnect, and nothing was opened or sent. The cause of the resume's success code, and
+        /// one `device_state_observed` record under the pause's links; its self-check has both
+        /// sides `ok: false`, no values and no `failure_code`. Nothing failed.
+        SchedulingResumeWithoutBackend => "scheduling_resume_without_backend": info / none,
+        // ---- Workflow #479 F-2: end
+        // ---- Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): begin
+        /// Error. A capture of an iOS handset through `acib screenshot` took no frame. The
+        /// `caused_by` of `capture_backend_operation_failed` (the backend's open takes no frame,
+        /// so every frame is an operation's), or of `capture_backend_open_failed` when the
+        /// registration knows no `acib` at all, with the existing failure records; its one cause
+        /// is the required `ios_capture_problem`, beside `acib`'s own word (`acib_problem`) and
+        /// stage (`acib_stage`) where it answered them. Only that instance's capture fails; a child
+        /// whose end cannot be confirmed (`acib_not_ended`) fences that instance alone.
+        CaptureIosFailed => "capture_ios_failed": error / environment_fault,
+        /// Error. A capture's picture whose every byte is zero once converted to the 8-bit sRGB
+        /// frame (an iOS handset's through `acib`): no frame (the coordinator's ruling 3 on #479
+        /// F-3). The `caused_by` of `capture_backend_operation_failed`; no picture is stored, no
+        /// session is closed and nothing is fenced, and the next capture uses the same backend,
+        /// unless the same failure also left a resource unconfirmed, which is then handled as any
+        /// unconfirmed resource (fix round 2). No lock state is read.
+        CaptureFrameAllBlack => "capture_frame_all_black": error / none,
+        // ---- Workflow #479 F-3a: end
+        // ---- Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The
+        // application commands"): begin
+        /// Error. An application command of an iOS handset through `acib` (`acib launch --via
+        /// appservice`, `acib stop --via appservice --signal kill`, a restart a stop then a
+        /// launch) failed. The `caused_by` of
+        /// `application_backend_operation_failed`, with the existing failure records; its one
+        /// cause is the required `ios_application_problem`, beside `acib`'s own word
+        /// (`acib_problem`) and stage (`acib_application_stage`) where it answered them. Only that
+        /// command fails; a child whose end cannot be confirmed (`acib_not_ended`) fences that
+        /// instance alone.
+        ApplicationIosFailed => "application_ios_failed": error / environment_fault,
+        // ---- Workflow #479 IOS-APP: end
+        // ---- Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
+        // input" and "The foreground gate"): begin
+        /// Error. An input of an iOS handset through `acib` (one child per input) failed, or was
+        /// refused by its backend before anything was sent. The `caused_by` of
+        /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
+        /// failed), with the existing failure records; its one cause is the required
+        /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
+        /// (`acib_problem`) where it answered one; Workflow #437 GROUP-PROBE: of an open whose
+        /// `acib hid-probe` named no problem, the first of its parts not answered, in `acib`'s
+        /// words (`acib_probe_part`). An input whose child ended without an answer
+        /// saying its press was lifted has an unknown result, and the handset refuses every
+        /// coordinate input after it (`input_ios_press_unsettled`); a child whose end cannot be
+        /// confirmed fences that instance alone. Fix round 2: such a gesture is followed by one
+        /// bounded `acib release` that stops the stream left on the phone; when it fails, its own
+        /// `input_ios_failed` is this cause's `cleanup` link.
+        InputIosFailed => "input_ios_failed": error / environment_fault,
+        /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
+        /// no frame: its touch presses only on the frame it was decided on, whose size and
+        /// orientation it sends. Denied before its foreground gate and its intent; nothing is
+        /// sent.
+        InputIosFrameRequired => "input_ios_frame_required": error / none,
+        /// Error. A coordinate input of an iOS handset was refused at its foreground gate: an
+        /// earlier gesture's child ended without an answer saying its press was lifted, so the
+        /// phone may still hold it. Denied, nothing asked or sent, until the application was
+        /// stopped and launched again (a restart, or a stop then a launch); a release does not
+        /// lift it.
+        InputIosPressUnsettled => "input_ios_press_unsettled": error / environment_fault,
+        // ---- Workflow #479 IOS-RUN: end
+        // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
+        // contained run"): begin. Each refuses a direct run in its preparation, before any record,
+        // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).
+        /// Error. The request gives a value under a name its package declares no variable of.
+        RunVariableUndeclared => "run_variable_undeclared": error / none,
+        /// Error. The request gives a value the variable does not take whole, as the dispatch's own
+        /// judgement (`resolve_variable`) answers it (key `variable_problem` its word).
+        RunVariableValueRefused => "run_variable_value_refused": error / none,
+        /// Error. The request gives a value of a variable that does not apply in the instance's
+        /// game root now, as a dispatch's table says it (key `variable_problem` the root's word).
+        RunVariableNotApplying => "run_variable_not_applying": error / none,
+        /// Error. Fix round of the 0.12.68 train: the judgement of a given value of an applying
+        /// variable (`resolve_variable`) gave neither the value nor a word, which cannot happen;
+        /// the run alone is refused instead of a panic that would stop the Runtime.
+        RunVariableUnjudged => "run_variable_unjudged": error / none,
+        // ---- Workflow #463 S3-8: end
+        // ---- Workflow #455 TK-1 (`contracts/package-variables.md`, "A variable a rule gives"):
+        // begin
+        /// Error (since 0.12.89). The request gives no value of a variable its package declares
+        /// only a rule gives (`given_by: "rule"`), which has no default to read (keys
+        /// `package_id`, `variable_name`, the first such variable in declaration order). Denied in
+        /// the run's preparation, before any record, claim or lease; nothing runs.
+        RunVariableMissing => "run_variable_missing": error / none,
+        // ---- Workflow #455 TK-1: end
+        // ---- #480 PG-1 fix round 1 (`contracts/scheduling-pause.md`, "Instance pause: three
+        // stages", (c)): begin
+        /// Info (an error before #480 PG-2c). A shutdown came within the caller's time of a
+        /// person's instance pause (`stand`) that had not reached stage `released`: the request
+        /// answers Completed with this cause, the pause is not lifted, its fact still names the
+        /// instance and the next start restores it (key `pause_stage` the stage it had reached).
+        SchedulingPauseKeptAtShutdown => "scheduling_pause_kept_at_shutdown": info / none,
+        // ---- #480 PG-1 fix round 1: end
+        // ---- #480 PG-2c (`contracts/scheduling-pause.md`, "Two modes"): begin
+        /// Info. A person's instance pause (`stand`) answered at the end of its caller's time
+        /// before its instance was quiet: Completed with this cause (keys `pause_stage` the stage
+        /// it had reached, `in_the_way` what was still in the way); the host carries the rest of
+        /// its stages on.
+        SchedulingPauseStanding => "scheduling_pause_standing": info / none,
+        /// Info. A resume lifted a person's instance pause (`stand`) while its own request still
+        /// ran its stages: Completed with this cause (key `pause_stage`).
+        SchedulingPauseLiftedByResume => "scheduling_pause_lifted_by_resume": info / none,
+        /// Error. The thread that carries a standing pause's stages on could not be started
+        /// (fatal; the pause is restored at the next start).
+        SchedulingPauseCarryOnSpawnFailed => "scheduling_pause_carry_on_spawn_failed": error / none,
+        /// Info (fix round 3). A person's resume of a pause in `draining` or `paused` ran no
+        /// reconnect (the session was never closed): the cause of the resume's success code; its
+        /// self-check has both sides `ok: false`, no values and no `failure_code`.
+        SchedulingResumeWithoutReconnect => "scheduling_resume_without_reconnect": info / none,
+        // ---- #480 PG-2c: end
+        // ---- #480 PG-2d (`contracts/scheduling-pause.md`, "A pause's life in the ledger"): begin
+        /// Info. A person's instance pause (`stand`) that answered `scheduling_pause_standing`
+        /// reached stage `released` by itself, its stages carried on by the host: written once,
+        /// as a `device_state_observed` record under the instance with its request's links.
+        SchedulingPauseSettled => "scheduling_pause_settled": info / none,
+        /// Warning. A tool's hold (`quiet_or_lift`) was lifted without its instance having become
+        /// quiet (its caller's time ended first; fix round 1: or a queued entry refused its
+        /// hand-back, or its close lease was refused): written once, as a `device_state_observed`
+        /// record under the instance with its request's links (keys `pause_reason` the hold's
+        /// reason, `in_the_way` what was in the way; the Runtime's own code of that failure is its
+        /// cause).
+        SchedulingPauseLiftedNotQuiet => "scheduling_pause_lifted_not_quiet": warning / none,
+        // ---- #480 PG-2d: end
+        // ---- MARK-LOUD (`contracts/resource-readings.md`, "A reading the run left
+        // unresolved"): begin
+        /// Info (since 0.12.161). A successful run of a package read again, on its instance, a
+        /// reading (a mark, an adjustment's amount, a list that declares `on_unresolved: warn`)
+        /// that the last successful run that judged it there left unresolved: one record per run,
+        /// after its terminal, under the run's links, handed to the daemon's log (keys
+        /// `reading_id`, `fact_key` and `reading_problem` of the first such reading, the problem
+        /// its last miss gave; `reading_misses` every such reading; `instance_id`, `package_id`,
+        /// `request_id`). The warning `contained_task_resource_reading_unresolved` that the host
+        /// writes on its side is the kernel's code.
+        ContainedTaskResourceReadingRecovered => "contained_task_resource_reading_recovered": info / none,
+        // ---- MARK-LOUD: end
+        // ---- PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): begin
+        /// Warning (since 0.12.163). A settlement held its pair (task, instance) paused
+        /// (`paused_task`, whatever its `pause_cause`): written once per paused dispatch as a
+        /// `goal_missed` planning signal `signal:task_pause:held:<hex>` and, where that record is
+        /// new, told: the daemon's log and one `runtime.failed` record under the instance's links
+        /// (keys `task_id`, `instance_id` the alias, `decision_id` the paused dispatch,
+        /// `pause_cause`, `failure_code`, `artifact_id` when the failure carries one). A start
+        /// writes and tells the pause of a pair it restores paused whose record is missing.
+        PolicyTaskPauseHeld => "policy_task_pause_held": warning / none,
+        /// Info (since 0.12.163). A start restored a pair paused whose
+        /// `signal:task_pause:held:` record is missing, and its dispatch journal holds no execution
+        /// record of the paused dispatch to write it from: nothing is written of the pause and
+        /// nothing told; one `runtime.failed` record under the instance's links and a line of the
+        /// daemon's log say so (keys `task_id`, `instance_id` the alias, `decision_id`).
+        PolicyTaskPauseUnread => "policy_task_pause_unread": info / none,
+        // ---- PAUSE-LOUD: end
     }
 }
 
@@ -1692,7 +2214,6 @@ actingcommand_contract::outcome_locations! {
         AdmitRuntimeWork => "admit_runtime_work",
         AdoptInstallPauseOrigins => "adopt_install_pause_origins",
         AdvanceInstallTransition => "advance_install_transition",
-        AppendAgentWake => "append_agent_wake",
         AppendApprovalTransaction => "append_approval_transaction",
         AppendBackendOpenObservations => "append_backend_open_observations",
         AppendContainedTaskTerminal => "append_contained_task_terminal",
@@ -1715,7 +2236,6 @@ actingcommand_contract::outcome_locations! {
         AppendScheduledRequestLifecycle => "append_scheduled_request_lifecycle",
         AppendVendorStdioClose => "append_vendor_stdio_close",
         ApplicationLifecyclePreemptedAtSafeBoundary => "application_lifecycle_preempted_at_safe_boundary",
-        ApplyAgentEvent => "apply_agent_event",
         ApplyForwardPerformanceControl => "apply_forward_performance_control",
         ApplyPerformanceControlResources => "apply_performance_control_resources",
         ApplyPolicyAdmissionEvents => "apply_policy_admission_events",
@@ -1803,10 +2323,6 @@ actingcommand_contract::outcome_locations! {
         ClosePausedInstanceSession => "close_paused_instance_session",
         ClosePreparedInstanceSession => "close_prepared_instance_session",
         CloseRuntimeHost => "close_runtime_host",
-        CommitAgentResponse => "commit_agent_response",
-        CommitAgentSessionResume => "commit_agent_session_resume",
-        CommitAgentSessionStart => "commit_agent_session_start",
-        CommitAgentTimeout => "commit_agent_timeout",
         CommitCaptureInputFrame => "commit_capture_input_frame",
         CommitCatalogState => "commit_catalog_state",
         CommitFact => "commit_fact",
@@ -1827,7 +2343,6 @@ actingcommand_contract::outcome_locations! {
         CompletePolicyDispatchOutcome => "complete_policy_dispatch_outcome",
         CompleteScheduledPolicyFailure => "complete_scheduled_policy_failure",
         CompleteScheduledPolicyRun => "complete_scheduled_policy_run",
-        ConfigureAgentDispatcher => "configure_agent_dispatcher",
         ConfigureContainedTaskDeadline => "configure_contained_task_deadline",
         ConfigureMonitorPolicy => "configure_monitor_policy",
         ConfigureMonitorRegistry => "configure_monitor_registry",
@@ -1875,7 +2390,6 @@ actingcommand_contract::outcome_locations! {
         ExecuteInput => "execute_input",
         ExecuteInputBackend => "execute_input_backend",
         ExecuteSafeReset => "execute_safe_reset",
-        ExpireAgentSessions => "expire_agent_sessions",
         FenceInstanceResources => "fence_instance_resources",
         ExpireOperatorClaim => "expire_operator_claim",
         ExpireQueuedRequests => "expire_queued_requests",
@@ -1904,6 +2418,9 @@ actingcommand_contract::outcome_locations! {
         GatePumpPerformanceControl => "gate_pump_performance_control",
         GateRecoveryPause => "gate_recovery_pause",
         GateRecoveryPreparation => "gate_recovery_preparation",
+        // Workflow #455 RR4b-1 (register §1.557): one page of one part of an application's goal
+        // page.
+        GoalPageView => "goal_page_view",
         // Workflow #463 V3 (register §1.383): one application's goal page.
         GoalView => "goal_view",
         // Workflow #369 S6b.
@@ -2019,8 +2536,9 @@ actingcommand_contract::outcome_locations! {
         PlanPolicyCatalogApprovals => "plan_policy_catalog_approvals",
         PlanPolicyCatalogTransition => "plan_policy_catalog_transition",
         PlanPolicyDetection => "plan_policy_detection",
+        // POOL-VIEW (`runtime-client` 23): one application's pools read now.
+        PoolView => "pool_view",
         PostHostClaim => "post_host_claim",
-        PrepareAgentDispatcher => "prepare_agent_dispatcher",
         PrepareApplicationResources => "prepare_application_resources",
         // Workflow #369 S6b.
         PrepareClaimHandOff => "prepare_claim_hand_off",
@@ -2048,8 +2566,6 @@ actingcommand_contract::outcome_locations! {
         PrepareRuntime => "prepare_runtime",
         PreviewPolicyCatalog => "preview_policy_catalog",
         ProbeAdbBaseline => "probe_adb_baseline",
-        ProjectAgentContext => "project_agent_context",
-        ProjectAgentSession => "project_agent_session",
         ProjectEvidenceEvents => "project_evidence_events",
         ProjectFactHistory => "project_fact_history",
         ProjectFactPools => "project_fact_pools",
@@ -2080,7 +2596,6 @@ actingcommand_contract::outcome_locations! {
         PublishResourceReadings => "publish_resource_readings",
         PublishRuntimeInfo => "publish_runtime_info",
         PumpInstanceQueue => "pump_instance_queue",
-        QueryAgentWakeSources => "query_agent_wake_sources",
         QueryClientFactReplay => "query_client_fact_replay",
         QueryContainedTaskCancellation => "query_contained_task_cancellation",
         QueryContainedTaskLeaseTerminal => "query_contained_task_lease_terminal",
@@ -2095,13 +2610,23 @@ actingcommand_contract::outcome_locations! {
         QueueLeaseStatus => "queue_lease_status",
         // #411 A38: the lease sweep queues the due rechecks of fences that wait for a person.
         QueueResourceFenceRechecks => "queue_resource_fence_rechecks",
+        // Workflow #489 AVAIL-1: the lease sweep queues the due probes of instances their device
+        // self-check made unavailable, and tells a person of one unavailable too long.
+        QueueUnavailableProbes => "queue_unavailable_probes",
+        // Workflow #490 ENTRY-A: an instance's entry block, set by a run that failed at its entry,
+        // ended by a recovery, a run or a resume, and the attention of a person once its recovery
+        // ended without success; the lease sweep takes up a recovery its cool-down held back.
+        InstanceEntryBlock => "instance_entry_block",
+        TakeUpEntryRecoveries => "take_up_entry_recoveries",
+        // #503 PACE: the pairs whose scheduled runs keep failing, their waits, their being set
+        // aside and the warning that tells a person of it.
+        InstanceTaskFailurePacing => "instance_task_failure_pacing",
         ReadActiveContainedRun => "read_active_contained_run",
         ReadActiveContainedRuns => "read_active_contained_runs",
         ReadActiveInstances => "read_active_instances",
         ReadActivePerformanceWorkloads => "read_active_performance_workloads",
         ReadActivePolicyCatalog => "read_active_policy_catalog",
         ReadActiveReleaseSet => "read_active_release_set",
-        ReadAgentSession => "read_agent_session",
         ReadApplicationForeground => "read_application_foreground",
         ReadAwaitedClientResets => "read_awaited_client_resets",
         ReadBackendSelfcheckFact => "read_backend_selfcheck_fact",
@@ -2117,6 +2642,16 @@ actingcommand_contract::outcome_locations! {
         ReadDueMonitors => "read_due_monitors",
         // Workflow #369 S6b.
         ReadEmulatorControlClaimTtl => "read_emulator_control_claim_ttl",
+        /// Workflow #511 HOSTDESK-2: the read of where the emulator host program runs that a start
+        /// decision makes, and what it holds or refuses.
+        ReadEmulatorHostPlacement => "read_emulator_host_placement",
+        /// Workflow #511 HOSTDESK-3: the placement of the emulator host program on the setting's
+        /// desktop that a start decision makes, and its spacing.
+        EmulatorHostPlacement => "emulator_host_placement",
+        /// #503 EMU-UNSTOP: the read of an instance's own processes before its Stop is sent, and
+        /// the end of its one emulator process that a restart makes when the old emulator still
+        /// runs at its bound.
+        EmulatorInstanceProcesses => "emulator_instance_processes",
         ReadExecutionCloseResult => "read_execution_close_result",
         ReadFactSnapshot => "read_fact_snapshot",
         ReadFactSource => "read_fact_source",
@@ -2243,7 +2778,6 @@ actingcommand_contract::outcome_locations! {
         RebindInstanceEndpoint => "rebind_instance_endpoint",
         RebuildApprovalProjection => "rebuild_approval_projection",
         ReceiveRuntimeSubscription => "receive_runtime_subscription",
-        ReconcileAgentWakes => "reconcile_agent_wakes",
         ReconcilePerformanceControl => "reconcile_performance_control",
         ReconcilePerformanceTick => "reconcile_performance_tick",
         ReconcilePolicyDispatches => "reconcile_policy_dispatches",
@@ -2251,7 +2785,6 @@ actingcommand_contract::outcome_locations! {
         ReconcilePolicySettlements => "reconcile_policy_settlements",
         ReconcileReleaseState => "reconcile_release_state",
         ReconcileRuntimeState => "reconcile_runtime_state",
-        RecordAgentWake => "record_agent_wake",
         RecordBackendSelfcheckFacts => "record_backend_selfcheck_facts",
         RecordClaimGrant => "record_claim_grant",
         RecordConfiguredApproval => "record_configured_approval",
@@ -2285,7 +2818,8 @@ actingcommand_contract::outcome_locations! {
         RecordTrustedPolicyDispatches => "record_trusted_policy_dispatches",
         // Workflow #384 D2-S5.
         RecordFactRefreshTransitions => "record_fact_refresh_transitions",
-        RecoverAgentDispatcher => "recover_agent_dispatcher",
+        // FOREIGN-WRITE fix round 1.
+        RecordVendorOutputWarnings => "record_vendor_output_warnings",
         RecoverApplicationLifecycle => "recover_application_lifecycle",
         RecoverContainedTask => "recover_contained_task",
         RecoverContainedTaskTerminal => "recover_contained_task_terminal",
@@ -2338,7 +2872,6 @@ actingcommand_contract::outcome_locations! {
         ReservePolicyBudget => "reserve_policy_budget",
         ReservePolicyDetectionBudget => "reserve_policy_detection_budget",
         ResolveActivityWindow => "resolve_activity_window",
-        ResolveAgentWakeInstance => "resolve_agent_wake_instance",
         ResolveCatalogGeneration => "resolve_catalog_generation",
         ResolveClientActionInstance => "resolve_client_action_instance",
         ResolveCommittedInputFrame => "resolve_committed_input_frame",
@@ -2396,6 +2929,8 @@ actingcommand_contract::outcome_locations! {
         // #411 A38: one recheck of a fence that waits for a person, on its instance's worker.
         RunResourceFenceRecheck => "run_resource_fence_recheck",
         RunScheduledContainedTask => "run_scheduled_contained_task",
+        // Workflow #489 AVAIL-1: one probe of an unavailable instance, on its instance's worker.
+        RunUnavailableProbe => "run_unavailable_probe",
         RunStartupPackage => "run_startup_package",
         RuntimeLocalIpc => "runtime_local_ipc",
         RuntimeRequestDecodeFailed => "runtime_request_decode_failed",
@@ -2534,6 +3069,8 @@ actingcommand_contract::outcome_locations! {
         AdbEndpointUnresolved => "adb_endpoint_unresolved",
         // Workflow #398 RD-1b: a handset the private binding file binds no device to.
         DeviceEndpointUnbound => "device_endpoint_unbound",
+        // Workflow #479 F-2: an iOS handset, for which this build has no backend.
+        DeviceSystemUnsupported => "device_system_unsupported",
         DeviceRegistryInputOperation => "device_registry_input_operation",
         EmulatorControlBinding => "emulator_control_binding",
         EmulatorControlRegistration => "emulator_control_registration",
@@ -2584,9 +3121,30 @@ actingcommand_contract::outcome_locations! {
         // backends into the registry before any instance is prepared.
         SwitchInstanceBackends => "switch_instance_backends",
         ApplyRestoredBackends => "apply_restored_backends",
+        // Workflow #513 B1-1a: an `ApplyInstanceChange`, from the reading of the named file
+        // through the comparisons with the configuration in use.
+        ApplyInstanceChange => "apply_instance_change",
         // Workflow #437 MAPP-2a: the switch that brings a member of a device group of several to
         // the front before its run, and its parts.
         SwitchApplication => "switch_application",
+        // Workflow #437 G1 fix round 2: the lease sweep's step that queues the start preparation
+        // of a member the device's hold refused (its list of such members, the member's pause, the
+        // device's state, its mark as queued), the claim's queueing and lease time, the settlement
+        // of a claim the queue refused, and the preparation on the member's worker.
+        ListHeldStartPreparations => "list_held_start_preparations",
+        ReadHeldStartPreparationPause => "read_held_start_preparation_pause",
+        ReadHeldStartPreparationDevice => "read_held_start_preparation_device",
+        MarkHeldStartPreparationQueued => "mark_held_start_preparation_queued",
+        QueueHeldStartPreparation => "queue_held_start_preparation",
+        ReadHeldStartPreparationClaimTtl => "read_held_start_preparation_claim_ttl",
+        SettleHeldStartPreparation => "settle_held_start_preparation",
+        RunHeldStartPreparation => "run_held_start_preparation",
+        // Workflow #463 S3-8: the check of a direct run's given variable values in its
+        // preparation.
+        CheckRunVariables => "check_run_variables",
+        // #479 PERSON fix round 1: the instances that wait for a person, as the host keeps them
+        // beside their fact for its gates.
+        ReadPersonWaits => "read_person_waits",
     }
 }
 
@@ -2612,6 +3170,40 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #513 B1-1a (the coordinator's shape): why `instance_change_refused` refused an
+    /// `ApplyInstanceChange` (vocabulary `instance_change_problem`).
+    pub enum InstanceChangeProblem: "instance_change_problem" {
+        /// No `part`, or a `part` that is no candidate's name beside the configuration file.
+        CandidateNameInvalid => "candidate_name_invalid",
+        /// The candidate cannot be read or decoded as the start reads its file.
+        CandidateUnreadable => "candidate_unreadable",
+        /// The file's sha256 is not the request's `config_sha256`.
+        ConfigChanged => "config_changed",
+        /// A start would refuse the candidate.
+        CandidateInvalid => "candidate_invalid",
+        /// The candidate differs from the configuration in use outside one instance's part.
+        NotSingleInstance => "not_single_instance",
+        /// The change of the one instance would change another instance, or an instruction value
+        /// of another instance or of no instance.
+        OtherInstancesAffected => "other_instances_affected",
+        /// The comparison of the files and that of the rows in effect do not agree.
+        ChecksDisagree => "checks_disagree",
+        /// The candidate's subsystems are not those in use: one is there on one side only, or is
+        /// on or off, or for a reason, otherwise.
+        SubsystemsChanged => "subsystems_changed",
+        /// A change this Runtime does not make.
+        UnsupportedChange => "unsupported_change",
+        /// Workflow #513 B1-1b: the apply's discovery of the instance it adds, bound by
+        /// discovery, failed or found it as a start would refuse it.
+        DiscoveryFailed => "discovery_failed",
+        /// Workflow #513 B1-3a: the apply of a removal found the instance not quiet under its
+        /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
+        /// or a policy run registered on it, or its guard taken); nothing waited.
+        InstanceNotQuiet => "instance_not_quiet",
+    }
+}
+
 /// Spellings that only runtime-host's own test scaffolding uses (the `*_for_test` methods, test
 /// hooks and injected failures). They exist only in test builds: the Runtime never emits them,
 /// so they are neither in the catalog nor seen by the outcome guard, which skips test code.
@@ -2624,10 +3216,22 @@ pub(crate) mod test_spellings {
             // Workflow #453 S12: a hand-over of `actingd claim-state-root` stopped after one of
             // its steps, as a process that died there would.
             HandOverCrashedForTest => "hand_over_crashed_for_test": error / none,
+            // Workflow #513 B1-1b: an apply of a change of one instance stopped after one of its
+            // steps, as a Runtime that ended there would.
+            InstanceChangeStoppedForTest => "instance_change_stopped_for_test": error / none,
             LeaseCleanupFailed => "lease_cleanup_failed": error / none,
+            // #480 PG-2c fix round 1: a check of a pause's hand-back made to fail as a failure of
+            // the Runtime that is not fatal and concerns only the operation does.
+            PauseCheckFailedForTest => "pause_check_failed_for_test": error / none,
             PolicyOutcomeProjectionInjectedFailure => "policy_outcome_projection_injected_failure": error / none,
             PolicyOutcomeTransitionTestHookAlreadyInstalled => "policy_outcome_transition_test_hook_already_installed": error / none,
             QueueOperationTestHookAlreadyInstalled => "queue_operation_test_hook_already_installed": error / none,
+            // RUN-SCOPE fix round 1 (U3): the ledger refused a run's breach warning, as it refuses
+            // a record it cannot write.
+            RunBreachWarningInjectedRefusal => "run_breach_warning_injected_refusal": error / none,
+            // REC-CONTENT (test 7): the ledger's write of a run's record failed, as a writer that
+            // gave up on it would fail it.
+            RunRecordWriteInjectedFailure => "run_record_write_injected_failure": error / none,
             ScheduledPolicyCheckpointMarkerWriteFailed => "scheduled_policy_checkpoint_marker_write_failed": error / none,
             ScheduledPolicyCheckpointTestHookAlreadyInstalled => "scheduled_policy_checkpoint_test_hook_already_installed": error / none,
             SchedulingTerminalAppendInjectedFailure => "scheduling_terminal_append_injected_failure": error / none,
@@ -2678,6 +3282,9 @@ pub(crate) mod test_spellings {
             ExpireAllQueuedForTest => "expire_all_queued_for_test",
             ExpireDueLeasesForTest => "expire_due_leases_for_test",
             ExpireLeaseOnceForTest => "expire_lease_once_for_test",
+            // Workflow #463 U1b, fix round 3: a test makes a scheduled run's read of its break-in
+            // fail.
+            FailBreakInReadForTest => "fail_break_in_read_for_test",
             // Workflow #463 U1, fix round 3: a test makes a scheduled run's read of its runtime
             // budget's end fail.
             FailPolicyRunBudgetEndForTest => "fail_policy_run_budget_end_for_test",
@@ -2685,6 +3292,11 @@ pub(crate) mod test_spellings {
             FailStartAfterClaimForTest => "fail_start_after_claim_for_test",
             FailStartAfterStartEventForTest => "fail_start_after_start_event_for_test",
             InjectInstanceWorkerPanicForTest => "inject_instance_worker_panic_for_test",
+            // A test makes a seed of a run count as handed out already.
+            InjectTestActionSeedReuse => "inject_test_action_seed_reuse",
+            // RUN-SCOPE (0.12.149): a test sends a run's requests on its run object, or makes a
+            // step or a `Finalizing` of a run meet its run's state out of order.
+            InjectTestRunBreach => "inject_test_run_breach",
             InjectTestContainedTaskOcrFailurePersistence => "inject_test_contained_task_ocr_failure_persistence",
             InjectTestContainedTaskStabilityEventAppendFailure => "inject_test_contained_task_stability_event_append_failure",
             InjectTestContainedTaskStabilityPersistenceFailure => "inject_test_contained_task_stability_persistence_failure",
@@ -2714,9 +3326,27 @@ pub(crate) mod test_spellings {
             // refused close fail.
             CloseIsolatesOffForTest => "close_isolates_off_for_test",
             FailRefusedCloseRecordForTest => "fail_refused_close_record_for_test",
+            // Workflow #461: a test ends a client's connection as its thread does once its stream
+            // is gone.
+            EndConnectionForTest => "end_connection_for_test",
+            // Workflow #475: a test runs a hook before the next close of an instance's resources
+            // asks its write authority.
+            RunBeforeNextResourceCloseForTest => "run_before_next_resource_close_for_test",
+            // Workflow #475: a test reads whether the owner is retained as unconfirmed.
+            OwnerRetainedUnconfirmedForTest => "owner_retained_unconfirmed_for_test",
+            // Workflow #475 fix round 1: a test reads how many hand-overs to a ladder withheld the
+            // key for an owed close.
+            LadderHandOffsWithheldForTest => "ladder_hand_offs_withheld_for_test",
             // #411 A51: a test latches a condition in the Runtime's fatal state.
             MarkRuntimeFatalForTest => "mark_runtime_fatal_for_test",
             ObserveTestPerformanceControl => "observe_test_performance_control",
+            // #503 PERF-GATE: a test runs the controller's step of one performance tick.
+            PerformanceTickForTest => "performance_tick_for_test",
+            // #503 PERF-GATE-T: a test appends a pipeline record through the host, reads the
+            // monitor's read for the controller and takes a performance tick itself.
+            AppendPipelineEventForTest => "append_pipeline_event_for_test",
+            PerformanceControlObservationForTest => "performance_control_observation_for_test",
+            SamplePerformanceForTest => "sample_performance_for_test",
             PersistContainedTaskStabilityComparison => "persist_contained_task_stability_comparison",
             // #385 P-k: a test pins the pacing factor an instance's runs are handed.
             PinPacingFactorForTest => "pin_pacing_factor_for_test",
@@ -2730,6 +3360,8 @@ pub(crate) mod test_spellings {
             // #71 FLK-07: the test client takes a handle to the Runtime's fatal state.
             ReadFatalStateForTest => "read_fatal_state_for_test",
             ReadInstanceClaimsForTest => "read_instance_claims_for_test",
+            // Workflow #513 B1-0: the instance state summary two starts of one root compare.
+            ReadInstanceStateSummaryForTest => "read_instance_state_summary_for_test",
             ReadOwnStart => "read_own_start",
             ReadPolicyOutcomeTransitionTestHook => "read_policy_outcome_transition_test_hook",
             ReadQueueOperationTestHook => "read_queue_operation_test_hook",
@@ -2749,7 +3381,6 @@ pub(crate) mod test_spellings {
             RecordContainedTaskCheckpointTestIdentity => "record_contained_task_checkpoint_test_identity",
             RecordFailureDetailForTest => "record_failure_detail_for_test",
             RecordTestLeaseExpiryCheckpoint => "record_test_lease_expiry_checkpoint",
-            RecoverAgentDispatcherForTest => "recover_agent_dispatcher_for_test",
             ReleaseHostClaimForTest => "release_host_claim_for_test",
             ReleasePolicyDispatchLeaseForTest => "release_policy_dispatch_lease_for_test",
             RenewHostClaimForTest => "renew_host_claim_for_test",
@@ -2778,6 +3409,29 @@ pub(crate) mod test_spellings {
             DeviceLinkEventForTest => "device_link_event_for_test",
             DeviceLinkTickForTest => "device_link_tick_for_test",
             FenceRecheckTickForTest => "fence_recheck_tick_for_test",
+            // Workflow #489 AVAIL-1: a test runs one tick of the unavailable instances' probes
+            // and opens an instance's recovery cool-down.
+            UnavailableProbeTickForTest => "unavailable_probe_tick_for_test",
+            OpenRecoveryCooldownForTest => "open_recovery_cooldown_for_test",
+            HoldEmulatorStoppedForTest => "hold_emulator_stopped_for_test",
+            // Fix round 1: a test reads an instance as the unavailable instances hold it.
+            UnavailableForTest => "unavailable_for_test",
+            // Workflow #490 ENTRY-A: a test settles the next run as one that failed at its entry,
+            // reads an instance's entry block and runs one tick of the blocks' held recoveries.
+            SettleAtEntryForTest => "settle_at_entry_for_test",
+            EntryBlockForTest => "entry_block_for_test",
+            EntryBlockTickForTest => "entry_block_tick_for_test",
+            // Workflow #490 ENTRY-A: a test settles the next run as one whose main package started
+            // after its entry check, ends a recovery of an instance and (fix round 4) reads a
+            // pair's failures at the entry and its wait.
+            SettlePastEntryForTest => "settle_past_entry_for_test",
+            RecoverInstanceForTest => "recover_instance_for_test",
+            EntryPairForTest => "entry_pair_for_test",
+            // Workflow #490 ENTRY-A fix round 3: a test lets a scheduled run in on an instance, as
+            // its settlement tells the entry blocks.
+            LetRunInForTest => "let_run_in_for_test",
+            // #503 PACE: a test reads and seeds a pair whose scheduled runs keep failing.
+            FailurePairForTest => "failure_pair_for_test",
             // Workflow #398 RD-5b: a test runs one sample of the handsets' device state at once.
             DeviceStateSampleForTest => "device_state_sample_for_test",
             // ISO-START-1 (#419): a test writes and reads the Runtime's fact store.
@@ -2877,7 +3531,9 @@ actingcommand_contract::outcome_codes! {
     /// (`actingcommand_runtime_config::ConfigCode`).
     pub(crate) enum ConfigHostCode {
         /// Error. At start the recorded `host.config_overrides` is not of the shape this build
-        /// writes; the start fails, and every later start until the ledger is repaired.
+        /// writes; the start fails, and every later start until the ledger is repaired. Workflow
+        /// #513 B1-1a: also the Runtime's own instruction values that do not restore over the
+        /// candidate of an `ApplyInstanceChange` (fatal, never the candidate's refusal).
         OverridesFactInvalid => "host_config_overrides_fact_invalid": error / none,
         /// Error. A `ConfigureSettings` change could not record `host.config_overrides`; nothing
         /// changed and the request is refused (`caused_by`: the ledger's refusal).
@@ -3155,7 +3811,11 @@ actingcommand_contract::outcome_codes! {
         /// there is one) and, for `close_app`, `application_id`. A `device_state_observed` record
         /// under the instance and the same report line. IDLE-2: under `auto` `idle_action` is the
         /// tier taken, never `auto`; `return_home` (with `run_idle_action`) is a rest at home,
-        /// which owes no wake.
+        /// which owes no wake. #503 IDLE-AWAKE (since 0.12.113): with `operation`
+        /// `check_idle_instances` and `idle_wake_cause` `emulator_running`, an instance asleep
+        /// after `stop_emulator` was found with its emulator, known stopped in that sleep, running
+        /// again and is awake, its wake (`at_unix_ms`, when one was planned) dropped and nothing
+        /// queued.
         Taken => "instance_idle_action": info / none,
         /// Warning (Fail Loud). The instance's idle action in effect cannot work, because the
         /// instance cannot be brought back after it: `member` names what its `instances[]` entry
@@ -3167,6 +3827,27 @@ actingcommand_contract::outcome_codes! {
         /// `run_idle_action`): the game declares no return-home package for the instance's
         /// server, so no rest runs; once per start and instance.
         Unsupported => "instance_idle_action_unsupported": warning / none,
+        /// Warning (#486 ASLEEP-1, since 0.12.77; register §1.497, ruling 6). An idle wake started
+        /// the instance's emulator (after `stop_emulator`), and no scheduled run has been
+        /// admitted on the instance since: the idle check that would have stopped the emulator
+        /// again does not (under `auto` it takes `close_app` at most). Once per such wake, the
+        /// first time (`operation` `check_idle_instances`). Keys `alias`, `idle_action`
+        /// (`stop_emulator`, the stop not taken), `idle_wake_cause` (why the wake came), `task_id`
+        /// (the task it named, with `task_due`), `at_unix_ms` (when it was queued). A
+        /// `device_state_observed` record under the instance and the same report line. #486
+        /// ASLEEP-3 (since 0.12.79; register §1.512): `next_eligible_unix_ms`, when the wake's hold
+        /// ends and the check takes the action again.
+        StopWithheld => "instance_idle_stop_withheld": warning / none,
+        /// Warning (EMU-HANG H2, since 0.12.139; the coordinator's rulings of 12-06). The
+        /// instance's idle `stop_emulator` failed (relief's among them), so the idle check holds
+        /// its idle actions back, and relief's stop of it, until the hold's end: the larger of
+        /// twice the `stop_emulator` wake lead in effect and 10 minutes, doubled for each idle stop
+        /// of the instance that failed in a row before it, at most two hours, from that failure.
+        /// Once per failure, the first time the check held an action back for it (`operation`
+        /// `check_idle_instances`). Keys `alias`, `idle_action` (the action held back), `attempts`
+        /// (the idle stops that failed in a row), `next_eligible_unix_ms` (the hold's end). A
+        /// `device_state_observed` record under the instance and the same report line.
+        HeldAfterFailedStop => "instance_idle_held_after_failed_stop": warning / none,
     }
 }
 
@@ -3308,6 +3989,76 @@ actingcommand_contract::outcome_codes! {
 }
 // ---- UPD-1: end ----
 
+// ---- #479 PERSON (beside UPD-1; contracts/package-reference.md, `interrupts.json` `result`): begin
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of a page only a person can deal with (#479 PERSON): the named end of a
+    /// run, the reserved instance fact and the scheduling hold it gives. No existing code fits:
+    /// `contained_task_interrupt_escalated` is a pack-logic failure that accumulates and opens the
+    /// ladder, UPD-1's codes name the client update and its store update package, and the hold
+    /// needs its own reason in the execution table.
+    pub(crate) enum PersonRequiredCode {
+        /// Warning. A shared interrupt page whose `interrupts.json` entry declares `result`
+        /// `person_required` ended the run (`then: end_run`), after its handler where it names one
+        /// or at once where it names none: only a person can deal with the page; the run ends with
+        /// no further input, and the instance fact `health.application.person_required` names the
+        /// page. A scheduled run ends by a condition (the default
+        /// `scheduling.rerun.condition_codes`); no ladder by default, and a ladder rung's run that
+        /// ends with it stops the ladder. Keys `page_id`. Of the ladder class `planned_stop`, as
+        /// UPD-1's run end: the data declares the page and the run stops on purpose.
+        RunEnded => "contained_task_person_required": warning / planned_stop,
+        /// Info. The candidate's instance waits for a person (`health.application.person_required`
+        /// names a page): every task of the instance is deferred, with no wake of its own, until a
+        /// person's resume of the instance with `person_dealt_with` (fix round 1) lets it go. Keys
+        /// `instance_id` (the instance alias), `fact_key`, `page_id` (the page met) and
+        /// `observed_at_unix_ms` (since when).
+        Pending => "person_required_pending": info / none,
+        /// Error. A client published `health.application.person_required`, which only the Runtime
+        /// writes; the publication is refused before the fact write gate and nothing is appended.
+        /// Keys `fact_key`.
+        KeyReserved => "person_required_key_reserved": error / none,
+        /// Error (#479 PERSON fix round 1). A resume that says a person dealt with the page
+        /// (`ResumeScheduling.person_dealt_with`) names no instance that waits for a person: the
+        /// instance it names has no page in its `health.application.person_required`, or it names
+        /// none (the global scope). Denied before anything is lifted. Keys `instance_id` (the
+        /// alias named, absent for the global scope).
+        NotWaiting => "person_required_not_waiting": error / none,
+    }
+}
+// ---- #479 PERSON: end ----
+
+// ---- MAINT-HOLD (beside UPD-1 and #479 PERSON; contracts/package-reference.md, `interrupts.json`
+// `result`): begin
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of a game closed for maintenance (MAINT-HOLD): the named end of a run, the
+    /// reserved instance fact and the deferral it gives. No existing code fits: UPD-1's codes name
+    /// the client update and its store update package, #479 PERSON's a wait only a person ends,
+    /// and this deferral ends by itself at a time of its own.
+    pub(crate) enum MaintenanceCode {
+        /// Warning. A shared interrupt page whose `interrupts.json` entry declares `result`
+        /// `maintenance` ended the run (`then: end_run`), after its handler where it names one or at
+        /// once where it names none: the game is closed for maintenance. The instance fact
+        /// `health.application.maintenance` is one higher and the application of an instance that
+        /// declares a startup package is stopped before the run's terminal (one that declares none
+        /// keeps it). A scheduled run ends by a condition (the default
+        /// `scheduling.rerun.condition_codes`) that no `max_per_occurrence` counts; no ladder by
+        /// default, and a ladder rung's run that ends with it stops the ladder. Keys `page_id`. Of
+        /// the ladder class `planned_stop`: the data declares the page and the run stops on
+        /// purpose.
+        RunEnded => "contained_task_maintenance": warning / planned_stop,
+        /// Info. The candidate's instance met a maintenance page lately
+        /// (`health.application.maintenance` above 0): every task of the instance waits until the
+        /// fact's observation plus the `scheduling.unavailable_probe` interval for its count, the
+        /// candidate's wake. Keys `instance_id` (the instance alias), `fact_key`, `count`,
+        /// `observed_at_unix_ms` and `next_eligible_unix_ms`.
+        Pending => "maintenance_pending": info / none,
+        /// Error. A client published `health.application.maintenance`, which only the Runtime
+        /// writes; the publication is refused before the fact write gate and nothing is appended.
+        /// Keys `fact_key`.
+        KeyReserved => "maintenance_key_reserved": error / none,
+    }
+}
+// ---- MAINT-HOLD: end ----
+
 // ---- #428 SCHED-C1d (register §1.299 SC1-11): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's code of the capped episodes kept across a start (SCHED-C1d): the one warning a
@@ -3379,6 +4130,71 @@ actingcommand_contract::outcome_codes! {
         /// its run no value and the run reads the package's defaults. Written once per
         /// (application, package, state of the package's files) after a start; the run goes on.
         PackageUnreadable => "goal_value_package_unreadable": warning / none,
+        /// Info (Workflow #500 SV-2, since 0.12.81). The candidate of the task (`task_id`) on the
+        /// application (`instance_id`) is held back: the task's rule of `schedule.json` carries a
+        /// value for the variable (`variable_name`) other than the value set on the application,
+        /// which decides which rules may run. A decision's reason, at position 5a of the order of
+        /// the deferrals, with no wake of its own: clearing or changing the set value, a change of
+        /// facts, ends it. Nothing fails and no budget is taken.
+        ExcludesRule => "goal_value_excludes_rule": info / none,
+        /// Warning (Workflow #500 SV-2 fix round 1, since 0.12.81). The candidate of the task
+        /// (`task_id`) on the application (`instance_id`) is held back: the declaration in force
+        /// of its package (`package_id`) does not take the value the task's rule carries for the
+        /// variable (`variable_name`), for the reason `variable_problem` names (absent only when
+        /// the goal store would not keep the value's text, which no compiled task carries): the
+        /// package was replaced since the generation in force was composed. A decision's reason
+        /// at position 5a, with no wake of its own; nothing is dispatched, nothing fails.
+        RuleRefused => "goal_value_rule_refused": warning / none,
+        /// Warning (Workflow #455 TK-1, since 0.12.89). The candidate of the task (`task_id`) on
+        /// the application (`instance_id`) is held back: the declaration in force of its package
+        /// (`package_id`) declares a variable (`variable_name`) only a rule gives, and the task's
+        /// rule carries no value for it: the package was changed since the generation in force
+        /// was composed. A decision's reason at position 5a, first there, with no wake of its
+        /// own; nothing is dispatched, nothing fails. Only the resource side can mend it.
+        RuleMissing => "goal_value_rule_missing": warning / none,
+    }
+}
+
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of the goal page read in pages (Workflow #455 RR4b-1, register §1.557;
+    /// `contracts/runtime-interface.md`, "Goal request kinds"). No existing code fits:
+    /// `goal_value_invalid` refuses an edit, and the cursor of event pages names a ledger snapshot
+    /// a page of memory does not have. One code for each cause a reader tells apart: a part that
+    /// names what the root does not have, each source of a cursor that moved, and (fix round 1) a
+    /// cursor sent to a page that is not in memory.
+    pub(crate) enum GoalPageCode {
+        /// Error (since 0.12.104). A `GoalPageView` names, for its part, what the application's
+        /// game root does not have, for the reason `goal_problem` names at `json_pointer`, the
+        /// edit's words: no records entry of that name whose table is one of the root's accepted
+        /// tables (`name_unknown` at `/part/entry`), no such key or class of the table
+        /// (`not_an_option` at `/part/ladder/key` or `/part/ladder/class`), no such ladder
+        /// (`out_of_range` at `/part/ladder/column` or `/part/ladder/sub`). Denied, nothing
+        /// answered.
+        Refused => "goal_page_view_refused": error / none,
+        /// Error (since 0.12.104). The cursor of a `GoalPageView` of the part `records` was
+        /// answered over other stored records: the instance's `session.goal_records` record was
+        /// written after that page (`current_version` the goal page's version now). Denied,
+        /// nothing answered: read the part again from its first page.
+        RecordsMoved => "goal_page_view_records_moved": error / none,
+        /// Error (since 0.12.104). The cursor of a `GoalPageView` was answered over another
+        /// declaration: the root's accepted `goal-tables.json` or its `records` entries changed
+        /// after that page (`current_version` the goal page's version now). Denied, nothing
+        /// answered: read the part again from its first page.
+        DeclarationMoved => "goal_page_view_declaration_moved": error / none,
+        /// Error (since 0.12.104, fix round 1). The cursor of a `GoalPageView` reached a page that
+        /// is not in the Runtime's memory, which holds nothing of its part (`goal_problem` its
+        /// declaration's state: `not_checked_yet`, `root_failing` or `no_schedule`); the
+        /// declaration did not move (`current_version` the goal page's version now). Denied,
+        /// nothing answered: keep what was kept under the tables' sha256 and read the part again
+        /// from its first page once a first page says the declaration is in memory.
+        DeclarationAbsent => "goal_page_view_declaration_absent": error / none,
+        /// Error (since 0.12.105, Workflow #455 RR4b-2). The cursor of a `GoalPageView` of the
+        /// part `needs`, `items` or `lines` was cut from rows that were replaced since: the set
+        /// the last evaluation kept of the instance's records has another identity, or none
+        /// (`needs`, `items`), or the stored lines changed (`lines`) (`current_version` the goal
+        /// page's version now). A later evaluation that keeps a set of the same identity is not
+        /// this. Denied, nothing answered: read the part again from its first page.
+        SetReplaced => "goal_page_view_set_replaced": error / none,
     }
 }
 
@@ -3386,7 +4202,9 @@ actingcommand_contract::outcome_codes! {
     /// The host's code of a game root's `goals.json` that is not applied while the root runs
     /// (Workflow #463 V2 fix round 2). No existing code fits: `standard_pack_root_invalid` and
     /// `standard_pack_root_unreadable` say of every other root file that the root is not
-    /// composed, and here the root runs and only its goal document is not applied.
+    /// composed, and here the root runs and only its goal document is not applied. Workflow #455
+    /// RR1 fix round 1: and its code of the root's `goal-tables.json` that is not applied, which
+    /// has another consequence (one code, one file).
     pub(crate) enum StandardPackGoalsCode {
         /// Warning (since 0.12.61). The scheduler workbench does not apply the game root's
         /// (`game`) `goals.json` (`path`), for the reason `goals_failure` names: the contract
@@ -3394,14 +4212,23 @@ actingcommand_contract::outcome_codes! {
         /// `standard_pack_root_invalid`) or it could not be read (the operating system's failure
         /// as the cause). The root runs; no entry of the file takes a name, and a file that
         /// cannot be read keeps every variable of the root from applying. Recorded once per
-        /// sha256 of a refused file, and once until an unreadable file reads again.
+        /// sha256 of a refused file, and once until an unreadable file reads again. `goals.json`'s
+        /// alone.
         NotApplied => "standard_pack_goals_not_applied": warning / none,
+        /// Warning (Workflow #455 RR1 fix round 1, since 0.12.92). The scheduler workbench does
+        /// not apply the game root's (`game`) `goal-tables.json` (`path`), for the reason
+        /// `goals_failure` names, with the same causes as `goals.json`'s. The root runs and every
+        /// entry of its `goals.json` applies as before but its `records` entries, which apply
+        /// none. Recorded once per sha256 of a refused file, and once until an unreadable file
+        /// reads again.
+        TablesNotApplied => "standard_pack_goal_tables_not_applied": warning / none,
     }
 }
 
 actingcommand_contract::outcome_vocabulary! {
     /// Why a game root's `goals.json` is not applied (vocabulary `goals_failure`; Workflow #463 V2
-    /// fix round 2, `standard_pack_goals_not_applied` carries it).
+    /// fix round 2, `standard_pack_goals_not_applied` carries it); Workflow #455 RR1 fix round 1:
+    /// or its `goal-tables.json` (`standard_pack_goal_tables_not_applied` carries it).
     pub enum GoalsFailure: "goals_failure" {
         /// The contract crate's reader refused the file.
         Refused => "refused",
@@ -3476,7 +4303,10 @@ actingcommand_contract::outcome_vocabulary! {
         DeviceLink => "device_link",
         /// The handset is held (with `device_hold`).
         DeviceState => "device_state",
-        /// A publisher other than these four.
+        /// Workflow #479 F-2: the handset's device system has no backend in this build (an iOS
+        /// handset before its capture slice), so it is never available to policy.
+        DeviceSystem => "device_system",
+        /// A publisher other than these five.
         OtherPublisher => "other_publisher",
         /// The instance's facts are missing or unreadable.
         FactsMissing => "facts_missing",
@@ -3506,3 +4336,178 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- Workflow #469 V0: end ----
+
+// ---- Workflow #463 U1b fix round 3 (register §1.389): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// What of a scheduled run's break-in could not be established before the run executed
+    /// (vocabulary `break_in_problem`, since 0.12.63): the value of `policy_break_in_unread`, whose
+    /// `caused_by` link is the failure behind it. The run is judged outside its break-in whichever
+    /// word it is.
+    pub enum BreakInProblem: "break_in_problem" {
+        /// The package's content was not measured when the run was prepared: the containment
+        /// could not measure the package, or a read the measurement needs (the Runtime clock,
+        /// `scheduling.suspension.lift_check_min_interval_ms`, the lift checks' memory) failed.
+        /// The run counts in no break-in.
+        ContentUnmeasured => "content_unmeasured",
+        /// The pair's break-in could not be judged before the run executed: the decision memory
+        /// does not hold the run's dispatch, or the two keys or the Runtime clock could not be
+        /// read. The run counts as any run of its content does.
+        RecordUnread => "record_unread",
+    }
+}
+// ---- Workflow #463 U1b fix round 3: end ----
+
+// ---- #484 IDLE-W2 (register §1.488): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Why an idle instance's wake was queued (vocabulary `idle_wake_cause`, since 0.12.75): the
+    /// value of `instance_idle_action` with `operation` `queue_idle_wake`, the first that holds in
+    /// this order (`idle_action::IdlePlanner`'s wake). #503 IDLE-AWAKE (since 0.12.113): and why an
+    /// instance asleep after `stop_emulator` is awake with no wake (`operation`
+    /// `check_idle_instances`).
+    pub enum IdleWakeCause: "idle_wake_cause" {
+        /// The scheduler's latest plan shows a task of the instance due that can be dispatched now
+        /// (its `task_id` beside the word).
+        TaskDue => "task_due",
+        /// The idle action in effect is no longer the one taken on the instance.
+        ActionChanged => "action_changed",
+        /// The start owed the wake: the instance was restored woken, or with no usable record of
+        /// what the idle action left.
+        OwedAtStart => "owed_at_start",
+        /// The planned wake time (the next due task's time less the action's wake lead) was
+        /// reached.
+        PlannedTimeReached => "planned_time_reached",
+        /// #503 IDLE-AWAKE (since 0.12.113): with `operation` `check_idle_instances`, no wake: the
+        /// instance slept after `stop_emulator`, its wake not owed to the start, and its emulator,
+        /// known stopped in that sleep, runs again as the Runtime's registry shows it (on, its
+        /// endpoint bound), so the check turned it awake, queuing nothing.
+        EmulatorRunning => "emulator_running",
+    }
+}
+// ---- #484 IDLE-W2: end ----
+
+// ---- Workflow #490 ENTRY-A fix round 1 (register §1.494): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// How an entry-blocked instance's own recovery ended without recovering (vocabulary
+    /// `entry_recovery_end`, since 0.12.77): the value of `instance_entry_blocked_recovery_failed`.
+    pub enum EntryRecoveryEnd: "entry_recovery_end" {
+        /// The recovery ladder climbed its rungs and ended `exhausted`.
+        Exhausted => "exhausted",
+        /// Fix round 3 (ruling 4): the game's update dialog ended a rung's run, which ends the
+        /// ladder `exhausted` at Warning; no climb again in the instance's stretch of blocks.
+        UpdateDialog => "update_dialog",
+        /// The worker that climbed the ladder panicked; the ladder ended there.
+        WorkerPanicked => "worker_panicked",
+        /// #503 ISO-A fix round 1 (since 0.12.102): the payload that climbed the ladder ended with
+        /// an error its worker contained (the error's own record says which); the ladder ended
+        /// there. Its effect on the block is `WorkerPanicked`'s.
+        WorkerFailed => "worker_failed",
+        /// #479 PERSON (since 0.12.116): a page only a person can deal with ended a rung's run
+        /// (`contained_task_person_required`), which ends the ladder `exhausted` at Warning; as
+        /// after `update_dialog`, no climb again in the instance's stretch of blocks.
+        PersonRequired => "person_required",
+    }
+}
+// ---- Workflow #490 ENTRY-A fix round 1: end ----
+
+// ---- #498 FACT-CAP (register §1.496; contracts/instance-fact-store.md): begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's code of an instance whose own facts near their bound in the instance fact store
+    /// (Workflow #498). No existing code fits: `fact_store_capacity_exceeded` is the refusal of a
+    /// key the bound has no room for, and nothing was refused here.
+    pub(crate) enum FactCapacityCode {
+        /// Warning (since 0.12.76). An instance's own active facts reached 80% of its bound: one
+        /// Warning `runtime.failed` under the instance's links (`instance_id` the alias, `count`
+        /// its own active facts, `limit_count` its bound), once until the count falls back under
+        /// the share, and once more after a start that finds it at or past it. Nothing is
+        /// refused; the instance takes new keys up to its bound.
+        ShareReached => "fact_store_capacity_share_reached": warning / none,
+        /// Warning (Workflow #503 FACT-R, since 0.12.103). A scope at its bound took a
+        /// publication's new keys in the room of its records that had been expired for more than
+        /// seven days: one Warning `runtime.failed` under the system links (`instance_id` the
+        /// alias, or `server` or `game`; `count` the records removed; `limit_count` the scope's
+        /// bound), each removed record's `fact.invalidated` naming it as its trigger. The
+        /// publication goes on.
+        ExpiredFactsReclaimed => "fact_store_expired_facts_reclaimed": warning / none,
+    }
+}
+// ---- #498 FACT-CAP: end ----
+
+// ---- Workflow #503 SD-1 (register §1.525): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// What refused a shutdown request of this Runtime's own target as busy (vocabulary
+    /// `shutdown_obstacle`, since 0.12.83): the value of `runtime_shutdown_denied` with
+    /// `runtime_code` `runtime_busy`, the first that holds in this order
+    /// (`host::installation::shutdown_busy`). Each is refused at once and opens no settling window;
+    /// lifecycle work in flight on other threads alone is `runtime_shutdown_settling` instead.
+    pub enum ShutdownObstacle: "shutdown_obstacle" {
+        /// The Runtime's start still prepares.
+        StartPreparing => "start_preparing",
+        /// A lease is held: a client's, a run's, a claim's.
+        Lease => "lease",
+        /// An entry waits in a queue that no scheduling pause holds.
+        WaitingEntry => "waiting_entry",
+        /// A client whose contained run ended cancelled has not reset its instance yet
+        /// (`SafeReset`, an install cleanup pending).
+        ClientReset => "client_reset",
+        /// A policy run an instance worker holds, from its hand-off to its settlement.
+        PolicyRun => "policy_run",
+        /// Lifecycle work of the requesting thread itself, which cannot end while it waits.
+        RequestingThreadWork => "requesting_thread_work",
+        /// Fix round 1: lifecycle work in flight on other threads alone outlived a settling
+        /// window: the window reached its bound from its first opening, or ended, and no policy
+        /// cycle has begun since, so none opens.
+        WorkOutlivedWindow => "work_outlived_window",
+    }
+}
+// ---- Workflow #503 SD-1: end ----
+
+// ---- #503 MEM-R (register §1.561): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Why relief chose the instance whose emulator it stopped (vocabulary `relief_cause`, since
+    /// 0.12.105): the value of `emulator_stopped_commit_short`, in the order relief chooses.
+    pub enum ReliefCause: "relief_cause" {
+        /// A scheduled run's failure at its entry blocked the instance (`instance_entry_blocked`);
+        /// the longest-blocked is chosen first.
+        EntryBlocked => "entry_blocked",
+        /// The instance ran nothing between its tasks; the one whose next wake is farthest (none
+        /// counts as farthest) is chosen first.
+        Idle => "idle",
+    }
+}
+// ---- #503 MEM-R: end ----
+
+// ---- #503 EMU-UNSTOP (0.12.128): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Why a restart whose old emulator still ran at its bound ended no process of the instance,
+    /// or why it still failed after ending one (vocabulary `instance_process_problem`, since
+    /// 0.12.128); also why the read before a Stop would end none.
+    pub enum InstanceProcessProblem: "instance_process_problem" {
+        /// The instance's processes were not read before its Stop was sent: the provider has no
+        /// processes to read for it, or `emulator_control.end_unstoppable_instance` was false then.
+        Unread => "unread",
+        /// The processes could not be listed.
+        ProcessesUnlisted => "processes_unlisted",
+        /// The installation's root has no plain form in Unicode.
+        RootUnknown => "root_unknown",
+        /// The command line of a process of the emulator's image could not be read.
+        CommandLineUnreadable => "command_line_unreadable",
+        /// A process of the emulator's image names the instance under the root, but its creation
+        /// time could not be read.
+        CreatedUnreadable => "created_unreadable",
+        /// No process of the emulator's image is the instance's own.
+        NotFound => "not_found",
+        /// More than one is.
+        SeveralFound => "several_found",
+        /// The system did not let the one process end.
+        EndFailed => "end_failed",
+        /// The one process was ended, and the emulator status still read it running at the bound.
+        StillRunning => "still_running",
+        /// EMU-HANG H6 (since 0.12.139; the coordinator's rulings of 12-06): an automatic Stop's
+        /// end was due while the instance was held: a scheduling pause (its own or the global one,
+        /// whatever its reason) held it, or an operator's request (a person's, an agent's, the
+        /// Lab's) waited for it. Nothing was ended: the Runtime ends no process of an instance a
+        /// person has taken over.
+        InstanceHeld => "instance_held",
+    }
+}
+// ---- #503 EMU-UNSTOP: end ----

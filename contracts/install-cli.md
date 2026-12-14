@@ -8,14 +8,6 @@ configuration candidate, the instances, the standard packs and a fresh root. It 
 installer of a single-location root ([runtime-watchdog.md](runtime-watchdog.md), "Layout").
 Until Workflow #434 LAB-7 (0.12.64) `actingctl install` ran the same commands; LAB-7 deleted it.
 
-**The A/B layout** (Workflow #429, Alice's rulings 131 and 132 A of 10-31): the installer
-is also the one writer of the formal A/B layout, frozen by slice R-15b in "The A/B layout" below
-(`install\active.json` install selection v2, two program slots, the commit and recovery
-protocol, the clean) and built by R-15c to R-15e; a production root converts once both sides are
-ready (`convert`, R-15e). Until then a root stays single-location and none of the A/B paths run.
-acsetup's own A/B roots of v1 are not converted and not read (no old-version compatibility,
-Alice 10-11).
-
 A UI drives these commands as child processes (`actinglab <row>`) and reads their one result
 line; which rows the Lab's MCP server serves, and how, is [lab-two-entries.md](lab-two-entries.md)
 §5's. The commands are game-neutral: every alias, game, package and value comes from the configuration
@@ -45,10 +37,10 @@ and its configuration `actingd.config.json`. The installer owns `<root>\install\
 | `install\candidate\actingd.config.json`, `base.json` | the staged configuration and the SHA-256 of the live file it was built on (INST-3) | `config *`, `instance *` |
 | `install\identity.json` | `actingcommand.installation-identity.v1`, the installation's number (Workflow #453 S11, [state-root-installation.md](state-root-installation.md)); not the installer's: no installer command writes, moves, renames, keeps or lists it, so an update, a rollback, an undo, `status`, `leftovers` and `place` leave it as it is | the Runtime: the first start of the installation that finds none (`.part`, flush, then a hard link that fails when the file is there, or an exclusive create where hard links are not supported; once) |
 
-**Kept files.** On a single-location root Tools never deletes anything; `install leftovers` lists
-what it kept. On an A/B root it deletes only in the clean, the seventh phase, and only the
-whitelist of "The clean" below, file by file by list (Alice's ruling 131); every name below is
-kept there too. The single-location kept files:
+**Kept files.** On a single-location root Tools deletes nothing but what the step `prune` that ends
+an update that succeeded removes: the kept builds beyond the 10 listed last and the renamed program
+files of the operations before the update but the newest one ("What an update keeps", #503
+INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-location kept files:
 
 - `<file>.old-<ms>`: a replaced program file, game-root item or game root;
 - `<file>.rolledback-<ms>`: a file an undo moved aside;
@@ -56,6 +48,8 @@ kept there too. The single-location kept files:
 - `<name>.new-<ms>.part`: a file or folder an operation is staging; `<name>.abandoned-<ms>` when an
   undo abandoned it; the rescue module's `instance add` (INST-5) writes its candidate so before its
   operation opens, `<ms>` the command's own milliseconds;
+- `install\builds\<commit>.pruning-<ms>`: a kept build's folder an update's `prune` set aside and
+  could not wholly remove; the next update's `prune` removes it (#503 INST-KEEP fix round 1);
 - `install\current.json.finished-<ms>`: the marker of a finished operation.
 
 `<ms>` is the operation's Unix milliseconds (`op-<ms>`), so each kept name says which operation
@@ -63,6 +57,18 @@ made it. `.old-<unix_ms>` and `.part` are names the bundle grammar reserves for 
 (`package.rs`, reserved ids), so they never collide with a pack directory. No installer command
 touches the state root or the ledger; the rescue module's `new` (INST-6, built by Workflow #453
 S4) only creates the empty state-root directory.
+
+**The installation's entries beside the Runtime's** (Workflow #452; the coordinator's ruling of
+2026-11-13 on board #452, a requirement on the slice that builds the inventory, R-15e). Directly
+under a single-location root the graphical installer writes entries that belong to the
+installation without being the Runtime's own: the files `acui.toml` (the console's settings of that
+root), `install-wizard.log` (the graphical installer's log) and `install-wizard.config.json` (the
+complete configuration it hands to `config replace`), and the directory `licenses` (the third-party
+licence texts it places). The inventory, when it is built, lists none of them as `foreign`; which
+other class each takes is that slice's to state. `vision` is not one of them: it is the
+root-relative default of the configuration's vision root, governed by the configuration and not by
+this statement. Nothing reads this list yet: no installer command of this build takes an
+inventory.
 
 ## Common rules
 
@@ -212,8 +218,7 @@ need not be adopted yet: it writes only `install\`.
 A **UI release's stage** (R-15b) is the same journalled operation with three steps: `extract`
 into `install\ui-builds\<u>.new-<ms>.part\ui`, `verify_tree`, and `place_build` (the part renamed
 `install\ui-builds\<u>` with its `release.json`). It writes no `state.json`: `install-state` v1
-lists no UI build, and v2 lists them (`ui_builds`) from R-15c, which reads the kept UI builds by
-folder. A kept UI build that verifies answers `unchanged`; one that does not refuses
+lists no UI build. A kept UI build that verifies answers `unchanged`; one that does not refuses
 `build_invalid`. `resume` and `undo` take its journal as they take a Runtime stage's; a folder
 that holds the other kind of release when a stage resumes ends it interrupted with `zip_set`.
 
@@ -284,6 +289,55 @@ stopped, and until INST-3 it leaves the configuration alone.
     (its adb and its default vision root); the plan carries the caveat
     `check_config_without_install_root` (`commit_sha`, `path` its actingd), a `note` link, and
     only the answer's category counts.
+- **Subsystems the schedules require** (Workflow #429 RB-1, since 0.12.80; register §1.514). An
+  update and a rollback alike: the target build must name every subsystem that a `schedule.json` a
+  start of it would read lists in `requires` ([standard-pack-schedule.md](standard-pack-schedule.md),
+  "`requires`": a Runtime that does not name one refuses the file, and a start compiles the active
+  catalogue generation composed from such files).
+  - *What the target names*: the enabled rows of `config_manifest.subsystems` in its own
+    check-config answer, the one above (the set a start of that build gives the composer); a row
+    `enabled: false` names nothing. A passing answer without them (a build without the member)
+    names none, so any `requires` refuses it. 0.12.77, 0.12.78 and 0.12.79 print it with a
+    configuration they pass (read at their tags); 0.12.77 and 0.12.78 name neither
+    `pool_list_rows` nor `catalog_business`, 0.12.79 names `pool_list_rows` and not
+    `catalog_business`.
+  - *A target whose check-config did not pass* (fix round 1, the coordinator's ruling): the check
+    does not run, so there is neither row nor member. Its answer judged nothing (a refusal prints
+    no report), and both plans refuse already for the true reason, as before: an update
+    `config_refused_by_target`, a rollback the gate's part `config` (`rollback_gate_failed`), for
+    which a person restores the configuration first.
+  - *What is read*: the `schedule.json` of each game in use (each `game_id` of
+    `policy.facts.instances`) below `standard_packs.root`; and each fragment
+    (`fragments/<game>.json`) of the active generation's directory in the state root's catalogue
+    store (`policy\catalogs\generations\<hex>\`), the generation each check-config answer, the
+    target's and the live build's, previews as active (`policy_plan.active.catalog_hash`). Each
+    file is read by the one reader of `schedule.json`: a file that is not there requires nothing,
+    nor does one the reader refuses (every Runtime refuses it as well, and check-config notes it).
+    **Not seen**: a generation that only a dispatch still in flight pins, which a start compiles
+    too (register §1.505, "At deploy"); its hash is in the ledger alone, which the plan does not
+    read.
+  - *The refusal*: when a file requires a name the target does not name, or a file or the folder
+    of fragments cannot be read, the plan has one more edge row, `requires`
+    `next_names_required`, failed (party `R*`, source `check_config`, no range), and its document
+    the member `requires_missing`, one entry per such file: `game`, `source` (`root` or
+    `generation`), `catalog_hash` (a fragment's generation), `path`, `missing` (the names the
+    target does not name, in the file's order) and, for a file or a folder that could not be read,
+    `unread` (its failure as a warning; `game` absent for the folder, `missing` empty). The plan
+    refuses `interface_edge` with that row counted; apply, which plans again, refuses the same
+    before any change; a rollback's gate is not reached. `undo` judged as a rollback, `status
+    --check-rollback` and a composite's automatic rollback plan the same way and carry on the
+    plan's refusal alone, its outcome `install_command_refused` `interface_edge` with `count` (the
+    answer of `undo`, the cause of a refused automatic rollback's `rollback_gate_failed`, `refused`
+    of `status --check-rollback`), not `requires_missing`: the list is in the answer of the plan a
+    person asks for (`rollback plan --to <commit>`). The two answers' active generations are both read when they differ. When
+    nothing is missing there is neither row nor member: the plan is the plan it was. The check
+    writes nothing and runs nothing beyond the two check-configs above.
+  - *The way out* (no flag passes it): place schedules that do not require the name, let the
+    Runtime of the live build compose and activate a generation without it (its workbench's next
+    check after the placement), and plan again. A person sees that the state no longer holds such
+    a generation in the plan itself: its `requires_missing` then lists no `generation` entry, the
+    active generation being another than the `catalog_hash` it named (the Runtime's own is the
+    `catalog_hash` of its schedule explanation, `ac_schedule`).
 - **Ledger verify.** When the target's `ledger` range differs from the live one, apply first
   runs the target's `actingd ledger-maintenance verify --config <root>\actingd.config.json`
   (cold) and refuses `ledger_verify_failed` unless it exits 0 (the acsetup gate of
@@ -312,8 +366,18 @@ stopped, and until INST-3 it leaves the configuration alone.
   replaced while running: the Lab's MCP server `actinglab-mcp.exe` (since 0.12.57, Workflow #434
   LAB-5G6; since LAB-7, 0.12.64, it alone: `actingctl.exe` is deleted), in `tools\` or `runtime\`, is renamed aside and keeps running
   (listed as `running_renamed`); `adb.exe` is never moved and any other image waits
-  (`running_image_blocks`, `path`, `pid`). A `.part` of another operation under
-  `runtime\` or `tools\` refuses `foreign_part` (`path`).
+  (`running_image_blocks`, `path`, `pid`). INSTALL-BUSY: but a short-lived helper, the iOS bridge
+  `acib.exe` (the Runtime and the Lab start one per command), is renamed aside as
+  `actinglab-mcp.exe` is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
+  `running.renamed_helpers` (absent when none runs), never in `running.renamed`, so it asks no MCP
+  client to reconnect. It rests on one premise, read from the helper's own source: each of its
+  commands ends by its own deadline (`--timeout-ms`, which every caller gives). A `.part` of
+  another operation under `runtime\` or `tools\` refuses `foreign_part` (`path`).
+- **State disk** (#503 INST-DISK, since 0.12.132). With `--preview`, the plan of an apply with
+  `--stop`, the free space of the state root's volume is held to the configuration's soft line
+  after everything above and before a rollback's gate: `state_disk_low` or
+  `state_disk_unreadable`, as its apply refuses ("The state disk before a restart"). A plan that
+  changes nothing, and a plan without `--preview`, read nothing.
 - **Notice block** for the person's notice before the change: what changes, whether MCP servers
   must reconnect, and whether the rollback window will be bounded (a one-way ledger edge).
   `mcp_clients_reconnect` counts only a renamed image that serves MCP (an `mcp-serve` command
@@ -344,7 +408,10 @@ stopped, and until INST-3 it leaves the configuration alone.
 8. `verify_tree`: every manifest file in place.
 9. `record_state`: `state.json`'s live build is the target, installed by this operation.
 10. (INST-3: `--with-config`; INST-2: `--start`.)
-11. The lock released and `current.json` renamed `current.json.finished-<ms>`.
+11. `prune` (#503 INST-KEEP, since 0.12.133): once every step above is done and no automatic
+    rollback began, journalled when it is reached ("What an update keeps"). An update only; a
+    rollback has none.
+12. The lock released and `current.json` renamed `current.json.finished-<ms>`.
 
 Result: done (`install_operation_id`, `commit_sha`, `installation_changed: true`) with the
 members `operation_id`, `from_commit`, `to_commit`, `replaced`, `added`, `verified`,
@@ -380,7 +447,10 @@ edges or the gate ("Undo and resume", below).
   between the journal's last write and the rename of `current.json`) is not run again: `resume`
   only renames `current.json` `current.json.finished-<ms>` and answers the end it recorded (the
   journal's `result`; done of `install_undo` for an undo) as its `related` link (INST-1b-F fix
-  round 1, review S1 F5). A failure of that last write or rename is
+  round 1, review S1 F5); of the undo of a `pack_place` operation, with the
+  `schedule_changes` its undo record holds and their warnings (Workflow #463 S3-18 fix round 1,
+  "The packages the undo of a placement makes enter or leave scheduling"). A failure of that last
+  write or rename is
   `install_operation_interrupted`, so the person knows to resume.
 - `undo` of a finished update or rollback reads the state root's owner journal: a journal that
   cannot be read or whose last record this installer does not recognise refuses
@@ -425,12 +495,20 @@ edges or the gate ("Undo and resume", below).
 **Status** (done) answers the layout, the live and kept builds, the pack
 register, the committed configuration SHA-256 and whether a candidate exists, the unfinished
 operation, the last finished operations, the leftovers count, and the rollback window's cheap
-parts (the interface edges toward each kept build, whether an owner started since the live
-build's operation). `--operation <id>` answers that journal. `--check-rollback` evaluates the
+parts (`rollback_window`, one row `{commit, ledger_edge_passes}` per kept build but the live one;
+whether an owner started since the live build's operation). A row tells **the ledger's edge
+only** (the live build's `ledger` `max` within the kept build's range, as the plan's
+`previous_max_in_next`), not the other edges: a plan toward a kept build whose row is `true` can
+still be refused by another edge. So since 0.12.75 (#480 PG-2e, register §1.485) a kept build
+whose tools end below `runtime-client` 12 (0.12.72, 0.12.71) passes the ledger's edge, its row is
+`true`, and its rollback plan is refused by `installer_meets_next`. `--operation <id>` answers
+that journal. `--check-rollback` evaluates the
 whole gate toward the previous build.
 
 **Leftovers** (done, `count`) lists every kept file and folder with its
-operation id and size. It deletes nothing. The operation is the one whose journal records the
+operation id and size. It deletes nothing; after an update it lists what that update's `prune`
+left ("What an update keeps"), a folder it set aside and could not remove included. The operation
+is the one whose journal records the
 item (an undo's `kept`, an abandoned part), the one a `current.json.finished-<ms>` names, or
 `op-<ms>` of the name's `<ms>` when the root keeps that journal. An item no journalled operation
 of the root made has `operation_id: null`: a deploy kit's `<file>.old-<stamp>` or
@@ -464,7 +542,9 @@ S2). Alice's decisions: 74 A (an automatic rollback only between the new start a
 every deferred action, switches, and hands the recorded work back; `schedule_near` only lists,
 `install.guard.blocked_windows` is retired). Every command here is one journalled operation
 (`kind` `stop`, `start`, `release_hold`; the composite is the update's or rollback's own), every
-step resumable with `install resume`; nothing is killed or deleted. Each operation journals the
+step resumable with `install resume`; nothing is killed, and nothing is deleted but by the step
+`prune` that ends an update that succeeded (#503 INST-KEEP, "What an update keeps"). Each operation
+journals the
 configuration file's SHA-256 when it began (`inputs.config_sha256`), which the check `config`
 judges against.
 
@@ -479,9 +559,16 @@ judges against.
   `not_available`). The hold takes every instance S0 shows unpaused (and one already paused with
   `--hold`, a hold a failed step kept): all are paused at once with reason `--hold` (one pause
   per instance, side by side, so no instance keeps dispatching while another drains), each run
-  in flight left to reach its end within `install.stop.drain_timeout_ms` and then its next
-  checkpoint (the Runtime's own drain; never cut mid-action, never killed); how each drain ended
-  is journalled (`drained: [{alias, finished, cancelled}]`). A pause the Runtime refuses while the
+  in flight left to reach its end (the Runtime's own drain of a tool's hold, `quiet_or_lift`:
+  HOLD-WAIT, [scheduling-pause.md](scheduling-pause.md), "Two modes": no run is asked to stop or
+  cut, nothing is killed; `install.stop.drain_timeout_ms`, `1_000..=3_600_000`, is how long the
+  hold waits at most, the Runtime's `30_000` ms grace after it); how each drain ended is journalled
+  (`drained: [{alias, finished, cancelled}]`, `cancelled` always 0 from a Runtime with
+  HOLD-WAIT). A run still in flight at the end of that time fails the instance's pause
+  (`scheduling_pause_drain_incomplete`, `count` the runs; the Runtime lifts that pause and the run
+  goes on): the step ends `runtime_stop_failed` (`alias`) caused by it, the hold not taken, as for
+  any pause that cannot be taken below; nothing has changed, and the operation can run again once
+  the run has ended, or after a person paused the instance. A pause the Runtime refuses while the
   instance has a queued request or a lease (an operator's `ac_run_pack` waiting) is tried again
   once after the status shows no queued request (a run in flight is left to the pause's own
   drain: re-review S2 N2), read every 500 ms within `install.stop.busy_wait_ms`;
@@ -489,15 +576,35 @@ judges against.
   request ids are not readable from the status). `status` must then show the hold on every
   instance it took and, on every other instance, the pause S0 had or none (its owner may lift it
   meanwhile); `runtime_stop_failed` with `count` and `aliases` otherwise. A hold refused here,
-  before anything changed, journals the drains that ran, resumes the instances it paused
-  (`hold.kept: false`), reports the runs those drains cut (`runs_not_continued`, re-review S2 N3)
-  and still ends refused. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
+  before anything changed, journals the drains that ran (re-review S2 N3), resumes the instances
+  it paused (`hold.kept: false`) and still ends refused. HOLD-WAIT fix round 1: the pause step has
+  one span of time, `install.stop.drain_timeout_ms` from its start, which every refused pause
+  shares. The first pauses ask for the whole drain; the wait for a refused pause's queue is cut at
+  the end of that span, and the pause sent again asks only for the drain left of it, never a
+  whole drain again; with less than `1_000` ms left (the least drain the Runtime takes) it is not
+  sent again and the step ends refused with that instance's first refusal. Which way the step goes
+  is read from the time alone, never from the refusal's code: a pause whose drain ran to its end
+  (and, since the first pauses answer together, every pause refused with it) has used the time
+  and is not sent again; one refused at once still has time and is. So the step waits at most the
+  drain and the Runtime's grace, whatever the number of instances, as the key says. Tools pauses only with `--hold` and resumes only that reason; another party's pause is
   kept and allowed only when named by `--known-pause` with exactly its reason; a global pause and
   an unnamed pause refuse (`guard_failed`, which no acknowledgment passes). A Runtime that does
   not answer refuses `runtime_not_running`.
 - **The close**: `request-shutdown` and its wait (the owner record closed and the process
   gone) within `install.stop.shutdown_wait_ms`; nothing is killed (a wait that passes refuses
-  `runtime_stop_failed`). Just before `request-shutdown` S0's run-time instructions and the
+  `runtime_stop_failed`). Workflow #503 SD-1 (0.12.83, `contracts/v012-register.md` §1.525): a
+  refused `request-shutdown` whose outcome says when to ask again (`retry_after_ms`, which the
+  Runtime's `runtime_shutdown_settling` carries: lifecycle work still in flight, its settling
+  window open; [runtime-interface.md](runtime-interface.md), "A shutdown request that finds work
+  in flight") is asked again after that long, as long as the next ask comes before
+  `install.stop.shutdown_wait_ms` from the first has passed; the wait for the stop after an
+  accepted ask has its whole `install.stop.shutdown_wait_ms` from that ask (fix round 1), so a
+  shutdown accepted on a later ask, however late, is an ordinary close. Any other refusal,
+  and a settling answer whose retry would pass that time, fails the step at once
+  (`runtime_stop_failed` caused by the last answer, every earlier answer a `related` link of the
+  operation's result). The close step's evidence lists every ask and its answer (`asks`: each
+  refused one `{accepted: false, refusal, retry_after_ms}`, then `{accepted: true}`). Just
+  before `request-shutdown` S0's run-time instructions and the
   other parties' pauses are read again and journalled (what another session set or lifted
   during the drains is what the start restores), and (Workflow #454, 0.12.59) whether that
   Runtime is in its root's first epoch, from its program fact `config.start`, read with the
@@ -512,18 +619,18 @@ judges against.
   `owner_lock_held`). The upgrade state (`install-control` 2) is not used: no build ships it.
   `stop` answers done (`installation_changed: false`) with `s0`, `held` and `next` (the
   `install start` form: the Runtime is down, so `release-hold`, which needs a running Runtime,
-  is no next step; the hold is released from the start's result), and the caveats
-  `runs_not_continued` (`count` the runs its drains stopped at a checkpoint) and
+  is no next step; the hold is released from the start's result), and the caveat
   `idle_wakes_rederived` (`count` the held instances whose idle action is not `none`: their owed
-  idle wakes were not read and the Runtime derives them again). A failed step keeps the hold's
+  idle wakes were not read and the Runtime derives them again). HOLD-WAIT retired the caveat
+  `runs_not_continued` with its source: no drain of the hold stops a run. A failed step keeps the hold's
   pauses and ends the operation refused; while the Runtime still runs its `next` names
   `release-hold`, and once the Runtime is down or may be going down (a close whose wait passed
   after `request-shutdown`: re-review S2 N1) it names only `install start`, the hold again
   released from the start's result (`install start` refuses a Runtime still running). These two
   `next` rules are Workflow #429 R-15b's (design v4.1 §3.6, review v2-4) and hold for every
   answer of the family: a Runtime that is down, or may be going down, gets `start` and never
-  `release-hold`. A build before R-15d still names `release-hold` beside `install start` there
-  (`hold_kept`); R-15d changes the code.
+  `release-hold`. This build still names `release-hold` beside `install start` there
+  (`hold_kept`).
 - **Start**: no live owner, no actingd under the root, the configuration passes the check-config
   of `runtime\` (`config_refused_by_target`); guard `adb`; `writer.lock` and
   `<root>\watchdog\run.lock` held; before every attempt the `memory` guard, read again every
@@ -551,14 +658,27 @@ judges against.
   never touched), and hands the deferred work back: from the hold's deferred record (this
   operation's, else the newest operation whose hold has that reason) it records per instance
   whether it was resumed, each due task and selected decision with `re_evaluated` (the Runtime's
-  latest plan was evaluated since the release) or `pending_evaluation`, its queued requests, and
-  the runs its drain stopped at a checkpoint (`not_continued`: the Runtime evaluates their tasks
-  again from their start; the caveats `runs_not_continued` and `idle_wakes_rederived` with
-  `count`). The Runtime itself
+  latest plan was evaluated since the release) or `pending_evaluation`, and its queued requests
+  (the caveat `idle_wakes_rederived` with `count`; HOLD-WAIT removed each row's
+  `runs_stopped_at_checkpoint` and `runs` and the caveat `runs_not_continued`, which no drain of
+  the hold has a source for any more). The Runtime itself
   evaluates the deferred dispatches again from its next cycle; the installer sends nothing the
   record names, so no operation already sent is replayed. Result: done (`count` the instances
   resumed) with `release`. `install.hold_after_start` (default `true`) keeps a composite `update
-  apply --stop --start` held until the person releases it.
+  apply --stop --start` held until the person releases it. INSTALL-BUSY: every release of a hold
+  (`release-hold`, a composite's release, the hand-back after a refusal) asks every instance it
+  is to resume, one at a time, a resume that lifts nothing never stopping the others, and waits
+  for nothing more (no wait for an idle device: a resume the Runtime refuses is not asked again).
+  One that could not hand each back ends refused, the hold kept, its `release` naming the
+  instances resumed (`resumed`) and those still paused with the reason (`unreleased`); one code
+  for one cause: a resume no Runtime answered (no receipt came back) is `runtime_not_running`
+  (`alias`, the client's failure the cause), as is a status read that finds no Runtime or fails;
+  one an answering Runtime refused `lease_queue_expired` (a run held the device and the
+  reconnect's turn did not come within the Runtime's own wait) is `instances_not_idle`
+  (`hold_reason`, and `aliases` and `count` every such instance, the last refusal the cause); any
+  other refusal of an answering Runtime is `hold_release_refused` (`alias`, the Runtime's refusal
+  the cause). The first of these in that order is the refusal and every other one a `related`
+  link of it.
 - **guards** reports the guards a `stop` (`foreign_pauses` and `schedule_near` from the running
   Runtime, `not_evaluated` without one; `adb`) or a `start` (`memory`, `adb`) would evaluate now
   and changes nothing (done, `count` the guards that would refuse, with `guards`; the
@@ -566,14 +686,15 @@ judges against.
 - **The composite update** `update apply … --stop --hold <reason> [--start]`. Its plan is made
   with `update plan … --preview` while the Runtime runs (the plan document does not hold the
   running state, so the ids agree); apply recomputes it as a preview, refuses a running image that
-  would change and may not be renamed (`running_image_blocks`), takes `writer.lock` before the
+  would change and may not be renamed (`running_image_blocks`; INSTALL-BUSY: a running helper
+  `acib.exe`, whoever started it, is renamed aside and never refused), takes `writer.lock` before the
   hold and keeps it to the end, evaluates the guards (`foreign_pauses`, `schedule_near` (listed
   only), `adb`, and with `--start` `memory`, where the working set of the running Runtime, which
   the stop releases, counts as available), and journals one operation: `pause`, `close`, the
   update's own steps (S0's head read at the close), then with `--start` the steps `start`,
   `post_check` and, unless `install.hold_after_start` keeps the hold, `release_hold`. Result:
   the update's done (with `start`, `post_check` and `hold`), its caveats as `note` links
-  (`runs_not_continued` and `idle_wakes_rederived` whether or not the hold was released). A
+  (`idle_wakes_rederived` whether or not the hold was released). A
   composite refused before its first file step resumes what its hold paused, as `stop` does; one
   refused after the close names `install start` in `next`.
 - **The automatic rollback** (decision 74 A; only a composite update with `--start`, only between
@@ -706,9 +827,8 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `indexes` | the open noted no incomplete derived index | no |
 | `one_way` | the one-way watch (S6, a later slice): `not_evaluated` | no |
 
-What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): a
-run the drain stopped at a checkpoint is evaluated again from its start, not continued mid-run
-(the caveat `runs_not_continued` says so in every answer that held); the owed idle wakes are not
+What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
+owed idle wakes are not
 recorded before the stop (the Runtime derives them again after its start, IDLE-2; the caveat
 `idle_wakes_rederived`) nor queued again by the installer; the one-way watch (S6); the
 Runtime-chosen window (S4); the configuration transition in the same command (S7); checks a
@@ -726,8 +846,8 @@ install config lab-options   --root <root> [--authoring true|false] [--debugging
 install config commit plan|apply --root <root> [--plan <id>] [--while-running]
 install config discard       --root <root>
 install config restore       --root <root> --prev <actingd.config.json.prev-<ms>>
-install instance add    --root <root> --alias <a> --game <g> --server <s> (--mumu-index <n> | --mumu-name <x>) (--like <alias> | --touch-backend <b> --capture-backend <b>) [--application-id <id>] [--start-emulator true|false] [--bind-maintenance] [--commit-plan]
-install instance remove --root <root> --alias <a> [--commit-plan]
+actinglab instance add <alias> --game <g> --server <s> (--mumu-index <n> --touch-backend <b> --capture-backend <b> | --handset ios|android …) [--like <alias>] [--application-id <id>]
+actinglab instance remove <alias>
 install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--facts <file>] [--hot]
 install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
 install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
@@ -736,14 +856,15 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
 ```
 
 These are the installer's commands as the model names them; the last line is the Lab's rescue
-row `new` (Workflow #453 S4). Of the others the Lab serves the first slice of `instance add` as
-below; `install config restore` and `install pack plan|place` are not built, and the Lab's own
-rows `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts
-one) and `place <bundle> [--sums <file>] [--facts <file>] [--plan]` do that work in their own
-forms ("The Lab's rescue module"); the rest are designed and not built, and hold the planned
-rescue rows `config file show|diff|set|bind|
-policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack restore`
-([lab-operations.json](lab-operations.json)).
+row `new` (Workflow #453 S4), and the two `instance` lines are the Lab's rescue rows, which
+compose and commit each change in one call, below (INST-5's planned `install instance
+add|remove --root <root> --alias <a> … [--commit-plan]` is not built). Of the others `install
+config restore` and `install pack plan|place` are not built, and the Lab's own rows `config
+restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one) and
+`place <bundle> [--sums <file>] [--facts <file>] [--plan]` do that work in their own forms ("The
+Lab's rescue module"); the rest are designed and not built, and hold the planned rescue rows
+`config file show|diff|set|bind|policy|lab-options|commit|discard`, `pack remove` and `pack
+restore` ([lab-operations.json](lab-operations.json)).
 
 - **Configuration** (INST-3). Every write goes to the candidate; the first write copies the live
   file and records its SHA-256 in `base.json` (refused `config_base_changed` once the live file
@@ -755,9 +876,12 @@ policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack r
   `.prev-<ms>`, part → live, read back (done; with the Runtime running only with
   `--while-running`, which adds the caveat `restart_required`). `restore` commits a
   kept `.prev-<ms>` the same way. Installer commands never set run-time instructions.
-- **Instances** (INST-5, on INST-R). `add` and `remove` write the candidate only; a commit
-  follows. A minted `instance_id` is never reused; there is no default backend; no device serial
-  is read or written (done, or the refusal `instance_invalid`).
+- **Instances** (INST-5, on INST-R, as planned and not built: `add` and `remove` writing the
+  candidate only, a commit following). What is built is the rescue module's: `instance add`
+  (since 0.12.52), `instance device` (since 0.12.117) and `instance remove` (since 0.12.139), each
+  composing its candidate and committing it in one call, below. A minted `instance_id` is never
+  reused; there is no default backend; no device serial is read or written; an instance the
+  configuration does not have as asked is refused `instance_invalid`.
 - **Instances, the first slice** (Workflow #421 INST-5, since 0.12.52; register §1.300; the
   coordinator's work order of 11-11). Only the Lab's rescue module serves it, as `instance add
   <alias> --game <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b>
@@ -771,7 +895,13 @@ policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack r
     (`application_identity_missing`), so the entry carries one: `--application-id <id>` when it
     is given, else the id the game's root under `standard_packs.root` declares for the server,
     `<game>\applications.json`, `servers.<server>.application_id` (the member the Runtime's idle
-    action reads; a leading byte-order mark is skipped). A given id is checked by the assembly's
+    action reads; a leading byte-order mark is skipped). Since 0.12.116 (Workflow #479 APP-SYS)
+    it is the one the server declares on Android, the system of the emulator the command adds: the
+    `android` row of the server's `system_application_ids` when it writes one, else
+    `application_id`, by the one rule the idle action reads it by
+    ([resource-declarations.md](resource-declarations.md), "The applications table"); a
+    `system_application_ids` that breaks its rules is refused as no declared id is (below). A
+    given id is checked by the assembly's
     own rule and no stricter one: not blank, at most 256 bytes, no control character (otherwise
     `actingctl_usage_invalid`, `unusable`, `--application-id`; one of another type
     `wrong_type`). A given id is written whether or not the root declares another; no refusal
@@ -789,7 +919,8 @@ policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack r
     configuration names no such root), or a server no pack of that bundle names (`game`,
     `server`, `path`); (Workflow #452) no `--application-id` and no id the game's root declares
     for the server (no `applications.json`, one that does not read or is no JSON, no member of the
-    server, no `application_id` there, or one the assembly's rule refuses), with `game`, `server`,
+    server, no `application_id` there, (Workflow #479 APP-SYS) a `system_application_ids` that
+    breaks its rules, or one the assembly's rule refuses), with `game`, `server`,
     the file's `path` and the read's failure as the cause when there is one; a configuration
     without the list `instances` or `policy.facts.instances` (`config_key`, the list's key);
     (Workflow #453 S1) a configuration without `policy`, absent or `null` (`config_key`
@@ -931,8 +1062,308 @@ policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack r
     as a `pauses` failure (the hold's pause on it is not restored): it ends `post_check_failed`
     with its hold kept, the previous configuration running, and `release-hold <its reason>` hands
     the hold back. `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file
-    from before the restore, and the removed instance failed it too). `instance remove` (a later
-    slice) is the clean way.
+    from before the restore, and the removed instance failed it too). `instance remove` (since
+    0.12.139, "Removing an instance", below) is the clean way while the Runtime runs.
+  - **A handset** (Workflow #479 INST-H, since 0.12.117; the work order
+    `rd-1123/brief-479-inst-handset.md` and the coordinator's ruling on it, not the owner's
+    words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
+    [--like <alias>] [--application-id <id>] [--device-group <name>] [--key-salt-env <NAME>]`
+    adds an iOS handset in place of an emulator: `--handset` beside `--mumu-index`,
+    `--touch-backend` or `--capture-backend`, or `--device-group`, `--device-key` or
+    `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting` (so was `--like`
+    before 0.12.129: "An emulator like another", below); `--device-key` is
+    required (a handset is never added unbound: check-config refuses an unbound handset,
+    `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
+    instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
+    and `idle: {action: "none"}` when a group is given, then the `startup_package` and
+    `recognition_package` the `--like` entry names (an alias no entry of the same game has is
+    `instance_invalid` with `aliases` and `game`), then `start_paused` as an emulator's; no
+    discovery key, backend, `start_emulator` or member only a device reached through adb has. The
+    application id, when none is given, is the one the server declares on iOS (the `ios` row, else
+    `application_id`). The row of `policy.facts.instances` is an emulator's. **The binding**: under
+    the writer lock, before check-config, the private binding file with the handset's row is
+    staged beside the live one as `<file>.new-<ms>.part` by `devices bind`'s rules and refusals by
+    key (`bound_via` `cli`; `device_key_unknown`, `device_ios_list_failed`,
+    `device_binding_secret_missing`, `device_bindings_invalid` and the rest, nothing live
+    written); check-config judges the candidate with that part (`--device-bindings`); a refusal
+    leaves both live files as they were and opens no operation (both parts kept, as every
+    refused candidate's). The one `config_replace` operation then swaps the configuration and,
+    after it, the binding file (its own `stage_file` and `swap_file`, the path absolute, a file
+    there kept as `.prev-<ms>`), so a stop between the two leaves a handset the file does not
+    bind ([device-binding.md](device-binding.md), "The private binding file"). A failure of the
+    second swap (not a crash) puts the first back (its file renamed its part again, the kept file
+    renamed in, both checked) and records its step started again; one that cannot be put back is
+    `swap_not_reversed` with the `path` of the copy kept; either way the operation is unfinished
+    for `op resume` and `undo`. Through MCP `key_salt_env` is not offered: the key is the
+    installation's secret's. The answer's `check_config` step names the part as
+    `device_bindings`; `added` has `device` (and `device_group`, `like`) in place of the
+    emulator's three members. An emulator's candidate, journal input and answer are those of
+    before. Fix round 1: **the binding file's version**: the part records the live file's
+    SHA-256 as read before its rows; the live file must still hold it (be absent when it was)
+    when the operation opens, else `bindings_changed` naming it, nothing written, and again at its
+    swap, else `bindings_changed` as the cause of `install_operation_interrupted` with nothing of
+    it replaced and the configuration's swap put back; another hand's change (`devices bind`, a
+    person) is never overwritten. **No change**: a handset the live file binds to that phone
+    already (its row by alias, system and key; the time and the channel are not compared) stages
+    no part, and with the configuration unchanged too the answer is `unchanged: true` with nothing
+    paused, closed or started. **A put-back never empties a path**: the earlier swap is put back
+    by a copy of the operation's version kept as its part, then the kept file renamed over it in
+    one replacing rename; a half of the failed swap that cannot be put back does not keep the
+    earlier one from being put back; `swap_not_reversed` carries `files`, each file of the two
+    swaps against its version from before the operation and each copy kept. **Leftovers**: the
+    binding file's parts, its `.prev-<ms>` copies and the copies an undo sets aside lie in the
+    private folder of the configuration's state root, which `leftovers` (and the count `status`
+    gives) lists beside the root's. **A Lab newer than the live build**: the live build's
+    check-config is asked with `--device-bindings`, and one before 0.12.117 refuses its arguments
+    (`check_config_usage_invalid`); the command then ends `config_refused_by_target`, that code as
+    its cause, nothing written: deploy the build first.
+  - **An Android handset** (Workflow #479 INST-HA, since 0.12.126). `instance add <alias> --game
+    <g> --server <s> --handset android --device-key <key> --touch-backend <b> --capture-backend
+    <b> [--like <alias>] [--application-id <id>] [--key-salt-env <NAME>]` writes the Android
+    handset entry of [device-binding.md](device-binding.md), "Device kind": `{alias, instance_id,
+    application_id, touch_backend, capture_backend, device: {kind: "handset", transport: "usb"}}`,
+    then the `--like` members and `start_paused` as above. `--device-key` is the key `devices`
+    lists the phone's adb row by; the two backends are required, with no default, and judged by
+    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch` or `minitouch`,
+    and `adb` or `scrcpy`); `--mumu-index` beside it is `conflicting`; the application id, when
+    none is given, the one the server declares on Android. Its private row is the Android row of
+    that device, staged by `devices bind`'s rules by key (an iOS phone's key `device_row_unbindable`
+    `system_mismatch`, a key no row carries `device_key_unknown`) and committed as an iOS
+    handset's. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05, not the
+    owner's words): `[--device-group <name>]` beside it as beside an iOS handset (before 0.12.135
+    it was refused), the entry then `device_group` and `idle: {action: "none"}` after `device`
+    ([device-group.md](device-group.md), "Handsets of one Android device"). The phone is bound to a
+    second alias only when every alias it is bound to names that group (`devices bind`'s rule,
+    "Choosing a device" of [device-binding.md](device-binding.md)): otherwise
+    `device_bindings_invalid` `duplicate_serial` before anything is written. Nothing is asked of
+    a startup package: once a second member joins, check-config names a member without one
+    (`device_group_config_invalid` `startup_package_missing`). Which path it takes is the
+    running Runtime's to say ("An Android handset without a restart", below); the module does not
+    look at who else is in the group. The iOS form and an emulator's are those of before.
+  - **An emulator like another** (Workflow #513 B0, since 0.12.129). `instance add <alias> --game
+    <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b> --like <alias>`
+    names an emulator's entry (no `device`, or `device.kind` `emulator`) whose row of
+    `policy.facts.instances` is of the same game and server; the new entry takes its
+    `startup_package`, `recognition_package`, `resource_package` and `start_emulator`, each only
+    when that entry names it, in that order after the emulator's three members (before
+    `start_paused`), and nothing else of it. Any other alias (no entry, another game or server, a
+    handset's entry) is `instance_invalid` with `aliases` and `game`, before anything is written.
+    `added` and the journal input then name `like` and `copied` (the members taken, by name).
+    Without `--like` an emulator's candidate, journal input and answer are those of before; a
+    handset's `--like` is unchanged (its two members, from an entry of the same game).
+  - **Without a restart** (Workflow #513 B1-2, since 0.12.132; the coordinator's rulings 27 to 31
+    on board #513, and 32 to 38 of its fix round 1, not the owner's words). With a running Runtime
+    whose root's Runtime manifest declares `runtime-client` 21 or later, an emulator's candidate
+    starts paused (as while stopped; `added` and the journal input say `start_paused: true`) and,
+    after check-config, its dry run (`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md);
+    the client waits 30 s for its receipt, an apply 180 s, each plus its IO timeout) picks the
+    path. The instance added is swapped in and applied with no hold, no pause of another instance,
+    no close and no start (one `config_replace` journal without hold, S0 or guards: `stage_file`,
+    `swap_file`, `apply_change`; the steps `check_config`, `dry_run`, `apply`), then checked by
+    one read of the Runtime's status and one of its fact snapshot: registered (`bindings`), held
+    `instance.added` (`pauses`), `config.selection` the new file's hash (`config`); a failure is
+    `post_check_failed` with `failed_checks`, the file kept. A dry run refused
+    `not_single_instance`, `subsystems_changed` or `unsupported_change`, or one the Runtime does
+    not know (the client's `runtime_operation_unsupported`), takes the restart path above with the
+    same candidate: its new entry starts paused, so the new Runtime holds the instance
+    `instance.added` at its start; unlike the restart path of a Runtime that declares less (whose
+    candidate and requests are those of before), no `PauseScheduling` is asked of the new instance,
+    the step `pause_added` finds it paused (`already_paused`), the post-start row `pauses` names it
+    in `start_paused`, the ledger holds its `host.start_pause_applied` row, and the gap named under
+    "What device drives an instance" is not there. Another refusal is `config_refused_by_target`
+    (the Runtime's refusal its cause), nothing swapped. Under the writer lock, before the hot
+    operation or the restart path's opens (and on the restart path of a Runtime that declares
+    less, and while stopped), the live file must still be the one the candidate was composed
+    from: else `config_base_changed` (`path`), nothing held, swapped or journalled. A refused apply
+    is recorded in the step's evidence (`refused`) before anything else; then the Runtime is read:
+    the new file in use is the change applied, checked; none answering, the stopped rule; else the
+    file is put back (only the operation's own version is replaced) and the operation ends
+    `config_refused_by_target`; the restart path follows only for `unsupported_change` (any other
+    problem says something changed since the dry run). A file another hand replaced since the swap
+    is left as it is and the operation ends refused all the same, with `swap_not_reversed` naming
+    the file, its `.prev-<ms>` and the part (`files`), nothing unfinished. An apply with no answer
+    (a connection dropped before its receipt included) stays for `op resume`, which keeps what the
+    first run recorded and adds its own run to `resumed`: a refusal recorded, the refused apply's
+    end above (`unsupported_change` then names `instance add` again in `next`); none answering,
+    the stopped rule, then done unchecked (its answer's `post_check` is the step's record, with no
+    `verified`, and `next` names `up`, then `undo` should the Runtime not come up); the new file
+    in use, checked; the old one, applied again. `undo` is refused `change_applied` once the apply
+    was sent (answered or not, the operation ended or not) while a Runtime answers; it puts the
+    file back before the apply is sent, after a refusal, and once no Runtime runs (the stopped
+    rule; a stopped Runtime holds nothing of the instance and its next start reads the old file).
+    Known limit: while an apply stays unfinished the watchdog does not start a Runtime that
+    stopped meanwhile (`current.json`), until `op resume` or `undo`. An iOS handset's add, and an
+    add for a Runtime that declares less, are those of before; an Android handset's is below.
+  - **An Android handset without a restart** (Workflow #513 B1-H2, since 0.12.134; the
+    coordinator's rulings of 12-05, not the owner's words). With such a Runtime, `instance add
+    --handset android` takes the path above with its binding: its candidate starts paused and its
+    dry run picks the path as an emulator's does. The dry run names no binding (the Runtime reads
+    the private binding file as it stands, without the new row), so an apply may be refused after
+    a dry run that passed. A Runtime before 0.12.134 refuses a handset's dry run
+    `unsupported_change`, and the restart path above follows with the same candidate and the same
+    binding file's part, in that path's order (the configuration swapped before the binding file),
+    otherwise unchanged. The path without a restart takes no writer lock of its own: it holds the
+    one taken to stage the binding file's part, under which the live binding file must still be the
+    version the part was staged against (else `bindings_changed`, its steps so far answered,
+    nothing journalled; again at its swap, the operation then interrupted with nothing of it
+    replaced). Its one `config_replace` journal stages both parts, then swaps **the binding file
+    first and the configuration after it**, the reverse of the restart path's order, then
+    `apply_change`, whose intent names the binding file's swap (`bindings_swap`). A stop between
+    the two swaps leaves a row of an alias no handset of the configuration has yet, which a start
+    only notes (`device_binding_unused`, [device-binding.md](device-binding.md)): `op resume`
+    swaps the configuration in and sends the apply (a Runtime that started meanwhile holds that row
+    already, which the apply accepts), and `undo` puts the binding file back. The checks after the
+    apply stay three: with the binding file swapped first, the three passing say it binds the
+    handset. Their record also carries the handset's link as the fact snapshot shows it (`link`,
+    its `device.link`); with `unwatched` (its watch could not start; only a person's self-check
+    opens it again, a resume does not) the answer's `next` names `selfcheck`, `emu selfcheck
+    <alias>`. A refused apply puts both files back, the configuration's swap first, then the
+    binding file's, each recorded undone; `unsupported_change` then takes the restart path with the
+    same pair of parts. A file of the two another hand replaced since its swap is left as it is,
+    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05): a binding file
+    so replaced still has the configuration put back (what stays is a row of no instance in that
+    file, which a start only notes); a configuration so replaced leaves both files as they are
+    (that configuration may hold the entry the binding file binds). Either way the operation ends
+    `config_refused_by_target` with nothing unfinished and no restart, its `files` listing both
+    files as they are now (each against its version from before the operation, then its
+    `.prev-<ms>` and its part), and `next` names `undo`, which puts back what is still the
+    operation's own and sets its parts aside, another hand's file left as it is. `next` naming
+    `instance add` again names the command and the alias alone: the journal keeps no device key.
+    **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
+    12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
+    added without a restart; the Runtime refuses the dry run of a member added to a group that has
+    one `unsupported_change` (by the groups the candidate declares, before its assembly,
+    [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
+    an apply so refused takes the same way), and the restart path follows with the same pair of
+    parts, the configuration swapped before the binding file. So each phone's first application
+    is added without a restart and every later one restarts the Runtime once; while no Runtime
+    runs, every member is committed by the swaps alone, both files written, as any handset. A
+    stop between the restart path's two swaps leaves the new member unbound beside the members
+    the file binds, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
+    device ([device-binding.md](device-binding.md), "The private binding file"). A live build
+    whose check-config refuses a group of several Android handsets (before 0.12.135) has the
+    command end `config_refused_by_target` with nothing written and no dry run: deploy the build
+    first.
+    Known limitation: `devices bind` and `devices unbind` alone (binding the same phone again
+    included, which changes its time) still take effect at the next start; until then every dry
+    run is refused `unsupported_change`, so the next `instance add`, an emulator's too, takes the
+    restart path, which applies that binding as well.
+  - **Removing an instance** (Workflow #513 B1-3b, since 0.12.139; the coordinator's rulings of
+    12-04 to 12-06, not the owner's words). `instance remove <alias>` takes an instance out while
+    the Runtime runs, without a restart only; it has no restart path of its own. Its candidate is
+    the live file without the instance's entry and its `policy.facts.instances` row, written whole
+    as `instance add` writes its own: every other value, the members' order, members the Lab does
+    not know and `null`s as they were, the layout of the text not kept (an alias the file has not:
+    `instance_invalid`, nothing written), staged beside the live file and judged by check-config.
+    Refused with nothing held, swapped or journalled, each answer's `next` naming `config replace`
+    of that candidate (`config_replace`, the restart path): no Runtime answering
+    (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
+    (`interface_edge`, the edge in `edges`, nothing asked); a dry run refused `not_single_instance`,
+    `subsystems_changed` or `unsupported_change` (a handset, a device group's member, an installed
+    Runtime, an instance the Runtime does not hold) or one the Runtime does not know
+    (`config_refused_by_target`, its answer the cause). The candidate holds only for the live file
+    it was composed from and is to be used at once: a live file changed since is
+    `config_base_changed` (the other refusal its related link) and no way out is named. Otherwise, under
+    the writer lock, one `config_replace` journal (input `instance_remove`): the hold of that
+    instance alone (`instance.removing`, drained to `released`; no global pause; another party's
+    pause of it is kept and none set), in whose step a live file changed since the candidate was
+    composed is `config_base_changed`, the pause handed back; then `stage_file`, `swap_file` and
+    `apply_change` (`remove: true`), checked by one read of the status and of the fact snapshot:
+    the alias not registered (`bindings`), no pause row of it (`pauses`: none in the status and
+    none among the rows of `host.scheduling_pause`; that fact missing or not read fails it,
+    `pause_rows_unread`), `config.selection` the new file's hash (`config`); a failure is
+    `post_check_failed`, the file kept. Done, no hold
+    stays: the pause went with the instance. The steps `check_config`, `dry_run`, `pause`,
+    `apply`. A refused apply (`instance_not_quiet` among them) is recorded first, then the file
+    put back (unless the Runtime uses the new file: then checked), then the operation's own pause
+    handed back, never another party's; it ends with the refusal, no retry. An apply with no
+    answer leaves the file and the pause (`next` names `op resume`): the new file in use is
+    checked; the old one has the target held again when nothing holds it (recorded in the step
+    before the pause is asked, so `release-hold instance.removing` hands it back as the module's
+    own), then the apply sent;
+    with no Runtime, a recorded refusal puts the file back (the pause kept, `release-hold` named),
+    else the step is done unchecked (`next` names `up`). `undo` before the apply is sent puts the
+    file back, then hands the pause back, then records the pause step undone; with no Runtime to
+    take the hand-back the pause step stays as it was, the answer says the hold stays (`hold`
+    `kept: true`, `next` its `release-hold`), and `release-hold instance.removing` once a Runtime
+    runs hands it back. It is refused `change_applied` once the apply was sent, answered or not,
+    whether a Runtime runs or not, and before it while an answering Runtime uses the new file
+    (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
+    add` of the alias again of an ended one: a new instance, what the fact store keeps by the
+    alias still there.
+  - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
+    <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
+    --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
+    the entry of an instance and nothing else: to a handset its discovery keys, endpoint,
+    backends, `start_emulator` and adb members are taken out and `device` (and with a group
+    `device_group` and `idle: {action: "none"}`) put at the place of the first; back to an
+    emulator `device`, `device_group` and a group's `idle` are taken out and the index and the
+    backends put at the place of the first; the `application_id`, the one given or the one its
+    game declares for its server on the new system, in its place. Fix round 1: to a handset, the
+    entry's own `idle` whose action is `stop_emulator` (an emulator's alone) is taken out too, and
+    `changed` names the members taken out (`removed`) and those written (`written`), by name only.
+    The explicit emulator form writes only the index and the two backends (and the application
+    id): what else the emulator's entry had (`start_emulator`, adb members, another discovery key,
+    its own `idle`) is not written back. **`instance device <alias> --restore`** (alone; beside a
+    device parameter or `--application-id` `conflicting`) puts the emulator's entry back as it
+    was: the newest operation of the root's journals that made the instance a handset from an
+    emulator (a `config_replace` with the input `instance_device` of `to` `handset`, its
+    configuration swapped, not undone, whose kept copy `.prev-<ms>` holds an emulator's entry of
+    the alias) gives that entry; its members only an emulator has, `device`, `device_group`,
+    `idle` and `application_id` come back from it at their places, every other member of it as the
+    entry holds it now, then the members the entry gained since but `device`, `device_group` and a
+    group's `idle`; the binding row is taken out, and `changed` names `restored_from`, the
+    operation. No such operation is `device_change_unrecorded` (`alias`); a copy that cannot be read
+    or holds no entry of the alias `device_change_backup_unusable` (`alias`,
+    `install_operation_id`, the copy's `path`); each refused before anything is written. When the
+    entry was not changed between the two commands and the file was written by the module (its
+    encoding), a change there and back by this form gives the file's bytes again. It needs a
+    running Runtime: with none, `runtime_not_running` before
+    anything is written (the run-time instructions it holds cannot be read). A `start_emulator`
+    instruction of an instance made a handset is `instance_instruction_conflict` with `alias` and
+    its `config_key`, before anything is held. **The run-time instructions** (fix round 1; `instance
+    add` too, with a Runtime running): in the hold, after its pause and before the close, the
+    running Runtime's `host.config_overrides` rows, when it holds any, are written whole to the
+    private folder of the state root as `instructions.new-<ms>.part` and handed to the live build's
+    check-config with the candidate configuration and its binding file (`--instructions`,
+    [actingd-check-config.md](actingd-check-config.md)), which restores them over the candidate as
+    a start restores them. An instruction a start would not restore as it was (dropped, or
+    superseded by the new entry), the new instance's or any other instance's (a value that breaks
+    the `instance` section's whole check drops every instance's), ends the operation refused
+    `instance_instruction_conflict` (`alias`, `count`, one `caused_by` link per instruction with its
+    `config_key` and `config_override_dropped` or `config_override_superseded`; never a value),
+    the hold handed back, nothing closed and no live file changed; the parts are kept as every
+    refused candidate's. A check-config that does not answer is `check_config_unanswered`, one
+    that refuses or answers without `instructions` `config_refused_by_target`, each ending the same
+    way. What this check cannot see: which instances a start binds by discovery (hence the
+    `start_emulator` refusal above, by key); the command clears no instruction. An index another
+    entry binds is `instance_invalid` as for `instance add`. The commit is `instance add`'s, the
+    binding file's row written for a handset or taken out for an emulator (the file swapped first
+    then), journal input `instance_device`, answer member `changed` (`to` `handset` or
+    `emulator`), irreversible, the initiator recorded. After the start the hold's own pause of the
+    instance is lifted while the hold's global pause holds every instance and the instance is
+    paused `instance.device_changed` (step `pause_changed`, `from_hold`), so the release leaves it
+    paused until a person resumes it; a pause of another party stays as it is. Workflow #479
+    INST-HA (since 0.12.126): `--handset android --device-key <key> --touch-backend <b>
+    --capture-backend <b> [--key-salt-env <NAME>]` makes it an Android handset: its discovery keys,
+    endpoint, `start_emulator`, backends (and an `idle` of action `stop_emulator`) are taken out,
+    the members only a device reached through adb has stay, and the two backends and `device`
+    (`instance add`'s) are put at the place of the first; `changed` names the backends beside
+    `device`; its binding as for `instance add`. Workflow #437 AG-2 (since 0.12.135; the
+    coordinator's rulings of 12-05): `[--device-group <name>]` beside it as for an iOS handset,
+    `device_group` and `idle: {action: "none"}` put after `device`; this command asks no dry run,
+    so it always takes the restart path, and it is the one way an Android handset that runs alone
+    joins a group. Back to an emulator, by `--restore` or by the explicit form, `device`,
+    `device_group` and the group's `idle` are taken out as above. **A known gap**
+    (not closed in this slice): the operation is recorded finished before the instance's own
+    pause is set; a process that ends between the two leaves the instance with the hold's pause
+    alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
+    add` has the same gap since INST-5 (its new instance then held by the hold's global pause
+    alone), on its restart path for a Runtime that declares `runtime-client` below 21 (or whose
+    manifest cannot be read) and for a handset; without a restart (Workflow #513 B1-2) the
+    Runtime holds the new instance before any record of it, and there is no gap, nor on the
+    restart path a dry run or an apply sends it back to (fix round 1: its entry starts paused, so
+    the new Runtime holds the instance at its start).
 - **Packs** (INST-4). Plan with the contract crate's own readers (`BundleIndex::validate`,
   `read_standard_pack_root`), the package interface edge, the delta per item and the
   Runtime-semantic rules (`pack_binding_broken`, `pack_maintenance_drift`, the caveat
@@ -1076,7 +1507,7 @@ policy|lab-options|commit|discard`, `instance remove`, `pack remove` and `pack r
 [lab-two-entries.md](lab-two-entries.md) §5 to §7; the rows of module `rescue` in
 [lab-operations.json](lab-operations.json); register §1.287, "Slice LAB-3". The installer's code
 moved from `apps/actingctl` to `crates/lab-rescue` (LAB-3). Since LAB-7 (0.12.64) deleted
-`actingctl install`, which kept the face of the command forms above (`install-cli` 1), the Lab's
+`actingctl install`, which kept the face of the command forms above, the Lab's
 rescue module (`actinglab <row>`, `actinglab serve --stdio`) is the one program that runs them,
 with the rescue face. The rows that run the installer's commands:
 
@@ -1096,7 +1527,7 @@ with the rescue face. The rows that run the installer's commands:
 | `install start` | `up` |
 | `install release-hold --reason <reason>` | `release-hold <reason>` |
 | `install guards --for stop\|start` | `guards --for stop\|start` |
-| the composites of the module | `config replace <file> [--sha <sha256>]`, `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one; the installer's `install config restore` is not built), `instance add <alias> …`, `place <bundle> [--sums <file>] [--facts <file>] [--plan]` (the installer's `install pack plan\|place` is not built), `new <new_root> --build <dir> …` |
+| the composites of the module | `config replace <file> [--sha <sha256>]`, `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one; the installer's `install config restore` is not built), `instance add <alias> …`, `instance device <alias> …`, `instance remove <alias>`, `place <bundle> [--sums <file>] [--facts <file>] [--plan]` (the installer's `install pack plan\|place` is not built), `new <new_root> --build <dir> …` |
 
 The rescue face:
 
@@ -1110,7 +1541,10 @@ The rescue face:
   `--known-pause`, `--ack-guard`, `--ui-confirmed` and `--via` are refused
   (`actingctl_usage_invalid`, `argument_problem` `unknown`). `deploy`, `rollback`, `config replace`
   and `place` plan and apply in one call under the writer lock; `--plan` (a switch) answers the
-  plan only. A one-way ledger edge is journalled `one_way: true` instead of acknowledged.
+  plan only. A one-way ledger edge is journalled `one_way: true` instead of acknowledged. `place`'s
+  `--authorization` and `--enables` (Workflow #463 S3-2, since 0.12.64; "The authorization a
+  placement names", below) are statements of the caller that the tool records, not confirmations
+  it asks for.
 - **Every pause is known.** A hold takes every pause it finds on an affected instance as known,
   keeps it and lists it; a global pause too is kept and listed (the `foreign_pauses` row notes it)
   and the stop goes on. The hold's reason is the module's `lab-<operation>-<unix ms>` unless the
@@ -1156,11 +1590,51 @@ The rescue face:
   changed on disk (the pause step refused, the close did not complete, `place`'s instances not idle
   in time) hands its own pauses back at once by the rule above and says so: `hold` `kept: false`
   with the release's `resumed` and `left`; `kept` is false only because nothing of the operation's
-  own stays paused. A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
+  own stays paused. HOLD-WAIT: every pause of the module is a tool's hold
+  ([scheduling-pause.md](scheduling-pause.md), "Two modes"), which stops no run; a run still in
+  flight at the end of the drain (`install.stop.drain_timeout_ms`) and the grace fails that
+  instance's pause, which the Runtime lifts, and the pause step refuses `runtime_stop_failed`
+  (`alias`) caused by `scheduling_pause_drain_incomplete` (`count` the runs): `deploy`,
+  `rollback`, `down`, `place`, `instance add`, `instance device`, `instance remove`, `config
+  replace` and `config restore` end so before anything changed, the run goes on, and the operation
+  runs again once it has ended (or after a person's `pause` of the instance, which the hold then
+  keeps as a known pause). A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
   a change on disk the hold stays (a failed start or post-check,
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
+  INSTALL-BUSY: a release of the module's own hold (`release-hold`, the hand-back after a refusal)
+  asks the hold's global pause and every instance as the installer's `release-hold` does and refuses by
+  the same rule ("Formal stop, start and the hold", `release-hold`): `runtime_not_running` only
+  when no Runtime answered, `instances_not_idle` for a busy device, `hold_release_refused` for
+  another refusal of an answering Runtime, `kept: true` with `release` naming `resumed` and
+  `unreleased`.
+- **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps; fix
+  round 1, the coordinator's ruling on its review). Once `place` has placed its items and its checks
+  passed, its step `release_hold` hands back each instance its hold paused one at a time: an
+  instance whose status shows a lease or a queued request is not asked until it shows neither, and
+  one whose resume the Runtime refuses (the instance, or the device it shares with another instance,
+  is held by a run: `lease_queue_expired` after the Runtime's own wait) is asked again. Each round
+  reads the status once and asks the instances due; 500 ms pass between one round and the next, and
+  a refused ask itself takes the Runtime's own wait first, all within `install.hot.idle_wait_ms`. Two
+  cases differ: a status read that finds no Runtime (no owner holds the state root's owner lock)
+  ends the release `runtime_not_running` at once; a status read that fails while one runs (it holds
+  the lock and does not answer) counts every instance not yet handed back as still owed, its failure
+  the last refusal, and the wait goes on. An instance still owed then leaves the operation
+  unfinished, never refused and never `runtime_not_running`: `install_operation_interrupted`, caused
+  by `instances_not_idle` (`hold_reason`, `aliases` and `count` the instances owed, the last refusal
+  below it); the step stays `started` with `unreleased` in its evidence (`op status --operation`
+  shows it), the answer's step `place` names what was placed, checked and handed back, `hold`
+  `kept: true` and `next` `resume` (`op resume <operation>`), which runs the release again. While
+  only the release is owed the watchdog does not stand aside (row 7a″ passes such a placement as an
+  unfinished `release_hold`; a placement whose items are not all placed and checked still holds a
+  start back): a Runtime that stopped meanwhile is started by the watchdog as usual and restores
+  the hold's pauses by their reason, and the release still waits for `op resume`; `restart` (and
+  `up` on an A/B root) passes row 7a″ alike. `up` on a single-location root runs `install start`,
+  which opens an operation of its own and so still refuses `operation_unfinished` until the
+  placement ends, as every other write does.
+  With no Runtime answering the release refuses `runtime_not_running` as before, its hold kept, and
+  the answer's step `place` still names what was placed and checked.
 - **A hand-back the Runtime answers by holding the instance again** (Workflow #453 S3, since
   0.12.60; register §1.365; the coordinator's ruling 4 on board #453). From 0.12.60 the Runtime
   answers the resume of an instance whose entry declares `start_paused` and that its start left
@@ -1182,7 +1656,8 @@ The rescue face:
   `resume_global`, the Lab's `resume`, the core global resume, when the running Runtime shows the
   hold's own global pause. The Lab's core rows bind the Lab channel, and since LAB-6S1b (0.12.58)
   the Runtime no longer refuses a resume from the Lab's envelope (lab-two-entries.md §2.4).
-  `instance add`'s `pause_added` is the Lab's `pause <alias> --reason instance.added`. Before
+  `instance add`'s `pause_added` (and `instance device`'s `pause_changed`) is the Lab's
+  `pause <alias> --reason <reason>` with the operation's own pause reason. Before
   LAB-7, `next` named actingctl's forms instead (`actingctl_release_hold`, `actingctl_resume`,
   `actingctl_resume_global`).
 - **Its own running image.** The module runs from `<root>\tools\actinglab.exe`, which an update
@@ -1195,7 +1670,8 @@ The rescue face:
   `install_caveat` `guard_failed` and the rows as `install_guards`, and the journal keeps the rows.
   A start waits for memory up to `install.start.memory_wait_ms` as before, then goes on and
   journals the row. The preconditions, the writer lock, an unfinished operation, the interface
-  checks, the rollback gate and the checks of the inputs still refuse.
+  checks, the rollback gate and the checks of the inputs still refuse, and (#503 INST-DISK, since
+  0.12.132) so does the state disk ("The state disk before a restart").
 - **The composites** (operation kinds `config_replace` and `pack_place` are the module's own;
   `deploy` and `rollback` are an `update` and a `rollback` journal): `deploy <tag|commit>` stages
   (`--dir`, with its `release-facts.json` when present, or a kept build), plans, and with a Runtime
@@ -1239,10 +1715,17 @@ The rescue face:
   before it refuses such a zip at its layout check, naming the first `loading/` member, before
   anything is paused or written), then, while a Runtime runs (without one: "`place` while the
   Runtime is stopped", below), holds
-  the instances bound to the bundle's game (the game comes from the bundle), waits until they are
+  the instances bound to the bundle's game (the game comes from the bundle; HOLD-WAIT: its pauses
+  wait for the runs in flight on those instances to end, within `install.stop.drain_timeout_ms`
+  and the Runtime's grace, and stop none: one still running then ends the placement refused at its
+  pause step, `runtime_stop_failed` caused by `scheduling_pause_drain_incomplete`, with no file
+  placed and the hold handed back), waits until they are
   idle, places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
   again, runs `<root>\tools\actinglab.exe standard-pack check` on the placed game root and checks
-  the composition ("The composition after a placement", below), releases and reads the schedule;
+  the composition ("The composition after a placement", below), releases and reads the schedule
+  (a failed check ends it `post_check_failed` with the hold kept, `next` naming its
+  `release_hold` and, since 0.12.145, the placement's `undo`, to take first: released alone, the
+  instances would go on over the root that failed);
   the notices directory is one item (kind `notices`, Workflow
   #444 NOTICES-2), placed first and, when the zip no longer carries it, set aside as a root file
   is; the loading templates directory is one item (kind `loading`, `<game root>\loading`, Workflow
@@ -1258,7 +1741,48 @@ The rescue face:
   `package` maximum of 14 at least (`pack_invalid`, `variable_undeclared` at
   `<zip>\interfaces.json` with the first such pack's `package_id`, in the plan), and (fix round 3,
   `goals.json` version 2, the only version this build reads) a zip that carries `goals.json`
-  declares 14 at least (`goal_undeclared`, as before at 12);
+  declares 14 at least (`goal_undeclared`, as before at 12); from 0.12.92 (Workflow #455 RR1,
+  `package` 28, [standard-pack-goal-tables.md](standard-pack-goal-tables.md)) `goals.json`, then of
+  version 3, asks 28, and the tables of goals `goal-tables.json` is a root file placed after
+  `schedule.json` and before `goals.json`, set aside as `goal-tables.json.old-<ms>` (after
+  `goals.json`) when the zip no longer carries it, a zip that carries it declaring 28 at least
+  (`pack_invalid`, `goal_tables_undeclared` at `<zip>\interfaces.json`, in the plan); from 0.12.68 (Workflow #477 PC-1,
+  [pack-catalog.md](pack-catalog.md); fix round 1: a zip that carries it declares `package` 16,
+  which an installer of 0.12.67 or earlier refuses at its `package` edge, and this `place` asks no
+  revision of it) the package declaration `pack-catalog.json` is the last root file of the layout, placed with
+  its SHA-256 as its item's digest and, when the zip no longer carries it, set aside as
+  `pack-catalog.json.old-<ms>` as the other root files are; a zip whose `pack-catalog.json` is
+  wrong in its business part against the zip's `bundle.json` and `schedule.json` is refused
+  `pack_invalid` caused by `standard_pack_root_invalid` (the file's error at its pointer), in the
+  plan, before the hold; `ui.json`, which `pack-catalog.json` replaced, is no root file of the
+  layout any more: a zip that carries it is refused as a member no layout knows, and every
+  placement sets an installed one aside as `ui.json.old-<ms>`; from 0.12.106 (#503 SPC-1, register
+  §1.567; [standard-pack-schedule.md](standard-pack-schedule.md), "Outcome keys a rule names") a
+  zip whose `schedule.json` names, in a member of any rule, held or not, a pool or a profile, an
+  outcome key of a rule that the rule's pack does not declare (its `control.json`'s
+  `entry_task_id`, that task's `resources/operations/<task>/task.json`, its `scheduling_outcome`
+  mappings) is refused `pack_invalid` caused by `standard_pack_rule_outcome_undeclared` (`path` the
+  zip's `schedule.json`, the member's `json_pointer`, `task_id` the rule, `package_id` its pack,
+  `outcome_key`), in the plan, before the hold, by the policy crate's one comparison (from 0.12.112,
+  Workflow #482 K1-C, then a rule's `feedback_stop` that names a key the pack's mapping declares
+  `"uncertain": true` is refused the same way, caused by `standard_pack_rule_stop_uncertain` with
+  the same values); since fix
+  round 1 a pack of such a rule whose files do not say what it declares is refused there too,
+  `pack_invalid` with `package_id`, `game` and `path` the file that does not say (the pack's
+  directory without a `control.json`, its `control.json` when it is no JSON naming its entry task
+  under `resources`, the entry task's document when it is missing, no JSON or holds a
+  `scheduling_outcome` that does not read), before the hold; the plan reads these from the zip
+  itself, a second reader beside the Runtime's metadata reader that `standard-pack check` runs,
+  both through the contract crate's declaration; no interface revision moves; from 0.12.145 (D2,
+  the coordinator's ruling of 12-08 on the Lab's gaps) the plan holds the variables the zip's packs
+  declare (each `control.json`'s `variables`, read by the contract crate's reader against its
+  `provides`; one that does not read counts none, its admission being the post check's) to each
+  other and to the zip's `goals.json` by the contract crate's `judge_root_variables`: the first
+  `variable_conflict` or `variable_out_of_limits` is `pack_invalid` caused by
+  `standard_pack_root_invalid` (`path` the pack's `control.json` below the zip, its
+  `json_pointer`, `game`, `package_id`), before the hold; `variable_cap_range`, which needs the
+  execution kernel's reading of caps, is the post check's (`standard-pack check`, which refuses
+  every problem of the root check of variables since that release);
   `alive [--wait]`
   is the watchdog's status of the root; `instance add <alias> …` (Workflow #421 INST-5, first
   slice; "Configuration, instances, packs and a fresh root", "Instances, the first slice") composes
@@ -1273,15 +1797,99 @@ The rescue face:
   records, as the input `bound`, the instances the running Runtime's status binds to the bundle's
   game, paused or not (those its hold is chosen from). The row `composition` of its `post_check`
   reads the catalog the Runtime's latest evaluation ran under. When the game's `schedule.json`
-  changes (placed, replaced or set aside) and `bound` is not empty, it waits, reading again every
-  500 ms, for a catalog other than the one read before the hold, within
-  `standard_packs.check_interval_ms` plus `install.hot.idle_wait_ms`: `pass` with `expected`
-  `new`, else `fail` with `waited_ms`. With `bound` empty it passes at its first read, `expected`
-  `unchanged` and `bound` `[]`: the workbench reads only the games of configured instances (a game
-  root no instance binds is never read), so no new composition comes. When the file does not
-  change it passes at its first read, `expected` `unchanged`, as before. A journal without `bound`
-  (an operation an earlier build began, resumed by this one) keeps the wait. A catalog that cannot
-  be read is `not_evaluated`, as before.
+  changes (placed, replaced or set aside) and `bound` is not empty, it compares rules digests
+  (Workflow #453 S5b, since 0.12.73; register §1.474; the coordinator's rulings of 11-18 on board
+  #453, not the owner's words). A catalog's hash carries the catalog version, the ledger's head
+  when the workbench composes, so it cannot be had beforehand; the rules digest, by which the
+  workbench decides whether a check activates a new generation (it stages one only when the digest
+  changed), does not move with the version.
+  - *Expected.* The checks run the live build's check-config of the live configuration with
+    `--install-root <root>`, as without a Runtime, for the expected digest alone: its result is
+    no row of these checks (fix round 1: a note of check-config that names the placed game and
+    that the running Runtime goes on with, such as a table's column past its date by the system
+    clock or a package's declaration that cannot be read, fails nothing here; the rows stay
+    `rerun`, `standard_pack_check` and `composition`). Its preview
+    `standard_pack_schedule.rules_digest` is the expected digest: the composition of the
+    installation as placed by the same composer over the same inputs as the workbench's (every
+    game of the configured instances, the daemon's own reading of the packages and the
+    subsystems), but the catalog version, which the digest does not cover
+    ([actingd-check-config.md](actingd-check-config.md)).
+  - *The Runtime's.* The rules digest of the generation its latest evaluation ran under: the
+    catalog it answers names a directory of its catalog store below the state root
+    (`policy\catalogs\generations\<hex>`), published once under that hash and never written
+    again, whose composition record `standard-packs.json` holds `rules_digest` (none for a
+    generation the workbench did not compose). The rescue module reads the daemon's own layout:
+    both take it from the contract crate's constants (`CATALOG_STORE_PATH`,
+    `CATALOG_GENERATIONS_DIRECTORY`, `STANDARD_PACK_COMPOSITION_RECORD_FILE` and its schema). A
+    record not found where the row looks gives no digest, so a layout that moved on one side only
+    could make the row `fail` (the wait ends with no digest read) or `not_evaluated` (a record it
+    cannot read), never a false `pass`.
+  - *The outcomes.* `expected` is `unchanged` when the expected digest is the one of the
+    generation read before the hold, else `new`. The row passes once the Runtime's digest is the
+    expected one, reading again every 500 ms within `standard_packs.check_interval_ms` plus
+    `install.hot.idle_wait_ms`: `pass` with `catalog_hash`, `catalog_before`, `expected` and
+    `rules_digest`, and with `expected` `unchanged` also `schedule_changed_rules_unchanged`
+    `true`, the file changed and the composition did not (a `schedule.json` whose only new rules
+    name held packages, which are not composed), at the first read; `fail` when the wait ends
+    first, with `catalog_hash` (the last read), `waited_ms`, `expected` and the three digests
+    `rules_digest_before` (the generation read before the hold), `rules_digest_expected` and
+    `rules_digest` (the last read). A catalog or a composition record that cannot be read is
+    `not_evaluated` with the failure.
+  - *No expected digest* (fix round 1; the coordinator's ruling of 11-18 on board #453). When
+    check-config gives no digest the row says why, with `catalog_before`, `expected` `unknown`,
+    `rules_digest_expected` `null` and the cause: `check_config`, the code of check-config's
+    outcome, and `problems`, its preview's `standard_pack_schedule.problems` as they are (`null`
+    without a preview), or, when check-config did not answer, `failure`
+    (`check_config_unanswered` of the placement, with the child's `pid` and the deadline's key, or
+    its cause). It **fails** only when the placed game is the cause: check-config's outcome
+    names the game (its value `game`), or its preview's composition is refused and its problems
+    name the game, each problem by its value `game`, judged as the row `check_config` judges them
+    without a Runtime: a problem naming the game (then also in `composition_problems`); a problem
+    naming no game, the composition refused as a whole, which composes the placed game too
+    (`composition_refused`); a `rule_id_conflict` recorded on another game, which cannot tell
+    whether the placed bundle caused it (`collisions`, `collision_cause` `not_told`). Anything
+    else is **`not_evaluated`**, not a failed row, as a catalog that cannot be read is: another
+    game's `schedule.json` refused (the preview as a whole then composes nothing, while the
+    workbench falls back for that game alone and goes on), a check-config refused for a reason
+    that names another game or none, one that did not answer, a configuration without `policy`.
+    The operation then ends as its other rows say: with them passing, done, its hold released.
+  - *check-config beside an activation* (C1, since 0.12.145; the coordinator's ruling of 12-08 on
+    the Lab's gaps, as its fix round 1 settled it). check-config reads the ledger and then the
+    State's active pointer without the daemon's lock; a generation the Runtime activates between
+    the two reads is read again in check-config's own preview, which answers the new generation
+    ([actingd-check-config.md](actingd-check-config.md)). The row knows no code of the Runtime's
+    for it: an answer without a digest is judged as above.
+
+  With `bound` empty it passes at its first read, `expected` `unchanged` and `bound` `[]`: the
+  workbench reads only the games of configured instances (a game root no instance binds is never
+  read), so no new composition comes. When the file does not change it passes at its first read,
+  `expected` `unchanged`, as before. A journal without `bound` (an operation an earlier build
+  began, resumed by this one) keeps the wait for a catalog other than the one read before the
+  hold, reading again every 500 ms within the same time: `pass` with `expected` `new`, else
+  `fail` with `waited_ms`. A catalog that cannot be read is `not_evaluated`, as before.
+
+  #503 PLACE-R (Runtime 0.12.107, register §1.569; this command is unchanged): a placement that
+  changes a package and not the composition is read by the Runtime after its scheduler workbench's
+  next check (the check runs once per `standard_packs.check_interval_ms`; the remedy table is built
+  again in the first evaluation after it that is not deferred), whatever this row
+  answers: beside the declarations the workbench reads itself, the remedy table (a provider's
+  parameters, their options and default) and the recognition maintenance packages' marks
+  ([remedies.md](remedies.md) section 7.1). The row does not wait for that check, so the
+  placement can answer before it.
+- **`place --check`** (C2, since 0.12.145; the coordinator's ruling of 12-08 on the Lab's gaps;
+  MCP `check`): only the checks of a bundle already in place. The plan is made as for a placement;
+  one that changes something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid`
+  (`unusable`, `<bundle>`, the bundle not being the one in place; `--check` until its fix round 1)
+  beside the plan, and with `--plan` the switch is `conflicting`. Otherwise
+  the checks after a placement run over the game root as it is, as the step `check` (`game`,
+  `checks`, `failed`), with no writer lock, no journal, no hold and no write: `rerun`, answered by
+  the plan itself, `standard_pack_check`, and with a Runtime `composition` (the catalog read now as
+  `catalog_before`, the schedule taken as unchanged, so never `schedule_changed_rules_unchanged`),
+  without one `check_config` and `composition` `not_evaluated`, as a placement while stopped. A
+  failed row ends the command `post_check_failed` (`count`, `game`), the rows also as `checks`;
+  else `install_command_done` with `installation_changed` false. Fix round 1: a row
+  `not_evaluated` proves nothing, so either top then also notes the caveat `check_not_evaluated`
+  (`game`, `count` and `names` those rows). The authorization is not read.
 - **`place` while the Runtime is stopped** (Workflow #453 S6, since 0.12.59; register §1.345; the
   coordinator's rulings of 11-13 on board #453, not the owner's words; fix 1 after the
   independent review). With no Runtime answering, `place` no longer refuses
@@ -1368,11 +1976,264 @@ The rescue face:
     does, as `install undo` or `install resume` (`owner_lock_held`, `runtime_running`,
     `processes_unreadable`); no status read comes first there, so a running Runtime is
     `owner_lock_held`. The `undo` and the `resume` of a placement begun with a Runtime are
-    unchanged.
+    unchanged. The `undo` of a placement, with a Runtime or without one, asks for no
+    authorization (Workflow #463 S3-2, since 0.12.64, does not change it): it restores the content
+    the placement replaced, so a package the placement made leave scheduling is scheduled again,
+    and no record says under which authorization. Since 0.12.69 (Workflow #463 S3-18) it says so
+    before, in its answer and on record ("The packages the undo of a placement makes enter or
+    leave scheduling", below), and still asks for none.
 
   The answer's steps are `plan` and `place`, with no `schedule`. While the operation is unfinished
   the watchdog stands aside (`pack_place` is off row 7a″'s pass list), so no Runtime starts on a
   half-placed game root; the next start reads the placed game root.
+- **The packages a placement makes enter or leave scheduling** (Workflow #463 S3-1, since
+  0.12.64; register §1.408; the coordinator's rulings on board #463, not the owner's words). A
+  placement is the act that enables: once a game root is placed, the workbench composes it and
+  dispatches every package a rule names and no hold keeps back. So the plan of `place` (its
+  `--plan` answer and the answer's step `plan`) says which packages enter or leave scheduling,
+  in its member `schedule_changes`, before anything is placed. It is read only: the plan
+  document, the plan id, the items and every check are as before, and nothing a placement writes
+  reads it.
+  - **The classification.** The packages of the bundle's game are classified on the installed
+    game root (`<standard_packs.root>\<game>` as it is: `bundle.json`, `pages.json`,
+    `interrupts.json`, `navigation.json` and `display-layout.json` read as every reader reads
+    them, the bundle's `maintenance` entries, and `schedule.json`; since fix round 2 each file
+    read as readiness reads a game root's file, at most 32 MiB) and on the zip's root (the same
+    files of the zip), each by the contract crate's own `standard_pack_maintenance_packages` and
+    `classify_standard_pack_packages`, the functions readiness calls. A side is **composed** when
+    its root holds a `schedule.json` that the contract crate's reader and the composer's own
+    reference check (`validate_standard_pack_schedule_references`: every rule's and every held
+    entry's package is a package of the root, every `server` a server of one) both take: the
+    workbench leaves a game root without `schedule.json` out of its composition, and a game whose
+    file its composer refuses keeps the rules of the active generation, which the plan does not
+    read ([standard-pack-schedule.md](standard-pack-schedule.md), "Unload", "Last good rules").
+  - **A package's part** on one side, `{state, reason?, reference?, roles?}`: `state` is
+    `scheduled` (named by a rule and not held), `held` (with the entry's `reason` and, when
+    written, its `reference`), `maintenance_role` (a role only), `unclassified` (in no set),
+    `absent` (not listed by that root's `bundle.json`: a game's first root, a pack the zip no
+    longer carries) or `unread` (below); on a root without `schedule.json` it is what the root
+    files say (`maintenance_role` or `unclassified`). `roles`, present only when there is one,
+    names the supporting parts the root files give it, in readiness's words (the vocabulary
+    `readiness_role`, [standard-pack-schedule.md](standard-pack-schedule.md), "Readiness"), each
+    found by calling `standard_pack_maintenance_packages` on the entries of one use, or on one
+    list, alone, and (since fix round 3) the plan's own word `prerequisite`, which is not one of
+    readiness's words: a layer of a prerequisite chain (below). The plan lists them in this
+    order: `startup`, `return_home`, `recognition` (the uses of its `bundle.json` `maintenance`
+    entry), `features` (`pages.json`), `edge`, `chain` (the edges and the recovery chain of
+    `navigation.json`), `handler`, `then_run` (the handlers and the `then.run` packages of
+    `interrupts.json`), `prerequisite`. A package held or scheduled that has a role is `held` or
+    `scheduled` with its `roles`; a package used only as a prerequisite keeps the state the
+    classification gives it (`unclassified`, say) with the role `prerequisite`. Workflow #482 P
+    (since 0.12.110): the classification, called with the prerequisites the side's packs name, sets
+    such a package apart as `prerequisite`, which the plan's states do not split from
+    `unclassified`: it stands `unclassified`, as before, and readiness's own word `prerequisite` is
+    given by readiness's rule, not the plan's chains.
+  - **The prerequisite chains** (since fix round 3). A pack's `control.json` may name, in
+    `prerequisite_package_id`, the package the host runs as a layer of the pack's runs
+    ([linear-steps.md](linear-steps.md), "Prerequisite packages"; the Lab's recorder writes it
+    from `requires`). On each side, from each package that is scheduled or holds one of
+    readiness's words, the plan follows that member as the host resolves it when a run is
+    prepared: the member of the `control.json` in the package's directory that the side's
+    registry (its `bundle.json`) gives, the package it names looked up in the same registry,
+    then that package's own, at most three layers (the execution kernel's
+    `MAX_PREREQUISITE_DEPTH`; the host refuses a fourth). Each layer reached holds the role
+    `prerequisite`; a package that holds only that role starts no chain of its own. A layer the
+    side's registry does not list, or one already in the chain, ends the chain and counts
+    nothing: the host refuses that run at preparation, which is another check's refusal, and the
+    plan says nothing of it; so does a `control.json` that is no JSON object or whose member is no
+    string (the package's admission refuses it). In that case, and with a fourth layer, the host
+    refuses the whole run while the plan still counts the package that starts the chain and the
+    layers before its end as used, so the lists hold more than what runs, as for a root the
+    composer would refuse (below). The installed side's `control.json` is read as
+    its root files are (at most 32 MiB), the zip's from its member
+    `packs/<directory>/control.json`. The rescue module does not link the host or the execution
+    kernel, and the contract crate has no reader of the member, so the plan reads it itself, with
+    the zip reader and the bounded file read it uses for the root files.
+  - **`packages`**: each package whose part or pack content changes, or that one of the lists
+    names, by package id, `{package_id, before, after, content?}`; `content` is the state of its
+    pack item (`new`, `replace`, `unchanged`), absent for a pack the zip no longer carries (its
+    folder stays in place; only `bundle.json` stops listing it).
+  - **`enters`** lists the packages that, by the schedule, the root files and the prerequisite
+    chains of the two sides, will be dispatched or used after the placement and were not before:
+    the sorted package ids `scheduled` after and not before, or holding a role after that they
+    did not hold before (`prerequisite` included), whichever root file or chain the role comes
+    from. Only a composed side counts: on a side that is not composed, and on an installed side
+    that could not be read, no package counts as scheduled or as holding a role, for `enters`,
+    `leaves` and `content_only` alike. So a lifted hold enters; a package that becomes the
+    prerequisite of a scheduled one enters, and the prerequisite of a held one does not; on a
+    game's first root, and over an installed root without `schedule.json`, every package the zip
+    schedules or gives a role enters; a zip without `schedule.json` makes nothing enter. A
+    package of a server to which no instance is bound is listed like any other: binding an
+    instance later needs no placement, so the authorization covers it now. The plan does not run
+    the composer: a root the composer would refuse for another reason than the reader's and the
+    reference check's (in its `read_game`: a member whose subsystem `requires` does not name, a
+    subsystem this Runtime does not name, a member only the composer writes, a `limited` that is
+    not `true` or sits on a maintenance rule, a realization, limited or fixed-value mark on a
+    rule of a maintenance-role package, a timeline event that invalidates the application update
+    fact; after it: a package another game's rules already name or an id two composed items
+    share, `rule_id_conflict`, and the compile of the joined catalog) is counted as composed, so
+    the lists then say more than will happen; for a game bound to an instance the placement's own
+    post check fails in that case (the composer leaves out a game no instance is bound to, and the
+    post check does not judge it), and a placement made while a Runtime runs keeps its hold. **`leaves`**: `scheduled` before
+    and not after, a role it held before and does not after (so every package used before leaves
+    when the zip carries no `schedule.json`, and a prerequisite leaves with the last package
+    whose chain reached it), or no longer carried by the zip (also one never scheduled).
+    **`content_only`**: a package the scheduler uses before and after in the same way and whose
+    pack is replaced (one used only as a prerequisite too). A package may enter and leave at once
+    (it loses its rule and gains a role). The plan of a bundle that changes nothing lists nothing
+    in any of the four.
+  - **`unread`**, present only when a side could not be read: `[{root, failure}]`, `root`
+    `installed` or `bundle`, the failure as a warning (`{outcome}`). A file of the installed root
+    that cannot be read, or one larger than the bound (`foreign_os_error`; `io_kind`
+    `file_too_large` for the bound; since fix round 3 a pack's `control.json` too, one the pack's
+    directory does not hold naming no prerequisite), or root files the reader refuses
+    (`standard_pack_root_invalid` at the file, its problem and pointer) leave every package of
+    that side `unread` without roles; a `schedule.json` that the reader or the composer's
+    reference check refuses
+    (`standard_pack_root_invalid` at that file, its problem and pointer; the plan itself checks
+    neither side's) leaves each package of that side `unread` with its roles. The zip's side is
+    unread only through its `schedule.json`: the plan refuses a zip whose other root files the
+    reader refuses. An unread installed side counts nothing before, so every package scheduled
+    or holding a role after enters, and `leaves` and `content_only` are not complete. With the
+    zip's side unread the answer carries `packages` and `unread` and none of the three lists:
+    what the scheduler uses after the placement is not known. Nothing is refused for it.
+- **The authorization a placement names** (Workflow #463 S3-2, since 0.12.64; register §1.409;
+  the coordinator's rulings on board #463, not the owner's words). The owner's rule is that
+  nothing enters normal scheduling without her explicit authorization, and the placement is the
+  act that enables. So a placement whose plan changes something names the authorization it acts
+  under and, one by one, the packages it enables; `place --plan` and the placement of a plan
+  that changes nothing (every item `unchanged`) need neither and read neither.
+  - **The parameters.** `--authorization <reference>`: the reference of the authorization (a
+    board comment's address, say), non-blank, at most 1024 bytes, no control character.
+    `--enables <package_id>`, repeated: every package of the plan's `enters`, once each (since
+    S3-1's fix round 3 also a package used only as a layer of the prerequisite chain of a
+    package scheduled or holding one of readiness's words), and absent when nothing enters. There is no default, no variable and no
+    switch that places without them.
+  - **The checks**, after the plan and before the hold, any pause and any write, once for both
+    paths (with a Runtime and while it is stopped), in this order, each refusal with `plan_id`
+    and `game`: no `--authorization`, or a blank one, is `install_command_refused`
+    `place_authorization_missing`; one longer than 1024 bytes or holding a control character
+    `actingctl_usage_invalid` (`unusable`, `--authorization`); a plan that answers no `enters`
+    (the zip's side unread: its `schedule.json` refused by the reader or the composer's reference
+    check, so the plan carries `packages` and `unread` and none of the three lists)
+    `place_enables_unknown`, the plan's `schedule_changes` beside the outcome, whose `unread` names
+    the refusal (`standard_pack_root_invalid` at the file): the packages the placement would
+    enable cannot be named. The plan alone decides this; the check reads only its answer. The
+    zip's other root files are refused `pack_invalid` in the plan already; an installed game root
+    that cannot be read refuses nothing, since a placement is how a broken root is repaired: it
+    counts nothing before, so its `enters` are every package scheduled or holding a role after.
+    Last, `--enables`, sorted, not exactly the plan's `enters` (a name missing, one too many, one
+    given twice, or any when nothing enters) is `place_enables_mismatch`, the answer's `expected`
+    (`enters`) and `given` (`--enables`), each sorted, beside the outcome. A caller without a
+    reference learns that first.
+  - **The record.** The `pack_place` journal's `inputs` gain `authorization` (the reference as
+    given) and `enabled` (the sorted list of the packages the placement enables, `[]` when none),
+    with a Runtime and without one; `op status <op>` shows them with the journal. A journal
+    an earlier build began has neither member: it loads and is resumed and undone as before, and
+    its authorization reads as not recorded, never as an empty one.
+  - **What the tool does not do.** It records an authorization and grants none: it does not judge
+    the reference, and never supplies one. `--enables` is the caller's statement that it knows
+    which packages it is enabling; the plan's `enters` is what the tool holds it to. A plan that
+    lists `enters` is not an authorization, and neither is a passed check.
+- **The packages the undo of a placement makes enter or leave scheduling** (Workflow #463 S3-18,
+  since 0.12.69; register §1.452; the coordinator's rulings on board #463, not the owner's
+  words). The `undo` of a placement restores what the placement replaced, so a package the
+  placement made leave scheduling (its rule removed, a hold added, a pack no longer carried) enters
+  again, and one the placement made enter leaves. The owner's rule is that no tool lets a package
+  enter scheduling by itself without the person seeing it; so the `undo` of a `pack_place`
+  operation says what it changes of scheduling, before, in its answer and on record.
+  - **The computation.** Before its first step (after the refusals it gives before it writes,
+    and, for a placement begun while no Runtime ran, under the writer lock and after the stopped
+    rule), the undo computes `schedule_changes` from the game root as it is to the game root as the
+    undo leaves it, by the placement plan's own judgement ("The packages a placement makes enter
+    or leave scheduling", above): the same classification of the same files, read as the plan
+    reads the installed game root, the side after the undo reading at each place the undo changes
+    what it leaves there, the kept `.old-<ms>` item that it puts back or nothing where it sets the
+    placed item aside and puts nothing back, by the rules of its `pack_item` steps it reverses (the
+    steps started or done; a place that holds neither the placed item nor nothing stays as it
+    is). Nothing is reversed or moved for it: the side after the undo is read where its files are
+    now. The game and its game root are those the operation's `post_check` step records.
+  - **What it answers.** `schedule_changes` has the plan's members with the plan's meaning:
+    `packages` (`before` is the game root as it is, `after` as the undo leaves it; `content` the
+    state of what the undo does to the pack: `retire` for a pack it sets aside with nothing put
+    back, `replace` for a kept pack put back over the placed one, `new` for a kept pack put back
+    where nothing is), `enters`, `leaves`, `content_only`, and `unread`, whose `root` is
+    `installed` (the game root as it is) or `undone` (as the undo leaves it). With the side after
+    the undo unread there is no list: `packages` and `unread` only, as in the plan. So the undo of
+    a placement that added two packs, each named by a rule, lists both in `leaves` and nothing in
+    `enters`; the undo of one that removed a pack's rule or held it lists that pack in `enters`;
+    the undo of one that only replaced a pack's content lists it in `content_only` alone.
+  - **The warnings**, each a note link of the answer's outcome (`outcome.causes`, relation
+    `note`; `install_caveat_noted` of `install_undo` with `game`), on the command line and through
+    MCP alike, exit 0, never a refusal: `undo_enters_scheduling` when `enters` is not empty, its
+    `names` those packages, sorted (the undo lets them enter scheduling, or take a supporting
+    role, again); `undo_scheduling_unknown` when the side after the undo could not be read, so no
+    list is answered, the failure of that side (`unread`'s `undone` entry) as its cause: what the
+    undo changes of scheduling is not known. One cause per word. The undo goes on as before in
+    both cases.
+  - **Before: `--plan`.** The rescue module's `undo <op> --plan` (the row's switch `plan`), for a
+    `pack_place` operation only (another kind is refused `actingctl_usage_invalid`, `unusable`,
+    `--plan`, once its journal is loaded and before anything else of its undo is judged;
+    the installer's own face, `actingctl install undo`'s until LAB-7, does not take the flag and
+    refuses it as unknown), judges what the undo judges before its
+    first write, the same refusals in the same order (for a placement begun while no Runtime ran,
+    its stopped rule), but takes no writer lock and writes nothing, as no plan form does; then
+    answers `install_command_done` of `install_undo` (`install_operation_id`,
+    `installation_changed` `false`, the warnings above as notes) with `operation_id`, `reverses`
+    (the steps the undo would reverse, in its order, each `{n, kind, target}`) and
+    `schedule_changes`: the lists the undo, run next on the same root, answers.
+  - **In the answer** of the undo done: `schedule_changes` as computed before its first step,
+    beside `operation_id` and `kept`, and the warnings above as notes of its
+    `install_command_done`.
+  - **An undo run again after it stopped** (fix round 1). Once the undo record is written, the
+    game root is half undone (the steps are reversed from the last, so a root file such as
+    `schedule.json` is put back before the packs), and computed again the lists would no longer
+    name what the undo lets enter. So nothing is computed again: an undo that goes on after it
+    stopped answers the `schedule_changes` its undo record holds, `{enters, leaves}` (both `null`
+    when they were not known), as `op status` shows it, and its warnings from it:
+    `undo_enters_scheduling` naming the recorded `enters` when not empty, `undo_scheduling_unknown`
+    when they are `null`, without a cause (the record keeps no failure; the first run's answer
+    carried it). Its plan form answers the same, and so does `op resume` of an undo that ended its
+    steps but whose `current.json` was not retired: its `schedule_changes` beside the outcome, the
+    warnings as notes of the undo's own `install_command_done`, which `op resume` links `related`.
+    An undo an earlier build began, whose record holds no `schedule_changes`, answers none and no
+    warning. Only the undo's first run, and the plan form before it, compute.
+  - **On record.** The journal's undo record gains `schedule_changes` `{enters, leaves}`, each the
+    sorted list, both `null` when they were not known, written with the record when the undo
+    starts (an undo that goes on after it stopped keeps the record it has, and answers it);
+    `op status <op>` shows it with the journal. A record without it (the undo of another kind, or
+    one an earlier build wrote) loads and is shown without it.
+  - **What it does not do.** It asks for no authorization and records none: whether the undo of a
+    placement must name an authorization, as the placement does, is the owner's to rule and is
+    open. What the undo reverses, its order, its refusals, its writer lock and stopped rule, and
+    the undo of every other kind of operation are unchanged.
+- **What the placements enabled** (Workflow #463 S3-15a, since 0.12.69; register §1.451; the
+  coordinator's rulings, not the owner's words). The one public read the rescue crate offers
+  another module, beside its rows (`crate::rescue::placements_enabling`, used by `actinglab
+  standard-pack status --installation`, [standard-pack-schedule.md](standard-pack-schedule.md),
+  "The installation's part"): for an installation located as the module's rows locate one and a
+  game root, first whether the game root is the installed one of its game (the configuration's
+  `standard_packs.root`, a relative one against the root, and the game below it, as `place` finds
+  one), else nothing more is read and the answer says so (`OtherRoot`, with the installed game root
+  where the configuration names one); then every journal by the journal's own reader, which stays
+  private and unchanged, and per package id the newest `pack_place` operation of that game that
+  finished (`finished_at_unix_ms`) with every `pack_item` step `done`, was not undone (an `undo`
+  record, begun or ended, excludes it) and not rolled back (a `rollback` record excludes it), and
+  names the package in its input `enabled`: its `authorization` as given, its `initiator`, its
+  `finished_at_unix_ms` and its operation id. A placement that ended before it placed an item (its
+  instances not idle in time) has its items `planned` and does not count; one whose check after
+  the placement failed placed them and counts. A journal an earlier build began names neither input
+  and enables nothing here. A journal that cannot be read is named (`operations_unread`) and hides
+  none of the others; the answer also counts the journals read. It writes nothing, starts nothing
+  and asks no Runtime; a root it cannot resolve is `install_command_refused` `state_invalid`, a
+  configuration it cannot read `config_unreadable`, an operations folder it cannot list that
+  listing's failure, each of the operation `install_status`. No journal, no write and no row of the
+  module changes. Fix round 1 (register §1.451, "Fix round 1"): the read is two calls, so that a
+  caller can start other work between them (`standard-pack status` starts its `actingd suspended`
+  there): `placements_enabling` checks the game root only, comparing it with the installed one as
+  written, then resolved (by `diagnose`'s one comparison of two directories, `lab-ops`
+  `diagnose::same_directory`), and answers `OtherRoot` or `Installed`; the journals are read by
+  `Installed`'s `placements()`, which answers the listing's failure.
 - **`vision manifest --provider cpu|directml` and `vision check`** (Workflow #453 S7, since
   0.12.60; register §1.355; [vision-model-folders.md](vision-model-folders.md), "The manifest";
   the coordinator's rulings on board #453, not the owner's words). Two read-only rows, `runtime`
@@ -1541,7 +2402,7 @@ The rescue face:
 - **Until LAB-6** a request the module sends to a running Runtime goes on the CLI channel with the
   CLI envelope, as `actingctl install`'s do.
 - **Journals across versions** (the coordinator's ruling of 2026-11-10, LAB-3 fix 1; no
-  `install-root` raise, component-interfaces.md covers the A/B roots only). An installer of
+  `install-root` raise). An installer of
   v0.12.47 or older does not read a journal the module wrote (its `initiator`, `one_way`, the
   kinds `config_replace` and `pack_place`; since 0.12.60, Workflow #453 S9, the kind
   `vision_place` and its step `vision_file`, which a build before 0.12.60 does not read either):
@@ -1583,9 +2444,9 @@ will run, **B** a placed bundle (the register's declared range) or a new one (it
 
 | Operation | Edges (all must pass; each a row of `edges`) |
 |---|---|
-| update, rollback | `ledger`: Rp.max ∈ R\*; R\*.max > Rp.max needs `--accept-ledger-one-way` (journalled; it closes later rollbacks by the same edge). `runtime-outcomes`: R\*.max ∈ I. `install-control`: I ∩ Rp and I ∩ R\*. `runtime-client`: I ∩ Rp and I ∩ R\*. `package`: every placed B.max ∈ R\* (unknown: the warning). `actingd-config`: C passes R\*'s check-config, and I's key table knows every key C names in the sections the configuration mechanism resolves. Each build's Runtime and Tools manifests declare equal `speaks`. |
+| update, rollback | `ledger`: Rp.max ∈ R\*; R\*.max > Rp.max needs `--accept-ledger-one-way` (journalled; it closes later rollbacks by the same edge). `runtime-outcomes`: R\*.max ∈ I. `install-control`: I ∩ Rp and I ∩ R\*. `runtime-client`: I ∩ Rp and I ∩ R\*. `package`: every placed B.max ∈ R\* (unknown: the warning). `actingd-config`: C passes R\*'s check-config, and I's key table knows every key C names in the sections the configuration mechanism resolves. Each build's Runtime and Tools manifests declare equal `speaks`. Since 0.12.80 (Workflow #429 RB-1): `requires`, R\*'s check-config names every subsystem the schedules a start of R\* would read require (`next_names_required`, a row only when it fails; "Subsystems the schedules require" above). |
 | config commit, restore | C passes the check-config of the build in `runtime\`. |
-| pack place | B.max ∈ the live Runtime's `package` and ∈ I's, checked before the layout; a bundle that carries `notices/` declares B.max ≥ 10 (`pack_invalid`, `notice_undeclared`); from 0.12.60 a bundle that carries `goals.json` declares B.max ≥ 12 (`pack_invalid`, `goal_undeclared`), from 0.12.61 ≥ 14 (`goals.json` version 2); and from 0.12.61 one whose packs declare `variables` declares B.max ≥ 14 (`pack_invalid`, `variable_undeclared`). |
+| pack place | B.max ∈ the live Runtime's `package` and ∈ I's, checked before the layout; a bundle that carries `notices/` declares B.max ≥ 10 (`pack_invalid`, `notice_undeclared`); from 0.12.60 a bundle that carries `goals.json` declares B.max ≥ 12 (`pack_invalid`, `goal_undeclared`), from 0.12.61 ≥ 14 (`goals.json` version 2), from 0.12.92 ≥ 28 (`goals.json` version 3); from 0.12.92 one that carries `goal-tables.json` declares B.max ≥ 28 (`pack_invalid`, `goal_tables_undeclared`); and from 0.12.61 one whose packs declare `variables` declares B.max ≥ 14 (`pack_invalid`, `variable_undeclared`). |
 | new | I ∩ R for `actingd-config` (Workflow #453 S4: `installer_meets_next`, before anything is written); R's check-config passes the first configuration (`write_config`). |
 
 An edge row is `{interface, check, result: pass | fail | warning, parties: [{party, source,
@@ -1595,7 +2456,7 @@ the source of each range and the ranges.
 ### UI edges (Workflow #429 A.4 a, R-15a, since 0.12.30)
 
 **U\*** is the UI that runs after the operation. Its ranges are the declaration its UI build
-carries: the UI repository's `crates/acui-setup/component-interfaces.json`, which the UI build
+carries: the interface repository's declaration file, which the UI build
 copies unchanged into its `BUILD-MANIFEST.json` as `interfaces`, read by the parse rules of
 [component-interfaces.md](component-interfaces.md) (all six v1 interfaces named; a declaration
 that breaks them is no U\*). A declaration that does not name `runtime-outcomes` counts as
@@ -1616,9 +2477,7 @@ Each row names every party of its check with the source and the range of its own
 declaration does not name ([0, 0]). A failed U\* edge counts in `interface_edge` like any other.
 `component-interfaces.md` defines no edge of the UI being replaced, so there is no such party.
 
-The update and rollback plans and the rollback gate's part 1 add these rows once a root carries a
-UI member: the release reader (R-15b) and the layout (R-15c) bring the UI build, and R-15d adds
-the rows. Until then a root has no U\*, and its plans hold no U\* row.
+A root has no U\*: the update and rollback plans and the rollback gate's part 1 hold no U\* row.
 
 ## Safety
 
@@ -1626,15 +2485,15 @@ the rows. Until then a root has no U\*, and its plans hold no U\* row.
 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
-| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image); a running `adb.exe` never changes |
-| with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop |
+| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image) and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
+| with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
 | `start` (INST-2) | stopped | unlocked | taken (or already held) + `run.lock` | configuration passes check-config |
 | `stop` (INST-2) | running | — | not taken alone; taken inside an update | its guards |
 | `new` (INST-6; the rescue row, Workflow #453 S4) | — (never started) | — | created | the root and the state root absent or empty folders; the build verifies; I ∩ R for `actingd-config` |
-| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens |
-| the rescue module's `instance add` (INST-5; Workflow #453 S3) | running (stop with hold; the new instance paused after the start), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config |
+| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens; running, the state disk at the soft line before the hold (#503 INST-DISK) |
+| the rescue module's `instance add` (INST-5; Workflow #453 S3; Workflow #513 B1-2) | running (stop with hold; the new instance paused after the start; or, when its dry run takes the one instance added, applied without a restart), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config; on the path with a restart, the state disk at the soft line before the hold (#503 INST-DISK; `instance device` too) |
 
 ### Locks and the watchdog
 
@@ -1656,12 +2515,20 @@ the rows. Until then a root has no U\*, and its plans hold no U\* row.
   unfinished `release stage` or `adopt` changes only `install\` and does not hold a start back
   (INST-1b-F fix round 1, review S1 F7); a `current.json` that cannot be read still does. The
   code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`);
-  every other kind stands aside. R-15c adds `prepare` and `clean` to the pass list; `convert` and
-  `restart` stay off it (design v4.1 §3.4; "The A/B layout" below). Workflow #453 S4's kind `new`
+  every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
+  only the release of its hold: every `pack_item` and its `post_check` `done`, its
+  `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
+  journal that cannot be read, or of any other shape, stands aside. Workflow #453 S4's kind `new`
   is off it too: a root `new` is building is not started (a watchdog before the kind reads the
   file as unreadable and stands aside as well).
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their
   own locks as their contracts say.
+- **`tools\actingwatch.exe` since Workflow #434 LAB-4.** It no longer speaks only through a command
+  line: it runs the watchdog's tick itself, so it reads the selection (`install\active.json`) and
+  the configuration it names itself and sends the Runtime `Health`
+  ([runtime-watchdog.md](runtime-watchdog.md), "Launcher"). Today no A/B root is in use, and a
+  single-location root replaces `runtime\` and `tools\` together, so actingwatch and the Runtime
+  it watches come from one release: no interface revision now.
 
 ### Running images
 
@@ -1685,7 +2552,15 @@ client to reconnect (the coordinator's ruling of 2026-11-12). The rows keep thei
 of the
 process that plans, matched by its process id (`<root>\tools\actinglab.exe` running the module),
 is renamed aside the same way and listed as `running.renamed_own`; another running
-`actinglab.exe` still refuses.
+`actinglab.exe` still refuses. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
+`tools\` or `runtime\`, by its file name and whoever started it (the Runtime starts one per
+screenshot, touch and application command of an iOS handset, the Lab one per listing), is renamed
+aside as an `actinglab-mcp.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
+caveat, no `mcp_clients_reconnect`. The premise, read from its own source: every command it takes
+ends by its own deadline (`--timeout-ms`, which every caller gives; the Runtime's are seconds, a
+gesture's at most its length and a margin), so the old image ends by itself. Only its name puts it
+on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
+its id do not change.
 
 ### The rollback gate
 
@@ -1699,7 +2574,9 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
 (v0.12.25); all four parts must pass (`rollback_gate_part`):
 
 1. `interface_edges`: the update edges with R\* the target and Rp the live build; the live
-   build's `ledger` max ∈ the target's range.
+   build's `ledger` max ∈ the target's range. (Since 0.12.80 the row `requires`
+   `next_names_required` is among them; failed, it refuses the plan first, "Subsystems the
+   schedules require".)
 2. `ledger_readability`: S0 is the ledger head the operation that installed the live build
    recorded (its journal's `s0.head`). The **target build's own** `actingledger --state-root
    <state> events --after <S0> --limit 1024` reads every page up to the head with exit 0; the
@@ -1770,6 +2647,156 @@ A failed gate leaves a forward fix only.
 
 The person's notice before a change (D0) is no guard; every plan prints the facts it needs.
 
+### The state disk before a restart (#503 INST-DISK, since 0.12.132)
+
+The coordinator's ruling after a production update stopped the Runtime on a state disk with about
+0.1 GB free: the files were swapped, and the Runtime's own capacity admission
+([capacity-admission.md](capacity-admission.md): below `capacity_thresholds.hard_bytes` a start is
+refused) refused the new build's start and the old one's alike, so the operation ended
+`runtime_start_failed` with no Runtime. An operation that stops the Runtime and starts it again
+looks at the state disk first.
+
+- **Which operations.** `update apply` and `rollback apply` with `--stop` (so the rescue module's
+  `deploy` and `rollback` while a Runtime answers), and the rescue module's `config replace`,
+  `config restore`, `instance add` and `instance device` on their path that stops a running
+  Runtime and starts it again. Not an apply without `--stop`, a swap or an `instance add` while no
+  Runtime answers, an `instance add` a running Runtime applies without a restart (Workflow #513
+  B1-2), `stop`, `start`, `place`, `vision place`, `undo`, `resume` (the operation began already),
+  a composite's automatic rollback, nor the Lab's `restart` (the start family's, not the
+  installer's).
+- **Where.** Before anything is paused, closed, swapped or journalled. An apply: under the writer
+  lock, once the plan is recomputed (after `plan_changed` and the `unchanged` answer), before the
+  rollback gate, the hold's reads and guards and the journal. The rescue module's swaps: after the
+  candidate's check-config and the writer lock, before the hold. `--detach` (the rescue module's
+  `deploy` and `rollback` while a Runtime answers; actingctl's, which needed `--stop`, until LAB-7) judges it
+  before it detaches, without the plan; the detached run judges it again.
+- **The plan.** `update plan --preview` and `rollback plan --preview`, the plan of an apply with
+  `--stop` (the rescue module's `deploy` and `rollback` plan so while a Runtime answers, `--plan`
+  included), judge it as the apply does, after the plan and before a rollback's gate, so a script
+  that reads the plan first knows. A plan that changes nothing (the target is the live build and
+  no file changes) reads nothing, as its apply answers `unchanged` and stops nothing.
+- **What is read.** The bytes free to the installer's process on the volume that holds the
+  configuration's `state_root`, read once per judgment by the Runtime's own capacity sampler (the
+  `host-metrics` crate's: the nearest existing ancestor resolved to its actual volume, junctions
+  and other reparse points followed, then that volume's free space for the caller, quotas
+  included).
+- **The line.** `capacity_thresholds.soft_bytes` of the root's `actingd.config.json`, read from
+  the file as actingd reads it, no Runtime asked: absent or `null`, the default 2147483648 (2 GiB);
+  otherwise both `hard_bytes` and `soft_bytes`, integers, no other member, `0 < hard_bytes <
+  soft_bytes`. A member actingd would refuse (its start refuses the file too) is `config_unreadable`
+  (`path` the file, `config_key` `capacity_thresholds`; a member that does not parse, its parse as
+  the cause), and no disk is read. The live file is read: a `config replace` or `config restore`
+  whose file moves the line is judged by the line in effect.
+- **Refusals.** Free space below the line: `state_disk_low` (`path` the state root, `free_bytes`
+  the bytes read, `limit_bytes` the line). A read that fails: `state_disk_unreadable` (`path`,
+  `limit_bytes`; the cause `foreign_os_error` with the sampler's step as `operation` and the OS
+  error number when there is one). A plan's refusal carries the plan, as its other refusals do; the
+  rescue module's answer the steps so far (`stage` for `deploy`, `check_config` for a swap).
+  Nothing is paused, closed, swapped or journalled; a staged candidate's part stays, as after any
+  refusal before the operation opens. Not a guard: no `--ack-guard` passes it, and the rescue
+  module, whose guards only report, refuses with it all the same.
+- **Where it may differ from the Runtime's admission.** The installer reads the state root's
+  volume alone; the Runtime also samples its installation folder and its Artifact folders, which
+  may lie on other volumes. It reads as the installer's account, the Runtime as its own (a
+  per-user quota may differ). It holds to the soft line, the Runtime's start to the hard one: the
+  margin is what the operation itself writes before the start (an update's staged and kept program
+  files lie on the root's volume, which may be the state root's) and what others write meanwhile.
+
+### What an update keeps (#503 INST-KEEP, since 0.12.133)
+
+The coordinator's work order after a root kept every build it had installed and every program file
+its updates had renamed aside until the state disk was full and the Runtime could not start; fix
+round 1 (0.12.133 still), the coordinator's rulings of 2026-12-04 after its review. An update that
+succeeded ends with the step `prune`. Its two limits, 10 kept builds and the renamed program files
+of 2 operations (the update's own and the newest before it), are constants of this contract, not
+configuration keys; no interface revision changes.
+
+- **When.** Once every other step of an `update apply` is done and no automatic rollback began: in
+  a composite after the start, the post-start checks and, when it is planned, the release of the
+  hold; in an update without `--start` after `record_state`. It is journalled when it is reached,
+  not with the plan, so an update refused, interrupted or rolled back has none and removes nothing;
+  `resume` runs it again from the disk; `undo` reverses nothing of it (nothing it removes is one an
+  undo reads). A `rollback apply` has none: the next update prunes. The rescue module's `deploy`
+  runs it inside its apply, before its own `alive`, and without a running Runtime its apply is an
+  update without `--start`. So it does not wait for a confirmed start of the build: not in an update
+  without `--start`, not before the rescue module's `alive`, and a post-start check that only
+  mismatches (`post_check_mismatch`) counts as passed. The builds it keeps whatever their rank and
+  the renamed files it keeps whatever the clock (below) leave the rollback to the build replaced and
+  the undo of the update possible after any of these.
+- **Stopped while it runs.** A process ended while the step runs, or a journal that cannot be
+  written, leaves the update unfinished: `current.json` names it, the watchdog and a manual start
+  (the Lab's `restart`) do not start the Runtime, and every other installer command refuses
+  `operation_unfinished`, until `install resume` runs the step again from the disk and ends the
+  update (or `install undo` undoes it). The step keeps that window short: a build's folder is set
+  aside by one rename before it is removed.
+- **Kept builds.** The listing is `state.json`'s `builds`, an entry appended when its build is kept
+  (`release stage`, `adopt`, `new`); a build is kept when its entry and its folder
+  `install\builds\<commit>` are both there. An entry whose folder is gone is dropped from the
+  listing, the caveat `build_folder_missing` (`count`, `names` the commits); it is no rollback
+  target and no error. An entry whose name holds no folder is left as it is with its entry
+  (`prune_item_failed`, the cause's `io_kind` `not_a_directory`) and takes no rank. Of the others
+  the 10 listed last stay (the listing's order, not the clock of the operation an entry names), and
+  beyond them the live build, the build it replaced (the rollback target, the one the gate passes
+  toward), and the live build of the state before the live build's operation with the build that
+  one replaced (what an undo of that operation makes live, and then its rollback target). Every
+  other folder is set aside first, renamed `install\builds\<commit>.pruning-<ms>` (`<ms>` the
+  update's, or the first free one after it), its entry dropped once the renames are done, then the
+  folder set aside is removed; one not wholly removed keeps that name (`prune_item_failed`),
+  `install leftovers` lists it, and the next update's `prune` removes it, as it removes every
+  `<commit>.pruning-<ms>` folder it finds. A build's own name is free again at once. While
+  `install\` or `install\builds\` is a junction or another reparse point, is no folder or cannot be
+  read, no build is set aside, nothing of `install\builds\` is removed and no entry is dropped
+  (`prune_build_linked` or `prune_item_failed`, `path` that folder). An entry whose commit is not
+  40 lowercase hex digits, and any other folder of `install\builds\`, stay as they are. An undo of
+  the update writes the listing back as it was before it; an entry whose folder the update removed
+  is then dropped by the next update.
+- **Renamed program files.** `<file>.old-<ms>` and `<file>.rolledback-<ms>` (`<file>` not empty,
+  `<ms>` 1 to 20 decimal digits alone), plain files directly in `runtime\` and `tools\`, not in
+  their subfolders; a program folder that is a junction or another reparse point, or no folder, is
+  not read and its files stay (`prune_build_linked` or `prune_item_failed`, `path` the folder). A
+  file belongs to the newest journalled operation that began at or before its `<ms>`: an update's
+  `.old-<ms>` is its own (`op-<ms>`), an undo's or an automatic rollback's `.rolledback-<ms2>` the
+  operation undone or rolled back; a `<ms>` before the first journal is an operation of its own.
+  Whatever the clock, the files of the update itself stay, those of every operation whose `<ms>` is
+  not before the update's (a clock set back), and those of the operation that installed the live
+  build; of the operations before the update, the files of the newest that left any stay too, and
+  every other one is removed. An undo reverses only the last operation, from that operation's own
+  `.old-<ms>`, and a rollback copies from a kept build, so neither reads a file removed. A deploy
+  kit's 14-digit stamp (`yyyyMMddHHmmss`) reads as a time after every operation, so such a file is
+  never removed.
+- **Never touched.** Any other name (`.abandoned-`, `.prev-`, `.new-<ms>.part`,
+  `current.json.finished-`, a stamp that is not digits alone), any other file or folder of the
+  root, of `install\` or of `install\builds\` (but a build's folder and `<commit>.pruning-<ms>`
+  above), the state root, the ledger.
+- **What stays, noted, the update done.** A build folder, or one set aside, that is or holds a
+  junction or another reparse point, read without following one (`prune_build_linked`, `path` the
+  point, `commit_sha`); an item a running process's image is or lies below, by the process probe of
+  "Running state" (`prune_item_held`, `path`, `commit_sha` of a build); an item whose removal, or a
+  read it needed, fails (`prune_item_failed`, `path`, the OS failure as the cause; a build's folder
+  whose rename fails keeps its name and its entry, which the next update tries again); every item
+  while that probe fails (`prune_unprobed`, `count` the items left, its failure as the cause: none
+  is set aside). The probe runs only when there is something to remove. Each is a `note` of the
+  update's done: the update stands, exit 0.
+- **The record.** The step's evidence holds `keep_builds`, `keep_operations`, `protected`,
+  `builds_removed` (set aside, their entries dropped unless the listing's write failed, noted),
+  `builds_unlisted`, `folders_removed` (the folders set aside that were removed, an earlier
+  update's included), `files_removed`, `left` (each `{path, why: held | failed | linked, commit,
+  failure}`) and `unprobed` (`{count, failure}` or `null`). Each list but `protected` (at most six
+  builds) holds its first 64 items, and `<list>_total` its length when it is longer;
+  `build_folder_missing`'s `count` is all the entries dropped, its `names` the first 64, and a note
+  is made of each item `left` holds. `install status --operation` answers it, the notes are read
+  from it (a resumed update answers them too), and the update's answer has no new member. `install
+  leftovers` lists what stayed.
+- **Older installers.** An installer before 0.12.133 does not read the journal of any update that
+  succeeded with one from 0.12.133 on: the step `prune` is unknown to it. So after an update to a
+  build before 0.12.133 (a downgrade), the root's own installer refuses `install undo` of it,
+  `install status --check-rollback` and the rollback gate (it cannot read the operation that
+  installed the live build); and an undo of an update from such a build that stopped once `tools\`
+  held that build's programs again leaves an installer that cannot `install resume` or `install
+  undo` it. Run those commands with the installer of a kept build of 0.12.133 or later, below
+  `install\builds\<commit>\`: an update keeps the build it installed and the build it replaced
+  whatever their rank. The journal's shape does not change for older readers.
+
 ### Secrets, identifiers, digests
 
 The salt never leaves the configuration file and the candidate. The rescue module's `new`
@@ -1815,13 +2842,21 @@ any other schema (`state_invalid`).
 
 The Lab's rescue module (LAB-3) adds two members after `installer`, which `actingctl install`
 (deleted by LAB-7) never wrote: `"initiator": "<word>"` (lab-two-entries.md §4.1) and `"one_way": true` (a one-way
-ledger edge it applied; absent otherwise); its undo record carries `"initiator"` too. Kinds
+ledger edge it applied; absent otherwise); its undo record carries `"initiator"` too, and
+(Workflow #463 S3-18, since 0.12.69) the undo record of a `pack_place` operation
+`"schedule_changes": {"enters": [...] | null, "leaves": [...] | null}` ("The packages the undo of
+a placement makes enter or leave scheduling"; absent in a record of any other kind and in one an
+earlier build wrote). Kinds
 `config_replace` and `pack_place` are the module's, and (Workflow #453 S4) `new`, whose inputs
 record the build, the folder it is copied from, the state root and the options, never the salt;
 its `record_state` step's undo sets `state.json` aside (there is no previous state); and (Workflow
-#453 S9, since 0.12.60) `vision_place` with its step `vision_file`. An older reader that refuses
-unknown members does not read such a journal; `install-root` does not change (lab-two-entries.md,
-open point 5).
+#453 S9, since 0.12.60) `vision_place` with its step `vision_file`, and (Workflow #513 B1-2, since
+0.12.132) the step `apply_change` of a `config_replace` ("Without a restart"), and (#503 INST-KEEP,
+since 0.12.133) the step `prune` that ends an update that succeeded ("What an update keeps"). An
+older reader that refuses unknown members does not read such a journal; `install-root` does not
+change (lab-two-entries.md, open point 5). Every update that succeeds with an installer of 0.12.133
+or later journals `prune`, so an installer before it reads none of them; "What an update keeps",
+Older installers, says which installer to run then.
 LAB-3 fix 1: the evidence of the module's `pause` step carries `"own_pauses": {"reason",
 "owner_epoch", "revisions": {"<alias>": <revision>}}`, the pauses it set; with the step's
 `drained` it names the instances the module's release may hand back, matched by reason and alias
@@ -1868,6 +2903,15 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `create_state_root` | Workflow #453 S4 (`new`): the state root's folder is there | create it | the folder → `<folder>.rolledback-<ms2>` when the operation made it |
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
+| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, done unchecked; the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
+| `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
+
+Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
+is absolute (the private binding file of `instance add --handset` and `instance device`, outside
+the root) names that path as it is; a relative one is below the root, as before. Workflow #513
+B1-H2 (since 0.12.134): the `apply_change` of an Android handset added without a restart names
+the binding file's swap too (`bindings_swap`, before the configuration's), which a refused apply
+puts back after the configuration's ("An Android handset without a restart").
 
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
@@ -2071,1061 +3115,6 @@ form was:
     the snippet and carries the warning `install_caveat_noted` (`install_caveat`
     `mcp_entry_not_placed`, the program as `path`), a `note` of its outcome and its `warnings`.
 
-## The A/B layout (Workflow #429 R-15b, frozen; built by R-15c to R-15e)
-
-The formal A/B layout of an installation root and the protocol that writes it. The frozen design
-is `rd-1031/design-r15b-ab-v4.1.md` (sha256 `36ed6a98…2eaca`), frozen in #429 comment
-6541651601 on Alice's rulings 131 (the clean) and 132 A (the conversion), #429 comment
-6539887801; the UI channel reviewed it from v1 to v4.1. This section is the contract; where it
-abbreviates, the design section named in brackets decides. A change after the freeze goes by the
-bump rules of `install-cli` and `install-root` ([component-interfaces.md](component-interfaces.md)).
-
-**Status (since 0.12.35).** R-15b ships this text, the contract crate's `InstallSelectionV2` and
-`InstallSlotDocument` (parsed and checked, read by nothing yet), the release reader's UI side
-("Release verify and stage") and the registry of codes and words at the end of this section.
-R-15c builds the slot material, the slot locks, `install-state` v2, the readers of selection v2
-and the fixed entries ([stable-entry.md](stable-entry.md)); R-15d the fresh root, the
-activation, update, rollback, undo, resume, the clean, `install restart` and the read face; R-15e
-the bootstrap and the conversion of a single-location root. Until a root is converted it stays
-single-location and nothing here runs on it. Since Workflow #434 LAB-7 (0.12.64) deleted
-`actingctl`, the installer this frozen design names (its commands, an installer's program in
-`install\installer.json`) is the Lab's rescue module and its `tools\actinglab.exe`: a command form
-below is the installer's, which a person runs as its rescue row where one is served (the rows of
-"The Lab's rescue module"); `prepare`, `convert` and `clean` are planned rows not served yet, and
-`install restart` is not built (the rescue row `restart` stops and starts the Runtime of the root;
-it is not this design's `install restart`).
-
-### Root, slots and root-fixed items (design §2.1, §2.2)
-
-```text
-<root>\
-  actingd.config.json              the one file configuration (never in a slot)
-  runtime\<name>.exe               fixed entries: copies of the console forwarder (stable-entry.md)
-  ui\<name>.exe                    fixed entries: copies of the graphical forwarder
-  tools\actingwatch.exe            root-fixed: the watchdog launcher (the task's action)
-  tools\platform-tools\…           root-fixed: adb (pinned 37.0.1; its server runs from here)
-  mcp-entry\g1\, g2\, state\       root-fixed: the MCP entry's generations
-  A\  B\                           the program slots: SLOT.json and the members
-     runtime\…, tools\…, ui\…      each a member's whole zip content with its BUILD-MANIFEST.json
-  install\
-     writer.lock  slot-A.lock  slot-B.lock
-     active.json                   the one active selection (install selection v2)
-     selections\sel-<ms>.json      every selection written, immutable
-     state.json                    install-state v2 (register and mirror)
-     current.json  operations\op-<ms>.json (install-operation v2)
-     operations\op-<ms>.attempt.lock, .attempt-<n>.json, .attempt-<n>.spawn.json
-     health\runtime-<sel>.json, health\ui-<sel>.json      the two halves of a health confirmation
-     installer.json                the installer list and the recovery UI (install-cli 1)
-     entry-failures.log, entry-failure-last.txt           the entries' fixed log and fallback
-     builds\<commit40>\{runtime,tools,release.json}       kept Runtime/Tools builds
-     ui-builds\<commit40>\{ui,release.json}               kept UI builds (release stage, R-15b)
-     slot-<X>.new-<ms>.part\       a slot being assembled
-     cleaning\<item>-<ms>\         material moved aside for the clean
-     candidate\                    the configuration candidate (INST-3)
-  watchdog\  state\  packages\  …  unchanged
-```
-
-- An A/B root is marked by `install\active.json`; it has no `runtime\BUILD-MANIFEST.json`, so the
-  two marks never hold together.
-- **A slot** is the three members' whole content and its `SLOT.json`: the Tools are in the slot,
-  so one pointer change switches the Runtime, its paired Tools and the UI, and a rollback only
-  writes the pointer back. The **root-fixed items** are a fixed list: the entries,
-  `tools\actingwatch.exe`, `tools\platform-tools\**` and `mcp-entry\g<N>\`. They only move
-  forward and never follow a rollback; each keeps its own protocol version (the launcher's command
-  line, the adb pin, `entry_protocol` and the generation folder, the entries' `install-selection`
-  range). Candidate Tools whose `platform-tools` bytes differ from the root's refuse
-  `platform_tools_changed`: changing adb is a planned event, and Tools never stops the adb server.
-- **`tools\actingwatch.exe` since Workflow #434 LAB-4.** It no longer speaks only through a command
-  line: it runs the watchdog's tick itself, so it reads the selection (`install\active.json`) and
-  the configuration it names itself and sends the Runtime `Health`
-  ([runtime-watchdog.md](runtime-watchdog.md), "Launcher"). A root-fixed actingwatch that only
-  moves forward therefore meets an older Runtime's slot after a rollback: R-15c/d (the A/B root)
-  must add a version-range check for it (the `install-selection`, `actingd-config` and
-  `runtime-client` ranges it speaks against the selected slot's) before an A/B root runs it. Today
-  no A/B root is in use, and a single-location root replaces `runtime\` and `tools\` together, so
-  actingwatch and the Runtime it watches come from one release: no interface revision now.
-
-### Install selection v2 and the slot document (design §2.3 to §2.6)
-
-```json
-{"schema_version": "actingcommand.install-selection.v2",
- "selection_id": "sel-1730352000000", "generation": 3, "slot": "A",
- "slot_document": {"path": "A/SLOT.json", "sha256": "<64 hex>"},
- "members": {
-   "runtime": {"repository": "<owner>/<name>", "commit": "<40 hex>", "tag": "v0.12.34", "manifest_sha256": "<64 hex>"},
-   "tools":   {"repository": "<owner>/<name>", "commit": "<40 hex>", "tag": "v0.12.34", "manifest_sha256": "<64 hex>"},
-   "ui":      {"repository": "<owner>/<name>", "commit": "<40 hex>", "tag": null,      "manifest_sha256": "<64 hex>"}},
- "made_by": "op-1730352000000"}
-```
-
-Every failure has its registered code (the contract crate, `InstallSelectionV2::from_json`):
-
-- 1 byte to 16 KiB, else `install_selection_size_invalid`; JSON of exactly this shape (an
-  unknown, missing or mistyped member, a slot other than `A` or `B`), else
-  `install_selection_json_invalid`;
-- `schema_version` exactly `actingcommand.install-selection.v2`, `selection_id` `sel-` and 1 to 20
-  digits, `generation` at least 1, `made_by` `op-` and 1 to 20 digits, else
-  `install_selection_v2_invalid`; a writer also checks the generation is 1 for a root's first
-  selection and the baseline's plus 1 after it (`validate_successor`, the same code);
-- `slot_document` a valid file reference (`invalid_install_file_reference`) whose path is
-  `<slot>/SLOT.json` (`install_slot_document_mismatch`; it replaces v1's `<slot>/MEMBERS.json`);
-- every member: `repository` `owner/name`, `commit` 40 lowercase hex digits, `manifest_sha256` 64,
-  `tag` `null` or 1 to 128 visible characters, else `install_member_identity_invalid`;
-- the pairing: `runtime` and `tools` have the same `repository` and `commit`, else
-  `install_member_pairing_mismatch`. The UI has its own commit; which UI works with which Runtime
-  is decided by the interface edges, never by a pair table.
-- v2 has no `config`, no `provider` and no `install/generations/` rule: the configuration is
-  `<root>\actingd.config.json`, whose online values stay the Runtime's (`host.config_overrides`).
-  Updates, rollbacks and the clean never change that file.
-
-A reader that fixes a process's selection (design §2.3): parses it and takes the slot's shared
-lock; reads `<slot>\SLOT.json` (at most 64 KiB) and checks its SHA-256; checks the document's
-slot and members equal the selection's (`InstallSlotDocument::matches_selection`,
-`install_slot_document_mismatch`); reads the three members' `BUILD-MANIFEST.json` and checks their
-SHA-256, `repository` and `commit_sha`. Files are hashed one by one only when a slot is assembled,
-by `install status --verify`, before a commit, and by an entry for the one program it starts.
-
-`<slot>\SLOT.json` (`actingcommand.install-slot.v1`, `InstallSlotDocument::from_json`): 1 byte to
-64 KiB and exactly the shape (`install_slot_document_invalid`), `schema_version` and
-`prepared_by` (`op-<ms>`, the same code); each member is the selection's identity plus `source`
-(`install/builds/<commit>/runtime` or `/tools`, `install/ui-builds/<commit>/ui`, of the member's own
-commit), `files` (at least 1) and `bytes` (`install_member_identity_invalid`); the pairing as
-above. `prepare` writes it into the slot's `.part` once; a slot's content is never changed in
-place, only retired whole and replaced.
-
-The member versions: a kept build's `release.json` names the tag of its facts, `null` for a local
-build; the UI's kept builds come from `release stage` of a UI release into `install\ui-builds\`.
-
-### Slots: copies, occupancy and their states (design §2.8, §2.9)
-
-- `prepare` copies the members from `install\builds\<c>\` and `install\ui-builds\<u>\` into
-  `install\slot-<X>.new-<ms>.part\` (each file flushed), writes `SLOT.json` and checks every file;
-  `apply` moves the target slot's old content into `install\cleaning\slot-<X>-<ms>` and renames the
-  part `X`. No hard link and no build reference: a slot is a private copy, and the kept builds stay
-  the untouched source of every update and rollback.
-- **Occupancy**, three layers, any one refusing `slot_occupied` before any change: the slot lock's
-  exclusive take, the processes whose image lies under `<root>\X\` (CIM), and the rename of the
-  folder (OS error 5 or 32). The refusal lists `occupants [{pid, image, kind, pinned_selection?}]`
-  (`kind` of `install_occupant_kind`) with `needs_person` `close_slot_occupants`; nothing is ever
-  ended. Occupancy is reckoned at plan and again at apply and is not in `plan_id`; only the
-  members' part of `requires_stop` is. Only the Runtime this apply stops may occupy it: then the
-  placement comes after the close.
-- The active slot is never prepared (`slot_is_active`).
-- The other slot is in one state of `install_slot_state` (status `slots.<X>.state`):
-
-| state | what | placing new material |
-|---|---|---|
-| `empty` | no slot folder (the usual state after a clean) | the part is renamed in |
-| `previous` | holds `state.previous` while the active selection's health confirmation is incomplete | refused `previous_slot_unconfirmed` (`values.missing` the halves), nothing changed; `next` by the table of "install restart and the next step" (131: until it is confirmed the old slot is the way back) |
-| `cleanup_pending` | confirmed, waiting for its occupants | by the three layers; once free it moves into `install\cleaning\` and the part comes in |
-| `prepared_left` | a verified candidate an undo left in place | the same |
-| `cleanup_failed` | the clean could not empty it | refused `slot_not_clean` while its folder exists (`needs_person` `remove_unlisted_files`, `next` `clean`); leftovers only in `install\cleaning\` do not block |
-| `unrecognised` | no `SLOT.json`, or unreadable or not matching | refused `slot_unrecognised` (`needs_person` `inspect_slot {slot}`) |
-
-- **Updates of the UI alone in a row** (design §2.9): the first does not stop the Runtime, which
-  then runs from the old slot Y (`runtime_on_previous_slot`, Y `previous`); `install restart`
-  writes the Runtime half and the UI half follows (UI-2d's own confirmation, before it a person's
-  `--via cli`); the clean empties Y, and the second update goes into Y without a stop; a third
-  goes back into X. Passing `--stop --hold <reason> --start` on the first stops only once. Until
-  both halves are confirmed any update into Y, a Runtime deploy too, is refused
-  `previous_slot_unconfirmed`.
-
-### install-state v2 (design §2.10; private, `install-root` 1)
-
-`actingcommand.install-state.v2` holds `layout: "ab"`, `root_format` (the `install-root`
-revision of the root's private files), `active` (a mirror of the pointer: id, generation, the
-SHA-256 of its bytes), `previous` (the selection the active one replaced, with
-`rollback_material {state: available | unavailable, reason, cleaned_by}`), `slots`, `cleaning`,
-`builds`, `ui_builds`, `entries`, `root_fixed`, `packs` and `config_sha256`. `install\active.json`
-is the one authority: a mirror behind it is the caveat `state_behind_selection`, a plan refuses
-`state_selection_mismatch`, `resume` rewrites it. The health confirmation is not in it (the files
-of `install\health\`). `update apply`, `rollback apply` and `convert apply` commit a newly written
-selection (a new id, generation plus 1), so its health confirmation starts again; an automatic
-rollback and an undo write the baseline's bytes back and keep its id.
-
-### Commands (design §3.1; frozen by R-15b, built by R-15c to R-15e)
-
-```text
-install release stage --root <r> --dir <d> [--facts <f>] [...] [--client-ref <t>] [--detach]
-install prepare   --root <r> [--build <c>] [--ui-build <u>] [--to-selection <sel>] [--client-ref <t>] [--detach]
-install update   plan  --root <r> --prepared <op> [--preview] [--accept-ledger-one-way] [--hold <reason>]
-install update   apply --root <r> --prepared <op> --plan <id> [--stop --hold <reason> [--known-pause A=R]... [--start]] [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install rollback plan  --root <r> --to-selection <sel> [--prepared <op>] [--preview] [--hold <reason>]
-install rollback apply --root <r> --to-selection <sel> [--prepared <op>] --plan <id> [as update apply]
-install convert  plan  --root <r> --ui-build <u> [--preview] [--hold <reason>]
-install convert  apply --root <r> --ui-build <u> --plan <id> --stop --hold <reason> [--known-pause A=R]... [--start] [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install clean    --root <r> [--ui-confirmed <sel> --via ui|cli] [--client-ref <t>] [--detach]
-install restart  --root <r> [--hold <reason>] [--known-pause A=R]... [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install undo     --root <r> --operation <op> [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install resume   --root <r> --operation <op> [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install start    --root <r> [--ack-guard <id>]... [--client-ref <t>] [--detach]
-install stop     --root <r> --hold <reason> [...] [--client-ref <t>] [--detach]
-install release-hold --root <r> --reason <reason> [--player-hold-verified <alias>=<hold_id>]... [--client-ref <t>] [--detach]
-install status   --root <r> [--operation <op> | --client-ref <t>] [--hold <reason>] [--check-rollback] [--verify] [--light] [--entry-failures-after <cursor>]
-install leftovers --root <r>
-install new      --root <new> --build <dir> --ui-build <dir> [--facts <f>]... [--local-build] [...] [--client-ref <t>] [--detach]
-```
-
-- `--prepared` names a finished `prepare` whose `.part` is still there and verifies; the plan id
-  covers the part's `SLOT.json` SHA-256. `rollback --to-selection` names only `state.previous`; a
-  slot of it still intact needs no `prepare`; one cleaned or not intact refuses
-  `rollback_material_unavailable` ("The read face", `rollback`).
-- **One undo:** `install undo --operation <op>`, a conversion's too. A `clean` is never undone
-  (`clean_irreversible`).
-- **On an A/B root** `--detach` and `--ack-guard` no longer need `--stop`; `--hold`, `--start`
-  and `--known-pause` still come only with `--stop`. A single-location root keeps today's rule.
-- **Every changing command takes `--detach` and `--client-ref`**; the read-only commands
-  (`plan`, `status`, `leftovers`, `guards`) do not. `--client-ref` is 1 to 64 of
-  `[A-Za-z0-9._-]`, journalled, returned and never interpreted.
-- **Read-only `--hold`** (v4.1): `update plan`, `rollback plan`, `convert plan` and `status` take
-  `--hold <reason>`, checked as apply's `--hold`, only to compute the forms; it changes nothing and
-  is not in `plan_id` (the precedent is `install guards --for stop --hold`). The read-only commands
-  take no `--known-pause`: which to name is what the forms say.
-- **`--known-pause` and `--hold` never share a reason:** a command whose `--known-pause
-  <alias>=<reason>` names its own `--hold` answers `actingctl_usage_invalid` and does nothing (as
-  today). A pause of that reason is the operation's own (a failed step kept it), taken over by the
-  `pause` step; no form lists it and no `next` puts the two together.
-- **`release-hold` per instance:** an instance whose player hold is not verified is released only
-  by `--player-hold-verified <alias>=<hold_id>`, the `hold_id` equal to the hold read at that
-  moment, else refused.
-- **`install new --local-build`** takes, as `release stage --local-build`, an exact-commit CI
-  build without facts (`tag` null, `release.json` `local_build: true`, journalled): for test roots
-  and rehearsals only; production converts, never builds a new root.
-- A single-location root keeps `update` and `rollback` until its conversion; after the code for
-  them is removed (a later slice) it answers `layout_single_convert_first`.
-
-### The forms (design §3.1)
-
-`update plan`, `rollback plan` and `convert plan` answer `apply_form`; `status` answers
-`restart_form` and `start_form` whenever `next` or `cleanup.next` holds `restart` or `start`, and
-so do the answers that leave the Runtime on the previous slot or stopped. The UI builds its
-buttons only from the forms, `next`, `actions`, `cleanup.next` and `needs_person`, never from a
-guard's `values`.
-
-```json
-"apply_form": {"requires_stop": true, "allows_detach": true, "keeps_hold_after_start": true,
-  "hold_reason": "acsetup_update", "required_acks": ["instructions_dropped"],
-  "required_known_pauses": [{"alias": "inst-3", "reason": "<another party's reason>", "revision": 1}],
-  "blocked_by": [{"guard": "player_holds", "values": {"player_holds": [{"alias": "inst-1", "hold_id": "…", "hold_phase": "held"}], "player_hold_range": [0, 0]}}],
-  "target_slot": "B", "target_slot_state": "empty", "unblock": null,
-  "occupants": [{"pid": 4242, "image": "<root>\\B\\runtime\\actingcommand-actingd.exe", "kind": "runtime", "pinned_selection": "sel-…"}]}
-```
-
-- `requires_stop`: the candidate changes the Runtime/Tools members, or the target slot is held by
-  this root's Runtime, or it is a conversion; then apply needs `--stop --hold <reason>`, usually
-  with `--start`. Only the members' half is in `plan_id`; apply reckons the occupancy again.
-- `allows_detach` is always true. `keeps_hold_after_start` is `install.hold_after_start` with
-  `--start` (default true: the deployment pause stays until a person releases it), `null` without
-  a stop.
-- `hold_reason` (v4.1) is the read-only `--hold` the form was computed for, `null` when none was
-  given. With `requires_stop` the apply's `--hold` equals it; a form whose `hold_reason` is
-  `null` is planned again with `--hold` before an apply (the UI always passes `acsetup_update`
-  from UI-2c1 on).
-- `required_acks`: the guards that do not pass now and are acknowledgeable (`ackable`), each one
-  `--ack-guard` once a person confirmed it.
-- `required_known_pauses`: every unnamed instance pause of another party (`foreign_pauses`'s
-  `values.unnamed`, `{alias, reason, revision}`), computed by `hold_reason`: a pause of that
-  reason is the operation's own and is not listed; every other reason is, another deployment
-  pause reason's too (an `install_restart` pause a command-line `restart` left). With `hold_reason`
-  `null` every instance pause is listed. Each becomes `--known-pause <alias>=<reason>`.
-- `blocked_by`: what no acknowledgment or naming passes; the apply is then refused, and the UI
-  gives no "run" button. Each kind has its registered `needs_person` (the three forms share the
-  table below); a new kind joins `blocked_by` only with its row here.
-- `target_slot_state` is the slot state above; `previous`, `cleanup_failed` (folder present) and
-  `unrecognised` refuse as the slot table says and add `{guard: "target_slot", values: {state,
-  missing?}}` to `blocked_by`; `unblock` then gives `{next, needs_person}` of the table of
-  "install restart and the next step" (`null` otherwise).
-- `occupants`: the target slot's occupants other than the Runtime this apply stops; not empty
-  refuses `slot_occupied` (`close_slot_occupants`).
-- The forms are hints of the moment, never in `plan_id`; apply computes everything again.
-- **`restart_form`** has the same shape with `requires_stop` always true and `target_slot`,
-  `target_slot_state`, `occupants` and `unblock` `null`. Its `hold_reason` is `status`'s read-only
-  `--hold`, by default `install_restart`, never `null`; `next.restart` names `--hold
-  <hold_reason>`. Its `required_acks` and `blocked_by` are the guards and check-config of
-  `install restart`; its `memory` row is the one before the close (the running Runtime's working
-  set counted available), which does not pass `restart`'s own start step.
-- **`start_form`** (v4.1) has the same shape with `requires_stop` always false, `hold_reason`
-  always `null`, `required_known_pauses` always empty (the Runtime is down; S0's pauses are
-  checked by the post-start `pauses` row) and the four slot members `null`;
-  `keeps_hold_after_start` is true when `kept_holds` is not empty (`install start` has no
-  `release_hold` step); `required_acks` holds `adb` (a cold start before the emulators run),
-  `memory`, and `player_holds` in the third case without S0; `blocked_by` holds `check_config`
-  and `player_holds` out of range; and `s0_from` names the operation whose S0 the start's
-  post-start checks will judge against ("judged S0" below), `null` when none counts: then the
-  Runtime half stays unconfirmed and `next` will be `restart`, which the UI says on its
-  confirmation page. Its `memory` row is read once; `install start` without the acknowledgment
-  waits `install.start.memory_wait_ms` again, with it not at all.
-
-| `blocked_by[].guard` | in | when | `needs_person` |
-|---|---|---|---|
-| `foreign_pauses` (`values.global`) | `apply_form`, `restart_form` | a global pause | `global_pause_blocks {reason, revision}`: the party that set it lifts it; the installer never does |
-| `player_holds` (out of range) | all three | a player hold while R\*'s `player-hold` range does not hold 1 | `player_hold_blocks_target {player_holds, player_hold_range}`: wait for the holds to end or use a build that declares `player-hold`; the installer never ends a hold |
-| `check_config` | `start_form`, `restart_form` | the root configuration fails the active Runtime's check-config (`check_config_unanswered` or `config_refused_by_target`) | `fix_configuration {code, commit, received}`: change the root configuration (before INST-3 by hand, checked with `check-config --install-root`; after it with `install config`), then read `status` again |
-| `target_slot` | `apply_form` | the target slot is `previous`, `cleanup_failed` (folder present) or `unrecognised` | from `apply_form.unblock`: for `previous` the table of "install restart and the next step"; for `cleanup_failed` `remove_unlisted_files` and the like with `next` `clean`; for `unrecognised` `inspect_slot {slot}` |
-
-`occupants` is a member of its own, not a `blocked_by` kind. Every guard outside the table is
-acknowledgeable and goes to `required_acks`.
-
-### Phases, steps and the journal v2 (design §3.2, §3.4)
-
-| phase | command or steps | locks |
-|---|---|---|
-| 1 material and target slot | `release stage`; `prepare`: `materialize_part`, `verify_part` | the attempt lock; no writer lock (the pass list of row 7a″) |
-| 2 plan | `update plan`, `rollback plan` (read-only; the baseline is `active.json`'s SHA-256 and generation; `plan_id` covers the inputs, the part's digest, the edges, the defaults diff, check-config, the gate, `instructions_at_risk` and the members' half of `requires_stop`) | none |
-| 3 lock, drain, stop, place | apply: the attempt lock, then the writer lock exclusive; the plan again (`plan_changed`); `pause`, `close`, `ledger_verify` as needed; `place_slot`; `refresh_entries`, `refresh_root_fixed` | both to the end |
-| 4 persist and commit | `write_selection` (`install\selections\<id>.json`, create new, flushed); `commit_selection` (compare and swap) | held |
-| 5 start and check | `record_state`; `start` (entry → forwarder → slot X); `post_check` with the rows `selection`, `members` and `player_holds`; `record_health`; `release_hold` | held to readiness |
-| 6 recover | `resume`, `undo`, the automatic rollback, `status` | each by its rules, the attempt lock first |
-| 7 clean (131) | `clean_check`, `clean_slot`, `clean_builds`, `clean_converted`, `delete_cleaning`, `record_cleanup` | the attempt lock; no writer lock |
-| 3 and 5, Runtime only | `install restart`: `pause`, `close`, `start`, `post_check`, `record_health`, `release_hold` | the attempt lock, the writer lock to the end; off the pass list |
-
-`place_slot`: the exclusive slot lock and the three layers; an existing X (`cleanup_pending`,
-`prepared_left`) renamed `install\cleaning\slot-<X>-<ms>` (its `SLOT.json` SHA-256 journalled);
-the part renamed `X`; `SLOT.json` and the manifests checked again. With X free it runs before
-`pause`; held only by the Runtime this apply stops, after `close`.
-
-The step kinds by phase (vocabulary `install_step_kind`; the UI draws progress by this table and
-knows no other word): phase 1 `extract`, `copy_build`, `verify_tree`, `place_build`,
-`materialize_part`, `verify_part`; phase 3 `pause`, `close`, `ledger_verify`, `place_slot`,
-`stage_file`, `swap_file`, `retire_live_files`, `place_entries`, `refresh_entries`,
-`refresh_root_fixed`, `init_slot_locks`; phase 4 `write_selection`, `commit_selection`; phase 5
-`record_state`, `start`, `post_check`, `record_health`, `release_hold`; phase 6 `reverse_files`,
-`revert_selection`; phase 7 `clean_check`, `clean_slot`, `clean_builds`, `clean_converted`,
-`delete_cleaning`, `record_cleanup`. `record_health`'s postcondition is its file present with
-the journalled content; `resume` writes it again and `undo` never removes it.
-
-The journal `actingcommand.install-operation.v2` (private, `install-root` 1) adds to v1
-`selection {baseline, candidate}`, `prepared {operation_id, slot, slot_sha256}`, `state`
-(`pending`, `running`, `ended`), `argv` (the command without `--detach` and `--client-ref`),
-`attempts [{n, verb, detached, argv}]` (`attempts[n].argv` that attempt's own command; the first's
-is the journal's `argv`), `client_ref`, `outcome_kind`, `chained {clean}` and `health {runtime?}`.
-`current.json` keeps its shape; its kinds (vocabulary `install_operation_kind`) add `prepare`,
-`convert`, `clean` and `restart`. **Row 7a″'s pass list** adds `prepare` and `clean`; `convert`
-and `restart` stand aside; the actingd entry's `entry_operation_unfinished` uses the same list.
-`state.json` is written only by `record_state` and `record_cleanup`. The journals and
-`state.json` stay private: the UI reads only `status`'s judgments.
-
-### The commit point and the pointer (design §3.3, §3.5)
-
-The commit point is the one rename in `commit_selection` that replaces `install\active.json` with
-`install\active.json.<id>.part`: the step journals `expected {baseline_sha256,
-baseline_generation}`, reads the pointer (its bytes' SHA-256 must be the baseline's), writes the
-part from `install\selections\<id>.json` (create new, `sync_all`), renames it over the pointer,
-reads it back equal to the candidate and journals the step done; `start` begins only after that.
-
-| when the baseline changed | the disk | the end | `next` |
-|---|---|---|---|
-| apply's plan, computed again first | nothing changed | refused `plan_changed`, `selection.active_now` given | plan again |
-| `commit_selection`, its read | the Runtime may be closed, X placed, the entries refreshed; the pointer is a foreign selection F | ended refused after its changes, `selection_changed_externally` (`outcome_kind` `refused_after_change`), `changed` listing them; the deployment pause kept, the Runtime stopped; the root consistent (F active, X inactive) | only `start` (from F) and `undo --ack-guard selection_external`; no `release_hold`, which a stopped Runtime refuses |
-
-- **One volume, no links:** the part slot, `install\selections\` and the pointer's part lie under
-  `<root>\install\`, on the slots' volume: a cross-volume rename refuses `not_same_volume` before
-  any change, and a reparse point or link on the path refuses `reparse_point`.
-- **Persistence:** content is written `.part`, `sync_all`, rename; copied slot files are flushed
-  one by one; recovery trusts only the pointer's bytes on disk.
-- **No `ReplaceFileW`** (two of its three partial failures leave the pointer's name absent): one
-  `std::fs::rename` over the old name, which is never absent.
-- **A failing rename** (OS error 5 or 32) is tried every 500 ms up to `install.lock_wait_ms`, the
-  old pointer read back after each try; past it the operation stays unfinished,
-  `install_operation_interrupted` with `selection_commit_failed` as its link, and `next` holds only
-  `resume` (rename again) and `undo`.
-- **Read loudly:** an A/B root (marked by `slot-A.lock`) without `install\active.json` is
-  `install_selection_unavailable` to the contract readers, `watchdog_layout_unknown` to the
-  watchdog and `entry_selection_unavailable` to the entries; an `active.json.*.part` without its
-  unfinished operation is the caveat `foreign_part`.
-
-### Recovery and the next step (design §3.6 to §3.8)
-
-| interrupted at | `resume` | `undo` |
-|---|---|---|
-| `prepare`, copying | copies on into the same part and checks it | the part renamed `.abandoned-<ms2>` |
-| `pause`, before `close` | goes on | resumes the pauses it set |
-| after `close`, before the commit | goes on | starts nothing; `next` `install start` |
-| `place_slot`, the old X moved aside, the part not in | renames the part `X` | renames the old X back, the part `.abandoned` |
-| `place_slot` done | goes on | does not require X moved away (a UI undoing its own update runs from X): with X free it moves aside and the old X comes back; occupied, X stays (`prepared_left`, caveat `slot_left_prepared {slot, occupants}`); an undo never deletes |
-| `refresh_entries`, between an entry's two renames | renames the part in | renames the `.old` back |
-| `refresh_entries`, an entry copied over | goes on | copies the `.old` to a part, checks it and renames it over (two renames while it runs) |
-| `refresh_entries`, a name newly placed | goes on | keeps it: names are only added; the member's absence answers `entry_target_not_in_member` |
-| `commit_selection`, part written, not renamed | checks the baseline again and renames | the part `.abandoned` |
-| `commit_selection`, the rename failing to its end | renames again | the part `.abandoned`, the steps before reversed |
-| renamed, the step not done | reads the candidate, marks done | writes the baseline back from `install\selections\` (expecting the candidate) |
-| done, before `record_state` | rewrites the state | writes the baseline back, rewrites the state |
-| `start` or after | goes on to `post_check` by the start's postcondition | writes the baseline back only when the rollback gate passes; otherwise a forward fix only |
-| journalled committed, the pointer the baseline (`commit_lost`) | before `start`: commits again; after it: refused `selection_commit_lost`, `needs_person` `selection_commit_lost {active_sha256, candidate_sha256, runtime_slot}` | as uncommitted; after `start` the gate as usual |
-| the pointer neither (`external`) | refused `selection_changed_externally`, `needs_person` `inspect_selection_external {active_sha256, baseline_sha256, candidate_sha256}` | refused unless `--ack-guard selection_external` (guard `selection_external`, `not_evaluated`, `ackable`, the values F's SHA-256): then F checked again, its bytes kept as `install\selections\external-<ms2>.json`, the baseline written back (expecting F), the rest reversed |
-| the end journalled, `current.json` still there | only renames `current.json` | — |
-
-`status` gives with every row the pointer's real SHA-256 and slot, the journal's steps and the
-mirror, and the judgments `commit_state`, `runtime_state` and `actions`.
-
-**`next` holds only commands that run as they are**, each a whole argv the installer accepts in
-that state; what a person must do (close occupants, look at a foreign selection, move files out
-of `ui\` …) is `needs_person [{code, values}]` (vocabulary `install_needs_person`), which the UI
-translates by the code table. The conditions:
-
-- **`install start`** is accepted when all nine hold (v4.1): (1) no unfinished operation;
-  (2) the root configuration and its `install` section read, `writer.lock` within
-  `install.lock_wait_ms`, `watchdog\run.lock` for the start step; (3) the active programs verify
-  (single-location: the live tree; A/B: the reader's four steps of the active slot, else
-  `slot_unrecognised` with `inspect_slot`); (4) no live owner and no actingd under the root;
-  (5) the root configuration passes the active Runtime's check-config (else `start_form.blocked_by`
-  `check_config`); (6) `player_holds` is not out of range (else `blocked_by`); (7) `adb` passes or
-  is acknowledged; (8) `player_holds` passes or, in the third case without S0, is acknowledged;
-  (9) the start step's `memory` row passes within `install.start.memory_wait_ms` or `install
-  start` itself carries `--ack-guard memory` (another command's does not count). `next.start` is
-  given only when (1), (3), (4), (5) and (6) hold, with every `--ack-guard` of
-  `start_form.required_acks`.
-- **`release-hold`**: a running Runtime and no unfinished operation; so a Runtime that is down or
-  may be going down never gets it, the hold being released from the start's result.
-- **`resume`, `undo`**: an unfinished operation, or `undo` of the last finished one with no later
-  changing operation; not after a `clean` deleted, and not while an attempt is handed over.
-- **`install clean`**: no unfinished operation (`--ui-confirmed` excepted).
-- **`install restart`**: no unfinished operation, a Runtime that runs under the root and answers
-  `Status`, the root configuration passing its check-config, `restart_form.blocked_by` empty; the
-  argv names `--hold <restart_form.hold_reason>`, every `--known-pause` and `--ack-guard` of the
-  form, and never a `--known-pause` of the hold's reason.
-- **While a chained clean runs**, the answer and `status` carry `next_after_chained_clean`: every
-  `next` but `status` waits for it.
-
-**Who runs an argv** (design §3.6): `next` and `actions` hold the words after the program's name
-(`install …`); the caller runs them with the installer it picks from `install\installer.json`
-("Start rules"), with both selection variables cleared, as a new child. The installer never runs
-a `next` itself. The caller adds only `--detach` and `--client-ref`, never changes or drops a
-word. `next.restart` is `["install", "restart", "--root", <r>, "--hold", <hold_reason>,
-("--known-pause", "<alias>=<reason>")…, ("--ack-guard", <id>)…]`; to use another reason, read
-`status --hold <reason>` again. A refusal `previous_slot_unconfirmed` names its own apply's
-`--hold`; `apply_form.unblock` names the plan's `hold_reason`, or `install_restart` without one.
-A person copying by hand uses `installer.running.path` or the list's first entry.
-
-**The automatic rollback** (Alice's 74 A, design §3.7) keeps its moment and its triggers; on an
-A/B root its steps are `close` (the gate judged first, as a preview), `revert_selection` (the
-pointer written back, expecting the candidate; the baseline slot was not touched), the baseline's
-`start` and `post_check`, and `release_hold` when they passed. No file is reversed and the
-entries stay forward. It ends refused `deploy_rolled_back`, `outcome_kind` `rolled_back`. It
-happens before any health confirmation, so the old slot is intact, and no clean follows: X stays
-`prepared_left`.
-
-**The rollback gate** (design §3.8) keeps its four parts with "the live build" read as the active
-selection's Runtime and "the build it replaced" as `state.previous`; start logs are attributed to
-selections by the commit time. A rollback that changes only the UI judges only part 1's U\*
-edges. Part 5 `slot_intact`: the target slot's `SLOT.json`, manifests and files verify; else
-`rollback_material_unavailable`, its `values` status's `rollback.material` with `{selection_id,
-sha256, members, cleaned_by}`: with every build still kept, `next` is `prepare --to-selection
-<sel>` and then `rollback plan --prepared <op>` (no download); with a build cleaned,
-`needs_person` `restage_previous_build` names only the missing ones.
-
-### Player holds (design §3.10, Workflow #429 R-7a, [player-hold.md](player-hold.md))
-
-- Inside the installer's commands a bare "hold" is the installer's deployment pause (`--hold`,
-  `release-hold`, `release_hold`, `kept_holds`, `install.hold_after_start`,
-  `keeps_hold_after_start`); a player hold always carries `player_hold` (the guard
-  `player_holds`, S0's `player_holds`, the post-start row `player_holds`, the adb row's
-  `skipped_player_held`, the caveat `player_hold_persistence_off`). R-7a's player-hold commands (`actingctl
-  hold`, `hold-release` and MCP's `ac_hold*`, gone with actingctl in LAB-7) are the player hold's;
-  the installer never calls them.
-  R-7a's value keys are used as R-7a named them: `hold_phase`, `alias`, `source_actor`,
-  `source_channel`, `source_via`, `ended_by_actor`, `ended_by_channel`, `ended_by_via`.
-- **Guard `player_holds`** (`install_guard`): judged on the R\* of the A/B edge table
-  ([component-interfaces.md](component-interfaces.md)); while any hold exists R\*'s
-  `player-hold` range holds 1, undeclared [0, 0]; no hold passes (`player_holds: []`). Holds come
-  from `Status` while the Runtime runs, else from the S0 of the operation that stopped it (with
-  the offline read after the close), counted only by "judged S0". **Without S0:** R\* declaring
-  `player-hold` 1 passes (`values.reason` `target_restores_player_holds`); an active Runtime
-  declaring none passes (`no_player_hold_support`); otherwise `not_evaluated`, acknowledgeable.
-  This narrows R-7a v3.1 §5.3's "without S0, not_evaluated" to the third case; the installer
-  follows this text. A failure is `guard_failed` with `{player_holds [{alias, hold_id,
-  hold_phase}], player_hold_range}`, never acknowledgeable.
-- **After the close** the installer reads `host.player_hold` once more offline, by the whole key
-  of its index row, never by a ledger scan (`not_applicable` for a live build without
-  `player-hold`); each hold found joins S0 with `seen_by` `offline_after_close`, and the guard is
-  judged again. A failure, or a failed read while R\* does not know holds, ends the operation
-  refused after its changes (`guard_failed`, `next` `start` and `undo`); a failed read while R\*
-  knows them is the caveat `player_hold_offline_read_failed`.
-- **The post-start row `player_holds`** (fail-class) passes for each hold of S0 that is restored
-  (same instance and `hold_id`, `held`, also `restored_from_phase: acquiring`), or was formally
-  released after the start (gone or `releasing`, this epoch's `player_hold_operation` a `release`
-  of that `hold_id`, `running` or `completed`; values `ended_by_*`), or was released and taken
-  again in this epoch (another `hold_id` without `restored_from_owner_epoch`, or an `acquire` of
-  another `hold_id`; values `ended_then_reacquired {hold_id, source_actor, source_channel,
-  source_via?}`); otherwise it fails, and so does a hold in `player_holds_dropped`.
-- `StartReport.player_hold_not_durable` is the caveat `player_hold_persistence_off` (a warning;
-  `values.start_report_member`), never R-7a's error code of that name.
-- `release_hold` releases a deployment pause per instance only where S0 has no hold or the three
-  conditions pass again at that moment; otherwise the pause stays in `kept_holds` (`why`
-  `player_hold_unverified`, `needs_person` `player_hold_unverified {alias, hold_id}`).
-- `kept_holds [{alias, reason, operation_id, since_unix_ms, why}]` (`why` of
-  `install_kept_hold_why`) comes from the journals and, with a running Runtime, is compared with
-  its pauses (`kept_hold_mismatch`); a UI recognises deployment pauses only by it and the
-  unfinished operation.
-
-### Background operations and attempts (design §3.11; both layouts, from R-15d)
-
-- **The attempt lock** `install\operations\op-<ms>.attempt.lock`, one per operation, empty, held
-  exclusively by the process that runs an attempt, from before anything to the attempt's end
-  (foreground, background child, `resume`, `undo`, every kind). It is not `writer.lock`: it only
-  says that one process at a time runs this operation. `prepare` takes no writer lock (the
-  watchdog probes the writer lock only when it considers a start; holding it for a copy would only
-  keep a crashed Runtime down).
-- **Minting is create new:** a new id `op-<ms>` creates its attempt lock file; a name taken adds 1
-  ms and tries again, at most 1000 times, then `operation_id_unavailable`.
-- **The attempt record** `op-<ms>.attempt-<n>.json` `{n, verb, pid, process_created_unix_ms,
-  detached, started_at_unix_ms, log, ended_at_unix_ms, outcome}`, written by the attempt's own
-  process (foreground too); a background attempt also has the spawn record
-  `op-<ms>.attempt-<n>.spawn.json` `{n, state: spawning | spawned | spawn_failed, parent_pid,
-  parent_created_unix_ms, spawned_pid, process_created_unix_ms, log, code}`, written only by its
-  parent. Each has one writer; each write goes `.part`, flush, rename, the first too, which
-  refuses `attempt_record_exists` when the final name exists. Readers read final names only.
-- **A changing command with `--detach`** (`release stage`, `prepare`, `update apply`, `rollback
-  apply`, `convert apply`, `clean`, `stop`, `start`, `restart`, `release-hold`, `new`):
-  1. the parent's cheap checks (an unfinished operation, the configuration) refuse at once; these
-     refusals come before the mint and have no id. `clean --ui-confirmed --detach` does the clean's
-     steps 1 to 3 here: a stale selection refuses `ui_confirmation_stale` unminted, the UI half is
-     written, and with another operation unfinished it mints, ends the journal `cleanup_deferred`
-     without `current.json` and answers at once (`detached: false`);
-  2. the parent mints, writes the journal `state: pending`, `kind`, `argv`, `client_ref`,
-     `attempts [{n: 1, verb: "apply", detached: true, argv}]`, then creates `current.json` (a lost
-     race ends its own journal `refused` and answers `operation_unfinished`);
-  3. it writes the spawn record `spawning`, then spawns the child by the watchdog's manual-run
-     method; **the child's command line** is the parent's own command without `--detach` and
-     `--client-ref <t>`, plus `--operation-id <op> --attempt <n>`, never the operation's `argv`;
-     a failed spawn writes `spawn_failed` and ends the journal `detach_spawn_failed`;
-  4. it releases the attempt lock and answers done at once: `install_operation_id`, `client_ref`,
-     `detached: true`, `pid`, `log`, `selection` and `next: {status: [… "--operation", <op>]}`;
-  5. the child takes the attempt lock, writes its attempt record and checks its identity; a
-     mismatch is only its own record's `detach_identity_mismatch`, except for the first attempt of
-     an operation with no change yet, whose journal ends `refused` with it; a journal with changes,
-     or a `resume` or `undo` attempt, stays unfinished: `interrupted` with the caveat
-     `operation_attempt_mismatch {attempt, verb}`;
-  6. **"this operation itself"** holds when all five do: `current.json` names it, this process
-     holds its attempt lock, its `--attempt` is the journal's latest, its command (without the
-     internal arguments) equals `attempts[n].argv` and its verb `attempts[n].verb`, and the journal
-     is not ended; whatever judges "an unfinished operation" (`no_unfinished`,
-     `refuse_unfinished`) counts such an operation as none;
-  7. a refusal before the operation opens (`plan_changed`, `guard_failed`, `writer_lock_failed`,
-     `rollback_gate_failed`, `slot_occupied`, `interface_edge`, `previous_slot_unconfirmed`, …)
-     is written under the id: `state: ended`, the whole refusal as `result`, `changed` empty,
-     `outcome_kind: refused`, `current.json` renamed `finished-<ms>`;
-  8. then the foreground's rules, step by step.
-- **`resume` and `undo` with `--detach`** mint nothing: the parent tries the attempt lock without
-  waiting (the short retry below), held is `operation_attempt_running` (`attempt_phase` `running`);
-  taken, it checks the handover first (`attempt_phase` `handover`), adds attempt `n+1` with its own
-  verb and `argv`, writes the spawn record, spawns (the same command-line rule) and answers. It
-  never takes the writer lock.
-- **Handover:** the latest attempt has a spawn record and no attempt record, and the spawned child
-  is alive (`spawned`, pid and creation time checked) or the parent is (`spawning`). Then the
-  state is `pending`, both actions are unusable (`operation_attempt_running`, `attempt_phase`
-  `handover`) and `resume` and `undo` refuse with that code; once neither process lives the state
-  is `interrupted` with `operation_attempt_lost`.
-- **The short retry:** `status`'s shared try and `resume`'s and `undo`'s exclusive try of the
-  attempt lock try 4 more times 20 ms apart (about 100 ms, fixed by this contract, no key) before
-  they conclude.
-
-| `operation_state` (`install_operation_state`) | when |
-|---|---|
-| `pending` | handed over (caveat `operation_attempt_unconfirmed {attempt, spawned_pid?, since_unix_ms}`), or `state: pending` with the attempt lock held |
-| `refused` | ended `refused`: nothing changed |
-| `running` | not ended, the lock held, the latest attempt reported |
-| `interrupted` | not ended, the lock free, no handover; caveat `operation_attempt_lost {attempt, pid?, log?}`, or `operation_attempt_mismatch` after a mismatch |
-| `ended` | ended, `outcome_kind` not `refused` |
-
-`outcome_kind` (`install_outcome_kind`, journalled at the end): `done`, `done_with_caveats`,
-`refused`, `refused_after_change` (`changed` lists the changes), `rolled_back`
-(`deploy_rolled_back`, `convert_rolled_back`), `undone`, `abandoned` (undone before any step).
-An undo in progress is `running` with `progress.attempt.verb` `undo`.
-
-- **Finding a result again:** `install status --root <r> --client-ref <t>` answers the newest
-  operation with that reference as `--operation` does; none is `client_ref_unknown`, which the UI
-  shows as an unconfirmed result, never a success. A UI sends every changing command with
-  `--detach` (UI-2a), so every refusal after the mint has an id.
-- **`recent_operations`** (always): the 20 newest operations, ended or not, the refused
-  background ones included, `{operation_id, kind, client_ref?, operation_state, outcome_kind?,
-  code?, started_at_unix_ms, ended_at_unix_ms?, chained_clean?}`. It replaces `last_operations`,
-  which a single-location root answers until its code is removed.
-- **`progress`** `{stage, step_kind, step_n, steps_total, step_state, attempt: {n, verb},
-  sample?}`: `stage` the phase 1 to 7; `prepare`'s copy and check and the clean's deletions write a
-  sample `{at_unix_ms, files_done, files_total, bytes_done, bytes_total}` every 2 seconds (fixed,
-  no key); `start` keeps its samples.
-- **`prepare` answers** done with `install_operation_id`, `client_ref`, `installation_changed:
-  true`, `prepared {operation_id, slot, part, slot_sha256}`, `selection {baseline, candidate,
-  active_now}`, `members {runtime, tools, ui}` (each `{commit, tag, source, files, bytes}`),
-  `verified {files, bytes}` and `next.plan` (`update plan … --prepared <op> --preview`, or
-  `rollback plan … --to-selection <sel> --prepared <op> --preview` with `--to-selection`).
-
-### The read face (design §3.12; `install-cli` 1)
-
-- **The selection triple** in every answer on an A/B root: `selection {baseline, candidate,
-  active_now}`, each `{selection_id, sha256, slot, generation, members {runtime, tools, ui:
-  {commit, tag}}}` (`active_now` read from the pointer's bytes now: `null` when absent, only its
-  `sha256` when foreign and unreadable). An update of the UI alone differs only in `ui`.
-- **A single-location root** answers `selection: null` and `live {runtime, tools: {commit, tag},
-  ui: null | {kind: "u0", files [{name, sha256, bytes, same_as [{source}]}]}}`; the old `ui\`
-  programs carry no manifest and their identity is not guessed.
-- **The judgments** (for `--operation` or `--client-ref`, else the unfinished operation):
-  `operation_state`, `outcome_kind`; `commit_state` (`install_commit_state`: `none` for `stop`,
-  `start`, `restart`, `prepare`, `release-hold`, `clean`; `uncommitted`, `committed`, `reverted`,
-  `commit_lost`, `external`); `runtime_state` (`install_runtime_state` by the CIM image path:
-  `stopped`, `on_active_slot`, `on_previous_slot` with the caveat `runtime_on_previous_slot {slot,
-  selection_id}`, `on_unknown_image`, `unknown` with the probe's failure, and v4.1's
-  `not_answering` `{pid?, image?, slot?, since_unix_ms?, cause}`: an actingd under the root or a
-  held owner lock while `Status` does not answer; the three `on_*` only for a Runtime that
-  answers); `actions {resume: {usable, reason?, values?, argv?}, undo: {usable, reason?, values?,
-  needs_ack?, argv?}}` (`reason` of `install_action_reason`); `progress`; `next`, `needs_person`;
-  `next_after_chained_clean`.
-- **The root members** (always): `recent_operations`; `kept_holds`; `installers`, `recovery_ui`,
-  `installer.running`; `slots {A: {state, selection_id?}, B: …}`; `health {selection_id,
-  runtime: {state, by?, verb?, at_unix_ms?}, ui: {state, via?, at_unix_ms?}, missing}` (states of
-  `install_health_state`, halves of `install_health_half`, `via` of `install_health_via`;
-  computed from `active.json` and `install\health\`; the UI half is `not_required` when the UI
-  member is the replaced one; a first selection's UI half, a conversion's included, is always
-  `unconfirmed`); `cleanup {state, operation_id?, blockers [{code, values}], remaining [{path,
-  files}], next, needs_person}` (`install_cleanup_state`; blockers of `install_cleanup_blocker`;
-  occupancy reckoned now by the first two layers, so a freed slot is `ready` without any command);
-  `restart_form`, `start_form`; `rollback {target: {selection_id, sha256, members}, available,
-  reason?, material: {slot, builds: {runtime, ui}}, next?, needs_person?}` (`null` without
-  `state.previous`; the slot `intact`, `cleaned` or `not_intact`, each build `kept` or `cleaned`:
-  intact gives `next` `rollback plan --to-selection <sel> --preview`, builds kept give `prepare
-  --to-selection <sel>`, a build cleaned gives `restage_previous_build` for the missing ones);
-  `entry_failures {entries [{at_unix_ms, entry, variant, code, values}], cursor, size_bytes,
-  rotated_since_cursor}` (the cursor `"<file code>:<byte position>"`, the file code the first 16
-  hex digits of the SHA-256 of the log's first whole line, `empty` while it has none;
-  `--entry-failures-after <cursor>` answers the whole lines after it when the code matches, else
-  from the file's start with `rotated_since_cursor: true` and the rotated files named; a cursor of
-  `empty` never counts as a rotation; without a cursor the last 20 lines); `live` on a
-  single-location root.
-- **The root caveats** (`status` always, a changing command when they arise): `ui_restart_required
-  {slot, pids}`, `runtime_on_previous_slot`, `state_behind_selection`, `foreign_part`,
-  `entry_modified`, `installer_not_newest`, `legacy_autostart`, `slot_left_prepared`,
-  `operation_attempt_unconfirmed`, `operation_attempt_lost`, `operation_attempt_mismatch`,
-  `kept_hold_mismatch`, `cleanup_pending`, `cleanup_failed`, `cleanup_waiting_health {missing}`,
-  `cleanup_deferred {operation_id}`, `player_hold_persistence_off`,
-  `player_hold_offline_read_failed`.
-- **`--light`** (polled every 1 to 2 seconds during an operation) reads only files under
-  `install\` plus one try of the attempt lock (and a pid query for the handover): no CIM, no
-  Runtime, no owner record, no digest, no ledger. What it cannot give is `null` with `light:
-  true`: `runtime_state`, `ui_restart_required`, the occupants, `kept_hold_mismatch`,
-  `entry_modified`, the file-checking parts of `rollback`, `restart_form`, `start_form`, and
-  `cleanup.state` where only occupancy tells `waiting_occupants` from `ready`.
-- **Guard rows on the wire** `{id, result, values, ackable, informational?}`: `ackable` is
-  serialized. `--ack-guard` takes, beside today's four, `disk`, `root_inventory`,
-  `instructions_dropped`, `selection_external` and `player_holds` (the third case without S0).
-  The global pause, an unnamed pause of another party and `player_holds` out of range are never
-  acknowledgeable.
-- **`install-cli` 1** is this face: the command forms with the read-only `--hold`, the three forms
-  and the `blocked_by` table, the answer members and words of this section and of background
-  operations, the step-kind table, the clean's and `install restart`'s read face, the codes,
-  `install\installer.json`, the release-facts file the UI writes, the graphical entry's exit code,
-  its stdout line, `--entry-report` and `ACTINGCOMMAND_ENTRY_NO_DIALOG`, and the UI's duty: a UI
-  that declares `install-cli` with 1 supports `acui.exe --recovery --root <r>`, which takes no
-  installation identity, finds the installer by `installer.json`, reads only `status` and builds
-  its recovery page from `next`, `actions`, `cleanup.next` and `needs_person`, never starting the
-  Runtime itself. The Runtime declares [1, 1] from R-15d, the UI from UI-2a; `convert`, `install
-  config` and `install instance` join revision 1 unraised.
-
-### Start rules, the installer list and recovery (design §3.13)
-
-- **Clear the selection variables.** Whoever starts a UI (`<root>\ui\<name>.exe`), a Runtime or an
-  installer first clears `ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION`, so the
-  started program resolves `active.json` itself (the watchdog already does; the installer's start
-  does; the UI follows). Only a process that fixed its selection keeps it for a tool of its own
-  slot (`pin_child`), which never passes a fixed entry; an entry refuses an inherited selection
-  that differs from the pointer.
-
-| command | run by | environment |
-|---|---|---|
-| the installer's commands (their rescue rows), `op status` included | the `actinglab.exe` the caller picks from `install\installer.json` by its own `install-cli` range | cleared |
-| other commands that change the root: the Lab's `watchdog install`, `watchdog uninstall`, `actingd unlock-owner` | the fixed entry (`<root>\tools\actinglab.exe`, `<root>\runtime\<name>.exe`) | cleared |
-| read-only commands: the Lab's `status`, `packs`, `devices`, `mcp config`, the Lab's MCP server `actinglab-mcp.exe`, `actingd check-config` | the fixed entry, or a process's own slot program | cleared, or inherited by `pin_child` |
-| starting the Runtime | only `install start` or `install restart` (first row), never the slot's actingd directly | as the first row |
-
-- **`install\installer.json`** (`actingcommand.install-installer.v1`, `install-cli` 1):
-  `{schema_version, root, root_format, selection_version, written_by, installers [{path, commit,
-  tag, install_cli, install_root, install_selection, workflow_run_id}], recovery_ui {path, commit,
-  tag, install_cli, argv: ["--recovery", "--root", <root>]} | null}`. An installer is a kept build
-  `install\builds\<c>\` that verifies; on an A/B root its Runtime also declares `install-selection`
-  with 2 and `install-root` with the root's `root_format` (a single-location root,
-  `selection_version: null`, needs only the check). Order: the larger `install_cli` max first,
-  then the larger `workflow_run_id` (a manifest without one counts 0), then the commit. A UI takes
-  the first whose `install_cli[1]` lies in its own range, else shows `installer_unavailable` with
-  the list. `recovery_ui` is a verified UI build of `install\ui-builds\` whose `install-cli` holds
-  an installer's `install_cli[1]`: first the active UI member's build when confirmed, then the
-  confirmed build with the largest `workflow_run_id`, then any with the largest; `null` when none.
-  The file is rewritten (`.part`, flush, rename) at every `release stage` and every operation's
-  end; a UI reads it and never writes it. `status` answers the same with `installer.running
-  {path, commit, install_cli}` and the caveat `installer_not_newest {first, running}` when another
-  than the first runs. A UI never runs install commands from `<root>\tools\actinglab.exe`: after
-  a rollback it is the older installer.
-- **An entry absent or refusing** (between a running entry's two renames, a conversion's
-  `retire_live_files` and `place_entries`, a missing or unreadable pointer, an entry's refusal):
-  the graphical entry's dialog offers `recovery_ui` ([stable-entry.md](stable-entry.md)); a UI or
-  an outside GUI reads `installer.json`, picks an installer and runs `install status --root <r>`
-  with a cleared environment (on a single-location root that never met an installer of R-15c or
-  later, `<root>\tools\actinglab.exe op status`); failing both it shows
-  `installer_unavailable` with the root and the manual way through any
-  `install\builds\<c>\tools\actinglab.exe`.
-- **While an operation is unfinished:** the actingd entry refuses a start of an operation off row
-  7a″'s pass list, `entry_operation_unfinished`, except the installer's own start, which carries
-  `ACTINGCOMMAND_INSTALL_OPERATION=<op>` ([stable-entry.md](stable-entry.md)); `actingd
-  unlock-owner` refuses while `install\current.json` exists, `unlock_owner_install_unfinished`
-  (actingd), since the undo and the gate judge "a Runtime started since" by the owner record; the
-  UI's start runs only the picked installer's `install start`, after it showed `start_form`.
-
-### The clean, phase 7 (Alice's ruling 131, design §3.14; from R-15d)
-
-The ruling: once a new version is installed and its health confirmation passed, the previous
-version goes too: the replaced slot is emptied (the spare slot is empty again, so the next update
-goes straight in) and the old program builds nothing refers to are deleted. Its four constraints
-are below. On a single-location root nothing is deleted ("Kept files").
-
-- **An operation of its own:** kind `clean`, with its id, journal, attempt lock and result; on the
-  pass list of row 7a″, no writer lock, never undone (`clean_irreversible`; `resume` finishes it).
-  It opens by itself after every changing operation but a clean when both halves are confirmed and
-  something is to be cleaned (the earlier answer carries `chained {clean}`, `cleanup` and
-  `next_after_chained_clean`), and by hand with `install clean --root <r>` or `install clean
-  --root <r> --ui-confirmed <sel> --via ui|cli`.
-- **Constraint 1, the health confirmation.** Two halves, each an immutable file by selection id:
-  `install\health\runtime-<sel>.json` (`actingcommand.install-health.v1`, `half: "runtime"`,
-  `selection_id`, `active_sha256`, `by`, `verb`, `at_unix_ms`, `rows`) is written by the step
-  `record_health` when an installer operation started the Runtime from the active slot and its
-  post-start checks **judged S0** with `ready`, `selection`, `members`, `pauses`, `player_holds`
-  and `config` passing and no other fail-class row failing (the composite with `--start`,
-  `convert`, `install start` with S0, `install restart`); `install\health\ui-<sel>.json`
-  (`half: "ui"`, `via`, `client_ref?`, `ui {commit, tag}`, `at_unix_ms`) by `install clean
-  --ui-confirmed`, needed only when the UI member changed (`not_required` otherwise; a first
-  selection always needs it). A file is written `.part`, flushed and renamed only when its final
-  name is absent; it is a record, never deleted. A confirmation never passes to another selection
-  id. Until both halves exist the replaced slot stays whole (`previous`) and `cleanup.blockers`
-  says what it waits for (`runtime_unconfirmed`, `ui_unconfirmed`).
-- **`install clean --ui-confirmed <sel> --via ui|cli`:** (1) `<sel>` not the active selection's
-  id refuses `ui_confirmation_stale {confirmed, active}` and writes nothing; (2) the UI half is
-  written before any other check; (3) with another operation unfinished it mints an id and ends
-  its journal at once, `done_with_caveats` with `cleanup_deferred {operation_id}`, no
-  `current.json` (that operation's chained check takes the confirmation); (4) otherwise a clean
-  opens: without the Runtime half it ends `done_with_caveats` with `cleanup_waiting_health
-  {missing}`, with an occupant `done_with_caveats` with `cleanup_pending`, else it cleans; (5) every
-  answer carries `health` and `cleanup`. `--via` is required (a usage error without it); the
-  installer records it as given. UI-2d uses only the selection its new acui fixed and treats a
-  `health.selection_id` that differs as stale.
-- **Constraint 2, occupancy across slots.** Occupants (Runtime, `mcp-serve`, CLI, UI, Lab …) are
-  never ended; the clean waits for them to move or exit (the Runtime by `install restart`, the MCP
-  entry g2 by its switch, the UI by UI-2d's relaunch). An item is free when all three layers of
-  the slots pass. An occupied item stays and the clean ends done with the caveat `cleanup_pending
-  {slot, occupants}`; `status` reckons the occupancy each time, so `cleanup.state` turns `ready`
-  with `cleanup.next` `clean` once they left. A deletion that fails ends done with `cleanup_failed
-  {items [{path, remaining, reason}]}` (`reason` of `install_cleanup_failure`), `cleanup.state`
-  `failed`, and never rolls the new version back nor fails the operation before it.
-
-| `reason` | what | `needs_person` | then |
-|---|---|---|---|
-| `delete_failed` | the OS refused a deletion | none | `clean` again |
-| `unlisted` | files outside the list keep the folder | `remove_unlisted_files {paths}` | `clean` takes the empty folders; left alone it blocks no placement |
-| `reparse_point` | a junction or link in the item, never followed or deleted | `remove_reparse_point {paths}` (the link only) | as above |
-| `modified_listed_file` | a listed file's size or SHA-256 differs | `inspect_modified_file {path, expected_sha256, actual_sha256}` | `clean` once handled |
-
-`cleanup.next` is always `clean`: it deletes only what its list still holds.
-
-- **Constraint 3, a strict whitelist,** each class deleted file by file by its list:
-
-| class | what | its list | when |
-|---|---|---|---|
-| the old slot | the replaced slot Y, and slot material `place_slot` or an undo moved into `install\cleaning\slot-*` | `SLOT.json`, each member's `BUILD-MANIFEST.json` and the files it lists | Y: both halves confirmed and free; moved material: its operation ended |
-| old Runtime/Tools builds | `install\builds\<c>\` outside the keep set with a `workflow_run_id` below the active Runtime build's | `release.json`, both manifests and their files | the confirmation passed |
-| old UI builds | `install\ui-builds\<u>\` the same against the active UI build | `release.json`, the manifest and its files | the confirmation passed |
-| a conversion's single-location material | the `<f>.old-<ms>` its `retire_live_files` made, and the `legacy_program_copy` and `legacy_program_file` entries its journal lists with their evidence | the paths, sizes and SHA-256 values its journal records (`after_health: clean`) | the conversion's confirmation passed |
-
-- **The keep set** (never deleted): the three active members' builds; the builds a finished,
-  unapplied `prepare`'s part names; the running installer's own build; the installers
-  `installers` picks for the active UI's and `recovery_ui`'s `install-cli` ranges; the
-  `recovery_ui` build; builds staged after the active selection was committed. "Old" is by
-  `workflow_run_id`: after a rollback the newer build stays.
-- **Paths:** every item's canonical path lies under `<root>\A`, `<root>\B`,
-  `<root>\install\cleaning\`, `<root>\install\builds\<40 hex>` or `<root>\install\ui-builds\<40
-  hex>`, or is a path the conversion journalled, with no reparse point from the root to it; a
-  reparse point inside is never followed (`reparse_point`).
-- **How:** the item renamed into `install\cleaning\<kind>-<id>-<ms>\` (`clean_slot`,
-  `clean_builds`, `clean_converted`), then each listed file deleted after its size and SHA-256
-  are checked (`delete_cleaning`), then the empty folders bottom up (`remove_dir`, never
-  `remove_dir_all`); what stays is reported, never called clean.
-- **Never touched:** `state\` and every state root (`state.placeholder-*` too); the configuration,
-  its backups and `install\candidate\`; the standard-pack root and every folder the configuration
-  names; account material; `_archive\`, `_deployment\`, `downloads\`, `installed-members.json`;
-  the records (`install\operations\`, `install\selections\`, `install\health\`,
-  `install\current.json.finished-*`, `install\detached-*.log`, `install\entry-failures.log*`,
-  `install\state.json.v1-*`); the installation's identity `install\identity.json` (Workflow #453
-  S11, [state-root-installation.md](state-root-installation.md)); the root-fixed items; the
-  entries and the forwarders' `.old-<ms>`
-  copies; the active slot; `watchdog\` and the root's logs; the lock files.
-- **Constraint 4, the rollback material told as it is.** When `clean_slot` first touches the old
-  slot, `state.previous.rollback_material` becomes `{state: unavailable, reason: cleaned,
-  cleaned_by}` (and again in `record_cleanup`); the previous selection's id, SHA-256 and file in
-  `install\selections\` stay. `status`'s `rollback.material` says whether the slot can be
-  assembled again from kept builds (`prepare --to-selection`) or a build must be staged again
-  (`restage_previous_build`); the replaced update's `undo` turns unusable,
-  `rollback_material_unavailable`, and so does a conversion's after its clean.
-- **Its steps:** `clean_check` (journals what goes, by which list, and what stays and why; done
-  again on resume), `clean_slot` and `clean_builds` and `clean_converted` (what moved is not moved
-  again), `delete_cleaning` (deletes what its list still holds), `record_cleanup` (rewrites
-  `state.json` and `installer.json`). On an A/B root `leftovers` still deletes nothing and lists
-  what the clean does not take and its leftovers in `install\cleaning\`.
-
-### `install restart` and the next step of every state (design §3.15; from R-15d)
-
-`install restart --root <r> [--hold <reason>] [--known-pause A=R]... [--ack-guard
-<id>]... [--client-ref <t>] [--detach]` restarts only the Runtime, under a deployment pause, from
-the active slot (Workflow #429 review v3 block 1, the coordinator's option ②).
-
-- **What:** before any change the active Runtime's check-config of the root configuration (as
-  `install start`; `check_config_unanswered` or `config_refused_by_target`, nothing changed); then
-  `pause`, `close` (with the offline read), `start` (the entry → forwarder → the active slot),
-  `post_check` (every A/B row, against the S0 its own close took), `record_health`, and
-  `release_hold` unless `install.hold_after_start` keeps it.
-- **What not:** no file, no slot, no pointer, no entry changes; it never commands an emulator. A
-  Runtime of 0.12.34 or later starts no emulator of a paused instance (PAUSE-AUTO), so under the
-  deployment pause a stopped emulator stays stopped; an A/B root's Runtime is never older than
-  R-15c. On a single-location root the installer cannot tell the version and only says it
-  commands no emulator.
-- **Locks:** the attempt lock; the writer lock exclusive from before the pause to the end; off
-  row 7a″'s pass list, so an interrupted restart keeps the watchdog and the actingd entry aside
-  and `resume` starts the Runtime from the active slot.
-- **Guards:** as the composite with `--start` (`foreign_pauses` with `--known-pause`,
-  `schedule_near` listed, `adb`, `memory` with the running Runtime's working set counted) plus
-  `player_holds` on the active Runtime; judged before the close, so a Runtime that does not answer
-  `Status` has no restart. Its `--ack-guard memory` passes only that row, never its own start
-  step.
-- **`--hold`:** by default the registered `install_restart` (vocabulary
-  `install_default_hold_reason`), else the reason given; a deployment pause reason like
-  `acsetup_update` (UI-2c1 on), recognised by `kept_holds`.
-- **A failed check** ends `post_check_failed`, `refused_after_change`, the pause kept, no health
-  written, no rollback; the Runtime runs: `next` `release_hold`, `needs_person` the failed rows.
-- **A start that does not come up** ends refused after its changes, the pause kept, no health:
-
-| case | what | the Runtime | `next` | `needs_person` |
-|---|---|---|---|---|
-| one | every attempt exited with an error, or one fatally (`exited_during_startup`) | gone | `start` with `start_form`'s acknowledgments | — |
-| two | not ready at `install.start.ready_timeout_ms` (`start_timeout`; left running, never a second beside it) | present, not answering | none | `runtime_not_answering` |
-| three | the start step's `memory` row refused (`guard_failed` before the first spawn, or a failure of the start after an attempt exited) | gone | `start --ack-guard memory` with the form's other acknowledgments | — |
-
-`install start` fails the same three ways; the composite with `--start` and `convert` still roll
-back (or undo) by themselves in case one.
-
-- **Not between 04:40 and 05:40 JST on Mondays and Thursdays** (the machine's planned restart at
-  05:20): a restart, or any operation that stops the Runtime, sent then could be cut between its
-  close and its start and keep the Runtime down until a person resumes it. The installer reads no
-  scheduled task: the sender keeps this rule (the coordinator's deploys, the UI's buttons).
-- **Answer:** done with `start`, `post_check`, `hold`, `health`, `cleanup`, `chained.clean` and
-  `outcome_kind`. A single-location root takes it too, without the `selection` and `members` rows
-  and without a health file.
-
-**The next step of every state** (`status`'s `next`, `cleanup.next` and `needs_person`, the `next`
-of `previous_slot_unconfirmed`, `apply_form.unblock`):
-
-| state | when | `next` | `needs_person` |
-|---|---|---|---|
-| the Runtime is down | `runtime_state: stopped` | `start` with `start_form`'s acknowledgments; it writes the Runtime half when it judges S0 and the six rows pass; none while `start_form.blocked_by` is not empty | `start_form.blocked_by`'s rows (`fix_configuration`, `player_hold_blocks_target`); an active slot that does not verify `inspect_slot` |
-| it runs from the old slot | `on_previous_slot` | `restart` | — |
-| it runs from the active slot, unconfirmed | `on_active_slot`, `health.missing` holds `runtime` | `restart` | — |
-| it runs from outside both slots | `on_unknown_image` | `restart` | `inspect_runtime_image {image}` |
-| the probe failed | `unknown` | — | the probe's failure `{code, values}` |
-| present, not answering | `not_answering` | none (`start` and `restart` both refuse) | `runtime_not_answering {pid?, image?, slot?, since_unix_ms?, cause}`; whether to end the process is the person's decision |
-| only the UI half is missing | `health.missing` is `ui` alone | none (from UI-2d the new acui confirms itself) | `confirm_ui_running {selection_id, ui {commit, tag}, confirm_argv}`, `confirm_argv` the `install clean --root <r> --ui-confirmed <sel> --via cli` a person runs after seeing the new UI start |
-| both halves, the old slot held by this root's Runtime | `cleanup.state: waiting_occupants`, a `runtime` occupant | `restart` | — |
-| both halves, held by another process | `waiting_occupants` | none: `ready` once it leaves | `close_slot_occupants {occupants}` |
-| both halves, free | `ready` | `clean` | — |
-| the clean failed | `failed` | `clean` | by its failure table |
-| an operation is unfinished | `current.json` exists | by M2 and M3 | as that operation's |
-
-- **M1:** every `next` of a row first meets the acceptance conditions of "Recovery and the next
-  step"; one that does not is left out and its reason goes to `needs_person` by the `blocked_by`
-  table.
-- **M2:** with `current.json` only its row counts: no `start`, `restart`, `clean` or
-  `release_hold` (a chained clean in progress too).
-- **M3:** that operation `running` or `pending` (handover included) gives only `status
-  --operation <op>`; `interrupted` gives its usable `resume` and `undo`; an unfinished `clean` has
-  only `resume`.
-- **M4:** without an unfinished operation the answer joins the Runtime row (one of the six
-  `runtime_state`s) and the health and clean row; both rows' `needs_person` are given, the
-  Runtime's `next` first. A missing Runtime half keeps the clean `waiting_health`, so `clean` and
-  `restart` never come together; a stopped Runtime with both halves and a `ready` slot gives
-  `start` and `clean`, in either order.
-- **M5:** with nothing to clean `cleanup.next` is `null` and `needs_person` empty; `release_hold`
-  may still come for a running Runtime with `kept_holds`.
-
-**Who writes the Runtime half:** the composite with `--start`, `convert` and `install restart`
-(each judges the S0 of its own close); `install start` when it judges S0. Never the watchdog, the
-start after a planned restart, the watchdog's manual start (the Lab's `restart`, and `up` on an
-A/B root) or a person starting a fixed entry: none of them takes S0 or the installer's post-start checks, and the table then gives
-`restart`. **Judged S0:** a start's checks judge S0 when that S0 describes the Runtime the start
-follows: the composite, `convert` and `restart` always (their own close); `install start` takes
-the S0 of the newest operation P that stopped the Runtime, and it counts only when after P's
-`close` step no Runtime became ready: the start logs since then are only P's own attempts that
-ended `exited_during_startup`. Any other start log since (the watchdog's, a restart's, a
-manual start's, or P's own start that became ready or timed out) means no S0: the start is
-checked without it, writes no Runtime half and `start_form.s0_from` is `null`. R-15d changes
-`last_stop` to this definition on both layouts (it compares P's end today).
-
-### The conversion's checks and inventory (design §5.2, §5.3; R-15e builds them)
-
-`convert plan` judges each recognition condition as a row `{check, result: pass | fail, values}`
-(vocabulary `convert_check`); all must pass, else `convert_layout_unrecognised` with the rows and
-nothing changed. Their `values` keys are frozen; a key added later goes by `install-cli`'s bump
-rule:
-
-| check | `values` |
-|---|---|
-| `single_location` | `{manifest: "runtime/BUILD-MANIFEST.json", present}` |
-| `no_ab_traces` | `{found: [path…]}` |
-| `state_v1` | `{schema, live_commit, manifest_commit}` |
-| `live_verified` | `{files, mismatched: [{path, expected_sha256, actual_sha256}]}` |
-| `live_kept` | `{build: "install/builds/<c>", verified}` |
-| `live_supports_ab` | `{install_selection: [min, max], tools_layout}` |
-| `ui_recognised` | `{present, files: [name…], unexpected: [path…]}` |
-| `no_unfinished` | `{operation_id: null \| "op-…", own, own_checks: {current, attempt_lock, latest_attempt, argv, unfinished}}` (`own_checks` the five identity checks, left out when `operation_id` is null) |
-| `no_foreign_part` | `{foreign: [path…]}` |
-| `config_readable` | `{state_root, inside_slots}` |
-| `state_root_consistent` | `{configured, running, s0_head_readable, placeholder}` (`state_root_mismatch`, `state_root_placeholder`) |
-| `inventory_classified` | `{unclassified: [path…]}` |
-| `same_volume_plain` | `{volumes: [path…], reparse_points: [path…]}` |
-| `ui_build_kept` | `{build: "install/ui-builds/<u>", verified, install_selection: [min, max]}` |
-
-**The inventory** is one flat JSON array sorted by `path` (relative to the root, `/`), grouped by
-the UI itself:
-
-```json
-[{"class": "program_live", "path": "ui/acsetup.exe", "action": "rename_aside",
-  "evidence": {"bytes": 0, "sha256": "…", "manifest_commit": null, "named_by": null,
-               "same_as": [{"source": "install/ui-builds/<u>/ui/acsetup.exe"}]},
-  "needs_confirmation": true, "confirmation_reason": "u0_identity", "after_health": "clean"}]
-```
-
-`class` of `convert_inventory_class` (a `legacy` entry adds `legacy_kind` of
-`convert_legacy_kind`), `action` of `convert_inventory_action`, `after_health` of
-`convert_after_health` (whether the clean after the confirmation deletes it), `confirmation_reason`
-of `convert_confirmation_reason`; `evidence.bytes` is for the person only and never in `plan_id`.
-Any entry that needs a person's confirmation makes the guard `root_inventory` `not_evaluated` and
-acknowledgeable: the apply carries `--ack-guard root_inventory` (`guard_failed` without it, never
-`convert_layout_unrecognised`). An unrecognised form names its `needs_person`:
-`inspect_live_modified`, `remove_ab_traces`, `remove_foreign_ui_files`, `check_state_root`; an old
-Startup-folder launcher is the caveat `legacy_autostart` with `stop_legacy_autostart`, and the MCP
-entry g1, which follows the conversion once, the caveat `mcp_entry_generation_stale`.
-
-**The installation's entries beside the Runtime's** (Workflow #452; the coordinator's ruling of
-2026-11-13 on board #452, a requirement on the slice that builds the inventory, R-15e). Directly
-under a single-location root the graphical installer writes entries that belong to the
-installation without being the Runtime's own: the files `acui.toml` (the console's settings of that
-root), `install-wizard.log` (the graphical installer's log) and `install-wizard.config.json` (the
-complete configuration it hands to `config replace`), and the directory `licenses` (the third-party
-licence texts it places). The inventory, when it is built, lists none of them as `foreign`; which
-other class each takes is that slice's to state. `vision` is not one of them: it is the
-root-relative default of the configuration's vision root, governed by the configuration and not by
-this statement. Nothing reads this list yet: no installer command of this build takes an
-inventory.
-
-### Registered codes and words (Workflow #429 R-15b)
-
-Registered in `contracts/outcome-codes` (`since` 0.12.35, review pending) so the UI's code table
-(UI-0b) has every word before UI-2a and UI-2e2 start; the refusals, caveats, checks and guards are
-tokens of the family's folded codes (ruling 54), and the new words of the read face are catalog
-vocabularies. R-7a's value keys (`hold_phase`, `alias`, `source_*`, `ended_by_*`) are referenced,
-not registered again. The gate `gate_r15b_registry` checks every item against the catalog, the
-fragments and this build's enums; the forwarder's codes are in
-[stable-entry.md](stable-entry.md).
-
-- vocabulary `install_refusal` (extended): `slot_occupied`, `slot_is_active`, `slot_unrecognised`,
-  `slot_not_clean`, `previous_slot_unconfirmed`, `platform_tools_changed`,
-  `state_selection_mismatch`, `selection_changed_externally`, `selection_commit_lost`,
-  `selection_commit_failed`, `not_same_volume`, `reparse_point`, `rollback_material_unavailable`,
-  `operation_attempt_running`, `operation_id_unavailable`, `attempt_record_exists`,
-  `detach_spawn_failed`, `detach_identity_mismatch`, `client_ref_unknown`,
-  `ui_confirmation_stale`, `clean_irreversible`, `entry_modified`, `config_candidate_pending`,
-  `convert_layout_unrecognised`, `convert_rolled_back`, `state_root_mismatch`,
-  `state_root_placeholder`, `layout_single_convert_first`.
-- vocabulary `install_caveat` (extended): `ui_restart_required`, `runtime_on_previous_slot`,
-  `state_behind_selection`, `foreign_part`, `entry_modified`, `installer_not_newest`,
-  `legacy_autostart`, `slot_left_prepared`, `operation_attempt_unconfirmed`,
-  `operation_attempt_lost`, `operation_attempt_mismatch`, `kept_hold_mismatch`, `cleanup_pending`,
-  `cleanup_failed`, `player_hold_persistence_off`, `cleanup_waiting_health`, `cleanup_deferred`,
-  `player_hold_offline_read_failed`, `mcp_entry_generation_stale`.
-- vocabulary `release_check` (extended): `selection_schema_mismatch`.
-- vocabulary `install_guard` (extended): `disk`, `root_inventory`, `instructions_dropped`,
-  `selection_external`, `player_holds`.
-- vocabulary `install_blocked_by` (new): `foreign_pauses`, `player_holds`, `check_config`,
-  `target_slot`.
-- vocabulary `install_needs_person` (new): `close_slot_occupants`, `inspect_slot`,
-  `remove_unlisted_files`, `remove_reparse_point`, `inspect_modified_file`,
-  `restage_previous_build`, `selection_commit_lost`, `inspect_selection_external`,
-  `player_hold_unverified`, `confirm_ui_running`, `inspect_runtime_image`,
-  `runtime_not_answering`, `fix_configuration`, `player_hold_blocks_target`,
-  `global_pause_blocks`, `stop_legacy_autostart`, `inspect_live_modified`, `remove_ab_traces`,
-  `remove_foreign_ui_files`, `check_state_root`.
-- vocabulary `install_operation_state` (new): `pending`, `refused`, `running`, `interrupted`,
-  `ended`.
-- vocabulary `install_outcome_kind` (new): `done`, `done_with_caveats`, `refused`,
-  `refused_after_change`, `rolled_back`, `undone`, `abandoned`.
-- vocabulary `install_commit_state` (new): `none`, `uncommitted`, `committed`, `reverted`,
-  `commit_lost`, `external`.
-- vocabulary `install_runtime_state` (new): `stopped`, `on_active_slot`, `on_previous_slot`,
-  `on_unknown_image`, `unknown`, `not_answering`.
-- vocabulary `install_attempt_phase` (new): `running`, `handover`.
-- vocabulary `install_attempt_verb` (new): `apply`, `resume`, `undo`.
-- vocabulary `install_action_reason` (new): `operation_finished`, `not_last_operation`,
-  `rollback_gate_failed`, `operation_attempt_running`, `rollback_material_unavailable`,
-  `clean_irreversible`.
-- vocabulary `install_slot_state` (new): `active`, `empty`, `previous`, `cleanup_pending`,
-  `prepared_left`, `cleanup_failed`, `unrecognised`.
-- vocabulary `install_cleanup_state` (new): `not_needed`, `waiting_health`, `waiting_occupants`,
-  `ready`, `running`, `done`, `failed`.
-- vocabulary `install_cleanup_blocker` (new): `runtime_unconfirmed`, `ui_unconfirmed`.
-- vocabulary `install_cleanup_failure` (new): `delete_failed`, `unlisted`, `reparse_point`,
-  `modified_listed_file`.
-- vocabulary `install_occupant_kind` (new): `runtime`, `ui`, `mcp_serve`, `tool`, `other`.
-- vocabulary `install_kept_hold_why` (new): `hold_after_start`, `step_failed`,
-  `player_hold_unverified`, `operation_unfinished`.
-- vocabulary `install_health_state` (new): `confirmed`, `unconfirmed`, `not_required`.
-- vocabulary `install_health_half` (new): `runtime`, `ui`.
-- vocabulary `install_health_via` (new): `ui`, `cli`.
-- vocabulary `install_rollback_slot_material` (new): `intact`, `cleaned`, `not_intact`.
-- vocabulary `install_rollback_build_material` (new): `kept`, `cleaned`.
-- vocabulary `install_operation_kind` (new): `release_stage`, `adopt`, `update`, `rollback`,
-  `stop`, `start`, `release_hold`, `prepare`, `convert`, `clean`, `restart`; the rescue module's
-  composites add (Workflow #434 LAB-3, since 0.12.48) `config_replace`, `pack_place`, its new
-  row (Workflow #453 S4, since 0.12.60) `new`, and its vision place row (Workflow #453 S9, since
-  0.12.60) `vision_place`.
-- vocabulary `install_step_kind` (new): `extract`, `copy_build`, `verify_tree`, `place_build`,
-  `materialize_part`, `verify_part`, `pause`, `close`, `ledger_verify`, `place_slot`,
-  `stage_file`, `swap_file`, `retire_live_files`, `place_entries`, `refresh_entries`,
-  `refresh_root_fixed`, `init_slot_locks`, `write_selection`, `commit_selection`, `record_state`,
-  `start`, `post_check`, `record_health`, `release_hold`, `reverse_files`, `revert_selection`,
-  `clean_check`, `clean_slot`, `clean_builds`, `clean_converted`, `delete_cleaning`,
-  `record_cleanup`; the rescue module's place composite adds (Workflow #434 LAB-3, since
-  0.12.48) `pack_item`, its new row (Workflow #453 S4, since 0.12.60) `write_config`,
-  `create_state_root` and (fix round 1) `create_vision_root`, and its vision place row (Workflow
-  #453 S9, since 0.12.60) `vision_file`.
-- vocabulary `install_member` (new): `runtime`, `tools`, `ui`.
-- vocabulary `install_row_reason` (new): `target_restores_player_holds`, `no_player_hold_support`,
-  `ui_drives_no_installer`.
-- vocabulary `install_default_hold_reason` (new): `install_restart`.
-- vocabulary `install_player_hold_seen_by` (new): `offline_after_close`.
-- vocabulary `convert_check` (new): `single_location`, `no_ab_traces`, `state_v1`,
-  `live_verified`, `live_kept`, `live_supports_ab`, `ui_recognised`, `no_unfinished`,
-  `no_foreign_part`, `config_readable`, `state_root_consistent`, `inventory_classified`,
-  `same_volume_plain`, `ui_build_kept`.
-- vocabulary `convert_inventory_class` (new): `program_live`, `root_fixed`, `installer_own`,
-  `config_named`, `legacy`, `foreign`.
-- vocabulary `convert_legacy_kind` (new): `legacy_program_copy`, `legacy_program_file`,
-  `legacy_state_root`, `legacy_config_backup`, `legacy_download`, `legacy_record`.
-- vocabulary `convert_after_health` (new): `clean`, `keep`.
-- vocabulary `convert_inventory_action` (new): `rename_aside`, `place_entry`,
-  `rename_aside_and_place_entry`, `compare_keep`, `refresh`, `create`, `rewrite_state`, `keep`.
-- vocabulary `convert_confirmation_reason` (new): `u0_identity`, `config_named_dir`,
-  `legacy_item`, `foreign_item`, `state_root_three_way`.
-- keys: `attempt_phase`, `hold_reason`, `s0_from`, `player_hold_range`, `confirm_argv`,
-  `active_sha256`, `install_member`.
-- locations of `actingctl`: `install_prepare`, `install_convert_plan`, `install_convert_apply`,
-  `install_clean`, `install_restart`.
-- codes of `contract`: `install_selection_v2_invalid`, `install_slot_document_mismatch`,
-  `install_member_identity_invalid`, `install_member_pairing_mismatch`,
-  `install_slot_document_invalid`.
-- codes of `actingd`: `unlock_owner_install_unfinished`.
-
 ## Outcome codes
 
 Registered by INST-0 in `contracts/outcome-codes/actingctl.json` (owner `actingctl`, `ladder_class`
@@ -3137,8 +3126,8 @@ the fragment registers, names the command.
 | Code | Category | Values |
 |---|---|---|
 | `install_command_done` | success | `operation`; `installation_changed` on a mutating command (`false`: nothing to do); `install_operation_id`, `commit_sha`, `tag`, `plan_id`, `count`, `game`, `alias`, `path`, `pid`, `owner_epoch`, `log` as the command has them |
-| `install_caveat_noted` | warning | `operation`, `install_caveat`; `commit_sha`, `count`, `game`, `package_id`, `config_key`, `path` as the caveat has them |
-| `install_command_refused` | error | `operation`, `install_refusal`; `release_checks`, `rollback_gate_parts`, `ledger_sequence`, `install_guards`, `plan_id`, `install_operation_id`, `commit_sha`, `path`, `pid`, `count`, `files`, `game`, `package_id`, `alias`, `aliases`, `config_key`, `hold_reason` (LAB-3), `server` and `instance_index` (INST-5) as the reason has them |
+| `install_caveat_noted` | warning | `operation`, `install_caveat`; `commit_sha`, `count`, `game`, `package_id`, `config_key`, `path`, `names` (Workflow #463 S3-18) as the caveat has them |
+| `install_command_refused` | error | `operation`, `install_refusal`; `release_checks`, `rollback_gate_parts`, `ledger_sequence`, `install_guards`, `plan_id`, `install_operation_id`, `commit_sha`, `path`, `pid`, `count`, `files`, `game`, `package_id`, `alias`, `aliases`, `config_key`, `hold_reason` (LAB-3), `server` and `instance_index` (INST-5), `free_bytes` and `limit_bytes` (#503 INST-DISK) as the reason has them |
 | `install_operation_interrupted` | fatal | `operation`, `install_operation_id`: a step failed after a change on disk; the journal names `resume` and `undo`, and until one runs the root cannot run normally |
 | `watchdog_installer_unfinished` | warning | `install_operation_id` when known: the watchdog's decision row 7a″, also the cause of `start_runtime_refused` |
 | `check_config_install_root_invalid` (actingd) | error | `path`: `--install-root` names no install root |
@@ -3153,11 +3142,27 @@ the fragment registers, names the command.
   `install_config_discard`, `install_config_restore` (INST-3); `install_pack_plan`,
   `install_pack_place`, `install_pack_remove_plan`, `install_pack_remove_apply`,
   `install_pack_restore` (INST-4); `install_instance_add`, `install_instance_remove` (INST-5);
-  `install_new` (INST-6); `install_prepare`, `install_convert_plan`, `install_convert_apply`,
-  `install_clean`, `install_restart` (Workflow #429 R-15b, registered for R-15c to R-15e).
-- **Workflow #429 R-15b** (since 0.12.35) adds the tokens, vocabularies, keys and codes of
-  "Registered codes and words" above; `install_command_refused` takes the value `attempt_phase`
-  (`operation_attempt_running`).
+  `install_new` (INST-6).
+- **Workflow #429 R-15b** (since 0.12.35) registered the codes and words of the A/B layout, which
+  Workflow #429 AB-1 (0.12.78) removes with it. What stays: the keys `attempt_phase`,
+  `hold_reason`, `s0_from`, `player_hold_range`, `confirm_argv`, `child_pid`, `child_state`,
+  `child_exit_code`, `inherited_sha256`, `active_sha256` and `install_member` with the
+  vocabularies `install_attempt_phase`, `entry_child_state` and `install_member` they name (the
+  key table only grows); `release_check` `selection_schema_mismatch` ("Release verify and
+  stage"); `install_guard` `player_holds` ([player-hold.md](player-hold.md), "Interactions"),
+  which no guard list of this build evaluates; and the single location's words of two
+  vocabularies:
+  - vocabulary `install_operation_kind`: `release_stage`, `adopt`, `update`, `rollback`, `stop`,
+    `start`, `release_hold`; the rescue module's composites add (Workflow #434 LAB-3, since
+    0.12.48) `config_replace`, `pack_place`, its new row (Workflow #453 S4, since 0.12.60) `new`,
+    and its vision place row (Workflow #453 S9, since 0.12.60) `vision_place`.
+  - vocabulary `install_step_kind`: `extract`, `copy_build`, `verify_tree`, `place_build`,
+    `pause`, `close`, `ledger_verify`, `stage_file`, `swap_file`, `record_state`, `start`,
+    `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
+    (Workflow #434 LAB-3, since 0.12.48) `pack_item`, its new row (Workflow #453 S4, since
+    0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
+    vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; an update's `prune` (#503
+    INST-KEEP, since 0.12.133).
 - **`install_refusal`, INST-2**: `runtime_not_running`, `runtime_stop_failed`,
   `post_check_failed`, `deploy_rolled_back` ("Formal stop, start and the hold").
 - **Workflow #434 LAB-3** (since 0.12.48; "The Lab's rescue module"): `install_caveat`
@@ -3221,8 +3226,27 @@ the fragment registers, names the command.
   running at its deadline) and `install_caveat` `fingerprints_discontinuous` (`path` the kept
   record), which only this row answers; the existing `owner_lock_held`, `runtime_running` and `processes_unreadable`
   for its stopped rule; no code or key is new.
-- **`install_caveat`, INST-2**: `start_stalled`, `stop_terminal_unconfirmed`,
-  `runs_not_continued`.
+- **Workflow #463 S3-2** (since 0.12.64; "The Lab's rescue module", "The authorization a
+  placement names"): `install_refusal` `place_authorization_missing`, `place_enables_mismatch`
+  (the answer's `expected` and `given`, not values) and `place_enables_unknown` (no cause is
+  attached: why the lists cannot be stated is in the plan's `schedule_changes` beside the outcome,
+  whose `unread` names the refusal, `standard_pack_root_invalid` at the file), each with `plan_id`
+  and `game`, which only `install_pack_place` answers, each before the hold and any write; the
+  existing `actingctl_usage_invalid` (`unusable`, `wrong_type`) for a malformed `--authorization`
+  or `--enables`; no code, location or key is new.
+- **Workflow #463 S3-18** (since 0.12.69; "The Lab's rescue module", "The packages the undo of a
+  placement makes enter or leave scheduling"): `install_caveat` `undo_enters_scheduling` (`game`,
+  `names` the packages that enter, sorted) and `undo_scheduling_unknown` (`game`, the failure of
+  the game root as the undo leaves it as its cause; fix round 1: no cause when an undo run again
+  after it stopped, its plan form or `op resume` answers it from the undo record, whose lists are
+  `null`), each a warning, exit 0, a note of
+  `install_command_done` of `install_undo` of a `pack_place` operation, done or planned
+  (`--plan`), which only the rescue module answers; `install_caveat_noted` takes the existing key
+  `names`; the existing `actingctl_usage_invalid` (`unusable`, `--plan`) for `--plan` of another
+  kind of operation; no code, location or key is new.
+- **`install_caveat`, INST-2**: `start_stalled`, `stop_terminal_unconfirmed`; the third,
+  `runs_not_continued` (runs a hold's drain stopped at a checkpoint), was removed from the
+  vocabulary by HOLD-WAIT with its source: a tool's hold stops no run, so no answer carries it.
 - **`install_refusal`**: `not_single_location`, `layout_ab_unsupported`, `not_adopted`,
   `state_invalid`, `operation_unfinished`, `foreign_part`, `writer_lock_failed`,
   `release_check_failed`, `live_build_invalid`, `live_build_modified`, `build_not_kept`,
@@ -3233,6 +3257,51 @@ the fragment registers, names the command.
   `plan_changed`, `rollback_gate_failed`, `guard_failed`, `runtime_start_failed`,
   `pack_invalid`, `pack_binding_broken`, `pack_maintenance_drift`, `instances_not_idle` (the
   instances stay paused), `instance_invalid`. Nothing changed, but what the reason says.
+- **Workflow #479 INST-H** (since 0.12.117; "A handset", "What device drives an instance"): the
+  location `install_instance_device`; `install_refusal` `instance_instruction_conflict`
+  (`alias`, `config_key`; nothing written) and `swap_not_reversed` (fix round 1: `files`, each
+  file of the two swaps and each copy kept; the cause of `install_operation_interrupted`); fix
+  round 1: `bindings_changed` (`path` the binding file), `device_change_unrecorded` (`alias`) and
+  `device_change_backup_unusable` (`alias`, `install_operation_id`, `path` the copy); no key is
+  new. Workflow #479 INST-HA (since 0.12.126; "An Android handset"): `device_group_unsupported`
+  (`alias`, `config_key` `device_group`; nothing read or written); no key is new. Workflow #437
+  AG-2 (0.12.135) retired it, with no compatibility: an Android handset joins a device group.
+- **Workflow #513 B1-2** (since 0.12.132; "Without a restart"): `install_refusal`
+  `change_applied` (`alias`, `install_operation_id`; the undo of an `instance add` whose apply was
+  sent while a Runtime answers, nothing moved) and the journal step `apply_change`; fix round 1:
+  `instance add` answers the existing `config_base_changed` (`path` the live file; it changed since
+  the candidate was composed, nothing held, swapped or journalled) and, for a refused apply whose
+  file another hand replaced, the existing `swap_not_reversed` (`files`) as a link of
+  `config_refused_by_target`; no code or key is new.
+- **Workflow #513 B1-H2** (since 0.12.134; "An Android handset without a restart"): fix round 1:
+  a refused apply that leaves a file another hand replaced answers `config_refused_by_target` with
+  the existing `files` (each file of the two swaps as it is now, its `.prev-<ms>` and its part)
+  beside the `swap_not_reversed` link of each such file, and the existing `next` with `undo`; no
+  code or key is new.
+- **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
+  `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
+  `limit_bytes`, the read's failure as the cause), of `install_update_plan`,
+  `install_update_apply`, `install_rollback_plan`, `install_rollback_apply`, `install_deploy` (its
+  detached form), `install_config_replace`, `install_config_restore`, `install_instance_add` and
+  `install_instance_device`; `install_command_refused` takes the existing keys `free_bytes` and
+  `limit_bytes`; the existing `config_unreadable` (`config_key` `capacity_thresholds`) for a line
+  actingd would refuse; no code, location or key is new.
+- **#503 INST-KEEP** (since 0.12.133; "What an update keeps"): `install_caveat`
+  `build_folder_missing` (`count`, `names`), `prune_item_held` (`path`, `commit_sha` of a build),
+  `prune_item_failed` (`path`, the OS failure as the cause), `prune_build_linked` (`path`,
+  `commit_sha`) and `prune_unprobed` (`count`, the probe's failure as the cause), each a note of
+  `install_command_done` of `install_update_apply` (and of `install_resume` through its `related`
+  link); the journal step `prune`; no code, location or key is new.
+- **C2 fix round 1** (since 0.12.145; "`place --check`"): `install_caveat` `check_not_evaluated`
+  (`game`, `count`, `names` the rows), a note of the top of `place --check` with a row
+  `not_evaluated`; no code, location or key is new.
+- **INSTALL-BUSY** ("Formal stop, start and the hold", `release-hold`; "Running images"):
+  `install_refusal` `hold_release_refused` (`alias`, none for the global pause; the answering
+  Runtime's refusal the cause) of every release of a hold; such a release answers the existing
+  `instances_not_idle` (`hold_reason`, `aliases`, `count`) for a busy device and
+  `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
+  handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
+  no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

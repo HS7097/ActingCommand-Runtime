@@ -51,8 +51,12 @@ moved, it keeps its v0.11 shape.
   only the values whose type is `code`, `location`, `vocab:*` or a list of them. One exception:
   a denied or failed receipt keeps its top's `host_halted` in every detail mode, because the
   client's own fatal handling runs on it (Workflow #378 A4, coordinator ruling A-M1).
-- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim.
-  A child process's foreign code carries `exit_code` when the process exited.
+- **Foreign text** goes only into `raw_text` on a `foreign_*` or `panic_caught` link, verbatim,
+  except a native detail's (`LifecycleNativeDetail`), which is cleaned where it is made (since
+  NATIVE-DETAIL): a control character other than `\n` `\r` `\t` becomes U+FFFD, from a word of a
+  secret on (one split by control characters too) the text is dropped for `[redacted]`, and it
+  keeps at most 1 KiB; no other foreign text is cleaned. A child process's foreign code carries
+  `exit_code` when the process exited.
 
 ## Categories and exit codes
 
@@ -314,7 +318,9 @@ mechanism, and the later ISO slices move their paths onto it.
 - A failure tagged as one instance's stays `Global` when its code is on the Global list below,
   or when neither it nor its boundary names an instance.
 - An **untagged** failure is `Global` when it is fatal and `Operation` otherwise. This is the
-  fail-safe default: a path no slice has classified keeps halting as before.
+  fail-safe default: a path no slice has classified keeps halting as before. A contained run's
+  checks of its own account are classified (Runtime 0.12.149, "A breach of one run's own account"
+  below): they fail only their run.
 - A failure joined with a `Global` failure (B7, `with_complete_failure`) is `Global`.
 - `halts_runtime()` is `scope() == Global`. `is_fatal()` and the projection's `fatal` say only
   how severe the failure is for the work that met it (`failure_severe`, the ladder).
@@ -331,7 +337,7 @@ containment never fails silently.
 |---|---|---|
 | the request door, also the direct run's boundary: a failure that would poison the Runtime is contained against the request's instance (its lease token's, else the registered instance of its alias) | `host/requests.rs`, `process_request_at_door` | ISO-1 |
 | the scheduled run and the host package run | `host.rs`, `startup_package.rs` | ISO-2 |
-| the instance worker | `host/host_claims.rs` | ISO-3 |
+| the instance worker: a payload's error, against the payload's own instance (its key's; its lease's for a policy run); a panic that left that instance's own locks poisoned, and a second panic, fence it (below) | `host/host_claims.rs`, `instance_worker_loop` | #503 ISO-A (Runtime 0.12.102; planned as ISO-3) |
 | each per-instance step of a shared loop | the sweep, pump, fence and monitor loops | ISO-4a |
 | actingd's policy driver, per intent (through `halts_runtime()`) | `apps/actingd/src/main.rs` | ISO-6 |
 
@@ -373,7 +379,15 @@ its boundary's, and keeps the kernel's code and severity. A kernel code on the G
 - a session close refused before it began for a reason of the instance's own key fences that
   instance as an unconfirmed close does, and the Runtime goes on (Runtime 0.12.60): at a
   lease's expiry, the refusal by the lapsed lease (`lease_expired`; #411 A64 for a run's lease in
-  its end phase, Workflow #458 for every other lease), and after a capture failure, its close
+  its end phase, Workflow #458 for every other lease), the same refusal met before the lease
+  sweep meets it at a client's disconnect, at a backend failure's lease end and in a failed
+  input's clean-up (Workflow #461, Runtime 0.12.66), and at a failed run's hand-over of its key
+  to its ladder, at a pre-emption's hand-over or end of the lease, in an application command's
+  preparation, in a backend switch and in a member switch (Workflow #475, Runtime 0.12.67), in a
+  connection preparation's close under a held key, in an emulator control's close of the retained
+  session under its own key and in an explicit release whose close meets the lease lapsed after
+  its validation (#503 HALT-1, Runtime 0.12.87; each answers `lease_expired` of its own, not
+  fatal), and after a capture failure, its close
   lease refused by the takeover cooldown, a queued claim the routine gate holds back or a lapsed
   lease (Workflow #456; [read-session-resource-close.md](read-session-resource-close.md)). A
   failure of the Runtime itself in those paths (a record, a lock, the owner's journal) stays
@@ -430,21 +444,176 @@ session still fences its instance (#411 A46 widened, ISO-M row C01).
   `lease_missing`, ...). The input's own command timeout, the clock, the scheduler's own failures
   and a close's check stay the device's failure, as before.
 
-**A lock of one instance alone** that guards no data (its admission guard, its queue-order lock;
-R8) is taken through `lock_instance`: when a panic left it poisoned, the poison is cleared and
-the work fails with `instance_lock_poisoned` (error, ladder class `none`), an `Instance` failure
-of that instance. A poisoned lock that every instance shares stays `Global`
+### A breach of one run's own account
+
+RUN-SCOPE (Runtime 0.12.149; the owner's rule that an error of one instance or one run fails only
+that run or holds only that instance). The Lab operation's invariants above fail only the operation;
+a contained run's do now too, on the run's path (`host/contained_task.rs`):
+
+- **Which checks.** The host's checks of what one run's kernel sent it (the order, pairing,
+  identity, count and size of the run's records: a step's start and end, a seed or a record of a
+  step that is not open, a recognition's start and end, a frame's completion with no frame, an
+  effect on another frame, the hand-over of readings, adjustments and lists, the post-admission
+  OCR and stability records, the capture summary's counts, frames, pins and phase, the step index,
+  an input no input could be, `Finalizing` while a step is open) and of the host's own state of
+  that run (its control's deadline, ladder source and package, a cancellation its control does
+  not hold, its seeds, its identifiers' text, a host package run's request and key, a deadline out
+  of reach) are an operation's: a failed one is a **breach of that run's own account**, with its
+  own code (its catalog entry says which). They were untagged fatal failures until 0.12.149 and
+  stopped the whole Runtime.
+- **How the run ends.** Only that run ends, with that code, not severe (`failure_severe` false, no
+  instance fenced): its failure terminal is written and its lease ended as for any failure of a
+  run in its course; a policy run settles as an ordinary failure. Its failed terminal is handed to
+  no recovery ladder, whatever `recovery_ladder.triggers` lists (a code or a code prefix that
+  matches the breach's code included): the run takes it off its own control once it is written,
+  as it does a boundary terminal's, so its lease end finds no trigger. A breach met before the run
+  executes refuses the run with no terminal, as its other refusals before it do. A
+  breach met in the run's end work (its capture summary, its readings' publication) writes the
+  failed terminal it can; one in a failure diagnostic of a run that already fails is dropped with
+  that diagnostic, and the run keeps its own failure. A run-ending select record that its own
+  check refuses is not written, and the run keeps its own failure.
+- **Nothing more of the run.** The run keeps its first breach. Every later request of its kernel
+  (a capture, an input, a seed, a record, a check, its layers' requests) and every record its
+  layers write is answered with that failure before anything reaches the device or the ledger; a
+  kernel that took the failure and went on (a linear step's closing decision passes such a failure
+  on now) meets it again. Whatever the kernel returns then, a success included, the run ends failed
+  with its first breach; a success whose `Finalizing` did not announce it is a breach too.
+- **Told once.** One warning `contained_task_breach_contained` per breach of a run, a
+  `runtime.failed` record under the run's links, handed to the daemon's log too: the breach's code
+  (`failure_code`), its `operation`, the instance's `alias` and the run's `request_id`. The run's
+  terminal keeps the breach's own code. A warning the ledger refuses is that refusal, the Runtime's
+  failure: from then on it, not the breach, answers every later request of the run and is the
+  run's end, which writes no terminal and stops the Runtime as any refused record does. The same
+  warning also tells of a run whose lease was gone when its end began and of a scheduled run whose
+  context does not match it (the two items below); neither writes a terminal. So a run tells it at
+  most twice: once for its first breach, and once more when its lease is then gone at its end.
+- **A lease gone before the run's end** (LEASE-GONE). The sweep leaves a running run's lapsed
+  lease to it until the run's host deadline plus `host_claims.run_end_grace_ms`, and every end of
+  a run whose lease the scheduler still holds enters its end phase
+  ([runtime-config.md](runtime-config.md), "LEASE-GONE"). A run whose lease is gone when its end
+  begins, a shutdown asked or not, writes no terminal and nothing that needs the lease, and ends
+  with the scheduler's refusal (`lease_missing`, `lease_mismatch`), not severe; a policy run
+  settles as a run without a terminal. It is told with the same warning, its `failure_code` the
+  lease's code and its `operation` `read_task_lease_connection`, besides any breach the run told
+  before. A run whose failure poisons and that ended at its deadline is not one run's: with its
+  lease gone it ends with that failure, the lease's refusal joined to it, and tells nothing.
+- **A record the ledger's content check refuses** (REC-CONTENT). These records of the run's path
+  leave through one exit: its steps' and recognitions' facts and records, its captures' records
+  (requested, completed, failed), its geometry, the entry facts of its layers (navigation, shared
+  interrupts, prerequisite gates). The exit drafts each and runs the ledger's content check on it
+  once, under the fact write gate as before, and hands the draft that passed to the write
+  unchanged: a record that passes is written as it was, in the same order and with the same
+  sequence. A draft the check refuses for what the record itself holds is a breach of the run,
+  with the check's own code (`invalid_task_*`, ...) and the record's operation (most often
+  `run_contained_task`); nothing of it is written. A draft refused for what is not the record's
+  content (`fingerprinter_failed`, `invalid_fingerprint`, the artifact store's issue and
+  verification codes, a query's filter codes, `policy_runtime_budget_exceeded`, and
+  `invalid_timestamp` of a clock that gave 0) stays the Runtime's. A pair whose first record was
+  written and whose second was refused (a recognition's start or end, a step's end) keeps the
+  first in the ledger, followed by the run's failed terminal, as for any run that failed on its
+  way; nothing compensates it. A scheduled run that breaches so after its entry check and before
+  its main package began fails at its entry ([policy-suspension.md](policy-suspension.md), "A
+  failure at the entry"), where only a code of class `pack_logic_mismatch` blocks the instance: a
+  content check's code (class `none`) is settled as before and blocks nothing.
+- **Refused, and the run keeps its own failure.** A record of a run that already fails is dropped
+  when the check refuses it, and the refusal is told once with the warning above; the run ends
+  with its own failure, its terminal's code and the recovery that failure starts unchanged: a
+  linear failure's detail, recorded after the run's terminal, and the geometry recheck after a
+  kernel's failure. The dropped detail's failure goes on without that detail and marked recorded
+  by the run's terminal, so a scheduled run's failure record, its settlement and a cleanup joined
+  to it do not meet the refused text again; a failure after the detail's record was written (the
+  fact store's synchronization) is the Runtime's, whatever its code. A capture failure that
+  poisons, or that is its session's second death, keeps its own end (the Runtime's, or its instance
+  fenced) without its record; the breach is only told, and the failure goes on without its device
+  text (its native detail). What else of the device such a failure holds (its outcome, its
+  diagnostic detail, its causes' own texts) can still be refused in a later record of it (its fence
+  record, a scheduled run's failure record), which stops the Runtime. A cause's native detail among
+  them is cleaned where it is made (since NATIVE-DETAIL), so it is no longer refused for a control
+  character or a word of a secret, only for what else the check refuses.
+- **Not through that exit, and why.** The input's intents (their values are the kernel's action
+  and the display map's, and the map's send checked the point against the device's frame first);
+  a package's refused resource declaration (`resource_declaration_rejected`, the package's
+  declaration, not the screen or the device); the lifecycle record of a run-ending select record
+  (its own check ran first). The capture backend's open observations and a capture failure's
+  observations, and the lifecycle records after a capture failure and after a failed geometry
+  read, carry the device's own text, which is cleaned where its native detail is made (since
+  NATIVE-DETAIL): a control character in it becomes U+FFFD, and from a word of a secret
+  (`authorization:`, `token:`, ...) on it is dropped for `[redacted]`, so neither has these records
+  refused any more. What else the check refuses in them has them refused, which stops the Runtime.
+  Still the Runtime's: the run's terminal and capture
+  summary (and the summary built again at the terminal), the breach warning itself, an artifact's
+  own record (`artifact_event_sanitize_failed`), the ledger's own rules of a run (one
+  `task.operation_capped` per run, `task.effect_refused` after its `task.effect_completed`), which
+  it answers as a failed write, and the check of what the fact store writes after the record.
+- **A scheduling context that does not match its run** (CTX). The checks of a policy run's
+  context against the run (`policy_run_request_invalid`, `policy_run_identity_mismatch`, among them
+  the package path its procedure's binding locates, `policy_run_lease_instance_mismatch`,
+  `policy_task_request_invalid`, `policy_run_execution_identity_mismatch`) refuse only that run,
+  before any device read or write, with their own code, not severe and with no terminal: its
+  settlement releases the dispatch's lease and records a `recoverable` failure, as for its other
+  refusals before it executes. Each is told with the same warning.
+- **What stays the Runtime's.** The ledger: a record whose write failed or that cannot be read
+  (a record the content check refused before its write is the run's breach, above). Identifier
+  issuance, the clocks, a lock every instance shares, the configuration, frames and diagnostics
+  written to disk, the fact store, the kernel's session table, and a device child not confirmed
+  closed with no instance to fence, on the same path as anywhere. The policy's own validation of a
+  scheduling context against its dispatch and catalog, a lease gone at the terminal of a run that
+  entered no end phase (one whose failure poisons and that did not end at its deadline) or after
+  its end phase began while a shutdown is asked, and two terminals or two summaries of one run in
+  the ledger keep halting until their own slices. A run-ending select
+  record whose write the ledger refused, or whose failure record it refused, stops the Runtime
+  with that record's own failure, also when the kernel returned no failure;
+  `contained_task_selection_record_unreturned` only ends its run.
+
+**A lock of one instance alone** that guards no data (its device's admission guard, its
+queue-order lock; R8; each a `Mutex<()>`): when a panic of a payload on the instance's worker left
+one poisoned, the worker's root clears the poison and fences the instance with
+`instance_lock_poisoned` (error, ladder class `none`), an `Instance` failure of that instance
+(#503 ISO-A, below). `lock_instance` clears and fails the same way at a site that takes such a
+lock; the sites still take them through the shared `lock` (their conversion is a later slice), so
+a touch of the lock in the moment between the unwind and the worker's clear still answers
+`runtime_state_poisoned`. A poisoned lock that every instance shares stays `Global`
 (`runtime_state_poisoned`).
 
-**The closed Global list** (`GLOBAL_CODES`; R0.3), 142 codes in ten families, plus every catalog
-code of category `fatal` (family `CatalogFatal`):
+**The instance worker** (#503 ISO-A, Runtime 0.12.102; the owner's rule of 10-24: a fault of one
+instance stops only that instance). The worker of a device runs its payloads one at a time (a host
+claim's work, a handed scheduled run) and is their boundary:
+- *A payload that ends with an error* goes to `contain_failure` with the payload's own instance
+  and the links its panic would be recorded under. `Global`: the Runtime latches, as before, and
+  the worker ends. `Instance`: the instance is fenced, and the fence's own record says so.
+  `Operation`: one `runtime.failed` record of the error's own code (stage `operation_cleanup`;
+  none more when the payload's own path recorded it). The classification is the scope rule's
+  above; nothing new decides it. Then what a panic ends for the payload's kind is ended the same
+  way: a scheduled run's lane is ended and the driver told the run was dropped (its registration
+  left for the reconciliation, as after a panic); a probe of an unavailable instance ends its
+  probes and tells a person with `instance_unavailable_awaiting_person` whose `failure_code` is the
+  error's own code; a recovery ladder that an entry block waits for is noted ended by its worker's
+  contained error (`entry_recovery_end` `worker_failed`, fix round 1: one cause, one word, so the
+  record no longer says the worker panicked), which decides as `worker_panicked` does: nothing
+  climbs again in that block, a person is told, and the error's own record names it. A payload
+  that ended with an error is a finished payload. The worker goes on.
+- *A panic*: first of all, before any record, the poison is cleared on the payload's instance's
+  two locks above, without waiting for either. Then the panic's ends and its `panic_caught` record
+  (thread, boundary, raw text), as before; the payload is dropped, not retried, and its key lapses
+  at its TTL. When either lock was poisoned the instance is then fenced, its fence caused by
+  `instance_lock_poisoned`. A panic before any lock (nothing poisoned) records only `panic_caught`.
+- *A second panic* before the rebuilt worker finished a payload fences the payload's instance,
+  the fence caused by that panic's `panic_caught` (with its values), instead of latching
+  `runtime_restart_required` for the whole Runtime (until 0.12.101); the worker goes on.
+- `instance_worker_unavailable` is answered only by a post to a worker that ended on a `Global`
+  failure, or a failure of the containment's own records and ends, which latched the Runtime.
+
+**The closed Global list** (`GLOBAL_CODES`; R0.3), 138 codes in ten families, plus every catalog
+code of category `fatal` (family `CatalogFatal`). Workflow #513 A3 (0.12.137) took four off the
+list with the agent dispatcher, whose codes it retired: `agent_ledger_failure`,
+`agent_dispatcher_config_missing`, `agent_dispatcher_config_invalid` and `agent_wake_issue_failed`.
 
 | Family | Codes | List |
 |---|---|---|
-| ledger: write, commit, integrity, format, dump, a failed append, the fact store out of step | 32 | `ledger_failure`, `agent_ledger_failure`, `monitor_ledger_failure`, `catalog_failure_fact_undurable`, `release_failure_fact_undurable`, `runtime_fact_store_desync`, `fact_store_sync_failed`, `fact_store_recovery_failed`, `runtime_fact_replay_failed`, `ledger_migration_required`, `ledger_write_failed`, `ledger_insert_incomplete`, `ledger_io`, `ledger_sqlite_failed`, `critical_event_not_durable`, `deferred_append_unconfirmed`, `writer_unavailable`, `writer_panicked`, `corrupt_ledger_record`, `corrupt_segment`, `ledger_record_mismatch`, `ledger_meta_mismatch`, `duplicate_event_id`, `state_database_corrupt` (#422 LN-9: what a full verification and the ledger's scrub find), `ledger_index_mismatch`, `ledger_tag_index_mismatch`, `sequence_discontinuity`, `sequence_exhausted`, `ledger_format_unsupported`, `ledger_format_marker_mismatch`, `ledger_dump_failed`, `ledger_dump_unsupported` |
-| configuration: actingd configuration, effective configuration, catalog, approvals | 34 | `invalid_runtime_host_config`, `invalid_runtime_config_manifest`, `agent_dispatcher_config_missing`, `policy_inputs_unconfigured`, `procedure_manifest_unconfigured`, `performance_config_invalid`, `performance_control_config_invalid`, `config_read_failed`, `config_decode_failed`, `effective_configuration_too_large`, `agent_dispatcher_config_invalid`, `invalid_capacity_thresholds`, `host_config_overrides_fact_invalid`, `host_config_overrides_persist_failed`, `host_config_value_type_invalid`, `catalog_compile_failed`, `catalog_manifest_invalid`, `catalog_pointer_invalid`, `catalog_generation_invalid`, `catalog_plan_generation_mismatch`, `catalog_migration_source_missing`, `catalog_state_create_failed`, `policy_catalog_mismatch`, `policy_catalog_approval_conflict`, `policy_catalog_unavailable`, `policy_catalog_compile_failed`, `policy_catalog_approval_invalid`, `approval_projection_query_failed`, `approval_projection_position_invalid`, `approval_projection_capacity_exceeded`, `approval_projection_order_invalid`, `approval_projection_origin_invalid`, `approval_projection_payload_mismatch`, `approval_projection_record_invalid` |
+| ledger: write, commit, integrity, format, dump, a failed append, the fact store out of step | 31 | `ledger_failure`, `monitor_ledger_failure`, `catalog_failure_fact_undurable`, `release_failure_fact_undurable`, `runtime_fact_store_desync`, `fact_store_sync_failed`, `fact_store_recovery_failed`, `runtime_fact_replay_failed`, `ledger_migration_required`, `ledger_write_failed`, `ledger_insert_incomplete`, `ledger_io`, `ledger_sqlite_failed`, `critical_event_not_durable`, `deferred_append_unconfirmed`, `writer_unavailable`, `writer_panicked`, `corrupt_ledger_record`, `corrupt_segment`, `ledger_record_mismatch`, `ledger_meta_mismatch`, `duplicate_event_id`, `state_database_corrupt` (#422 LN-9: what a full verification and the ledger's scrub find), `ledger_index_mismatch`, `ledger_tag_index_mismatch`, `sequence_discontinuity`, `sequence_exhausted`, `ledger_format_unsupported`, `ledger_format_marker_mismatch`, `ledger_dump_failed`, `ledger_dump_unsupported` |
+| configuration: actingd configuration, effective configuration, catalog, approvals | 32 | `invalid_runtime_host_config`, `invalid_runtime_config_manifest`, `policy_inputs_unconfigured`, `procedure_manifest_unconfigured`, `performance_config_invalid`, `performance_control_config_invalid`, `config_read_failed`, `config_decode_failed`, `effective_configuration_too_large`, `invalid_capacity_thresholds`, `host_config_overrides_fact_invalid`, `host_config_overrides_persist_failed`, `host_config_value_type_invalid`, `catalog_compile_failed`, `catalog_manifest_invalid`, `catalog_pointer_invalid`, `catalog_generation_invalid`, `catalog_plan_generation_mismatch`, `catalog_migration_source_missing`, `catalog_state_create_failed`, `policy_catalog_mismatch`, `policy_catalog_approval_conflict`, `policy_catalog_unavailable`, `policy_catalog_compile_failed`, `policy_catalog_approval_invalid`, `approval_projection_query_failed`, `approval_projection_position_invalid`, `approval_projection_capacity_exceeded`, `approval_projection_order_invalid`, `approval_projection_origin_invalid`, `approval_projection_payload_mismatch`, `approval_projection_record_invalid` |
 | the owner lock and the owner journal I/O | 15 | `owner_lock_failed`, `owner_file_open_failed`, `owner_file_missing`, `owner_write_failed`, `owner_sync_failed`, `owner_record_encode_failed`, `owner_revision_overflow`, `owner_epoch_issue_failed`, `owner_compaction_cleanup_failed`, `owner_compaction_rewrite_failed`, `owner_compaction_side_read_failed`, `owner_compaction_stage_failed`, `owner_unlock_failed`, `owner_seek_failed`, `owner_compaction_unrecoverable` |
-| identifier issuance | 14 | `runtime_identifier_issue_failed`, `event_issuer_failed`, `event_id_issue_failed`, `action_id_issue_failed`, `policy_identifier_issue_failed`, `monitor_probe_id_issue_failed`, `run_id_issue_failed`, `task_id_issue_failed`, `agent_wake_issue_failed`, `readonly_capability_issue_failed`, `lab_projection_id_issue_failed`, `lab_frame_id_issue_failed`, `lab_recognition_id_issue_failed`, `observation_recognition_id_issue_failed` |
+| identifier issuance | 13 | `runtime_identifier_issue_failed`, `event_issuer_failed`, `event_id_issue_failed`, `action_id_issue_failed`, `policy_identifier_issue_failed`, `monitor_probe_id_issue_failed`, `run_id_issue_failed`, `task_id_issue_failed`, `readonly_capability_issue_failed`, `lab_projection_id_issue_failed`, `lab_frame_id_issue_failed`, `lab_recognition_id_issue_failed`, `observation_recognition_id_issue_failed` |
 | an invalid or regressed clock | 9 | `system_clock_invalid`, `system_clock_overflow`, `monotonic_clock_regressed`, `monotonic_clock_overflow`, `policy_admission_clock_regressed`, `policy_admission_clock_overflow`, `policy_dispatch_clock_regressed`, `policy_execution_clock_regressed`, `clock_before_epoch` |
 | a poisoned lock every instance shares; the kernel session registry | 7 | `runtime_state_poisoned`, `fatal_state_poisoned`, `capacity_projection_poisoned`, `deferred_replies_poisoned`, `execution_kernel_state_poisoned`, `execution_kernel_closed`, `execution_session_generation_exhausted` |
 | the process: IPC listener, OS threads, state root, runtime information file | 21 | `runtime_bind_failed`, `runtime_listener_address_failed`, `runtime_listener_config_failed`, `runtime_socket_mode_failed`, `runtime_accept_failed`, `runtime_accept_spawn_failed`, `runtime_connection_spawn_failed`, `runtime_sweeper_spawn_failed`, `runtime_monitor_spawn_failed`, `runtime_performance_spawn_failed`, `runtime_pack_admission_spawn_failed`, `instance_worker_spawn_failed`, `execution_session_spawn_failed`, `runtime_thread_panicked`, `state_root_create_failed`, `state_root_inspect_failed`, `runtime_info_invalid`, `runtime_info_create_failed`, `runtime_info_write_failed`, `runtime_info_publish_failed`, `runtime_info_replace_failed` |

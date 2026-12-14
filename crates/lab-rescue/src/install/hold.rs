@@ -8,21 +8,25 @@
 //! selected decision, its due tasks and its wake); every instance S0 shows unpaused (and every
 //! one already paused with the hold's own reason) is paused with `--hold`, all at once (fix
 //! round 1, review S2 M3: no instance keeps dispatching while another drains), its run in flight
-//! let reach its end within `install.stop.drain_timeout_ms` and then its next checkpoint (the
-//! Runtime's own drain: never cut mid-action, never killed), and how each drain ended is
+//! let reach its end (the Runtime's own drain; HOLD-WAIT: a tool's hold asks no run to stop, and a
+//! run still in flight past `install.stop.drain_timeout_ms` and the Runtime's grace fails the pause,
+//! `scheduling_pause_drain_incomplete`, the run going on), and how each drain ended is
 //! recorded. A pause the Runtime refuses while the instance has queued requests or a lease (an
 //! operator's request waiting) is tried again once after they cleared, within
-//! `install.stop.busy_wait_ms` (review S2 M4). The status must then show the hold on every
+//! `install.stop.busy_wait_ms` (review S2 M4); HOLD-WAIT fix round 1: and within the step's one
+//! span of time, the drain from its start, which every refused pause shares (the pause sent again
+//! asks only for what is left of it, and none is sent with less than the least drain left). The
+//! status must then show the hold on every
 //! instance it took and, on every other instance, the pause S0 had or none (its owner lifted it
 //! meanwhile: review S2 L5). Another party's pause is kept, and allowed only when
 //! `--known-pause` names it; a global pause refuses. The close is `request-shutdown` and its
 //! wait. The release resumes only the instances paused with exactly the hold's reason, each by
 //! the pause it saw, and hands the deferred work back: the Runtime evaluates the deferred
 //! dispatches again from its next cycle; nothing the installer recorded is sent again by the
-//! installer, so no operation already sent is replayed. A run the drain stopped at a checkpoint
-//! is not continued mid-run (its task is evaluated again from its start: the caveat
-//! `runs_not_continued`), and the owed idle wakes of a build without a read for them are not
-//! recorded (the caveat `idle_wakes_rederived`): both are the follow-up's (#421 S2 report).
+//! installer, so no operation already sent is replayed. HOLD-WAIT: no drain of the hold stops a
+//! run, so none is reported as cut (the caveat `runs_not_continued` and the evidence
+//! `runs_stopped_at_checkpoint` are gone). The owed idle wakes of a build without a read for them
+//! are not recorded (the caveat `idle_wakes_rederived`): the follow-up's (#421 S2 report).
 //!
 //! Workflow #434 LAB-3 fix 1 and 2 (`contracts/install-cli.md`, "The Lab's rescue module"): a
 //! hold of the Lab's rescue module never takes a pause it did not set, keeps a global pause, and
@@ -39,10 +43,14 @@
 use super::Flags;
 use super::host::Host;
 use super::journal::S0;
-use super::runtime::{ConfigSeen, Drained, PauseSeen, PlanSeen, Resumed, RuntimeLink, RuntimeSeen};
+use super::runtime::{
+    ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink,
+    RuntimeSeen,
+};
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
-use actingcommand_contract::SchedulingPauseReason;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
+use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
 use actingcommand_runtime_config::IdleAction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -467,8 +475,8 @@ fn wait_not_busy(
     }
 }
 
-/// A pause step refused: its refusal, and how the drains that ran before it ended (their cut
-/// runs are reported all the same: re-review S2 N3).
+/// A pause step refused: its refusal, and how the drains that ran before it ended (journalled all
+/// the same: re-review S2 N3).
 pub(crate) struct PauseRefused {
     pub(crate) refusal: Outcome,
     pub(crate) drained: BTreeMap<String, Drained>,
@@ -477,7 +485,16 @@ pub(crate) struct PauseRefused {
 /// The pause step: every instance of the intent not yet paused with the hold's reason is paused,
 /// all at once, and drained, how each drain ended recorded (`drained`, the earlier record kept
 /// when the step runs again); a pause refused while its instance had a queued request is tried
-/// again once after its queue cleared within `busy_wait_ms`. Then the status must show the hold
+/// again once after its queue cleared within `busy_wait_ms`. HOLD-WAIT fix round 1 (the
+/// coordinator's X1): the step has one span of time, the intent's drain from its start, shared by
+/// every refused pause: the wait for a queue and the drain of the pause sent again get only what is
+/// left of it, and with less than the least drain the Runtime takes left the pause is not sent
+/// again, the step ending with its first refusal; the branch reads the time alone, never a code
+/// (contracts/runtime-outcomes.md, "Deciding from an outcome"), so a pause whose drain ran to its
+/// end is never sent again and the step waits at most the drain and the Runtime's grace, whatever
+/// the number of instances. #480 PG-2c fix round 2: a pause
+/// answered before its instance was quiet (`scheduling_hold_not_quiet`) stands and is never sent
+/// again, the step failing at once with it. Then the status must show the hold
 /// on every instance of the intent, and on every other instance the pause S0 had or none; a
 /// global pause refuses, unless `keep_global` (Workflow #434 LAB-3 fix 1: the rescue module keeps
 /// and lists it, contracts/lab-two-entries.md §6). A Runtime that no longer runs keeps its
@@ -521,6 +538,9 @@ fn pause_all(
     keep_global: bool,
 ) -> Result<Option<RuntimeSeen>, Outcome> {
     let runtime = host.runtime();
+    // HOLD-WAIT fix round 1 (X1): the end of the step's one span of time. The first pauses ask
+    // for the whole drain; every pause sent again shares what is left of it.
+    let step_end_ms = host.now_unix_ms().saturating_add(intent.drain_timeout_ms);
     let Some(seen) = runtime
         .status(state_root)
         .map_err(|cause| stop_failed(operation, cause))?
@@ -551,18 +571,40 @@ fn pause_all(
     );
     // Every drain that ran is recorded before any refused pause is handled (re-review S2 N3).
     let mut refused = Vec::new();
+    let mut stands = None;
     for (alias, answer) in answers {
         match answer {
             Ok(result) => {
                 drained.insert(alias, result);
             }
-            Err(cause) => refused.push((alias, cause)),
+            // #480 PG-2c fix round 2 (item 2): a pause answered before its instance was quiet
+            // still stands, so sent again it would meet `scheduling_already_paused`, which would
+            // replace its cause. It is not sent again: the step fails at once with it, before any
+            // other refused pause is waited for, and its caller hands back what the hold took as
+            // for every other failure of the step.
+            Err(PauseFailed::Stands(cause)) => {
+                if stands.is_none() {
+                    stands = Some((alias, cause));
+                }
+            }
+            Err(PauseFailed::Failed(cause)) => refused.push((alias, cause)),
         }
+    }
+    if let Some((alias, cause)) = stands {
+        return Err(refused_by(&alias, cause));
     }
     for (alias, cause) in refused {
         // A queued operator request makes the Runtime refuse the pause (review S2 M4): wait for
-        // the queue to clear, then pause it again once (re-review S2 N2).
-        let (cleared, queued) = wait_not_busy(host, state_root, &alias, busy_wait_ms)
+        // the queue to clear, then pause it again once (re-review S2 N2). HOLD-WAIT fix round 1
+        // (X1): only within what is left of the step's time, read before the wait and again before
+        // the pause; less than the least drain left ends the step with the first refusal. A pause
+        // whose drain ran to its end has used that time (and so has every other refused pause of
+        // the first pauses, which answer together), one refused at once still has it.
+        let left_ms = step_end_ms.saturating_sub(host.now_unix_ms());
+        if left_ms < MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS {
+            return Err(refused_by(&alias, cause));
+        }
+        let (cleared, queued) = wait_not_busy(host, state_root, &alias, busy_wait_ms.min(left_ms))
             .map_err(|status| stop_failed(operation, status))?;
         if !cleared {
             let refusal = refused_by(&alias, cause);
@@ -572,9 +614,13 @@ fn pause_all(
                 refusal
             });
         }
+        let left_ms = step_end_ms.saturating_sub(host.now_unix_ms());
+        if left_ms < MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS {
+            return Err(refused_by(&alias, cause));
+        }
         let result = runtime
-            .pause(state_root, &alias, &intent.reason, intent.drain_timeout_ms)
-            .map_err(|again| refused_by(&alias, again))?;
+            .pause(state_root, &alias, &intent.reason, left_ms)
+            .map_err(|again| refused_by(&alias, again.into_outcome()))?;
         drained.insert(alias, result);
     }
     let seen = runtime
@@ -637,9 +683,11 @@ pub(crate) fn drained_of(evidence: Option<&Value>) -> BTreeMap<String, Drained> 
         .collect()
 }
 
-/// How many runs the drains stopped at a checkpoint.
-pub(crate) fn runs_cut(drained: &BTreeMap<String, Drained>) -> u32 {
-    drained.values().map(|drained| drained.cancelled).sum()
+/// Workflow #503 SD-1: when a refused `request-shutdown` says to ask again, the `retry_after_ms`
+/// its outcome carries (`runtime_shutdown_settling` carries it; no other refusal of the request
+/// does); `None` for a refusal or failure to take as final.
+fn ask_again_after(refusal: &Outcome) -> Option<u64> {
+    refusal.value("retry_after_ms").and_then(Value::as_u64)
 }
 
 /// The close step: `request-shutdown` and its wait within `wait_ms`, nothing killed; done
@@ -647,22 +695,60 @@ pub(crate) fn runs_cut(drained: &BTreeMap<String, Drained>) -> u32 {
 /// start's terminal outcome; a terminal outcome that is not a stop (its category neither `info`
 /// nor `success`, as the watchdog judges it), or none found, is the caveat
 /// `stop_terminal_unconfirmed` (the Runtime is gone all the same).
+///
+/// Workflow #503 SD-1 (register §1.525): a refusal that says when to ask again
+/// ([`ask_again_after`]) is asked again after that long, as long as the next ask comes within
+/// `wait_ms` of the first; any other refusal fails the step at once, as before. Fix round 1: the
+/// wait for the stop after an accepted ask has its whole `wait_ms` from that ask, as without asks
+/// again, so a shutdown accepted late is waited for as any other. The evidence lists every ask and
+/// its answer (`asks`: each refused one with its code and `retry_after_ms`, then the accepted
+/// one); a step that fails carries the last answer as its cause and every earlier one as a
+/// `related` link, in the operation's result.
 pub(crate) fn run_close(
-    runtime: &dyn RuntimeLink,
+    host: &dyn Host,
     root: &Path,
     state_root: &Path,
     operation: InstallLocation,
     wait_ms: u64,
 ) -> Result<(Value, Option<Outcome>), Outcome> {
+    let runtime = host.runtime();
     let running = runtime
         .status(state_root)
         .map_err(|cause| stop_failed(operation, cause))?;
     if running.is_none() {
         return Ok((json!({"already_stopped": true}), None));
     }
-    let closed = runtime
-        .shutdown(root, state_root, wait_ms)
-        .map_err(|cause| stop_failed(operation, cause))?;
+    let asks_end_ms = host.now_unix_ms().saturating_add(wait_ms);
+    let mut asks = Vec::new();
+    let mut earlier = Vec::new();
+    let closed = loop {
+        match runtime.shutdown(root, state_root, wait_ms) {
+            Ok(closed) => {
+                asks.push(json!({"accepted": true}));
+                break closed;
+            }
+            Err(refusal) => match ask_again_after(&refusal) {
+                Some(retry_after_ms)
+                    if host.now_unix_ms().saturating_add(retry_after_ms) < asks_end_ms =>
+                {
+                    asks.push(json!({
+                        "accepted": false,
+                        "refusal": refusal.code().as_str(),
+                        "retry_after_ms": retry_after_ms,
+                    }));
+                    earlier.push(refusal);
+                    host.pause_ms(retry_after_ms);
+                }
+                _ => {
+                    return Err(earlier
+                        .into_iter()
+                        .fold(stop_failed(operation, refusal), |failed, answer| {
+                            failed.joined(CauseRelation::Related, answer)
+                        }));
+                }
+            },
+        }
+    };
     let caveat = match &closed.terminal {
         Some(_) if closed.stopped => None,
         Some((_, log)) => {
@@ -678,28 +764,160 @@ pub(crate) fn run_close(
             "wait": closed.wait,
             "terminal": closed.terminal.as_ref().map(|(code, _)| code),
             "log": closed.terminal.as_ref().map(|(_, log)| log),
+            "asks": asks,
         }),
         caveat,
     ))
 }
 
+/// INSTALL-BUSY (the coordinator's HR1 of 12-14): a release of a hold that could not hand every
+/// pause back: its refusal ([`unreleased_refusal`], or `runtime_not_running` when the status it
+/// reads first found no Runtime or could not be read) and, once it asked the Runtime anything, what
+/// it did as a kept hold's `release` reports it ([`release_value`]).
+#[derive(Debug)]
+pub(crate) struct ReleaseFailed {
+    pub(crate) refusal: Outcome,
+    pub(crate) release: Option<Value>,
+}
+
+impl ReleaseFailed {
+    /// A release that asked the Runtime nothing: its refusal alone.
+    pub(crate) fn before_any(refusal: Outcome) -> Self {
+        Self {
+            refusal,
+            release: None,
+        }
+    }
+}
+
+/// The status a release reads before it asks anything: none (no Runtime holds the owner lock), or a
+/// read that fails, refuses `runtime_not_running` of `operation`, the failure its cause.
+fn release_status(
+    runtime: &dyn RuntimeLink,
+    state_root: &Path,
+    operation: InstallLocation,
+) -> Result<RuntimeSeen, ReleaseFailed> {
+    match runtime.status(state_root) {
+        Ok(Some(seen)) => Ok(seen),
+        Ok(None) => Err(ReleaseFailed::before_any(super::refusal(
+            operation,
+            InstallRefusal::RuntimeNotRunning,
+        ))),
+        Err(cause) => Err(ReleaseFailed::before_any(
+            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
+                .joined(CauseRelation::CausedBy, cause),
+        )),
+    }
+}
+
+/// INSTALL-BUSY (HR2, one code for one cause): the refusal of the command `operation` for the
+/// resumes of the hold `reason` that lifted nothing (`failed`, each with its instance, none for the
+/// global pause, in the order asked); `None` when none failed. A resume no Runtime answered (no
+/// receipt came back) is `runtime_not_running` (`alias`), the client's failure its cause. One an
+/// answering Runtime refused `lease_queue_expired` (a run held the device and the reconnect's turn
+/// did not come within the Runtime's own wait) is `instances_not_idle` (`hold_reason`, and `aliases`
+/// and `count` every such instance, the last refusal its cause), as a placement's release owed names
+/// them. Any other refusal of an answering Runtime is `hold_release_refused` (`alias`), the
+/// Runtime's refusal its cause. The first of these, in that order, is the refusal and every other
+/// one a `related` link of it, so every pause not handed back is named.
+fn unreleased_refusal(
+    operation: InstallLocation,
+    reason: &SchedulingPauseReason,
+    failed: Vec<(Option<String>, ResumeFailed)>,
+) -> Option<Outcome> {
+    let named = |refusal: InstallRefusal, alias: Option<String>, cause: Outcome| {
+        let refused = super::refusal(operation, refusal);
+        let refused = match alias {
+            Some(alias) => refused.alias(alias),
+            None => refused,
+        };
+        refused.joined(CauseRelation::CausedBy, cause)
+    };
+    let mut unanswered = Vec::new();
+    let mut refused = Vec::new();
+    let mut busy = Vec::new();
+    let mut busy_cause = None;
+    for (alias, failure) in failed {
+        match failure {
+            ResumeFailed::Unanswered(cause) => {
+                unanswered.push(named(InstallRefusal::RuntimeNotRunning, alias, cause));
+            }
+            ResumeFailed::Refused(cause) => match alias {
+                Some(alias) if cause.is(SharedCode::LeaseQueueExpired) => {
+                    busy.push(alias);
+                    busy_cause = Some(cause);
+                }
+                alias => refused.push(named(InstallRefusal::HoldReleaseRefused, alias, cause)),
+            },
+        }
+    }
+    let not_idle = busy_cause.map(|cause| {
+        super::refusal(operation, InstallRefusal::InstancesNotIdle)
+            .hold_reason(reason.as_str().to_owned())
+            .count(busy.len())
+            .aliases(busy)
+            .joined(CauseRelation::CausedBy, cause)
+    });
+    let mut all = unanswered.into_iter().chain(refused).chain(not_idle);
+    let first = all.next()?;
+    Some(all.fold(first, |refusal, other| {
+        refusal.joined(CauseRelation::Related, other)
+    }))
+}
+
+/// INSTALL-BUSY (HR1): what a release that asked the Runtime did, as a kept hold's `release` reports
+/// it: the instances it resumed (`resumed`), and those it did not hand back (`unreleased`, in the
+/// order asked); the rescue module's `left`, `global` and `held_again` as [`OwnRelease`] names them,
+/// each only when there is one.
+fn release_value(released: &OwnRelease, unreleased: &[String]) -> Value {
+    let mut value = json!({"resumed": released.resumed, "unreleased": unreleased});
+    if !released.left.is_empty() {
+        value["left"] = json!(released.left);
+    }
+    if released.global {
+        value["global"] = Value::Bool(true);
+    }
+    if !released.held_again.is_empty() {
+        value["held_again"] = json!(released.held_again);
+    }
+    value
+}
+
+/// INSTALL-BUSY (HR1): the end of a release that asked every pause it was to hand back: what it
+/// handed back, or, when a resume lifted nothing (`failed`), its refusal with what it did.
+fn released_or_refused(
+    operation: InstallLocation,
+    reason: &SchedulingPauseReason,
+    released: OwnRelease,
+    failed: Vec<(Option<String>, ResumeFailed)>,
+) -> Result<OwnRelease, ReleaseFailed> {
+    let unreleased = failed
+        .iter()
+        .filter_map(|(alias, _)| alias.clone())
+        .collect::<Vec<_>>();
+    match unreleased_refusal(operation, reason, failed) {
+        None => Ok(released),
+        Some(refusal) => Err(ReleaseFailed {
+            refusal,
+            release: Some(release_value(&released, &unreleased)),
+        }),
+    }
+}
+
 /// The release of the hold: every instance paused with exactly `reason` resumed by the pause
 /// it shows (its owner epoch and revision); another party's pause is never touched. The aliases
-/// resumed, in alias order.
+/// resumed, in alias order. INSTALL-BUSY (the coordinator's HR1 and HR2 of 12-14): every such
+/// instance is asked, a resume that lifted nothing never stopping the others, and then a release
+/// that could not hand each back refuses as [`unreleased_refusal`] says, with what it did.
 pub(crate) fn release(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,
     reason: &SchedulingPauseReason,
-) -> Result<Vec<String>, Outcome> {
-    let seen = runtime
-        .status(state_root)
-        .map_err(|cause| {
-            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                .joined(CauseRelation::CausedBy, cause)
-        })?
-        .ok_or_else(|| super::refusal(operation, InstallRefusal::RuntimeNotRunning))?;
-    let mut resumed = Vec::new();
+) -> Result<Vec<String>, ReleaseFailed> {
+    let seen = release_status(runtime, state_root, operation)?;
+    let mut released = OwnRelease::default();
+    let mut failed = Vec::new();
     for instance in &seen.instances {
         let Some(pause) = instance
             .pause
@@ -708,21 +926,17 @@ pub(crate) fn release(
         else {
             continue;
         };
-        runtime
-            .resume(
-                state_root,
-                &instance.alias,
-                &seen.owner_epoch,
-                pause.revision,
-            )
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .alias(instance.alias.clone())
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        resumed.push(instance.alias.clone());
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(_) => released.resumed.push(instance.alias.clone()),
+            Err(failure) => failed.push((Some(instance.alias.clone()), failure)),
+        }
     }
-    Ok(resumed)
+    released_or_refused(operation, reason, released, failed).map(|released| released.resumed)
 }
 
 /// The evidence member of a pause step that holds an [`OwnPauses`] record.
@@ -863,30 +1077,23 @@ pub(crate) struct OwnRelease {
 /// owner epoch and the revision the Runtime shows; no other global pause. Workflow #453 S3: an
 /// instance the Runtime holds again at its resume ([`Resumed::HeldAgain`]) is recorded in
 /// `held_again` with `instance.added` and the revision it answered, not in `resumed`. A failure as
-/// [`release`]'s.
+/// [`release`]'s: INSTALL-BUSY (HR1, HR2), the global pause and every instance are asked, whatever
+/// became of the ones before.
 pub(crate) fn release_own(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,
     reason: &SchedulingPauseReason,
     owned: &OwnedHold,
-) -> Result<OwnRelease, Outcome> {
-    let seen = runtime
-        .status(state_root)
-        .map_err(|cause| {
-            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                .joined(CauseRelation::CausedBy, cause)
-        })?
-        .ok_or_else(|| super::refusal(operation, InstallRefusal::RuntimeNotRunning))?;
+) -> Result<OwnRelease, ReleaseFailed> {
+    let seen = release_status(runtime, state_root, operation)?;
     let mut released = OwnRelease::default();
+    let mut failed = Vec::new();
     if let Some(pause) = own_global(&seen, reason, owned) {
-        runtime
-            .resume_global(state_root, &seen.owner_epoch, pause.revision)
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        released.global = true;
+        match runtime.resume_global(state_root, &seen.owner_epoch, pause.revision) {
+            Ok(()) => released.global = true,
+            Err(failure) => failed.push((None, failure)),
+        }
     }
     for instance in &seen.instances {
         let Some(pause) = instance
@@ -902,28 +1109,87 @@ pub(crate) fn release_own(
             }
             continue;
         }
-        let resumed = runtime
-            .resume(
-                state_root,
-                &instance.alias,
-                &seen.owner_epoch,
-                pause.revision,
-            )
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .alias(instance.alias.clone())
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        match resumed {
-            Resumed::Lifted => released.resumed.push(instance.alias.clone()),
-            Resumed::HeldAgain { revision } => released.held_again.push(HeldAgain {
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(Resumed::Lifted) => released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::HeldAgain { revision }) => released.held_again.push(HeldAgain {
+                alias: instance.alias.clone(),
+                reason: super::instance_add::pause_reason().map_err(ReleaseFailed::before_any)?,
+                revision,
+            }),
+            Err(failure) => failed.push((Some(instance.alias.clone()), failure)),
+        }
+    }
+    released_or_refused(operation, reason, released, failed)
+}
+
+/// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): what one pass of
+/// [`release_own_pass`] did: what it handed back (`released`, as [`release_own`] records it), the
+/// instances it did not ask because their status showed a lease or a queued request (`busy`), and
+/// those whose resume the Runtime refused, each with its refusal (`refused`). The last two stay
+/// paused with the hold's reason.
+#[derive(Default)]
+pub(crate) struct OwnPass {
+    pub(crate) released: OwnRelease,
+    pub(crate) busy: Vec<String>,
+    pub(crate) refused: Vec<(String, Outcome)>,
+}
+
+/// C3: one pass of the release of the rescue module's own hold `reason` over the status `seen`,
+/// each instance judged as [`release_own`] judges it, but one at a time: an instance the hold's
+/// pause steps paused (`owned.paused`) whose status shows a lease or a queued request is not asked
+/// yet (`busy`), and one whose resume the Runtime refuses is kept with its refusal (`refused`), the
+/// pass going on with the next instead of ending there. An instance the hold was to pause that
+/// shows `reason` though its step did not pause it is left (`left`). No global pause is resumed:
+/// the hold of a placement, the one caller, sets none.
+pub(crate) fn release_own_pass(
+    runtime: &dyn RuntimeLink,
+    state_root: &Path,
+    reason: &SchedulingPauseReason,
+    owned: &OwnedHold,
+    seen: &RuntimeSeen,
+) -> Result<OwnPass, Outcome> {
+    let mut pass = OwnPass::default();
+    for instance in &seen.instances {
+        let Some(pause) = instance
+            .pause
+            .as_ref()
+            .filter(|pause| &pause.reason == reason)
+        else {
+            continue;
+        };
+        if !owned.paused.contains(&instance.alias) {
+            if owned.intended.contains(&instance.alias) {
+                pass.released.left.push(instance.alias.clone());
+            }
+            continue;
+        }
+        if instance.lease_active || instance.queued_requests > 0 {
+            pass.busy.push(instance.alias.clone());
+            continue;
+        }
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(Resumed::Lifted) => pass.released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::HeldAgain { revision }) => pass.released.held_again.push(HeldAgain {
                 alias: instance.alias.clone(),
                 reason: super::instance_add::pause_reason()?,
                 revision,
             }),
+            Err(refusal) => pass
+                .refused
+                .push((instance.alias.clone(), refusal.into_outcome())),
         }
     }
-    Ok(released)
+    Ok(pass)
 }
 
 /// Workflow #434 LAB-3 fix 1: the refusal `hold_not_owned` of `operation`: the hold `reason` is
@@ -945,13 +1211,12 @@ pub(crate) fn not_owned(
 }
 
 /// The hand-back of the deferred work after the release at `released_at_unix_ms`: per
-/// instance the hold recorded, whether it was resumed, each due task and the selected decision
+/// instance the hold recorded, whether it was resumed, and each due task and the selected decision
 /// it deferred with whether the Runtime's latest plan was evaluated since the release
-/// (`re_evaluated`) or not yet (`pending_evaluation`), and the runs its drain stopped at a
-/// checkpoint (`not_continued`: their tasks are evaluated again from their start).
+/// (`re_evaluated`) or not yet (`pending_evaluation`). HOLD-WAIT: a tool's hold stops no run, so
+/// no row names runs stopped at a checkpoint any more.
 pub(crate) fn hand_back(
     deferred: Option<&Value>,
-    drained: &BTreeMap<String, Drained>,
     resumed: &[String],
     plan: Result<&PlanSeen, &Outcome>,
     released_at_unix_ms: u64,
@@ -972,7 +1237,6 @@ pub(crate) fn hand_back(
         .flatten()
         .filter_map(|row| {
             let alias = row.get("alias")?.as_str()?;
-            let cut = drained.get(alias).map_or(0, |drained| drained.cancelled);
             let mut tasks = row
                 .get("due_tasks")
                 .and_then(Value::as_array)
@@ -997,8 +1261,6 @@ pub(crate) fn hand_back(
                     .map(|task| json!({"task_id": task, "state": state}))
                     .collect::<Vec<_>>(),
                 "queued_requests": row.get("queued_requests"),
-                "runs_stopped_at_checkpoint": cut,
-                "runs": if cut > 0 { "not_continued" } else { "none_cut" },
             }))
         })
         .collect::<Vec<_>>();

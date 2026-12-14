@@ -6,7 +6,8 @@
 //! evaluates a rollback's gate again, reads S0, then journals its steps: the ledger verification
 //! when the `ledger` ranges differ, each changed file staged as `<dst>.new-<ms>.part`, swapped
 //! (`tools\` first, a replaced file kept as `<dst>.old-<ms>`), every manifest file verified in
-//! place, and the state recorded. Unchanged files are never touched; nothing is deleted.
+//! place, and the state recorded. Unchanged files are never touched; nothing is deleted but by
+//! the `prune` step that ends an update that succeeded (#503 INST-KEEP, `super::keep`).
 //!
 //! The rollback gate's open-time part (INST-1b-F, #421 deploy design §4 and §8 S1) judges the
 //! target build's own last ledger open on this root: the start logs are attributed to builds by
@@ -98,6 +99,11 @@ pub(crate) fn plan_command(
         Ok(planned) => planned,
         Err(refused) => return Ok(refused.into_answer()),
     };
+    // #503 INST-DISK: the plan of an apply that stops the Runtime judges the state disk as that
+    // apply does, before the rollback gate.
+    if let Some(refusal) = state_disk_refusal(host, &paths, &planned) {
+        return planned.answer(refusal);
+    }
     if kind == PlanKind::Rollback {
         let gate = gate(host, &paths, &planned);
         let outcome = match gate.refusal(&planned) {
@@ -107,6 +113,28 @@ pub(crate) fn plan_command(
         return planned.answer(outcome)?.with("gate", &gate.rows);
     }
     planned.answer(plan::planned_outcome(&planned))
+}
+
+/// #503 INST-DISK (`contracts/install-cli.md`, "The state disk before a restart"): the state disk
+/// of a plan whose apply stops the Runtime and starts it again (`--preview`, which apply's `--stop`
+/// sets), held to the soft line (`super::state_disk::refuse_low`) by `update plan` and `rollback
+/// plan` as by their apply, so that the plan says what the apply would. A plan that changes nothing
+/// (the target is live and no file changes) reads nothing: its apply answers `unchanged` and stops
+/// nothing. `None` when nothing refuses.
+fn state_disk_refusal(host: &dyn Host, paths: &Paths, planned: &Planned) -> Option<Outcome> {
+    let unchanged =
+        planned.changes().next().is_none() && planned.live.commit == planned.target.commit;
+    if !planned.inputs.preview || unchanged {
+        return None;
+    }
+    super::state_disk::refuse_low(
+        host,
+        &planned.config,
+        &paths.config(),
+        &planned.state_root,
+        planned.inputs.operation,
+    )
+    .err()
 }
 
 /// One part of the rollback gate as the result lists it.
@@ -638,7 +666,16 @@ pub(crate) fn apply_command(
         // configuration or install section that cannot be read, answer here, not only in the
         // detached log.
         journal::refuse_unfinished(operation, &paths)?;
-        plan::load(&paths, operation)?;
+        let loaded = plan::load(&paths, operation)?;
+        // #503 INST-DISK: and a state disk below the soft line (`--detach` is `--stop`'s): the
+        // detached run judges it again in its plan.
+        super::state_disk::refuse_low(
+            host,
+            &loaded.config,
+            &paths.config(),
+            &loaded.state_root,
+            operation,
+        )?;
         return super::deploy::detach(host, &paths, words, operation);
     }
     journal::refuse_unfinished(operation, &paths)?;
@@ -661,6 +698,11 @@ pub(crate) fn apply_command(
         )
         .with("commit", planned.target.commit.as_str())?
         .with("unchanged", true);
+    }
+    // #503 INST-DISK: with `--stop`, the state disk under the writer lock, before the rollback gate,
+    // the hold's reads and any pause, close or file step.
+    if let Some(refusal) = state_disk_refusal(host, &paths, &planned) {
+        return planned.answer(refusal);
     }
     let mut notes = planned.warnings.clone();
     if kind == PlanKind::Rollback {
@@ -812,7 +854,18 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
     };
     let (mut replaced, mut added) = (0_usize, 0_usize);
     let mut n = 1;
-    while n <= operation.journal().steps.len() {
+    loop {
+        if n > operation.journal().steps.len() {
+            // #503 INST-KEEP: an update whose every step is done, with no automatic rollback, ends
+            // with its `prune` step, journalled here and not with the plan: an update refused,
+            // interrupted or rolled back never reaches it.
+            if !super::keep::due(operation.journal()) {
+                break;
+            }
+            operation
+                .append_steps(vec![super::keep::planned()])
+                .map_err(|cause| operation.interrupted(cause))?;
+        }
         let step = operation.journal().steps[n - 1].clone();
         if step.kind == StepKind::SwapFile {
             let intent: SwapIntent = operation
@@ -838,6 +891,8 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 | StepKind::ReverseFiles
                 | StepKind::PackItem
                 | StepKind::VisionFile
+                | StepKind::ApplyChange
+                | StepKind::Prune
         ) {
             let ended = super::deploy::step(&mut operation, n, loaded, &mut notes)
                 .map_err(|cause| operation.interrupted(cause))?;
@@ -894,19 +949,19 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 let intent: StageIntent = operation
                     .intent(n)
                     .map_err(|cause| operation.interrupted(cause))?;
-                let part = paths.at(&intent.part);
-                let dst = paths.at(&intent.dst);
+                let part = paths.step(&intent.part);
+                let dst = paths.step(&intent.dst);
                 if !holds(&part, &intent.sha256) && !holds(&dst, &intent.sha256) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
-                    files::copy_file(&paths.at(&intent.source), &part)
+                    files::copy_file(&paths.step(&intent.source), &part)
                         .map_err(|cause| operation.interrupted(cause))?;
                     if !holds(&part, &intent.sha256) {
                         return Err(operation.interrupted(
                             super::refusal(command, InstallRefusal::BuildInvalid)
                                 .commit_sha(target.clone())
-                                .path(paths.at(&intent.source)),
+                                .path(paths.step(&intent.source)),
                         ));
                     }
                 }
@@ -915,26 +970,39 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 let intent: SwapIntent = operation
                     .intent(n)
                     .map_err(|cause| operation.interrupted(cause))?;
-                let dst = paths.at(&intent.dst);
-                let part = paths.at(&intent.part);
+                let dst = paths.step(&intent.dst);
+                let part = paths.step(&intent.part);
                 if !holds(&dst, &intent.sha256) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
+                    // Workflow #479 INST-H fix round 1: the private binding file is replaced only
+                    // while it is the version its part was staged against.
+                    if let Some(cause) =
+                        super::config_swap::bindings_changed(&operation, &intent, command)
+                    {
+                        return Err(super::config_swap::swap_failed(&mut operation, n, cause));
+                    }
                     let host = operation.host();
                     let operation_id = operation.id().to_owned();
-                    swap(
+                    let swapped = swap(
                         command,
                         &dst,
                         &part,
-                        intent.old.as_deref().map(|old| paths.at(old)),
+                        intent.old.as_deref().map(|old| paths.step(old)),
                         || host.between_renames(&operation_id, n),
                     )
-                    .map_err(|cause| operation.interrupted(cause))?;
-                    if !holds(&dst, &intent.sha256) {
-                        return Err(operation.interrupted(
-                            super::refusal(command, InstallRefusal::BuildInvalid).path(&dst),
-                        ));
+                    .and_then(|()| {
+                        if holds(&dst, &intent.sha256) {
+                            Ok(())
+                        } else {
+                            Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&dst))
+                        }
+                    });
+                    if let Err(cause) = swapped {
+                        // Workflow #479 INST-H: of a `config_replace` with two files, the first one
+                        // swapped is put back first.
+                        return Err(super::config_swap::swap_failed(&mut operation, n, cause));
                     }
                 }
             }

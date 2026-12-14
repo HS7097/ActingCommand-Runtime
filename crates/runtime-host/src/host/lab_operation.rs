@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::contained_task::contained_task_sampling_seed;
+use super::contained_task::{contained_task_sampling_seed, input_send_failure};
 use super::online_observation::{
     observation_admission_error, observation_artifact_failure, observation_integrity_failure,
     observation_kernel_error,
@@ -9,7 +9,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::codes::{RuntimeContractCode, SharedCode};
 use actingcommand_contract::outcome::{Code, Outcome, StateProblem};
-use actingcommand_contract::page_projection::{FrameIdentity, FrameKind, PageProjection};
+use actingcommand_contract::page_projection::{FrameIdentity, FrameKind, Geometry, PageProjection};
 use actingcommand_contract::{
     ContainedLabOperationRequest, ContainedLabOperationResult, ContainedObservationEvidence,
     ContainedPageObservation, InputFrameReference, InputSamplingEvidence, InputSamplingRegion,
@@ -90,14 +90,26 @@ impl HostShared {
                     )
                 })?;
             // Workflow #336 PKG-S4: the request names its package by its path only.
-            let observer = PreparedPageObservation::load_path(
-                instance_alias,
-                path,
-                &[],
-                self.execution()?.vision_provider(),
-                deadline,
-            )
-            .map_err(observation_kernel_error)?;
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge; Workflow #392
+            // DA-V: and its template variants, as its runs read its templates.
+            let templates = self.instance_templates(instance_alias)?;
+            let observer = templates.observation(
+                PreparedPageObservation::load_path(
+                    instance_alias,
+                    path,
+                    &[],
+                    self.execution()?.vision_provider(),
+                    deadline,
+                )
+                .map_err(observation_kernel_error)?,
+            );
+            // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
+            // layout rule a run of the instance maps its frames under, settled now as a run's
+            // preparation settles it, and nothing recorded; the operation's observations read
+            // under it and its input leaves under it (fix round 1: with the safe insets a run's
+            // frames of the instance take under it).
+            let display = self.lab_display_layout(instance_alias, observer.game())?;
+            let observer = observer.with_display_layout(display.layout, display.safe_insets);
             if input
                 .after
                 .as_ref()
@@ -246,13 +258,45 @@ impl HostShared {
             failure,
             cleanup_failure: None,
         };
-        if record.failure.is_none() {
+        // Workflow #392 DA-5ab (`contracts/display-adapter.md` section 11): the selection's input
+        // is in the package's base; it leaves for the device through the run's own exit, or the
+        // operation fails at its input with nothing sent. Workflow #392 DA-2b-C1: under the rule a
+        // run of the instance takes; on a translation an element's box and point, on the scale
+        // frame, go back to the base first, and a coordinate selection is refused.
+        let sent = if record.failure.is_some() {
+            None
+        } else {
+            let converted = lab_selection_input(
+                observer.base(),
+                observer.display_layout(),
+                observer.safe_insets(),
+                record
+                    .prepared
+                    .before_frame
+                    .as_ref()
+                    .expect("prepared frame"),
+                &input.selection,
+                record.prepared.action.as_ref().expect("prepared action"),
+                record.prepared.geometry.as_ref(),
+            );
+            match converted {
+                Ok(action) => Some(action),
+                Err(failed) => {
+                    let (input_failure, outcome) =
+                        lab_operation_failure(LabOperationStage::Input, failed)?;
+                    record.failure = Some(input_failure);
+                    failure_outcome = Some(outcome);
+                    None
+                }
+            }
+        };
+        if let Some(sent) = &sent {
             let held = token.as_ref().expect("prepared action holds lease");
             // No instance guard or destructive step is held across this owner call.
             let (input_terminal, input_failure) = match self.input(
                 request,
                 held,
-                record.prepared.action.as_ref().expect("prepared action"),
+                sent,
                 connection_id,
                 resolved.provenance(),
                 RuntimeInputContext {
@@ -653,15 +697,37 @@ impl HostShared {
                     )
                 })?;
             let provider = self.execution()?.vision_provider();
-            let task =
+            // #479 TPL-ALLOW: the declared operation's run and its observations judge the
+            // instance's frames under its template allowance, as its runs do; Workflow #392
+            // DA-V: and read its templates for its template variants.
+            let templates = self.instance_templates(instance_alias)?;
+            let task = templates.task(
                 PreparedContainedTask::load_path(instance_alias, path, provider.clone(), deadline)
-                    .map_err(lab_declared_admission_error)?;
+                    .map_err(lab_declared_admission_error)?,
+            );
             let declared = task
                 .declared_operation(operation_id)
                 .map_err(lab_declared_admission_error)?;
-            let observer =
-                PreparedPageObservation::load_path(instance_alias, path, &[], provider, deadline)
-                    .map_err(observation_kernel_error)?;
+            // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
+            // layout rule a run of the instance maps its frames under, settled now as a run's
+            // preparation settles it, and nothing recorded: the kernel's frame gate reads every
+            // frame of the operation under it ([`LabOperationRuntime::display_layout`]), its input
+            // leaves under it and its after projection reads under it (fix round 1: with the safe
+            // insets a run's frames of the instance take under it,
+            // [`LabOperationRuntime::read_back_safe_insets`]).
+            let display = self.lab_display_layout(instance_alias, task.game())?;
+            let observer = templates
+                .observation(
+                    PreparedPageObservation::load_path(
+                        instance_alias,
+                        path,
+                        &[],
+                        provider,
+                        deadline,
+                    )
+                    .map_err(observation_kernel_error)?,
+                )
+                .with_display_layout(display.layout, display.safe_insets);
             Ok((task, declared, observer))
         })();
         let (task, declared, observer) = admitted.map_err(|error| {
@@ -793,6 +859,8 @@ impl HostShared {
             failure_stage: None,
             clock_failure: None,
             base: task.resolution(),
+            display_layout: observer.display_layout().cloned(),
+            safe_insets: observer.safe_insets(),
         };
         let outcome = task.run_declared_operation(&mut runtime, operation_id);
         let recheck_frames = runtime.recheck_frames()?;
@@ -1515,34 +1583,242 @@ fn lab_declared_state_invalid() -> RequestFailure {
     )
 }
 
-/// Workflow #392 DA-3 fix 1 (`contracts/display-adapter.md` section 10): a declared operation's
-/// input on a frame of `frame` size, which is not its package's base `base`. The Lab's runtime
-/// reads no game declaration and its frames, read back from their pictures, carry no producer
-/// geometry, so it cannot know the map a run's input leaves under; it never sends a base point
-/// to such a frame. The input is refused before anything is sent, as a run's input under a map
-/// it does not map: `display_map_unresolved` (`input_scale_unsupported`) at stage
-/// `display_input_map`, with the frame's and the base's sizes. Only that operation fails,
-/// non-fatal.
-fn lab_input_scale_unsupported(frame: (u32, u32), base: (u32, u32)) -> RequestFailure {
+/// Workflow #392 DA-5ab (`contracts/display-adapter.md` section 11; it replaces DA-3 fix 1's
+/// refusal): the input a Lab operation sends for `action`, made in its package's base `base`
+/// (width, height) and decided on `frame`. On a frame of the base's size it is `action` itself,
+/// byte for byte. On any other frame it leaves under that frame's map, built as the Lab's
+/// observation built it (`lab_display_map`: no game declaration, no producer geometry), through
+/// the run's own exit (`DisplayMap::send_input`): admitted, checked against the frame it was
+/// decided on, and converted to device pixels, each point inside the device box of its box in
+/// `boxes` (base pixels; Workflow #392 DA-NEAREST: a point that rounds outside its device box goes
+/// to the box's nearest pixel). A map the input side does not send under, or a box with no whole
+/// device pixel, is refused with the run's code for it (`display_map_unresolved` at
+/// `display_input_map`), and nothing is sent; only that operation fails. Workflow #392 DA-2b-C1:
+/// the map is built with `layout`, the display layout rule the operation's frames were read under
+/// (`lab_display_map_under`; without one, as before), so the input leaves under the same rule; under
+/// a map that is the plain identity it is `action` itself. Fix round 1: with `safe_insets`, the
+/// insets the frames were read with under that rule.
+fn lab_sent_action(
+    base: (u32, u32),
+    layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
+    safe_insets: Option<actingcommand_contract::CaptureInsets>,
+    frame: &LabOperationFrame,
+    action: &InputAction,
+    boxes: &[actingcommand_display_adapter::Rect],
+) -> Result<InputAction, RequestFailure> {
+    let device = (frame.observation.width(), frame.observation.height());
+    if layout.is_none() && device == base {
+        return Ok(action.clone());
+    }
+    let map = lab_frame_map(base, layout, safe_insets, device)?;
+    if map.is_plain_identity() {
+        return Ok(action.clone());
+    }
+    map.send_input(
+        action,
+        boxes,
+        actingcommand_contract::CaptureExtent::new(device.0, device.1),
+    )
+    .map_err(input_send_failure)
+}
+
+/// Workflow #392 DA-2b-C1: the map of a Lab operation's frame of `device` size for its package's
+/// base `base` under `layout` with `safe_insets` (`lab_display_map_under`), or the run's refusal of
+/// that frame.
+fn lab_frame_map(
+    base: (u32, u32),
+    layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
+    safe_insets: Option<actingcommand_contract::CaptureInsets>,
+    device: (u32, u32),
+) -> Result<actingcommand_display_adapter::DisplayMap, RequestFailure> {
+    actingcommand_execution_kernel::lab_display_map_under(base, device, layout, safe_insets)
+        .map_err(|error| lab_kernel_failure(&error))
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the input an element or a
+/// coordinate selection sends, `action` resolved from the before projection with its `geometry`,
+/// decided on `frame`, under `layout`, the display layout rule the projection was read under.
+/// Under every map but a translation it is [`lab_sent_action`] of the selection's input, as before.
+/// Under a translation the projection is of the scale frame:
+///
+/// - an element's rectangle and point go back to the base as a run brings back the box a click
+///   follows (`lab_found_box_on_base`: the base box placed there, a box no part of which has one
+///   refused `display_map_unresolved` (`between_zones`) at `display_input_map`, and the tap at the
+///   centre of the box it is placed at), and the input leaves from there through the run's exit
+///   under the same map, drawn in those base boxes;
+/// - a coordinate selection (`--tap`, `--swipe`, a recorded click) is refused before anything is
+///   sent: `display_map_unresolved` (`translation_unsupported`) at `display_input_map`, its detail
+///   naming the device commands, which press in device pixels.
+///
+/// Fix round 1: the map is built with `safe_insets`, the insets the projection was read with.
+fn lab_selection_input(
+    base: (u32, u32),
+    layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
+    safe_insets: Option<actingcommand_contract::CaptureInsets>,
+    frame: &LabOperationFrame,
+    selection: &LabOperationSelection,
+    action: &InputAction,
+    geometry: Option<&Geometry>,
+) -> Result<InputAction, RequestFailure> {
+    let device = (frame.observation.width(), frame.observation.height());
+    let translated = match layout {
+        None => None,
+        Some(_) => Some(lab_frame_map(base, layout, safe_insets, device)?)
+            .filter(|map| map.kind() == actingcommand_contract::DisplayMapKind::Translate),
+    };
+    let Some(map) = translated else {
+        return lab_sent_action(
+            base,
+            layout,
+            safe_insets,
+            frame,
+            action,
+            &geometry.map_or_else(Vec::new, geometry_boxes),
+        );
+    };
+    if !matches!(selection, LabOperationSelection::Element { .. }) {
+        return Err(coordinates_refused_on_translation(&map));
+    }
+    let (on_base, boxes) = element_input_on_base(&map, action, geometry)?;
+    map.send_input(
+        &on_base,
+        &boxes,
+        actingcommand_contract::CaptureExtent::new(device.0, device.1),
+    )
+    .map_err(input_send_failure)
+}
+
+/// Workflow #392 DA-2b-C1: an element's input `action` with its `geometry`, on the scale frame of
+/// a translation `map`, in the base: each rectangle and its point brought back as a run brings back
+/// a found box and its centre tap (`lab_found_box_on_base`), with the base boxes the input is then
+/// drawn in (a tap's one, a long tap's one, a swipe's press and end).
+fn element_input_on_base(
+    map: &actingcommand_display_adapter::DisplayMap,
+    action: &InputAction,
+    geometry: Option<&Geometry>,
+) -> Result<(InputAction, Vec<actingcommand_display_adapter::Rect>), RequestFailure> {
+    let back = |rect: actingcommand_contract::page_projection::Rect| {
+        actingcommand_execution_kernel::lab_found_box_on_base(map, adapter_rect(rect))
+            .map_err(|error| lab_kernel_failure(&error))
+    };
+    match (action, geometry) {
+        (InputAction::Tap { .. }, Some(Geometry::Tap { rect, .. })) => {
+            let (found, (x, y)) = back(*rect)?;
+            Ok((InputAction::Tap { x, y }, vec![found]))
+        }
+        (InputAction::LongTap { duration_ms, .. }, Some(Geometry::Drag { from_rect, .. })) => {
+            let (found, (x, y)) = back(*from_rect)?;
+            Ok((
+                InputAction::LongTap {
+                    x,
+                    y,
+                    duration_ms: *duration_ms,
+                },
+                vec![found],
+            ))
+        }
+        (
+            InputAction::Swipe { duration_ms, .. },
+            Some(Geometry::Drag {
+                from_rect, to_rect, ..
+            }),
+        ) => {
+            let (from, (x1, y1)) = back(*from_rect)?;
+            let (to, (x2, y2)) = back(*to_rect)?;
+            Ok((
+                InputAction::Swipe {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    duration_ms: *duration_ms,
+                },
+                vec![from, to],
+            ))
+        }
+        // `LabOperationSelection::resolve` gives every element a tap with a tap geometry, a long
+        // tap or a swipe with a drag geometry; anything else is the operation's own state broken.
+        _ => Err(lab_declared_state_invalid()),
+    }
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): a coordinate selection on a
+/// translated frame, under `map`: its coordinates would be the scale frame's, which no run's input
+/// takes, so it is refused before anything is sent with the token the input side gives a map it
+/// does not send under, `display_map_unresolved` (`translation_unsupported`) at
+/// `display_input_map`, with the frame's and the base's sizes; the detail names the device
+/// commands, which press in device pixels.
+fn coordinates_refused_on_translation(
+    map: &actingcommand_display_adapter::DisplayMap,
+) -> RequestFailure {
+    use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
+    let (frame, base) = (map.frame(), map.base());
     RequestFailure::request(
         RuntimeHostError::request(
-            actingcommand_display_adapter::DisplayCode::MapUnresolved,
+            DisplayCode::MapUnresolved,
             HostLocation::ValidateTaskGeometryInput,
             RuntimeErrorCode::BackendOperationFailed,
         )
         .with_outcome_values(|outcome| {
             outcome
-                .display_problem(
-                    actingcommand_display_adapter::DisplayProblem::InputScaleUnsupported,
-                )
-                .stage(actingcommand_display_adapter::DisplayLocation::InputMap)
-                .frame_width(frame.0)
-                .frame_height(frame.1)
-                .base_width(base.0)
-                .base_height(base.1)
-        }),
+                .display_problem(DisplayProblem::TranslationUnsupported)
+                .stage(DisplayLocation::InputMap)
+                .frame_width(frame.width())
+                .frame_height(frame.height())
+                .base_width(base.width())
+                .base_height(base.height())
+        })
+        .with_native_detail(
+            "a coordinate selection is not mapped on a translated display; press in device \
+             pixels with the device commands (tap, swipe, long-tap) instead"
+                .to_owned(),
+        ),
         RuntimeReceiptState::Failed,
         None,
+    )
+}
+
+/// Workflow #392 DA-5ab: the boxes (base pixels) a selection's input was drawn in, its geometry's
+/// rectangles: a tap's one, a drag's press and end (a long tap reads the first).
+fn geometry_boxes(geometry: &Geometry) -> Vec<actingcommand_display_adapter::Rect> {
+    match geometry {
+        Geometry::Tap { rect, .. } => vec![adapter_rect(*rect)],
+        Geometry::Drag {
+            from_rect, to_rect, ..
+        } => vec![adapter_rect(*from_rect), adapter_rect(*to_rect)],
+    }
+}
+
+/// Workflow #392 DA-5ab: the boxes (base pixels) an attempt of a declared operation drew its
+/// points in, its sampling regions, as a run's step keeps them for its input; none without a draw.
+fn sampling_boxes(
+    sampling: Option<&InputSamplingEvidence>,
+) -> Vec<actingcommand_display_adapter::Rect> {
+    sampling.map_or_else(Vec::new, |sampling| {
+        sampling
+            .source_regions()
+            .iter()
+            .map(|region| {
+                actingcommand_display_adapter::Rect::new(
+                    i64::from(region.x()),
+                    i64::from(region.y()),
+                    i64::from(region.width()),
+                    i64::from(region.height()),
+                )
+            })
+            .collect()
+    })
+}
+
+/// A projection rectangle as the display adapter's box.
+fn adapter_rect(
+    rect: actingcommand_contract::page_projection::Rect,
+) -> actingcommand_display_adapter::Rect {
+    actingcommand_display_adapter::Rect::new(
+        i64::from(rect.x),
+        i64::from(rect.y),
+        i64::from(rect.width),
+        i64::from(rect.height),
     )
 }
 
@@ -1643,9 +1919,16 @@ struct LabOperationRuntime<'a> {
     failure_stage: Option<LabOperationStage>,
     /// A failed read of the Runtime clock, reported at the next capture, input or record.
     clock_failure: Option<RuntimeHostError>,
-    /// Workflow #392 DA-3 fix 1: the package's base (its control resolution), `(width, height)`;
-    /// an input is sent only on a frame of this size.
+    /// The package's base (its control resolution), `(width, height)`: Workflow #392 DA-5ab, an
+    /// input on a frame of another size leaves under that frame's map.
     base: (u32, u32),
+    /// Workflow #392 DA-2b-C1: the display layout rule a run of the instance maps its frames under,
+    /// settled at the operation's admission; `None` without one. The kernel reads every frame under
+    /// it and the input leaves under it.
+    display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
+    /// Workflow #392 DA-2b-C1 fix round 1: the safe area's insets its frames, read back from their
+    /// pictures, take under that rule, as a run's frames of the instance take them; `None` without.
+    safe_insets: Option<actingcommand_contract::CaptureInsets>,
 }
 
 impl LabOperationRuntime<'_> {
@@ -1813,8 +2096,9 @@ impl LabOperationRuntime<'_> {
     /// bound it to. Its intent and outcome are read from after the previous attempt's events
     /// (after the prepared record for attempt 1). A frame other than the one captured last fails
     /// the operation with `contained_task_effect_frame_identity_mismatch` (ISO-2b: non-fatal).
-    /// Workflow #392 DA-3 fix 1: an input on a frame of another size than the package's base is
-    /// refused before anything is sent ([`lab_input_scale_unsupported`]).
+    /// Workflow #392 DA-5ab (it replaces DA-3 fix 1's refusal): an input on a frame of another
+    /// size than the package's base leaves under that frame's map ([`lab_sent_action`]). Workflow
+    /// #392 DA-2b-C1: the map built with the rule the kernel read the frame under.
     fn press(
         &mut self,
         action: InputAction,
@@ -1838,19 +2122,17 @@ impl LabOperationRuntime<'_> {
                 HostCode::ContainedTaskEffectFrameIdentityMismatch,
             ));
         }
-        let input_frame = self
-            .frames
-            .last()
-            .map(|entry| {
-                (
-                    entry.frame.observation.width(),
-                    entry.frame.observation.height(),
-                )
-            })
-            .ok_or_else(invalid)?;
-        if input_frame != self.base {
-            return Err(lab_input_scale_unsupported(input_frame, self.base));
-        }
+        // Workflow #392 DA-5ab: the kernel made the input in the package's base; on a frame of
+        // another size it leaves through the run's own exit, its points inside the device boxes
+        // of the boxes the attempt drew them in, or the operation fails with nothing sent.
+        let sent = lab_sent_action(
+            self.base,
+            self.display_layout.as_ref(),
+            self.safe_insets,
+            &self.frames.last().ok_or_else(invalid)?.frame,
+            &action,
+            &sampling_boxes(self.attempts[index].sampling.as_ref()),
+        )?;
         self.host.device_state_keepalive(
             self.instance_id,
             self.instance_alias,
@@ -1860,7 +2142,7 @@ impl LabOperationRuntime<'_> {
         let (returned, input_failure) = match self.host.input(
             self.request,
             self.token,
-            &action,
+            &sent,
             self.connection_id,
             self.provenance,
             RuntimeInputContext {
@@ -1960,6 +2242,22 @@ impl ContainedTaskRuntime for LabOperationRuntime<'_> {
         } else {
             ContainedTaskRuntimeErrorClass::Nonfatal
         }
+    }
+
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display layout rule
+    /// a run of the instance maps its frames under, settled at the operation's admission: the
+    /// kernel's frame gate reads every frame of the operation under it, as a run's, and draws its
+    /// input in the base; the input leaves under the same rule ([`Self::press`]).
+    fn display_layout(&self) -> Option<&actingcommand_contract::StandardPackDisplayLayout> {
+        self.display_layout.as_ref()
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (`contracts/display-adapter.md` section 11): the safe
+    /// area's insets the operation's frames, read back from their pictures, take under that rule,
+    /// settled with it: the insets a run's frames of the instance take (an emulator that declares
+    /// no device model: 0), none when a run's would not be read from a frame without its rotation.
+    fn read_back_safe_insets(&self) -> Option<actingcommand_contract::CaptureInsets> {
+        self.safe_insets
     }
 
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
@@ -2191,6 +2489,7 @@ pub(super) fn capture_backend_name(backend: RuntimeCaptureBackend) -> CaptureBac
         RuntimeCaptureBackend::DroidcastRaw => CaptureBackendName::DroidcastRaw,
         RuntimeCaptureBackend::NemuIpc => CaptureBackendName::NemuIpc,
         RuntimeCaptureBackend::Scrcpy => CaptureBackendName::Scrcpy,
+        RuntimeCaptureBackend::AcibScreenCapture => CaptureBackendName::AcibScreenCapture,
     }
 }
 

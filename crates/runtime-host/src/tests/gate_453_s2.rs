@@ -282,6 +282,7 @@ fn pause_first(host: &RuntimeHost, reason: &str, connection: u64) -> RuntimeRece
             scope: instance_scope(FIRST),
             pause_reason: SchedulingPauseReason::new(reason).expect("pause reason"),
             drain_timeout_ms: 5_000,
+            pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
         },
         connection,
     )
@@ -301,6 +302,7 @@ fn release_first(host: &RuntimeHost, release: Release, connection: u64) -> Runti
         RuntimeOperation::ResumeScheduling {
             scope: instance_scope(FIRST),
             expected,
+            person_dealt_with: false,
         },
         connection,
     )

@@ -107,8 +107,8 @@ const WORD: Initiator = Initiator::LabRescue;
 const GAME: &str = "neutral-game";
 const SERVER: &str = "neutral-server";
 const HOST_ID: &str = "neutral.host";
-/// The alias the tests add.
-const ADDED: &str = "neutral.added";
+/// The alias the tests add (#480 PG-2d: `gate_480_pg2d` adds it too).
+pub(super) const ADDED: &str = "neutral.added";
 const ID_A: &str = "instance_0000000000000000000000000000000a";
 const ID_B: &str = "instance_0000000000000000000000000000000b";
 /// Workflow #452: the application id the game root declares for [`SERVER`] (`applications.json`).
@@ -213,7 +213,7 @@ fn location(root: &Path) -> actingcommand_lab_ops::locate::Location {
 
 /// `instance add <alias>` of [`GAME`] on [`SERVER`] at the emulator index `index`, as [`WORD`];
 /// its one line and exit code.
-fn add(host: &FakeHost, root: &Path, alias: &str, index: u64) -> (Value, u8) {
+pub(super) fn add(host: &FakeHost, root: &Path, alias: &str, index: u64) -> (Value, u8) {
     let location = location(root);
     let context = Context {
         host,
@@ -237,11 +237,11 @@ fn add(host: &FakeHost, root: &Path, alias: &str, index: u64) -> (Value, u8) {
     }
 }
 
-fn top_code(line: &Value) -> &str {
+pub(super) fn top_code(line: &Value) -> &str {
     line["outcome"]["code"].as_str().unwrap_or_default()
 }
 
-fn top_value<'a>(line: &'a Value, key: &str) -> &'a Value {
+pub(super) fn top_value<'a>(line: &'a Value, key: &str) -> &'a Value {
     &line["outcome"]["values"][key]
 }
 
@@ -275,7 +275,7 @@ fn new_journals(root: &Path, before: &[(String, Value)]) -> Vec<(String, Value)>
         .collect()
 }
 
-fn calls(host: &FakeHost) -> Vec<String> {
+pub(super) fn calls(host: &FakeHost) -> Vec<String> {
     host.runtime.calls.borrow().clone()
 }
 
@@ -314,7 +314,7 @@ fn member_of<'a>(config: &'a Value, pointer: &str, member: &str, value: &str) ->
 
 /// A root with the Runtime running `neutral.a` and `neutral.b`, whose next start registers the
 /// added instance as a start with the new configuration does.
-fn running(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
+pub(super) fn running(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
     let root = installed(base, name, host);
     host.runtime.boot(&["neutral.a", "neutral.b"]);
     host.runtime
@@ -1094,6 +1094,79 @@ fn inst5_452_a_malformed_application_id_is_refused_by_the_assembly_rule() {
     let entry = member_of(&config, "/instances", "alias", ADDED).expect("the instance's entry");
     assert_eq!(entry["application_id"], longest.as_str(), "{entry}");
     assert_eq!(line["added"]["application_id_from"], "given", "{line}");
+}
+
+// Workflow #479 APP-SYS (0.12.116; contracts/resource-declarations.md, "The applications table"):
+// without the option, the emulator instance this command adds (an Android device) takes the id
+// the game root declares for its server on Android, by the contract crate's one rule the host's
+// idle action reads it by: the server's `android` row of `system_application_ids` when it writes
+// one, its `application_id` otherwise (an `ios` row alone changes nothing). A member that breaks
+// its rules refuses the command as a missing id does, before anything is written.
+#[test]
+fn inst5_479_app_sys_an_emulator_instance_takes_the_android_id_its_game_root_declares() {
+    let declaring = |rows: Value| {
+        serde_json::to_vec(&json!({
+            "schema_version": "actingcommand.applications.v1",
+            "game": GAME,
+            "servers": {SERVER: {"application_id": DECLARED, "system_application_ids": rows}},
+        }))
+        .expect("JSON")
+    };
+    let android = "neutral.application.android";
+    let cases = [
+        (
+            "ios-row",
+            json!([{"system": "ios", "application_id": "neutral.Application-Phone"}]),
+            Some(DECLARED),
+        ),
+        (
+            "android-row",
+            json!([{"system": "android", "application_id": android}]),
+            Some(android),
+        ),
+        (
+            "wrong-word",
+            json!([{"system": "windows", "application_id": android}]),
+            None,
+        ),
+    ];
+    for (name, rows, written) in cases {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), name, &host);
+        let table = temp
+            .path()
+            .join(format!("{name}-packs"))
+            .join(GAME)
+            .join("applications.json");
+        fs::write(&table, declaring(rows)).expect("the applications table");
+        let before = tree(&root);
+
+        let (line, exit) = rescue_line(&host, &root, "instance add", add_params(ADDED, 2, None));
+        match written {
+            Some(written) => {
+                assert_eq!(exit, 0, "{name}: {line}");
+                let config = config_of(&root);
+                let entry =
+                    member_of(&config, "/instances", "alias", ADDED).expect("the instance's entry");
+                assert_eq!(entry["application_id"], written, "{name}: {entry}");
+                assert_eq!(
+                    line["added"]["application_id_from"], "declared",
+                    "{name}: {line}"
+                );
+            }
+            None => {
+                assert_eq!(exit, 1, "{name}: {line}");
+                assert_eq!(
+                    top_value(&line, "install_refusal"),
+                    "instance_invalid",
+                    "{name}: {line}"
+                );
+                assert_eq!(tree(&root), before, "{name}: nothing staged");
+                assert!(calls(&host).is_empty(), "{name}: {:?}", calls(&host));
+            }
+        }
+    }
 }
 
 /// Workflow #452 (point 6, option C): the checked-in fixture both sides read: the live

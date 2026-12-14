@@ -55,9 +55,17 @@
 //! declared valuation (`EffectiveConfig::apply`, the check context's valued pools). Workflow #438
 //! HELD-1 (register §1.322 HELD-R8) adds `scheduling.task_held.enabled` and `.after_ms`, in the
 //! entry's `scheduling` member, each defaulting to the `scheduling` section's key of the same
-//! name, settable.
+//! name, settable. #479 TPL-ALLOW adds `execution.template_allowance_milli`, in the entry's
+//! `execution` member: the instance's template score allowance, no default (absent is none),
+//! settable, checked with the instance. Workflow #392 DA-2b-B adds `display_layout.scale.by`,
+//! `display_layout.scale.area` and `display_layout.anchor_area`, the entry's `display_layout`
+//! member: the instance's own display layout rule, no default (absent is none), settable, the
+//! three together or none (checked with the instance). Workflow #392 DA-V adds
+//! `execution.template_variants`, in the entry's `execution` member: the instance's template
+//! variants in order, no default (absent is none), settable, checked with the instance.
 
 use crate::codes::ConfigValueProblem;
+use crate::display_layout;
 use crate::display_safe_area;
 use crate::effective::ConfigFailure;
 use crate::execution;
@@ -85,6 +93,11 @@ pub const STUCK_RECOVERY_COOLDOWN_SECS: &str = "stuck_recovery_cooldown_secs";
 pub const DEVICE_KIND: &str = "device_kind";
 /// The values of [`DEVICE_KIND`] (model-398 v1.1 §3.1).
 pub const DEVICE_KIND_TOKENS: &[&str] = &["emulator", "handset"];
+/// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): a handset's device system,
+/// `device.system` in its entry; absent, the handset is Android.
+pub const DEVICE_SYSTEM: &str = "device_system";
+/// The values of [`DEVICE_SYSTEM`].
+pub const DEVICE_SYSTEM_TOKENS: &[&str] = &["android", "ios"];
 /// Workflow #384 D2-S2 (D2 model §3.2, v1.4.2): the instance's recognition maintenance package,
 /// `recognition_package.package` in its entry: a location only, never a digest.
 pub const RECOGNITION_PACKAGE: &str = "recognition_package";
@@ -159,6 +172,19 @@ pub(crate) static ROWS: &[KeyRow] = &[
         settable: Settable::No(NotSettable::ReadAtAssembly),
         reader: "RD-1b",
         since: "0.12.0",
+    },
+    // Workflow #479 F-2 (`actingd-config` revision 34): a handset's device system, reported only
+    // for an entry that names it (no default row: absent is Android), read once at assembly, so a
+    // configuration without it renders the rows it rendered before.
+    KeyRow {
+        name: KeyName::PerInstance(DEVICE_SYSTEM),
+        file_path: FilePath::InstanceMemberAt("device.system"),
+        value_type: ValueType::String,
+        range: KeyRange::Tokens(DEVICE_SYSTEM_TOKENS),
+        default: DefaultSource::None,
+        settable: Settable::No(NotSettable::ReadAtAssembly),
+        reader: "#479 F-2",
+        since: "0.12.74",
     },
     // #402 HS-1: the device's two backends, beside its kind.
     BACKEND_ROWS[0],
@@ -321,6 +347,23 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "#453 S2",
         since: "0.12.60",
     },
+    // #479 TPL-ALLOW (`actingd-config` revision 40): the instance's template score allowance, in
+    // thousandths; reported only for an entry that names it or an instruction that sets it (no
+    // default row: absent is none), settable, so a configuration without it renders the rows it
+    // rendered before.
+    execution::INSTANCE_TEMPLATE_ALLOWANCE_ROW,
+    // Workflow #392 DA-2b-B (`actingd-config` revision 42): the instance's own display layout
+    // rule; reported only for an entry that names it or an instruction that sets it (no default
+    // row: absent is none), settable, so a configuration without it renders the rows it rendered
+    // before.
+    display_layout::INSTANCE_ROWS[0],
+    display_layout::INSTANCE_ROWS[1],
+    display_layout::INSTANCE_ROWS[2],
+    // Workflow #392 DA-V (`actingd-config` revision 47): the instance's template variants, in
+    // order; reported only for an entry that names them or an instruction that sets them (no
+    // default row: absent is none), settable, so a configuration without them renders the rows it
+    // rendered before.
+    execution::INSTANCE_TEMPLATE_VARIANTS_ROW,
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -616,6 +659,15 @@ pub(crate) fn check_instance(
     if value(&still_limit_key).is_some() {
         execution::still_limit_ms(&read, &still_limit_key)?;
     }
+    // #479 TPL-ALLOW: the instance's template allowance, when it names one, is an integer within
+    // its range.
+    execution::instance_template_allowance_milli(&read, instance)?;
+    // Workflow #392 DA-V: the instance's template variants, when it names them, are 1 to 4
+    // variant names, none twice.
+    execution::instance_template_variants(&read, instance)?;
+    // Workflow #392 DA-2b-B: the instance's display layout rule, when it names one, is all three
+    // keys, each one of its words.
+    display_layout::instance_rule(&read, instance)?;
     // IDLE-1: the instance's idle keys in effect, checked whole; an instance whose action in
     // effect is `stop_emulator` is one whose emulator the Runtime starts (`start_emulator`), since
     // its wake starts the emulator through that configured start. IDLE-2: `auto` needs no

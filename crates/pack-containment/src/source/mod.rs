@@ -482,10 +482,16 @@ impl OperationParser {
             // no click is inferred, and it is never a trusted coordinate, so the sealed task
             // carries no such member for it.
             let read_list_step = is_read_list_step(operation);
+            // Workflow #463 KP-1: a key step ([`is_key_step`]) keeps its `key` and its declared
+            // guard; no click is inferred.
+            let key_step = is_key_step(operation);
             let object = operation.as_object_mut().ok_or_else(|| {
                 CliError::package_invalid(format!("task '{task_id}' operation must be an object"))
             })?;
-            if !select.is_null() || wait_step || read_list_step {
+            if key_step {
+                // Its effects stay as declared, for Runtime admission to judge: no click is
+                // added and none is taken away.
+            } else if !select.is_null() || wait_step || read_list_step {
                 // A select step keeps its select and its declared guard; no click is inferred.
                 object.remove("click");
             } else if application.is_null() {
@@ -1290,12 +1296,14 @@ impl OperationParser {
                 // at run time: neither becomes a navigation edge, so no route passes one. #411
                 // B36/B19 (A35-S3): nor does a wait step, which makes no input. Workflow #428
                 // S168-4: nor does a list reading, whose moves a route never passes and whose
-                // `to` is its `from`.
+                // `to` is its `from`. Workflow #463 KP-1: nor does a key step, a `linear_steps`
+                // step that presses no point.
                 if (to_pages.is_none() && !is_page_change(operation))
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
+                    || is_key_step(operation)
                 {
                     continue;
                 }
@@ -1383,11 +1391,13 @@ impl OperationParser {
         let mut page_operations = Vec::new();
         for bundle in &self.bundles {
             for operation in array_field(&bundle.data, "operations") {
+                // Workflow #463 KP-1: a key step is no page operation either.
                 if operation.get("to") != Some(&Value::Null)
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
+                    || is_key_step(operation)
                 {
                     continue;
                 }
@@ -1573,8 +1583,8 @@ impl OperationParser {
                     ),
                 ]);
                 // Click primitives keep their exact shape; only an application effect (slice
-                // #316-B3), a select step (Workflow #308) or a list reading (Workflow #428
-                // S168-4) adds its field.
+                // #316-B3), a select step (Workflow #308), a list reading (Workflow #428
+                // S168-4) or (Workflow #463 KP-1) a key step adds its field.
                 if !application.is_null() {
                     primitive.insert("application".to_string(), application);
                 }
@@ -1589,6 +1599,9 @@ impl OperationParser {
                         declarations::read_list_member().to_string(),
                         read_list.clone(),
                     );
+                }
+                if let Some(key) = operation.get(KEY_MEMBER).filter(|value| !value.is_null()) {
+                    primitive.insert(KEY_MEMBER.to_string(), key.clone());
                 }
                 primitives.push(Value::Object(primitive));
             }
@@ -1614,12 +1627,21 @@ impl OperationParser {
     /// gets its inferred guard and canonical click with `application` and `select` null; an
     /// `application` effect (slice #316-B3) carries no click and no guard, and refuses one that
     /// was declared; a select step (Workflow #308) carries no click, its declared guard and its
-    /// `select` as declared.
+    /// `select` as declared. Workflow #463 KP-1: a key step ([`is_key_step`]) carries no click and
+    /// its declared guard, canonicalized as every guard (none where it declares none); it is
+    /// judged first, so that no rule of another effect is judged here for it.
     fn operation_effect(
         &self,
         bundle: &Bundle,
         operation: &Value,
     ) -> CliOutcome<(Value, Value, Value, Value)> {
+        if is_key_step(operation) {
+            let guard = canonicalize_guard_page_id(
+                &self.game,
+                operation.get("guard").unwrap_or(&Value::Null),
+            )?;
+            return Ok((Value::Null, guard, Value::Null, Value::Null));
+        }
         if let Some(select) = operation.get("select").filter(|value| !value.is_null()) {
             let operation_id = required_string(operation, "id")?;
             if operation.get("click").is_some_and(|value| !value.is_null())
@@ -2147,6 +2169,22 @@ fn is_read_list_step(operation: &Value) -> bool {
         .is_some_and(|value| !value.is_null())
 }
 
+/// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): the operation member that
+/// declares a key step.
+const KEY_MEMBER: &str = "key";
+
+/// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key step, an operation that
+/// declares `key`. Its shape is the declaration gate's; every rule of its form (its word, an
+/// effect beside it, its guard, its retry, its mode) is Runtime admission's alone
+/// (`TaskOperation::validate`, `TaskProgram::validate_linear`). So the parser judges none of them
+/// and the two cannot disagree: it keeps the step's declared guard, canonicalized as every guard,
+/// infers no click, keeps every other member as declared and hands the step on as it is.
+fn is_key_step(operation: &Value) -> bool {
+    operation
+        .get(KEY_MEMBER)
+        .is_some_and(|value| !value.is_null())
+}
+
 /// #411 B36/B19 (A35-S3): the page a confirmation's wait page names, which no other operation
 /// field names.
 fn operation_wait_page_id(operation: &Value) -> Option<&str> {
@@ -2170,8 +2208,9 @@ fn validate_click_shape(bundle: &Bundle, operation: &Value, errors: &mut Vec<Str
     let task_json_path = bundle.task_json_path();
     let path = task_json_path.as_path();
     // #411 B36/B19 (A35-S3): a wait step has no click; Workflow #428 S168-4: nor has a list
-    // reading, whose shape is the declaration gate's.
-    if is_wait_step(operation) || is_read_list_step(operation) {
+    // reading, whose shape is the declaration gate's. Workflow #463 KP-1: nor has a key step,
+    // whose form is Runtime admission's alone ([`is_key_step`]).
+    if is_wait_step(operation) || is_read_list_step(operation) || is_key_step(operation) {
         return;
     }
     // A select step's shape is the declaration gate's; it carries no other effect.
@@ -2935,6 +2974,10 @@ fn derive_candidate_layouts(
                     generated["target"] = target.clone();
                     generated["offset"] = required_field(feature, "offset")?.clone();
                 }
+                // Workflow #503 LIST-B: where a picture identity's pool is scored.
+                if let Some(region) = feature.get("region") {
+                    generated["region"] = canonical_ocr_rect(region, "candidate feature region")?;
+                }
                 for key in ["identity", "consensus", "integer"] {
                     if let Some(value) = feature.get(key) {
                         generated[key] = value.clone();
@@ -2983,6 +3026,37 @@ fn derive_candidate_layouts(
                     if let Some(value) = layout.get(key) {
                         derived[key] = value.clone();
                     }
+                }
+                // Workflow #463 SEL-2L: the shared read, last, as a `fixed_slots` layout's.
+                if let Some(shared) = derived_shared_ocr(layout)? {
+                    derived["shared_ocr"] = shared;
+                }
+                // Workflow #503 LIST-B: the pools of its picture identity features, as declared,
+                // after the shared read; each entry's target a template of the pack.
+                if let Some(pools) = layout.get("identity_templates") {
+                    for template in pools
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|pools| pools.values())
+                        .flat_map(|pool| pool.as_array().into_iter().flatten())
+                    {
+                        let target = required_string(template, "target_id")?;
+                        if targets
+                            .get(&target)
+                            .and_then(|target| target["type"].as_str())
+                            != Some("template")
+                        {
+                            return Err(refuse(
+                                "identity_templates",
+                                &format!("picture target '{target}' is not a declared template"),
+                            ));
+                        }
+                    }
+                    derived["identity_templates"] = pools.clone();
+                }
+                // Workflow #503 LIST-D: the layout's own budget of evaluations, as declared, last.
+                if let Some(evaluations) = layout.get("provider_evaluations") {
+                    derived["provider_evaluations"] = evaluations.clone();
                 }
                 keep_candidate_layout(&mut layouts, derived, &id, refuse)?;
                 continue;
@@ -3080,33 +3154,53 @@ fn derive_candidate_layouts(
                 }
             }
             // Workflow #396 REC-8: the shared read with its region in the pack's form.
-            if let Some(shared) = layout.get("shared_ocr") {
-                let mut generated = ordered_object([(
-                    "region",
-                    ocr_region_to_pack(required_field(shared, "region")?)?,
-                )]);
-                for key in [
-                    "languages",
-                    "timeout_ms",
-                    "model_ref",
-                    "model_sha256",
-                    "blocks",
-                ] {
-                    generated[key] = required_field(shared, key)?.clone();
-                }
-                if let Some(line_merge) = shared.get("line_merge") {
-                    generated["line_merge"] = line_merge.clone();
-                }
-                // Workflow #428 CFL-2: the read's chain, as declared.
-                if let Some(preprocess) = shared.get("preprocess") {
-                    generated["preprocess"] = preprocess.clone();
-                }
-                derived["shared_ocr"] = generated;
+            if let Some(shared) = derived_shared_ocr(layout)? {
+                derived["shared_ocr"] = shared;
+            }
+            // Workflow #503 LIST-D: the layout's own budget of evaluations, as declared, last.
+            if let Some(evaluations) = layout.get("provider_evaluations") {
+                derived["provider_evaluations"] = evaluations.clone();
             }
             keep_candidate_layout(&mut layouts, derived, &id, refuse)?;
         }
     }
     Ok(layouts)
+}
+
+/// Workflow #396 REC-8: a source layout's shared read as the pack writes it, its region in the
+/// pack's form (a rectangle or `full_frame`) and its other members as declared, in the order of
+/// the contract's example; `None` for a layout without one. Workflow #463 SEL-2L: of a layout of
+/// either kind.
+fn derived_shared_ocr(layout: &Value) -> CliOutcome<Option<Value>> {
+    let Some(shared) = layout.get("shared_ocr") else {
+        return Ok(None);
+    };
+    let mut generated = ordered_object([(
+        "region",
+        ocr_region_to_pack(required_field(shared, "region")?)?,
+    )]);
+    for key in [
+        "languages",
+        "timeout_ms",
+        "model_ref",
+        "model_sha256",
+        "blocks",
+    ] {
+        generated[key] = required_field(shared, key)?.clone();
+    }
+    if let Some(line_merge) = shared.get("line_merge") {
+        generated["line_merge"] = line_merge.clone();
+    }
+    // Workflow #428 CFL-2: the read's chain, as declared.
+    if let Some(preprocess) = shared.get("preprocess") {
+        generated["preprocess"] = preprocess.clone();
+    }
+    // Workflow #463 SEL-GRID G2: the lines of the read's name boxes, as declared, last; a read
+    // without them derives what it derived.
+    if let Some(lines) = shared.get("lines") {
+        generated["lines"] = lines.clone();
+    }
+    Ok(Some(generated))
 }
 
 /// Keeps one derived candidate layout: the same ID with an identical definition once, any other
@@ -3366,6 +3460,10 @@ pub fn validate_phases_bundle(bundle: &Bundle) -> CliOutcome<()> {
             // Workflow #308 SEL-L4b (S0 §1.4 (c)): a select step that may end the run empty.
             on_empty_key: operation
                 .pointer("/select/on_empty/outcome_key")
+                .and_then(Value::as_str),
+            // Workflow #482 K1-S2: and its second key, an uncertain end on the same page.
+            on_empty_passed_over_key: operation
+                .pointer("/select/on_empty/passed_over_key")
                 .and_then(Value::as_str),
             // #411 B16 part 1: a per-run cap; a keyed `on_max_runs` may end the run.
             max_runs: operation
@@ -5620,3 +5718,11 @@ mod tests;
 // Workflow #411 B3.
 #[cfg(test)]
 mod gate_411_b3;
+
+// Workflow #503 LIST-D: a layout's own budget of evaluations at the declaration gate and the parser.
+#[cfg(test)]
+mod gate_503_list_d;
+
+// Workflow #392 DA-V: a source pack's template variants, admitted with the pack.
+#[cfg(test)]
+mod gate_392_da_v;

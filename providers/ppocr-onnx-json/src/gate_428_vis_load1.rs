@@ -135,6 +135,8 @@ fn read_detecting(
         blocks: OcrBlockMode::Detect {
             line_merge: OcrLineMerge::Never,
         },
+        served: &[],
+        lines: None,
     };
     let mut ran = InvocationRoles::default();
     let result = read_request(

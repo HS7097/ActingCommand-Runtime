@@ -505,6 +505,19 @@ impl ExecutionKernel {
         self.provider.observe_foreground_application(instance_alias)
     }
 
+    /// Workflow #479 IOS-RUN: read-only, the foreground gate of an iOS handset for a frame of
+    /// `width` x `height` (`ExecutionBackendProvider::observe_ios_front`), driven on the provider
+    /// directly outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_front(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFront> {
+        self.provider
+            .observe_ios_front(instance_alias, width, height)
+    }
+
     /// Drives the provider's instance control surface directly: no session is opened, touched
     /// or closed here. The host closes the instance's device session first; after a start or
     /// restart its preparation phase reopens the session and keeps it (Workflow #191 H), after a
@@ -532,6 +545,53 @@ impl ExecutionKernel {
         &self,
     ) -> Result<crate::ProviderInstanceDiscovery, Box<crate::InstanceDiscoveryFailure>> {
         self.provider.discover_instances()
+    }
+
+    /// Workflow #511 HOSTDESK-1: one bounded, read-only read of where the emulator host program
+    /// runs, driven on the provider directly: no session is opened or touched. `None` when the
+    /// provider has no emulator host to read.
+    pub fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        self.provider.read_emulator_host()
+    }
+
+    /// Workflow #511 HOSTDESK-3: one placement of the emulator host program on the desktop
+    /// `request` names, driven on the provider directly: no session is opened or touched. `None`
+    /// when the provider has no emulator host.
+    pub fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        self.provider.place_emulator_host(request)
+    }
+
+    /// Workflow #511 HOSTDESK-4 (fix round 2): the rule of the withdrawal of the emulator host
+    /// program, driven on the provider directly: no session is opened or touched. `None` when the
+    /// provider has no emulator host.
+    pub fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        self.provider.withdraw_emulator_host()
+    }
+
+    /// #503 EMU-UNSTOP: one read of the instance's own emulator processes, driven on the provider
+    /// directly: no session is opened or touched. `None` when the provider has none to read.
+    pub fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        self.provider
+            .read_instance_processes(instance_alias, stop_sent_unix_ms)
+    }
+
+    /// #503 EMU-UNSTOP: the end of the instance's one own emulator process, driven on the
+    /// provider directly: no session is opened or touched. `None` when the provider has none to
+    /// read.
+    pub fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        self.provider
+            .end_instance_process(instance_alias, stop_sent_unix_ms)
     }
 
     /// Rebinds the provider's endpoint after emulator control. A retained session would keep
@@ -982,6 +1042,12 @@ impl ExecutionKernel {
             Ok(value) => return Ok(value),
             Err(error) => error.with_instance_id(session.resolved().instance_id()),
         };
+        // Workflow #479 F-3a: a picture its backend refused as no frame keeps the session, whose
+        // backend stays open holding nothing; fix round 1: only when nothing of the failure is
+        // unconfirmed, else it is an unconfirmed resource like any other.
+        if error.frame_refused_holding_nothing() {
+            return Err(error);
+        }
         if error.resource_quiescence()
             == Some(actingcommand_contract::ResourceQuiescence::Unconfirmed)
         {

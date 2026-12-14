@@ -5,7 +5,8 @@
 //! verified, the interface edges, the file plan, the defaults diff, both check-config summaries,
 //! the ledger verification, the running state and the notice block. `plan_id` names the
 //! canonical plan document; process ids, times and the rollback gate's ledger figures are not in
-//! it. Read-only.
+//! it. Read-only. Workflow #429 RB-1: and whether the target names every subsystem the schedules
+//! a start of it would read require (`super::requires`), a failed edge row when it does not.
 
 use super::adopt::verify_live;
 use super::files::{self, join_relative};
@@ -13,6 +14,7 @@ use super::host::{Host, RunningImage};
 use super::journal;
 use super::manifest::{self, Build, BuildProblem, Half, Speaks};
 use super::programs::{self, Checked};
+use super::requires;
 use super::state::{self, InstallState, PackEntry, Paths, StateProblem};
 use super::{Answer, refuse_ab};
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
@@ -36,6 +38,13 @@ const DEFAULTS_FILE: &str = "actingd.defaults.json";
 /// Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept running, left the list
 /// with the program; no build after it carries one to replace.
 const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
+/// INSTALL-BUSY (the coordinator's IH1 of 12-14): the short-lived helpers the Runtime and the Lab
+/// start, one process per command, by file name, in `tools\` and `runtime\` alike: the iOS bridge
+/// `acib.exe`, every command of which ends by its own deadline (`--timeout-ms`, which each of its
+/// callers gives). One running is renamed aside as `actinglab-mcp.exe` is and runs on to its end
+/// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
+/// them.
+const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
 /// #411 P49 (MCP-ENTRY review L9): the MCP entries' images (`<root>\mcp-entry\g<N>\`), one
 /// program per generation: `actingcommand-mcp-entry.exe` (`g1`) and, Workflow #434 LAB-5G6 (the
 /// coordinator's ruling of 2026-11-12 on board #434), `actingcommand-mcp-entry-g2.exe` (`g2`).
@@ -142,6 +151,11 @@ pub(crate) struct Running {
     /// running `actinglab.exe` still blocks. Absent from `actingctl install`'s answers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_own: Vec<RunningImage>,
+    /// INSTALL-BUSY (IH1): running short-lived helpers (`HELPER_IMAGES`) that would change: renamed
+    /// aside as `actinglab-mcp.exe` is, each running on to its own end on the old file; not in
+    /// `renamed`, which names the MCP servers whose clients reconnect. Absent when none runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) renamed_helpers: Vec<RunningImage>,
     /// Running images that would change and may not be renamed (`adb.exe` among them).
     pub(crate) blocked: Vec<RunningImage>,
     /// #411 P49 (MCP-ENTRY review L9): the pids of the MCP entries running under the root
@@ -276,8 +290,9 @@ fn edge(interface: &'static str, check: &'static str, passes: bool, parties: Vec
 }
 
 /// The edges of an update or rollback (`contracts/install-cli.md`, "Interface checks"); the
-/// caveats of unknown pack declarations (of the command `operation`) go to `warnings`.
-fn interface_edges(
+/// caveats of unknown pack declarations (of the command `operation`) go to `warnings`. #480
+/// PG-2e: visible to the install module's gate files, unchanged.
+pub(super) fn interface_edges(
     installer: &Speaks,
     live: &Speaks,
     target: &Speaks,
@@ -922,6 +937,26 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             ),
         ],
     ));
+    // Workflow #429 RB-1 (register §1.514): the target names every subsystem the schedules a
+    // start of it would read require (the games in use, the active generation's fragments), by its
+    // own check-config answer; one failed row and the member `requires_missing` when it does not,
+    // and nothing when it does, so such a plan is the plan it was. Fix round 1: not judged when the
+    // target's check-config did not pass, which refuses both plans already, as on main.
+    let unnamed = requires::unnamed(
+        paths,
+        &config,
+        &state_root,
+        &target_check,
+        live_check.as_ref(),
+    );
+    if !unnamed.is_empty() {
+        edges.push(edge(
+            requires::INTERFACE,
+            requires::CHECK,
+            false,
+            vec![party("R*", "check_config", None)],
+        ));
+    }
     let ledger_verify = live_speaks.get(LEDGER) != target_speaks.get(LEDGER);
     // The running state.
     let unreadable = |cause: Outcome| {
@@ -966,14 +1001,18 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
         }
         if RENAMABLE_IMAGES.contains(&name.as_str()) {
             running.renamed.push(image);
+        } else if HELPER_IMAGES.contains(&name.as_str()) {
+            // INSTALL-BUSY (IH1): a short-lived helper, renamed aside by the swap's own rename.
+            running.renamed_helpers.push(image);
         } else if Some(image.pid) == own_pid {
-            // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside like actingctl.exe.
+            // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside as actinglab-mcp.exe
+            // is (actingctl.exe was, until LAB-7).
             running.renamed_own.push(image);
         } else {
             running.blocked.push(image);
         }
     }
-    let document = json!({
+    let mut document = json!({
         "schema_version": PLAN_SCHEMA,
         "kind": inputs.kind,
         "inputs": {
@@ -998,6 +1037,9 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
         },
         "ledger_verify": ledger_verify,
     });
+    if !unnamed.is_empty() {
+        document[requires::MEMBER] = json!(unnamed);
+    }
     let canonical = actingcommand_runtime_config::canonical_json(&document);
     let id = format!("plan-{}", &files::sha256_bytes(canonical.as_bytes())[..16]);
     let planned = Planned {

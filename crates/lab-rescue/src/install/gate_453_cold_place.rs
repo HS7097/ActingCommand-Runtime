@@ -10,7 +10,9 @@
 //   `composition` passes with `expected` `unchanged` and `bound` `[]` after one read of the
 //   catalog, without a wait;
 // - `s5_a_bound_instance_waits_for_a_new_composition`: with an instance bound to the game the row
-//   waits, as before, until the catalog changes, and passes with `expected` `new`;
+//   waits, as before, until the catalog changes, and passes with `expected` `new` (adapted by
+//   Workflow #453 S5b: until the Runtime's generation has the rules digest check-config previews
+//   for the placed root);
 // - `s5_a_journal_without_bound_keeps_the_wait`: an operation stopped before its checks whose
 //   journal has no `bound` (as an earlier build writes it), resumed with no instance bound to the
 //   game, waits for a new catalog as before;
@@ -71,11 +73,13 @@
 //   `composition_at_start_once_bound` with no instance bound to the game, `composition_at_start`
 //   with one.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
-// sleep; every root is a temporary folder with neutral files (a schedule here is placeholder
-// bytes: `place` reads no rule of it, and the fixture's root carries no `standard-pack check`).
+// sleep; every root is a temporary folder with neutral files (a schedule here has no rule and no
+// hold, and the fixture's root carries no `standard-pack check`). Workflow #463 S3-2: each
+// placement names its authorization (`fixture::authorized`), and the journal's inputs carry it.
 
 use super::fixture::{
-    BuildSpec, C1, FakeHost, STALLED_PID, code, live_root, run, speaks, tree, word, write_json,
+    BuildSpec, C1, FakeHost, STALLED_PID, code, live_root, preview_rules_digest, run, speaks, tree,
+    word, write_composed_generation, write_json,
 };
 use super::host::RunningImage;
 use crate::agent_channel::Answer as Answered;
@@ -101,12 +105,29 @@ const TABLE: &str = "neutral_scores";
 const INSTALLER_PACKAGE: [u64; 2] = [3, 10];
 /// The `package` range every bundle here declares: [`speaks`]'s.
 const BUNDLE_PACKAGE: [u64; 2] = [3, 5];
-/// The pack's `control.json` and the game's `schedule.json` a bundle carries (placeholder bytes).
+/// The pack's `control.json` (placeholder bytes) and the game's `schedule.json` a bundle carries:
+/// (Workflow #463 S3-2) a schedule without rules or holds, which the reader and the composer's
+/// reference check take, so the plan reads the zip's side and nothing enters; a `schedule.json`
+/// either refuses leaves that side unread, and its placement is `place_enables_unknown`.
 const CONTROL: &[u8] = br#"{"neutral": 1}"#;
-const SCHEDULE: &[u8] = br#"{"neutral": "schedule"}"#;
+const SCHEDULE: &[u8] = br#"{"schema_version": "actingcommand.schedule.v1"}"#;
 /// Two catalogs the fake Runtime's latest evaluation ran under.
 const CATALOG_A: &str = "neutral-catalog-a";
 const CATALOG_B: &str = "neutral-catalog-b";
+/// Workflow #453 S5b: two generations of the Runtime, as it names them (`sha256:` and 64 hex
+/// digits), and their rules digests (made up), for the row that compares digests.
+const S5B_GENERATION_A: &str = concat!(
+    "sha256:",
+    "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+);
+const S5B_GENERATION_B: &str = concat!(
+    "sha256:",
+    "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+    "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+);
+const S5B_DIGEST_A: &str = "sha256:neutral-rules-a";
+const S5B_DIGEST_B: &str = "sha256:neutral-rules-b";
 
 /// The bytes of the valid table [`TABLE`] of [`GAME`] every bundle carries.
 fn table_bytes() -> Vec<u8> {
@@ -234,9 +255,11 @@ fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Valu
     }
 }
 
-/// `place` of the bundle `zip` on `root`.
+/// `place` of the bundle `zip` on `root`; (Workflow #463 S3-2) with the authorization it names
+/// (`fixture::authorized`).
 fn place(host: &FakeHost, root: &Path, zip: &Path) -> (Value, u8) {
-    rescue_line(host, root, "place", json!({"bundle": word(zip)}))
+    let params = super::fixture::authorized(host, root, zip, json!({"bundle": word(zip)}));
+    rescue_line(host, root, "place", params)
 }
 
 fn top_code(line: &Value) -> &str {
@@ -401,7 +424,14 @@ fn s5_unbound_composition_passes_at_once() {
     let (placed, exit) = place(&host, &root, &zip);
     assert_eq!(exit, 0, "{placed}");
     assert_eq!(top_code(&placed), "install_command_done", "{placed}");
-    assert_eq!(placed["plan"]["schedule_changes"], json!(true), "{placed}");
+    // Workflow #463 S3-1: the plan's `schedule_changes` lists packages now; the file's change is
+    // its item.
+    assert!(
+        placed["plan"]["items"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["item"] == "schedule.json" && item["state"] == "new")),
+        "{placed}"
+    );
     assert_eq!(placed["instances"], json!([]), "{placed}");
     let (_, journal) = new_journal(&root, &before);
     assert_eq!(journal["inputs"]["bound"], json!([]), "{journal}");
@@ -431,18 +461,30 @@ fn s5_unbound_composition_passes_at_once() {
 // S5: an instance bound to the game, and a bundle that changes `schedule.json`. The input `bound`
 // names it; the row `composition` waits as before: the catalog read by the check is the one read
 // before the hold, so it waits 500 ms and reads again, and passes with `expected` `new` once the
-// catalog changed (four reads in all).
+// catalog changed (four reads in all). Adapted by Workflow #453 S5b (register §1.474), which
+// deliberately changes what the row compares: the live build's check-config previews the rules
+// digest of the placed root ([`S5B_DIGEST_B`]), the generation the check reads first is the one
+// read before the hold, whose digest is another ([`S5B_DIGEST_A`]), and the row passes once the
+// Runtime's generation has the previewed digest, with that digest. S5b fix round 1: that run of
+// check-config serves the digest alone, so the rows are `rerun`, `standard_pack_check` and
+// `composition` as before this slice.
 #[test]
 fn s5_a_bound_instance_waits_for_a_new_composition() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
     let (root, _) = prepared(temp.path(), "bound", &host);
     boot(&host, &[("neutral.a", GAME)]);
-    *host.runtime.catalog.borrow_mut() = Some(CATALOG_A.to_owned());
+    let config = root.join("actingd.config.json");
+    let state_root = actingcommand_lab_ops::locate::configured_state_root(&config)
+        .expect("the configured state root");
+    write_composed_generation(&state_root, S5B_GENERATION_A, S5B_DIGEST_A);
+    write_composed_generation(&state_root, S5B_GENERATION_B, S5B_DIGEST_B);
+    preview_rules_digest(&host, S5B_DIGEST_B);
+    *host.runtime.catalog.borrow_mut() = Some(S5B_GENERATION_A.to_owned());
     host.runtime.catalogs.borrow_mut().extend([
-        CATALOG_A.to_owned(),
-        CATALOG_A.to_owned(),
-        CATALOG_B.to_owned(),
+        S5B_GENERATION_A.to_owned(),
+        S5B_GENERATION_A.to_owned(),
+        S5B_GENERATION_B.to_owned(),
     ]);
     let zip = temp.path().join("neutral-bound.zip");
     write_bundle(&zip, CONTROL, Some(SCHEDULE));
@@ -457,12 +499,18 @@ fn s5_a_bound_instance_waits_for_a_new_composition() {
         json!(["neutral.a"]),
         "{journal}"
     );
+    let ids = check_rows(&journal)
+        .iter()
+        .map(|row| row["id"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["rerun", "standard_pack_check", "composition"]);
     assert_eq!(
         check_row(&journal, "composition"),
         json!({"id": "composition", "result": "pass", "values": {
-            "catalog_hash": CATALOG_B,
-            "catalog_before": CATALOG_A,
+            "catalog_hash": S5B_GENERATION_B,
+            "catalog_before": S5B_GENERATION_A,
             "expected": "new",
+            "rules_digest": S5B_DIGEST_B,
         }}),
         "{journal}"
     );
@@ -592,12 +640,15 @@ fn s5_a_hot_placement_with_a_bound_instance_answers_as_before() {
             "release_hold"
         ]
     );
+    // Workflow #463 S3-2: and the authorization the placement names, with what it enables.
     assert_eq!(
         keys(&journal["inputs"]),
         [
+            "authorization",
             "bound",
             "commit",
             "config_sha256",
+            "enabled",
             "game",
             "hold",
             "instances",
@@ -702,13 +753,16 @@ fn s6_cold_place_places_the_items_and_keeps_the_replaced_ones() {
     assert_eq!(journal["plan_id"], placed["plan"]["plan_id"]);
     assert_eq!(journal["s0"], Value::Null, "{journal}");
     // Fix 1: and `bound`, the instances the configuration binds to the game (none here).
+    // Workflow #463 S3-2: and the authorization the placement names, with what it enables.
     assert_eq!(
         keys(&journal["inputs"]),
         [
+            "authorization",
             "bound",
             "cold",
             "commit",
             "config_sha256",
+            "enabled",
             "game",
             "zip",
             "zip_sha256"

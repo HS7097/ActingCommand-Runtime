@@ -20,9 +20,14 @@ use actingcommand_contract::{
     PerformanceProcessOwnership, PerformanceProcessSummary, PerformanceStutterEventData,
     PerformanceSummaryEventData, RecognitionId, RuntimeErrorCode,
 };
+use actingcommand_device::{mumu_installation_root, mumu_instance_images};
+use actingcommand_execution_kernel::{
+    ExecutionBackendProvenance, ResolvedExecutionInstance, ResolvedInstanceEndpoint,
+};
 use actingcommand_host_metrics::{
-    GpuAggregate, HostMetric, HostSample, HostSampler, ProcessLoadThresholds,
-    ProcessOwnership as HostProcessOwnership, ProcessSample as HostProcessSample,
+    GpuAggregate, HostMetric, HostSample, HostSampler, OwnedImageSet, OwnedImages,
+    ProcessLoadThresholds, ProcessOwnership as HostProcessOwnership,
+    ProcessSample as HostProcessSample,
 };
 use actingcommand_ledger::{
     GlobalLedger, GlobalLedgerCommitObservation, GlobalLedgerCommitSnapshot,
@@ -41,6 +46,14 @@ pub(crate) use pacing::{
     EffectivePacing, PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow,
     action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure,
 };
+// #503 NOISE-A (0.12.102; register §1.552): the monitor under owned processes, the images the
+// host hands over, and an application step's completion.
+#[cfg(test)]
+mod gate_503_noise_a;
+// #503 PERF-GATE (0.12.133; the coordinator's rulings of 12-05): what scores host responsiveness,
+// a fresh sample with no score as a recovery, and the newest pipeline sample's window.
+#[cfg(test)]
+mod gate_503_perf_gate;
 
 const BASIS_POINTS_MAX: u16 = 10_000;
 const DEFAULT_SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
@@ -365,6 +378,13 @@ pub struct PipelinePerformanceSignal {
     action_effect_latency_ms: Option<u64>,
     touch_response_us: Option<u64>,
     capture_acquire_us: Option<u64>,
+    /// #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 1 and 2): whether
+    /// `touch_response_us` scores host responsiveness: a tap's (`input.tap`) on an instance that is
+    /// no handset. A gesture's or a handset's stays in the sample all the same.
+    touch_response_scores: bool,
+    /// #503 PERF-GATE (ruling 2): whether `capture_acquire_us` scores: not on a handset, whose
+    /// acquisition is the phone's own time; it stays in the sample all the same.
+    capture_acquire_scores: bool,
 }
 
 impl PipelinePerformanceSignal {
@@ -382,6 +402,8 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms: None,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         };
         signal.validate()?;
         Ok(signal)
@@ -389,6 +411,7 @@ impl PipelinePerformanceSignal {
 
     /// A signal built only from typed payload spans; `frame_gap_ms` is never forced.
     /// Recording it without any `with_*` value fails `validate` like every all-`None` signal.
+    /// Its spans are an emulator instance's, its touch response a tap's.
     pub fn measured(instance_id: impl Into<String>, observed_at_unix_ms: u64) -> Self {
         Self {
             instance_id: instance_id.into(),
@@ -399,9 +422,12 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms: None,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         }
     }
 
+    /// A tap's touch response (`input.tap`) on an instance that is no handset.
     pub fn with_touch_response(mut self, touch_response_us: u64) -> RuntimeHostResult<Self> {
         self.touch_response_us = Some(touch_response_us);
         self.validate()?;
@@ -468,6 +494,8 @@ impl PipelinePerformanceSignal {
             action_effect_latency_ms,
             touch_response_us: None,
             capture_acquire_us: None,
+            touch_response_scores: true,
+            capture_acquire_scores: true,
         };
         signal.validate()?;
         Ok(signal)
@@ -485,6 +513,24 @@ pub(crate) struct PipelineEventObservation {
     pub(crate) touch_response_us: Option<u64>,
     /// Typed `capture.completed` span in microseconds; `None` when the event carries none.
     pub(crate) capture_acquire_us: Option<u64>,
+    /// #503 PERF-GATE (the coordinator's rulings of 12-05, 1): the event's action is `input.tap`,
+    /// judged as the shadow measurement judges a touch response's.
+    pub(crate) tap: bool,
+    /// #503 PERF-GATE (ruling 2): the instance is a handset (a phone, of any device system) by its
+    /// registration (`RegisteredInstance::handset_system`); an emulator and a fixture are not.
+    pub(crate) handset: bool,
+}
+
+/// What the pipeline samples say at a tick without a fresh sample (performance-control.md,
+/// "Recovery without evidence").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PipelineActivity {
+    /// No pipeline sample lies within the control freshness window before the tick.
+    pub(crate) quiet: bool,
+    /// #503 PERF-GATE (the coordinator's rulings of 12-05, 10): a pipeline sample lies within the
+    /// latest `OWNED_WORK_PIPELINE_WINDOW_MS` before the tick; only then do a lease and an admitted
+    /// dispatch count as owned work.
+    pub(crate) recent: bool,
 }
 
 #[derive(Clone)]
@@ -521,8 +567,67 @@ pub(crate) struct RawSystemSample {
     pub(crate) unavailable_metrics: Vec<PerformanceMetric>,
 }
 
-pub(crate) fn system_performance_sampler(gpu: GpuAggregate) -> Result<Box<dyn HostSampler>, Code> {
-    actingcommand_host_metrics::system_sampler(gpu)
+/// The operating system's sampler; #503 NOISE-A: it reads `owned_images` at each sample.
+pub(crate) fn system_performance_sampler(
+    gpu: GpuAggregate,
+    owned_images: OwnedImages,
+) -> Result<Box<dyn HostSampler>, Code> {
+    actingcommand_host_metrics::system_sampler(gpu, owned_images)
+}
+
+/// #503 NOISE-A (register §1.552): the images of the processes the registered `instances` run
+/// beside the Runtime, which the process sampler counts as owned. Of each instance of a device
+/// (no fixture simulation): the debug-bridge executables of its input and its capture. Of each
+/// emulator instance (no handset) whose installation root is known (configured, or the root its
+/// vendor tool, a debug bridge or its capture library lies under, as the device layer reads it
+/// from the path): the images the device layer names for that root. Reads nothing from the disk.
+pub(crate) fn owned_process_images(instances: &[ResolvedExecutionInstance]) -> OwnedImageSet {
+    let mut images = OwnedImageSet::default();
+    for instance in instances {
+        if instance.provenance() != ExecutionBackendProvenance::PhysicalDevice {
+            continue;
+        }
+        let configuration = instance.configuration();
+        let mut tools = Vec::new();
+        if let Some(configuration) = configuration {
+            for adb in [&configuration.input_adb, &configuration.capture_adb] {
+                images = images.with_path(adb);
+                tools.push(std::path::PathBuf::from(adb));
+            }
+            tools.extend(configuration.configured_capture_dll.iter().cloned());
+        }
+        let endpoint = instance.adb_endpoint();
+        if endpoint
+            .and_then(ResolvedInstanceEndpoint::bound)
+            .is_some_and(|bound| bound.handset().is_some())
+        {
+            continue;
+        }
+        if let Some(discovered) = endpoint.and_then(|endpoint| endpoint.discovered_binding()) {
+            tools.push(discovered.mumu_manager_path().to_path_buf());
+        }
+        let mut roots = configuration
+            .and_then(|configuration| configuration.configured_mumu_root.clone())
+            .into_iter()
+            .collect::<Vec<_>>();
+        for tool in &tools {
+            roots.extend(mumu_installation_root(tool));
+        }
+        for root in roots {
+            let named = mumu_instance_images(&root);
+            for path in &named.paths {
+                images = images.with_path(&path.to_string_lossy());
+            }
+            for (directory, rest) in &named.open_level_paths {
+                images = images
+                    .with_open_level_path(&directory.to_string_lossy(), &rest.to_string_lossy());
+            }
+            for name in named.names {
+                images = images.with_name(name);
+            }
+        }
+    }
+    images
 }
 
 #[derive(Debug, Clone)]
@@ -689,6 +794,9 @@ pub(crate) struct PerformanceMonitor {
     /// Workflow #385 P-m: the shadow measurement; it evaluates only while the counters are
     /// enabled and acts on nothing.
     pacing: PacingShadow,
+    /// #503 NOISE-A: the handle the system sampler reads its owned images from; the host fills
+    /// it once its provider is installed (`hand_over_owned_images`).
+    owned_images: OwnedImages,
 }
 
 impl PerformanceMonitor {
@@ -722,6 +830,7 @@ impl PerformanceMonitor {
             last_control_sample_unix_ms: None,
             previous_ledger_sample: None,
             pacing: PacingShadow::default(),
+            owned_images: OwnedImages::default(),
         }
     }
 
@@ -762,7 +871,15 @@ impl PerformanceMonitor {
             last_control_sample_unix_ms: None,
             previous_ledger_sample: None,
             pacing: PacingShadow::default(),
+            owned_images: OwnedImages::default(),
         })
+    }
+
+    /// #503 NOISE-A (register §1.552): hands the system sampler the images of the processes the
+    /// provider's instances run (`owned_process_images`), which it counts as owned from its next
+    /// sample on. Kept in memory only; a monitor without counters has no sampler to read them.
+    pub(crate) fn hand_over_owned_images(&self, images: OwnedImageSet) {
+        self.owned_images.replace(images);
     }
 
     pub(crate) fn sample_interval(&self) -> Option<Duration> {
@@ -968,6 +1085,8 @@ impl PerformanceMonitor {
                     None,
                 )?;
                 signal.capture_acquire_us = observation.capture_acquire_us;
+                // #503 PERF-GATE (ruling 2): a handset's acquisition is kept, never scored.
+                signal.capture_acquire_scores = !observation.handset;
                 self.record_pipeline_signal(signal)
             }
             EventType::CaptureFailed => {
@@ -1053,7 +1172,13 @@ impl PerformanceMonitor {
             }
             EventType::TaskEffectCompleted => {
                 let action_id = required_action_id(&observation)?;
-                let pending = take_pending(&mut self.action_starts, &action_id)?;
+                // #503 NOISE-A (register §1.552): a completion whose action has no pending intent
+                // is an effect without an input, the application step's of
+                // `contracts/application-lifecycle.md`, which records no `task.effect_intent`. It
+                // is not measured and is no pairing failure.
+                let Some(pending) = self.action_starts.remove(&action_id) else {
+                    return Ok(Vec::new());
+                };
                 validate_pending_instance(&pending, &observation.instance_id)?;
                 let action_effect_latency_ms =
                     elapsed_ms(pending.started_at_unix_ms, observation.observed_at_unix_ms)?;
@@ -1067,13 +1192,18 @@ impl PerformanceMonitor {
                 )?)
             }
             EventType::InputCommitted => match observation.touch_response_us {
-                Some(touch_response_us) => self.record_pipeline_signal(
-                    PipelinePerformanceSignal::measured(
+                Some(touch_response_us) => {
+                    let mut signal = PipelinePerformanceSignal::measured(
                         observation.instance_id,
                         observation.observed_at_unix_ms,
                     )
-                    .with_touch_response(touch_response_us)?,
-                ),
+                    .with_touch_response(touch_response_us)?;
+                    // #503 PERF-GATE (rulings 1 and 2): a gesture's span holds its own declared
+                    // duration and a handset's the phone's time; both are kept, only an emulator's
+                    // or a fixture's tap scores.
+                    signal.touch_response_scores = observation.tap && !observation.handset;
+                    self.record_pipeline_signal(signal)
+                }
                 None => Ok(Vec::new()),
             },
             EventType::TaskStepFinished => {
@@ -1302,7 +1432,10 @@ impl PerformanceMonitor {
             });
             process_metrics_available.then(|| third_party_pressure_basis_points(sample))
         });
-        if responsiveness.is_none() && third_party_pressure.is_none() {
+        // #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 7 and 8): a fresh
+        // system sample is an observation whether or not its process metrics could be read; with
+        // no fresh score it targets Normal. Its unknown pressure stays `None`, never 0.
+        if responsiveness.is_none() && latest_system.is_none() {
             return Ok(None);
         }
         let source_sample_unix_ms = latest_system
@@ -1349,6 +1482,22 @@ impl PerformanceMonitor {
         Ok(self.pipeline_samples.back().is_none_or(|sample| {
             observed_at_unix_ms.saturating_sub(sample.observed_at_unix_ms) > freshness_ms
         }))
+    }
+
+    /// #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 10): what the newest
+    /// pipeline sample says at a tick without a fresh sample. The ring only drops from its front
+    /// and never its newest sample, so its last entry is the newest the monitor ever took.
+    pub(crate) fn pipeline_activity(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<PipelineActivity> {
+        Ok(PipelineActivity {
+            quiet: self.pipeline_quiet(observed_at_unix_ms)?,
+            recent: self.pipeline_samples.back().is_some_and(|sample| {
+                observed_at_unix_ms.saturating_sub(sample.observed_at_unix_ms)
+                    <= crate::performance_control::OWNED_WORK_PIPELINE_WINDOW_MS
+            }),
+        })
     }
 
     /// The control freshness window: `control_freshness_multiplier` sample intervals.
@@ -1745,6 +1894,14 @@ impl PerformanceMonitor {
 
 /// Workflow #385 P-m: the shadow measurement's entry points (PERF §3, §4.6).
 impl PerformanceMonitor {
+    /// Workflow #513 B1-3a: what the monitor keeps of `instance_alias`, an instance removed while
+    /// the Runtime runs, as a start (with none) holds none: its last frame and its shadow
+    /// measurement's scope and backends. The host-wide samples stay.
+    pub(crate) fn forget_instance(&mut self, instance_alias: &str) {
+        self.last_capture_completed.remove(instance_alias);
+        self.pacing.forget_instance(instance_alias);
+    }
+
     /// One evaluation of the shadow measurement at `now` over the registered `instances`, with
     /// the active pressures of the floor's kinds (§3.4); its stage transitions as
     /// `perf.pacing_changed` events. A monitor without counters evaluates nothing.
@@ -2072,13 +2229,15 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
     // contribute to responsiveness. A cadence-only signal therefore has no score. The
     // event-to-event capture latency includes backend open and reopen, so it stays in stutter
     // events and the context but scores nothing either (Workflow #385 P-0).
+    // #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 1 to 4): only the
+    // host's own work scores. `action_effect_latency_ms` is the game's reaction to an input and
+    // the package's declared waits, so it scores on no instance; a gesture's touch response holds
+    // its own declared duration, and a handset's touch response and acquisition the phone's
+    // time. Every one of them stays in the samples, the context and the summary.
     [
         signal
             .recognition_latency_ms
             .map(|value| latency_score(value, 1_000)),
-        signal
-            .action_effect_latency_ms
-            .map(|value| latency_score(value, 1_500)),
         // Typed payload spans in microseconds (`latency_score` only compares like units).
         // Touch response is the host-side input backend call: MaaTouch/Minitouch write+flush,
         // AdbShellInput child exit, plus the host→kernel round-trip until the kernel span lands;
@@ -2086,9 +2245,11 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
         // Capture acquire is one backend frame acquisition alone (250 ms target).
         signal
             .touch_response_us
+            .filter(|_| signal.touch_response_scores)
             .map(|value| latency_score(value, 100_000)),
         signal
             .capture_acquire_us
+            .filter(|_| signal.capture_acquire_scores)
             .map(|value| latency_score(value, 250_000)),
     ]
     .into_iter()
@@ -3286,6 +3447,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::CaptureCompleted,
@@ -3296,6 +3459,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::CaptureRequested,
@@ -3306,6 +3471,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
         ] {
             assert!(
@@ -3325,6 +3492,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             })
             .expect("capture complete");
         assert!(matches!(
@@ -3342,6 +3511,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::RecognitionCompleted,
@@ -3352,6 +3523,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::TaskEffectIntent,
@@ -3362,6 +3535,8 @@ mod tests {
                 action_id: Some(action_id),
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
             PipelineEventObservation {
                 event_type: EventType::TaskEffectCompleted,
@@ -3372,6 +3547,8 @@ mod tests {
                 action_id: Some(action_id),
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             },
         ] {
             assert!(
@@ -3457,6 +3634,8 @@ mod tests {
                 action_id: None,
                 touch_response_us: None,
                 capture_acquire_us: None,
+                tap: false,
+                handset: false,
             })
             .expect_err("missing capture start");
         let degraded = monitor

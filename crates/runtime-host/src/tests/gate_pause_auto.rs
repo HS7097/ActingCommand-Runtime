@@ -803,7 +803,7 @@ fn pause_auto_7_a_watch_recognition_queued_before_the_pause_is_skipped_on_its_ke
         .expect("the first poll after the resume");
     await_reports(&host, |lines| {
         lines.iter().any(|line| {
-            line.code().as_str() == "emulator_autostart_skipped"
+            line.code().as_str() == "emulator_autostart_recognized"
                 && line.value("watch_kind") == Some(&serde_json::json!("recognize"))
                 && line.value("skip_reason").is_none()
         })

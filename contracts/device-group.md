@@ -3,8 +3,8 @@
 Workflow #437 MAPP-C (contracts only; [v012-register.md](v012-register.md) §1.323). **Every rule of
 this file is (MAPP, not built yet)** unless its section names MAPP-1 ([v012-register.md](v012-register.md)
 §1.328, Runtime 0.12.56), MAPP-1b (§1.330, Runtime 0.12.57), MAPP-2a (§1.342, Runtime 0.12.59),
-MAPP-2b (§1.353, Runtime 0.12.60), MAPP-2d (§1.360, Runtime 0.12.60) or ORD-1c (§1.373, Runtime
-0.12.60):
+MAPP-2b (§1.353, Runtime 0.12.60), MAPP-2d (§1.360, Runtime 0.12.60), ORD-1c (§1.373, Runtime
+0.12.60) or G1 (§1.433, Runtime 0.12.67):
 no code, key, code, value key or word named here exists until the code slices of §1.323 build it,
 and every code, value key and vocabulary word below is proposed but those MAPP-1 registers:
 `device_group`, `instance.<instance id>.device_group`, `device_group_config_invalid` with the
@@ -13,7 +13,8 @@ vocabulary `device_group_wait`, (MAPP-1b) `device_group_action_refused`, (MAPP-2
 `application_switch_failed` with the vocabulary `application_switch_step`, (MAPP-2b) the key
 `scheduling.device_group.switch_failure_cooldown_ms` and the optional value `failure_code` of
 `dispatch_instance_cooldown`, (MAPP-2d) the word `lease_renewal` of
-`application_switch_step`, and (ORD-1c) the key `scheduling.device_group.max_queue_wait_ms`. The
+`application_switch_step`, (ORD-1c) the key `scheduling.device_group.max_queue_wait_ms`, and (G1)
+the code `device_held_for_member_close` and the word `close_unconfirmed` of `device_group_wait`. The
 coordinator cut
 MAPP-1 in two: MAPP-1a (§1.328) builds the configuration form and its checks, the refusal of every
 group of several, the member → device key map, the scheduler keyed by device and the evaluator's
@@ -49,7 +50,12 @@ lock by the device. MAPP-1d ([v012-register.md](v012-register.md) §1.359, built
 0.12.60) closes the three gaps MAPP-1c's review found and listed as open: the monitor's probe
 ("The monitor's probe in a device group"; row 15), the hand-over at a lapsed run lease's expiry
 (row 7) and the queue's grant judged by one member's gate ("One queue, one worker, one lease per
-device"). What a section says of MAPP-1c and MAPP-1d is built.
+device"). What a section says of MAPP-1c and MAPP-1d is built. G1 ([v012-register.md](v012-register.md)
+§1.433, built in Runtime 0.12.67) closes the two items "Release." still listed: an unconfirmed
+close of one member holds the device for it until its fence is lifted ("A failure stays where it
+belongs"; row 7), and a member's own performance wait leaves the device's queue to the other
+members ("One queue, one worker, one lease per device"); the load still refuses every group of
+several.
 
 ## Words (MAPP, not built yet)
 
@@ -101,15 +107,16 @@ rule below holds. Each broken rule refuses the configuration at stage `assemble`
 and at start alike, with `device_group_config_invalid`. That code is registered (MAPP-1): error,
 ladder class `none`, owner `actingd`. Its values are `aliases` (the entries concerned), `config_key`
 (the member that breaks the rule) and `device_group_problem` (a registered vocabulary). MAPP-1
-checks the name first, on every entry that names a group (`name_invalid`), then the kind rules
-(`handset_member`, `fixture_member`) before `device_mismatch`, then the table's order
-([v012-register.md](v012-register.md) §1.328, points 1 and 4).
+checks the name first, on every entry that names a group (`name_invalid`), then the kind rule
+(`fixture_member`) before `device_mismatch`, then the table's order
+([v012-register.md](v012-register.md) §1.328, points 1 and 4). Workflow #479 G1 (0.12.115)
+removed the kind rule `handset_member`: a handset is a member like any entry, named by the device
+the private binding file binds it to.
 
 | Rule | `config_key` | `device_group_problem` |
 |---|---|---|
 | Every entry that names `device_group` names it by a name of 1 to 64 bytes under the alias rules: not empty, at most 64 bytes, no control character. It applies to a group of one too, and `aliases` is the entry: its alias is right, its member is not | `device_group` | `name_invalid` |
-| Every member names the same device by the same key with the same value: all the same `instance_index`, all the same `instance_name`, or all the same `host` and `port` (and the same `serial` when one is named). check-config never runs discovery ([actingd-check-config.md](actingd-check-config.md), "Discovery-bound instances"), so it cannot prove that an index and a name reach one emulator | the key that differs | `device_mismatch` |
-| No member is a handset (`device.kind` `handset`). The private binding file binds one serial to one alias ([device-binding.md](device-binding.md), "The private binding file", `duplicate_serial`); a group-aware binding is a later slice | `device` | `handset_member` |
+| Every member names the same device by the same key with the same value: all the same `instance_index`, all the same `instance_name`, or all the same `host` and `port` (and the same `serial` when one is named). check-config never runs discovery ([actingd-check-config.md](actingd-check-config.md), "Discovery-bound instances"), so it cannot prove that an index and a name reach one emulator. Workflow #479 G1 (0.12.115): a handset member (`device.kind` `handset`) names its device by the private binding file's row ([device-binding.md](device-binding.md), "The private binding file"): all the members are bound to one device (one serial, or one iOS device key), or none is bound. Members bound to different devices, some bound and some not, and a handset beside an entry of another kind are refused on `device` | the key that differs; `device` for a handset | `device_mismatch` |
 | No member is a fixture entry | `fixture_backend` | `fixture_member` |
 | Every member has its own `application_id`. The kill and the foreground gate tell members apart by package name ("Identity on the device") | `application_id` | `application_shared` |
 | Every member declares a `startup_package`. The switch reaches the member's home only through it ("The switch before a run") | `startup_package` | `startup_package_missing` |
@@ -123,7 +130,16 @@ group of several at stage `assemble`, in check-config and at start alike, with
 `device_group_config_invalid`, `config_key` `device_group` and `device_group_problem`
 `several_members_unsupported` (MAPP-1). It is checked after the rules of the table, so a group
 that breaks one of them is refused with that rule's problem first. A group of one is accepted. The
-slice that builds the order within one device removes this refusal.
+slice that builds the order within one device removes this refusal. Workflow #479 G7 (0.12.116;
+the coordinator's work order `rd-1123/brief-479-ios-group-g3g7.md`): a group of several whose
+members are all handsets the private binding file binds to one iOS device is accepted, its members
+read in front by `acib front` ([device-binding.md](device-binding.md), "The application in
+front"); every other group of several (emulators, Android handsets, unbound handsets) is still
+refused so, and a group of mixed kinds is `device_mismatch` first. Workflow #437 AG-1 (since
+0.12.135; the coordinator's rulings of 12-05): a group whose members are all handsets bound to one
+device of either system is accepted, so one of Android handsets bound to one serial too ("Handsets
+of one Android device"); a group of emulators or of unbound handsets stays refused so, and a group
+of Android and iOS handsets is `device_mismatch` first.
 
 While the Runtime runs, an instruction that would break the table's last rule on a member of a
 group of several is refused by the whole-instance check: `config_value_invalid` with
@@ -157,7 +173,13 @@ the shared key. The check runs in two places:
   recorded as every discovery refusal is, as a Provider startup failure
   ([provider-startup.md](provider-startup.md)).
 
-Handsets are already covered: the private binding file refuses one serial bound to two aliases.
+Handsets were covered by the private binding file, which refused one serial bound to two aliases.
+Since Workflow #479 G1 (0.12.115) the file may bind one device to several aliases, and the
+assembly compares handsets by the device it binds each to: two handsets outside one group bound to
+one device are refused `undeclared_shared_device` with `config_key` `device`; a device the file
+binds to an alias no handset of the configuration has is refused as before
+(`device_binding_file_invalid` `duplicate_serial`, [device-binding.md](device-binding.md), "The
+private binding file").
 This refusal is the one difference a configuration without `device_group` can see, and only a
 configuration that drives one device from two workers today meets it. Before MAPP-1 ships, the
 production configuration files are read, read only, for two entries that name one device, so that
@@ -169,7 +191,8 @@ no production root meets the refusal at its start unannounced.
   `device_group`, the name. A row of an entry without it is as today.
 - The start: one daemon line per group of several, `device_group_assembled` (MAPP-1; info;
   values `aliases`, `device_label`, the latter the `HOST:PORT` the first member is bound to and
-  absent while that endpoint is pending). It goes to the daemon log only, and nothing new is
+  absent while that endpoint is pending, and for a group of handsets, whose endpoint is a stand-in
+  that names no device, Workflow #479 G7). It goes to the daemon log only, and nothing new is
   recorded in the ledger: each member records its own `runtime.instance_bound`, with the same
   endpoint.
 - A group of one prints nothing new.
@@ -184,9 +207,12 @@ data is migrated. It holds because:
   alone. Its device key is the member's own instance id, so every map keyed by the device key has
   today's keys and values ("One queue, one worker, one lease per device").
 - The new reason (`device_group_waiting`), the switch and its cooldown exist only when another
-  member has the device, which a group of one never has. The group rules of the form apply only to
-  a group of several, but the name's (`name_invalid`), which a file without `device_group` never
-  meets.
+  member has the device, which a group of one never has (since Workflow #479 IOS-ENTRY, 0.12.119,
+  but the switch and its cooldown of an iOS handset, "An iOS handset alone" below; since
+  SWITCH-LONE, 0.12.146, those of an instance alone that declares a startup package, "An instance
+  alone that declares a startup package" below). The group
+  rules of the form apply only to a group of several, but the name's (`name_invalid`), which a
+  file without `device_group` never meets.
 - No record type, payload member, phase word, fact key, tag or closed vocabulary of the ledger is
   added ("Interfaces").
 - A file without `device_group` keeps its revision (28 or lower). check-config's report and the
@@ -203,7 +229,9 @@ There are three exceptions:
   before a run"). From MAPP-2b (Runtime 0.12.60) on, like every key of the `scheduling` section,
   it is a row of the manifest and of the program fact `config.parameters.scheduling` on every
   root, with its default ([runtime-config.md](runtime-config.md), "The `scheduling` section").
-  Nothing a group of one does reads it;
+  Nothing a group of one does reads it, but an iOS handset's failed switch (since 0.12.119, "An
+  iOS handset alone" below) and the failed switch of an instance alone that declares a startup
+  package (since 0.12.146, "An instance alone that declares a startup package" below);
 - the defaults file's ladder profile `without_emulator_restart` (MAPP-1, "The configuration
   form"), a member of the default of `recovery_ladder.profiles`. On a root whose file and
   instructions leave that key at its default (a profile set the file names replaces the default
@@ -217,6 +245,143 @@ There are three exceptions:
   instruction. Nothing climbs by the profile unless an entry names it
   (`instance.<id>.recovery_ladder_profile`): the defaults' `kind_profiles` do not name it, so
   every ladder climbs the rungs it climbs today.
+
+**An iOS handset alone (Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's work order
+`rd-1123/brief-479-ios-entry.md` and rulings).** Until 0.12.118 this section said "a group of one
+never makes a switch", and so nothing ever started a handset's application before a run. Seen on
+a phone with 0.12.118 (one iOS handset, its entry naming a group of one): the application not
+running and the phone's home screen in front, upright, every run the policy dispatched took its
+first frame, a portrait one, and ended `display_map_unresolved` (`orientation_mismatch`) after
+about a second with no step, task after task, each then waiting its retry backoff; no run asked for
+the application. From 0.12.119 the switch before a run ("The switch before a run"), and only it,
+takes an iOS handset (`"device": {"kind": "handset", "system": "ios"}`) alone on its device too,
+whether its entry names a `device_group` alone or none (`HostShared::switches_before_run`):
+
+- **Its read decides.** On the run's key, after the run's own checks and before its request
+  lifecycle, one read of the application in front ([device-binding.md](device-binding.md), "The
+  application in front": `acib front` of the handset's own bundle). `in_front`: nothing more, no
+  record and no renewal, the read's time the switch's as a member's ("The run's clock"). Any other
+  answer (a read that tells nothing counted as not in front): the handset's own startup package
+  runs on the run's key (step 3; nothing is stopped first, there being no other member), the run
+  renews its lease (step 4), and only then does the run take its own first frame. No startup
+  package: `application_switch_failed` at `startup_package` (`startup_package_missing`), as for a
+  member.
+- **Who starts the application, and before which frame** (the coordinator's check of 12-02, read
+  in the code; nothing added for it). On a phone whose application is not in front the screen
+  is the home screen, upright, and the frame gate refuses an upright frame for a landscape package
+  ([display-adapter.md](display-adapter.md) section 2.1): no run can recognise a page on it. The
+  startup run is a run the host starts itself, so a startup package that is an application entry
+  (its `entry_page` `"any"` and its first operation, or its first linear step, a `from: "any"`
+  application effect: the startup package's shape, [application-lifecycle.md](application-lifecycle.md),
+  "In a run the host starts itself") begins with that effect before any capture: its `restart`
+  is `acib stop` then `acib launch` of the handset's bundle (`control_ios_application`, the path
+  the ladder's application restart rung takes), and the run's first frame is taken only after
+  the launch, by the effect's arrival wait. So the switch needs no launch of its own on an iOS
+  handset, a member's or one alone. The frames that wait takes while the phone still shows the
+  home screen, or the launch's passage, upright are no failure (the coordinator's ruling of
+  12-02, since 0.12.119): the arrival wait after a `launch` or a `restart` takes a frame the gate
+  refuses as turned upright as a frame that did not confirm the step and goes on in its window
+  ([display-adapter.md](display-adapter.md) section 8; [application-lifecycle.md](application-lifecycle.md));
+  a window spent so ends the startup run with the wait's own code (`page_confirmation_failed` for
+  a page graph's package, `contained_task_linear_application_unconfirmed` for a step plan's), and
+  the switch fails at `startup_package` with it. **A known limit:** a startup package that is no
+  application entry (one that checks an entry page or names a prerequisite first) takes its
+  first frame before any effect, on the upright home screen, and that frame still ends its run
+  (`display_map_unresolved`, `orientation_mismatch`), so the switch fails at `startup_package`
+  with that code. Either is a member's failed switch in every way below.
+- **A failed switch is a member's.** "When the switch fails", "How the run ends", "Never a ladder
+  from a failed switch" and "The member's switch cooldown" apply as written: the run is settled
+  failed before its request lifecycle, no ladder starts at its end (a foreground read that fails
+  counts toward direction ①, FG-LOST), and the handset's candidates are held for
+  `scheduling.device_group.switch_failure_cooldown_ms`. A startup run that ends on the game's
+  update dialog (`contained_task_application_update_required`) or on a page for a person
+  (`contained_task_person_required`) fails the switch at `startup_package` with that code, as for a
+  member, and the instance's fact (`health.application.update_required`,
+  `health.application.person_required`) then holds it as it holds any instance.
+- **Nothing else of a group of several.** No other member is stopped, no member in front is noted
+  ("The member in front"), a person's `ApplicationLifecycle` start and the ladder's application
+  restart rung stop nothing first ("Where the switch runs"), and the device map handed to the
+  evaluator names no such device. Every other instance alone on its device (an emulator, an Android
+  handset) meets the switch only when it declares a startup package (since 0.12.146, "An instance
+  alone that declares a startup package" below); one that declares none never meets it, its
+  records and its bytes as before.
+- **A switch that keeps failing** (since 0.12.147, "A switch that keeps failing" below). When such
+  a handset's application never comes to the front (the phone locked, the application closing as
+  it starts), each try is one failed switch per cooldown and per pair's pacing, and no ladder
+  climbs; once the handset's failed switches in a row have lasted
+  `scheduling.unavailable_probe.attention_after_ms`, a person is told once
+  (`instance_switch_failing_awaiting_person`). Each run's `application_switch_failed` failure and
+  its pair's failed execution record, the startup run's own failure records, the schedule
+  explanation's `dispatch_instance_cooldown` and #503 PACE's `instance_task_failure_waiting` say the
+  rest, as before; only a rule's own `on_failure` pauses a task.
+
+**An instance alone that declares a startup package (SWITCH-LONE, since 0.12.146; the
+coordinator's ruling of 12-08).** Until 0.12.145 every instance alone on its device but an iOS
+handset never met the switch. Seen on an emulator with 0.12.144: the owner used the emulator by
+hand and left the application in the background. Every scheduled run after that was refused by
+the foreground gate at its first input (`application_not_foreground`), ended with no terminal, so
+no ladder and no entry block saw it, and nothing brought the application back: the host runs the
+startup package by itself after an emulator start, at the idle action's wake and in a switch only,
+and a resume reconnects the backend alone. From 0.12.146 the switch before a run, and only it, takes
+every instance alone on its device that declares a startup package (an emulator, an Android
+handset), on the iOS handset's path above, nothing written anew (`HostShared::switches_before_run`):
+
+- **Its read decides.** One foreground read on the run's key, the foreground gate's own query
+  (step 1). The instance's own application in front: nothing more, no record and no renewal; the
+  read's time is the switch's. Anything else (another package, no resumed activity): its startup
+  package runs on the run's key, nothing being stopped first, the run renews its lease, and only
+  then does the run take its own first frame. Since fix round 1 (the review's S2) the package read,
+  when one was, is recorded first as the instance's `application.foreground`, as the foreground
+  gate records what it reads (when it changed), so the ledger keeps what was in front. A failed
+  switch is a member's, as for the iOS
+  handset: `application_switch_failed` at its step, the run settled failed before its request
+  lifecycle, no ladder at its end (a foreground read that fails counts toward direction ①,
+  FG-LOST), the instance's candidates held for
+  `scheduling.device_group.switch_failure_cooldown_ms`; a startup run ending on the update dialog
+  or on a page for a person fails it at `startup_package` with that code, and the instance's fact
+  holds the instance.
+- **Scheduled runs only** (fix round 1, the review's M2; the coordinator's ruling of 12-08). Every
+  run the policy dispatches takes it, a fact refresh's run included. A person's direct run (`run
+  start` from the Lab or MCP, a standard pack trial, `lab run`) of such an instance takes none, as
+  until 0.12.145 (`HostShared::direct_run_switch_applies`): a person chose the state it starts
+  from (a cold start from the desktop among them), and its failed switch would hold the instance's
+  scheduled candidates. A member and an iOS handset switch before a direct run as before.
+- **The startup run's time** (fix round 1, the review's M1). A fact refresh's run holds
+  `60 000 + R` ms, too little for a startup package that starts the application cold. So for every
+  instance that switches, a key with less than the startup run's lease time left is renewed to it
+  before the startup run (step 3, "The key's time"), and the run renews to its own lease after it.
+- **An instance alone that declares none** never meets the switch: its records, its bytes, its
+  lease and the cooldown table are as before (the MAPP-2b gate test pins it).
+- **The idle action's wake** already runs the startup package on its own claim before any run of
+  the instance (`close_app`, `stop_emulator`); the run's switch then reads the application in
+  front and runs nothing more, so the package runs once.
+- **Known, not changed.** A person who uses another application on the device without pausing the
+  instance has it covered by the instance's application at the next run's switch: pause the
+  instance to use the device by hand. An application store updating the application while the
+  Runtime does not know it (`health.application.update_required` not set) has the startup package
+  launch the application over the store; not verified on a device. No code, no configuration key
+  and no interface revision is added.
+- **A switch that keeps failing** (fix round 1, the review's S1; since 0.12.147, "A switch that
+  keeps failing" below). A failed switch starts no ladder at its run's end. A foreground read that
+  fails is counted by direction ① since FG-LOST ("Never a ladder from a failed switch"): a guest
+  that answers ADB no more starts a ladder, from its application restart rung, at its third such
+  failure within 30 minutes. Any other failed switch climbs to nothing: when another package's
+  activity covers the application (a permission dialog, a sign-in prompt, a store page) or the
+  application closes as it starts, each switch cooldown ends with one more try, each try one more
+  launch or restart of the application by the startup package, with no escalation. Once the
+  instance's failed switches in a row have lasted `scheduling.unavailable_probe.attention_after_ms`
+  and no ladder brought it back meanwhile (one that does ends the series, FG-LOST fix round 1), a
+  person is told once (`instance_switch_failing_awaiting_person`), as for an iOS handset above.
+  Besides it the owner finds each try's `application_switch_failed` and the pair's failed execution
+  record, the startup run's own failure records, the instance's `application.foreground` naming
+  the package that was read in front, and the schedule explanation's `dispatch_instance_cooldown`
+  while the cooldown runs.
+- **A known boundary: a pause waits for the startup run** (fix round 1, the review's S3). The
+  startup run inside a switch is a run of its own that no stop may end ("A stop or a shutdown in
+  mid-switch"), so a pause or a stop of the instance's run that comes during it takes effect only
+  once it has ended: usually a minute or two, and at most the startup run's deadline when it is
+  stuck on a page it does not know. Until 0.12.145 a scheduled run of such an instance ran no
+  startup package, and a pause stopped it at its next check.
 
 ## Derived, never stored (MAPP-1: the map, the scheduler and the evaluator; MAPP-1b: the workers and the guards)
 
@@ -234,7 +399,7 @@ keeps the member ids it keeps today. The next start maps each listed id to its g
 configuration in effect and gives the whole group the takeover cooldown (`SeedScheduler::new`,
 lib.rs:923-939).
 
-## One queue, one worker, one lease per device (MAPP-1: the scheduler; MAPP-1b: the worker, the in-flight registration, the admission guard and the pause's wait; MAPP-1d: each entry by its own member's gate)
+## One queue, one worker, one lease per device (MAPP-1: the scheduler; MAPP-1b: the worker, the in-flight registration, the admission guard and the pause's wait; MAPP-1d: each entry by its own member's gate; G1: a member's own performance wait, built in Runtime 0.12.67)
 
 Today "the queue" of an instance is three things, each keyed by its instance id:
 
@@ -280,6 +445,22 @@ lib.rs:111). The group keys these as follows:
     hold's gate); the group's hold of the policy's dispatch is MAPP-1b's (`player_hold`). For an
     instance alone on its device every entry is its own, its one gate is read once, and nothing
     changes.
+  - **A member's own performance wait leaves the queue to the others** (Workflow #437 G1, Runtime
+    0.12.67, register §1.433). The queue's own grant (`pump`) reads the device's eligible entries
+    in the queue's order (`SeedScheduler::grant_candidates`) and passes over an entry its own
+    member holds back: a kind that takes today's admission checks while that member's
+    performance-control directive asks for suspension or shutdown (review L4), or a ladder's claim
+    whose trigger item starts it after performance release while that member is not released
+    (Workflow #387 D1c). Such an entry stays in its place and holds back every later entry of its
+    own member, so a member's own order is kept; the first entry of another member that its own
+    member lets through is granted. When the member's directive releases it, its entry is first
+    again, in its place. The entry is chosen before the device's admission guard (a pump that would
+    grant nothing takes no guard, as before) and chosen again under the guard and the device's
+    queue-order lock, which every change of the queue takes, with the same gates and one clock
+    reading; that entry, and no other, is prepared by its request
+    (`SeedScheduler::prepare_queued_grant_of`) and granted, and a business claim that was not the
+    first read's choice asks for capacity there. For an instance alone on its device every entry
+    is its own, so a withheld entry still grants nothing, as before.
   - A lease's token keeps the member's instance id (`LeaseToken::new`, lib.rs:1167-1173), so every
     record's links, the run's identity check (`PolicyRunLeaseInstanceMismatch`,
     `crates/runtime-host/src/host/contained_task.rs:7868-7877`) and the fence of a write stay the
@@ -363,7 +544,19 @@ values:
   - `selected`: the other member's candidate won the device this round;
   - `held`: a claim or a run of the other member holds the device, or waits for it first;
   - `player_hold`: a person holds the device through the other member ("Pause and hold");
-  - `fenced`: the other member is fenced ("A failure stays where it belongs").
+  - `fenced`: the other member is fenced ("A failure stays where it belongs");
+  - `close_unconfirmed` (Workflow #437 G1, 0.12.67): the other member's fence met an unconfirmed
+    close of its own resources and the device is held for it until the fence is lifted ("A failure
+    stays where it belongs"); it comes before `fenced`.
+  - `person_required` (#479 PERSON, 0.12.116): the other member waits for a person (its
+    `health.application.person_required` names a page, [scheduling-blackout.md](scheduling-blackout.md),
+    "Order of the deferrals"); no run of this member is dispatched, so no switch takes that member's
+    application from the front, until a person's resume of that member with the word that the page
+    is dealt with (`person_dealt_with`) ends its wait. Read from the cycle's projected facts, and
+    from the fact store at an admission; it comes after `fenced` and before `held`. Fix round 1: the
+    whole device waits as under a pause of each member: no member's ladder is admitted or climbs, no
+    member's startup package or automatic emulator start runs, and the idle check acts on none of
+    them ([emulator-control.md](emulator-control.md), "A page for a person").
 - `task_id` (optional): the other member's task, with `selected`, and with `held` while a policy
   run of the other member holds the device.
 - `holder_kind` (optional): with `held`, the claim kind (`vocab:claim_kind`).
@@ -423,7 +616,13 @@ step 3 takes what is left of it, and the run renews its lease after it (step 4,
 (`HostShared::run_token`); a renewal that fails is the step `lease_renewal`. Every part
 and every caller begins from a member of a group of several (`HostShared::switch_applies`, over
 `in_group_of_several`), which the load refuses (`several_members_unsupported`), so no root reaches
-them. An instance alone on its device keeps its path unchanged because the run path's existing
+them; since Workflow #479 G7 (0.12.116) a root reaches them with a group of handsets bound to one
+iOS device ("The configuration form"). Since Workflow #479 IOS-ENTRY (0.12.119) a run's switch,
+and nothing else of it, also begins from an iOS handset alone on its device
+(`HostShared::switches_before_run`; "A group of one is today", "An iOS handset alone"), and since
+SWITCH-LONE (0.12.146) from any instance alone that declares a startup package ("An instance alone
+that declares a startup package"). An instance alone on its device that declares none keeps its
+path unchanged because the run path's existing
 gates (the ED-2 gate among them) pass unchanged and because the slice's only entry is that
 group-of-several check; the MAPP-2b gate test pins that the entry is never taken (no device step
 of the switch, the lease `D_run + R`, a switch time of 0 for the settlement, no cooldown entry)
@@ -439,7 +638,9 @@ on which the entry is switched off.
   thread with `scheduling.parallel.enabled` off.
 - For a run a person starts (a direct task run from the Lab, the console or MCP `ac_run_pack`,
   `run_contained_task`): on its claim's key once granted and its deadline set, before the run
-  executes. Its request lifecycle was appended at its receipt, before its claim.
+  executes. Its request lifecycle was appended at its receipt, before its claim. Not for an
+  instance alone that declares a startup package (SWITCH-LONE fix round 1: "An instance alone that
+  declares a startup package", "Scheduled runs only").
 - Before a start of a member's application outside a switched run, the switch's steps 1 and 2
   only (`stop_others_before_start`: the member in front stopped, or every other member with the
   front unknown, nothing with the member's own package in front), since the caller's own action
@@ -467,7 +668,13 @@ on which the entry is switched off.
    member's own `application_id`, nothing more is done and the run starts: no stop, no startup run,
    and no record is written. Which member's package is in front is told by the `application_id`
    each member's registration assigns, read from memory (`assigned_application_id` of the
-   execution provider): no other device query is made.
+   execution provider): no other device query is made. Workflow #479 G3 (0.12.116): on an iOS
+   handset the query is `acib front` of the member's own bundle
+   ([device-binding.md](device-binding.md), "The application in front"): `in_front` is the
+   member's own package in front, and every other answer is no package in front. SWITCH-LONE fix
+   round 1 (the review's S2): a run's switch that goes on to its startup run records the package
+   read, when one was, as the member's `application.foreground` (the foreground gate's own write,
+   when it changed), once the key's time check of step 2 has passed and before any stop.
 2. **Stop.** Before any stop of a run's switch, the key must have time enough left for the startup
    run of step 3 to start (step 3, "The key's time"); otherwise the step `startup_package` fails
    with `contained_task_deadline_unavailable` and nothing is stopped. (A start outside a run runs
@@ -510,7 +717,11 @@ on which the entry is switched off.
    - Its first step is its `application` effect, `restart`: a force-stop and then a `monkey` launch
      of the member's `application_id` (provider.rs:902-929). So the application is started by its
      package name through the one existing path, an application launch over ADB, and the run
-     succeeds only on the home page its package declares. Nothing on the launcher is tapped.
+     succeeds only on the home page its package declares. Nothing on the launcher is tapped. On
+     an iOS handset the restart is `acib stop` then `acib launch` of its bundle (Workflow #479
+     IOS-APP), and, the startup run being a run the host starts itself, it comes before the run's
+     first frame, which the upright home screen would fail ("A group of one is today", "An iOS
+     handset alone", "Who starts the application, and before which frame").
    - **The borrowed key.** The startup run never renews the key and never ends it: no release, no
      queued continuation, no new token (a renewal replaces the token, and the key goes back to the
      run with the token it lent). When the startup run ends, on success or on failure, the key is
@@ -523,7 +734,16 @@ on which the entry is switched off.
      the policy admission and for a direct run's claim (`contained_task_lease_ttl`). The switch
      runs inside that lease, and its startup run takes what is left of it: the startup run's
      deadline is the earlier of its own response deadline `D_s` and the key's expiry less `R`
-     (`RunNeed::Renews`, `borrowed_key_deadline`), so it may have less than `D_s`. What is left is
+     (`RunNeed::Renews`, `borrowed_key_deadline`). **Renewed for the startup run** (SWITCH-LONE
+     fix round 1, the review's M1; the coordinator's ruling of 12-08): when the key, just before
+     the startup run (after the stops), has less than the startup run's lease time `D_s + R`
+     left, the run renews its lease to `D_s + R` first (`HostShared::renew_for_startup_run`, the
+     renewal of step 4 under the run's request, within the same cap), and the startup run takes
+     the renewed token, so it always has its whole `D_s`; a refused renewal fails the step
+     `lease_renewal`. Every instance that switches takes it, a member, an iOS handset and an
+     instance alone alike; MAPP-2a's `RunNeed::For` renews nothing. Until then the startup run
+     could have less than `D_s`: a fact refresh's run (`60 000 + R`) left a cold start too little
+     to reach its home. What is left is
      too little for the startup run to start at all when the key has no more than `R` left: its
      deadline would then not lie after now, which is where the deadline check of every run
      (`contained_task_deadline_until`, the check MAPP-2a's startup run on the borrowed key goes
@@ -532,22 +752,23 @@ on which the entry is switched off.
      with `contained_task_deadline_unavailable`, as any failure of the switch does (the run
      settled failed, the member's switch cooldown, no ladder), never as a refusal of the member's
      declaration. "Too little" means only that the startup run cannot begin. A key with a little
-     more than `R` left is used: the other members are stopped first, the startup run begins with
-     the deadline that is left, and a startup run that then runs out of time (its deadline, the
-     key's expiry less `R`, comes before its home) fails the switch at `startup_package` like
-     any other failure of that step (the member's switch cooldown, no ladder). The run itself is
-     never squeezed: it starts only after a startup run that reached its home, and then on a full
-     renewed lease, `D_run + R` from the renewal (step 4), however little the startup run had
-     left. A caller that states the time it still needs on the key after the startup run
+     more than `R` left is used: the other members are stopped first, the key is renewed for the
+     startup run (above, since SWITCH-LONE fix round 1), and a startup run that then runs out of
+     time (its own deadline `D_s` comes before its home) fails the switch at `startup_package`
+     like any other failure of that step (the member's switch cooldown, no ladder). The run itself
+     is never squeezed: it starts only after a startup run that reached its home, and then on a
+     full renewed lease, `D_run + R` from the renewal (step 4). A caller that states the time it
+     still needs on the key after the startup run
      (MAPP-2a's form, `RunNeed::For`, the public `RuntimeHost::switch_application`) is asked, as
      MAPP-2a built it, for the startup run's lease time `D_s + R` and that time.
    - **Where the read, the stops and the startup run go.** Their time comes out of the granted
      lease, not out of the run's: the run renews its own lease after them (step 4). The one
      exception is a member already in front, whose switch is its read alone and renews nothing
      (step 4, "When nothing is renewed"). A switch whose
-     read, stops and startup run need more than the lease leaves fails at `startup_package`: too
-     little left before the startup run, or the startup run ending at its deadline, the key's
-     expiry less `R`, before its home. Nothing of the run's clock bounds the read and the stops:
+     read and stops leave no more than `R` fails at `startup_package` before the startup run, and
+     one whose startup run ends at its own deadline (since SWITCH-LONE fix round 1 on a key
+     renewed for it) before its home fails there too. Nothing of the run's clock bounds the read
+     and the stops:
      each ADB command they run ends within the ADB command timeout of the registration that runs
      it (an entry's `command_timeout_ms`, 12 000 ms by default), and a switch makes one read and
      at most one stop per other member.
@@ -557,8 +778,9 @@ on which the entry is switched off.
      (`crates/runtime-host/src/host/standard_pack_schedule.rs`) carries the longest response
      deadline, 1 800 000 ms, and a fact refresh's request 60 000 ms. A member's dispatch is
      granted its run's `D_run + R` as an instance alone's, the startup run takes what is left of
-     it, and the run then holds its own `D_run + R` from the renewal: no member is refused for its
-     deadlines.
+     it (renewed first to its own `D_s + R` when less is left, so always for a fact refresh's
+     run), and the run then holds its own `D_run + R` from the renewal: no member is refused for
+     its deadlines.
    - **History** (MAPP-2b, §1.353). MAPP-2b granted a member `D_s + D_run + R`, asked the key at
      each check for the run's own share of that lease (`RunNeed::OwnTime`), and refused a member
      whose `D_s + D_run` exceeded 1 800 000 ms at its admission and before a direct run's claim
@@ -588,7 +810,9 @@ on which the entry is switched off.
      with the resolved one.
    - **When nothing is renewed.** With the member's own package in front (no startup run) and for
      an instance alone on its device, nothing is renewed and the granted token is the run's
-     throughout (`run_token` returns it; for an instance alone it reads nothing). So a member
+     throughout (`run_token` returns it; for an instance alone it reads nothing; since 0.12.119 an
+     iOS handset alone, and since 0.12.146 an instance alone that declares a startup package, is
+     read as a member, its switch renewing after a startup run). So a member
      already in front pays for its switch's one foreground read out of its run's own deadline:
      the deadline, moved on by the switch's time, is computed again from the granted lease and the
      earlier is kept, which is the granted lease's (the grant plus `D_run`, as an instance
@@ -622,8 +846,9 @@ and, MAPP-2d, the renewal included, on the Runtime clock) is taken out of the ru
   `task.<task id>.last_duration_ms` fact and the budget comparison (with a factor segment above
   1000, the budget time less that segment's reduction), are the run's own. The record's
   `observed_at_unix_ms` stays the instant the run ended. A settlement after a restart measures the
-  run from its own request, after the switch, as before. A run with no switch (every instance alone
-  on its device) subtracts 0, so its runtime, its sample and its verdict are what they were.
+  run from its own request, after the switch, as before. A run with no switch (an instance alone
+  on its device that takes none) subtracts 0, so its runtime, its sample and its verdict are what
+  they were.
 - **Nothing else.** No sample of the switch's time is kept, no default switch time and no key for
   it exist, and the quiet-hours horizon is not changed.
 
@@ -674,12 +899,48 @@ run's are the startup run's, which never starts a ladder), and its key is releas
 `ensure_scheduled_policy_lease_released`, which passes no trigger, or, for a direct run, by
 `cleanup_composite_failure`, which releases the key and queues nothing.
 
+**A foreground read that fails counts toward direction ①** (FG-LOST; the coordinator's ruling of
+12-11). A guest that answers ADB no more fails every switch at its read, and before FG-LOST nothing
+climbed. Now a read that fails and fences nothing is recorded as itself too, as the foreground
+gate records its refusal: one `runtime.failed` of `application_foreground_unknown` under the
+instance and the run's request and lease, adb's own text its foreign `caused_by`, and no
+`command.rejected` (no input was asked for). Direction ① counts it
+([emulator-control.md](emulator-control.md), "Triggers"): under the shipped item
+`foreground_lost` (that code alone, 3 failures within 1 800 000 ms, from the application restart
+rung) the third such failure starts a ladder at the next lease sweep, from no run. What brings the
+guest back is not certain (fix round 1, the review's S4): the application restart, skipped while
+ADB does not answer, may do it first; else the emulator restart may; and nothing does where the
+instance's rungs have no emulator restart (the shipped profiles `handset` and
+`without_emulator_restart`) or the start gate holds that rung (#503 MEM-3: it is skipped before
+its Stop where no wake brings the instance back; where one does, the instance is stopped and
+handed to the idle plan, and its wake brings it back later). The run's end still starts none, and
+`application_switch_failed`, its settlement and the cooldown are as they were; a ladder that
+brings the instance back ends the series below (fix round 1, the review's M1; "What ends it").
+Direction ① is not ended by a success between the failures: three reads that fail on and off
+within the window restart the instance once. The foreground gate's refusal of the same code goes
+to the same item since then (it went to `stability_burst`), and so does the idle action's: a
+`close_app` whose foreground read fails writes the same code. No code, no configuration key and
+no interface revision is added. What follows from it, and is left so in this slice (fix round 1,
+the review's S2 and S6):
+
+- **The host's own ADB broken.** When ADB fails on the host's side (its server restarted by
+  another tool, two versions of it ending each other's server, a host too busy for the query's
+  time limit), every emulator that switches collects its 3 failures and starts a ladder of its
+  own. An emulator restart does not cure the host's ADB, and the ladder's cool-down stays as it is
+  (`recovery_ladder.cooldown_secs`, 600 s as shipped), so while it lasts each such instance climbs
+  about once every 15 to 20 minutes. No cap is added.
+- **An Android handset alone.** A handset alone on its device that declares a startup package and
+  whose cable comes loose reads no foreground either, so its failures go to this item too (its
+  code is not `device_link_lost`, which the exclusions name): its profile `handset` has the first
+  two rungs only, the application restart is skipped while ADB does not answer, and the ladder
+  ends `exhausted`.
+
 | Step | What its failure is and does |
 |---|---|
-| `foreground_read` | A key that no longer validates as the device's (the scheduler's refusal), before any device step. The query's ADB failure is handled as the gate's: the member's `device.connected`, `application.foreground` and `task.page` are invalidated with `adb_unreachable`, and an unconfirmed ADB cleanup fences the member. `failure_code` is `application_foreground_unknown` or `instance_resources_fenced` |
+| `foreground_read` | A key that no longer validates as the device's (the scheduler's refusal), before any device step. The query's ADB failure is handled as the gate's: the member's `device.connected`, `application.foreground` and `task.page` are invalidated with `adb_unreachable`, and an unconfirmed ADB cleanup fences the member. `failure_code` is `application_foreground_unknown` or `instance_resources_fenced`; the former is recorded as itself too, with adb's text, and direction ① counts it (FG-LOST, above) |
 | `stop` | A key of another device or a member outside the holder's group, before any device step (`instance_mismatch`), or a key that no longer validates. The stop's own failure records, as the rung's (`application.failed` and the lifecycle failure). A fatal device error with confirmed resources fences the member whose application was being stopped (#411 A46). The stopped member's page is not forgotten. A failed close of the session the stop used fails the step too: after a force-stop that succeeded, with the close's own code, the page forgotten all the same; after a failed one, as that failure's related cleanup failure |
 | `startup_package` | A key with too little time left for the startup run to start (for a run's switch, no more than the heartbeat reserve; MAPP-2d), before any stop and again before the startup run (`contained_task_deadline_unavailable`); no startup package (`startup_package_missing`); the startup run's admission refusal (`startup_package_admission_failed`, `startup_package_adb_not_ready`) or its failed terminal; a key the startup run lost. A home that is not reached is the step's timeout, at the latest the key's expiry less the reserve. The stopped member's application stays stopped and the member's own is not known to run, and the key stays with the run until the run's end releases it |
-| `lease_renewal` | MAPP-2d: the run's renewal of its lease after the startup run handed the key back, refused by the scheduler (the lease lost, lapsed, fenced or taken over; `failure_code` the scheduler's code, `lease_mismatch`, `lease_expired`, `lease_missing` and the like) or failed; its failure records are the renewal's (`lease.transition_intent` and the lease failure). The key, when it still lives, stays with the run until the run's end releases it, with the token the scheduler holds |
+| `lease_renewal` | MAPP-2d: the run's renewal of its lease after the startup run handed the key back (since SWITCH-LONE fix round 1, or its renewal for the startup run before it, "The key's time"), refused by the scheduler (the lease lost, lapsed, fenced or taken over; `failure_code` the scheduler's code, `lease_mismatch`, `lease_expired`, `lease_missing` and the like) or failed; its failure records are the renewal's (`lease.transition_intent` and the lease failure). The key, when it still lives, stays with the run until the run's end releases it, with the token the scheduler holds |
 
 What each failing step leaves on the device: at `foreground_read`, nothing stopped and nothing
 started; at `stop`, the members stopped before the failed one stay stopped, the one whose stop
@@ -687,7 +948,9 @@ failed is as its device left it, and the member's own application is not started
 `startup_package`, every member the switch meant to stop is stopped, and the member's own
 application was not brought to its home (its startup run may have restarted it); at
 `lease_renewal` (MAPP-2d), every member the switch meant to stop is stopped, the member's own
-application is at its home (its startup run reached it), and no task of the run ran.
+application is at its home (its startup run reached it), and no task of the run ran; at the
+renewal for the startup run (SWITCH-LONE fix round 1), the same but the member's own application,
+not started.
 
 **What a person sees of a failed switch on the policy path** (MAPP-2b; no view changes). The run's
 failure, `application_switch_failed` with its step and its cause, as the run's failure record
@@ -733,9 +996,10 @@ What a failed switch does to each party:
 
 - **To the task:** one failed settlement of its (task, member) pair, with its streak and retry as
   for any failure.
-- **To the member's ladder:** nothing. The run has no `task.failed` terminal at the task stage, and
-  startup runs never start a ladder ([emulator-control.md](emulator-control.md), "Triggers"). So a
-  member whose application does not start backs off through its pairs' failures.
+- **To the member's ladder:** nothing at the run's end. The run has no `task.failed` terminal at
+  the task stage, and startup runs never start a ladder ([emulator-control.md](emulator-control.md),
+  "Triggers"). So a member whose application does not start backs off through its pairs' failures;
+  only a foreground read that fails counts toward direction ① (FG-LOST, above).
 - **To the other members:** their applications are as the step left them; a stopped member is
   started again by its own next switch. A fence holds the whole group ("A failure stays where it
   belongs").
@@ -774,14 +1038,63 @@ position 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the de
 - **What it does not hold.** The device's other members compete for the device as before, so the
   device serves them meanwhile. A person's request for the member (a direct run, an
   `ApplicationLifecycle` request) is not held. A direct run goes through the switch, and its failed
-  switch starts the cooldown again.
-- **No ladder.** The failure still starts no recovery ladder (above), and the cooldown is no rung.
+  switch starts the cooldown again; a direct run of an instance alone that declares a startup
+  package takes no switch (SWITCH-LONE fix round 1), so it never starts one.
+- **No ladder.** The failure still starts no recovery ladder at the run's end (above; a foreground
+  read that fails counts toward direction ①, FG-LOST), and the cooldown is no rung.
 - **The key.** A member of the `scheduling` section (`device_group.switch_failure_cooldown_ms`,
   `actingd-config` revision 30, Runtime 0.12.60), settable, default from the defaults file, read
   when a switch fails. It names no application and has no per-instance or per-group form: a group
   has no configuration of its own beyond its members' `device_group` ("The configuration form"),
   and the section's nearest failure wait, `scheduling.fact_refresh.failure_backoff_ms`, has none
-  either. A group of one never makes a switch, so it never meets the key.
+  either. Until 0.12.118 a group of one never made a switch, so it never met the key; since
+  Workflow #479 IOS-ENTRY (0.12.119) an iOS handset alone on its device does, and since
+  SWITCH-LONE (0.12.146) an instance alone that declares a startup package, and its failed
+  switch starts this cooldown as a member's ("A group of one is today", "An iOS handset alone",
+  "An instance alone that declares a startup package").
+
+**A switch that keeps failing** (SWITCH-ALERT, built in Runtime 0.12.147; the coordinator's ruling
+of 12-09). A failed switch has no run and no terminal, so no ladder at its end and no entry block
+sees it (since FG-LOST a foreground read that fails counts toward direction ①, above).
+Each instance that switches (a member, an iOS handset alone, an instance alone that declares a
+startup package) keeps its failed switches in a row in the host's memory
+(`HostShared::switch_failing`): when the first failed, how many, the latest one's step and that
+step's own code, and whether a person was told.
+
+- **What counts.** Every `application_switch_failed` of the switch before a run, at any step, the
+  `foreground_read` of a lost connection included, but one whose step's own code (`failure_code`)
+  is of the ladder class `planned_stop` (the game's update dialog, a page for a person, a handset's
+  start gate), which has its own fact and its own word to a person: it neither counts nor ends the
+  series. A refusal as itself (`instance_mismatch`, a member with no application) and a Runtime-level
+  failure of the switch count nothing either.
+- **What ends it.** A switch of the instance that succeeds; a scheduled or a direct run of it that
+  succeeds (a run the host starts itself, a startup package or a rung's, ends none); since FG-LOST
+  fix round 1 (the review's M1), a recovery ladder of it that ends `recovered`, and its emulator
+  restart rung that left the emulator stopped and handed the instance to the idle plan because the
+  start gate held its Start (#503 MEM-3; the wake runs the startup package before the next run),
+  each ended before the ladder's end is recorded; a resume of it or the global one, ended before
+  the resume lifts the pause (a resume refused after that leaves the series ended, the instance
+  still paused); its removal; a restart (memory only). The resume a tool sends to hand back a hold
+  it set itself (the Lab's `release-hold`, or a composite's release such as `place`'s,
+  [install-cli.md](install-cli.md)) ends it too, as it ends an entry block: a resume does not say
+  who sent it.
+- **When a person is told.** At a lease sweep tick, once the series holds two failures at least and
+  has lasted `scheduling.unavailable_probe.attention_after_ms` from its first (the threshold
+  AVAIL-1's and ENTRY-A's attentions read), while nothing owns the instance: no pause, fence or
+  idle stop, and no wait for a person, the instance's own or another member's of its device (the
+  wait of a page only a person can deal with, [policy-suspension.md](policy-suspension.md),
+  "Condition termination and owed reruns", which owns an instance as a pause does). As for
+  AVAIL-1's attention the series' clock runs on meanwhile, and it is told at the first tick
+  nothing owns it: one warning `instance_switch_failing_awaiting_person` under the instance
+  (`elapsed_ms`, `limit_ms`, `count`, the latest `application_switch_step` and `failure_code`), a
+  `runtime.failed` record handed to the daemon's log too, once per series. One failure with no
+  task due after it tells nobody; a second failure after the threshold is told at the next tick.
+- **Nothing else changes.** The cooldown, the run's failed settlement and the absence of a ladder
+  at the run's end are as above; no configuration key and no interface revision is added. Since
+  FG-LOST a foreground read that fails also counts toward direction ① (above), and since its fix
+  round 1 a ladder that brings the instance back ends the series ("What ends it"): the word to a
+  person is left to an instance no ladder brought back (a ladder that ended `exhausted`, an
+  emulator restart the start gate skipped before its Stop, no ladder at all).
 
 ## The member in front (ORD-1c, built in Runtime 0.12.60)
 
@@ -863,7 +1176,10 @@ Past a limit nothing is written: no record, no held-set rule, no code.
 
 **A device of one.** The host names only devices of several, so on a host without one the map is
 handed to the evaluator alone, exactly as before ORD-1c, the policy host stages no wait and the
-switch, which a group of one never reaches, writes nothing.
+switch writes nothing here: a group of one never reaches it, but an iOS handset's run since
+0.12.119 and the run of an instance alone that declares a startup package since 0.12.146, whose
+switch notes no member in front ("A group of one is today", "An iOS handset alone", "An instance
+alone that declares a startup package").
 
 ## Identity on the device (MAPP, not built yet)
 
@@ -894,15 +1210,15 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 | 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none`. A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device |
 | 4 | Ladder rung `emulator_restart` | [emulator-control.md](emulator-control.md), "Rungs" and "Ladder profiles"; `crates/runtime-host/src/host/recovery_ladder.rs` | **Refused**: a profile in effect whose rungs hold it. The rungs `return_home` and `application_restart` stay per member on the device's key; before the latter stops and starts the member's own application, it stops the member in front, or every other member with the front unknown (MAPP-2b, "The switch before a run") |
 | 5 | Operator emulator control (the Lab's `emu start`, `emu stop`, `emu restart`, on the command line and through MCP, and the console) | [emulator-control.md](emulator-control.md), "Operation and origin gate", "The operator's claim and the fence" (`ClaimKind::EmulatorControl`) | **Refused** before any device step with `device_group_action_refused` (registered by MAPP-1b; error, ladder class `none`, owner `runtime-host`; values `alias`, `operation` `control_emulator_instance`), before its intent. It would rebind and refresh only the asking member (`rebind_discovered_endpoint`, [device-binding.md](device-binding.md), "Backends") and leave the other members' endpoints and device facts as they were |
-| 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets refused** (`handset_member`). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
-| 7 | Capture and input sessions (retained session, Nemu pairing, the touch tool on the device) | `keeps_device_session`, the multi-Nemu gate, `crates/runtime-host/src/host/resource_close.rs:110-150` | A member of a group of several keeps no session across lease ends (`keeps_device_session` false): each member opens its own on its turn, so that two members' sessions are not open on one device at once. A member's lease end closes the member's session under that lease, before its release or its transfer (`end_lease_device_use`), when that close is admitted; a keyless observation closes its own before it lets the device go (MAPP-1c, "The session close of a keyless observation"), and so does the monitor's probe (MAPP-1d, "The monitor's probe in a device group"). A run's lease that lapses in its end phase (MAPP-1d): its close under the lapsed lease is refused and fences the member, as before (#411 A64, `fence_lapsed_lease_close`); that end then hands the device to no one (no transfer, whatever claim waits), and before the device's admission guard is let go the member's session is closed under a session close ahead ("The session close of a keyless observation"), which no waiting claim refuses (`HostShared::cleanup_token_guarded`, `close_lapsed_run_session_guarded`, `crates/runtime-host/src/host/lease.rs`, `resource_close.rs`); the claim that waited first is then granted in its place by the queue's own grant (its own member, holder and lease time). Every other lease of a member that lapses with the member's session open (Workflow #458, Runtime 0.12.60: a client's, a Lab session's, an operator's or the Runtime's own claim) ends the same way at its expiry: the close under the lapsed lease is refused and fences the member (`fence_expired_lease_close`), the expiry hands the device to no one, and the member's session is closed under the session close ahead before the guard is let go (`close_expired_lease_session_guarded`). A close that cannot be confirmed fences the member (it is fenced already) and keeps its close lease, as every dedicated close lease is kept then, but only for that lease's time to live: the lease sweep then ends it (the fence keeps the member out of use) and hands the device to the next waiting member, whose session may open while the unconfirmed one is not confirmed closed ("Release."); nothing ends the Runtime. Whether two members' sessions could coexist on one emulator (two Nemu connections, two touch servers) is not verified, and slice 1 never tries |
+| 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets** were refused (`handset_member`) until Workflow #479 G1 (0.12.115), which binds one handset device to several members through the private binding file ("The configuration form"); the refusal of every group of several stands but for a group of handsets bound to one iOS device (G7, 0.12.116) or one Android device (#437 AG-1, 0.12.135). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
+| 7 | Capture and input sessions (retained session, Nemu pairing, the touch tool on the device) | `keeps_device_session`, the multi-Nemu gate, `crates/runtime-host/src/host/resource_close.rs:115-155` | A member of a group of several keeps no session across lease ends (`keeps_device_session` false): each member opens its own on its turn, so that two members' sessions are not open on one device at once. A member's lease end closes the member's session under that lease, before its release or its transfer (`end_lease_device_use`), when that close is admitted; a keyless observation closes its own before it lets the device go (MAPP-1c, "The session close of a keyless observation"), and so does the monitor's probe (MAPP-1d, "The monitor's probe in a device group"). A run's lease that lapses in its end phase (MAPP-1d): its close under the lapsed lease is refused and fences the member, as before (#411 A64, `fence_lapsed_lease_close`); that end then hands the device to no one (no transfer, whatever claim waits), and before the device's admission guard is let go the member's session is closed under a session close ahead ("The session close of a keyless observation"), which no waiting claim refuses (`HostShared::cleanup_token_guarded`, `close_lapsed_run_session_guarded`, `crates/runtime-host/src/host/lease.rs`, `resource_close.rs`); the claim that waited first is then granted in its place by the queue's own grant (its own member, holder and lease time). Every other lease of a member that lapses with the member's session open (Workflow #458, Runtime 0.12.60: a client's, a Lab session's, an operator's or the Runtime's own claim) ends the same way at its expiry: the close under the lapsed lease is refused and fences the member (`fence_expired_lease_close`), the expiry hands the device to no one, and the member's session is closed under the session close ahead before the guard is let go (`close_expired_lease_session_guarded`). So does such a lease's own end before the lease sweep meets it (Workflow #461, Runtime 0.12.66): a client's disconnect or a backend failure's lease end, whose close under the lapsed lease is refused, and a failed input's clean-up, whose close under its lapsed lease is refused before its lease end is; each refusal fences the member, the lease's end hands the device to no one, and the member's session is closed under the session close ahead before the guard is let go. So does a close under a member's lapsed key before the lease sweep meets it (Workflow #475, Runtime 0.12.67): a failed run's hand-over of its key to its ladder, a pre-emption's hand-over, an application command's preparation, a backend switch, and a member switch's close of the stopped member's session under the run's key, whose refusal fences the stopped member; the key's end then hands the device to no one and closes every session the key owes under the session close ahead before the guard is let go. A close that cannot be confirmed fences the member (it is fenced already) and keeps its close lease, as every dedicated close lease is kept then; when the lease sweep ends that lease at its time to live, the device stays held for the member until its fence is lifted (Workflow #437 G1, "A failure stays where it belongs"): that end hands the device to no one, and no other member is given it meanwhile but on its own way out when its own fence holds the device too; nothing ends the Runtime. Whether two members' sessions could coexist on one emulator (two Nemu connections, two touch servers) is not verified, and slice 1 never tries |
 | 8 | Backend switch (#402 HS-2) | `crates/runtime-host/src/host/backend_switch.rs`; [runtime-config.md](runtime-config.md), "Switching an instance's backends" | Per member, on the device's key: it closes the member's session and opens the new backends while no other member runs |
 | 9 | Self-check, resume reconnect, connection preparation | [emulator-control.md](emulator-control.md), "Triggers", preparation stages | Per member, on the device's key, with the member's own session, closed at the lease end (row 7) |
 | 10 | Resource fence (#403) and its recheck | [emulator-control.md](emulator-control.md), "Resource fence"; `crates/runtime-host/src/host/resource_fence.rs` | Per member as today (cause, ladder, recheck, lift). Every other member waits (`device_group_waiting` `fenced`) until the fence is lifted |
 | 11 | Facts a device event invalidates (`device.connected`, `application.foreground`, `task.page` with `adb_unreachable`; `device_closed`) | [application-lifecycle.md](application-lifecycle.md), "The foreground gate"; [emulator-control.md](emulator-control.md), "The `device.connected` program fact" | Per member as today: the member that met the failure. Another member's `device.connected` is checked again by its own next gate or probe before any input. Fanning the invalidation out to the group is a later slice |
 | 12 | Performance pacing per instance (level, factor, share, `R_eff`) | [performance-control.md](performance-control.md), "Directive", "Tracked value" | Per member as today. It acts on no device: it slows a member's own steps, and a group runs one member at a time |
 | 13 | Shared run limits (`max_concurrent_runs`, heavy-scene slots) | [scheduling/README.md](scheduling/README.md), "Shared Run Limits" | Unchanged; a group adds at most one run |
-| 14 | Handset device state (sampling, holds, start gate) | `crates/runtime-host/src/host/device_state.rs:1-30`, `:1017` | Not reached: handsets are refused (row 6) |
+| 14 | Handset device state (sampling, holds, start gate) | `crates/runtime-host/src/host/device_state.rs:1-30`, `:1017` | Not reached: handsets were refused (row 6); since Workflow #479 G1 they are members, and every group of several is still refused at load but one of handsets bound to one iOS device (G7, 0.12.116), whose members have no device state (an iOS handset's is not sampled). Workflow #437 AG-1 (0.12.135): and one of handsets bound to one Android device, whose device state is read once per device and handed to every member ("Handsets of one Android device") |
 | 15 | Keyless read-only observations (`observe`, `capture_sequence`) | [emulator-control.md](emulator-control.md), "The operator's claim and the fence" | Under the device's admission guard. **Refused** with `device_group_action_refused` (`operation` `observe_readonly`, with `scheduler.denied` and the failure's record) while another member holds the device, because it would open a second member's session on the device (row 7). Served on a free device it keeps no session: for its duration (each frame's capture, under the device's guard) no other member's run starts, and its session is closed before the guard frees the device (MAPP-1b, the coordinator's ruling of 11-12, register §1.330), under a session close ahead that neither a claim waiting in the device's queue nor the device's takeover cooldown refuses (MAPP-1c, register §1.350, "The session close of a keyless observation"). The monitor's probe, a keyless capture of its own (`run_monitor_probe`, `crates/runtime-host/src/host/monitor_control.rs`), is made group-aware by MAPP-1d ("The monitor's probe in a device group"): under the device's guard it is judged as a keyless observation is; while another member holds the device the round is not made, and on a free device its session is closed before it lets the device go |
 
 **The limits of slice 1 on a device with several members.** The Runtime does not start, stop or
@@ -911,6 +1227,45 @@ emulator when the device is idle (row 3); and it does not restart the emulator a
 failure (row 4). A person restarts it by hand in the emulator manager. These are limits of slice
 1, not of the design: the later slice "device-level actions by device" ("Later slices") lifts
 them, and it comes before the first real use of a group of several.
+
+## Handsets of one Android device (Workflow #437 AG-1, built in Runtime 0.12.135)
+
+The coordinator's rulings of 12-05. The members of a group bound to one Android serial keep their
+own entries everywhere (records, availability, holds, pauses, facts); what is per device is:
+
+- **Device state** ([runtime-config.md](runtime-config.md), "The `device_state` section"; row
+  14): a sample reads the device once, through its first member in id order (the device key's),
+  and hands the reading to every member; what a member's start gate or keepalive finds of the
+  device (thermal and
+  battery, the screen check's `locked`, the foreground's `in_use`, the gate passed, the last
+  interaction) is handed to every member too. Each member records its own `device_*` record and
+  has its availability decided again; the run's own member's entry is its run's failure, as
+  before. The foreground's "another application" is one no member of the device is assigned, so a
+  member left in front is no other application; a person playing one of the members' applications
+  by hand is not told apart (the in-use gate is off by default).
+- **The link** ([runtime-config.md](runtime-config.md), "The `device_link` section"): under
+  `kick_once` one `offline` episode of the device sends one reconnect, the first member's in id
+  order; each member still waits, records and is prepared again as its own handset.
+- **Adding a member** while the Runtime runs is not made: an instance added to a group that has a
+  member is `unsupported_change` ([runtime-interface.md](runtime-interface.md), "Changing one
+  instance while the Runtime runs"), so it takes the restart path; the first member, alone in its
+  group, is added as any instance. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
+  --handset android --device-group` follows that answer, the restart path taking the same two
+  files with the configuration swapped first, and `instance device --handset android
+  --device-group`, the one way a phone's instance that runs alone joins a group, always restarts
+  ([install-cli.md](install-cli.md), "An Android handset", "An Android handset without a
+  restart" and "What device drives an instance"). Each phone's first application is added
+  without a restart and every later one restarts the Runtime once. A stop between the restart
+  path's two swaps keeps every start from succeeding until `op resume` or `undo`, as for an iOS
+  device ([device-binding.md](device-binding.md), "The private binding file").
+- Unchanged: a member still names `idle.action` `none`; two members' sessions never coexist (the
+  device's lock and lease, row 7); the application's start and stop, the foreground read and the
+  ladder are a member's as before. adb's raw text names the shared serial under the label of the
+  member bound last ([device-binding.md](device-binding.md), "Identity, label and fingerprint").
+- Not verified on a phone: a force-stop and a start through the startup package on its system, the
+  foreground's parse, the cost and reliability of opening and closing the input and capture
+  backends at every run, each startup package from a cold start, the watch's output for one serial
+  of several aliases, and heat and the keyguard across members' turns.
 
 ## The session close of a keyless observation (MAPP-1c, built in Runtime 0.12.60)
 
@@ -1035,18 +1390,19 @@ of a device group of several:
   the member there; the probe keeps its own records, and only a failure that poisons the Runtime
   is returned.
 - **Neither former fatal path is reached.** A capture that fails closes under the member's own
-  lease or a dedicated close lease on a free device (a lease of another member, which refused
-  that close busy and ended the Runtime, cannot hold the device under the guard once the round is
-  made; a dedicated close lease that a waiting claim refuses, judged by the probing member's own
-  gate as for an instance alone, so also a claim of another member that member's own gate holds,
-  is recorded once, #411 A52, and the session close ahead closes the session); the recovery
+  lease or, since Runtime 0.12.110 (Workflow #456), under the session close ahead when the member
+  holds no lease of its own (a lease of another member, which refused that close busy and ended
+  the Runtime, cannot hold the device under the guard once the round is made; a waiting claim,
+  one its own gate holds back included, and the takeover cooldown do not refuse the session close
+  ahead, so the refusal #411 A52 recorded once is no longer met on this path); the recovery
   coordination (`monitor_recovery_admission`) runs under the same guard and reads no lease of
-  another member (whose token made it fatal). The capture failure of a keyless
-  capture during a takeover cooldown is not changed here (its own defect, board #456).
+  another member (whose token made it fatal). The capture failure of a keyless capture during a
+  takeover cooldown closes the same way since 0.12.110 (board #456;
+  [read-session-resource-close.md](read-session-resource-close.md), "Device session lifetime").
 - **An instance alone on its device** meets none of this: the judgement and the close return
   before any lock, and its probe is exactly as before.
 
-## A failure stays where it belongs (MAPP-1b: the group's waits, `held` and `fenced`)
+## A failure stays where it belongs (MAPP-1b: the group's waits, `held` and `fenced`; G1: the device held for an unconfirmed close, built in Runtime 0.12.67)
 
 - **An application's failure** (its run, its startup, its ladder up to the application restart)
   touches that member only: the run's failed settlement, the member's pairs, and the member's
@@ -1059,6 +1415,93 @@ of a device group of several:
   resources a fence is about (capture, input, ADB children, a session) are the device's, and slice
   1 does not tell a device's cause from an application's. The fence's ladder, recheck and lift stay
   the fenced member's, and the lift frees the group.
+- **An unconfirmed close of one member keeps the device from the other members until it is
+  confirmed** (Workflow #437 G1, Runtime 0.12.67, register §1.433). A member whose fence stands
+  for resources of its own whose state is not confirmed (`ResourceFence::holds_device`) holds the
+  device until that fence is lifted, whichever step left them so; only a preparation of that
+  member whose self-check passes lifts it, as for every fence, and nothing else ends the hold
+  (fix round 1, the coordinator's rule). The settlements that mark a fence so, whether they fence
+  the member or meet its fence, are: `settle_unconfirmed_resources`, a close or a device step
+  whose resources were left unconfirmed (a lease end's close, a dedicated close lease's, the
+  session close ahead, a capture of a run, of a keyless observation or of a monitor probe, an
+  input, an application command, the application stop of a ladder, of an idle action or of a
+  switch); `settle_unconfirmed_adb`, an ADB check whose child or pipe clean-up was left
+  unconfirmed (the startup package's probe, the foreground gate, the emulator control's ADB wait,
+  the ADB checks of an idle action, of a ladder or of a self-check, a switch's foreground read);
+  and
+  `fence_contained_failure` when the contained failure's resources were left unconfirmed (an
+  instance failure a boundary contains, a stopped run's failed reset). A fence whose resources are
+  confirmed holds nothing: a close refused before it began (`settle_refused_close`: #411 A64 at
+  the lease's expiry and again at the run's end, Workflows #456, #458, #461, #475) fences the
+  member as before, but the close that follows (the session close ahead) closes the session before
+  the device is handed on, and holds the device only if it, too, ends unconfirmed; and a fatal
+  failure of the member's own application backend whose resources were confirmed
+  (`fence_application_backend_failure`, #411 A46). While the device is so held, it is given to no
+  other member:
+  - each other member's entries in the device's queue are judged by the gate `DeviceHeld`, which
+    lets none of them through but a holder-owned continuation (`HostShared::member_gate`): the
+    queue's own grant passes them over in their places, and a lease's end (the kept close lease's
+    expiry included) transfers the device to none of them, so it names no transfer to them. A
+    fence is marked under the device's admission guard, and every grant reads the gates and
+    whether the device is held under that guard: the queue's own grant and a claim's immediate
+    grant, which read them first to decide whether to take the guard, read them again once they
+    hold it (fix round 1), and only the entry chosen under the guard is prepared and granted;
+  - a client's `QueueLease` of another member is queued in its place, and so is every Runtime
+    claim of it (a ladder, a startup package): they wait, and are granted by the queue once the
+    fence is lifted, as MAPP-1d's lapsed run lease grants the claim that waited first;
+  - a request of another member that asks for the device at once or as a person's or a client's
+    work (`AcquireLease`, a Lab operation, a direct run, an input or application command, a
+    self-check, a resume, a backend switch, a policy dispatch admitted in the same moment) is
+    refused with `device_held_for_member_close`, `alias` the fenced member, `scheduler.denied`
+    under the request, projected as `lease_busy`; so is the dedicated lease of its own connection
+    preparation at the start, recorded once as that preparation's failure, which leaves the member
+    unavailable. Such a member comes back by itself (fix rounds 1 and 2): once the hold has ended
+    and the device is idle (no lease holds it, no takeover cooldown runs, and no entry of its
+    queue is eligible now, each by its own member's gate, so that an entry parked behind its own
+    member's closed gate keeps nothing back; the train's fix round 1), the
+    lease sweep only queues, as it queues a fence's recheck, one self-check claim of the Runtime's
+    own for it, and the device's worker makes the start's preparation on that claim's key
+    (`queue_members_after_device_hold`, `run_held_start_preparation`); the sweep waits for no
+    device step. A member is passed over while the hold stands, while its scheduling is paused
+    with a released pause (as the start passes it over; its resume prepares it) and inside a
+    blackout of it ([scheduling-blackout.md](scheduling-blackout.md), "Complete silence", as a
+    recheck is), and it is queued once: not again while its claim waits or runs, and never once a
+    preparation of it is granted its key or lease (memory only). A preparation that fails is
+    recorded as every preparation is and leaves the member unavailable, and nothing queues it
+    again (its ladder, a person's self-check or resume, or a restart prepares it); a claim the
+    queue refuses is recorded once, and is queued again once another member's hold has ended only
+    when its refusal is `device_held_for_member_close` (the claim is a self-check, an operator's,
+    which a hold that came back refuses at once; read from the refusal's own code since the
+    train's fix round 1);
+  - an operator's claim of another member that met the device's admission guard taken waits in
+    the queue instead of being refused, held in its place; when its wait ends while the hold
+    stands, its refusal `lease_queue_expired` names the hold as its cause
+    (`device_held_for_member_close`, the fenced member; fix round 2);
+  - its policy candidates wait `device_group_waiting` with `device_group_wait`
+    `close_unconfirmed`, `alias` the fenced member (before `fenced`), in the decision, the not-run
+    explanation and the admission's refusal; the fenced member keeps its own codes
+    (`dispatch_resource_fenced`, its availability withheld by the self-check gate);
+  - its row of `Status` (the Lab's `status`) carries `device_held`
+    `{device_group_wait: close_unconfirmed, alias}`, `alias` the fenced member (fix round 1;
+    `runtime-client` 10 since fix round 2, "Interfaces"), while the fenced member's own row
+    carries its `resource_fence`;
+  - its keyless observation is refused and its monitor probe's round is not made, exactly as while
+    another member's lease holds the device (`device_held_by_another_member`, rows 7 and 15);
+  - no switch starts, since no run of it is granted.
+
+  The fenced member's own way out is unchanged: whatever its fence lets through today (a ladder's
+  claim, a person's work, a self-check, a resume, a recheck) passes on the device, other members'
+  waiting entries never queue ahead of it. **When two members of a device are both fenced for
+  resources not confirmed, each one's own way out (its self-check, its ladder's claim, a person's
+  work on it) is not held by the other's hold** (fix round 1, the coordinator's rule): a member
+  whose own fence holds the device is judged by its own gate (`HostShared::device_held_for` names
+  no other member for it), so either can prove its close, and every member none of whose fences
+  holds the device stays held until both are lifted. The waits of
+  the other members' tasks in the order within one device end while they wait `close_unconfirmed`,
+  as with any fence (it keeps no queue wait), and begin anew once the fence is lifted. Fences are
+  memory only: none survives a restart of the Runtime, whose start gives the device the takeover
+  cooldown when the earlier epoch held it and prepares and self-checks every member, the fenced
+  one included, as every start does. An instance alone on its device meets none of this.
 - **Other devices go on.** One device's fault never stops the Runtime or another device's group
   (#419). A failure of the whole Runtime stays the Runtime's, as today.
 
@@ -1132,7 +1575,12 @@ of a device group of several:
 - **`runtime-client` does not move.** `Status` keeps its shape per instance: a waiting member's
   `not_running` row has `why` `device_group_waiting` with its values, and every request takes an
   alias, the member's. Showing the group in `Status` (a member `device_group?` per row) is proposed
-  for the console slice, which then raises `runtime-client`.
+  for the console slice, which then raises `runtime-client`. G1 fix round 2 (Runtime 0.12.67)
+  raises it to [3, 10] for the row's member `device_held` ("A failure stays where it belongs";
+  [component-interfaces.md](component-interfaces.md), row 10); its `min` rises to 10 in the slice
+  that lets a group of several load. Workflow #479 G7 (0.12.116), that slice for a group of iOS
+  handsets, moves nothing: the Runtime declares [12, 18], whose `min` is past 10 already, and no
+  answer gains a member.
 - **`runtime-outcomes`:** new codes and words in the catalog only, and the optional value
   `failure_code` of the existing `dispatch_instance_cooldown`.
 - **Untouched:** `package`, `install-selection`, `install-control`, `install-cli`, `tools-layout`
@@ -1222,16 +1670,32 @@ of a device group of several:
   `actingd-config` revision 30.
 - The slice "device-level actions by device" comes before the first real use of a group of
   several.
+- Workflow #479 G7 (0.12.116; the coordinator's work order `rd-1123/brief-479-ios-group-g3g7.md`)
+  lets the load accept a group of handsets bound to one iOS device ("The configuration form")
+  before that slice. Of the rows that slice lifts, rows 1, 2 and 5 are an emulator's, row 4's rung
+  is not in a handset's profile, a member names `idle.action` `none` (row 3), the invalidation
+  stays the member's that met the failure (row 11), and an iOS handset has no device state (row
+  14). Workflow #479 G3 (0.12.116) reads the member in front by `acib front` (step 1 of the switch).
+  Every other group of several stays refused.
+- Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05) lets the load accept a group of
+  handsets bound to one Android device in the same build as its device state per device and its
+  one reconnect per device ("Handsets of one Android device"); Workflow #437 AG-2 (0.12.135) lets
+  the Lab's `instance add` and `instance device` write such a member (`--device-group` beside
+  `--handset android`), the first member of a group without a restart and every other on the
+  restart path. A group of emulators or of unbound handsets stays refused.
 - **Before the load accepts a group of several**, besides the slices above (MAPP-2b, MAPP-2d,
   "order within one device" and "device-level actions by device"), these must be on main (found by
   MAPP-1d and its review, register §1.359; MAPP-1c's open findings 2, 4 and 5, register §1.350, are
-  closed by MAPP-1d):
-  - *An unconfirmed close of one member must keep the device from the other members until it is
-    confirmed*: today the close lease holds the device only for its time to live and the device
-    then passes on, so two members' sessions can be open together after an unconfirmed close (row
-    7).
-  - *A pump candidate blocked by its own member's performance directive or ladder wait* (`pump`)
-    blocks the whole device's queue, so one member's performance pause stops the others.
+  closed by MAPP-1d; the two items that stood here until G1 are closed by G1, register §1.433):
+  - *History (G1, 0.12.67, register §1.433).* Before G1 this list named: an unconfirmed close of one
+    member, whose close lease held the device only for its time to live, after which the device
+    passed on, so that two members' sessions could be open together (row 7); and a pump candidate
+    blocked by its own member's performance directive or ladder wait (`pump`), which blocked the
+    whole device's queue, so that one member's performance pause stopped the others. Each is
+    closed as "A failure stays where it belongs" and "One queue, one worker, one lease per device"
+    now say: the device is held for a member whose fence met an unconfirmed close until that fence
+    is lifted (`device_held_for_member_close`, `device_group_wait` `close_unconfirmed`), and the
+    queue's grant passes over an entry its own member holds back, in its place.
   - *History (MAPP-1d, 0.12.60).* Before MAPP-1d this list named: a run's lease that lapses in
     its end phase while a claim of another member waits (the expiry transferred the device to that
     claim and left the member's session open under it, row 7); the monitor's probe, which was not
@@ -1251,7 +1715,7 @@ of a device group of several:
     the device to no one, and the member's session is closed under the session close ahead before
     any other member's lease begins ([read-session-resource-close.md](read-session-resource-close.md)).
 
-## Codes, value keys and words (MAPP-1 registers the first three codes and two vocabularies, MAPP-1b the fifth code, MAPP-2a the fourth code and the third vocabulary, MAPP-2b one optional value and the key, MAPP-2d one word)
+## Codes, value keys and words (MAPP-1 registers the first three codes and two vocabularies, MAPP-1b the fifth code, MAPP-2a the fourth code and the third vocabulary, MAPP-2b one optional value and the key, MAPP-2d one word, G1 the sixth code and one word)
 
 | Code | Owner | Category, ladder class | Values | State |
 |---|---|---|---|---|
@@ -1260,13 +1724,18 @@ of a device group of several:
 | `device_group_waiting` | `policy` | info, `none` | `instance_id`, `alias`, `device_group_wait`, `task_id`?, `holder_kind`? | registered, MAPP-1 |
 | `application_switch_failed` | `runtime-host` | error, `none` | `alias`, `application_switch_step`, `failure_code`, `application_id` | registered, MAPP-2a (0.12.59) |
 | `device_group_action_refused` | `runtime-host` | error, `none` | `alias`, `operation` | registered, MAPP-1b |
+| `device_held_for_member_close` | `runtime-host` | error, `none` | `alias` | registered, G1 (0.12.67) |
+| `instance_switch_failing_awaiting_person` | `runtime-host` | warning, `none` | `instance_id`, `elapsed_ms`, `limit_ms`, `count`, `application_switch_step`, `failure_code` | registered, SWITCH-ALERT (0.12.147) |
 
 New value keys, each with its vocabulary:
 
 - `device_group_problem` (registered, MAPP-1): `name_invalid`, `device_mismatch`,
-  `handset_member`, `fixture_member`, `application_shared`, `startup_package_missing`,
-  `device_action_unsupported`, `undeclared_shared_device`, `several_members_unsupported`.
-- `device_group_wait` (registered, MAPP-1): `selected`, `held`, `player_hold`, `fenced`.
+  `fixture_member`, `application_shared`, `startup_package_missing`,
+  `device_action_unsupported`, `undeclared_shared_device`, `several_members_unsupported`; and
+  `handset_member` until Workflow #479 G1 (0.12.115), which removed it with its rule.
+- `device_group_wait` (registered, MAPP-1): `selected`, `held`, `player_hold`, `fenced`; and
+  (registered, G1, 0.12.67) `close_unconfirmed`, the other member's fence that met an unconfirmed
+  close holds the device ("A failure stays where it belongs").
 - `application_switch_step` (registered, MAPP-2a): `foreground_read`, `stop`, `startup_package`;
   and (registered, MAPP-2d, 0.12.60) `lease_renewal`, the run's renewal of its lease after the
   startup run.

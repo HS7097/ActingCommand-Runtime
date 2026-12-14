@@ -92,6 +92,10 @@ actingcommand_contract::outcome_codes! {
         // Workflow #390 OUT-2: a designated effect's cap names an instance fact that gave no cap
         // (keys `pack_operation_id`, `fact_key`; `unknown_reason`, or `count` and `limit_count`).
         ContainedTaskDesignatedEffectCapUnresolved => "contained_task_designated_effect_cap_unresolved": error / declaration_error,
+        // Workflow #455 TK-1 (`contracts/package-variables.md`, "A variable a rule gives"): a run
+        // holds no value of a variable its package declares only a rule gives, which has no
+        // default (keys `package_id`, `variable_name`); refused before any input.
+        ContainedTaskVariableValueMissing => "contained_task_variable_value_missing": error / declaration_error,
         ContainedTaskResourceReadingInvalid => "contained_task_resource_reading_invalid": error / declaration_error,
         ContainedTaskLinearInvalid => "contained_task_linear_invalid": error / declaration_error,
         ContainedTaskSelectInvalid => "contained_task_select_invalid": error / declaration_error,
@@ -148,6 +152,10 @@ actingcommand_contract::outcome_codes! {
         // `artifact_id`). The owner's ruling on board #463: the ladder starts at once, by
         // `pack_logic`, as for `page_confirmation_failed` (register §1.372).
         ContainedTaskLinearUnrecordedScreen => "contained_task_linear_unrecorded_screen": error / pack_logic_mismatch,
+        // Workflow #463 KP-1: the run of a linear package with a key step on an instance whose input
+        // does not send that key, as its capability table declares; refused after `RunStarted` and
+        // before any capture, input or effect intent (key `pack_operation_id`, the first key step).
+        ContainedTaskLinearKeyUnsupported => "contained_task_linear_key_unsupported": error / declaration_error,
         // Workflow #390 EXEC-2: a declared stability wait ended before its frames held (keys
         // `pack_operation_id`, `timeout_ms`).
         ContainedTaskInputStabilityUnconfirmed => "contained_task_input_stability_unconfirmed": error / pack_logic_mismatch,
@@ -159,6 +167,15 @@ actingcommand_contract::outcome_codes! {
         /// Warning (Workflow #384 D2-S2): a reading mark gave no reading; the run goes on (keys
         /// `reading_id`, `fact_key`, `reading_problem`).
         ContainedTaskResourceReadingUnresolved => "contained_task_resource_reading_unresolved": warning / none,
+        /// Info (Workflow #503 LIST-A): how many positions a list reading that declares
+        /// `others: pass_over` passed over (keys `reading_id`, `fact_key`, `count`).
+        ContainedTaskResourceReadingPassedOver => "contained_task_resource_reading_passed_over": info / none,
+        // Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
+        // read whole"): a list reading gave no reading, so its run fails at the step (keys
+        // `reading_id`, `fact_key`, `reading_problem`, `count`, `stage`). READ-LOUD: every list
+        // that does not declare `on_unresolved: warn`, a field list too (`frame_indices` in place
+        // of `stage`).
+        ContainedTaskListReadingUnresolved => "contained_task_list_reading_unresolved": error / pack_logic_mismatch,
         ContainedTaskStabilityComparisonFailed => "contained_task_stability_comparison_failed": error / environment_fault,
         ContainedTaskStabilityCounterInvalid => "contained_task_stability_counter_invalid": error / none,
         ContainedTaskStabilityCounterOverflow => "contained_task_stability_counter_overflow": error / none,
@@ -193,6 +210,9 @@ actingcommand_contract::outcome_codes! {
         SelectionScanInstanceMissing => "selection_scan_instance_missing": error / pack_logic_mismatch,
         SelectionScanIdentityMismatch => "selection_scan_identity_mismatch": error / pack_logic_mismatch,
         SelectionScanEndUnconfirmed => "selection_scan_end_unconfirmed": error / pack_logic_mismatch,
+        // Workflow #463 K-c: a scan that declares no end stopped moving before its early stop
+        // held (the repeats that fail a scan with an end `selection_scan_end_unconfirmed`).
+        SelectionScanEarlyStopUnreached => "selection_scan_early_stop_unreached": error / pack_logic_mismatch,
         SelectionScanPositionUnread => "selection_scan_position_unread": error / pack_logic_mismatch,
         SelectionScanBoundsExceeded => "selection_scan_bounds_exceeded": error / budget_or_permission,
         // Workflow #308 SEL-L3: a scan dry run needed a frame its saved sequence does not hold.
@@ -202,6 +222,12 @@ actingcommand_contract::outcome_codes! {
         SelectionResultBlocked => "selection_result_blocked": error / pack_logic_mismatch,
         SelectionIdentityUnconfirmed => "selection_identity_unconfirmed": error / pack_logic_mismatch,
         SelectionIdentityMismatch => "selection_identity_mismatch": error / pack_logic_mismatch,
+        // Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+        // dictionary"): what a select step that declares `others: pass_over` passed over, a task
+        // diagnostic row of the phase `select` (keys `pack_operation_id`, `count`;
+        // `passed_over_slots`, `passed_over_positions`).
+        /// Info. A select step that passes over judged its decision.
+        SelectionPassedOver => "selection_passed_over": info / none,
         // Post-admission OCR.
         OcrFieldsMissing => "ocr_fields_missing": error / declaration_error,
         OcrFieldsDictionaryMissing => "ocr_fields_dictionary_missing": error / declaration_error,
@@ -296,6 +322,39 @@ actingcommand_contract::outcome_codes! {
         /// Error. An environment detection value is older than its declared lifetime
         /// (`EnvironmentStateErrorKind::Expired`; Workflow #378 A2-P).
         EnvironmentValueExpired => "environment_value_expired": error / none,
+        // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the three ends of a
+        // linear loop, each a task diagnostic row of the phase `loop`, and the failure of a round
+        // whose condition could not be judged (keys `pack_operation_id`, `page_id`, `count`,
+        // `limit_count`, `rounds_source`; `required_ms` and `remaining_ms`, `failure_code`).
+        /// Info. A round's condition was read on its frame and does not hold.
+        ContainedTaskLoopConditionNotMet => "contained_task_loop_condition_not_met": info / none,
+        /// Info. The rounds in effect were made.
+        ContainedTaskLoopRoundsReached => "contained_task_loop_rounds_reached": info / none,
+        /// Info. Before a round after the first, the task's time left is below `round_ms`.
+        ContainedTaskLoopTimeShort => "contained_task_loop_time_short": info / none,
+        /// Error. A round's `continue` could not be judged on its frame.
+        ContainedTaskLoopConditionUnresolved => "contained_task_loop_condition_unresolved": error / none,
+        // Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+        // reads"): what a round of a loop that declares `reads` judged by, a task diagnostic row of
+        // the phase `loop` (keys `pack_operation_id`, `page_id`, `count`, `round_readings`;
+        // `observed_at_unix_ms`).
+        /// Info. A round's readings were judged on a frame.
+        ContainedTaskLoopRoundRead => "contained_task_loop_round_read": info / none,
+        // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a run of a package whose
+        // press step presses a dialog's maximum, in a run whose rounds' source is neither
+        // `unbounded` nor `requested`; refused after `RunStarted` and before any capture, input or
+        // effect intent (keys `pack_operation_id`, the step, and `rounds_source`, the source
+        // found).
+        /// Error. A maximum press in a run whose spending something may bound.
+        ContainedTaskSpendUnboundedRefused => "contained_task_spend_unbounded_refused": error / declaration_error,
+        // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+        // `again` that came back to its page, a task diagnostic row of the phase `again`, and the
+        // run's end once every round came back (keys `pack_operation_id`, the step after which the
+        // page passed, `page_id`, `count`, `limit_count`).
+        /// Info. A round of `again` came back to its page and the run goes again from its first.
+        ContainedTaskAgainRoundNotTaken => "contained_task_again_round_not_taken": info / none,
+        /// Warning. Every round of `again` came back to its page; the run ends there.
+        ContainedTaskAgainRoundsExhausted => "contained_task_again_rounds_exhausted": warning / none,
     }
 }
 
@@ -412,6 +471,33 @@ actingcommand_contract::outcome_vocabulary! {
         /// is named for them: no `loading.max_ms`, no wait page and no loading copy in the
         /// package.
         LoadingMaxMissing => "loading_max_missing",
+        // MARK-LOUD ML8 (since 0.12.161): the public checks of a task declaration against its
+        // schema and its package's control declaration (`TaskProgram::validate`); the refused
+        // member is in the task declaration.
+        /// The task declaration's `schema_version` is none this Runtime reads.
+        SchemaVersionUnknown => "schema_version_unknown",
+        /// `post_admission_ocr` is absent where the task's schema requires it (0.7, 0.8), declared
+        /// where its schema has none (0.3 to 0.6), or not of its schema's form.
+        PostAdmissionOcrInvalid => "post_admission_ocr_invalid",
+        /// `entry_page` names a set of pages in a task schema before 0.9.
+        EntryPageSetUnsupported => "entry_page_set_unsupported",
+        /// `task_id` is not the control declaration's `entry_task_id`.
+        TaskIdMismatch => "task_id_mismatch",
+        /// `game` is not the control declaration's `game`.
+        GameMismatch => "game_mismatch",
+        /// `server_scope` lists servers and not the control declaration's `server`.
+        ServerOutOfScope => "server_out_of_scope",
+        /// `coordinate_space` is not the control declaration's `resolution` (its width or its
+        /// height).
+        CoordinateSpaceMismatch => "coordinate_space_mismatch",
+        /// An entry of `error_pages` is empty or blank.
+        ErrorPageBlank => "error_page_blank",
+        /// `timeout_ms` is declared in a task schema before 0.7, or is not the control
+        /// declaration's `timeout_ms`.
+        TimeoutMismatch => "timeout_mismatch",
+        /// `max_steps` is declared in a task schema before 0.7, is outside 1..=1000, or is not
+        /// the control declaration's `max_steps`.
+        MaxStepsMismatch => "max_steps_mismatch",
     }
 }
 
@@ -505,5 +591,21 @@ actingcommand_contract::outcome_vocabulary! {
         TargetNotPassed => "target_not_passed",
         /// The page changed during the wait before a trusted-coordinate input.
         PageMoved => "page_moved",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #506 S1 (vocabulary `rounds_source`, since 0.12.106; `contracts/linear-steps.md`,
+    /// "A bounded loop"): which bound gave a linear loop's rounds in effect, the value of its
+    /// three ends and of `contained_task_loop_condition_unresolved`.
+    pub enum RoundsSource: "rounds_source" {
+        /// A policy dispatch that carries `run_cap`: the lesser of it and `at_most`.
+        RunCap => "run_cap",
+        /// A policy dispatch whose spending nothing bounds (`spend_bounded` false): `at_most`.
+        Unbounded => "unbounded",
+        /// Any other policy dispatch: one round, the one run the evaluation judged.
+        OneRun => "one_run",
+        /// A run without a dispatch (a direct run, a Lab run, a trial): `at_most`.
+        Requested => "requested",
     }
 }

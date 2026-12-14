@@ -113,7 +113,7 @@ fn fixture() -> Fixture {
         .store(true, Ordering::Release);
     let host = RuntimeHost::start(
         config(&root)
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_runtime_clock(clock.clone())
             // The run's lease outlives the 4.2 s its first capture takes on the Runtime clock.
             .with_scheduler(SchedulerConfig {

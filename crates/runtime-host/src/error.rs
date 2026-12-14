@@ -170,6 +170,9 @@ pub(crate) struct RuntimeHostFailureContext {
     /// RT-S1a); its receipt carries it and nothing is recorded.
     pub(crate) resource_targets_rejection:
         Option<Box<actingcommand_contract::ResourceTargetsRejection>>,
+    /// RUN-SCOPE (0.12.149): the failure is a breach of one run's own account
+    /// ([`RuntimeHostError::into_run_breach`]). In memory only; no record carries it.
+    run_breach: bool,
 }
 
 impl PartialEq for RuntimeHostError {
@@ -418,6 +421,20 @@ impl RuntimeHostError {
         self
     }
 
+    /// #503 EMU-UNSTOP: `values` added to the values its producer attached
+    /// ([`Self::with_outcome_values`]), or to its code's own outcome when it attached none.
+    pub(crate) fn with_more_outcome_values(
+        mut self,
+        values: impl FnOnce(Outcome) -> Outcome,
+    ) -> Self {
+        let outcome = match self.lifecycle.outcome_values.take() {
+            Some(outcome) => outcome,
+            None => self.code_outcome(),
+        };
+        self.lifecycle.outcome_values = Some(values(outcome));
+        self
+    }
+
     /// Whether the error's producer attached values to its outcome
     /// ([`Self::with_outcome_values`]): the outcome is then more than its code and operation, and
     /// a record that carries only those does not carry the failure (ledger revision 3).
@@ -452,12 +469,14 @@ impl RuntimeHostError {
             )
         };
         result = result.with_native_failure_detail(error.native_detail());
-        // #411 A36b: a failed seal names the byte counts it compared.
+        // #411 A36b: a failed seal names the byte counts it compared. #503 SEAL-KEEP: and the
+        // staged file's digest, by which the file the store kept is found.
         if let Some(compared) = error.compared_bytes() {
             result = result.with_outcome_values(|outcome| {
                 outcome
                     .expected_bytes(compared.written_bytes)
                     .actual_bytes(compared.staged_bytes)
+                    .actual_sha256(compared.staged_sha256)
             });
         }
         result.lifecycle.capacity = error.capacity().cloned();
@@ -690,6 +709,34 @@ impl RuntimeHostError {
         self
     }
 
+    /// Workflow #513 B1-3a (the coordinator's ruling 80): fatal, and `Global` whatever its
+    /// constructor said of its scope: a failure after an instance removal's door stops the
+    /// Runtime even when it names the removed instance, which no boundary may fence instead
+    /// ([`Self::scope_at`]: an untagged fatal failure is `Global`). Its code, operation, causes
+    /// and the instance it names stay.
+    pub(crate) fn into_global_fatal(mut self) -> Self {
+        self.projection.fatal = true;
+        self.scope = ScopeTag::Untagged;
+        self
+    }
+
+    /// RUN-SCOPE (0.12.149; `contracts/runtime-outcomes.md`, "A breach of one run's own
+    /// account"): this request error as a breach of one run's own account: a check of what the
+    /// run's kernel sent the host (the order, pairing, identity, count or size of its records)
+    /// or of the host's own state of that run failed. Only that run ends, with this error's code;
+    /// the run's requests tell it ([`Self::is_run_breach`]) and answer it again until the run
+    /// ends. Its code, operation, values and scope stay.
+    pub(crate) fn into_run_breach(mut self) -> Self {
+        self.lifecycle.run_breach = true;
+        self
+    }
+
+    /// RUN-SCOPE: whether this error is a breach of one run's own account
+    /// ([`Self::into_run_breach`]) that is not fatal.
+    pub(crate) fn is_run_breach(&self) -> bool {
+        self.lifecycle.run_breach && !self.projection.fatal
+    }
+
     pub(crate) fn diagnostic_detail(&self) -> Option<&DiagnosticDetailDraft> {
         self.diagnostics().diagnostic_detail()
     }
@@ -897,6 +944,50 @@ impl RuntimeHostError {
             }
             _ => runtime_error,
         };
+        // Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): an operation the
+        // registry refused before anything was opened, because this build has no backend for it
+        // on the instance's device system, names that as its cause, whatever operation it was.
+        let runtime_error = if error.failure_context().device_system_unsupported() {
+            runtime_error.with_caused_by(Outcome::new(HostCode::DeviceSystemBackendMissing))
+        } else {
+            runtime_error
+        };
+        // Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): an iOS handset's
+        // capture through `acib` that took no frame names its one cause, with `acib`'s own word
+        // and stage where it answered them; a picture refused as all black names that.
+        let runtime_error = match error.failure_context().ios_capture_failure() {
+            Some(failure) => runtime_error.with_caused_by(ios_capture_cause(failure)),
+            None => runtime_error,
+        };
+        let runtime_error = match error.failure_context().frame_refused() {
+            Some(actingcommand_device::FrameRefusal::AllBlack) => {
+                runtime_error.with_caused_by(Outcome::new(HostCode::CaptureFrameAllBlack))
+            }
+            None => runtime_error,
+        };
+        // Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+        // commands"): an iOS handset's application command through `acib` that failed names its
+        // one cause, with `acib`'s own word and stage where it answered them.
+        let runtime_error = match error.failure_context().ios_application_failure() {
+            Some(failure) => runtime_error.with_caused_by(ios_application_cause(failure)),
+            None => runtime_error,
+        };
+        // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
+        // iOS handset's input through `acib` that failed names its one cause, with `acib`'s own
+        // word where it answered one.
+        // Fix round 2: the `acib release` that followed a gesture whose press is not known to have
+        // ended, when it failed, is that cause's `cleanup` link, the same code with its own cause.
+        let runtime_error = match error.failure_context().ios_input_failure() {
+            Some(failure) => {
+                let cause = ios_input_cause(failure);
+                let cause = match error.failure_context().ios_input_release_failure() {
+                    Some(release) => cause.link(CauseRelation::Cleanup, ios_input_cause(release)),
+                    None => cause,
+                };
+                runtime_error.with_caused_by(cause)
+            }
+            None => runtime_error,
+        };
         if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
             runtime_error.into_fatal()
         } else {
@@ -1033,6 +1124,16 @@ impl RuntimeHostError {
             &detail[..end],
             end < detail.len(),
         ))
+    }
+
+    /// REC-CONTENT (the coordinator's revision of 12-10, W1 and W5): this error without its native
+    /// detail. A run that keeps a failure whose record the ledger's content check refused hands it
+    /// on so, and a later record of the failure (its lifecycle record, a scheduled run's failure
+    /// record, a cleanup joined to it) does not meet the refused text again. Its code, operation,
+    /// outcome, scope and recording identity stay.
+    pub(crate) fn without_native_detail(mut self) -> Self {
+        self.lifecycle.diagnostics = self.lifecycle.diagnostics.without_native_detail();
+        self
     }
 
     /// Workflow #381 A R3′: this error with the condition `cause` latched in the fatal state named
@@ -1206,7 +1307,8 @@ pub trait RuntimeDaemonReporter: Send + Sync {
 }
 
 /// #411 A50: a capture open failure's cause as a token of the catalog vocabulary
-/// `capture_open_cause`; `other` when the device backend could not tell.
+/// `capture_open_cause`; `other` when the device backend could not tell. #503: the steps of a
+/// paired open before the session's own report have their own tokens.
 #[derive(Clone, Copy)]
 struct CaptureOpenCauseToken(Option<actingcommand_device::CaptureOpenCause>);
 
@@ -1214,11 +1316,70 @@ impl VocabularyToken for CaptureOpenCauseToken {
     const VOCABULARY: &'static str = "capture_open_cause";
 
     fn token(self) -> &'static str {
+        use actingcommand_device::CaptureOpenCause as Cause;
         match self.0 {
-            Some(actingcommand_device::CaptureOpenCause::DisplayMissing) => "display_missing",
-            Some(actingcommand_device::CaptureOpenCause::ConnectionFailed) => "connection_failed",
+            Some(Cause::DisplayMissing) => "display_missing",
+            Some(Cause::ConnectionFailed) => "connection_failed",
+            Some(Cause::PortCheckFailed) => "port_check_failed",
+            Some(Cause::ManagerVersionFailed) => "manager_version_failed",
+            Some(Cause::ManagerVersionTimeout) => "manager_version_timeout",
+            Some(Cause::VendorStdioBusy) => "vendor_stdio_busy",
+            Some(Cause::ProbeFailed) => "probe_failed",
+            Some(Cause::ProbeTimeout) => "probe_timeout",
             None => "other",
         }
+    }
+}
+
+/// Workflow #479 F-3a: the cause of an iOS handset's capture through `acib` that took no frame:
+/// `capture_ios_failed` with its one cause, `acib`'s word and its stage where it answered them.
+/// Workflow #503 IOS-SHOT-RETRY: and how many children it asked (`attempts`) when more than one.
+fn ios_capture_cause(failure: actingcommand_device::IosCaptureFailure) -> Outcome {
+    let cause = Outcome::new(HostCode::CaptureIosFailed).ios_capture_problem(failure.problem);
+    let cause = match failure.acib_problem {
+        Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    let cause = match failure.acib_stage {
+        Some(stage) => cause.acib_stage(stage),
+        None => cause,
+    };
+    match failure.attempts {
+        Some(attempts) => cause.attempts(attempts),
+        None => cause,
+    }
+}
+
+/// Workflow #479 IOS-APP: the cause of an iOS handset's application command through `acib` that
+/// failed: `application_ios_failed` with its one cause, `acib`'s word and its stage where it
+/// answered them.
+fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -> Outcome {
+    let cause =
+        Outcome::new(HostCode::ApplicationIosFailed).ios_application_problem(failure.problem);
+    let cause = match failure.acib_problem {
+        Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    match failure.acib_stage {
+        Some(stage) => cause.acib_application_stage(stage),
+        None => cause,
+    }
+}
+
+/// Workflow #479 IOS-RUN: the cause of an iOS handset's input through `acib` that failed or was
+/// refused: `input_ios_failed` with its one cause and `acib`'s word where it answered one.
+/// Workflow #437 GROUP-PROBE (the coordinator's rulings of 12-05): of a failed `acib hid-probe`,
+/// and the first of its parts that was not answered with `acib`'s words for it
+/// (`acib_probe_part`), where the failure carries one.
+fn ios_input_cause(failure: actingcommand_device::IosInputFailure) -> Outcome {
+    let cause = Outcome::new(HostCode::InputIosFailed).ios_input_problem(failure.problem);
+    let cause = match failure.acib_problem {
+        Some(word) => cause.acib_problem(word),
+        None => cause,
+    };
+    match failure.acib_probe_part {
+        Some(part) => cause.acib_probe_part(part.token()),
+        None => cause,
     }
 }
 
@@ -1246,7 +1407,8 @@ impl VocabularyToken for NemuAppIndexProblemToken {
 
 /// #411 A50: the values of a failed capture open: its cause, and the application package and
 /// the emulator instance index when the device backend knows them. Without a cause the backend's
-/// own text, the outcome's foreign link, is the evidence of `other`.
+/// own text, the outcome's foreign link, is the evidence of `other`. #503: a paired open's step
+/// that failed also says how long it took (`elapsed_ms`).
 fn capture_open_values(
     outcome: Outcome,
     failure: Option<&actingcommand_device::CaptureOpenFailure>,
@@ -1260,9 +1422,48 @@ fn capture_open_values(
         Some(application_id) => outcome.application_id(application_id),
         None => outcome,
     };
-    match failure.instance_index {
+    let outcome = match failure.instance_index {
         Some(instance_index) => outcome.instance_index(instance_index),
         None => outcome,
+    };
+    let outcome = match failure.elapsed {
+        Some(elapsed) => outcome.elapsed_ms(elapsed),
+        None => outcome,
+    };
+    // #503 NEMU-VER: a version read that gave no version the Nemu input accepts says which way
+    // (`manager_version_problem`), the exit code of a program that exited with an error, and how
+    // many reads the open made (`attempts`).
+    let Some(version) = failure.manager_version else {
+        return outcome;
+    };
+    let outcome = outcome
+        .manager_version_problem(ManagerVersionProblemToken(version.problem))
+        .attempts(version.attempts);
+    match version.exit_code {
+        Some(exit_code) => outcome.exit_code(exit_code),
+        None => outcome,
+    }
+}
+
+/// #503 NEMU-VER: which way a paired open's `MuMuManager version` read gave no version the Nemu
+/// input accepts, as a token of the catalog vocabulary `manager_version_problem`.
+#[derive(Clone, Copy)]
+struct ManagerVersionProblemToken(actingcommand_device::ManagerVersionProblem);
+
+impl VocabularyToken for ManagerVersionProblemToken {
+    const VOCABULARY: &'static str = "manager_version_problem";
+
+    fn token(self) -> &'static str {
+        use actingcommand_device::ManagerVersionProblem as Problem;
+        match self.0 {
+            Problem::LaunchFailed => "launch_failed",
+            Problem::ExitNonzero => "exit_nonzero",
+            Problem::OutputInvalid => "output_invalid",
+            Problem::JsonInvalid => "json_invalid",
+            Problem::VersionMissing => "version_missing",
+            Problem::BelowMinimum => "below_minimum",
+            Problem::Timeout => "timeout",
+        }
     }
 }
 

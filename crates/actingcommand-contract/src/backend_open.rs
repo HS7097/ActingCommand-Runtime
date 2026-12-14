@@ -4,6 +4,12 @@ use crate::codes::SanitizationCode;
 use crate::{LifecycleNativeDetail, SanitizationError};
 use serde::{Deserialize, Serialize};
 
+/// Workflow #479 IOS-RUN (`ledger` 12; `contracts/device-binding.md`, "An iOS handset", "The
+/// input"): the name an iOS handset's touch through `acib` opens under, the one input backend of
+/// such a handset (no configuration selects it): its open report's `requested` and `selected`, and
+/// its capability table's input rows' evidence.
+pub const ACIB_TOUCH_BACKEND: &str = "acib_touch";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendOpenEntry {
@@ -92,6 +98,14 @@ impl BackendInputParameterCheck {
                     && self.configured_pressure.is_none()
                     && self.input_geometry.is_none()
             }
+            // Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's touch through `acib`, whose
+            // check is its read-only probe of the display and HID services; it reads no bounds.
+            ACIB_TOUCH_BACKEND => {
+                self.handshake.is_none()
+                    && self.configured_pressure.is_none()
+                    && self.input_geometry.is_none()
+                    && self.frame_width.is_none()
+            }
             _ => false,
         };
         if !matching_data {
@@ -105,6 +119,7 @@ impl BackendInputParameterCheck {
                 }),
                 "adb_shell_input" => self.input_geometry.is_some(),
                 "nemu_ipc" => self.frame_width.is_some() && self.frame_height.is_some(),
+                ACIB_TOUCH_BACKEND => true,
                 _ => false,
             }
         {

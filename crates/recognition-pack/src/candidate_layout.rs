@@ -18,12 +18,21 @@
 //! in-task select step, the online observation and the offline Lab share this one entry, so the
 //! same scene and pack give the same bytes everywhere. A budget is an error, never a
 //! truncation, and a value the backend does not give is absent, never defaulted.
+//!
+//! Workflow #463 SEL-2L (since 0.12.74): a layout of either kind may declare one shared OCR
+//! read (`shared_ocr`); a `repeated_anchor` layout's read covers its readable band, and every
+//! actionable instance takes the text of its targets from it, block by block as a slot does.
+//!
+//! Workflow #503 LIST-D (since 0.12.99): a layout of either kind may declare its own budget of OCR
+//! and NN evaluations for one projection (`provider_evaluations`, 17..=64); every reader of the
+//! budget takes it through [`CandidateLayout::provider_evaluation_budget`].
 
 use crate::codes::{RecognitionPackCode, RecognitionPackLocation};
 use crate::{
     CandidateConsensus, CandidateIdentityDeclaration, CandidateIdentityRecognition,
-    CandidateIdentityTemplate, CandidateSampleVariant, OcrEvaluation, OcrLocateBlocks,
-    OcrLocateLineMerge, OcrPreprocess, OcrPreprocessEvidence, OcrProviderBlocks,
+    CandidateIdentityTemplate, CandidateNameMark, CandidateNameReading, CandidatePictureReading,
+    CandidatePoolScore, CandidatePoolTemplate, CandidateSampleVariant, OcrEvaluation,
+    OcrLocateBlocks, OcrLocateLineMerge, OcrPreprocess, OcrPreprocessEvidence, OcrProviderBlocks,
     OcrSharedReadEvidence, OcrTarget, PackCoordinateSpace, PackPoint, PackRect, PackRegion,
     RecognitionEvaluator, RecognitionPack, RecognitionPackError, RecognitionPackErrorCode,
     RecognitionPackResult, RecognitionTarget, SCHEMA_0_7, SceneEvaluation, TargetEvaluation,
@@ -34,13 +43,15 @@ use crate::{
 };
 use actingcommand_contract::ResourceDeclarationReason;
 use actingcommand_contract::candidate_projection::{
-    CANDIDATE_PROJECTION_MAX_CANDIDATES, CANDIDATE_PROJECTION_MAX_FEATURES,
-    CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PACKAGE, CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PAGE,
-    CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS, CandidateFeature, CandidateFeatureMap,
-    CandidateFrame, CandidateLayoutKind, CandidateProjection, CandidateProjectionError,
-    CandidateRecognitionEvidence, CandidateRecognitionInput, CandidateRecognitionSample,
-    CandidateRect, CandidateUnknownReason, INVALID_CANDIDATE_PROJECTION, ProjectedCandidate,
-    candidate_id, validate_candidate_feature_name, validate_candidate_layout_id,
+    CANDIDATE_PROJECTION_MAX_CANDIDATES, CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS,
+    CANDIDATE_PROJECTION_MAX_FEATURES, CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PACKAGE,
+    CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PAGE, CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS,
+    CandidateFeature, CandidateFeatureMap, CandidateFrame, CandidateLayoutKind,
+    CandidateProjection, CandidateProjectionError, CandidateRecognitionEvidence,
+    CandidateRecognitionInput, CandidateRecognitionSample, CandidateRect, CandidateUnknownReason,
+    INVALID_CANDIDATE_PROJECTION, NAME_BOX_BAND_HEIGHT_MIN, NAME_BOX_LINE_HEIGHT_MIN,
+    NAME_BOX_LINES_MAX, ProjectedCandidate, candidate_id, validate_candidate_feature_name,
+    validate_candidate_layout_id,
 };
 use actingcommand_contract::outcome::{Code, Outcome};
 use serde::{Deserialize, Serialize};
@@ -81,6 +92,10 @@ const LAYOUT_FIELDS: &[&str] = &[
     "unknown_identity",
     "sample_interval_ms",
     "shared_ocr",
+    // Workflow #503 LIST-B.
+    "identity_templates",
+    // Workflow #503 LIST-D.
+    LAYOUT_PROVIDER_EVALUATIONS,
 ];
 const FIXED_SLOTS_FIELDS: &[&str] = &[
     "id",
@@ -91,6 +106,8 @@ const FIXED_SLOTS_FIELDS: &[&str] = &[
     "unknown_identity",
     "sample_interval_ms",
     "shared_ocr",
+    // Workflow #503 LIST-D.
+    LAYOUT_PROVIDER_EVALUATIONS,
 ];
 const REPEATED_ANCHOR_FIELDS: &[&str] = &[
     "id",
@@ -106,7 +123,17 @@ const REPEATED_ANCHOR_FIELDS: &[&str] = &[
     "features",
     "unknown_identity",
     "sample_interval_ms",
+    // Workflow #463 SEL-2L.
+    "shared_ocr",
+    // Workflow #503 LIST-B: the pools of its picture identity features.
+    "identity_templates",
+    // Workflow #503 LIST-D: its own budget of OCR and NN evaluations, as a `fixed_slots` layout's.
+    LAYOUT_PROVIDER_EVALUATIONS,
 ];
+/// Workflow #503 LIST-D (`package` revision 31; `contracts/candidate-projection.md`, "Budgets"):
+/// the member of a layout of either kind that raises the OCR and NN evaluations one projection of
+/// it may perform.
+const LAYOUT_PROVIDER_EVALUATIONS: &str = "provider_evaluations";
 const FEATURE_FIELDS: &[&str] = &[
     "name",
     "value",
@@ -115,7 +142,11 @@ const FEATURE_FIELDS: &[&str] = &[
     "integer",
     "target",
     "offset",
+    // Workflow #503 LIST-B: where a picture identity of a `repeated_anchor` layout is scored.
+    "region",
 ];
+/// Workflow #503 LIST-B: the members of an entry of a layout's pool.
+const POOL_ENTRY_FIELDS: &[&str] = &["id", "variant", "other", "target_id"];
 /// Workflow #396 REC-8: the members of a layout's `shared_ocr`.
 const SHARED_OCR_FIELDS: &[&str] = &[
     "region",
@@ -127,9 +158,25 @@ const SHARED_OCR_FIELDS: &[&str] = &[
     "line_merge",
     // Workflow #428 CFL-2.
     "preprocess",
+    // Workflow #463 SEL-GRID G2.
+    "lines",
 ];
+/// Workflow #463 SEL-GRID G2: the members of a shared read's `lines`, and (OCR-BAND, `package`
+/// revision 42) its one optional member `band_height`.
+const SHARED_OCR_LINES_FIELDS: &[&str] = &["max", "line_height", "band_height"];
+/// The members of a shared read's `lines` it may leave out.
+const SHARED_OCR_LINES_OPTIONAL: &[&str] = &["band_height"];
 /// The longest OCR timeout a shared read declares, as for an OCR target.
 const MAX_SHARED_OCR_TIMEOUT_MS: u64 = 60_000;
+/// Workflow #506 S5: why a layout refuses an entry of an integer's `when_seen`
+/// ([`CandidateLayout::misplaced_seen_feature`]): it names no `passed` feature declared before the
+/// integer; (fix round 1) it names a check an earlier entry names; it names a check that reads the
+/// integer's own target at the same place, the very text it would stand beside.
+const SEEN_FEATURE_NOT_A_CHECK: &str = "a check that stands for a number is a passed feature of the same layout declared before the \
+     integer";
+const SEEN_FEATURE_REPEATED: &str = "a check that stands for a number is named by one entry only";
+const SEEN_FEATURE_OWN_TARGET: &str =
+    "a check that stands for a number reads another target than the integer's own text";
 
 /// One candidate layout of the pack's top-level `candidate_layouts` (schema `0.7`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -176,10 +223,23 @@ pub struct CandidateLayout {
     /// Required for multiple capture frames; one bounded interval between successive frames.
     #[serde(default)]
     pub sample_interval_ms: u16,
-    /// `fixed_slots`, Workflow #396 REC-8: one detection read the OCR targets of the slots and
-    /// features share.
+    /// `fixed_slots`, Workflow #396 REC-8, and (Workflow #463 SEL-2L) `repeated_anchor`: one
+    /// detection read the OCR targets of the slots and features share.
     #[serde(default)]
     pub shared_ocr: Option<CandidateSharedOcr>,
+    /// Workflow #503 LIST-B (`package` revision 29; `contracts/selection-graph.md`, "Rules";
+    /// `contracts/business-identity-consensus.md`, "A layout's pool"): `repeated_anchor` only:
+    /// the pool of each picture identity feature, by the feature's name, one for every instance
+    /// (not by slot), 1..=[`crate::MAX_LAYOUT_IDENTITY_TEMPLATES`] entries.
+    #[serde(default)]
+    pub identity_templates: BTreeMap<String, Vec<CandidatePoolTemplate>>,
+    /// Workflow #503 LIST-D (`package` revision 31; `contracts/candidate-projection.md`,
+    /// "Budgets"): either kind: the most OCR and NN evaluations one projection of this layout may
+    /// perform, 17..=[`CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS`]; absent,
+    /// [`CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS`]. Every reader takes it through
+    /// [`CandidateLayout::provider_evaluation_budget`].
+    #[serde(default)]
+    pub provider_evaluations: Option<u64>,
 }
 
 /// Workflow #396 REC-8: one OCR detection read of a `fixed_slots` layout. Every OCR target its
@@ -187,6 +247,9 @@ pub struct CandidateLayout {
 /// resolved for the sample, lies inside the read's region takes its text from the read: the
 /// blocks whose center lies in its region, in `(y, x)` order joined by line feeds, with the
 /// lowest of their confidences. Each frame's read is one provider call of the projection.
+/// Workflow #463 SEL-2L: of a `repeated_anchor` layout too, whose read covers its readable band:
+/// there every such target of an actionable instance takes its text from the read, its region
+/// placed at the instance, by the same rules.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateSharedOcr {
@@ -205,9 +268,41 @@ pub struct CandidateSharedOcr {
     /// absent means the frame itself.
     #[serde(default)]
     pub preprocess: Option<OcrPreprocess>,
+    /// Workflow #463 SEL-GRID G2 (`contracts/selection-graph.md`, "The lines of a name box"): the
+    /// lines the read's name boxes hold. With them the provider cuts a served block too tall for
+    /// one line into its lines before it recognizes it, and does not read one lower than half a
+    /// line; absent, every block is read as before.
+    #[serde(default)]
+    pub lines: Option<CandidateSharedLines>,
+}
+
+/// Workflow #463 SEL-GRID G2: a shared read's `lines`: its name boxes hold at most `max` lines (1 to
+/// 3) of `line_height` pixels of the package's base (at least 8). OCR-BAND (`package` revision 42;
+/// `contracts/selection-graph.md`, "A band of one line"): `band_height`, in the same pixels (8 to
+/// `line_height`), the middle rows of a served block of one line taller than it that the provider
+/// recognizes of it; absent, every block is read as without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateSharedLines {
+    pub max: u8,
+    pub line_height: u32,
+    #[serde(default)]
+    pub band_height: Option<u32>,
 }
 
 impl CandidateSharedOcr {
+    /// Workflow #463 SEL-GRID G2: the read's lines as the provider is given them: the declared
+    /// line height, in the package's base, is in the picture the provider is given, which is the
+    /// base (every frame is brought to it before recognition) or a chain's processed region of it
+    /// (moved, never scaled), as the name boxes are; so is (OCR-BAND) the declared band.
+    fn provider_lines(&self) -> Option<crate::OcrProviderLines> {
+        self.lines.map(|lines| crate::OcrProviderLines {
+            max: lines.max,
+            line_height: lines.line_height,
+            band_height: lines.band_height,
+        })
+    }
+
     /// Whether the read gives `target` its text: an OCR target without `locate` whose model,
     /// languages and (Workflow #428 CFL-2) chain are the read's, both without a chain or with
     /// equal chains. Its region decides whether it lies inside the read.
@@ -243,6 +338,23 @@ impl CandidateSharedOcr {
             _ => None,
         }
     }
+
+    /// Workflow #463 SEL-2L: whether the read covers `band`, a `repeated_anchor` layout's
+    /// readable band, or the whole of `coordinate_space` when the layout declares none:
+    /// `full_frame`, or a rectangle that holds it.
+    fn covers_band(
+        &self,
+        band: Option<PackRect>,
+        coordinate_space: Option<PackCoordinateSpace>,
+    ) -> bool {
+        match &self.region {
+            PackRegion::Keyword(value) if value == "full_frame" => true,
+            PackRegion::Rect(rect) => band
+                .or_else(|| coordinate_space.map(space_rect))
+                .is_some_and(|band| rect_is_within(band, *rect)),
+            _ => false,
+        }
+    }
 }
 
 /// The whole coordinate space as a rectangle.
@@ -258,7 +370,10 @@ fn space_rect(space: PackCoordinateSpace) -> PackRect {
 /// One frame's shared read: its blocks in the sorted order, each block's index in the provider's
 /// order, and the PP-OCR reports, which go with the first target the read serves. Workflow #428
 /// CFL-2: also its rectangle, the detector's count, and with a chain its evidence and processed
-/// region, from which each served target's evidence is counted.
+/// region, from which each served target's evidence is counted. Workflow #463 SEL-GRID G1: and the
+/// name boxes it was sent, in frame coordinates (empty: none, every detected block recognized).
+/// Workflow #463 SEL-GRID G2: with `lines`, each cut block carries its strips, and the served
+/// blocks below the floor, not read, are kept in frame coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct SharedTextRead {
     blocks: Vec<crate::OcrTextEvidence>,
@@ -268,6 +383,151 @@ pub(crate) struct SharedTextRead {
     detection: Option<crate::OcrProviderDetection>,
     preprocess: Option<OcrPreprocessEvidence>,
     processed: Option<std::sync::Arc<Vec<u8>>>,
+    name_boxes: Vec<PackRect>,
+    below_floor: Vec<PackRect>,
+}
+
+/// Workflow #463 SEL-GRID G2: what a read with lines answered beside its blocks: the lines it was
+/// given, each block's strips in the provider's order of its blocks, and the served blocks below
+/// the floor.
+struct ReadCuts {
+    lines: crate::OcrProviderLines,
+    strips: Vec<Vec<crate::OcrProviderTextBlock>>,
+    below_floor: Vec<PackRect>,
+}
+
+impl ReadCuts {
+    /// The strips and the blocks below the floor in frame coordinates, as `hand_over` moves a
+    /// block back ([`crate::ocr_preprocess::OcrHandOver::restored`]).
+    fn restored(
+        self,
+        hand_over: &crate::ocr_preprocess::OcrHandOver<'_>,
+    ) -> RecognitionPackResult<Self> {
+        let strips = self
+            .strips
+            .into_iter()
+            .map(|cut| {
+                cut.into_iter()
+                    .map(|strip| {
+                        Ok(crate::OcrProviderTextBlock {
+                            rect: hand_over.restored(strip.rect)?,
+                            ..strip
+                        })
+                    })
+                    .collect::<RecognitionPackResult<Vec<_>>>()
+            })
+            .collect::<RecognitionPackResult<Vec<_>>>()?;
+        let below_floor = self
+            .below_floor
+            .into_iter()
+            .map(|rect| hand_over.restored(rect))
+            .collect::<RecognitionPackResult<Vec<_>>>()?;
+        Ok(Self {
+            lines: self.lines,
+            strips,
+            below_floor,
+        })
+    }
+
+    /// Gives each cut block of `ocr` (its blocks sorted, `block_source_order` their places in the
+    /// provider's answer) its strips, and returns the blocks below the floor. A cut block's text
+    /// and confidence are its strips' by the one join and the one lowest confidence of a name box
+    /// ([`joined_text`], [`lowest_confidence`]): a block whose text or confidence is not, a strip
+    /// outside its block or before the strip above it, more strips than the lines, strips for
+    /// another number of blocks, or a block below the floor outside the read's rectangle `rect`
+    /// is the provider's invalid response.
+    fn apply(
+        self,
+        ocr: &mut crate::ValidatedOcrResult,
+        rect: PackRect,
+    ) -> RecognitionPackResult<Vec<PackRect>> {
+        if self.strips.len() != ocr.blocks.len() {
+            return Err(crate::invalid_provider_response(format!(
+                "OCR read with lines answered the strips of {} blocks for {} blocks",
+                self.strips.len(),
+                ocr.blocks.len()
+            )));
+        }
+        let mut strips = self.strips.into_iter().map(Some).collect::<Vec<_>>();
+        for (block, source) in ocr.blocks.iter_mut().zip(&ocr.block_source_order) {
+            let cut = strips
+                .get_mut(*source)
+                .and_then(Option::take)
+                .ok_or_else(|| {
+                    crate::invalid_provider_response(format!(
+                        "OCR block[{source}] of a read with lines has no strips of its own"
+                    ))
+                })?;
+            if cut.is_empty() {
+                continue;
+            }
+            let ordered = cut.windows(2).all(|pair| {
+                i64::from(pair[0].rect.y) + i64::from(pair[0].rect.height)
+                    <= i64::from(pair[1].rect.y)
+            });
+            if cut.len() > usize::from(self.lines.max)
+                || !ordered
+                || cut
+                    .iter()
+                    .any(|strip| !rect_is_within(strip.rect, block.rect))
+            {
+                return Err(crate::invalid_provider_response(format!(
+                    "OCR block[{source}] holds strips outside it, out of order or more than {} lines",
+                    self.lines.max
+                )));
+            }
+            let text = joined_text(
+                &cut.iter()
+                    .map(|strip| strip.text.as_str())
+                    .collect::<Vec<_>>(),
+            );
+            let confidence = lowest_confidence(cut.iter().map(|strip| strip.confidence));
+            if text != block.text || confidence != block.confidence {
+                return Err(crate::invalid_provider_response(format!(
+                    "OCR block[{source}] is not the text and confidence of its strips"
+                )));
+            }
+            block.strips = cut
+                .into_iter()
+                .map(|strip| crate::OcrStripEvidence {
+                    text: strip.text,
+                    rect: strip.rect,
+                    confidence: strip.confidence,
+                })
+                .collect();
+        }
+        if self
+            .below_floor
+            .iter()
+            .any(|floor| !rect_is_within(*floor, rect))
+        {
+            return Err(crate::invalid_provider_response(
+                "OCR block below the floor lies outside the shared read",
+            ));
+        }
+        Ok(self.below_floor)
+    }
+}
+
+/// Workflow #463 SEL-GRID G1: a frame's shared read as a layout makes it: the read, the layout's
+/// kind, and the name boxes the read serves on the frame, placed before its first call
+/// ([`SceneEvaluation::served_name_boxes`]); `None` sends the provider no box, so that it
+/// recognizes every detected block, as every shared read did before G1.
+#[derive(Clone, Copy)]
+struct SharedReadPlan<'p> {
+    shared: &'p CandidateSharedOcr,
+    kind: CandidateLayoutKind,
+    name_boxes: Option<&'p [PackRect]>,
+}
+
+/// Workflow #463 SEL-GRID G1: a target a frame's shared read serves, as
+/// [`SceneEvaluation::shared_target`] places it: the OCR target placed and sampled, the region it
+/// takes its blocks from and that region's evidence, and the read's rectangle.
+struct SharedTarget {
+    target: OcrTarget,
+    region: PackRect,
+    region_evidence: actingcommand_contract::OcrRegionEvidence,
+    shared_rect: PackRect,
 }
 
 /// How a `repeated_anchor` layout numbers its instances: `top_to_bottom` by (`y`, `x`),
@@ -319,9 +579,16 @@ pub struct CandidateFeatureDeclaration {
     pub target: Option<String>,
     #[serde(default)]
     pub offset: Option<PackPoint>,
+    /// Workflow #503 LIST-B (`package` revision 29): a picture identity feature of a
+    /// `repeated_anchor` layout only: the rectangle, relative to its instance's origin, in which
+    /// each picture of the layout's pool for the feature is scored. Its corner moves with the
+    /// instance as an `offset` does (scaled by the factor the anchor matched at), its size is
+    /// kept, and a sample's jitter shifts it.
+    #[serde(default)]
+    pub region: Option<PackRect>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateIntegerDeclaration {
     pub min: u64,
@@ -334,9 +601,33 @@ pub struct CandidateIntegerDeclaration {
     #[serde(default)]
     pub part: Option<ValueTestPart>,
     pub minimum_confidence_milli: u16,
+    /// Workflow #506 S5 (register §1.571; `package` revision 35): the number's dictionary, the
+    /// one a reading mark's value declares (its `words` first), applied after the trim and before
+    /// the parser. Absent, the text is parsed as before.
+    #[serde(default)]
+    pub dictionary: Option<actingcommand_contract::IntegerDictionary>,
+    /// Workflow #506 S5: 1..=4 checks of the same card that stand for a number, each a `passed`
+    /// feature of the layout declared before this one, judged in their order before the text is
+    /// read. Absent, the text is read as before.
+    #[serde(default)]
+    pub when_seen: Option<Vec<CandidateSeenFeature>>,
+}
+
+/// Workflow #506 S5 (register §1.571): one entry of an `ocr_integer` feature's `when_seen`: a
+/// `passed` feature of the same layout, by its name, and the number the feature is on a card whose
+/// check passed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateSeenFeature {
+    pub feature: String,
+    pub value: u64,
 }
 
 impl CandidateIntegerDeclaration {
+    /// The declaration's own rules; (Workflow #506 S5) its dictionary's
+    /// (`IntegerDictionary::refused_member`, `IntegerDictionary::refused_beside`) and the bounds
+    /// of its `when_seen`. Which feature an entry names is the layout's rule
+    /// ([`CandidateLayout::misplaced_seen_feature`]).
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.min > self.max
             || self.max > actingcommand_contract::MAX_RESOURCE_READING_VALUE
@@ -347,18 +638,65 @@ impl CandidateIntegerDeclaration {
             && self.format != actingcommand_contract::OcrUnsignedIntegerFormat::CurrentCapacity
         {
             Err("part is declared only with format current_capacity")
+        } else if self
+            .dictionary
+            .as_ref()
+            .is_some_and(|dictionary| dictionary.refused_member().is_some())
+        {
+            Err(
+                "a dictionary declares 1..=32 confusions of one character to one ASCII digit, \
+                 none repeated, affixes of 1..=64 bytes, digits within 1..=20 and 1..=16 words of \
+                 1..=64 bytes, none repeated and none with a blank at either end",
+            )
+        } else if self.dictionary.as_ref().is_some_and(|dictionary| {
+            dictionary
+                .refused_beside(self.format, (self.min, self.max))
+                .is_some()
+        }) {
+            Err(
+                "a word stands for a number within min..=max, its text one the format does not \
+                 read as a number, never beside format current_capacity or clock_hms",
+            )
+        } else if self.when_seen.as_deref().is_some_and(|seen| {
+            !(1..=actingcommand_contract::MAX_WHEN_SEEN).contains(&seen.len())
+                || !self.format.admits_stand_in()
+                || seen
+                    .iter()
+                    .any(|entry| !(self.min..=self.max).contains(&entry.value))
+        }) {
+            Err(
+                "when_seen names 1..=4 checks, each for a number within min..=max, never beside \
+                 format current_capacity or clock_hms",
+            )
         } else {
             Ok(())
         }
     }
 
-    /// Parses an already-trimmed text: the declared part, checked against `min..=max`.
+    /// Parses an already-trimmed text: (Workflow #506 S5) a declared word first, its number
+    /// checked against `min..=max`; else the declared dictionary, then the declared part, checked
+    /// against `min..=max`.
     fn parse(&self, text: &str) -> Result<u64, actingcommand_contract::OcrFieldReason> {
+        if let Some(value) = self
+            .dictionary
+            .as_ref()
+            .and_then(|dictionary| dictionary.word_value(text))
+        {
+            return if (self.min..=self.max).contains(&value) {
+                Ok(value)
+            } else {
+                Err(actingcommand_contract::OcrFieldReason::OutOfRange)
+            };
+        }
+        let text = match &self.dictionary {
+            Some(dictionary) => dictionary.apply(text)?,
+            None => std::borrow::Cow::Borrowed(text),
+        };
         match self.part {
             Some(ValueTestPart::Capacity) => {
                 let capacity = self
                     .format
-                    .parse_parts(text)?
+                    .parse_parts(&text)?
                     .capacity
                     .ok_or(actingcommand_contract::OcrFieldReason::InvalidInteger)?;
                 if (self.min..=self.max).contains(&capacity) {
@@ -367,7 +705,7 @@ impl CandidateIntegerDeclaration {
                     Err(actingcommand_contract::OcrFieldReason::OutOfRange)
                 }
             }
-            Some(ValueTestPart::Current) | None => self.format.parse(text, self.min, self.max),
+            Some(ValueTestPart::Current) | None => self.format.parse(&text, self.min, self.max),
         }
     }
 }
@@ -605,7 +943,84 @@ impl SceneEvaluation<'_> {
             Instant,
         ) -> Result<(), CandidateProjectionFailure>,
     ) -> Result<(CandidateProjection, Vec<PackPoint>), CandidateProjectionFailure> {
-        let evaluator = self.evaluator;
+        self.project_candidates_judged_with_samples(layout_id, scenes, record)
+            .map(|(projection, origins, _)| (projection, origins))
+    }
+
+    /// Workflow #503 LIST-B (`contracts/candidate-projection.md`, "Generation"; `contracts/
+    /// business-identity-consensus.md`, "A layout's pool"): [`Self::project_candidates_placed_with_
+    /// samples`], and beside the projection what the identity mapping judged of each read of a
+    /// `repeated_anchor` layout's picture pool, with the pool's evaluations in aggregate
+    /// ([`CandidatePoolJudgements`]). The projection is the same one; the judgements enter no hash
+    /// and no record. Every other projection of this layout drops them.
+    pub fn project_candidates_judged_with_samples(
+        &self,
+        layout_id: &str,
+        scenes: &[&crate::Scene],
+        record: &mut impl FnMut(
+            &str,
+            &RecognitionPackResult<TargetEvaluation>,
+            Instant,
+            Instant,
+        ) -> Result<(), CandidateProjectionFailure>,
+    ) -> Result<JudgedProjection, CandidateProjectionFailure> {
+        let mut judged = CandidatePoolJudgements::default();
+        let (projection, origins) =
+            self.project_reading(layout_id, scenes, record, None, &mut judged)?;
+        Ok((projection, origins, judged))
+    }
+
+    /// Workflow #503 LIST-B: [`Self::project_candidates_placed`] with what the identity mapping
+    /// judged of each read of a layout's picture pool ([`Self::project_candidates_judged_with_
+    /// samples`] on this context's scene, recording nothing).
+    pub fn project_candidates_judged(
+        &self,
+        layout_id: &str,
+    ) -> Result<JudgedProjection, CandidateProjectionFailure> {
+        self.project_candidates_judged_with_samples(layout_id, &[self.scene], &mut |_, _, _, _| {
+            Ok(())
+        })
+    }
+
+    /// Workflow #463 SEL-GRID G2 (`contracts/lab-recording.md`, the refusal `select_name_unread`):
+    /// [`Self::project_candidates`] on this context's scene, and beside the projection what the
+    /// OCR read of each actionable instance's identity feature saw ([`CandidateNameRead`]), in the
+    /// order the projection reads them. The projection is the same one, byte for byte; the reads
+    /// enter no hash and no record.
+    pub fn project_candidates_read(
+        &self,
+        layout_id: &str,
+    ) -> Result<(CandidateProjection, Vec<CandidateNameRead>), CandidateProjectionFailure> {
+        let mut reads = Vec::new();
+        let (projection, _) = self.project_reading(
+            layout_id,
+            &[self.scene],
+            &mut |_, _, _, _| Ok(()),
+            Some(&mut reads),
+            &mut CandidatePoolJudgements::default(),
+        )?;
+        Ok((projection, reads))
+    }
+
+    /// [`Self::project_candidates_placed_with_samples`], and (Workflow #463 SEL-GRID G2) into
+    /// `reads`, when given, what the OCR read of each actionable instance's identity feature saw.
+    /// Only the Lab's dry run gives it ([`Self::project_candidates_read`]); every other projection
+    /// passes `None` and makes no name read, maps no cause and copies nothing. Workflow #503
+    /// LIST-B: into `judged`, what the mapping judged of each read of a layout's picture pool.
+    fn project_reading(
+        &self,
+        layout_id: &str,
+        scenes: &[&crate::Scene],
+        record: &mut impl FnMut(
+            &str,
+            &RecognitionPackResult<TargetEvaluation>,
+            Instant,
+            Instant,
+        ) -> Result<(), CandidateProjectionFailure>,
+        mut reads: Option<&mut Vec<CandidateNameRead>>,
+        judged: &mut CandidatePoolJudgements,
+    ) -> Result<(CandidateProjection, Vec<PackPoint>), CandidateProjectionFailure> {
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         let layout = evaluator.candidate_layout(layout_id).ok_or_else(|| {
             CandidateProjectionFailure::new(
                 CANDIDATE_LAYOUT_UNKNOWN,
@@ -682,11 +1097,14 @@ impl SceneEvaluation<'_> {
             evaluator.pack.coordinate_space,
             |target_id| evaluator.target(target_id).ok(),
         );
-        if provider > CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS {
+        // Workflow #503 LIST-D: the layout's own budget, else the contract's.
+        let budget = layout.provider_evaluation_budget();
+        let one = provider.for_instances(1);
+        if one > budget {
             return Err(CandidateProjectionError::budget_exceeded(
                 "provider_evaluations",
                 format!(
-                    "layout '{layout_id}' needs {provider} OCR and NN evaluations above the {CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS}-evaluation budget"
+                    "layout '{layout_id}' needs {one} OCR and NN evaluations above the {budget}-evaluation budget"
                 ),
             )
             .into());
@@ -734,19 +1152,19 @@ impl SceneEvaluation<'_> {
                 .collect::<Vec<_>>(),
             CandidateLayoutKind::RepeatedAnchor => {
                 let instances = self.anchor_instances(layout)?;
-                // `provider` counts one instance; each actionable instance repeats it.
-                let needed = provider.saturating_mul(
+                // `provider` counts one instance's own evaluations, which each actionable instance
+                // repeats; Workflow #463 SEL-2L: the shared read is called once a frame, whatever
+                // the instances.
+                let needed = provider.for_instances(
                     instances
                         .iter()
                         .filter(|instance| instance.actionable)
                         .count(),
                 );
-                if needed > CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS {
+                if needed > budget {
                     return Err(CandidateProjectionError::budget_exceeded(
                         "provider_evaluations",
-                        format!(
-                            "layout_id={layout_id} count={needed} limit_count={CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS}"
-                        ),
+                        format!("layout_id={layout_id} count={needed} limit_count={budget}"),
                     )
                     .into());
                 }
@@ -756,6 +1174,18 @@ impl SceneEvaluation<'_> {
         let mut evaluations = BTreeMap::<SampleKey, TargetEvaluation>::new();
         // Workflow #396 REC-8: the layout's shared read, once per frame.
         let mut shared_reads = BTreeMap::<u8, RecognitionPackResult<SharedTextRead>>::new();
+        // Workflow #463 SEL-GRID G1: before any read, the name boxes each frame's read serves; a
+        // region depends on its frame alone, so each frame's context places them.
+        let name_boxes = match &layout.shared_ocr {
+            None => Vec::new(),
+            Some(shared) => contexts
+                .iter()
+                .zip(0_u8..)
+                .map(|(context, frame)| {
+                    context.served_name_boxes(layout, shared, &instances, frame)
+                })
+                .collect::<Vec<_>>(),
+        };
         let mut evidence = Vec::new();
         let mut candidates = Vec::with_capacity(instances.len());
         for (index, instance) in instances.iter().enumerate() {
@@ -768,9 +1198,39 @@ impl SceneEvaluation<'_> {
             let mut features = CandidateFeatureMap::new();
             // An instance that is not actionable carries no features.
             for feature in layout.features.iter().filter(|_| instance.actionable) {
+                // Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that
+                // stands for a number"): an integer whose check of this card, judged before it,
+                // passed is the number that check stands for, at the check's confidence; its text
+                // is not read, and its evidence's one sample takes the check's value as its input.
+                if let Some((check, value)) = seen_integer(feature, &features) {
+                    let frame_index = scenes
+                        .iter()
+                        .position(|scene| std::ptr::eq(*scene, self.scene))
+                        .unwrap_or(scenes.len().saturating_sub(1));
+                    evidence.push(CandidateRecognitionEvidence {
+                        candidate_id: candidate_id(&layout.id, instance_index)?,
+                        feature: feature.name.clone(),
+                        samples: vec![CandidateRecognitionSample {
+                            frame_index: u8::try_from(frame_index).unwrap_or(u8::MAX),
+                            frame_rgb8_sha256: frame_hashes
+                                .as_ref()
+                                .and_then(|hashes| hashes.get(frame_index))
+                                .cloned()
+                                .unwrap_or_default(),
+                            input: CandidateRecognitionInput::Scalar { value: Some(check) },
+                            value: value.clone(),
+                        }],
+                    });
+                    features.insert(feature.name.clone(), value);
+                    continue;
+                }
                 let samples = layout.feature_samples(feature);
                 let placement =
                     layout.feature_placement(feature, instance.origin, instance.scale_milli)?;
+                // Workflow #503 LIST-B: a picture identity read from the layout's pool, judged
+                // beside the projection (`judged`); its scores go nowhere else.
+                let pooled = layout.layout_pool(feature);
+                let mut pictures = Vec::new();
                 let mut observed = Vec::with_capacity(samples.len());
                 for sample in &samples {
                     let mut evaluate = |target_id: &str,
@@ -787,19 +1247,38 @@ impl SceneEvaluation<'_> {
                         let started = Instant::now();
                         let frame_index = usize::from(sample.frame);
                         let in_frame = std::ptr::eq(scenes[frame_index], self.scene);
-                        // Workflow #396 REC-8: a target inside the shared read takes its blocks.
+                        // Workflow #396 REC-8: a target inside the shared read takes its blocks;
+                        // Workflow #463 SEL-2L: on a `repeated_anchor` layout, every target the
+                        // read gives text to. Workflow #463 SEL-GRID G1: the read is sent the
+                        // name boxes it serves on the sample's frame.
                         let shared = match &layout.shared_ocr {
                             None => Ok(None),
-                            Some(shared) if in_frame => {
-                                self.shared_text(shared, target_id, at, *sample, &mut shared_reads)
+                            Some(shared) => {
+                                let plan = SharedReadPlan {
+                                    shared,
+                                    kind: layout.kind,
+                                    name_boxes: name_boxes
+                                        .get(frame_index)
+                                        .and_then(Option::as_deref),
+                                };
+                                if in_frame {
+                                    self.layout_shared_text(
+                                        plan,
+                                        target_id,
+                                        at,
+                                        *sample,
+                                        &mut shared_reads,
+                                    )
+                                } else {
+                                    contexts[frame_index].layout_shared_text(
+                                        plan,
+                                        target_id,
+                                        at,
+                                        *sample,
+                                        &mut shared_reads,
+                                    )
+                                }
                             }
-                            Some(shared) => contexts[frame_index].shared_text(
-                                shared,
-                                target_id,
-                                at,
-                                *sample,
-                                &mut shared_reads,
-                            ),
                         };
                         let mut result = match (shared, at) {
                             (Err(error), _) => Err(error),
@@ -828,37 +1307,14 @@ impl SceneEvaluation<'_> {
                         };
                         let ended = Instant::now();
                         if let Some(hashes) = &frame_hashes {
-                            let sample_data =
-                                actingcommand_contract::TaskDiagnosticSampleData {
-                                    frame_index: sample.frame,
-                                    frame_rgb8_sha256: hashes[usize::from(sample.frame)]
-                                        .clone(),
-                                    dx: sample.dx,
-                                    dy: sample.dy,
-                                    template_metric: matches!(
-                                        evaluator.target(target_id),
-                                        Ok(RecognitionTarget::Template(_))
-                                    )
-                                    .then(|| {
-                                        match sample
-                                            .template_metric
-                                            .unwrap_or(evaluator.pack.defaults.match_metric)
-                                        {
-                                            crate::RecognitionMatchMetric::CcorrNormed => {
-                                                "ccorr_normed"
-                                            }
-                                            crate::RecognitionMatchMetric::CcoeffNormed => {
-                                                "ccoeff_normed"
-                                            }
-                                        }
-                                        .to_owned()
-                                    }),
-                                    elapsed_us: u64::try_from(
-                                        ended.duration_since(started).as_micros(),
-                                    )
-                                    .unwrap_or(u64::MAX),
-                                    passed: result.as_ref().ok().map(|value| value.passed),
-                                };
+                            let sample_data = diagnostic_sample(
+                                evaluator,
+                                *sample,
+                                hashes,
+                                target_id,
+                                (started, ended),
+                                result.as_ref().ok().map(|value| value.passed),
+                            );
                             match &mut result {
                                 Ok(value) => value.sampling = Some(actingcommand_contract::TaskDiagnosticSamplingData::Sample { sample: sample_data }),
                                 Err(error) => error.sample = Some(Box::new(sample_data)),
@@ -891,6 +1347,66 @@ impl SceneEvaluation<'_> {
                         (
                             Some(value.clone()),
                             CandidateRecognitionInput::Scalar { value: Some(value) },
+                        )
+                    } else if let Some((identity, pool)) = pooled {
+                        // Workflow #503 LIST-B: every picture of the layout's pool scored in the
+                        // feature's region at this instance, then judged once by the mapping. A
+                        // successful evaluation writes no row of its own (the pool's evaluations
+                        // count in aggregate, `judged`'s timing); a failed one is recorded as any
+                        // failed evaluation is, and fails the projection.
+                        let frame_index = usize::from(sample.frame);
+                        let in_frame = std::ptr::eq(scenes[frame_index], self.scene);
+                        let region = layout.pool_region(
+                            feature,
+                            instance.origin,
+                            instance.scale_milli,
+                            *sample,
+                        )?;
+                        let mut scores = Vec::with_capacity(pool.len());
+                        for entry in pool {
+                            let started = Instant::now();
+                            let result = if in_frame {
+                                self.evaluate_pool_entry(&entry.target_id, region, *sample)
+                            } else {
+                                contexts[frame_index].evaluate_pool_entry(
+                                    &entry.target_id,
+                                    region,
+                                    *sample,
+                                )
+                            };
+                            let ended = Instant::now();
+                            let evaluation = match result {
+                                Ok(evaluation) => evaluation,
+                                Err(mut error) => {
+                                    if let Some(hashes) = &frame_hashes {
+                                        error.sample = Some(Box::new(diagnostic_sample(
+                                            evaluator,
+                                            *sample,
+                                            hashes,
+                                            &entry.target_id,
+                                            (started, ended),
+                                            None,
+                                        )));
+                                    }
+                                    record(&entry.target_id, &Err(error.clone()), started, ended)?;
+                                    return Err(CandidateProjectionFailure::feature(
+                                        &entry.target_id,
+                                        error,
+                                    ));
+                                }
+                            };
+                            let timing = judged.timing(&feature.name, pool.len(), started);
+                            timing.evaluations = timing.evaluations.saturating_add(1);
+                            timing.elapsed = timing
+                                .elapsed
+                                .saturating_add(ended.saturating_duration_since(started));
+                            scores.push(pool_score(evaluator, &entry.target_id, &evaluation)?);
+                        }
+                        let (value, reading) = identity.read_pool(pool, &scores);
+                        pictures.push(reading);
+                        (
+                            Some(value),
+                            CandidateRecognitionInput::Scalar { value: None },
                         )
                     } else if let Some(identity) = &feature.identity
                         && matches!(
@@ -937,6 +1453,18 @@ impl SceneEvaluation<'_> {
                     }) {
                         let evaluation = evaluate(target_id, placement)?;
                         let value = feature_value(feature, &evaluation)?;
+                        // Workflow #463 SEL-GRID G2: what the identity's read saw, for a select's
+                        // refusal, only when the Lab's dry run asks; nothing of the projection
+                        // depends on it.
+                        if let (Some(name_reads), Some(identity), Some(ocr)) =
+                            (reads.as_mut(), &feature.identity, evaluation.ocr.as_deref())
+                        {
+                            name_reads.push(name_read(
+                                (instance_index, feature.name.as_str(), sample.frame),
+                                identity,
+                                ocr,
+                            ));
+                        }
                         let input = if feature.identity.is_some() || feature.integer.is_some() {
                             let ocr = evaluation.ocr.as_deref().ok_or_else(|| {
                                 CandidateProjectionFailure::unmeasurable(
@@ -1000,7 +1528,16 @@ impl SceneEvaluation<'_> {
                             .map(CandidateIdentityDeclaration::source);
                     }
                     features.insert(feature.name.clone(), value);
-                    if feature.consensus.is_some()
+                    // Workflow #503 LIST-B: a feature of a layout's pool carries no evidence in
+                    // the projection (its scores stay beside it, judged once); every other
+                    // feature carries what it carried.
+                    if pooled.is_some() {
+                        judged.read(
+                            candidate_id(&layout.id, instance_index)?,
+                            &feature.name,
+                            pictures,
+                        );
+                    } else if feature.consensus.is_some()
                         || feature.identity.is_some()
                         || feature.integer.is_some()
                     {
@@ -1065,7 +1602,7 @@ impl SceneEvaluation<'_> {
                 "recognition sample deadline exceeded before target evaluation",
             ));
         }
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         evaluator.validate_coordinate_space(self.scene)?;
         let RecognitionTarget::Template(target) = evaluator.target(target_id)? else {
             return Err(RecognitionPackError::fatal(format!(
@@ -1092,21 +1629,12 @@ impl SceneEvaluation<'_> {
                 }
             },
         };
-        let template_png = evaluator
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = evaluator.read_template(target)?;
         let region = target_region(&target.id, &target.region)?;
-        let threshold = target
-            .threshold
-            .unwrap_or(evaluator.pack.defaults.template_threshold);
+        let threshold = evaluator.pack.template_threshold(target);
+        // #479 TPL-ALLOW: every position is accepted at the bar the instance's allowance lowered.
+        let allowance = evaluator.template_allowance;
         let scene = self.scene;
         // Workflow #404 FS-1: the anchor's mask and factors, as every exact search reads them.
         let mask = crate::template_mask::scored_mask(&evaluator.pack.schema_version, target);
@@ -1118,7 +1646,7 @@ impl SceneEvaluation<'_> {
                 evaluator.default_match_metric(),
                 mask,
                 &factors,
-                threshold,
+                allowance.bar(threshold),
                 suppress_iou_milli,
                 |candidate| {
                     if !relative {
@@ -1153,6 +1681,9 @@ impl SceneEvaluation<'_> {
                         threshold,
                         scale_milli: target.scales.as_ref().map(|_| found.scale_milli),
                         luma: None,
+                        allowance: allowance.evidence(found.matched.score, threshold),
+                        // Workflow #392 RM-1: an enumeration is not compared a second time.
+                        smoothed: None,
                     })
                     .collect(),
             ),
@@ -1264,7 +1795,7 @@ impl SceneEvaluation<'_> {
         origin: PackPoint,
         sample: CandidateSampleVariant,
     ) -> RecognitionPackResult<TargetEvaluation> {
-        let evaluator = self.evaluator;
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
         let target = evaluator.target(target_id)?;
         let provider_ms = match target {
             RecognitionTarget::Ocr(target) => target.timeout_ms,
@@ -1287,57 +1818,7 @@ impl SceneEvaluation<'_> {
                         "template target '{target_id}' read at an offset has no rectangle region"
                     )));
                 };
-                let overridden;
-                let evaluator = match sample.template_metric {
-                    Some(metric) if metric != evaluator.pack.defaults.match_metric => {
-                        let mut copy = evaluator.clone();
-                        copy.pack.defaults.match_metric = metric;
-                        overridden = copy;
-                        &overridden
-                    }
-                    _ => evaluator,
-                };
-                let row = evaluator
-                    .evaluate_template_regions(self.scene, target_id, &[*region])?
-                    .rows
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| {
-                        RecognitionPackError::fatal(format!(
-                            "template target '{target_id}' region evaluation returned no row"
-                        ))
-                    })?;
-                let template_ok = row.normalized_score >= row.threshold;
-                let color_ok = row
-                    .color
-                    .is_none_or(|color| color.distance <= color.max_distance);
-                Ok(TargetEvaluation {
-                    id: target_id.to_owned(),
-                    kind: TargetKind::Template,
-                    passed: row.passed,
-                    template: Some(TemplateEvaluation {
-                        x: row.matched_rect.x,
-                        y: row.matched_rect.y,
-                        width: row.matched_rect.width,
-                        height: row.matched_rect.height,
-                        raw_score: row.raw_score,
-                        score: row.normalized_score,
-                        threshold: row.threshold,
-                        scale_milli: None,
-                        luma: None,
-                    }),
-                    color: row.color,
-                    ocr: None,
-                    nn: None,
-                    color_digest: None,
-                    composite: None,
-                    value_test: None,
-                    failure: None,
-                    uniqueness: None,
-                    message: template_message(template_ok, color_ok),
-                    sampling: None,
-                    sample_evaluations: Vec::new(),
-                })
+                self.evaluate_template_in(target_id, *region, sample.template_metric)
             }
             RecognitionTarget::Ocr(moved) => evaluator.evaluate_ocr(self, moved),
             RecognitionTarget::Color(moved) => evaluator.evaluate_color(self.scene, moved),
@@ -1350,23 +1831,89 @@ impl SceneEvaluation<'_> {
         }
     }
 
-    /// Workflow #396 REC-8: the evaluation of `target_id` from the layout's shared read of this
-    /// frame, when `target_id` is an OCR target the read gives text to and its region, moved to
-    /// `placement` and shifted by the sample, lies inside the read's region; `None` for any
-    /// other target, which reads on its own. The frame's read calls the provider once; its
-    /// result, an error too, is kept in `reads` under the sample's frame.
-    pub(crate) fn shared_text(
+    /// The template target `target_id` matched in `region` of this context's scene through
+    /// [`RecognitionEvaluator::evaluate_template_regions`], with the sample's template metric
+    /// `metric` when it declares one: the target's image and, when it declares one, its
+    /// `template_relative` colour check at the match. Workflow #503 LIST-B: the one evaluation of
+    /// a target read at an offset ([`Self::evaluate_placed`]) and of a layout pool's entry
+    /// ([`Self::evaluate_pool_entry`]).
+    fn evaluate_template_in(
         &self,
-        shared: &CandidateSharedOcr,
         target_id: &str,
-        placement: Option<PackPoint>,
+        region: PackRect,
+        metric: Option<crate::RecognitionMatchMetric>,
+    ) -> RecognitionPackResult<TargetEvaluation> {
+        let evaluator: &RecognitionEvaluator = &self.evaluator;
+        let overridden;
+        let evaluator = match metric {
+            Some(metric) if metric != evaluator.pack.defaults.match_metric => {
+                let mut copy = evaluator.clone();
+                copy.pack.defaults.match_metric = metric;
+                overridden = copy;
+                &overridden
+            }
+            _ => evaluator,
+        };
+        let row = evaluator
+            .evaluate_template_regions(self.scene, target_id, &[region])?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                RecognitionPackError::fatal(format!(
+                    "template target '{target_id}' region evaluation returned no row"
+                ))
+            })?;
+        // #479 TPL-ALLOW: the row was judged under the evaluator's allowance, and so is this.
+        let allowance = evaluator.template_allowance;
+        let template_ok = allowance.admits(row.normalized_score, row.threshold);
+        let color_ok = row
+            .color
+            .is_none_or(|color| color.distance <= color.max_distance);
+        Ok(TargetEvaluation {
+            id: target_id.to_owned(),
+            kind: TargetKind::Template,
+            passed: row.passed,
+            template: Some(TemplateEvaluation {
+                x: row.matched_rect.x,
+                y: row.matched_rect.y,
+                width: row.matched_rect.width,
+                height: row.matched_rect.height,
+                raw_score: row.raw_score,
+                score: row.normalized_score,
+                threshold: row.threshold,
+                scale_milli: None,
+                luma: None,
+                allowance: allowance.evidence(row.normalized_score, row.threshold),
+                // Workflow #392 RM-1: a region batch is not compared a second time.
+                smoothed: None,
+            }),
+            color: row.color,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            composite: None,
+            value_test: None,
+            failure: None,
+            uniqueness: None,
+            message: template_message(template_ok, color_ok),
+            sampling: None,
+            sample_evaluations: Vec::new(),
+        })
+    }
+
+    /// Workflow #503 LIST-B (`contracts/business-identity-consensus.md`, "A layout's pool"): one
+    /// entry of a layout's pool, the template target `target_id`, scored in `region` (the
+    /// feature's region placed at an instance and shifted by the sample's jitter) with the
+    /// sample's template metric. Of the target its image is used and its colour check, which must
+    /// be `template_relative`; its own region, the search region it declares, is not. Refused
+    /// past the sample's deadline, as every evaluation of a projection is.
+    fn evaluate_pool_entry(
+        &self,
+        target_id: &str,
+        region: PackRect,
         sample: CandidateSampleVariant,
-        reads: &mut BTreeMap<u8, RecognitionPackResult<SharedTextRead>>,
-    ) -> RecognitionPackResult<Option<TargetEvaluation>> {
-        let declared = self.evaluator.target(target_id)?;
-        if !matches!(declared, RecognitionTarget::Ocr(target) if shared.reads_text_of(target)) {
-            return Ok(None);
-        }
+    ) -> RecognitionPackResult<TargetEvaluation> {
         if self
             .sample_deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
@@ -1375,24 +1922,81 @@ impl SceneEvaluation<'_> {
                 "recognition sample deadline exceeded before target evaluation",
             ));
         }
-        let placed = match placement {
-            Some(origin) => placed_target(declared, origin)?,
-            None => declared.clone(),
-        };
-        let RecognitionTarget::Ocr(target) = sample.target(&placed)? else {
-            return Err(RecognitionPackError::fatal(format!(
-                "OCR target '{target_id}' changed its kind when sampled"
-            )));
-        };
-        let (region, region_evidence) = self.ocr_region(&target)?;
-        let shared_rect = provider_region(self.scene, target_id, &shared.region)?;
-        if !rect_is_within(region, shared_rect) {
+        self.evaluate_template_in(target_id, region, sample.template_metric)
+    }
+
+    /// Workflow #396 REC-8: `layout_shared_text` of a `fixed_slots` layout's read, sent no name
+    /// box (Workflow #463 SEL-GRID G1), as every shared read was before G1.
+    #[cfg(test)]
+    pub(crate) fn shared_text(
+        &self,
+        shared: &CandidateSharedOcr,
+        target_id: &str,
+        placement: Option<PackPoint>,
+        sample: CandidateSampleVariant,
+        reads: &mut BTreeMap<u8, RecognitionPackResult<SharedTextRead>>,
+    ) -> RecognitionPackResult<Option<TargetEvaluation>> {
+        self.layout_shared_text(
+            SharedReadPlan {
+                shared,
+                kind: CandidateLayoutKind::FixedSlots,
+                name_boxes: None,
+            },
+            target_id,
+            placement,
+            sample,
+            reads,
+        )
+    }
+
+    /// Workflow #396 REC-8: the evaluation of `target_id` from the shared read of this frame of a
+    /// layout of `plan.kind`, when `target_id` is an OCR target the read gives text to and its
+    /// region, moved to `placement` and shifted by the sample, lies inside the read's region;
+    /// `None` for any other target, which reads on its own. The frame's read calls the provider
+    /// once; its result, an error too, is kept in `reads` under the sample's frame. Workflow #463
+    /// SEL-2L: on a `repeated_anchor` layout, whose read covers its readable band
+    /// (`validate_shared_ocr`) and whose features are read only on an instance inside the band,
+    /// every target the read gives text to takes it from the read, so no instance falls back to a
+    /// read of its own (a region placed at a scaled match may reach past the band, where the read
+    /// holds no block); the blocks it takes, their order, their joining and their confidence are a
+    /// slot's. Workflow #463 SEL-GRID G1: the frame's read is sent `plan.name_boxes`, the regions
+    /// of every target it serves on the frame, and a target whose region is not among the boxes a
+    /// read was sent fails loud, since the read recognized no block outside them.
+    fn layout_shared_text(
+        &self,
+        plan: SharedReadPlan<'_>,
+        target_id: &str,
+        placement: Option<PackPoint>,
+        sample: CandidateSampleVariant,
+        reads: &mut BTreeMap<u8, RecognitionPackResult<SharedTextRead>>,
+    ) -> RecognitionPackResult<Option<TargetEvaluation>> {
+        let shared = plan.shared;
+        let Some(declared) = self.served_target(shared, target_id)? else {
             return Ok(None);
+        };
+        if self
+            .sample_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Err(RecognitionPackError::fatal(
+                "recognition sample deadline exceeded before target evaluation",
+            ));
         }
+        let Some(SharedTarget {
+            target,
+            region,
+            region_evidence,
+            shared_rect,
+        }) = self.shared_target(plan.kind, shared, declared, target_id, placement, sample)?
+        else {
+            return Ok(None);
+        };
         let first = !reads.contains_key(&sample.frame);
         let read = reads
             .entry(sample.frame)
-            .or_insert_with(|| self.read_shared_text(shared, shared_rect, target_id))
+            .or_insert_with(|| {
+                self.read_shared_text(shared, shared_rect, target_id, plan.name_boxes)
+            })
             .clone();
         let mut read = match read {
             Ok(read) => read,
@@ -1403,6 +2007,13 @@ impl SceneEvaluation<'_> {
                 return Err(error.with_region(&region_evidence));
             }
         };
+        if !read.name_boxes.is_empty() && !read.name_boxes.contains(&region) {
+            return Err(RecognitionPackError::fatal(format!(
+                "the shared read of frame {} was not sent the name box of target '{target_id}'",
+                sample.frame
+            ))
+            .with_region(&region_evidence));
+        }
         if !first {
             read.diagnostics = Vec::new();
         }
@@ -1425,6 +2036,7 @@ impl SceneEvaluation<'_> {
             rect: read.rect,
             detected: read.detection.map(|detection| detection.detected),
             limit: read.detection.map(|detection| detection.limit),
+            served: read.detection.and_then(|detection| detection.served),
             kept_milli: read.preprocess.as_ref().map(|evidence| evidence.kept_milli),
             threshold_value: read
                 .preprocess
@@ -1437,17 +2049,21 @@ impl SceneEvaluation<'_> {
             .zip(read.source_order)
             .filter(|(block, _)| center_is_within(block.rect, region))
             .unzip();
-        let text = blocks
+        // Workflow #463 SEL-GRID G2: the served blocks below the floor that the region holds, by
+        // the same rule; in no text.
+        let below_floor = read
+            .below_floor
             .iter()
-            .map(|block| block.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        // The lowest confidence of the blocks; none without blocks or when one has none.
-        let confidence = blocks
-            .iter()
-            .map(|block| block.confidence)
-            .reduce(|lowest, confidence| lowest.zip(confidence).map(|(a, b)| a.min(b)))
-            .flatten();
+            .copied()
+            .filter(|rect| center_is_within(*rect, region))
+            .collect::<Vec<_>>();
+        let text = joined_text(
+            &blocks
+                .iter()
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+        );
+        let confidence = lowest_confidence(blocks.iter().map(|block| block.confidence));
         let (matched_expected, passed, message) = ocr_verdict(&target, &text, confidence);
         Ok(Some(TargetEvaluation {
             id: target_id.to_owned(),
@@ -1468,6 +2084,7 @@ impl SceneEvaluation<'_> {
                 located: None,
                 preprocess,
                 shared_read: Some(shared_read),
+                below_floor,
             })),
             nn: None,
             color_digest: None,
@@ -1484,11 +2101,16 @@ impl SceneEvaluation<'_> {
     /// Workflow #396 REC-8: the one provider call of a shared read on this frame, for the
     /// target `served` it serves first. A read whose detector found more boxes than the model
     /// folder's `max_boxes` fails with `text_read_blocks_truncated`: a slot may lack its blocks.
+    /// Workflow #463 SEL-GRID G1: the read is sent `name_boxes`, in the picture the provider is
+    /// given (the hand-over's conversion), and the provider recognizes and counts only the blocks
+    /// that lie in one; the read then fails only when those blocks are more than `max_boxes`, and
+    /// the outcome names their number as `requested` beside the detected `count`.
     fn read_shared_text(
         &self,
         shared: &CandidateSharedOcr,
         rect: PackRect,
         served: &str,
+        name_boxes: Option<&[PackRect]>,
     ) -> RecognitionPackResult<SharedTextRead> {
         if self.sample_deadline.is_some_and(|deadline| {
             Duration::from_millis(shared.timeout_ms)
@@ -1520,25 +2142,71 @@ impl SceneEvaluation<'_> {
         if hand_over.preprocessed() {
             self.recheck_sample_budget(shared.timeout_ms)?;
         }
-        let result = provider
-            .read_text(hand_over.request(
+        let boxes = name_boxes.unwrap_or_default().to_vec();
+        let picture_boxes = hand_over.in_picture(&boxes)?;
+        let request = crate::OcrProviderRequest {
+            served: &picture_boxes,
+            ..hand_over.request(
                 &shared.languages,
                 shared.timeout_ms,
                 &shared.model_ref,
                 &shared.model_sha256,
-            ))
-            .map_err(|error| provider_error(served, "ocr", error))?;
+            )
+        };
+        // Workflow #463 SEL-GRID G2: a read whose name boxes declare lines, sent its boxes, has its
+        // too tall blocks cut and its blocks below the floor left unread; a read sent no box (none
+        // could be placed: the evaluation of the target that lacks one fails the projection, and
+        // admission refuses lines on a read that serves a `template_relative` target) reads as
+        // before.
+        let (result, cuts) = match shared
+            .provider_lines()
+            .filter(|_| !picture_boxes.is_empty())
+        {
+            None => (
+                provider
+                    .read_text(request)
+                    .map_err(|error| provider_error(served, "ocr", error))?,
+                None,
+            ),
+            Some(lines) => {
+                let read = provider
+                    .read_text_lines(request, lines)
+                    .map_err(|error| provider_error(served, "ocr", error))?;
+                let cuts = ReadCuts {
+                    lines,
+                    strips: read.strips,
+                    below_floor: read.below_floor,
+                };
+                (read.result, Some(cuts))
+            }
+        };
         let result = hand_over.restore(result)?;
+        let cuts = cuts
+            .map(|cuts| cuts.restored(&hand_over))
+            .transpose()
+            .map_err(|error| error.with_ppocr_diagnostics(result.ppocr_diagnostics.clone()))?;
         let (preprocess, processed) = hand_over.into_shared();
         let detection = result.detection;
-        let ocr = validate_ocr_result(result, rect)?;
+        let mut ocr = validate_ocr_result(result, rect)?;
+        let below_floor = match cuts {
+            None => Vec::new(),
+            Some(cuts) => cuts
+                .apply(&mut ocr, rect)
+                .map_err(|error| error.with_ppocr_diagnostics(ocr.ppocr_diagnostics.clone()))?,
+        };
         if let Some(detection) = detection.filter(|detection| detection.truncated()) {
+            let outcome = Outcome::new(RecognitionPackCode::TextReadBlocksTruncated)
+                .target_id(served)
+                .count(detection.detected)
+                .limit_count(detection.limit);
+            // Workflow #463 SEL-GRID G1: the blocks the read was to recognize, the count over the
+            // cap, when it served name boxes.
+            let outcome = match detection.served {
+                Some(count) => outcome.requested(count),
+                None => outcome,
+            };
             return Err(RecognitionPackError::text_read(
-                Outcome::new(RecognitionPackCode::TextReadBlocksTruncated)
-                    .target_id(served)
-                    .count(detection.detected)
-                    .limit_count(detection.limit)
-                    .stage(RecognitionPackLocation::TextReadShared),
+                outcome.stage(RecognitionPackLocation::TextReadShared),
             )
             .with_ppocr_diagnostics(ocr.ppocr_diagnostics));
         }
@@ -1548,18 +2216,400 @@ impl SceneEvaluation<'_> {
             diagnostics: ocr.ppocr_diagnostics,
             rect,
             detection,
+            name_boxes: boxes,
             preprocess,
             processed,
+            below_floor,
         })
+    }
+
+    /// Workflow #463 SEL-GRID G1 (#396 REC-8's first test of `layout_shared_text`): the declared
+    /// `target_id` when it is an OCR target the read `shared` gives text to (`reads_text_of`),
+    /// `None` for any other target, which reads on its own.
+    fn served_target(
+        &self,
+        shared: &CandidateSharedOcr,
+        target_id: &str,
+    ) -> RecognitionPackResult<Option<&RecognitionTarget>> {
+        let declared = self.evaluator.target(target_id)?;
+        Ok(
+            matches!(declared, RecognitionTarget::Ocr(target) if shared.reads_text_of(target))
+                .then_some(declared),
+        )
+    }
+
+    /// Workflow #463 SEL-GRID G1 (#396 REC-8's placement in `layout_shared_text`): the target
+    /// `declared`, which the read `shared` gives text to, as this frame's read serves it for
+    /// `sample`: moved to `placement` and shifted by the sample's jitter, its region resolved on
+    /// this frame, and the read's rectangle; `None` on a `fixed_slots` layout when the region does
+    /// not lie inside the read's, so that the target reads on its own. The one placement of a
+    /// served target, for the read and for the name boxes it is sent.
+    fn shared_target(
+        &self,
+        kind: CandidateLayoutKind,
+        shared: &CandidateSharedOcr,
+        declared: &RecognitionTarget,
+        target_id: &str,
+        placement: Option<PackPoint>,
+        sample: CandidateSampleVariant,
+    ) -> RecognitionPackResult<Option<SharedTarget>> {
+        let placed = match placement {
+            Some(origin) => placed_target(declared, origin)?,
+            None => declared.clone(),
+        };
+        let RecognitionTarget::Ocr(target) = sample.target(&placed)? else {
+            return Err(RecognitionPackError::fatal(format!(
+                "OCR target '{target_id}' changed its kind when sampled"
+            )));
+        };
+        let (region, region_evidence) = self.ocr_region(&target)?;
+        let shared_rect = provider_region(self.scene, target_id, &shared.region)?;
+        if kind == CandidateLayoutKind::FixedSlots && !rect_is_within(region, shared_rect) {
+            return Ok(None);
+        }
+        Ok(Some(SharedTarget {
+            target,
+            region,
+            region_evidence,
+            shared_rect,
+        }))
+    }
+
+    /// Workflow #463 SEL-GRID G1: the name boxes the shared read `shared` of `layout` serves on
+    /// frame `frame`, placed before the frame's first read: the region of every target the read
+    /// gives text to, on every actionable instance and for each sample of the instance's
+    /// features on that frame, as [`Self::shared_target`] places it for the read itself (an
+    /// anchor's score reads no target and an icon identity its template pool, as the projection
+    /// reads them). `None` when such a target's region is known only on the frame by its anchor
+    /// (`template_relative`), or when a target cannot be placed or resolved, an error its own
+    /// evaluation then fails the projection with, as before: the read is then sent no box and
+    /// recognizes every detected block, as before G1.
+    fn served_name_boxes(
+        &self,
+        layout: &CandidateLayout,
+        shared: &CandidateSharedOcr,
+        instances: &[LayoutInstance<'_>],
+        frame: u8,
+    ) -> Option<Vec<PackRect>> {
+        let mut boxes = Vec::new();
+        for instance in instances.iter().filter(|instance| instance.actionable) {
+            for feature in &layout.features {
+                let icons = feature.identity.as_ref().is_some_and(|identity| {
+                    matches!(
+                        identity.recognition,
+                        CandidateIdentityRecognition::IconTemplates { .. }
+                    )
+                });
+                if feature.value == CandidateFeatureValue::AnchorMilli || icons {
+                    continue;
+                }
+                let Some(target_id) = feature.target.as_ref().or_else(|| {
+                    instance
+                        .slot
+                        .and_then(|slot| slot.targets.get(&feature.name))
+                }) else {
+                    continue;
+                };
+                let Some(declared) = self.served_target(shared, target_id).ok()? else {
+                    continue;
+                };
+                if let RecognitionTarget::Ocr(target) = declared
+                    && matches!(target.region, PackRegion::TemplateRelative(_))
+                {
+                    return None;
+                }
+                let placement = layout
+                    .feature_placement(feature, instance.origin, instance.scale_milli)
+                    .ok()?;
+                for sample in layout
+                    .feature_samples(feature)
+                    .into_iter()
+                    .filter(|sample| sample.frame == frame)
+                {
+                    if let Some(served) = self
+                        .shared_target(layout.kind, shared, declared, target_id, placement, sample)
+                        .ok()?
+                    {
+                        boxes.push(served.region);
+                    }
+                }
+            }
+        }
+        Some(boxes)
     }
 }
 
-/// Whether the center `(x + floor(w/2), y + floor(h/2))` of `block` lies in `region`.
+/// Whether the center `(x + floor(w/2), y + floor(h/2))` of `block` lies in `region`: the one rule
+/// of the contract crate (Workflow #463 SEL-GRID G1, `CandidateRect::holds_centre_of`), by which
+/// the text provider keeps the blocks of the name boxes a shared read serves.
 fn center_is_within(block: PackRect, region: PackRect) -> bool {
-    let x = i64::from(block.x) + i64::from(block.width) / 2;
-    let y = i64::from(block.y) + i64::from(block.height) / 2;
-    (i64::from(region.x)..i64::from(region.x) + i64::from(region.width)).contains(&x)
-        && (i64::from(region.y)..i64::from(region.y) + i64::from(region.height)).contains(&y)
+    candidate_rect(region).holds_centre_of(candidate_rect(block))
+}
+
+/// The text of the blocks a name box holds, in their order (top, then left): their texts joined by
+/// line feeds. Workflow #463 SEL-GRID G2: the one join, of the blocks of a name box and of the
+/// strips of a cut block alike, so that a name read through a cut is the name read when its lines
+/// were detected apart.
+fn joined_text(texts: &[&str]) -> String {
+    texts.join("\n")
+}
+
+/// The lowest of the confidences of the blocks a name box holds; none without blocks or when one
+/// has none. Workflow #463 SEL-GRID G2: and of the strips of a cut block.
+fn lowest_confidence(confidences: impl Iterator<Item = Option<f32>>) -> Option<f32> {
+    confidences
+        .reduce(|lowest, confidence| lowest.zip(confidence).map(|(a, b)| a.min(b)))
+        .flatten()
+}
+
+/// Workflow #463 SEL-GRID G2 (`contracts/lab-recording.md`, the refusal `select_name_unread`):
+/// what the OCR read of one actionable instance's identity feature saw on one sample: the text and
+/// the confidence its identity was mapped from, the blocks its region held (a cut block with its
+/// strips), the served blocks below the floor its region held, and, when it named no identity,
+/// why ([`crate::CandidateIdentityDeclaration::map_ocr_with_cause`], the mapping itself). Not part
+/// of the projection: it enters no hash and no record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CandidateNameRead {
+    pub instance_index: u32,
+    pub feature: String,
+    pub frame_index: u8,
+    pub text: String,
+    pub confidence_milli: Option<u16>,
+    pub blocks: Vec<CandidateNameBlock>,
+    pub below_floor: Vec<PackRect>,
+    pub unread: Option<crate::CandidateUnreadCause>,
+}
+
+/// Workflow #463 SEL-GRID G2: one block a name's read held, or one strip of a cut block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CandidateNameBlock {
+    pub rect: PackRect,
+    pub text: String,
+    pub confidence_milli: Option<u16>,
+    /// A cut block's strips, top to bottom; empty for a block read whole and for a strip.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub strips: Vec<CandidateNameBlock>,
+}
+
+/// Workflow #463 SEL-GRID G2: the read `ocr` of the identity feature `feature` of the instance
+/// `instance_index`, on the sample's frame `frame_index`, mapped by `identity`.
+fn name_read(
+    (instance_index, feature, frame_index): (u32, &str, u8),
+    identity: &CandidateIdentityDeclaration,
+    ocr: &OcrEvaluation,
+) -> CandidateNameRead {
+    let confidence_milli = actingcommand_contract::ocr_confidence_milli(ocr.confidence);
+    CandidateNameRead {
+        instance_index,
+        feature: feature.to_owned(),
+        frame_index,
+        text: ocr.text.clone(),
+        confidence_milli,
+        blocks: ocr
+            .blocks
+            .iter()
+            .map(|block| CandidateNameBlock {
+                rect: block.rect,
+                text: block.text.clone(),
+                confidence_milli: actingcommand_contract::ocr_confidence_milli(block.confidence),
+                strips: block
+                    .strips
+                    .iter()
+                    .map(|strip| CandidateNameBlock {
+                        rect: strip.rect,
+                        text: strip.text.clone(),
+                        confidence_milli: actingcommand_contract::ocr_confidence_milli(
+                            strip.confidence,
+                        ),
+                        strips: Vec::new(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        below_floor: ocr.below_floor.clone(),
+        unread: identity.map_ocr_with_cause(&ocr.text, confidence_milli).1,
+    }
+}
+
+/// Workflow #503 LIST-B: a projection with each candidate's origin and what the identity mapping
+/// judged beside it ([`SceneEvaluation::project_candidates_judged_with_samples`]).
+pub type JudgedProjection = (CandidateProjection, Vec<PackPoint>, CandidatePoolJudgements);
+
+/// Workflow #503 LIST-B (`contracts/business-identity-consensus.md`, "A layout's pool";
+/// `contracts/resource-readings.md`, "List readings"): what the identity mapping judged, beside one
+/// projection, of each read of a `repeated_anchor` layout's picture pool (one reading per sample of
+/// each actionable instance's feature, [`crate::CandidateIdentityDeclaration::read_pool`]), and the
+/// pool's evaluations in aggregate. Not part of the projection: no hash, no record. A reader takes
+/// a position's mark from [`CandidateLayout::name_mark`], never from these readings' scores.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CandidatePoolJudgements {
+    reads: Vec<CandidatePoolRead>,
+    timings: Vec<CandidatePoolTiming>,
+}
+
+/// The judged reads of one pool feature of one candidate, one per sample.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CandidatePoolRead {
+    candidate_id: String,
+    feature: String,
+    samples: Vec<CandidatePictureReading>,
+}
+
+/// Workflow #503 LIST-B: the evaluations of one pool feature's templates on one projection, in
+/// aggregate: the pool's entries, the instances it was read on, the template evaluations made,
+/// when the first began and the time they took together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidatePoolTiming {
+    pub feature: String,
+    pub templates: usize,
+    pub instances: usize,
+    pub evaluations: usize,
+    pub started: Instant,
+    pub elapsed: Duration,
+}
+
+impl CandidatePoolJudgements {
+    /// The judged reads of the pool feature `feature` of the candidate `candidate_id`, one per
+    /// sample, in the order the projection read them; none for any other feature or candidate.
+    pub fn samples(&self, candidate_id: &str, feature: &str) -> &[CandidatePictureReading] {
+        self.reads
+            .iter()
+            .find(|read| read.candidate_id == candidate_id && read.feature == feature)
+            .map_or(&[], |read| read.samples.as_slice())
+    }
+
+    /// Each pool feature's evaluations on the projection, in the order the projection first read
+    /// it; none for a projection that read no pool.
+    pub fn timings(&self) -> &[CandidatePoolTiming] {
+        &self.timings
+    }
+
+    /// The aggregate of the pool feature `feature` of `templates` entries, begun at `started`
+    /// when this is its first evaluation.
+    fn timing(
+        &mut self,
+        feature: &str,
+        templates: usize,
+        started: Instant,
+    ) -> &mut CandidatePoolTiming {
+        let index = match self
+            .timings
+            .iter()
+            .position(|timing| timing.feature == feature)
+        {
+            Some(index) => index,
+            None => {
+                self.timings.push(CandidatePoolTiming {
+                    feature: feature.to_owned(),
+                    templates,
+                    instances: 0,
+                    evaluations: 0,
+                    started,
+                    elapsed: Duration::ZERO,
+                });
+                self.timings.len() - 1
+            }
+        };
+        &mut self.timings[index]
+    }
+
+    /// The judged reads `samples` of the pool feature `feature` of the candidate `candidate_id`,
+    /// one more instance of the feature's aggregate.
+    fn read(&mut self, candidate_id: String, feature: &str, samples: Vec<CandidatePictureReading>) {
+        if let Some(timing) = self
+            .timings
+            .iter_mut()
+            .find(|timing| timing.feature == feature)
+        {
+            timing.instances = timing.instances.saturating_add(1);
+        }
+        self.reads.push(CandidatePoolRead {
+            candidate_id,
+            feature: feature.to_owned(),
+            samples,
+        });
+    }
+}
+
+/// The sampling data of one evaluation of `target_id` on the frame of `sample`, whose frames hash
+/// to `hashes`, from `started` to `ended`, for its diagnostic row.
+fn diagnostic_sample(
+    evaluator: &RecognitionEvaluator,
+    sample: CandidateSampleVariant,
+    hashes: &[String],
+    target_id: &str,
+    (started, ended): (Instant, Instant),
+    passed: Option<bool>,
+) -> actingcommand_contract::TaskDiagnosticSampleData {
+    actingcommand_contract::TaskDiagnosticSampleData {
+        frame_index: sample.frame,
+        frame_rgb8_sha256: hashes[usize::from(sample.frame)].clone(),
+        dx: sample.dx,
+        dy: sample.dy,
+        template_metric: matches!(
+            evaluator.target(target_id),
+            Ok(RecognitionTarget::Template(_))
+        )
+        .then(|| {
+            match sample
+                .template_metric
+                .unwrap_or(evaluator.pack.defaults.match_metric)
+            {
+                crate::RecognitionMatchMetric::CcorrNormed => "ccorr_normed",
+                crate::RecognitionMatchMetric::CcoeffNormed => "ccoeff_normed",
+            }
+            .to_owned()
+        }),
+        elapsed_us: u64::try_from(ended.duration_since(started).as_micros()).unwrap_or(u64::MAX),
+        passed,
+    }
+}
+
+/// Workflow #503 LIST-B: what the mapping takes of one evaluation of the pool entry `target_id`:
+/// its template score in normalized integer milli, and, for a target that declares a colour check,
+/// whether the check held where the template matched (the colour evaluation's own verdict). Fix
+/// round 1 (the review): a colour is measured only where the template reaches its target's own
+/// threshold, so an entry whose score stays below it was due no verdict (`None`, as a target
+/// without a check has) and competes on its score; counting it as a failed check took it out of
+/// the comparison, and a key just under its threshold no longer held an `other` picture to the
+/// margin. Where the template did reach its threshold a verdict was due: the colour held, or it
+/// did not (a colour that could not be read there did not hold). Admission keeps that threshold at
+/// or below the identity's ([`validate_layout_pool`]), so a score that could win has had its colour
+/// judged.
+fn pool_score(
+    evaluator: &RecognitionEvaluator,
+    target_id: &str,
+    evaluation: &TargetEvaluation,
+) -> Result<CandidatePoolScore, CandidateProjectionFailure> {
+    let score_milli = u16::try_from(template_score_milli(evaluation)?)
+        .ok()
+        .filter(|score| *score <= 1000)
+        .ok_or_else(|| {
+            CandidateProjectionFailure::unmeasurable(
+                evaluation,
+                "has an invalid normalized template score",
+            )
+        })?;
+    let checked = matches!(
+        evaluator.target(target_id),
+        Ok(RecognitionTarget::Template(template)) if template.color_check.is_some()
+    );
+    // #479 TPL-ALLOW: the colour is measured where the template reaches the bar the instance's
+    // allowance lowered, so a verdict is due there.
+    let reached = evaluation.template.as_ref().is_some_and(|template| {
+        evaluator
+            .template_allowance
+            .admits(template.score, template.threshold)
+    });
+    Ok(CandidatePoolScore {
+        score_milli,
+        colour_held: (checked && reached).then(|| {
+            evaluation
+                .color
+                .as_ref()
+                .is_some_and(|colour| colour.distance <= colour.max_distance)
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -1666,6 +2716,125 @@ fn sample_key(
 }
 
 impl CandidateLayout {
+    /// Workflow #503 LIST-A (`contracts/resource-readings.md`, "List readings", "A list of the
+    /// wanted keys only"): the mark the identity mapping gives the identity feature `feature` of
+    /// the candidate `candidate_id` of `projection`, a projection of this layout.
+    /// [`CandidateNameMark::Known`] when the feature names an identity;
+    /// [`CandidateNameMark::NoneOfTheKeys`] when every sample the projection mapped it from is an
+    /// OCR read the mapping marks so ([`CandidateIdentityDeclaration::mark_ocr`], on the text and
+    /// the confidence the projection's evidence keeps of that read); [`CandidateNameMark::Unread`]
+    /// otherwise (no such feature or sample, an icon identity, or a sample it marks otherwise).
+    /// The mapping judges; this only hands it the reads it already mapped.
+    ///
+    /// Workflow #503 LIST-B (`contracts/resource-readings.md`, "A list of the wanted keys only"):
+    /// the one function that gives every reader a position's mark, for a text identity and a
+    /// picture identity alike. A feature read from the layout's pool ([`Self::layout_pool`]) is
+    /// [`CandidateNameMark::Known`] when it names an identity, [`CandidateNameMark::NoneOfTheKeys`]
+    /// when the mapping judged every sample of it so beside the projection (`judged`, whose
+    /// readings this takes as they are: nothing here compares a score), and
+    /// [`CandidateNameMark::Unread`] otherwise; a text identity is judged again from the
+    /// projection's evidence, as before, and `judged` plays no part in it.
+    pub fn name_mark(
+        &self,
+        projection: &CandidateProjection,
+        judged: &CandidatePoolJudgements,
+        candidate_id: &str,
+        feature: &str,
+    ) -> CandidateNameMark {
+        let Some(declared) = self
+            .features
+            .iter()
+            .find(|declared| declared.name == feature)
+        else {
+            return CandidateNameMark::Unread;
+        };
+        let Some(identity) = declared.identity.as_ref() else {
+            return CandidateNameMark::Unread;
+        };
+        let read = projection
+            .candidate(candidate_id)
+            .and_then(|candidate| candidate.features.get(feature));
+        if matches!(read, Some(CandidateFeature::Identity { .. })) {
+            return CandidateNameMark::Known;
+        }
+        if self.layout_pool(declared).is_some() {
+            let samples = judged.samples(candidate_id, feature);
+            return if !samples.is_empty()
+                && samples
+                    .iter()
+                    .all(|sample| sample.mark == CandidateNameMark::NoneOfTheKeys)
+            {
+                CandidateNameMark::NoneOfTheKeys
+            } else {
+                CandidateNameMark::Unread
+            };
+        }
+        let Some(evidence) = projection
+            .recognition_evidence()
+            .iter()
+            .find(|evidence| evidence.candidate_id == candidate_id && evidence.feature == feature)
+        else {
+            return CandidateNameMark::Unread;
+        };
+        let none_of_the_keys = !evidence.samples.is_empty()
+            && evidence.samples.iter().all(|sample| match &sample.input {
+                CandidateRecognitionInput::Ocr {
+                    text,
+                    confidence_milli,
+                } => identity.mark_ocr(text, *confidence_milli) == CandidateNameMark::NoneOfTheKeys,
+                CandidateRecognitionInput::Icons { .. }
+                | CandidateRecognitionInput::Scalar { .. } => false,
+            });
+        if none_of_the_keys {
+            CandidateNameMark::NoneOfTheKeys
+        } else {
+            CandidateNameMark::Unread
+        }
+    }
+
+    /// Workflow #503 LIST-A3 (`contracts/resource-readings.md`, "List readings", "Offline"): what
+    /// the identity mapping says of each OCR sample the projection mapped the identity feature
+    /// `feature` of the candidate `candidate_id` of `projection` from
+    /// ([`CandidateIdentityDeclaration::read_ocr`], on the text and the confidence the projection's
+    /// evidence keeps of that read: its mark, why it names no key, the nearest wanted name and its
+    /// distance), in the evidence's order, from the evidence [`Self::name_mark`] reads; none for a
+    /// feature without an identity, a candidate without evidence, or an icon or scalar sample. The
+    /// mapping judges; this only hands it the reads it already mapped.
+    pub fn name_readings(
+        &self,
+        projection: &CandidateProjection,
+        candidate_id: &str,
+        feature: &str,
+    ) -> Vec<CandidateNameReading> {
+        let Some(identity) = self
+            .features
+            .iter()
+            .find(|declared| declared.name == feature)
+            .and_then(|declared| declared.identity.as_ref())
+        else {
+            return Vec::new();
+        };
+        projection
+            .recognition_evidence()
+            .iter()
+            .find(|evidence| evidence.candidate_id == candidate_id && evidence.feature == feature)
+            .map(|evidence| {
+                evidence
+                    .samples
+                    .iter()
+                    .filter_map(|sample| match &sample.input {
+                        CandidateRecognitionInput::Ocr {
+                            text,
+                            confidence_milli,
+                        } => Some(identity.read_ocr(text, *confidence_milli)),
+                        CandidateRecognitionInput::Icons { .. }
+                        | CandidateRecognitionInput::Scalar { .. } => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// One privacy per candidate: the strictest privacy of the targets its features read. A
     /// `fixed_slots` candidate reads its slot's targets, so the result has one entry per slot;
     /// every instance of a `repeated_anchor` layout reads the same targets, so the result
@@ -1699,10 +2868,94 @@ impl CandidateLayout {
                     )
                 })
                 .collect(),
+            // Workflow #503 LIST-B: and the templates of the layout's pools, which every
+            // instance reads.
             CandidateLayoutKind::RepeatedAnchor => {
-                vec![strictest_privacy(metadata, placed); candidates]
+                let pooled = self
+                    .identity_templates
+                    .values()
+                    .flatten()
+                    .map(|template| template.target_id.as_str());
+                vec![strictest_privacy(metadata, placed.chain(pooled)); candidates]
             }
         }
+    }
+
+    /// Workflow #503 LIST-B: the identity and the layout's pool of `feature` when it is a picture
+    /// identity of a `repeated_anchor` layout that declares one; `None` for every other feature
+    /// (a slot's pool is the slot's).
+    pub fn layout_pool<'l>(
+        &'l self,
+        feature: &'l CandidateFeatureDeclaration,
+    ) -> Option<(
+        &'l CandidateIdentityDeclaration,
+        &'l [CandidatePoolTemplate],
+    )> {
+        let identity = feature.identity.as_ref().filter(|identity| {
+            matches!(
+                identity.recognition,
+                CandidateIdentityRecognition::IconTemplates { .. }
+            )
+        })?;
+        if self.kind != CandidateLayoutKind::RepeatedAnchor {
+            return None;
+        }
+        self.identity_templates
+            .get(&feature.name)
+            .map(|pool| (identity, pool.as_slice()))
+    }
+
+    /// Workflow #503 LIST-B (`contracts/selection-graph.md`, "Rules"): whether this is a
+    /// `repeated_anchor` layout with a feature whose identity is read from pictures, over which
+    /// no select step and no scan that selects is admitted in this release.
+    pub fn reads_pictures(&self) -> bool {
+        self.kind == CandidateLayoutKind::RepeatedAnchor
+            && self.features.iter().any(|feature| {
+                feature.identity.as_ref().is_some_and(|identity| {
+                    matches!(
+                        identity.recognition,
+                        CandidateIdentityRecognition::IconTemplates { .. }
+                    )
+                })
+            })
+    }
+
+    /// Workflow #503 LIST-B: where the pictures of `feature`'s pool are scored for an instance at
+    /// `origin` whose anchor matched at `scale_milli`, on the sample `sample`: the feature's
+    /// `region` with its corner at `origin` plus its offset scaled as an `offset` is (Workflow
+    /// #404 FS-1), its size kept, shifted by the sample's jitter.
+    fn pool_region(
+        &self,
+        feature: &CandidateFeatureDeclaration,
+        origin: PackPoint,
+        scale_milli: u32,
+        sample: CandidateSampleVariant,
+    ) -> Result<PackRect, CandidateProjectionFailure> {
+        let placed = feature.region.and_then(|region| {
+            let dx = actingcommand_recognition::resample::scale_signed(region.x, scale_milli)?;
+            let dy = actingcommand_recognition::resample::scale_signed(region.y, scale_milli)?;
+            let x = origin
+                .x
+                .checked_add(dx)?
+                .checked_add(i32::from(sample.dx))?;
+            let y = origin
+                .y
+                .checked_add(dy)?
+                .checked_add(i32::from(sample.dy))?;
+            Some(PackRect {
+                x,
+                y,
+                width: region.width,
+                height: region.height,
+            })
+        });
+        placed.ok_or_else(|| {
+            CandidateProjectionFailure::new(
+                INVALID_CANDIDATE_PROJECTION,
+                "features",
+                format!("layout_id={} feature={} region", self.id, feature.name),
+            )
+        })
     }
 
     /// Where `feature` reads its own target for an instance at `origin`: `origin` plus the
@@ -1762,10 +3015,79 @@ impl CandidateLayout {
             .any(|feature| feature.consensus.is_some())
     }
 
+    /// Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that stands for a
+    /// number"): the first entry of an `ocr_integer` feature's `when_seen` the layout refuses, as
+    /// (the feature's index, the entry's index, why); `None` when every entry holds. An entry
+    /// names a `passed` feature of this layout declared before that feature: a card's features are
+    /// judged in their declared order, so the check an entry names has its verdict for the same
+    /// card when the integer is judged. Fix round 1, a reading that is not judged at all: no two
+    /// entries name the same check, and a check does not read the integer's own target at the
+    /// same place (`reads_one_target`).
+    pub fn misplaced_seen_feature(&self) -> Option<(usize, usize, &'static str)> {
+        self.features
+            .iter()
+            .enumerate()
+            .find_map(|(index, feature)| {
+                let seen = feature.integer.as_ref()?.when_seen.as_deref()?;
+                seen.iter().enumerate().find_map(|(entry, named)| {
+                    let check = self.features[..index].iter().find(|earlier| {
+                        earlier.name == named.feature
+                            && earlier.value == CandidateFeatureValue::Passed
+                    });
+                    let refused = match check {
+                        None => Some(SEEN_FEATURE_NOT_A_CHECK),
+                        Some(_)
+                            if seen[..entry]
+                                .iter()
+                                .any(|earlier| earlier.feature == named.feature) =>
+                        {
+                            Some(SEEN_FEATURE_REPEATED)
+                        }
+                        Some(check) if self.reads_one_target(check, feature) => {
+                            Some(SEEN_FEATURE_OWN_TARGET)
+                        }
+                        Some(_) => None,
+                    };
+                    refused.map(|why| (index, entry, why))
+                })
+            })
+    }
+
+    /// Workflow #506 S5 fix round 1: whether the features `check` and `integer` read one target at
+    /// one place of a card: both declare the same `target` at the same `offset`, or a slot maps
+    /// both names to one target.
+    fn reads_one_target(
+        &self,
+        check: &CandidateFeatureDeclaration,
+        integer: &CandidateFeatureDeclaration,
+    ) -> bool {
+        (check.target.is_some() && check.target == integer.target && check.offset == integer.offset)
+            || self.slots.iter().any(|slot| {
+                slot.targets
+                    .get(&check.name)
+                    .is_some_and(|target| slot.targets.get(&integer.name) == Some(target))
+            })
+    }
+
+    /// Workflow #503 LIST-D (`contracts/candidate-projection.md`, "Budgets"): the most OCR and NN
+    /// evaluations one projection of this layout may perform, the one rule every reader of the
+    /// budget calls: the layout's declared `provider_evaluations`, else
+    /// [`CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS`]. Admission holds a declared number to
+    /// 17..=[`CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS`].
+    pub fn provider_evaluation_budget(&self) -> usize {
+        self.provider_evaluations
+            .and_then(|declared| usize::try_from(declared).ok())
+            .unwrap_or(CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS)
+    }
+
     /// Declared worst provider time plus waits. Capture/CPU work still uses the original
     /// task and step deadline; this admission lower bound never allocates another budget. A
     /// `repeated_anchor` layout counts its per-instance provider time once for each instance
-    /// the provider-evaluation budget lets one projection evaluate, at most `max_instances`.
+    /// the provider-evaluation budget lets one projection evaluate, at most `max_instances`
+    /// (Workflow #503 LIST-D: the layout's own budget, [`Self::provider_evaluation_budget`]).
+    /// Workflow #463 SEL-2L: its shared read takes its timeout once on each frame it serves, as a
+    /// `fixed_slots` layout's does, whatever the instances, and leaves the instances what is left
+    /// of the evaluation budget after it.
     pub fn maximum_provider_and_wait_ms(&self, evaluator: &RecognitionEvaluator) -> u64 {
         let lookup = |target_id: &str| evaluator.target(target_id).ok();
         // Workflow #396 REC-8: a call the shared read serves takes no provider time of its own;
@@ -1809,8 +3131,12 @@ impl CandidateLayout {
                     evaluator.pack.coordinate_space,
                     lookup,
                 );
-                let budgeted = CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS
-                    .checked_div(calls)
+                // Workflow #503 LIST-D: as many as the layout's own budget lets one projection
+                // evaluate.
+                let budgeted = self
+                    .provider_evaluation_budget()
+                    .saturating_sub(calls.shared)
+                    .checked_div(calls.own)
                     .unwrap_or(0);
                 u64::from(self.max_instances.unwrap_or(0))
                     .min(u64::try_from(budgeted).unwrap_or(u64::MAX))
@@ -1828,7 +3154,11 @@ impl CandidateLayout {
 /// inside the read's region. A `template_relative` region is known only on the frame, so the
 /// count keeps its call; the frame may still serve it. Workflow #428 CFL-2: with `any_chain`, a
 /// target counts whatever its chain (the calls the read would serve if the chains were equal).
-fn shared_calls<'t>(
+/// Workflow #463 SEL-2L: a `repeated_anchor` instance's place is known only on the frame, but the
+/// layout's read covers its readable band (`validate_shared_ocr`) and the frame's read serves
+/// every call of an OCR target it gives text to on an instance inside the band
+/// (`SceneEvaluation::layout_shared_text`), so every such call is served.
+pub(crate) fn shared_calls<'t>(
     layout: &CandidateLayout,
     default_metric: crate::RecognitionMatchMetric,
     coordinate_space: Option<PackCoordinateSpace>,
@@ -1837,7 +3167,7 @@ fn shared_calls<'t>(
 ) -> (BTreeSet<SampleKey>, BTreeSet<u8>) {
     let mut served = BTreeSet::new();
     let mut frames = BTreeSet::new();
-    let (Some(shared), CandidateLayoutKind::FixedSlots) = (&layout.shared_ocr, layout.kind) else {
+    let Some(shared) = &layout.shared_ocr else {
         return (served, frames);
     };
     let Some(shared_rect) = shared.rect(coordinate_space) else {
@@ -1855,30 +3185,35 @@ fn shared_calls<'t>(
         if !serves {
             continue;
         }
-        let (dx, dy) = (i32::from(key.1), i32::from(key.2));
-        let region = match (key.5, &ocr.region) {
-            (Some((x, y)), PackRegion::Rect(rect)) => PackRect {
-                x: x.saturating_add(dx),
-                y: y.saturating_add(dy),
-                ..*rect
-            },
-            (None, PackRegion::Rect(rect)) => PackRect {
-                x: rect.x.saturating_add(dx),
-                y: rect.y.saturating_add(dy),
-                ..*rect
-            },
-            (None, PackRegion::Keyword(value)) if value == "full_frame" && dx == 0 && dy == 0 => {
-                match coordinate_space {
-                    Some(space) => space_rect(space),
-                    None => continue,
+        if layout.kind == CandidateLayoutKind::FixedSlots {
+            let (dx, dy) = (i32::from(key.1), i32::from(key.2));
+            let region = match (key.5, &ocr.region) {
+                (Some((x, y)), PackRegion::Rect(rect)) => PackRect {
+                    x: x.saturating_add(dx),
+                    y: y.saturating_add(dy),
+                    ..*rect
+                },
+                (None, PackRegion::Rect(rect)) => PackRect {
+                    x: rect.x.saturating_add(dx),
+                    y: rect.y.saturating_add(dy),
+                    ..*rect
+                },
+                (None, PackRegion::Keyword(value))
+                    if value == "full_frame" && dx == 0 && dy == 0 =>
+                {
+                    match coordinate_space {
+                        Some(space) => space_rect(space),
+                        None => continue,
+                    }
                 }
+                _ => continue,
+            };
+            if !rect_is_within(region, shared_rect) {
+                continue;
             }
-            _ => continue,
-        };
-        if rect_is_within(region, shared_rect) {
-            frames.insert(key.0);
-            served.insert(key);
         }
+        frames.insert(key.0);
+        served.insert(key);
     }
     (served, frames)
 }
@@ -1968,6 +3303,58 @@ fn candidate_rect(rect: PackRect) -> CandidateRect {
     }
 }
 
+/// Workflow #506 S5 (`contracts/business-identity-consensus.md`, "A check that stands for a
+/// number"): for an `ocr_integer` feature that declares `when_seen`, the first entry, in its order,
+/// whose `passed` feature this card already carries as true: that check's value, and the integer it
+/// stands for, the entry's number at the check's confidence (checked against the feature's range
+/// as a read text is: outside it, `out_of_domain`). A check the card carries as false, or does not
+/// carry at all (its slot maps no target to it), is not seen. `None` when no entry holds: the text
+/// is read as before.
+fn seen_integer(
+    feature: &CandidateFeatureDeclaration,
+    features: &CandidateFeatureMap,
+) -> Option<(CandidateFeature, CandidateFeature)> {
+    let integer = feature.integer.as_ref()?;
+    integer.when_seen.as_deref()?.iter().find_map(|entry| {
+        let Some(CandidateFeature::Boolean {
+            value: true,
+            confidence,
+        }) = features.get(&entry.feature)
+        else {
+            return None;
+        };
+        let check = CandidateFeature::Boolean {
+            value: true,
+            confidence: *confidence,
+        };
+        let value = match i64::try_from(entry.value) {
+            Ok(value) if (integer.min..=integer.max).contains(&entry.value) => {
+                CandidateFeature::Integer {
+                    value,
+                    confidence: *confidence,
+                }
+            }
+            _ => CandidateFeature::Unknown {
+                reason: CandidateUnknownReason::OutOfDomain,
+                source: None,
+            },
+        };
+        Some((check, value))
+    })
+}
+
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): the
+/// confidence a check's evaluation gives the reading its `when_seen` entry stands for, in milli
+/// within 0..=1000, as a feature of the same evaluation carries it: a template's score, an OCR
+/// result's confidence, an NN target's selected score; `None` for a kind that gives none, or an
+/// evaluation without one.
+pub fn check_confidence_milli(evaluation: &TargetEvaluation) -> Option<u16> {
+    confidence_milli(evaluation)
+        .ok()
+        .flatten()
+        .and_then(|milli| u16::try_from(milli.clamp(0, 1000)).ok())
+}
+
 fn feature_value(
     feature: &CandidateFeatureDeclaration,
     evaluation: &TargetEvaluation,
@@ -1976,7 +3363,7 @@ fn feature_value(
     Ok(match feature.value {
         CandidateFeatureValue::Passed => Some(CandidateFeature::Boolean {
             value: evaluation.passed,
-            confidence,
+            confidence: passed_confidence(evaluation, confidence),
         }),
         CandidateFeatureValue::MeasureMilli => {
             measure_milli(evaluation)?.map(|value| CandidateFeature::Integer { value, confidence })
@@ -2033,6 +3420,18 @@ fn feature_value(
             ));
         }
     })
+}
+
+/// The confidence of a `passed` feature, given `confidence`, the evaluation's own
+/// (`confidence_milli`): a template that did not pass is as sure of its "no" as its score is low,
+/// so it carries 1000 less its score, the score held to 0..=1000 first; every other verdict, a
+/// template's that passed included, carries the evaluation's own.
+fn passed_confidence(evaluation: &TargetEvaluation, confidence: Option<i64>) -> Option<i64> {
+    if matches!(evaluation.kind, TargetKind::Template) && !evaluation.passed {
+        confidence.map(|score| 1000 - score.clamp(0, 1000))
+    } else {
+        confidence
+    }
 }
 
 /// The backend's own confidence in integer milli: the template score, the OCR confidence and
@@ -2119,16 +3518,37 @@ fn floor_milli(target_id: &str, value: f32) -> Result<i64, CandidateProjectionFa
     Ok(milli as i64)
 }
 
+/// Workflow #463 SEL-2L: the OCR and NN evaluations of one projection, in their two parts: `own`,
+/// those of the targets read on their own (for a `repeated_anchor` layout, those of one instance,
+/// which every actionable instance repeats), and `shared`, the shared read's, one on each frame
+/// it serves, whatever the instances.
+#[derive(Clone, Copy)]
+struct ProviderEvaluations {
+    own: usize,
+    shared: usize,
+}
+
+impl ProviderEvaluations {
+    /// The evaluations of a projection whose features are read on `instances` instances: their
+    /// own evaluations each, and the shared read's once.
+    fn for_instances(self, instances: usize) -> usize {
+        self.own
+            .saturating_mul(instances)
+            .saturating_add(self.shared)
+    }
+}
+
 /// OCR and NN evaluations one projection of `layout` performs: one per distinct OCR or NN
 /// target its slots read, and one per OCR or NN member of each distinct composite they read.
 /// For a `repeated_anchor` layout, the evaluations of one instance. Workflow #396 REC-8: a
-/// target the shared read serves counts none, and the shared read one on each frame it serves.
+/// target the shared read serves counts none, and the shared read one on each frame it serves
+/// (Workflow #463 SEL-2L: apart, so that a `repeated_anchor` layout's instances do not repeat it).
 fn provider_evaluations<'t>(
     layout: &CandidateLayout,
     default_metric: crate::RecognitionMatchMetric,
     coordinate_space: Option<PackCoordinateSpace>,
     target: impl Fn(&str) -> Option<&'t RecognitionTarget>,
-) -> usize {
+) -> ProviderEvaluations {
     let is_provider = |target_id: &str| {
         matches!(
             target(target_id),
@@ -2150,7 +3570,10 @@ fn provider_evaluations<'t>(
             _ => 0,
         })
         .sum::<usize>();
-    own + shared_frames.len()
+    ProviderEvaluations {
+        own,
+        shared: shared_frames.len(),
+    }
 }
 
 /// The wire shape of the schema `0.7` top-level `candidate_layouts`: unknown fields, a field
@@ -2200,6 +3623,20 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
         if let Some(shared) = layout.get("shared_ocr") {
             validate_shared_ocr_wire(shared, &format!("{pointer}/shared_ocr"))?;
         }
+        // Workflow #503 LIST-D: a layout's own budget of evaluations is an unsigned integer; its
+        // bounds are the pack's rules (`validate_candidate_layouts`).
+        if layout
+            .get(LAYOUT_PROVIDER_EVALUATIONS)
+            .is_some_and(|declared| !declared.is_u64())
+        {
+            let field = format!("{pointer}/{LAYOUT_PROVIDER_EVALUATIONS}");
+            let message = format!("{field} must be an unsigned integer");
+            return Err(declaration(
+                field,
+                ResourceDeclarationReason::InvalidType,
+                message,
+            ));
+        }
         if let Some(features) = layout.get("features") {
             let features_pointer = format!("{pointer}/features");
             for (feature_index, feature) in
@@ -2209,6 +3646,34 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
                 let feature = wire_object(feature, FEATURE_FIELDS, &feature_pointer)?;
                 if let Some(offset) = feature.get("offset") {
                     wire_object(offset, &["x", "y"], &format!("{feature_pointer}/offset"))?;
+                }
+                // Workflow #503 LIST-B.
+                if let Some(region) = feature.get("region") {
+                    wire_object(
+                        region,
+                        &["x", "y", "width", "height"],
+                        &format!("{feature_pointer}/region"),
+                    )?;
+                }
+                // Workflow #506 S5: an integer's dictionary and its checks, refused at the member
+                // their shape rules name; their values are the pack's rules.
+                if let Some(integer) = feature.get("integer").and_then(Value::as_object) {
+                    let integer_pointer = format!("{feature_pointer}/integer");
+                    let refused = integer
+                        .get("dictionary")
+                        .and_then(actingcommand_contract::integer_dictionary_refusal)
+                        .map(|(member, reason)| (format!("dictionary{member}"), reason))
+                        .or_else(|| {
+                            integer.get("when_seen").and_then(|seen| {
+                                actingcommand_contract::when_seen_shape_refusal(seen, "feature")
+                                    .map(|(member, reason)| (format!("when_seen{member}"), reason))
+                            })
+                        });
+                    if let Some((member, reason)) = refused {
+                        let field = format!("{integer_pointer}/{member}");
+                        let message = format!("{field} is refused");
+                        return Err(declaration(field, reason, message));
+                    }
                 }
                 if let Some(value) = feature.get("value")
                     && !matches!(
@@ -2232,6 +3697,12 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
                 }
             }
         }
+        // Workflow #503 LIST-B: a `repeated_anchor` layout's pools (a `fixed_slots` layout is
+        // refused the member above): an object of arrays of entries, each of its four members at
+        // most, `other` only `true`.
+        if let Some(pools) = layout.get("identity_templates") {
+            validate_pools_wire(pools, &format!("{pointer}/identity_templates"), true)?;
+        }
         if let Some(slots) = layout.get("slots") {
             let slots_pointer = format!("{pointer}/slots");
             for (slot_index, slot) in wire_array(slots, &slots_pointer)?.iter().enumerate() {
@@ -2241,6 +3712,14 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
                     &["rect", "click", "targets", "identity_templates"],
                     &slot_pointer,
                 )?;
+                // Workflow #503 LIST-B: a slot's pool takes no `other` entry.
+                if let Some(pools) = slot.get("identity_templates") {
+                    validate_pools_wire(
+                        pools,
+                        &format!("{slot_pointer}/identity_templates"),
+                        false,
+                    )?;
+                }
                 for field in ["rect", "click"] {
                     if let Some(rect) = slot.get(field) {
                         wire_object(
@@ -2414,6 +3893,32 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
                     ));
                 }
             }
+            // Workflow #503 LIST-B: `region` is a picture identity's of a `repeated_anchor`
+            // layout, which reads no target at an offset.
+            if let Some(region) = feature.region {
+                let picture = feature.identity.as_ref().is_some_and(|identity| {
+                    matches!(
+                        identity.recognition,
+                        CandidateIdentityRecognition::IconTemplates { .. }
+                    )
+                });
+                if layout.kind != CandidateLayoutKind::RepeatedAnchor || !picture {
+                    errors.push(format!(
+                        "{feature_pointer}/region: only a picture identity feature of a repeated_anchor layout declares a region"
+                    ));
+                }
+                if feature.target.is_some() || feature.offset.is_some() {
+                    errors.push(format!(
+                        "{feature_pointer}/region: a feature scored in a region reads no target at an offset"
+                    ));
+                }
+                if region.width <= 0 || region.height <= 0 {
+                    errors.push(format!(
+                        "{feature_pointer}/region dimensions must be positive: {}x{}",
+                        region.width, region.height
+                    ));
+                }
+            }
             match (&feature.target, feature.offset) {
                 (None, None) => {}
                 (Some(target_id), Some(_)) => validate_placed_feature(
@@ -2428,6 +3933,14 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
                     "{feature_pointer}: target and offset must appear together"
                 )),
             }
+        }
+        // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
+        // this layout declared before it, judged first on the same card; (fix round 1) named
+        // once, and not one that reads the integer's own target.
+        if let Some((feature_index, entry, why)) = layout.misplaced_seen_feature() {
+            errors.push(format!(
+                "{pointer}/features/{feature_index}/integer/when_seen/{entry}/feature: {why}"
+            ));
         }
         match layout.kind {
             CandidateLayoutKind::FixedSlots => {
@@ -2641,14 +4154,29 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
             pack.defaults.match_metric,
             pack.coordinate_space,
             |target_id| targets.get(target_id).copied(),
-        );
-        if provider > CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS {
+        )
+        .for_instances(1);
+        // Workflow #503 LIST-D: the layout's own budget, raised only, 17..=64, as `max_instances`
+        // is bounded; the count is held to the budget the layout gives itself.
+        let raised = CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS + 1
+            ..=CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS;
+        if layout.provider_evaluations.is_some_and(|declared| {
+            !usize::try_from(declared).is_ok_and(|count| raised.contains(&count))
+        }) {
+            errors.push(format!(
+                "{pointer}/{LAYOUT_PROVIDER_EVALUATIONS} must be {}..={}",
+                raised.start(),
+                raised.end()
+            ));
+        }
+        let budget = layout.provider_evaluation_budget();
+        if provider > budget {
             let field = match layout.kind {
                 CandidateLayoutKind::FixedSlots => "slots",
                 CandidateLayoutKind::RepeatedAnchor => "features",
             };
             errors.push(format!(
-                "{pointer}/{field}: {provider} OCR and NN evaluations exceed the {CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS}-evaluation projection budget"
+                "{pointer}/{field}: {provider} OCR and NN evaluations exceed the {budget}-evaluation projection budget"
             ));
         }
         if let Some(shared) = &layout.shared_ocr {
@@ -2657,10 +4185,12 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
     }
 }
 
-/// Workflow #396 REC-8: a layout's `shared_ocr` belongs to a `fixed_slots` layout, reads a
-/// rectangle inside `coordinate_space` or `full_frame` with the detector and a declared line
-/// merge, within the OCR timeout, and gives text to at least one OCR target its slots or
-/// features read (a shared read nothing uses is refused).
+/// Workflow #396 REC-8: a layout's `shared_ocr` reads a rectangle inside `coordinate_space` or
+/// `full_frame` with the detector and a declared line merge, within the OCR timeout, and gives
+/// text to at least one OCR target its slots or features read (a shared read nothing uses is
+/// refused). Workflow #463 SEL-2L: a `repeated_anchor` layout declares it too (a `fixed_slots`
+/// layout only before it), and its region covers the layout's `readable_band`, or the whole
+/// frame when the layout declares none.
 fn validate_shared_ocr(
     pack: &RecognitionPack,
     targets: &HashMap<&str, &RecognitionTarget>,
@@ -2670,9 +4200,6 @@ fn validate_shared_ocr(
     errors: &mut Vec<String>,
 ) {
     let pointer = format!("{pointer}/shared_ocr");
-    if layout.kind != CandidateLayoutKind::FixedSlots {
-        errors.push(format!("{pointer}: only a fixed_slots layout declares it"));
-    }
     let region = format!("{pointer}/region");
     match &shared.region {
         PackRegion::Rect(rect) => {
@@ -2688,6 +4215,13 @@ fn validate_shared_ocr(
         _ => errors.push(format!(
             "{region}: a shared read reads a rectangle or full_frame"
         )),
+    }
+    if layout.kind == CandidateLayoutKind::RepeatedAnchor
+        && !shared.covers_band(layout.readable_band, pack.coordinate_space)
+    {
+        errors.push(format!(
+            "{region}: the shared read of a repeated_anchor layout covers its readable_band, or the whole frame when it declares none"
+        ));
     }
     match (shared.blocks, shared.line_merge) {
         (OcrLocateBlocks::Region, _) => errors.push(format!(
@@ -2711,6 +4245,48 @@ fn validate_shared_ocr(
             "{pointer}/timeout_ms must be in 1..={MAX_SHARED_OCR_TIMEOUT_MS}"
         ));
     }
+    // Workflow #463 SEL-GRID G2: the lines of the name boxes, which the read sends with the name
+    // boxes it places before the frame's read, so no target it gives text to may be placed only on
+    // the frame (`template_relative`), whose box is never sent.
+    if let Some(lines) = shared.lines {
+        if !(1..=NAME_BOX_LINES_MAX).contains(&lines.max) {
+            errors.push(format!(
+                "{pointer}/lines/max must be in 1..={NAME_BOX_LINES_MAX}"
+            ));
+        }
+        if lines.line_height < NAME_BOX_LINE_HEIGHT_MIN {
+            errors.push(format!(
+                "{pointer}/lines/line_height must be at least {NAME_BOX_LINE_HEIGHT_MIN}"
+            ));
+        }
+        // OCR-BAND: the band is a strip of one line, no lower than a strip and no taller than the
+        // line.
+        if let Some(band_height) = lines.band_height
+            && !(NAME_BOX_BAND_HEIGHT_MIN..=lines.line_height).contains(&band_height)
+        {
+            errors.push(format!(
+                "{pointer}/lines/band_height must be in {NAME_BOX_BAND_HEIGHT_MIN}..=line_height ({})",
+                lines.line_height
+            ));
+        }
+        let placed_on_frame = sample_calls(layout, pack.defaults.match_metric)
+            .into_keys()
+            .filter(|key| {
+                matches!(
+                    targets.get(key.4.as_str()).copied(),
+                    Some(RecognitionTarget::Ocr(target))
+                        if shared.reads_text_of(target)
+                            && matches!(target.region, PackRegion::TemplateRelative(_))
+                )
+            })
+            .map(|key| key.4)
+            .collect::<BTreeSet<_>>();
+        for target_id in placed_on_frame {
+            errors.push(format!(
+                "{pointer}/lines: the read gives text to '{target_id}', whose region is template_relative; a read that declares lines sends the name boxes it places before the frame, which such a region is not"
+            ));
+        }
+    }
     // Workflow #428 CFL-2: a target serves only with the read's chain.
     let (served, _) = shared_calls(
         layout,
@@ -2728,10 +4304,11 @@ fn validate_shared_ocr(
 
 impl RecognitionPack {
     /// Workflow #428 CFL-2 (design CF v2 §5.6, the resource side's request): each OCR target a
-    /// `fixed_slots` layout's slots or features read inside its shared read, with the read's model
-    /// and languages, whose chain differs from the read's (colors in another order too), so that
-    /// it reads on its own instead: `(layout index, target id)`, once per pair, in layout order
-    /// and then in the order of the layout's sample calls. `standard-pack check` warns of each.
+    /// `fixed_slots` layout's slots or features read inside its shared read (Workflow #463
+    /// SEL-2L: or a `repeated_anchor` layout's features read), with the read's model and
+    /// languages, whose chain differs from the read's (colors in another order too), so that it
+    /// reads on its own instead: `(layout index, target id)`, once per pair, in layout order and
+    /// then in the order of the layout's sample calls. `standard-pack check` warns of each.
     pub fn preprocess_divergences(&self) -> Vec<(usize, String)> {
         let lookup = |target_id: &str| self.targets.iter().find(|target| target.id() == target_id);
         let mut divergences = Vec::new();
@@ -2890,6 +4467,8 @@ fn validate_fixed_slots_fields(layout: &CandidateLayout, pointer: &str, errors: 
         ("instance_rect", layout.instance_rect.is_some()),
         ("click", layout.click.is_some()),
         ("readable_band", layout.readable_band.is_some()),
+        // Workflow #503 LIST-B.
+        ("identity_templates", !layout.identity_templates.is_empty()),
     ] {
         if declared {
             errors.push(format!(
@@ -2994,8 +4573,27 @@ fn validate_repeated_anchor(
     }
     for (feature_index, feature) in layout.features.iter().enumerate() {
         let feature_pointer = format!("{pointer}/features/{feature_index}");
+        // Workflow #503 LIST-B: a picture identity is scored in its `region` from the layout's
+        // pool, and reads no target at an offset.
+        let picture = feature.identity.as_ref().is_some_and(|identity| {
+            matches!(
+                identity.recognition,
+                CandidateIdentityRecognition::IconTemplates { .. }
+            )
+        });
+        if picture {
+            validate_layout_pool(
+                pack,
+                targets,
+                layout,
+                feature,
+                (pointer, &feature_pointer),
+                errors,
+            );
+        }
         // Workflow #404 FS-2: an `anchor_milli` feature reads its instance's anchor match.
         if feature.value != CandidateFeatureValue::AnchorMilli
+            && !picture
             && (feature.target.is_none() || feature.offset.is_none())
         {
             errors.push(format!(
@@ -3021,6 +4619,168 @@ fn validate_repeated_anchor(
             ));
         }
     }
+    // Workflow #503 LIST-B: every pool names a picture identity feature of the layout.
+    for name in layout.identity_templates.keys() {
+        let declared = layout.features.iter().any(|feature| {
+            feature.name == *name
+                && feature.identity.as_ref().is_some_and(|identity| {
+                    matches!(
+                        identity.recognition,
+                        CandidateIdentityRecognition::IconTemplates { .. }
+                    )
+                })
+        });
+        if !declared {
+            errors.push(format!(
+                "{pointer}/identity_templates/{}: the layout declares no picture identity feature of this name",
+                pointer_token(name)
+            ));
+        }
+    }
+}
+
+/// Workflow #503 LIST-B (`contracts/selection-graph.md`, "Rules"; `contracts/business-identity-
+/// consensus.md`, "A layout's pool"): the picture identity `feature` of the `repeated_anchor`
+/// layout `layout` at `pointer` declares a `region` with a positive size that lies, for each of
+/// its samples, inside `instance_rect`, and the layout declares its pool: 1 to
+/// [`crate::MAX_LAYOUT_IDENTITY_TEMPLATES`] entries, at least one of them a key entry, no target
+/// twice; a key entry `{id, variant?}` names an entry of the feature's identity and declares no
+/// `other`; an `other` entry names no `id` and no `variant`; every entry's target is a raw
+/// `template` target without `mask`, `scales`, `unique` or `luma_floor`, whose `color_check`, when
+/// it declares one, is `template_relative`. Each refusal names its pointer.
+fn validate_layout_pool(
+    pack: &RecognitionPack,
+    targets: &HashMap<&str, &RecognitionTarget>,
+    layout: &CandidateLayout,
+    feature: &CandidateFeatureDeclaration,
+    (pointer, feature_pointer): (&str, &str),
+    errors: &mut Vec<String>,
+) {
+    let Some(identity) = &feature.identity else {
+        return;
+    };
+    match (feature.region, layout.instance_rect) {
+        (None, _) => errors.push(format!(
+            "{feature_pointer}/region: a picture identity of a repeated_anchor layout declares the region its pool is scored in"
+        )),
+        (Some(region), Some(instance_rect)) => {
+            let outside = layout.feature_samples(feature).into_iter().any(|sample| {
+                let shifted = PackRect {
+                    x: region.x.saturating_add(i32::from(sample.dx)),
+                    y: region.y.saturating_add(i32::from(sample.dy)),
+                    ..region
+                };
+                !rect_is_within(shifted, instance_rect)
+            });
+            if outside {
+                errors.push(format!(
+                    "{feature_pointer}/region: the feature region lies outside instance_rect"
+                ));
+            }
+        }
+        (Some(_), None) => {}
+    }
+    let pool_pointer = format!(
+        "{pointer}/identity_templates/{}",
+        pointer_token(&feature.name)
+    );
+    let Some(pool) = layout.identity_templates.get(&feature.name) else {
+        errors.push(format!(
+            "{pool_pointer}: a picture identity of a repeated_anchor layout has no pool"
+        ));
+        return;
+    };
+    if !(1..=crate::MAX_LAYOUT_IDENTITY_TEMPLATES).contains(&pool.len()) {
+        errors.push(format!(
+            "{pool_pointer}: a layout's pool holds 1..={} entries, got {}",
+            crate::MAX_LAYOUT_IDENTITY_TEMPLATES,
+            pool.len()
+        ));
+    }
+    if !pool.iter().any(|entry| entry.keyed().is_some()) {
+        errors.push(format!(
+            "{pool_pointer}: a layout's pool holds at least one key entry"
+        ));
+    }
+    let mut distinct = BTreeSet::new();
+    for (index, entry) in pool.iter().enumerate() {
+        let entry_pointer = format!("{pool_pointer}/{index}");
+        if !distinct.insert(entry.target_id.as_str()) {
+            errors.push(format!(
+                "{entry_pointer}/target_id: target '{}' is named by an earlier entry of the pool",
+                entry.target_id
+            ));
+        }
+        if entry.other {
+            if entry.id.is_some() || entry.variant.is_some() {
+                errors.push(format!(
+                    "{entry_pointer}: an other entry names no id and no variant"
+                ));
+            }
+        } else {
+            let in_domain = entry.id.as_ref().is_some_and(|id| {
+                identity
+                    .entries
+                    .iter()
+                    .any(|known| known.id == *id && known.variant == entry.variant)
+            });
+            if !in_domain {
+                errors.push(format!(
+                    "{entry_pointer}/id: a key entry names an entry of the feature's identity"
+                ));
+            }
+        }
+        let target_pointer = format!("{entry_pointer}/target_id");
+        match targets.get(entry.target_id.as_str()).copied() {
+            Some(RecognitionTarget::Template(template)) => {
+                if template.mask.is_some()
+                    || template.scales.is_some()
+                    || template.unique.is_some()
+                    || template.luma_floor.is_some()
+                {
+                    errors.push(format!(
+                        "{target_pointer}: template '{}' of a layout's pool declares no mask, scales, unique or luma_floor",
+                        entry.target_id
+                    ));
+                }
+                if template
+                    .color_check
+                    .as_ref()
+                    .is_some_and(|check| !matches!(check.region, PackRegion::TemplateRelative(_)))
+                {
+                    errors.push(format!(
+                        "{target_pointer}: template '{}' of a layout's pool may declare only a template_relative color_check",
+                        entry.target_id
+                    ));
+                }
+                // Fix round 1 (the review): a colour is measured only where the template reaches
+                // its own threshold, so that threshold may not pass the identity's: a score that
+                // could win has then had its colour judged.
+                if let CandidateIdentityRecognition::IconTemplates {
+                    minimum_score_milli,
+                    ..
+                } = identity.recognition
+                    && template.color_check.is_some()
+                    && pack.template_threshold(template) > f32::from(minimum_score_milli) / 1000.0
+                {
+                    errors.push(format!(
+                        "{target_pointer}: template '{}' of a layout's pool declares a color_check, so its threshold may not exceed the identity's minimum_score_milli",
+                        entry.target_id
+                    ));
+                }
+                if pack.target_consensus.contains_key(entry.target_id.as_str()) {
+                    errors.push(format!(
+                        "{target_pointer}: candidate feature '{}' requires raw targets throughout its reference closure",
+                        entry.target_id
+                    ));
+                }
+            }
+            _ => errors.push(format!(
+                "{target_pointer}: '{}' is not a template target of the pack",
+                entry.target_id
+            )),
+        }
+    }
 }
 
 /// Workflow #396 REC-8: the wire shape of a layout's `shared_ocr`: its members, of which only
@@ -3030,7 +4790,7 @@ fn validate_repeated_anchor(
 fn validate_shared_ocr_wire(value: &Value, pointer: &str) -> RecognitionPackResult<()> {
     let shared = wire_object(value, SHARED_OCR_FIELDS, pointer)?;
     if let Some(field) = SHARED_OCR_FIELDS.iter().find(|field| {
-        !matches!(**field, "line_merge" | "preprocess") && !shared.contains_key(**field)
+        !matches!(**field, "line_merge" | "preprocess" | "lines") && !shared.contains_key(**field)
     }) {
         return Err(declaration(
             format!("{pointer}/{field}"),
@@ -3084,6 +4844,84 @@ fn validate_shared_ocr_wire(value: &Value, pointer: &str) -> RecognitionPackResu
             &format!("{pointer}/preprocess"),
             true,
         )?;
+    }
+    // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned integers; OCR-BAND:
+    // and `band_height`, an unsigned integer when it is written.
+    if let Some(lines) = shared.get("lines") {
+        let lines_pointer = format!("{pointer}/lines");
+        let lines = wire_object(lines, SHARED_OCR_LINES_FIELDS, &lines_pointer)?;
+        for field in SHARED_OCR_LINES_FIELDS {
+            match lines.get(*field) {
+                None if SHARED_OCR_LINES_OPTIONAL.contains(field) => {}
+                None => {
+                    return Err(declaration(
+                        format!("{lines_pointer}/{field}"),
+                        ResourceDeclarationReason::MissingField,
+                        format!("{lines_pointer} lacks {field}"),
+                    ));
+                }
+                Some(value) if !value.is_u64() => {
+                    return Err(declaration(
+                        format!("{lines_pointer}/{field}"),
+                        ResourceDeclarationReason::InvalidType,
+                        format!("{lines_pointer}/{field} must be an unsigned integer"),
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Workflow #503 LIST-B: the wire shape of the pools at `pointer`. A layout's (`layout`) is an
+/// object of arrays of entries, each an object of [`POOL_ENTRY_FIELDS`] whose `other`, when it
+/// is written, is `true` (`InvalidValue` at it otherwise). A slot's pool takes no `other`
+/// (`UnknownField` at it); nothing else of a slot's pool is checked here, so a slot's pool
+/// without the member is refused, or not, as before.
+fn validate_pools_wire(pools: &Value, pointer: &str, layout: bool) -> RecognitionPackResult<()> {
+    let Some(pools) = pools.as_object() else {
+        return if layout {
+            Err(declaration(
+                pointer.to_owned(),
+                ResourceDeclarationReason::InvalidType,
+                format!("{pointer} must be an object"),
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    for (name, pool) in pools {
+        let pool_pointer = format!("{pointer}/{}", pointer_token(name));
+        let entries = if layout {
+            wire_array(pool, &pool_pointer)?.as_slice()
+        } else {
+            pool.as_array().map_or(&[][..], Vec::as_slice)
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            let entry_pointer = format!("{pool_pointer}/{index}");
+            let other = entry.get("other");
+            if !layout {
+                if other.is_some() {
+                    return Err(declaration(
+                        format!("{entry_pointer}/other"),
+                        ResourceDeclarationReason::UnknownField,
+                        format!(
+                            "{entry_pointer}/other: a slot's pool holds the pictures of keys only; an other entry belongs to a repeated_anchor layout's pool"
+                        ),
+                    ));
+                }
+                continue;
+            }
+            wire_object(entry, POOL_ENTRY_FIELDS, &entry_pointer)?;
+            if other.is_some_and(|other| other.as_bool() != Some(true)) {
+                return Err(declaration(
+                    format!("{entry_pointer}/other"),
+                    ResourceDeclarationReason::InvalidValue,
+                    format!("{entry_pointer}/other is written only as true"),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -3140,3 +4978,39 @@ mod gate_411_b2;
 #[cfg(test)]
 #[path = "anchor_search_tests.rs"]
 mod anchor_search_tests;
+
+// Workflow #463 SEL-2L: a `repeated_anchor` layout's shared read.
+#[cfg(test)]
+#[path = "gate_463_sel2l.rs"]
+mod gate_463_sel2l;
+
+// Workflow #463 SEL-GRID G1: a shared read recognizes and counts only the blocks of the name boxes
+// it serves.
+#[cfg(test)]
+#[path = "gate_463_g1.rs"]
+mod gate_463_g1;
+
+// Workflow #463 SEL-GRID G2: a shared read may declare the lines of its name boxes.
+#[cfg(test)]
+#[path = "gate_463_g2.rs"]
+mod gate_463_g2;
+
+// Workflow #503 LIST-B: a `repeated_anchor` layout's picture pool, judged beside the projection.
+#[cfg(test)]
+#[path = "gate_503_list_b.rs"]
+mod gate_503_list_b;
+
+// Workflow #503 LIST-D: a layout's own budget of OCR and NN evaluations for one projection.
+#[cfg(test)]
+#[path = "gate_503_list_d.rs"]
+mod gate_503_list_d;
+
+// Workflow #506 S5: a word and a check of the same card that stand for an integer's number.
+#[cfg(test)]
+#[path = "gate_506_s5.rs"]
+mod gate_506_s5;
+
+// PASSED-CONF: a template's `passed` feature that did not pass carries 1000 less its score.
+#[cfg(test)]
+#[path = "gate_passed_conf.rs"]
+mod gate_passed_conf;

@@ -141,6 +141,15 @@ pub mod core_reads;
 // failed and unfinished runs, the ledger's errors view, the versions), which `core_ops` serves.
 pub mod report;
 
+// Workflow #482 6a: the readings an ended run left unresolved, from its task diagnostic stream, as
+// `run show` and actinglab's `standard-pack trial` answer them (K1-V: and what its steps passed
+// over).
+pub mod unresolved_readings;
+
+// POOL-VIEW (`runtime-client` 23): `pools`, one application's pools read now, cut to a caller's
+// budget and never written to a file.
+pub mod pools;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]
@@ -177,6 +186,38 @@ mod gate_434_lab6s3;
 // the reads, no frames, the size bound, the errors view and the table's row).
 #[cfg(test)]
 mod gate_467_rpt1;
+// Test-only: #463 S1-3, `apps::App` passes `--record` and the waits of the screen after the
+// operation (`s13_the_app_line_carries_record_and_its_waits_when_asked`).
+#[cfg(test)]
+mod gate_463_s13;
+// Test-only: #398 DB-2, `devices` before an installation is selected, the device key, the bind by
+// key and the rows a bind refuses (register §1.467).
+#[cfg(test)]
+mod gate_398_db2;
+// Test-only: Workflow #479 F-2, `devices` lists and binds an iOS handset's phone through a
+// scripted `acib` (register §1.482).
+#[cfg(test)]
+mod gate_479_f2;
+// Test-only: Workflow #479 G1, `devices` binds one device to the members of one device group and
+// lists every alias of it; the private file's reader takes a device bound twice.
+#[cfg(test)]
+mod gate_479_g1;
+// Test-only: #480 PG-2e, an overview row passes the instance pause's mode and what is in its way
+// through; the `status` and `pause` rows keep their parameters (register §1.485).
+#[cfg(test)]
+mod gate_480_pg2e;
+// Test-only: Workflow #482 6a, a run's unresolved readings in the answers of `run show` and
+// `standard-pack trial`, and an answer without one unchanged.
+#[cfg(test)]
+mod gate_482_6a;
+// Test-only: Workflow #482 K1-V, what a run's steps passed over in the answers of `run show` and
+// `standard-pack trial`, and an answer whose steps passed over nothing unchanged.
+#[cfg(test)]
+mod gate_482_k1v;
+// Test-only: POOL-VIEW, the answer of `pools` is the view, cut to a budget and marked, and never
+// written to a file.
+#[cfg(test)]
+mod gate_pool_view;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]
@@ -200,7 +241,8 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
         // Workflow #389 MCP-14: the list flags of `codes`; its code is a positional word.
         "codes" => &["--prefix", "--owner", "--limit", "--cursor"],
         // Workflow #389 MCP-1: `events`, one flag per parameter of `ac_events`
-        // (`events::PARAMETERS`); MCP-2 adds `--event-types` and `--fact-key`.
+        // (`events::PARAMETERS`); MCP-2 adds `--event-types` and `--fact-key`, Workflow #512
+        // `--task-prefix`.
         "events" => &[
             "--state-root",
             "--instance",
@@ -220,6 +262,7 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             "--run-id",
             "--request-id",
             "--correlation-id",
+            "--task-prefix",
             "--detail",
             "--limit",
             "--cursor",
@@ -236,9 +279,26 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             "--detail",
         ],
         // Workflow #398 RD-1c: `devices`; the alias and the handle are positional words.
-        "devices" if matches!(action, Some(devices::LIST | devices::BIND)) => {
-            &["--state-root", "--root"]
-        }
+        // #398 DB-2: `list` also takes a candidate configuration, or neither it nor a state root,
+        // and the caller's salt, as text or from a variable.
+        "devices" if action == Some(devices::LIST) => &[
+            "--state-root",
+            "--root",
+            devices::CONFIG_FLAG,
+            devices::KEY_SALT_FLAG,
+            devices::KEY_SALT_ENV_FLAG,
+        ],
+        // #398 DB-1: `bind` also takes a candidate configuration in place of `--state-root`, and
+        // the channel `ui`; #398 DB-2: the device key in place of its handle, and the salt.
+        "devices" if action == Some(devices::BIND) => &[
+            "--state-root",
+            "--root",
+            devices::CONFIG_FLAG,
+            devices::BOUND_VIA_FLAG,
+            devices::DEVICE_KEY_FLAG,
+            devices::KEY_SALT_FLAG,
+            devices::KEY_SALT_ENV_FLAG,
+        ],
         "devices" if action == Some(devices::UNBIND) => &["--state-root"],
         // Workflow #410 item 6: both texts are required; no root is read.
         capability_gap::COMMAND => &["--capability", "--why"],

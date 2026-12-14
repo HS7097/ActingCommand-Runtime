@@ -19,7 +19,9 @@ names each pack by its `package_id` (bundle v4, below), a Lab recording writes
 Workflow #336 PKG-S1 (option 丙): a package is admitted by its path, structurally. Neither a
 digest of the package nor a pin inside it (a legacy manifest's per-file hashes, a select
 step's `policy.sha256`, an OCR dictionary's or truth set's `sha256`) is computed or compared,
-and no name is read as an identity. The path alone chooses the reading:
+and no name is read as an identity; the one exception (Workflow #463 CH-1) is the content hash
+the admission of a run's package computes once, only to record it (item 1 below). The path
+alone chooses the reading:
 
 | Path | Reading |
 |---|---|
@@ -35,8 +37,13 @@ a file is opened without following a link. Admission runs in this order under on
 
 1. The locator must be absolute. Nothing names the package but its path (PKG-S4). Since
    PKG-S2 the ledger and the evidence name a package by its `package_id` (`package_label`:
-   `PackageAdmitted`, the entry-recovery facts, the Lab and observation evidence) and carry
-   no package digest; since PKG-S4 neither does a package debug summary.
+   `PackageAdmitted`, the entry-recovery facts, the Lab and observation evidence), never by a
+   digest; since PKG-S4 neither does a package debug summary. Since Workflow #463 CH-1
+   (Runtime 0.12.71, ledger revision 9; the owner's ruling of 11-16, which relaxes option 丙
+   for computing and recording only) a run's admission record `PackageAdmitted` also carries
+   the content hash its admission measured on the bytes it read (`content_hash`,
+   [policy-suspension.md](policy-suspension.md), "Content hash"): only recorded, never a name
+   of the package, never compared, never a reason to refuse.
 2. The content is read into memory exactly once, as a table of `/`-separated relative paths
    and their bytes. A directory contributes every regular file at any depth; empty
    directories do not contribute. A regular file is read whole and treated by its extension
@@ -236,6 +243,68 @@ memory. A source tree containing those generated output
 paths is rejected. All operations and shared dependencies in the self-contained bundle
 are parsed together; references to missing resources fail before any input.
 
+## Template variants
+
+Workflow #392 DA-V (since 0.12.138; the coordinator's rulings of 12-06): a package may carry
+another image of any of its templates for the instances that name a variant
+([runtime-config.md](runtime-config.md), "Template variants"), at
+`resources/template_variants/<name>/<template_path>`. `<name>` is 1 to 32 bytes of `[a-z0-9_-]`,
+not starting with `-`. No rule changes, and a template without a variant image is read at its own
+path.
+
+Workflow #392 V5b (0.12.139): **`<template_path>` is the template's whole path below
+`resources/`**, the path its image has in the package with `resources/` taken off, which is not
+always the path a rule writes:
+
+- A source package's rules write a template's path relative to the directory of the operation
+  that declares it (`anchors[].template`, `verify_templates[].template` and
+  `operations[].verify_template` of `resources/operations/<operation>/task.json`). Its variant is
+  `resources/template_variants/<name>/operations/<operation>/<the path as the rule writes it>`.
+- A recognition pack's `template_path` (an assembled package's `.pack.json`) is already the whole
+  path below `resources/`, and is written after `<name>/` as it is.
+
+For example, with made-up names, a source package whose operation `sample_task` declares a
+verify template `"template": "assets/confirm.png"` and an anchor `"template": "assets/title.png"`,
+with a variant `handset_a` of the first and a variant `tablet_b` of both:
+
+```text
+resources/
+  operations/sample_task/task.json
+  operations/sample_task/assets/confirm.png
+  operations/sample_task/assets/title.png
+  template_variants/handset_a/operations/sample_task/assets/confirm.png
+  template_variants/tablet_b/operations/sample_task/assets/confirm.png
+  template_variants/tablet_b/operations/sample_task/assets/title.png
+```
+
+`template_variants/handset_a/assets/confirm.png`, the path as the rule writes it without its
+operation's directory, stands for no template and refuses the package (`shadows_nothing`). Before
+placing a package with variants, run `actinglab package check --package <package>`: its answer's
+`template_variants` names each variant with how many of the package's templates it covers
+(`covers`) beside how many there are (`templates`), so that a misspelt directory or an image left
+out shows before any instance reads it. The Lab's offline readings of a saved frame read the
+package for the variants `--template-variants` names ([runtime-config.md](runtime-config.md),
+"Template variants", "Offline"). `actinglab standard-pack adopt --replace` and a new recording
+replace the whole pack directory: variants they do not bring are put back by hand (adopt warns
+`adopt_template_variants_dropped`, [standard-pack-authoring.md](standard-pack-authoring.md)).
+
+Admission checks the directory whichever instance the package is prepared for, file by file in
+path order, and refuses the package at the first file that breaks a rule,
+`package_template_variant_invalid` with `template_variant_problem`: `name_invalid` (the directory
+is no variant name), `shadows_nothing` (the path below it is no template of the package, or the
+template's own file is not there) or `size_differs` (not the template's width and height); the
+refusal names the file's `path` inside the package, and `package check` answers both in
+`details.outcome.values`. Each variant's images then pass the template admission that reads pixels
+(a mask, the `ccorr_normed` flat-field floor, scales;
+[resource-declarations.md](resource-declarations.md)) as the templates do, refused with that
+rule's code (`resource_declaration_invalid`, its text naming the variant); an image that does not
+decode is refused as a template that cannot be read. A variant image is cut with its
+template's own box from a frame brought to the package's base (the Lab's frames are), never from
+the device's own frame; its box cannot be checked, only its size. Variant images are part of the
+package's content hash, and each package carries its own: a template shared by several packages
+takes its variant in each. `package` does not move: an earlier Runtime admits such a package and
+reads its templates alone.
+
 ## Content-directory tools and the bundle index
 
 Workflow #336 PKG-S5 retired `actinglab package digest`: it is an unknown package command. No
@@ -245,8 +314,8 @@ declares.
 `actinglab package bundle --applications <file> --packs-root <directory> --out <new
 directory> [--source-repository <owner>/<name> --source-commit <commit>] [--maintenance <file>]
 [--pages <file>] [--interrupts <file>] [--navigation <file>] [--schedule <file>]
-[--display-layout <file>] [--loading <file>] [--notices <directory>] [--goals <file>]` lays out
-the resource section of a standard package:
+[--display-layout <file>] [--loading <file>] [--notices <directory>] [--goals <file>]
+[--goal-tables <file>]` lays out the resource section of a standard package:
 
 ```text
 applications.json              the given applications table, copied byte for byte
@@ -257,6 +326,7 @@ navigation.json                with --navigation, copied byte for byte
 schedule.json                  with --schedule, copied byte for byte (ROUT-L RL-1a)
 display-layout.json            with --display-layout, copied byte for byte (Workflow #392 DA-4)
 goals.json                     with --goals, copied byte for byte (Workflow #455 G-R1)
+goal-tables.json               with --goal-tables, copied byte for byte (Workflow #455 RR1)
 loading.json                   with --loading, copied byte for byte (Workflow #407 LOAD-1)
 loading/<file>.png             with --loading, every template it declares, byte for byte
 notices/<path>                 with --notices, every file of the directory, byte for byte (Workflow #444)
@@ -374,8 +444,12 @@ goal declaration; every pack is admitted for real as with the other root files, 
 composition (with `--schedule`) the file is read and its references held to the root the bundle
 makes, no table judged (the bundle holds none): a refused file is `standard_pack_root_invalid` with
 `game`, the given file's `path`, `standard_pack_problem` (one of the file's words, its first
-problem) and `json_pointer`, and an accepted one is laid beside `bundle.json` as `goals.json`. The
-root files are copied byte for byte last.
+problem) and `json_pointer`, and an accepted one is laid beside `bundle.json` as `goals.json`.
+Workflow #455 RR1 (since 0.12.92; [standard-pack-goal-tables.md](standard-pack-goal-tables.md)):
+`--goal-tables` names the game's tables of goals, read with `--goals` by the same check (its
+items' pools held to the root's, its tables given to the records entries of `--goals`): a refused
+file is refused the same way, after a refused `--goals`, and an accepted one is laid beside
+`bundle.json` as `goal-tables.json`. The root files are copied byte for byte last.
 
 **Loading pages** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
 "Loading pages"). `--loading` names the game's `loading.json`, with its templates in the
@@ -446,8 +520,10 @@ the root (Workflow #463 V1: no table since); each problem of a refused file is o
 `standard_pack_root_invalid` warning, last, in file order, and the root is checked as without the
 file ([standard-pack-goals.md](standard-pack-goals.md), "Who reads it"). Workflow #463 V1 (since
 0.12.61, register §1.378): before it, the root check of the variables the packages' control
-declarations declare, each problem one `standard_pack_root_invalid` warning naming the package's
-`control.json` ([package-variables.md](package-variables.md), "The root check"). It only
+declarations declare, each problem one `standard_pack_root_invalid` naming the package's
+`control.json` and (since 0.12.145) its `package_id`; since 0.12.145 (D1) the check refuses the
+root with them (a non-zero exit, `details.issues` every one), until 0.12.144 each was a warning
+([package-variables.md](package-variables.md), "Shared names and the root check"). It only
 reads. Every package of the registry is admitted, once, by its directory, with or
 without the navigation files (Workflow #411 A25): a package a root file names first for its
 part, every other package of the registry after them. Its answer is `{status: "checked", root,
@@ -463,11 +539,12 @@ packs name listed once with each of them, in byte order of `model_ref`, then of 
 each model's `packages` in byte order of `package_id`; `[]` for a root whose packs name none. It
 is an added member: every member before it and the exit code are as before. Workflow #463 V1 (since
 0.12.61, register §1.378): after it, `variable_provenance` `{pack: [names], model: [names]}` when a
-package of the root declares variables, each variable that applies by who wrote its default, and
-(V1 fix round 1) `not_applying` `[{name, standard_pack_problem}]`, absent when empty, each
-variable a package that counts as irreversible by the whole root declares
-(`variable_irreversible_by_root`, [package-variables.md](package-variables.md)); absent otherwise, so a
-root without variables answers as before. A root without any root file is
+package of the root declares variables, each variable that applies by who wrote its default
+([package-variables.md](package-variables.md); from V1 fix round 1 to 0.12.77 also `not_applying`
+`[{name, standard_pack_problem}]`, absent when empty, each variable a package that counted as
+irreversible by the whole root declared, `variable_irreversible_by_root`, a member Workflow #455
+G-SLx, 0.12.78, removed with the rule); absent otherwise, so a root without variables answers as
+before. A root without any root file is
 `standard_pack_root_invalid` `bundle_missing`; a `bundle.json` whose `packs` lists no pack is
 `package_bundle_packs_empty` with `path` `bundle.json` and `json_pointer` `/packs` (Workflow #411
 A40); a package a root file names that cannot be admitted (its directory missing too) is
@@ -534,8 +611,10 @@ repository:
                                     (with tables when the repository has some), interfaces.json,
                                     the root files and directories the repository holds
                                     (pages.json, interrupts.json, navigation.json, schedule.json,
-                                    display-layout.json, goals.json, ui.json, loading.json with
-                                    loading/, notices/, tables/), packs/<package_id>/
+                                    display-layout.json, goals.json, goal-tables.json,
+                                    pack-catalog.json, loading.json with loading/, notices/,
+                                    tables/),
+                                    packs/<package_id>/
 <out>/SHA256SUMS                    <hex>  <zip name>
 <out>/build.json                    actingcommand.standard-pack-build.v1
 <out>/work/                         the steps' work, kept
@@ -545,9 +624,13 @@ repository:
 its `interfaces.json` declares `package [r, r]`, `r` computed from the content (resource-verify.md,
 "The `package` revision": every member, file and value a `package` row of
 [component-interfaces.md](component-interfaces.md) or the register puts into a revision, where it
-stands and under its condition), never written by hand. Fix round 1: the zip carries the
-repository's `ui.json` (above, "Standard package root"), checked by its reader against the zip's
-`bundle.json`, so placing the zip keeps the console's labels; the three files are written under
+stands and under its condition), never written by hand. Fix round 1: the zip carried the
+repository's `ui.json`; Workflow #477 PC-1 (0.12.68): it carries the repository's
+`pack-catalog.json` instead ([pack-catalog.md](pack-catalog.md)), byte for byte, checked by its
+reader against the zip's `bundle.json` and the repository's `schedule.json` (an error of its
+business part fails the build; a display defect is a warning), so placing the zip keeps the
+console's labels; a leftover `ui.json` is not carried and is the warning
+`standard_pack_ui_retired`; the three files are written under
 `.part` names and renamed when all three are complete, `build.json` last; `--out` is made only once
 the checkout precondition passed.
 
@@ -556,7 +639,10 @@ commit}` and no version or tag (above), and `build.json` names the source reposi
 and its tree, the Tools head and the executable's SHA-256 that built it, and, read back from the
 zip, the game, the `package` range, the root files and directories, every pack with its file count
 and size, and the zip's name, SHA-256 and size. The build refuses a tree with any change, so every
-build has a commit; no digest names a pack. `build.json` has no readiness member yet.
+build has a commit; no digest names a pack. `build.json` has no readiness member: the build's
+answer carries the readiness of the installed root it laid out and the placement's plan line, and
+the file does not (#463 S3-7, since 0.12.63; [resource-verify.md](resource-verify.md),
+"`standard-pack build`").
 
 ### Maintenance declarations
 
@@ -748,13 +834,25 @@ preflight` and `ac_binding_draft`, which runs preflight, are unchanged. Workflow
 refusal of `package check`, and a `package preflight` refused at task preparation, also carry
 `details.outcome`, the admission's outcome with the values it names (a
 `contained_task_program_invalid` that names its rule: `program_problem`, the task declaration's
-`path` inside the package and `json_pointer`). Workflow #411 B34: the answer also lists
+`path` inside the package and `json_pointer`). MARK-LOUD ML8 (since 0.12.161): so do the checks of
+the task declaration against its schema and its control declaration: `timeout_mismatch` at
+`/timeout_ms` and `max_steps_mismatch` at `/max_steps` (declared before task schema 0.7, or not
+the control's own), `task_id_mismatch`, `game_mismatch`, `server_out_of_scope`,
+`coordinate_space_mismatch`, `error_page_blank`, `post_admission_ocr_invalid`,
+`entry_page_set_unsupported` and `schema_version_unknown`, each at its member; what is refused is
+as before. Workflow #411 B34: the answer also lists
 `warnings`, the outcome of each `package_check_click_box_single_point` warning, in declaration
 order (empty when there is none): an operation's click whose declared box is one point, a
 `point` click or a long press without a box (each a box of 1×1 at its point) or a `rect`,
 `specific_rect` or long-press box of 1×1, with `pack_operation_id` and the box (`box_x`,
 `box_y`, `box_width`, `box_height`). A click located on the frame (`target`, `target_center`,
-`offset`) and a drag are not judged. The package still passes (exit 0). Workflow #407 LOAD-2
+`offset`) and a drag are not judged. The package still passes (exit 0). Workflow #482 SC (since
+0.12.111): after them, one `package_check_scan_step_beyond_overlap` warning per operation whose
+scan (a select step's or a list reading's) declares a largest step beyond the window of its step,
+with `pack_operation_id` and `gap_px`, by how many pixels ([selection-graph.md](selection-graph.md),
+"The window of a step"); lower the step by that much, or shorten the drag. A page flip by page-order
+evidence is not measured, but its seek's drag within the sought page (`within_page`, `package`
+42) is. The package still passes. Workflow #407 LOAD-2
 (since 0.12.37): a package that carries a loading copy also answers `loading: {pages, max_ms}`,
 the loading set its loader compiled (each page id without the game, in the copy's order, and the
 allowance of one confirmation; [resource-declarations.md](resource-declarations.md), "Loading
@@ -798,8 +896,9 @@ data files beside its package directories, one directory per game below the conf
   tables/            actingcommand.table.v1: the shared tables, <table_id>.json (#357 DB-1)
   schedule.json      actingcommand.schedule.v1: the game's schedule rules (ROUT-L RL-1a)
   display-layout.json  actingcommand.display-layout.v1: the game's display declaration (#392 DA-4)
-  ui.json            actingcommand.ui.v1, optional: display metadata for clients (#429 R-11)
-  goals.json         actingcommand.goals.v2, optional: the goal entries the game offers (#455 G-R1; v2 #463 V1)
+  pack-catalog.json  actingcommand.pack-catalog.v1, optional: one declaration per package (#477 PC-1)
+  goals.json         actingcommand.goals.v3, optional: the goal entries the game offers (#455 G-R1; v2 #463 V1; v3 #455 RR1)
+  goal-tables.json   actingcommand.goal-tables.v1, optional: the game's rules for raising, which records entries name (#455 RR1)
   loading.json       actingcommand.loading.v1, optional: the game's loading pages, for audit (#407 LOAD-1)
   loading/           the templates loading.json declares (#407 LOAD-1)
   notices/           the package author's notice texts; no reader of the Runtime opens them (#444)
@@ -826,7 +925,8 @@ data files beside its package directories, one directory per game below the conf
   members are refused.
 - **`interrupts.json`.** `{schema_version, game, interrupts}`: at most 32 entries
   `{page, handlers, then, max_per_run, limit_cause?, result?}`; `page` is a page of `pages.json`, named
-  once; `handlers` names 1–8 packages of the registry, at most one per server; `then` is
+  once; `handlers` names 1–8 packages of the registry, at most one per server (Workflow #463 INT-1:
+  0–8, none only where `then` is `"end_run"`, "An entry without handlers" below); `then` is
   `"resume"`, `"end_run"` or `{"run": [packages]}` (1–8 packages, at most one per server);
   `max_per_run` is 1–8. The file requires `pages.json`.
   - **`limit_cause`** (Workflow #411 B43, since 0.12.28; optional): what a run that meets the
@@ -854,7 +954,8 @@ data files beside its package directories, one directory per game below the conf
     member only for a Runtime that reads it. An entry without it reads and serializes as
     before.
   - **`result`** (UPD-1, since 0.12.30; optional; Alice's rulings 95 and 96 of 2026-10-29):
-    what a run that this page ends says, a word of a closed vocabulary. Its one value,
+    what a run that this page ends says, a word of a closed vocabulary. Its first value (the
+    second, `"environment_reset"`, is Workflow #463 INT-1's, below),
     `"application_update_required"`, declares the page the game's "client out of date" dialog:
     after its handler (which may tap the game's own button that opens the store's page of the
     game) the run ends with `contained_task_application_update_required` (warning, ladder class
@@ -862,7 +963,8 @@ data files beside its package directories, one directory per game below the conf
     `contained_task_interrupt_escalated`, and before its terminal the
     Runtime records the instance fact `health.application.update_required` true
     ([instance-fact-store.md](instance-fact-store.md), "Application update facts"), which holds
-    every other task of the instance until a store update package's run succeeds there
+    every other task of the instance until a store update package's run, or (#503 UPD-START) a
+    run of the instance's own startup package, succeeds there
     ([scheduling-blackout.md](scheduling-blackout.md), position 4a). The member is allowed only
     with `then: "end_run"`; on another `then` it is `interrupt_result_invalid` at
     `/interrupts/<i>/result`; another value or type is `malformed`. The shared parser refuses it
@@ -882,6 +984,100 @@ data files beside its package directories, one directory per game below the conf
     revision 6 (BT-PK6 names it beside `limit_cause`), admitted by code until then; a Runtime
     before 0.12.30 refuses a file that names it, so the whole game root is
     `standard_pack_root_invalid` there. An entry without it reads and serializes as before.
+  - **An entry without handlers** (Workflow #463 INT-1, since 0.12.73; register §1.473, the
+    coordinator's rulings on board #463): an entry whose `then` is `"end_run"` may name no handler
+    (`handlers: []`); with `"resume"` or `{"run": [...]}` an empty `handlers` stays
+    `packages_count` at `/interrupts/<i>/handlers` (a page that is not acted on and then resumed
+    would be met again at once). Such an entry has no handler to pick a server by, so it acts for
+    the runs of every server of the game (that has a feature package) whose package does not
+    declare the page itself. Its page is recognised where the shared interrupt pages are looked at
+    ("Shared interrupt pages" below, and a `linear_steps` step's closing decision,
+    [linear-steps.md](linear-steps.md), "A screen the package never recorded"); nothing is pressed,
+    no handler layer runs, nothing is counted, and the run ends at that first meeting, before any
+    limit is looked at, with the code its `result` gives: `"environment_reset"`
+    `contained_task_environment_reset` (below); `"application_update_required"`
+    `contained_task_application_update_required`, the instance's fact recorded true first (above);
+    no `result` `contained_task_interrupt_escalated`, as an entry with handlers ends today: the
+    data says the page means the standard pack no longer fits the game, the program does the same
+    next (the failure accumulates and the default ladder starts as before), so it is that code, not
+    a cause of its own. At a `linear_steps` step's closing decision, which only recognises the
+    pages, the Runtime answers the kernel's recognition (`ContainedTaskRuntime::shared_interrupt_shown`)
+    on a frame whose one page is such an entry's with that same end of the run
+    (`SharedInterruptShown::Ended`), and the kernel's `linear_closing_decision` carries it out as it
+    is: never the verdict `interrupt_shown`, never `check_failed` (an error of the recognition still
+    is), and a page whose entry names a handler, or two pages at once, stay `interrupt_shown` there.
+    With `"application_update_required"` the fact is recorded only where the run then ends by it,
+    in the same order everywhere: the fact, then the end. `max_per_run` keeps its range 1–8 and is
+    never reached: the first meeting ends the run. `limit_cause` cannot apply (no meeting is one more than `max_per_run`) and is
+    refused beside an empty `handlers`, `interrupt_limit_cause_invalid` at
+    `/interrupts/<i>/limit_cause`, as `result` beside another `then` is refused. The shared parser
+    refuses so for the Runtime, `package bundle` and `standard-pack check` alike, and
+    `package_bundle_interrupt_page_shadowed` is unchanged: a package that declares the page itself
+    (a start-up or return-home package that declares the screen it starts from) keeps it as its
+    own and is warned, and the entry does not end its runs. **What the ledger holds of such a run**,
+    record by record: the run's own records up to the frame that showed the page (its recognition
+    and capture records), no `entry_recovery_package_admitted`, `entry_recovery_completed` or
+    `entry_recovery_failed` of `role: interrupt_handler` and no `interrupt_handled` record (its
+    `handler_package_label` is a required member, and no handler ran), then the run's failed
+    terminal (`task.failed`) whose outcome is the code with `page_id`, and for a scheduled run its
+    `policy.execution_recorded` failure. A run that a handler's `end_run` ended holds, between that
+    frame and the terminal, the handler's `entry_recovery_package_admitted`, its own step records,
+    its `entry_recovery_completed` (each of `role: interrupt_handler`) and one `interrupt_handled`
+    (`then` `end_run`). No record type or member is added; the ledger revision does not move. A
+    file that holds such an entry joins `package` revision 19 ([component-interfaces.md](component-interfaces.md)):
+    a Runtime before 0.12.73 refuses an empty `handlers` (`packages_count`) and the word
+    `"environment_reset"` (`malformed`), so the whole game root is `standard_pack_root_invalid`
+    there; a resource repository adds such an entry only for a Runtime that reads it. A file
+    without one reads and serializes as before.
+  - **`"environment_reset"`** (Workflow #463 INT-1, since 0.12.73): the word of `result` that says
+    the environment took the game out of the task (a session that ended, an account signed in
+    elsewhere, a day that rolled over): the game is back at a screen from which the next run's
+    entry gate, the return-home package or the start-up package goes on. Only with `then:
+    "end_run"` (else `interrupt_result_invalid`), with handlers or without: the run ends with
+    `contained_task_environment_reset` (error, `page_id`), after its handler and its
+    `interrupt_handled` where there is one (a handler that fails ends the run with its own code, as
+    for every entry but UPD-1's). The code stands outside the `contained_task_interrupt_` prefix
+    whose failures accumulate, so a scheduled run that ends with it is rerun only
+    ([policy-suspension.md](policy-suspension.md), "Which failures accumulate"): it never pauses or
+    suspends its task pair, which the next evaluation reruns at once (R22). Its ladder class is
+    `budget_or_permission`, which no default trigger item reads (`pack_logic` reads
+    `pack_logic_mismatch`, `stability_burst` `stability_warning` and `environment_fault`), so no
+    default trigger opens a recovery ladder. A file that names the word joins `package` revision
+    19, as above.
+  - **`"person_required"`** (#479 PERSON, since 0.12.116): the word of `result` that says only a
+    person can deal with the page (a sign-in box, a confirmation the system lays over the game).
+    Only with `then: "end_run"` (else `interrupt_result_invalid`), with handlers or without: the
+    handler runs first where there is one (a handler that fails short of fatal still ends the run
+    so, its failure linked, as UPD-1's), and the run ends with `contained_task_person_required`
+    (warning, ladder class `planned_stop`, `page_id`), the instance fact
+    `health.application.person_required` naming the page recorded first
+    ([instance-fact-store.md](instance-fact-store.md), "Person required facts"). The instance then
+    waits for a person: every task of it, and of the other members of its device, waits
+    ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"), and only a
+    person's resume of the instance that says the page is dealt with (`person_dealt_with`) ends the
+    wait. The data gives the page no tap: whether to press
+    anything is the handler's. A scheduled run that ends so ends by a condition
+    ([policy-suspension.md](policy-suspension.md), "Which runs"). A file that names the word joins
+    `package` revision 41: a Runtime before 0.12.116 refuses the word (`malformed`), so the whole
+    game root is `standard_pack_root_invalid` there.
+  - **`"maintenance"`** (MAINT-HOLD, since 0.12.153): the word of `result` that says the game is
+    closed for maintenance. Only with `then: "end_run"` (else `interrupt_result_invalid`), with
+    handlers or without; a handler that fails short of fatal still ends the run so, as UPD-1's.
+    The run ends with `contained_task_maintenance` (warning, ladder class `planned_stop`,
+    `page_id`); first the instance fact `health.application.maintenance` is recorded one higher
+    ([instance-fact-store.md](instance-fact-store.md), "Maintenance facts") and, on an instance
+    that declares a startup package, the application is stopped, so the next run starts the game
+    cold. Every task of the instance then waits for a time that grows with the count
+    ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"); the run
+    dispatched after it is the next try. An instance that declares no startup package keeps its
+    application, since nothing would start it again by itself: the run dispatched after the wait
+    sees what was left on screen, the notice included, and meets the page again; such an instance
+    comes back only through a handler of this entry that closes the notice, or a startup package
+    configured for it. Otherwise write no handler that presses the notice away: a notice left on
+    screen, or pressed away, is not shown again by the game, and the Runtime presses nothing either.
+    Leave the page out of every startup, return-home
+    and ladder package, which would otherwise shadow it and "succeed" on it. A file that names the
+    word joins `package` revision 44: a Runtime before 0.12.153 refuses the word (`malformed`).
 - **`navigation.json`** (Workflow #373 NAV-5, M-373 §3.5). `{schema_version, game, edges,
   recovery_chain}`: at most 1024 edges `{from, to, package_id}`, each "run `package_id` on the
   page `from` to reach the page `to`"; `from` and `to` are different pages of `pages.json`
@@ -959,70 +1155,32 @@ data files beside its package directories, one directory per game below the conf
   `bundle.json` it is `bundle_missing`. The display adapter (model 392, DA-2a and later) reads
   the declaration a run's preparation read; until then nothing uses it, and a run is as it was
   without the file. No resource repository's standard package carries one yet.
-- **`ui.json`** (Workflow #429 R-11, since 0.12.36; `v012-register.md` §1.240; design
-  `rd-1029/429-A-runtime.md` A.7.3). Optional. The display metadata a client shows for the
-  game's packages: the groups it sorts them into, per package a title, a summary, its group,
-  opaque risk words and its parameters' labels, each text per locale, and the display the game
-  supports:
-
-  ```text
-  {schema_version: "actingcommand.ui.v1", game,
-   groups: [{id, title: {<locale>: text}}],
-   packs: [{package_id, title: {..}, summary: {..}, group?, risk?: [word],
-            parameters?: {<name>: {label: {..}, options?: {<option>: {..}}}}}],
-   display?: {aspect_ratios: ["<w>:<h>"], safe_area?: word}}
-  ```
-
-  **The Runtime checks only shape, limits and references, and never interprets a string.**
-  Texts, locales, group ids, risk words, parameter and option names and the safe-area word are
-  opaque: compared only for equality and measured only in bytes. An aspect ratio is only checked
-  to be `<w>:<h>` (1–5 decimal digits per side, no leading zero); nothing computes with it. The
-  risk words decide nothing in the Runtime: a client's risk badge is the Runtime's own
-  `irreversible` (below) plus these words, and a pack that is off by default is the pack-level
-  default row's (A.7.1, R-9), never a risk word's.
-  - **Members.** The document has `schema_version`, `game`, `groups` and `packs`, and optionally
-    `display`; a group `{id, title}`; a pack `{package_id, title, summary}` and optionally
-    `group`, `risk`, `parameters`; a parameter `{label}` and optionally `options`; `display`
-    `{aspect_ratios}` and optionally `safe_area`. A member that is unknown, missing or not of its
-    type, a member repeated in one object and another `schema_version` are `malformed` at that
-    member's pointer; no JSON or no object is `malformed` for the whole document; a `game` that
-    is not the directory's is `game_mismatch`.
-  - **References.** A pack's `package_id` is a package of `bundle.json` (`package_not_listed`),
-    its `group` an id of `groups` (`ui_group_unknown`), and each name under its `parameters` a
-    parameter the package declares (`ui_parameter_undeclared`). A package's variables carry their
-    own texts ([package-variables.md](package-variables.md)); `parameters` names nothing, so any
-    name under it is `ui_parameter_undeclared`. Group ids, the packs' `package_id`, one
-    pack's risk words and the aspect ratios are each listed once (`ui_duplicate`). A package
-    without an entry is shown by its `package_id`; so is every package of a game root without
-    the file.
-  - **Limits** (`ui_out_of_limits`; bounds of the shape, not tunables):
-
-    | What | Limit |
-    |---|---|
-    | the file | at most 256 KiB |
-    | `groups` | 0–64 entries |
-    | `packs` | 0–1024 entries |
-    | a text (`title`, `summary`, `label`, an option's text) | 1–16 locales, each locale name 1–35 bytes |
-    | `title`, `label`, an option's text | 1–128 bytes per locale |
-    | `summary` | 1–1024 bytes per locale |
-    | a word: a group's `id`, a pack's `group`, a risk word, a parameter name, an option name, `safe_area` | 1–64 bytes |
-    | `risk` | 0–8 words |
-    | `parameters` | 0–16 names |
-    | `options` | 0–32 names |
-    | `aspect_ratios` | 1–8 entries |
-
-  - **Reporting.** Every violation is reported, each as `standard_pack_root_invalid` with
-    `game`, `path` (the file), `standard_pack_problem` and `json_pointer`, at most 64 of them in
-    document order. A refused file never breaks its game root: the root and its packages are
-    listed as without the file. A file that exists but cannot be read is
-    `package_binding_unreadable` with its OS error as the cause. The file makes a directory a game
-    root for its readers, so `ui.json` without `bundle.json` is `bundle_missing`.
-  - **Readers.** Only the Lab's `packs` (MCP `ac_packs`), offline (`parse_standard_pack_ui`,
-    `read_standard_pack_root_with_ui`), which deliver a valid file as written, its members in the
-    file's order ([runtime-interface.md](runtime-interface.md), `packs`). The Runtime's root
-    reader, its startup and run preparation, the policy crate and check-config never read it,
-    so the file never changes a run, and a directory that holds only `ui.json` is no game root
-    for them. A real standard package's `ui.json` is the resource side's to write.
+- **`pack-catalog.json`** (Workflow #477 PC-1, since 0.12.68; `v012-register.md` §1.438;
+  [pack-catalog.md](pack-catalog.md) is the contract). Optional. The game root's one declaration
+  per package: its **display part** (the groups a client sorts the game's packages into, per
+  package a title, a summary, its group and opaque risk words, each text per locale, and the
+  display the game supports) and its **business part** (per package the pools of `schedule.json`
+  it consumes and produces, each with an optional quantity), from which the Lab computes the
+  index both ways (per pool, which packages produce it and which consume it). An error of the
+  business part or of the file as a whole makes the root's declaration wrong
+  (`standard_pack_root_invalid`); a display defect is a warning
+  (`standard_pack_catalog_display_invalid`) and that package shows by its `package_id`, as does
+  every package without an entry and every package of a root without the file. Readers:
+  the Lab's `packs` (MCP `ac_packs`), `actinglab standard-pack check`, `standard-pack build` and the
+  installer's `place`; the Runtime's root reader, its startup and run preparation, the policy crate
+  and check-config never read it, so the file never changes a run. It is written by `actinglab
+  standard-pack catalog`, not by hand: on a resource repository's checkout (fix round 1) it writes
+  the file at the checkout's root, from which the build carries it, and a zip that carries it
+  declares `package` 16. The file makes a directory a game root for its readers, so
+  `pack-catalog.json` without `bundle.json` is `bundle_missing`.
+- **`ui.json`** (Workflow #429 R-11, 0.12.36 to 0.12.67; `v012-register.md` §1.240) is retired:
+  `pack-catalog.json` replaced it outright (the owner's answer 1 on board #477), its display part
+  holding what `ui.json` held but `parameters` (a package's variables carry their own texts,
+  [package-variables.md](package-variables.md)). No program reads `ui.json` any more; a root that
+  still holds it gets the warning `standard_pack_ui_retired` from `packs`, `standard-pack check`,
+  `standard-pack catalog` and `standard-pack build`, the build does not carry it, and the
+  installer's `place` sets an installed one aside like any root file a bundle no longer carries.
+  `standard-pack catalog` takes each new entry's display from it.
 - **`goals.json`** (Workflow #455 G-R1, since 0.12.60; `v012-register.md` §1.356;
   [standard-pack-goals.md](standard-pack-goals.md) is the contract). Optional. The goal entries the
   game offers on one page, in file order: each entry's stable name, its type (one of eight in
@@ -1033,13 +1191,27 @@ data files beside its package directories, one directory per game below the conf
   is stored in it. `actinglab standard-pack check` and `package bundle
   --goals` read it after the composition they already run: the check reports each problem of a
   refused file as a `standard_pack_root_invalid` warning and never fails the root for it, and the
-  bundle refuses a refused file. The installer's `place` places it as the last root file and sets it
-  aside when a later bundle carries none; a bundle that carries it declares `package` [12, 12]
+  bundle refuses a refused file. The installer's `place` places it as the last root file (since
+  Workflow #477 PC-1 the last but `pack-catalog.json`) and sets it aside when a later bundle
+  carries none; a bundle that carries it declares `package` [12, 12]
   ([component-interfaces.md](component-interfaces.md), row 12), for version 2 [14, 14] (row 14),
   and `place` refuses one that declares a maximum below 12 (`goal_undeclared`, G-R1 fix round 1;
   below 14 since Workflow #463 V1 fix round 3). The Runtime's root reader, its
   startup, a run's preparation, the policy crate and check-config never read it in G-R1, so the
-  file changes no run yet.
+  file changes no run yet. Workflow #455 RR1 (since 0.12.92): version 3 (`actingcommand.goals.v3`),
+  version 2's types and `records`, a version 2 file `goal_version_retired`; a bundle that carries it
+  declares [28, 28] (row 28), and `place` refuses one that declares less (`goal_undeclared`).
+- **`goal-tables.json`** (Workflow #455 RR1, since 0.12.92; `v012-register.md` §1.535;
+  [standard-pack-goal-tables.md](standard-pack-goal-tables.md) is the contract). Optional. The
+  game's rules for raising: its items (each with its pool and how it is made) and its tables (the
+  lists a table's progress is read from, its columns, its classes with their ladders, its keys),
+  which the `records` entries of `goals.json` name. `standard-pack check`, `package bundle
+  --goal-tables`, `resource verify` and `standard-pack build` check it with `goals.json` by the same
+  check; the installer's `place` places it after `schedule.json` and before `goals.json` and sets it
+  aside when a later bundle carries none; a bundle that carries it declares `package` [28, 28]
+  (row 28), and `place` refuses one that declares less (`goal_tables_undeclared`). The Runtime's
+  scheduler workbench reads it with `goals.json`, once per content; a refused one applies no
+  records entry. Nothing is computed from it in 0.12.92.
 - **`loading.json`** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
   "Loading pages"). Optional; laid with its `loading/` templates by `package bundle --loading`, for
   audit only. What runs is each pack's own copy (`resources/loading.json`), which the pack's
@@ -1178,7 +1350,8 @@ data files beside its package directories, one directory per game below the conf
   Packages are admitted by their path when a run first uses them; a file replaced in place is
   used from the next run on, with no restart.
 - **Shared interrupt pages** (§6). A run uses its server's feature package and the
-  interrupts whose handlers name a package of its server. Each frame on which the running
+  interrupts whose handlers name a package of its server (Workflow #463 INT-1: and every entry that
+  names no handler, whatever the run's server). Each frame on which the running
   package's own expectation failed (its entry check's verdict, a page-graph frame no page of the
   package matched, a frame of a wait for a step's, transition or `expect_after` page, a frame of
   an operation's observation window that shows none of its destinations) is
@@ -1189,8 +1362,19 @@ data files beside its package directories, one directory per game below the conf
   `contained_task_interrupt_escalated` (`end_run`; UPD-1: with
   `contained_task_application_update_required` when the entry's `result` is
   `"application_update_required"`, the instance's `health.application.update_required` recorded
-  true first, and so too when that entry's handler fails short of fatal, its failure linked);
-  an `interrupt_handled` record follows each handled page.
+  true first, and so too when that entry's handler fails short of fatal, its failure linked;
+  Workflow #463 INT-1: with `contained_task_environment_reset` when its `result` is
+  `"environment_reset"`; #479 PERSON: with `contained_task_person_required` when its `result` is
+  `"person_required"`, the instance's `health.application.person_required` recorded first, as
+  UPD-1's, and so too when that entry's handler fails short of fatal; MAINT-HOLD: with
+  `contained_task_maintenance` when its `result` is `"maintenance"`, the instance's
+  `health.application.maintenance` recorded one higher and its application stopped first where it
+  declares a startup package); an
+  `interrupt_handled`
+  record follows each handled page. A page whose
+  entry names no handler (INT-1) is not handled: nothing is pressed, no layer runs and no
+  `interrupt_handled` follows; the run ends there with the code its `result` gives ("An entry
+  without handlers" above).
   Two or more matches are an `interrupt_ambiguous` record and nothing is handled. A page
   handled `max_per_run` times, or a run that handled 16 pages, ends the run with
   `contained_task_interrupt_limit_reached`; a page whose `limit_cause` is `"environment"`

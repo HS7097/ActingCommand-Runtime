@@ -63,6 +63,16 @@
 //! Workflow #432 AGT-1b (register §1.246): the block `agent_wake` is the delivery of the Runtime's
 //! messages to registered channels, the status member of the one Status read; absent with no
 //! `agent_wake` section, and MCP never cuts it. Rows are read with `facts`, key `host.agent_wake`.
+//!
+//! Workflow #511 HOSTDESK-1 (0.12.114): the block `emulator_host` is where the emulator host
+//! program runs, the status member of the one Status read, which the Runtime read for that
+//! answer; absent where its provider has no emulator host to read, and MCP never cuts it.
+//! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
+//! passed through as the Runtime answers it.
+//!
+//! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
+//! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
+//! where its configuration sets one; a row without it is an instance without one.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -89,7 +99,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake (default all); daemon and incomplete are always answered";
+const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host (default all); daemon and incomplete are always answered";
 /// The run window: the last 24 h.
 const RUN_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `<root>\runtime\BUILD-MANIFEST.json` is read whole up to this size.
@@ -126,10 +136,12 @@ pub enum Section {
     FactRefresh,
     /// Workflow #432 AGT-1b: the delivery of the Runtime's messages, the status member.
     AgentWake,
+    /// Workflow #511 HOSTDESK-1: where the emulator host program runs, the status member.
+    EmulatorHost,
 }
 
 impl Section {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::GlobalPause,
         Self::Instances,
         Self::RunWindow,
@@ -141,6 +153,7 @@ impl Section {
         Self::Watchdog,
         Self::FactRefresh,
         Self::AgentWake,
+        Self::EmulatorHost,
     ];
 
     /// The block's member name in the answer.
@@ -157,6 +170,7 @@ impl Section {
             Self::Watchdog => "watchdog",
             Self::FactRefresh => "fact_refresh",
             Self::AgentWake => "agent_wake",
+            Self::EmulatorHost => "emulator_host",
         }
     }
 
@@ -173,21 +187,22 @@ impl Section {
             Self::Watchdog => 8,
             Self::FactRefresh => 9,
             Self::AgentWake => 10,
+            Self::EmulatorHost => 11,
         }
     }
 }
 
 /// The blocks one overview answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections([bool; 11]);
+pub struct Sections([bool; 12]);
 
 impl Sections {
     /// Every block: `--sections` / `sections` omitted.
-    pub const ALL: Self = Self([true; 11]);
+    pub const ALL: Self = Self([true; 12]);
 
     /// The blocks `names` names, each once or more; `None` when one of them names no block.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut sections = [false; 11];
+        let mut sections = [false; 12];
         for name in names {
             let section = Section::ALL
                 .into_iter()
@@ -422,6 +437,16 @@ pub fn read(
         .filter(|_| sections.contains(Section::AgentWake))
     {
         result.insert(Section::AgentWake.name().to_owned(), json!(agent_wake));
+    }
+    // Workflow #511 HOSTDESK-1: from the one Status read above, which read it for this answer.
+    if let Some(emulator_host) = status
+        .emulator_host()
+        .filter(|_| sections.contains(Section::EmulatorHost))
+    {
+        result.insert(
+            Section::EmulatorHost.name().to_owned(),
+            json!(emulator_host),
+        );
     }
     insert(&mut result, Section::Instances, instances);
     insert(
@@ -969,6 +994,19 @@ fn instance_rows(
         if let Some(facts) = facts {
             row["backend_selfcheck"] = backend_selfcheck(facts, instance.instance_id());
         }
+        // Workflow #479 F-2: an iOS handset's row says it is a handset, its device system and
+        // whether a phone is bound to it; every other row is as before.
+        if let Some(device) = facts.and_then(|facts| handset_device(facts, instance.instance_id()))
+        {
+            row["device"] = device;
+        }
+        // #479 TPL-ALLOW: the instance's template allowance in effect, where its configuration
+        // sets one; every other row is as before (no allowance).
+        if let Some(milli) =
+            facts.and_then(|facts| template_allowance_milli(facts, instance.instance_id()))
+        {
+            row["template_allowance_milli"] = json!(milli);
+        }
         run_block(
             client, instance, window, deadline, &mut row, warnings, incomplete,
         );
@@ -1040,7 +1078,7 @@ pub fn run_block(
     }
 }
 
-fn instance_row(
+pub(crate) fn instance_row(
     instance: &RuntimeInstanceStatus,
     monitor: Option<&RuntimeMonitorInstanceStatus>,
 ) -> Value {
@@ -1062,6 +1100,14 @@ fn instance_row(
         members.insert("revision".to_owned(), json!(pause.revision));
         members.insert("stage".to_owned(), json!(pause.stage));
         members.insert("pause_reason".to_owned(), json!(pause.pause_reason));
+        // #480 PG-2e (register §1.485): the pause's mode and what is in its way, as the Runtime
+        // answers them (since 0.12.75; each absent when the status leaves it out).
+        if let Some(mode) = pause.pause_mode {
+            members.insert("pause_mode".to_owned(), json!(mode));
+        }
+        if !pause.in_the_way.is_empty() {
+            members.insert("in_the_way".to_owned(), json!(pause.in_the_way));
+        }
         row.insert("pause".to_owned(), Value::Object(members));
     }
     // Workflow #403: an instance an unconfirmed close fenced, and whether it waits for a person;
@@ -1069,6 +1115,17 @@ fn instance_row(
     // carries the status member as the Runtime answers it.
     if let Some(fence) = instance.resource_fence() {
         row.insert("resource_fence".to_owned(), json!(fence));
+    }
+    // Workflow #489 AVAIL-1: an instance its device self-check made unavailable, since when, why,
+    // its probes and whether a person was told; the status member as the Runtime answers it.
+    if let Some(unavailable) = instance.unavailable() {
+        row.insert("unavailable".to_owned(), json!(unavailable));
+    }
+    // Workflow #437 G1 fix round 1: a member of a device group of several whose device is held
+    // for another member's unconfirmed close (`device_group_wait` `close_unconfirmed`, `alias` that
+    // member), the status member as the Runtime answers it.
+    if let Some(held) = instance.device_held() {
+        row.insert("device_held".to_owned(), json!(held));
     }
     // #411 A35-S5: the instance's recovery ladder while it holds instead of climbing (what it
     // waits for, how long it has held, its limit), the status member as the Runtime answers it.
@@ -1145,6 +1202,77 @@ fn foreground(facts: &RuntimeFactSnapshot, instance_id: InstanceId) -> Option<Va
                     "package": package,
                     "observed_at_unix_ms": record.observed_at_unix_ms,
                 }))
+            }
+            _ => None,
+        })
+}
+
+/// Workflow #479 F-2: the program facts the Runtime records at its start for an iOS handset, its
+/// device system and whether a phone is bound to it (`host/device_link.rs`).
+const DEVICE_SYSTEM_FACT_KEY: &str = "device.system";
+const DEVICE_BOUND_FACT_KEY: &str = "device.bound";
+
+/// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): `{kind: "handset", system,
+/// bound}` of an instance whose program facts hold its device system (an iOS handset: the Runtime
+/// records it for no other instance), `bound` whether the private binding file binds a phone to
+/// it; `None` for every other instance, whose row stays as it was.
+pub(crate) fn handset_device(
+    facts: &RuntimeFactSnapshot,
+    instance_id: InstanceId,
+) -> Option<Value> {
+    let fact = |key: &str| {
+        facts
+            .records
+            .iter()
+            .find(|record| {
+                record.scope == (RuntimeFactScope::Instance { instance_id }) && record.key == key
+            })
+            .map(|record| &record.value)
+    };
+    let Some(FactValue::String(system)) = fact(DEVICE_SYSTEM_FACT_KEY) else {
+        return None;
+    };
+    let mut device = Map::new();
+    device.insert("kind".to_owned(), json!("handset"));
+    device.insert("system".to_owned(), json!(system));
+    if let Some(FactValue::Boolean(bound)) = fact(DEVICE_BOUND_FACT_KEY) {
+        device.insert("bound".to_owned(), json!(bound));
+    }
+    Some(Value::Object(device))
+}
+
+/// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template allowance in
+/// effect for `instance_id`, in thousandths: the value of its key
+/// `instance.<instance id>.execution.template_allowance_milli` in the configuration's facts
+/// (`config.parameters.instance`), which the Runtime records again at each instruction; `None`
+/// where the configuration holds no row of it (the instance has none).
+fn template_allowance_milli(facts: &RuntimeFactSnapshot, instance_id: InstanceId) -> Option<i64> {
+    let id = match json!(instance_id) {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let key = actingcommand_runtime_config::instance_key(
+        &id,
+        actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
+    );
+    let section = actingcommand_contract::config_parameters_fact_key(
+        actingcommand_runtime_config::INSTANCE_SECTION,
+    );
+    facts
+        .records
+        .iter()
+        .filter(|record| record.key == section)
+        .find_map(|record| match &record.value {
+            FactValue::RecordList(rows) => {
+                rows.iter()
+                    .find_map(|row| match (row.get("key"), row.get("value")) {
+                        (Some(FactScalar::String(name)), Some(FactScalar::Integer(milli)))
+                            if *name == key =>
+                        {
+                            Some(*milli)
+                        }
+                        _ => None,
+                    })
             }
             _ => None,
         })
@@ -1256,7 +1384,8 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 /// MCP-0 command table §4.9: the top-level blocks an overview cuts first, in this order, when its
 /// answer does not fit its caller's budget. A slice that adds an overview block registers its
 /// place here in the same PR; a block the answer does not hold is passed over. Workflow #432
-/// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut. #428
+/// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut, nor
+/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read. #428
 /// CW-1: `catalog.compile_warnings.items` is cut just before `catalog`; #428 SCHED-C1b:
 /// `catalog.benefit_provenance.items` just before that.
 const CUT_BLOCKS: [&str; 8] = [
@@ -1571,9 +1700,10 @@ fn parse(arguments: &[OsString]) -> Result<(PathBuf, Option<PathBuf>, OverviewRe
     ))
 }
 
-/// Workflow #434 LAB-5B1, test builds only: [`parse`]'s refusal of the words [`dispatch_within`]
+/// Workflow #434 LAB-5B1 (test builds and, since Workflow #434 LW-1, the feature `test-hooks`, for
+/// `core_ops::handed_refusal`): [`parse`]'s refusal of the words [`dispatch_within`]
 /// is given, if any.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
     parse(arguments).err().map(|failure| failure.outcome())
 }

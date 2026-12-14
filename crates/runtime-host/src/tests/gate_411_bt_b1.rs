@@ -11,18 +11,18 @@
 
 use super::*;
 
-const AGREEMENT_ALIAS: &str = "neutral.instance";
+pub(super) const AGREEMENT_ALIAS: &str = "neutral.instance";
 const UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
 
 // Each OCR call reads the next text of `texts`, round after round, at confidence 0.99.
 #[derive(Debug)]
-struct TextsInTurn {
+pub(super) struct TextsInTurn {
     texts: &'static [&'static str],
     calls: AtomicUsize,
 }
 
 impl TextsInTurn {
-    fn new(texts: &'static [&'static str]) -> Arc<Self> {
+    pub(super) fn new(texts: &'static [&'static str]) -> Arc<Self> {
         Arc::new(Self {
             texts,
             calls: AtomicUsize::new(0),
@@ -119,7 +119,7 @@ impl VisionProvider for TextsInTurn {
 // requires the value test `check/count`, whose left side reads `ocr/count` on three frames that
 // must all read one value (`parses` holds once the side reads); `readings`, when given, are the
 // task's reading marks.
-fn agreement_package(value_test: bool, readings: Option<serde_json::Value>) -> Vec<u8> {
+pub(super) fn agreement_package(value_test: bool, readings: Option<serde_json::Value>) -> Vec<u8> {
     let mut task = serde_json::json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -250,7 +250,7 @@ fn agreement_host(root: &TempDir, texts: &'static [&'static str]) -> RuntimeHost
 }
 
 // One manual run of `package`; its receipt and correlation.
-fn run_package(
+pub(super) fn run_package(
     host: &RuntimeHost,
     package: &Path,
 ) -> (RuntimeReceipt, actingcommand_contract::CorrelationId) {

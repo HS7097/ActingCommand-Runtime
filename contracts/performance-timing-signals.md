@@ -67,7 +67,10 @@ two typed fields from the persisted payload and folds them into the same
 per-instance sample queue. The host responsiveness score gains two entries,
 `touch_response_us` against a 100 ms target and `capture_acquire_us` against a
 250 ms target (the capture acquisition alone sits under the existing 500 ms
-event-to-event capture latency target).
+event-to-event capture latency target). #503 PERF-GATE (since 0.12.133): only a
+tap's touch response scores, and neither span on a handset; the others are kept
+and score nothing ([performance-control.md](performance-control.md),
+"Responsiveness input").
 
 ## Pipeline observation
 
@@ -85,6 +88,27 @@ unless a volume's capacity state changed), never on every sample; each
 recorded summary carries both the monitor context of that moment
 and the capacity admission fact. Its context is `PerformanceContext::unavailable`
 only when counters are disabled or the window holds no data.
+
+An application step (#503 NOISE-A, since 0.12.102; [v012-register.md](v012-register.md)
+§1.552): by [application-lifecycle.md](application-lifecycle.md) the step writes
+`task.effect_completed` and no `task.effect_intent`, so the monitor takes a
+`task.effect_completed` whose action has no pending intent for that effect without
+an input. It records no pipeline sample (no `action_effect_latency_ms`) and no
+failure, and the event counts as accepted, as any other. A completion of a pending
+intent is measured as before; one of an intent another instance recorded is still
+`performance_pipeline_identity_conflict`; and an unpaired capture or recognition
+completion is still `performance_pipeline_start_missing`, recorded as a
+`perf.monitor_degraded`. Until 0.12.102 every application step wrote a
+`perf.monitor_degraded` (`performance_pipeline_start_missing`) and then a
+`perf.monitor_recovered`.
+
+What follows a record (#503 CYC-2, 0.12.85; [v012-register.md](v012-register.md)
+§1.528, ruling 3; [scheduling/README.md](scheduling/README.md), "What of the
+performance thread wakes the driver"): a `perf.summary` wakes the policy driver
+only when its capacity sample changes what the disk gate decides on against the
+last summary recorded (a volume came or went, or a volume's capacity state
+changed); a `perf.stutter_detected` wakes it never. Every other performance
+record wakes it at once, as before.
 
 ## Summary instance semantics
 

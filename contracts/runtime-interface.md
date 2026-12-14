@@ -223,6 +223,59 @@ Runtime that stops still takes the lifecycle control kinds that remain (`Health`
 `BindChannel`, `RequestShutdown`, and the reads `RuntimeFactSnapshot`, `QueryEvents` and
 `ReadMaterial`).
 
+### A shutdown request that finds work in flight
+
+Workflow #503 SD-1 (0.12.83; `contracts/v012-register.md` §1.525). `RequestShutdown` is decided
+under the lifecycle admission, in one order:
+
+1. A target that is not this Runtime's: `runtime_shutdown_denied`, Runtime error code
+   `runtime_owner_mismatch`. A Runtime that already stops: `runtime_shutdown_denied`,
+   `runtime_unavailable`.
+2. What refuses it at once, the first that holds, each `runtime_shutdown_denied` with
+   `runtime_busy` and the word `shutdown_obstacle`: the start still prepares
+   (`start_preparing`); a lease is held (`lease`); an entry waits that no scheduling pause holds
+   (`waiting_entry`); a client whose contained run ended cancelled has not reset its instance yet
+   (`client_reset`); a policy run an instance worker holds (`policy_run`); lifecycle work of the
+   requesting thread itself (`requesting_thread_work`). None of them opens a settling window, nor
+   does `work_outlived_window` (below).
+3. Lifecycle work in flight on other threads alone (a policy cycle, a tick of the performance
+   thread, the lease sweep, a reply still being written): the request lets it end, at most 2 s
+   (its settle), with the admission still held between that end and the decision. Work that
+   ended: the shutdown is accepted. Work still in flight: the Runtime opens a **settling window**
+   and answers `runtime_shutdown_settling` (Error) with `retry_after_ms` 1000, its Runtime error
+   code `runtime_busy`; the request's `runtime.lifecycle_observed` record keeps the decision
+   `busy`.
+
+The settling window is memory only and lasts 15 000 ms on the Runtime clock from the answer that
+opened it; an answer `runtime_shutdown_settling` given while it is open opens it again from that
+answer, never past 75 000 ms from the window's first opening (fix round 1: the installer's asks
+stop within `install.stop.shutdown_wait_ms`, 60 s as shipped, of the first, with one window of
+room). A request kept busy by work in flight on other threads alone after the window ended, at its
+own end or at that bound, and before a policy cycle has begun since, is refused at once,
+`runtime_shutdown_denied` with `runtime_busy` and `shutdown_obstacle` `work_outlived_window`, and
+opens nothing; once a policy cycle has begun, a window may open again. While it is open:
+
+| Held back | Admitted as before |
+|---|---|
+| A new policy cycle: `begin_policy_work` gives none, so a trigger the policy driver holds waits in `wait_policy_work` and runs once the window ended | A client's request, a lease's renewal and release, a contained run, an instance worker's run and its settlement, a host claim |
+| A new tick of the performance thread (its sample, its frame cleaner's round, the seal of the runtime facts) | Cleanup, a closed connection's and a refused run's |
+| The frame cleaner's round of a tick already running gives way at its next stop check, its pass kept for a later round; a pass start that gives way while it hands over its listing does not begin, and the next pass starts only after the cleaner's interval (ten minutes), as one the stop ended; a statement in progress runs to its end | The lease sweep |
+| | A policy cycle or a tick already running ends as it would |
+
+A request admitted inside the window that takes a lease or starts a run makes the next shutdown
+request refused at once, as it would be without a window. The window ends by itself at its end or
+at its bound (the first cycle or tick that may begin after it sees it ended), and at once when a
+shutdown is accepted: nothing it held back stays held, and a Runtime asked once and never again
+runs on as if it had not been asked. The settle and the decision read one order: the request
+waits its 2 s exactly while work in flight on other threads alone keeps it busy. The window and its answer are the Runtime's own, set by nothing but a
+shutdown request of its own target.
+
+A client reads `runtime_busy` as before: the receipt's Runtime error code is unchanged, and
+`retry_after_ms` is the error projection's existing member. The Lab's install close step asks
+again after `retry_after_ms` within its `install.stop.shutdown_wait_ms`
+([install-cli.md](install-cli.md), "The close"); every other client asks once, as before. No
+declared interface range moves.
+
 ## Blocks
 
 ### Criteria
@@ -310,6 +363,36 @@ returns the failure without latching its connection; `actinglab lab watch` repor
 ends that call; actingctl and MCP read events by `QueryEvents` pages and hold no
 subscription.
 
+**A batch larger than one frame** (#503 FACT-P, register §1.563, since 0.12.105; no revision
+moves). A `SubscribeEvents` batch counts its events (`max_events`) and, before its receipt is
+written, its bytes: a batch whose receipt, encoded as its connection writes it, would pass the
+frame is cut there, through its own cursor. It keeps its first events, as many as keep the
+receipt within the frame, and its `next_cursor` is the sequence before the first event it leaves
+out, so the next request from that cursor reads that event first: no event is lost at the cut and
+none is answered twice. `timed_out` stays false and no member is added. A batch that fits the frame
+is answered byte for byte as before. The cut batch is measured once more before it is written (fix
+round 1); one that still passed the frame would be answered as any read past the frame (below),
+never by an ended connection. A batch whose first event alone passes the frame is answered as any
+read past the frame, its refusal naming that event's sequence (`ledger_sequence`, under the same
+code); a narrower query or a profile without payloads reads past it, and a subscriber that skips
+it subscribes again with `after_sequence` at that sequence.
+
+**An answer larger than one frame** (#503 FACT-P, register §1.563, since 0.12.105; no revision
+moves: a code is a string to every client). Every receipt is encoded once, before anything is
+written. Before FACT-P a receipt whose body passed the frame failed the frame write: the
+connection ended without a receipt, one connection failure was recorded, and a client that reads
+through its unsupported-kind check reported `runtime_operation_unsupported`, which was false. Now
+a read that changes nothing (class read, no G14 copy) whose answer passes the frame is answered
+Denied `runtime_read_too_large_for_frame` (`actual_bytes` the answer's bytes as written,
+`limit_bytes` the frame's), with no result, and the connection goes on; the reads that measure
+their own answer keep their codes (`instance_fact_snapshot_too_large_for_frame`,
+`runtime_fact_snapshot_too_large_for_frame`, `runtime_schedule_explanation_too_large_for_frame`,
+`runtime_fact_refresh_status_too_large_for_frame`). Nothing is recorded and nothing is changed. An
+instruction's or a recorded read's receipt is never replaced, since its effect or its record
+happened: past the frame it ends the connection as before. To read less: the instance fact read's
+`key_prefix` or `page`, an event page's cursor (`QueryEvents`), a part and a cursor of
+`GoalPageView`, a narrower query or a profile without payloads for a subscription.
+
 **General instructions (12)**
 
 | Kind | Block | Class | Sent by | G14 |
@@ -317,7 +400,7 @@ subscription.
 | ApplicationLifecycle | general (Workflow #429 R-0; option two before) | instruction (the assigned application's start and stop) | ui (the workbench's "restart the game"); the senders of today (actinglab `session app`, mcp `ac_app`) keep sending it | yes |
 | ControlEmulatorInstance | general (Workflow #429 R-0; option two before) | instruction (emulator start, stop, restart) | ui (the workbench); the senders of today (the Lab's `emu start`, `emu stop` and `emu restart`, on the command line and through MCP, and actinglab's own commands) keep sending it. Its origin gate (User+Ui, Cli+Cli) stayed until Workflow #434 LAB-6S1b deleted it | yes |
 | SelfCheckInstance | general (Workflow #429 R-0; option two before) | instruction (self-check) | ui (the workbench's check); the senders of today (the Lab's `emu selfcheck`, actinglab's own commands) keep sending it. Its origin gate (User+Ui, Cli+Cli) stayed until Workflow #434 LAB-6S1b deleted it | yes |
-| PauseScheduling, ResumeScheduling | general | instruction | cli `pause`, `resume`; mcp `ac_pause`, `ac_resume`; ui later | yes |
+| PauseScheduling, ResumeScheduling | general | instruction. #480 PG-2c (0.12.73, `runtime-client` 12; [scheduling-pause.md](scheduling-pause.md), "Two modes"): `PauseScheduling.pause_mode`, `stand` (a person's pause, also when absent) or `quiet_or_lift` (a tool's hold); a completed instance pause may carry `scheduling_pause_standing`, `scheduling_pause_kept_at_shutdown` or `scheduling_pause_lifted_by_resume` as its success code's cause (`RuntimeClient::pause_scheduling_as` returns it); the status members `InstancePauseState.pause_mode` and `.in_the_way` are declared and not answered by 0.12.73 or 0.12.74; #480 PG-2e (0.12.75, `runtime-client` [12, 12]): every instance pause of the status answers `pause_mode` and, before `released`, `in_the_way` ([scheduling-pause.md](scheduling-pause.md), "Status"); #479 PERSON fix round 1 (0.12.116, `runtime-client` 19): `ResumeScheduling.person_dealt_with`, a person's word that ends an instance's wait for a person, absent when `false` (a request without it is revision 18's; [scheduling-pause.md](scheduling-pause.md), "Resume"); HOLD-WAIT (`runtime-client` 24): `PauseScheduling.drain_timeout_ms` `1_000..=3_600_000` (the bounds of `install.stop.drain_timeout_ms`), and a `quiet_or_lift` pause asks no run to stop: a run still in flight at the end of its caller's time fails it `scheduling_pause_drain_incomplete` (`count`) and goes on; the words and members are revision 12's | cli `pause`, `resume` (`--dealt-with`); mcp `ac_pause`, `ac_resume` (`stand`); the rescue module's holds and the recording's hold (`quiet_or_lift`); ui later | yes |
 | ConfigureMonitor, ClearMonitor | general | instruction (monitor settings, `recovery_enabled` included) | cli `monitor-set`, `monitor-clear`; mcp `ac_monitor_set`, `ac_monitor_clear` (new). actinglab `session monitor-policy` retires | yes |
 | RequestShutdown | general | instruction (the Runtime closes itself) | cli `request-shutdown` (stays); ui "request shutdown", sent directly as today; mcp `ac_request_shutdown` (new) | yes |
 | RecordClientAction | general | instruction (trace of an action outside the Runtime) | ui (for example starting the daemon) | yes |
@@ -338,8 +421,8 @@ stood until Workflow #434 LAB-6S1b (0.12.58) deleted them with every origin gate
 
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
-| StartAgentSession, ResumeAgentSession, RecordAgentResponse, PromoteProposal, PrepareStrategicReport, AssessPredictiveMaintenance | option one | instruction (agent planning session) | no program sends them today; later actinglab, and nothing starts a session automatically ([agent-wake.md](agent-wake.md) is a separate path, which has no automatic trigger yet either). PromoteProposal also needs an approval | yes |
-| ProjectPolicyForward, AgentSessionStatus, ProjectPolicyInputIdentity, CompileProposal | option one | read (the planning session's reads) | as above | ProjectPolicyForward yes (it writes its entry and return); the other three no |
+| StartAgentSession, ResumeAgentSession, RecordAgentResponse (deleted by Workflow #513 A3, 0.12.137), PromoteProposal, PrepareStrategicReport, AssessPredictiveMaintenance | option one | instruction (agent planning session) | no program sends them today; later actinglab, and nothing starts a session automatically ([agent-wake.md](agent-wake.md) is a separate path, which has no automatic trigger yet either). PromoteProposal also needs an approval | yes |
+| ProjectPolicyForward, AgentSessionStatus (deleted by Workflow #513 A3, 0.12.137), ProjectPolicyInputIdentity, CompileProposal | option one | read (the planning session's reads) | as above | ProjectPolicyForward yes (it writes its entry and return); the other three no |
 | ObserveContainedPage | option one | read (the Lab observation page, pins a `Lab` frame) | actinglab `observe --capture`; mcp `ac_lab_observe` | yes |
 | RecognizeArtifact, MatchDiagnosticSignatures, DebugPackage, ExportEvidence | option one | read (package tools; an export writes a copy only) | actinglab `recognize-artifact`, `lab signatures match`, `lab debug-package`, `lab export-evidence` | yes |
 | RecordAuthoringEvent | option one | operation (resource-authoring event) | actinglab's resource-authoring session | yes |
@@ -349,7 +432,7 @@ stood until Workflow #434 LAB-6S1b (0.12.58) deleted them with every origin gate
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
 | RunContainedTask | option two | operation (manual package run) | actinglab `run start` (new, replaces `actingctl task-run`) and `lab run`; mcp `ac_run_pack` (forwarded to `run start`). Frames pinned `Lab` and kept | yes |
-| Input | option two | operation (tap and input) | actinglab tap commands, `touch-probe`, `session recover`, `tap-target`, `navigate`, `ensure`, the stream's input forwarding | yes |
+| Input | option two | operation (tap and input) | actinglab tap commands, `touch-probe`, `session recover`, `ensure`, the stream's input forwarding (Workflow #434 LW-1: not `tap-target` and `navigate`, which only plan on a saved frame and send nothing) | yes |
 | AcquireLease, QueueLease, PollQueuedLease, RenewLease, ReleaseLease, CancelQueuedLease | option two | operation (the leases input needs) | actinglab's input proxy and debug session; queueing and polling stay on one Lab connection | yes |
 | SafeReset | option two | operation (reset) | actinglab `runtime reset`, `run stop`; `actingctl reset` retires | yes |
 | RunContainedLabOperation | option two | operation (Lab operation) | actinglab `do`; mcp `ac_lab_do` | yes |
@@ -376,7 +459,10 @@ three kinds from option two to the general instructions; Workflow #429 R-7a adde
 player hold kinds). Tests assert each kind, never a total. Workflow #434 LAB-6S4a (0.12.63) deletes DeclareGovernanceIdentity, RecordApprovalDecision and InstallTransition (and
 the new kinds UpgradeState and UpgradeStateStatus below): the groups retired and compat are
 empty, and the handshake is `Health` and `BindChannel`; a request of a deleted kind does not
-decode (section "Old Runtimes": the connection is dropped without a receipt).
+decode (section "Old Runtimes": the connection is dropped without a receipt). Workflow #513 A3
+(0.12.137, `runtime-client` 22) deletes the agent dispatcher's four kinds, StartAgentSession,
+ResumeAgentSession, AgentSessionStatus and RecordAgentResponse, with their results; no program
+sent them, and a request of one does not decode either.
 
 Two consequences of §14.2 for U-3 (the model's body predates it): `actingctl
 agent-apply-resource-targets` and `agent-publish-facts` stay in actingctl and do not
@@ -386,6 +472,31 @@ facts: they kept reaching the Runtime from the counters with their envelopes unt
 Workflow #434 LAB-6S1b deleted the source gates (0.12.58); since then every client
 envelope sends them, the Lab's `targets set` and `facts publish` included.
 
+### The keys an input sends (Workflow #463 KB-1, 0.12.69; register §1.447)
+
+`Input` with the action `Key { key }` is unchanged on the wire (no interface revision); which
+keys reach the device depends on the instance's touch backend, and its capability table's row
+`input.key` says so:
+
+| Touch backend | Keys it sends | Every other key | How |
+|---|---|---|---|
+| `maatouch` | every key it is given | — | its `k <key> o` command |
+| `nemu_ipc` | the back key alone: `back`, or Android's `4` or `KEYCODE_BACK` (actinglab's `key back` sends `4`) | refused by the host before anything is sent, `nemu_input_capability_unsupported` (`denied`) | the emulator library's `nemu_input_event_key_down` and `nemu_input_event_key_up` with the key code of the vendor's header (Linux `KEY_BACK`, 158), on the step's frame as a tap (without a frame `nemu_input_frame_required`, `denied`); fix round 1: on a library without the two calls the key is refused when it is sent, `nemu_input_capability_unsupported` (`denied`), nothing sent and nothing recorded as indeterminate (its input record's effect `not_performed`) |
+| `adb_shell_input` | the back key alone, the same three spellings | fix round 1: refused by the host before anything is sent and before an intent is written (`denied`), as on `nemu_ipc`; since the key train with `input_key_unsupported` | one `adb shell input keyevent KEYCODE_BACK`, the path its taps take |
+| `minitouch` | none | fails in the backend before anything reaches the device (`input_backend_operation_failed`) | — |
+
+A key that fails in the backend is recorded as any backend failure of an input is (on a physical
+instance its effect is `indeterminate`). Fix round 1: a key the Nemu input may have left down (its
+key up not called, or called without a confirmed answer) is recorded so in the input's state, as a
+contact that may be down is: every input on a frame is refused until a reset or the session's close
+sends its key up.
+
+`Text` stays `maatouch`'s alone (refused on `nemu_ipc` with `nemu_input_capability_unsupported`).
+A key passes the foreground gate a tap passes: on a physical instance it is refused
+`application_not_foreground` (or `application_foreground_unknown`) unless the instance's assigned
+application is in front; text and the reset are not checked. The handset's wake key
+(`KEYCODE_WAKEUP`, the device state's own command) is not an `Input` and is unchanged.
+
 ### New request kinds
 
 | Kind | Block | Class | Sent by | G14 |
@@ -393,7 +504,7 @@ envelope sends them, the Lab's `targets set` and `facts publish` included.
 | `BindChannel{channel, via?, initiator?}` (`initiator` Workflow #434 LAB-6S1a, `runtime-client` 8: one of the five Lab words, on `lab` only, never with `via`; answered `ChannelBound{channel, via?, initiator?}`) | handshake | — | the runtime client's handshake, once on every new TCP connection | no |
 | `UpgradeState{target, action}` (`enter`, `cancel`, `leave`; never built past `not_implemented`, deleted by Workflow #434 LAB-6S4a (0.12.63)) | general | instruction (upgrades only) | cli: `actingctl upgrade-state`, used by acsetup. The gate takes it from mcp and ui too, but neither frontend maps it | yes |
 | `UpgradeStateStatus{transition_id}` (never built past `not_implemented`, deleted by Workflow #434 LAB-6S4a (0.12.63)) | general | read | cli | no |
-| `InstanceFactSnapshot{instance, key_prefix?}` (#389 MCP-4; `key_prefix` and the answer's `records_total` #428 S168-LB1a, since 0.12.55, `runtime-client` 7: the prefix's records kept before the view is built and measured against the frame, `records_total` the instance's records before the filter, both absent unless a prefix is sent) | general | read (one instance's facts, from memory) | cli `facts --instance [--key-prefix]`; mcp `ac_facts` (scope instance, `key_prefix`) | no |
+| `InstanceFactSnapshot{instance, key_prefix?, page?}` (#389 MCP-4; `key_prefix` and the answer's `records_total` #428 S168-LB1a, since 0.12.55, `runtime-client` 7: the prefix's records kept before the view is built and measured against the frame, `records_total` the instance's records before the filter, both absent unless a prefix is sent; `page: {after?: {key, scope}}` and the answer's `page: {view_records, next?}` #503 FACT-P, since 0.12.105, `runtime-client` 16: the records after `after` in the view's order, cut by their bytes at 768 KiB, at least one, each page read from the store as it is then, both absent unless a page is asked; [instance-fact-store.md](instance-fact-store.md), "The frame bound with long lists") | general | read (one instance's facts, from memory) | cli `facts --instance [--key-prefix]` (since FACT-P fix round 1 the read without `page` first, every page only after its refusal past the frame), `remedy get`, `remedy lift` (the prefix `session.remedy.choices`); mcp `ac_facts` (scope instance, `key_prefix`), `ac_remedy_get` | no |
 | `DrillRecoveryLadder{instance_alias, mode}` (#390 DRILL-1; `mode` `plan` or `device`) | option two | operation (a drill of one physical instance's stuck-recovery ladder, recorded like a real one and tagged `drill`; [emulator-control.md](emulator-control.md), "Drills") | cli `ladder-drill`; mcp `ac_ladder_drill` (operator before U-3); the emulator control origin gate (User+Ui, Cli+Cli) until Workflow #434 LAB-6S1b deleted it | yes |
 | `LoadPack`, `UnloadPack` | option two | operation (pack load and unload) | actinglab `pack load`, `pack unload` (new) | yes |
 | `AgentWakeTest{to, instance_alias?}` (#432 AGT-1b; `runtime-client` 5; [agent-wake.md](agent-wake.md)) | general | instruction (a person's test of the delivery to a registered channel; origins User+Ui and Cli+Cli only, `invalid_agent_wake_test_origin`, until Workflow #434 LAB-6S1b deleted the gate) | cli `agent-wake-test`; the Lab's `wake-test`; **no tool of `actingctl mcp-serve`** | yes |
@@ -403,6 +514,7 @@ envelope sends them, the Lab's `targets set` and `facts publish` included.
 | `ScheduleExplanation{instance?, candidates}` (#386 SR-6b, MCP-19a; register §1.143, §3 W5) | general | read (the latest evaluation's not-run explanation, from the policy host's memory; nothing read from or written to the ledger) | cli `schedule`; mcp `ac_schedule`, `ac_overview` (`not_running`), `ac_diagnose` (`not_run`) | no |
 | `StartReport` (#421 INST-2; #421 deploy design §4; served since v0.12.19 under `runtime-client` 2, as `ScheduleExplanation` is: only actingctl of the same build sent it; Workflow #429 R-0c, register §1.216: part of `runtime-client` revision 3, as §3 W5 is, since it reads only memory and the console reads its `instructions_dropped`) | general | read (what the Runtime knows about its own start, from memory: the ledger open's eight phases, their sum, the deadline, `slow`, the owner read and the frame index note; the tagged state `load` or `seed`; the recovery's time; the pauses restored and the aliases dropped; the instructions restored (`instructions_restored`, those kept over a changed default included), the keys not restored (`instructions_dropped`: `config_override_dropped` or `config_override_superseded`) and, from v0.12.21 (#421 S2-IF), the keys restored although the default they override changed (`instructions_base_changed`, `config_override_base_changed`; informational, never in `instructions_dropped`; additive, absent when empty); the instances bound; the standard packs registered with their counts; the dispatches admitted per instance since the start; `ready_at_unix_ms` once ready; nothing read from or written to the ledger; success `request_start_report_completed`, a wrong shape `invalid_start_report`). A build before it drops the connection without a receipt; the client reports `runtime_operation_unsupported` and the installer checks from status, the configuration facts and the start log instead | cli: `actingctl install start` and the composite `install update apply … --start` (post-start checks) | no |
 | `QueryRuns{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?}` (#422 P32 B-1; the request `QueryRunsRequest` and the result `QueryRunsPage` are defined in 0.12.27 and served from the release that carries P32 B-3, which adds the operation and its runtime interface revision row; in 0.12.27 no client sends it and no Runtime answers it) | general | read (the window's runs newest first from the ledger's in-memory run summary at one snapshot, P32 B-2, no SQLite statement: each row a run's brief status as the contract's `RunFold` folds it, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot, `next` cursor `{snapshot_ledger_position, before_sequence}` and coverage `{from_unix_ms, state: complete, building or unavailable}`; a wrong request or page `invalid_query_runs`, naming the member) | none in 0.12.27; from P32 B-4: cli `overview`, `runs`, `diagnose`; mcp `ac_overview`, `ac_runs`, `ac_diagnose` | no |
+| `PoolView{instance_alias}` (POOL-VIEW, `runtime-client` 23; answered `PoolViewed{view}`; section "The pools of an application") | general | read (one application's pools read at the request from the catalog in force, the fact store and the list readings; records nothing and stores nothing) | ui (on the UI list, its first reader the console's resource bar); the Lab's `pools` (actinglab, mcp `ac_pools`) | no |
 | a later #369 same-queue request, if any | option two | operation (lease family) | actinglab | yes |
 
 The new option-two kinds `LoadPack` and `UnloadPack` were to accept only a `(Lab, Lab)`
@@ -427,7 +539,7 @@ ran or may run (Alice's ruling 100). Shapes: `crates/actingcommand-contract`,
 | `StopInstanceRun` | general | instruction (stop the instance's scheduled or client-started run; the Runtime resets the device itself) | `{instance_alias, request_id, wait_ms}` | `InstanceRunStopped {stopped: {request_id, settled, reset?}}`; `reset` is `done`, `not_needed` or `failed`, absent while `settled` is `false` (still stopping after `wait_ms`). The Runtime resets the device with the run's lease before it writes a settled stop's receipt; a failed reset's code travels in the receipt's outcome, where R-6 puts it (Workflow #429 R-0c, register §1.216 R0C-1): as the cause (`caused_by`) of the kind's success code | R-6, first slice since 0.12.53 (register §1.302), and R-6b since 0.12.55 (below): a client's direct run (`RunContainedTask`) of the instance is asked to stop at its next checkpoint as its client's cancel asks it (`ClientRequested`) and ends `contained_task_cancelled`; the Runtime resets the device with the run's own lease before the run's terminal and its lease end, an `Input` `reset` recorded as every input is and linked to the run (`InputReset`), whether or not the requesting client is still connected, and the run's client owes no `SafeReset`. The request waits up to `wait_ms` for the run's end (`settled: true` with `reset`) and answers `settled: false` without `reset` after it, the stop staying asked; a later stop of the same run answers from the instance's latest stopped run (memory only, one per instance). `reset` is `done`; `failed`, when the reset failed: the failure fences that instance only (#419), the run's lease ends as a failed run's, and the receipt's success code carries the fence's failure (`instance_resources_fenced`, caused by the reset's) as its cause, kept in codes mode; or `not_needed`, for a run that ended without the stop's reset (it ended on its own before its check saw the stop, or its deadline or a pause ended it), as the client's own cancel-and-reset answers `not_needed`; since #402 HS-4 every touch backend performs the reset, so no backend answers it. Refused, recorded as `command.rejected`, nothing asked of any run: a run the Runtime started for itself (a startup package, a ladder rung, an idle action's rest), `scheduled_contained_task_not_client_cancellable` with `run_origin` `host` and the run's `request_id` (0.12.53 refused a policy run so too, with `run_origin` `policy`, until `ledger` 8; the token stays registered); a run the instance neither runs nor stopped last, `contained_task_cancellation_identity_missing` with the `request_id`. The request itself is a command (`command.received`, then `command.validated`). A stopped direct run is an interruption in the routine summary, never a failure, starts no ladder and owes no rerun; no count is used, a direct run counting none. **R-6b, since 0.12.55 (register §1.314, §1.315, §1.316; `ledger` 8 and `runtime-client` 7, shared with the slices of the same release):** a policy run, a fact refresh read included, is stopped as a direct run is, its control registered before its package's preparation so that a stop sent while it prepares reaches it too: asked to stop at its next checkpoint (`ClientRequested`), reset by the Runtime with the run's own lease before its terminal and its lease end, the same wait, `settled` and `reset`, a failed reset fencing that instance only with the fence as the success code's cause; the stopped run's terminal starts no ladder of its own, and the fence a failed reset leaves is handed on as every fence is, to a `resource_fence` ladder or to a person. Its terminal is the `task.failed` with `contained_task_cancelled` that every scheduled cancel writes, and it settles as a stop, neither a success nor a failure of its task: `policy.execution_recorded` of the result kind `stopped` (since 0.12.55; [policy-suspension.md](policy-suspension.md), "A stopped run"), with no failure count, streak, backoff, pause, ladder, condition or owed rerun; the routine summary counts it under `interruptions`. For a policy run `settled: true` means, as for a direct run, that the run left the registry; its settlement record follows on the run's worker. Only a run the Runtime started for itself stays refused, with `run_origin` `host`; the request and the answer keep their shapes; a client's own `CancelContainedTask` still refuses every scheduled run. **A stop ends this run only:** a task whose trigger still holds is dispatched again once its cooldown, counted from its dispatch, has passed, at the next evaluation when the stopped run outlasted it; a closing row of the pack schedule (`EditPackSchedule`, the Lab's `pack-schedule set`) or a pause keeps it from running. Before 0.12.53 refused `not_implemented` (`operation` `stop_instance_run`) | yes |
 | `EditPackSchedule` | general | instruction (replace one package's rows in one scope's `session.pack.schedule`) | `{scope, package_id, rows: [{from_unix_ms, until_unix_ms?, schedulable}], expected_version?}`; a row without `until_unix_ms` is open-ended ([instance-fact-store.md](instance-fact-store.md), "Pack schedule facts") | `PackScheduleEdited {edited: {version, event_id}}`: `version` is the list's version after the edit, the next `expected_version` | R-8, since 0.12.55 (register §1.308): the request's rows are checked first (`session_pack_schedule_invalid` with `fact_key` and `field`: `/package_id`, `/rows`, `/rows/<n>/until_unix_ms`, `/rows/<n>`); then, under the fact write gate, the scope's list is read and its version (the `fact.published` sequence that holds it, `0` without a record) compared with `expected_version` (absent compares nothing; another is `fact_observation_version_conflict` with `fact_key` and `current_version`, kept in codes mode), the package's rows replaced (`rows: []` withdraws them), the whole list checked and published as one `fact.published` that keeps the request's origin, which is the receipt's terminal; every refusal is Denied and appends nothing. A run in progress is not stopped. Success `request_edit_pack_schedule_completed`. Before 0.12.55 refused `not_implemented` (`operation` `edit_pack_schedule`) | yes |
 | `EditResourceTarget` | general | instruction (one change of one instance's resource target table, only at `expected_version`) | `{instance_alias, expected_version, op}`; `expected_version` is `ResourceTargetView`'s `active.version`, or `0` when the view has no `active` (no table in effect: never sent, withdrawn, or not readable). `op` is `{kind: upsert, target_json}`, `{kind: set_paused, id, paused}` or `{kind: delete, id}`. `target_json` is one `actingcommand.resource-targets.v3` target as JSON text, as `ApplyResourceTargets` carries its document: `id`, the kind `maintain` with `at_least` or `gain` with `amount`, the resource pool, `paused?`, `valid_until_unix_ms?`; no `tasks`, no `on_met`. R-13a parses and checks it. That table was never built: Workflow #455 G-R2a (0.12.60, register §1.361) took the version name `actingcommand.resource-targets.v3` for the goal document ([resource-targets.md](resource-targets.md)), and this kind stays answered `not_implemented` | as `ApplyResourceTargets` (`ResourceTargetsApplied`) | R-13c | yes |
-| `RoutineSummary` | general | read (health statistics from the host's memory; nothing read from or written to the ledger) | `{instance?, granularity: hour \| day, since_revision?}` | `RoutineSummary {summary: {owner_epoch, granularity, revision, instances: [{instance_alias, coverage_from_unix_ms, buckets: [{start_unix_ms, end_unix_ms, revision, tasks: [{task_id, successes, failures?: [{code, count}], interruptions}]}]}]}}`: health statistics only, never a count of runs done or allowed. `failures` counts the runs that failed, by code; `interruptions` counts the runs that ended `contained_task_cancelled` (a stop, `StopInstanceRun` or `CancelContainedTask`, or a drain's cancel), which are neither a success nor a failure of the task and never in `failures`. The summary and its `revision` live in one owner epoch's memory: when a page's `owner_epoch` differs from the one the client's `since_revision` came with, the client drops that cursor and reads again without it | R-12, since 0.12.38 (register §1.264): the host counts each policy run and direct run of an instance as it settles it (host runs, such as a startup package or a ladder's rung, are not counted), under the task its run record names (`PackageAdmitted.task_label`), in the buckets of its settle time: a success; a failure under its terminal's outcome code; an interruption for `contained_task_cancelled`, also a scheduled run's failure terminal that carries it. `hour` is an hour of the host's local clock, `day` a calendar day of it, each from the host's local offset when the bucket opens: a day runs from local midnight to the next local midnight, so a day across a daylight saving change lasts 23 or 25 hours (UTC when the system cannot convert an instant); no two buckets of an instance and width overlap. Per instance at most the last 48 hour buckets and 14 day buckets are kept: an older one is dropped, and `coverage_from_unix_ms` is then the start of the oldest kept bucket, before that the Runtime's start. One `revision` per owner epoch, raised by every counted run; a bucket carries the revision of its last change, and `since_revision` answers only the buckets changed after it (none for one at or above the current revision; every instance is still listed with its coverage). `instance` names one bound instance, else every bound instance answers by alias; an alias no instance has is Denied `instance_unknown`, as the instance reads refuse it. Nothing is read from or written to the ledger; a restart begins the memory, its revisions and every coverage again. Success `request_routine_summary_completed`. Before 0.12.38 refused `not_implemented` (`operation` `routine_summary`) | no |
+| `RoutineSummary` | general | read (health statistics from the host's memory; nothing read from or written to the ledger) | `{instance?, granularity: hour \| day, since_revision?}` | `RoutineSummary {summary: {owner_epoch, granularity, revision, instances: [{instance_alias, coverage_from_unix_ms, buckets: [{start_unix_ms, end_unix_ms, revision, tasks: [{task_id, successes, failures?: [{code, count}], interruptions}]}]}]}}`: health statistics only, never a count of runs done or allowed. `failures` counts the runs that failed, by code; `interruptions` counts the runs that ended `contained_task_cancelled` (a stop, `StopInstanceRun` or `CancelContainedTask`, or a drain's cancel), which are neither a success nor a failure of the task and never in `failures`. Since 0.12.147 `interruptions` also counts a run whose terminal code the embedded outcome catalog gives the ladder class `planned_stop` (a run stopped on purpose: a handset's start gate, a pause's drain, a required update or a person's page, a blackout, a yield, among others), a scheduled run's and a direct run's alike, read by the code's class and never from a list of codes; before, such a run counted in `failures` under its code. The summary and its `revision` live in one owner epoch's memory: when a page's `owner_epoch` differs from the one the client's `since_revision` came with, the client drops that cursor and reads again without it | R-12, since 0.12.38 (register §1.264): the host counts each policy run and direct run of an instance as it settles it (host runs, such as a startup package or a ladder's rung, are not counted), under the task its run record names (`PackageAdmitted.task_label`), in the buckets of its settle time: a success; a failure under its terminal's outcome code; an interruption for `contained_task_cancelled`, also a scheduled run's failure terminal that carries it, and since 0.12.147 for a code of the ladder class `planned_stop`. `hour` is an hour of the host's local clock, `day` a calendar day of it, each from the host's local offset when the bucket opens: a day runs from local midnight to the next local midnight, so a day across a daylight saving change lasts 23 or 25 hours (UTC when the system cannot convert an instant); no two buckets of an instance and width overlap. Per instance at most the last 48 hour buckets and 14 day buckets are kept: an older one is dropped, and `coverage_from_unix_ms` is then the start of the oldest kept bucket, before that the Runtime's start. One `revision` per owner epoch, raised by every counted run; a bucket carries the revision of its last change, and `since_revision` answers only the buckets changed after it (none for one at or above the current revision; every instance is still listed with its coverage). `instance` names one bound instance, else every bound instance answers by alias; an alias no instance has is Denied `instance_unknown`, as the instance reads refuse it. Nothing is read from or written to the ledger; a restart begins the memory, its revisions and every coverage again. Success `request_routine_summary_completed`. Before 0.12.38 refused `not_implemented` (`operation` `routine_summary`) | no |
 | `ConfigureSettings.expected_version?` | (the kind's) | | the settings' version: the `config_version` of `SettingsConfigured` or `RuntimeFactSnapshot` | as today | R-4, since 0.12.36 (register §1.239): the changes apply only at that version, compared under the settings' gate; another is Denied `fact_observation_version_conflict` (`fact_key` `host.config_overrides`, `current_version`, kept in codes mode), recorded as `command.rejected` only, nothing changed; without it the last writer wins ([runtime-config.md](runtime-config.md), "`ConfigureSettings`"); before 0.12.36 a request that named it was refused `not_implemented` (`operation` `configure_settings`) | (the kind's) |
 | `ApplyResourceTargets.expected_version?` | (the kind's) | | the table's version: `ResourceTargetView`'s `active.version`, or `0` when the view has no `active` | as today | Workflow #455 T1-R, since 0.12.60 (register §1.351), R-13c's check of this member: the document is checked first as without it; then, in the hold of the fact write gate that writes the record, the instance's version (the sequence of the `fact.published` that holds its `session.resource_targets` record, `0` without one and, since Workflow #455 G-R2a (register §1.361), the version the view answers in every state: `0` whenever it shows no `active`, a withdrawal and a v3 record of entries alone included; before G-R2a a withdrawal compared with its own sequence) is compared with it; another is Denied `fact_observation_version_conflict` (`fact_key` `session.resource_targets`, `current_version`, kept in codes mode), nothing appended; the equal version applies, or answers an equal active policy's replay, as without the member; without it nothing is compared ([resource-targets.md](resource-targets.md), "Entry and receipts"). The same release puts the kind on the UI list ([lab-two-entries.md](lab-two-entries.md) §3). Before 0.12.60 a request that named it was refused `not_implemented` (`operation` `apply_resource_targets`) | (the kind's) |
 | `SettingsConfigured.config_version?` | (`ConfigureSettings`') | | the settings' version after the change | the answer's member | R-4: every completed answer carries it from 0.12.36 (register §1.239); absent in every answer before | — |
@@ -435,6 +547,10 @@ ran or may run (Alice's ruling 100). Shapes: `crates/actingcommand-contract`,
 | `ResourceTargetView`: `active.rows?` | (`ResourceTargetView`'s) | | #429 A.5's read model, one row per target in document order: `{id, kind: maintain \| gain, resource, goal, baseline?, current?, remaining, progress_milli, state, reading: {observed_at_unix_ms?, fresh_until_unix_ms?, pending_reason?}, completed_at_unix_ms?, updated_at_unix_ms}`; `state` is `active`, `met`, `completed`, `paused`, `awaiting_baseline`, `unknown` or `unmapped`; `pending_reason` as `ResourceTargetObservation.pending`. The table's version is `active.version` | the answer's member | R-13e; absent in every answer of 0.12.30, and of every release since: Workflow #455 G-R2a's v3 record (register §1.361) is shown in `active.targets` and fills none of it | — |
 | `ResourceTargetView.stale_schema?` (top level, beside `active`) | (`ResourceTargetView`'s) | | a boolean, #429 A.5: `true` when the instance's stored policy is an `actingcommand.resource-targets.v1` or `v2` record, which the v3 reader reads as no table (no `active`, so `expected_version` `0`) instead of refusing the view | the answer's member | R-13a; absent in every answer of 0.12.30, and of every release since: Workflow #455 G-R2a's v3 reader (register §1.361) reads v1 and v2 records exactly as before, so nothing is marked stale | — |
 | `RuntimeInstanceStatus.activity?` | — | — | `{kind, request_id?, package_id?, since_unix_ms}`; `kind` is `policy_run`, `direct_run`, `host_run`, `reconnect`, `selfcheck`, `emulator_control` or `ladder`; kept in memory, never read from the ledger | absent while the instance does none of these; while it does several at once, the one "What an instance does now" below names | R-0b fills all kinds (0.12.36, register §1.238; Workflow #429 R-0c, §1.216 R0C-4), `policy_run` and `direct_run` always with `request_id` and `package_id`, and the same release raises `runtime-client` `min` to 3 ([3, 4]); absent in every answer of 0.12.30 to 0.12.35 | — |
+| `RuntimeInstanceStatus.device_held?` | — | — | `{device_group_wait, alias}`; `device_group_wait` is `close_unconfirmed`, the word `device_group_waiting` gives the member's dispatch for the same cause, and `alias` the other member of the instance's device group of several whose fence holds the device for resources of its own whose state is not confirmed; read from the fences in memory, never from the ledger | absent for an instance alone on its device, for the fenced member itself (its row carries `resource_fence`), and while no other member's fence holds the device | Workflow #437 G1 fix round 1, since 0.12.67 (register §1.433; [device-group.md](device-group.md), "A failure stays where it belongs"); the Lab's overview row (`ac_status`) carries it as the Runtime answers it (and actingctl's MCP overview schema named it until Workflow #434 LAB-7). Fix round 2 raises `runtime-client` to [3, 10] for it ([component-interfaces.md](component-interfaces.md), row 10): a reader of revision 9 or lower refuses a status that carries it (the status denies unknown members), and an answer without it is as before; `min` stays 3 until the slice that lets a group of several load | — |
+| `RuntimeInstanceStatus.unavailable?` | — | — | `{since_unix_ms, cause?, probes, last_probe_unix_ms?, next_probe_unix_ms?, awaiting_person}` (`InstanceUnavailable`, unknown members refused): since when the backend self-check gate holds the instance unavailable (since UNAVAIL-SINCE, its entry into the probes' set, not an earlier withdrawal of the gate), why (`cause`, the code of the failed device self-check, `paired_backend_open_failed` and the like), the probes started since, when the latest ended, when the next is due (its interval's end, or the end of the ladder's cool-down that holds a recovery back when that comes first; absent while one is queued or runs), and whether the unavailability was brought to a person's attention; read from memory, never from the ledger | **declared, not answered**: absent in every answer of 0.12.76, whatever the instance's state (fix round 1, the coordinator's ruling; register §1.493), since a reader of 0.12.75 refuses a status that carries it. Until a release answers it, an instance the probes take up shows to every reader by what 0.12.75 already decodes: `not_running` (`why` `instance_unavailable` with `availability_source` `self_check`) and the overview row's `backend_selfcheck` (fix round 2: an entry `failed` after a failed open, an entry `unknown` after an open that left one `unknown`, and an empty object after any other failing step of a preparation, whose facts were dropped; [scheduling/README.md](scheduling/README.md), "Status"), and the ledger's probe records and `instance_unavailable_awaiting_person` | Workflow #489 AVAIL-1, since 0.12.76 (register §1.493; [scheduling/README.md](scheduling/README.md), "An unavailable instance is probed again"); the Lab's overview row (`ac_status`) would carry it as a Runtime answers it (as actingctl's overview row and `ac_overview` would until Workflow #434 LAB-7, whose MCP overview schema named it). It raises `runtime-client` to [12, 14] ([component-interfaces.md](component-interfaces.md), row 14) so that every reader built from 0.12.76 on decodes it; the release whose Runtime first answers it raises `min` to 14 in the same release (rows 10 and 12's practice) | — |
+| `RuntimeControlPlaneStatus.emulator_host?` | — | — | `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}` (`EmulatorHostStatus`, unknown members refused); `placement` `{host, emulators: [{desktop, instance_indices, unnumbered}], service_duplicated, runtime_desktop?}` (`EmulatorHostPlacement`), `host` by `kind`: `not_running`, `on_desktop {desktop}` or `unreadable {cause, desktop?, os_error?}`; `next_start` `foreground` or `background` and `background_desktop` the `emulator_host` section in effect; `mismatch` `host_on_other_desktop` or `emulators_on_other_desktop`; one bounded, read-only read of where the emulator host program runs, made for the answer ([emulator-control.md](emulator-control.md), "Where the emulator host runs"; Workflow #511 HOSTDESK-2 changed the shape in place before its first release) | absent where the provider has no emulator host to read, and on a connection bound to `ui` or one that came `via` the UI, whose `Status` is answered as before | Workflow #511 HOSTDESK-1, since 0.12.114; the Lab's `status` block `emulator_host` (`ac_status`) shows it. It raises `runtime-client` to [12, 18] ([component-interfaces.md](component-interfaces.md), row 18); `min` stays 12 while the console is not answered it | — |
+| An entry-blocked instance in `ScheduleExplanation`'s not-running row (no new member) | — | — | the row's `why` is `instance_entry_blocked` with `instance_id` (the alias), `task_id` and `decision_id` of the scheduled run whose failure at its entry blocked the instance, `failure_code` (when the catalog registers it) and `observed_at_unix_ms` (when its settlement blocked the instance); its `since_unix_ms` is the first evaluation that deferred the instance so; each candidate row of the instance carries the same `why`, but a store update package's task's, which the block lets through (fix round 1) | while the instance is entry-blocked and the latest evaluation decided a candidate of it; an instance also unavailable answers `instance_unavailable` alone (the evaluation blocks its candidates at placement, before it asks the order of the deferrals where the block stands), and `instance_entry_blocked` once it is available again and still blocked | Workflow #490 ENTRY-A, since 0.12.77 (register §1.494; [policy-suspension.md](policy-suspension.md), "A failure at the entry"; [scheduling-blackout.md](scheduling-blackout.md), position 4b). No member of `RuntimeInstanceStatus` or of any other answer is added (the coordinator's constraint of 11-20 23:18), so `runtime-client` does not move: a reader of 12 or 13 reads the row, an outcome's code being read as text and its values as a map (`CodeStr`, `Outcome`'s reader at v0.12.75). The attention of a person is a warning record in the ledger and the daemon's log, one code per cause (fix round 1): `instance_entry_blocked_recovery_failed` when one of the block's own recoveries ended without recovering (`entry_recovery_end` `exhausted`, `update_dialog`, `worker_panicked` or, since 0.12.102, `worker_failed`, `trigger_rule`, `next_occurrence_unix_ms` of the block's next climb after an exhausted one), at most once per block, and `instance_entry_blocked_awaiting_person` once a stretch of blocks with nothing let in between them lasted `scheduling.unavailable_probe.attention_after_ms` (`elapsed_ms`, `limit_ms`), at most once per stretch; a block may raise both; not a status member. Since 0.12.144 (the owner's ruling of 12-08) one failure at the entry blocks the instance only when another task failed at its entry there within `scheduling.unavailable_probe.attention_after_ms` before it and no run was let in since that failure, when its own recovery did not recover, or when the instance is blocked already; a task whose failures at the entry in a row, none blocking, lasted that threshold with nothing let in is told once per such series by the warning record `instance_entry_task_failing_awaiting_person` (`count`, `elapsed_ms`, `limit_ms`). Fix round 4: a candidate row of a task whose runs keep failing at their entry on the instance may carry `instance_entry_task_waiting` (`count`, `next_eligible_unix_ms`) or `instance_entry_task_set_aside` (`count`, `limit_count`, `window_end_unix_ms`), and a set-aside task is told once by the warning record `instance_entry_task_set_aside_reported`. #503 PACE (since 0.12.100, register §1.545; [policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing"): a candidate row of a task whose scheduled runs keep failing on the instance otherwise may carry `instance_task_failure_waiting` (`count`, `next_eligible_unix_ms`) or `instance_task_failure_set_aside` (`count`, `limit_count`, `window_end_unix_ms`), and the not-running row names the code when that task is the instance's first due candidate; each failure that sets a wait writes one `runtime.failed` record of it (`instance_task_failure_waiting`, its category info), and a set-aside task is told once by the warning record `instance_task_failure_set_aside_reported`, in place of that record; no member of any answer is added and `runtime-client` does not move | — |
 | `PackScheduleView` (Workflow #429 R-0c, register §1.216 R0C-3; `below` R-0d, §1.217) | general | read (one instance's pack schedule per package; records nothing) | `{instance_alias}` | `PackScheduleViewed {view: {instance_alias, scopes: [{scope, version}], packages: [{package_id, schedulable, source, row?: {from_unix_ms, until_unix_ms?, schedulable}, next_change_unix_ms?, below?: {schedulable, source}}]}}`: `scopes` holds each scope that applies to the instance (instance, server, game) with its `session.pack.schedule` list's version, the next `EditPackSchedule.expected_version` of that scope, `0` while the scope has no list; per package, whether it is schedulable now, `source` the layer that decided (`instance`, `server`, `game`, `pack_default` or `none`), the row that decided and when the decision next changes. `none` means that no row covers now (SR-11 item 3: schedulable), and `row` is then absent; a row that takes effect later gives `next_change_unix_ms` its start. `below` is what the package would be now if the deciding layer had no row of it: SR-11 resolved again without that layer's rows of the package, so whether it would be schedulable and which layer would decide (`server`, `game`, `pack_default` or `none`, never `instance`); it is absent when `source` is already `pack_default` or `none`. With it the console sees what withdrawing the deciding layer's rows of the package would give before it edits, so turning a package on or off is one `EditPackSchedule` (withdraw the rows, or write one), never withdraw, read again, then write. Each package is resolved on its own ([instance-fact-store.md](instance-fact-store.md), "Pack schedule facts"); every level, `below` included, denies unknown members | R-8, since 0.12.55 (register §1.308), `below` included (`pack_default` R-9, until which no package has it): the packages are every task package that a task of the active catalog covering the instance runs, in package id order (the coordinator's decision of 2026-11-11); a package only a row names is not listed. Read from memory (the fact store under its gate, the policy host's remedy table, or the bound packages read metadata-only while no evaluation built it); nothing is recorded. An alias no instance has is Denied `instance_unknown`. Success `request_pack_schedule_view_completed`. Before 0.12.55 refused `not_implemented` (`operation` `pack_schedule_view`) | no |
 
 The edit-version tokens (Workflow #429 R-0, review M3 and L5) have one name for the three
@@ -592,8 +708,9 @@ application's goals, read and set by name. Shapes: `crates/actingcommand-contrac
 
 | Kind | Block | Class | Shape | Answer |
 |---|---|---|---|---|
-| `GoalView` | general | read (memory only, records nothing) | `{instance_alias}` | `GoalViewed {view}`: `instance_alias`, `game_id`, `version` (the sequence of the `fact.published` that holds the application's `session.resource_targets` record, `0` without one: the next `expected_version`), `declaration` (`absent`, `accepted`, `refused` with its sha256 and first `standard_pack_problem` and pointer, `unreadable`, `not_read` without a composed standard pack, or, for a page that lists nothing, `not_checked_yet`, `root_failing` with the failed file's `path` and the reader's first problem and pointer or the operating system's `io_kind`, or `no_schedule`), `entries`, `orphans`, `remedy_parameters`, `other_targets`, `targets` (the resource target view) |
+| `GoalView` | general | read (memory only, records nothing) | `{instance_alias}` | `GoalViewed {view}`: `instance_alias`, `game_id`, `version` (the sequence of the `fact.published` that holds the application's `session.resource_targets` record, `0` without one; Workflow #455 RR2, since 0.12.94: the greater of that and the sequence that holds its `session.goal_records` record, "One version for the page" below: the next `expected_version`), `declaration` (`absent`, `accepted`, `refused` with its sha256 and first `standard_pack_problem` and pointer, `unreadable`, `not_read` without a composed standard pack, or, for a page that lists nothing, `not_checked_yet`, `root_failing` with the failed file's `path` and the reader's first problem and pointer or the operating system's `io_kind`, or `no_schedule`), `entries`, `orphans`, `remedy_parameters`, `other_targets`, `targets` (the resource target view) |
 | `EditGoal` | general | instruction | `{instance_alias, expected_version?, op}`, `op` `{kind: set, name, value_json}` or `{kind: clear, name}` | `GoalEdited {version, event_id, replayed, replaced_target_id?}` |
+| `GoalPageView` (Workflow #455 RR4b-1, since 0.12.104, `runtime-client` 15) | general | read (memory and the fact store, records nothing) | `{instance_alias, part, cursor?, limit?}`, `part` `{part: records}`, `{part: options, entry}` or `{part: positions, entry, ladder}`, `ladder` `{of: class, class, column}` or `{of: key, key, column, sub?}`, `limit` 1 to 512; Workflow #455 RR4b-2 with RR4b-L (since 0.12.105, `runtime-client` 16): also `{part: needs}`, `{part: items}` or `{part: lines}` | `GoalPageViewed {page}`: "The goal page in pages" and "The goal page's needs and lines" below |
 
 **The view** reads memory only: what the scheduler workbench keeps of the game root from one
 check to the next (with a composed standard pack: the root's `goals.json` as its reader read it,
@@ -627,7 +744,13 @@ the root's judgement's, its detail (`variable_cause`), its state (`not_applied` 
 the default with a word, the variable not applying in the game root included; `in_effect`
 otherwise, `keys_left_out` included) and the stored keys the run leaves out. The values come from
 the run's own resolution over the same projection and the variable table a dispatch reads; the
-view judges no stored value itself. `orphans` are the stored values no entry shows (no tier, no
+view judges no stored value itself. Workflow #500 SV-2 (Runtime 0.12.81, register §1.511): of a
+variable a catalog task bound on the application carries a value for (its rule's `variables`),
+when no stored value is applied, the rule of the task that runs decides the value, so the entry
+names none: no `effective_json`, `source` or `display` (both are optional members; no shape
+changes, and `runtime-client` does not move); with a stored value applied, the entry is as before,
+since every dispatch then hands that value ([package-variables.md](package-variables.md), "A value
+set on the application decides which rules run"). `orphans` are the stored values no entry shows (no tier, no
 placement and no listed variable has the name: a value under a heading's name is one);
 `remedy_parameters` are the bound packages' remedy parameters, read-only, with what the last
 evaluation resolved; `other_targets` are the stored targets on no declared resource entry's pool.
@@ -641,7 +764,9 @@ stored value, stored target or variable of the game root has, is `goal_value_inv
 `goal_problem` `name_unknown`; a `set` whose value is no JSON `value_not_json`; a page not in
 memory yet `not_checked_yet` (nothing is known of the name: send the request again after the next
 check; fix round 2: a root no check since the start could read `root_failing`, a game without
-`schedule.json` `no_schedule`, for every name); for a `set`, a heading or a note `holds_no_value`; a tier `tier_not_built`; a remedy
+`schedule.json` `no_schedule`, for every name); for a `set`, a heading or a note `holds_no_value`
+(from Workflow #455 RR1, 0.12.92, until RR2, 0.12.94, a `records` entry too; since RR2 it takes
+its records, below); a tier `tier_not_built`; a remedy
 parameter `remedy_parameter` (never written here); a variable that does not apply
 `variable_not_applying` with its `variable_problem`; a name the root declares that no bound
 package declares (a placement, or a variable of a package the catalog does not bind there)
@@ -652,22 +777,728 @@ and `off_step` with `range_min` and `range_max`, `not_an_option` (a key a dispat
 included), `key_repeated` and the ordered item's `json_pointer`, `count_out_of_range`); the
 store's bound (`value_too_large`, 1024 bytes of canonical text); a resource entry's `{at_least}`
 and an other target's `{resource, at_least}` (`by_unix_ms` is `deadline_unsupported`; another
-member `wrong_type` at it; `at_least` from 1 to the pool's capacity, `out_of_range`;
-`pool_not_targetable`, `pool_unvalued` with `pool_id`). A `clear` removes what is stored under the
+member `wrong_type` at it; #503 GOAL-1, since 0.12.88: `resource` names the pool as the game
+root's files write its id, a scheduling identifier, and any other text, a composed copy's
+`<id>@<alias>` among them, is `wrong_type` at `/resource`; `at_least` from 1 to the pool's capacity, `out_of_range`;
+`pool_not_targetable`, `pool_unvalued` with `pool_id`, which names the pool by that same id,
+the one the page's targetable list names it by: [resource-targets.md](resource-targets.md), "A
+target's pool"; #455 SL2, since 0.12.101: on a pool that writes `spend_line` the value is the
+pool's line, which the list names whatever its producers with neither term required, so the same
+check takes it, `by_unix_ms` and the range as on any pool, and the page shows its entry as any
+resource entry's, with the pool's reading and the gap below the line, no member new:
+[resource-targets.md](resource-targets.md), "A pool's line"). A `clear` removes what is stored under the
 name whatever its entry is (a resource entry's target on its pool, else the entry row of the name,
 else the target of that id); with nothing stored under it the name's own word answers
-(`holds_no_value`, `tier_not_built`, `value_not_set` for a resource entry or a bound variable,
-`remedy_parameter`, `not_offered`, `name_unknown`). Then `record_unreadable` for a v1 policy or
-rows no reader reads, `record_out_of_limits` for a 17th target or a 97th entry, one row replaced,
-added or removed, the whole record read back by the v3 reader, and one `fact.published` keeping
-the request's origin; `fact_observation_not_newer` as for every observation. The row names the
-Runtime's clock at the request, the request's channel and, for the Lab, the initiator its
-connection declared. A resource entry's `set` replaces the target on its pool whatever its id
-(`replaced_target_id` names the one replaced). A refusal is Denied and appends nothing.
+(`holds_no_value` for a heading or a note (from RR1 until RR2 a `records` entry too),
+`tier_not_built`, `value_not_set` for a resource entry, a bound variable or, since RR2, an applied
+`records` entry, `remedy_parameter`, `not_offered`, `name_unknown`). Then `record_unreadable` for
+a v1 policy or rows no reader reads, `record_out_of_limits` for a 17th target or a 97th entry, one
+row replaced, added or removed, the whole record read back by the v3 reader, and one
+`fact.published` keeping the request's origin; `fact_observation_not_newer` as for every
+observation. The row names the Runtime's clock at the request, the request's channel and, for the
+Lab, the initiator its connection declared. A resource entry's `set` replaces the target on its
+pool whatever its id (`replaced_target_id` names the one replaced). A refusal is Denied and
+appends nothing.
+
+**A records entry** (Workflow #455 RR2, since 0.12.94; register §1.537;
+[standard-pack-goals.md](standard-pack-goals.md), "The records entry"). Its value is stored in the
+application's own record of the key `session.goal_records`, which only this edit writes
+([instance-fact-store.md](instance-fact-store.md), "Goal records facts"). A records entry applies
+when its table is a table of the root's accepted `goal-tables.json` as the workbench keeps it for
+the generation in force (the page reads it from memory, as it reads `goals.json`); one the root
+does not apply (no such entry; its tables file absent, refused or without the table) answers as
+an unknown name does. A `set` of an applied records entry takes a JSON array of 0 to
+`max_records` records `{key, to}` held to the table, the words at their causes: a part not of the
+form `wrong_type` at it (no array; a record no object, or with a member other than `key` and
+`to`; a `key` no text; a `to` no object or naming nothing; a sub column's value no object or
+naming no sub; a position no array of whole numbers), a key the table does not hold
+`not_an_option`, a key twice `key_repeated` (at the later), more than `max_records`
+`count_out_of_range` (0 to the bound), a column the key has no ladder for (a name no column of
+the table has among them) or a position its ladder does not hold `out_of_range` (at the column
+or the sub), a `to` whose canonical text passes 1024 bytes `value_too_large` (at the `to`, 0 to
+1024), then, against the stored record, more than 128 records over the application
+`record_out_of_limits` (0 to 128) and an unreadable record `record_unreadable`. The array replaces
+the entry's records as a whole, where they stood; an empty one removes them (where the
+application holds no record of the key at all, an empty array writes the header alone, the empty
+record: it holds nothing, and a `clear` after it answers `value_not_set`). A `clear` of a name
+under which records are stored removes them, whether or not the root declares an entry of that
+name (the rule of a value left under a name, above); else the name is judged as before. Fix round
+1 (the review): an unreadable stored record names nothing a `clear` could reach, so the `clear`
+of a records entry the page declares, applied or not, rewrites the record as the header alone,
+and a `set` then stores as on any application: the one state of this record that nothing else
+ends has an end a person can reach. What it held is lost; it was no record a reader read. A
+position against the account's progress and the prerequisites are not checked, on purpose: the
+computing slice's. The rows name who set them as the other record's rows do; the record is read back by its
+reader before it is published (a composed record that does not read back is Denied
+`goal_records_record_invalid`, nothing appended, nothing latched), and an equal record is a
+replay. `replaced_target_id` is absent.
+
+**One version for the page** (Workflow #455 RR2, since 0.12.94). The `version` `GoalView` answers
+is the greater of the sequences of the `fact.published` records that hold the application's
+`session.resource_targets` and `session.goal_records` records, `0` without either; every
+`EditGoal`'s `expected_version` is compared with it, so an edit of either record refuses a stale
+edit of the other, and the conflict's `current_version` is that version with `fact_key` the key
+of the record that holds it (`session.resource_targets` when neither is the later). `GoalEdited`'s
+`version` is the page's version after the edit: the new record's sequence, or, for a replay, the
+page's version as it was. No answer changes shape; an application without a goal records record
+answers every byte as before.
+
+**No value of a request stops the Runtime** (#503 GOAL-1, since 0.12.88; register §1.531). A value
+the record cannot hold is refused under the gate before anything is composed, with
+`goal_value_invalid` and its word. Should a composed record still not read back, that is a refusal
+of the one request: Denied with `resource_targets_record_invalid` (an error, its daemon line written
+as before), nothing appended, the stored record as it was, nothing latched; the Runtime and its
+other instances go on. Until 0.12.88 it latched the Runtime's fatal state (on 11-27 a copy's id in
+an other target's `resource` did, and the watchdog started the Runtime again). A fatal that only a
+fault of the Runtime reaches (its ledger, its store, a lock, the encoding of a record it built) or
+that lies after the append stays fatal, here and in `ApplyResourceTargets`.
 
 The client (`runtime-client` 9): `goal_view` and `edit_goal`. A Runtime that declares at most 8
 drops either request: the read reports `runtime_operation_unsupported`; the instruction a
 transport failure, whose effect `GoalView` reads back before it is sent again.
+
+**The goal page in pages** (Workflow #455 RR4b-1, since 0.12.104; register §1.557;
+`runtime-client` 15). `GoalView` is frozen: its request and answer stay byte for byte those of
+revision 14, a `records` entry still unlisted, because its types refuse unknown members and the
+Runtime cannot tell a client's revision, so a member added there would break the installed
+console on the first page that carried it. What the goal page says of records is the answer of one
+other read, `GoalPageView`, which no client of 14 sends. It reads, as `GoalView` does, what the
+workbench keeps of the game root, then, under the policy outcome gate, the policy and the fact
+write gate (the locks under which the evaluation computes the needs from the records), the
+authoritative projection, the remedy table, the instance's two goal records and its progress lists.
+A page not in memory yet answers `GoalView`'s word (`not_checked_yet`, `root_failing` or
+`no_schedule`) and no row. Fix round 1: a page whose `declaration.state` is one of those three,
+not the state of a page in memory, holds nothing of its part, whatever its `tables` says; a client
+neither ends a part on it nor keeps anything of it, and reads the part again from its first page
+later; a request with a cursor that meets such a state is refused (below). The page:
+`instance_alias`, `game_id`, `version` (`GoalView`'s, the next `expected_version`),
+`declaration` (as `GoalView` says it), `tables` (what the workbench
+holds of `goal-tables.json`: `absent`, `accepted` with its sha256, `refused` with its sha256 and
+first problem and pointer, `unreadable`, `not_read`), `read_at_unix_ms`, `fresh_until_unix_ms`
+(`records` and `options`: the earliest expiry of the lists read), `records_state` (`records`:
+`absent`, `read` or `unreadable`), `ladder` (`positions`: `{source: class|own, class?,
+positions}`), `rows`, `rows_total`, `cut` (`count` or `bytes`) and `next`.
+
+- *`records`*: for each `records` entry of the accepted `goals.json` in file order its row `{row:
+  entry, name, declared: true, after_entry?, entry, applies, problem?, records_total}`
+  (`after_entry` the entry before it, any type; `applies` whether its table is a table of the
+  accepted tables, else `problem` `name_unknown`), then its stored records in their order; then,
+  for each name the stored records hold that no records entry declares, in stored order, its row
+  (`declared: false`) and its records. A record: `{row: record, entry, key, key_name?, to, set,
+  applied, problem?, held?, lanes, texts_left_out?}`: `to` the stored canonical target as an
+  object; `applied` and `problem` the needs' own judgement of it (the edit's word, or `key_repeated`
+  for a key an earlier stored record of the same table names); `held` `{state: held|not_held|
+  unknown, fact_key?, unknown_reason?}` from the table's `held_by` list as the walk judges it; one
+  lane for each ladder the walk takes, in the table's order (fix round 1: its columns as the file
+  writes them and, in a column of `per: "sub"`, its subs as the column writes them; a lane only a
+  prerequisite raised in its column's place), `{column, sub?, column_name?, sub_name?, source:
+  class|own,
+  target?, raised_to?, current?, unknown?, conditions?}`, each position `{index, position, said?}`:
+  `target` the record's own (absent for a lane only a prerequisite raised), `raised_to` where a
+  prerequisite of another column takes it beyond its target, `current` the key's position, else
+  `unknown` with the walk's note (`goal_records_progress_unknown` with `fact_key` and
+  `unknown_reason`, `goal_records_row_missing`, `goal_records_reading_missing` with `reading`,
+  `goal_records_position_unknown`); a key not held, or whose held state is not known, has its
+  targets and no current. These are what the needs' computation reads, by the one walk both call,
+  over the same inputs; between an edit of the records and the next evaluation they are the edited
+  records walked against the lists now. No amount of what a record lacks is answered.
+- *`options`* of a records entry the root applies: its table's `{row: column, column, name?, per,
+  subs?, requires}` (each requirement `{column, at_least, at_least_said?, from?, from_said?}` or
+  `{condition, name?}`), then `{row: class, class, name?}`, then `{row: key, key, name?, class,
+  held, lanes}`, each in file order; a key's lane `{column, sub?, source, positions, current?,
+  unknown?}`, its current position read as the walk reads it, for a key held. Default `limit` 64.
+- *`positions`* of one ladder: `{row: position, index, position, said?}` for each position; a
+  class's ladder (`{of: class}`) is read once for every key of the class. Default `limit` 512.
+
+A text (`name`, `key_name`, `said`, ...) is an object of locale to string in the order the pack
+wrote them; the Runtime chooses no language and invents no name, and says a position only through
+the pack's own lists ([standard-pack-goal-tables.md](standard-pack-goal-tables.md), "Names for
+people"); what the pack names nothing has no such member. **The page rule.** The rows after the
+cursor, at most `limit`, cut before the row that would make the serialized page pass 786,432 bytes
+(768 KiB), at least one row; a row is at most 262,144 bytes, and a record row that would pass it is
+answered without its texts (`texts_left_out: true`); `next` is present exactly when rows remain.
+**The cursor** `{records_version?, tables_sha256?, entries_sha256, part_sha256, after}` is sent
+back as it came. It refuses instead of mixing two states: one of the part `records` whose
+`records_version` (the sequence of the `fact.published` holding `session.goal_records`, 0 without
+one) is no longer the record's is `goal_page_view_records_moved`; any part's whose `tables_sha256`
+(the accepted tables') or `entries_sha256` (the root's records entries: name, table, `max_records`,
+in file order) moved is `goal_page_view_declaration_moved`; each Denied with `current_version`,
+and the reader reads the part again from its first page. A cursor of `options` or `positions`
+carries no records version: an edit of the records between two of their pages is answered with the
+next page. Fix round 1: a cursor that meets a page not in memory (above) is
+`goal_page_view_declaration_absent`, Denied with `goal_problem` (the state's word,
+`not_checked_yet`, `root_failing` or `no_schedule`) and `current_version`: the declaration did not
+move, so a client keeps what it kept under the tables' sha256 and reads the part again from its
+first page once a first page (or `GoalView`) says the declaration is in memory; a request without a
+cursor is answered with the state and no row. A part, limit or cursor of the wrong form, a cursor
+of another part (its `part_sha256`) or one past the part's rows is `invalid_goal_page_view`; a
+part that names what the root does not
+have is `goal_page_view_refused` with the edit's words at the part's pointer (`name_unknown` at
+`/part/entry`, `not_an_option` at `/part/ladder/key` or `/part/ladder/class`, `out_of_range` at
+`/part/ladder/column` or `/part/ladder/sub`). A completed receipt carries
+`request_goal_page_view_completed`. The client (`runtime-client` 15): `goal_page_view(alias, part,
+cursor, limit)`; a Runtime of 14 or lower cannot decode the kind and drops the connection, which the
+client reports as `runtime_operation_unsupported`. A console then shows the page of 14 (records
+hidden), asking once per owner epoch; it keeps a table's options by instance, entry and tables'
+sha256 and a ladder's positions by ladder and sha256, and drops what it kept under the old sha256
+on `goal_page_view_declaration_moved`. In codes mode (the console's default detail) a refusal of
+this read keeps `goal_problem`, a registered word, and `current_version`, which a denied receipt
+keeps at its top in every detail mode (as for `fact_observation_version_conflict`), but not
+`json_pointer`: a console that shows the pointer of `goal_page_view_refused` asks this read with
+`detail: full`. A known limit (fix round 1, register §1.557): every page holds the policy outcome
+gate, the policy, the fact write gate and the fact store's lock while it builds and measures its
+rows, and `positions` takes them and the projection too though it reads only the tables; so a
+console reads a part when it shows it and again after an edit or a refusal, and never polls pages
+in a loop.
+
+**The goal page's needs and lines** (Workflow #455 RR4b-2 with RR4b-L, since 0.12.105; register
+§1.562; `runtime-client` 16). Three more parts of `GoalPageView`, which no client of 15 sends; every
+part of 15 and every other answer is as before, byte for byte. They take no gate, make no
+projection and compute no need: they read the instance as the policy inputs configure it, what the
+workbench keeps of the game root and the procedure manifest's digest (as `records` does before its
+gates), then under the policy's lock alone the catalogue in force, whether the remedy table is the
+one the next evaluation keeps (judged on the table where the policy keeps it: no table is copied
+under the lock, which is the evaluation's) and the copy of what the last evaluation handed out for
+the part, then under the fact store's lock alone the instance's two goal records. A page not in
+memory is answered as above (its word and no row; with a cursor
+`goal_page_view_declaration_absent`). So a console may read these three parts whenever it shows
+them; the parts of 15 hold four locks and a projection (the known limit above) and are not polled.
+
+*What is kept.* Each evaluated cycle's evaluation hands out, for each instance whose set of the
+stored records it stacked on the instance's goals, that set and the numbers of each goal's
+`goal_records_need` with the catalogue tasks whose resource term carried it, exactly as it computed
+them for its decisions; and (fix round 1) the lines in effect its benefit gate judged by, on each
+instance, by catalogue pool, with their amounts. Once the evaluation's decisions stand (after a
+second judgement of the round, as the needs are), the policy host notes on each such line the tasks
+whose decision carries `spend_line_pressed` for its pool, reading the decisions and changing none.
+Nothing more is computed for it, and no decision, reason, identity, wake or record changes. The
+policy host keeps the latest beside the not-run explanation and replaces it at each evaluated
+cycle; nothing is stored, and a start begins with none.
+
+- *`needs`*: the row `{row: set, evaluated_at_unix_ms, identity, tables_sha256?,
+  records_set_at_unix_ms, fresh_until_unix_ms?, current}` (`identity` the set's, which its decisions
+  hash; `current` whether the stored `session.goal_records` record is still the one the set was
+  computed from and the accepted tables in force still have its sha256: false between an edit or a
+  new tables file and the next evaluation; it looks at the stored records and the tables only, so
+  it stays true when a stock goal is edited or a new reading arrives, which the next evaluation's
+  numbers show); then for each pool of the set, by its id, `{row: pool,
+  pool_id, item?, kind, need, made?, goal?, lifted, lifted_total}`: `item` the first item of the
+  accepted tables in force on the pool, `kind` `lands`, `covered`, `unsplit` or `making` (with
+  `made`, the made part) and `need` the set's, `goal` the numbers of the `goal_records_need` of the
+  goal the evaluation stacked the need on, `{needed, made?, stock, held?, to_characters?, gap?,
+  pending?}` (`needed` and `made` as the reason says them: a stored goal on a `making` pool stacks
+  the part its holding covers, without `made`; `pending` `missing`, `expired`, `low_confidence`,
+  `invalid_value` or `unresolved` where the reason says `pending`), absent where no goal carries
+  the need (a `covered` or `unsplit` pool without a stored goal, a v1 or unreadable stored record, a
+  made part with no maker on the instance); `lifted` the tasks whose term carried that reason, in
+  catalogue order, at most 256, `lifted_total` in all, rules that are no candidates on the instance
+  included, a disabled one among them (the term is resolved for every catalogue task the
+  instance's scope covers); then for each note of the set, in the order
+  computed, `{row: note, code, entry?, key?, column?, fact_key?, reading?, unknown_reason?,
+  goal_problem?, item?, pool_id?, condition?, need?}`, `code` the `goal_records_*` code its
+  candidates' reason says it with. Default `limit` 512.
+- *`items`*: `{row: item, item, name?, pool?, recipe}` for each item of the accepted tables in force
+  whose pool is a pool of the set or that a note of the set names, in file order. Default `limit`
+  64.
+- Without a set the two parts hold no row and say why in the page member `kept_state`:
+  `not_evaluated` (no evaluated cycle since the start) or `no_records` (the last one had no set of
+  the instance: it held no stored record of a records entry). The page member
+  `evaluated_at_unix_ms` is the time of the evaluation the page was answered from, where there is
+  one.
+- *`lines`* (RR4b-L): `{row: line, target_id, pool, entry?, at_least, pressed?, pressed_total?}`
+  for each target of the instance's stored `session.resource_targets` record as `GoalView` reads
+  it, in stored order, whose pool, as the instance resolves it in the catalogue in force, writes
+  `spend_line`, by the policy crate's one check (the one the evaluation leaves lines out of what it
+  weighs by): the pool's line, whose gap on the goal page is how far below the line it is; every
+  other target is a stock goal, whose gap is what is still to produce. `entry` is the first
+  `resource` entry of `goals.json` on the pool. Fix round 1: `pressed` the tasks whose decision in
+  the last evaluation carried `spend_line_pressed` for the pool on the instance, in catalogue order,
+  at most 256, `pressed_total` in all, where that evaluation had this line in effect at this amount;
+  an empty list says it judged the line and pressed nothing. A line it did not judge (stored, or
+  set to another amount, since; not in effect then; no evaluation since the start) has neither
+  member, so "nothing pressed" and "not yet judged" are told apart. The row carries no reading of
+  the pool: the evaluation knows the amount there only where it pressed something, and the page
+  already shows a line's reading among `GoalView`'s resource entries. The page carries the
+  evaluation's `evaluated_at_unix_ms`, where there is one. Default `limit` 512.
+
+The cursor of these parts carries `set_sha256`: `sha256:` and the set's identity (`needs`,
+`items`), or the digest of the lines' ids, pools, entries and amounts (`lines`); no other part's
+cursor carries it, and the request's check refuses it there or its absence here
+(`invalid_goal_page_view`). A cursor whose rows were replaced (another set kept, none any more, or
+the lines changed) is `goal_page_view_set_replaced`, Denied with `current_version`: the reader
+reads the part again from its first page. A new evaluation that keeps a set of the same identity is
+not refused: each page's `lifted`, `pressed` and `evaluated_at_unix_ms` are those of the evaluation
+that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap` and the rest): two
+pages under one identity may show the holdings of two evaluations. A moved declaration is
+`goal_page_view_declaration_moved` as for every part.
+
+### Changing one instance while the Runtime runs
+
+Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
+`ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
+answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
+instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change`. The Runtime
+reads the file as its start reads its configuration (the same reader, assembly, adb requirement
+and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
+instance's alone, so a package of another instance broken on disk since the start is refused only
+by the next start of the file) and compares it with the configuration in use:
+each file's canonical form (its JSON, members unordered, nothing filled in), each without the one
+instance's `instances[]` entry and its `policy.facts.instances` row, must be equal; a changed
+instance's entry and row keep their indexes, an added instance's are the last of their lists, a
+removed instance's may be anywhere (the place is the configuration order alone; else
+`not_single_instance` with `instances` or `policy.facts.instances`). Every check of the candidate
+that asks which instances are bound by discovery is answered with the candidate's own, as a start of
+it would answer, never with the instances running. Its subsystems must be those in use, each on or
+off for the same reason's code (their counts and notes are not compared; else `subsystems_changed`,
+so the first instance bound by discovery takes the restart); over its file layer the instruction
+values in effect are restored as a start restores them, and none of another instance or of no
+instance may be dropped or superseded; the rows in effect outside that instance's rows and the
+counts of instances must stay as they are. A dry run (`dry_run` `true`) names the candidate `part`,
+a file name beside the configuration file of the form the Lab writes (`<file>.new-<digits>.part`;
+never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha256:` and 64
+lowercase hexadecimal digits is refused `config_changed` before anything is read); it records
+nothing and changes nothing. It is the exception to its class, whose requests G14 records with their
+refusals: a dry run and its refusals write no record, while a connection bound to `ui` is refused at
+the door and that refusal is recorded as G14 records every refusal there. A handset's entry, a
+changed `instance_id` and a private binding row that differs are refused `unsupported_change`;
+Workflow #513 B1-H1 (since 0.12.134; the coordinator's rulings of 12-05): but an Android handset
+added is not (an iOS handset added, and a handset changed or removed, are), and the rows are
+compared by alias outside the one instance's: every other alias's row as in use (a file not read,
+without a handset, binds nothing), that instance's row the same or one more on the file's side;
+rows that differ are named by alias (`aliases`). A completed apply's rows and handsets are those in
+use from then on. A
+dry run reads the private binding file as it stands and takes no binding of its own, so it passes
+an Android handset added before the file binds it; check-config and the apply judge the row, and an
+apply may refuse what its dry run passed. Known limitation: `devices bind` and `devices unbind`
+alone (binding the same device again too, which changes its time) still take effect at the next
+start; until then every dry run answers `unsupported_change`, and the next `instance add` takes the
+restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
+whose entry names a `device_group` another entry of the file names too is `unsupported_change`
+(`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
+group's other members), whatever kind the entries are, judged by the entries alone after the
+file's hash and before its assembly, so a dry run, which does not bind the new member yet, and an
+apply answer alike; the restart path's check-config judges the file. An instance counts as added
+when the configuration in use has no entry of its alias, whatever else the file changes, so a file
+that is no one instance's change answers so too. The first member of a group, alone in it, is
+added as any instance. One `ApplyInstanceChange` runs at a time.
+
+**The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
+Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_change`). An apply
+(`dry_run` `false`) names no `part` (`candidate_name_invalid`): the Runtime reads its configuration
+file itself, where its start read it, with the same reader, its sha256 `config_sha256`, and judges
+it with the dry run's steps and checks. It applies one change: one emulator or fixture instance
+(Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
+added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
+`host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
+B1-3a, since 0.12.137) one removed, as "A removal" below says; anything else (a change of an entry,
+no change, an iOS handset, an Android handset the file binds to no device) is
+`unsupported_change`. A Runtime started
+from an installation's selection (its configuration a generation's file, the selection pinning its
+hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
+generation; how a change is applied there is set by a later slice, before the Lab sends an apply.
+Only the added instance's resource package is admitted again; the recognition bindings' marks are
+read again for the file's row of `config.subsystems`, which the apply records as read, while no
+other instance's binding in memory is replaced (until the next start that row may say otherwise
+of another instance). Every refusal comes before anything is written: for an entry bound by
+discovery, one discovery of the Runtime's own (the start's surface) and the start's resolution of
+it (`discovery_failed` when it fails or finds the instance as a start refuses it; only that apply is
+refused); the start's settings of the instance resolved (its startup package, configured emulator
+start, stuck-recovery settings; a start's refusal is `candidate_invalid`); and every record the
+apply writes, built and checked as the ledger takes it: the held pauses and applied rows one row
+more each, each configuration fact, the instance's `runtime.instance_bound` (a discovered name or
+version out of its bounds is `discovery_failed`, anything else of it `candidate_invalid`) and its
+seeds (`candidate_invalid`, a seed key the file's policy facts declare for it among them). What only
+the fact store answers at its write (the instance's scope past its bound, a record of another
+snapshot active) is not checked before: a start of the file meets it at the same write. Then the
+records: the instance's pause `instance.added` at stage `released` (`host.scheduling_pause`, then its
+row of `host.start_pause_applied`) first, so a Runtime that ends after any record holds the instance
+at its next start; then its `runtime.instance_bound`, and the configuration facts of the file
+(`config.subsystems`, `config.selection`, the notes of its restored instruction values,
+`host.config_overrides` when its rows changed, each `config.parameters.<section>` that changed). A
+start writes the same records in its own order; no record kind is new. Then the instance is taken in
+by the start's own step of each phase for one instance. Under the policy's lock, which every
+evaluation reads its inputs under, so an evaluation sees all of the instance or none of it: its fact
+seeds (they name it by alias, so their `fact.published` names no instance yet; no seed key is
+invalidated by an event, so nothing reads that list for them), its registration with the policy
+inputs and registered set, the remedy table and its variable table marked to be built again by the
+next evaluation over those inputs, the configuration in effect, and its availability withheld for a
+device. Workflow #513 B1-H1: an Android handset then joins the device state as a start's handsets
+do (the first one starts the sampler), with the policy's lock let go and before its worker starts,
+so a person's direct run on it, which reads no pause, passes the start gate from the first. Then
+the monitor alias, the worker, the recognition binding and the process images. It is not prepared
+(a person's resume reconnects it), and no other instance is paused or touched. Workflow #513 B1-H1:
+the Android handset then joins the device-link watch as a start's handsets do, with the
+configuration's gate let go and before `command.validated`, held as a start holds its handsets (its
+link's restore prepares it as theirs does): the first handset opens the watch; with a watch
+running, a watch that lists the handset is started first and the running one stopped once it runs,
+and one that cannot start (or that the provider does not open) leaves the running watch and only
+that handset `unwatched` (`device_watch_failed` naming it by `device_label`) until a person's
+self-check of it; a watch restarting lists it at its restart, and a failed watch leaves it
+`unwatched` with the others. A running watch whose stop cannot be confirmed (the new watch is
+stopped first), and a reader or a sampler that cannot start, stop the Runtime; its next start of the
+two files reaches the same state. A game
+no instance ran has its packages admitted once in the background, once a check of the scheduler
+workbench composes with the instance (while a game root cannot be composed it keeps waiting, one
+waiting admission per such apply, until a check does or the Runtime stops). A completed apply
+answers its change (`dry_run` `false`) with `command.validated` as its terminal; from the first of
+its records a failure is the Runtime's own and stops it, and the next start of the file reaches the
+state the apply would have left. An apply records its command (the client's record,
+`command.received`) first; its refusal records `command.rejected` and nothing else. An apply holds
+the configuration's gate from its last checks to its end, so an instruction (`ConfigureSettings`),
+the commit of a backend switch and a versioned read of the Runtime's facts wait for it, and it waits
+there for an evaluation in progress to let the policy's lock go; nothing it does under that gate
+reaches a device.
+
+**A removal** (Workflow #513 B1-3a, since 0.12.137; the coordinator's rulings of 12-05 and 12-06;
+no revision changes, no record kind or claim kind is new). An apply whose file differs from the
+configuration in use by one instance's entry and row removed (anywhere in their lists) takes that
+instance out of the running Runtime, without a restart and without touching another instance; the
+standard is a start of the file, which holds nothing of it. Only an emulator or fixture instance in
+no device group is removed so: a handset's removal, the removal of a group's member (its entry names
+a `device_group`; `keys` that member, `aliases` the group's other members, judged by the entries
+before the file's assembly), and an instance the Runtime does not hold under that alias are
+`unsupported_change` naming it, in a dry run and an apply alike, so they take the restart path. A
+dry run answers the removal as any change; it never judges quiet. Every refusal comes before
+anything is written or closed: the dry run's checks (the removed instance's instruction values are
+dropped as a start drops them, and another instance's dropped or superseded refuses); the
+instance's admission guard, taken without waiting (`instance_not_quiet` naming it while something
+holds it); under the configuration's gate, the checks once more and every configuration fact built
+and checked as the ledger takes it (`candidate_invalid`). The last refusal is the door (the
+coordinator's ruling 77): the instance's quiet is judged and its door closed in one step, under the
+queue-order lock of its device, which every request takes as it queues or is granted there, else
+`instance_not_quiet` naming it, nothing waited for and nothing changed: paused at stage `released`,
+no client's reset owed, no contained run, no policy run registered (held by its worker or left for
+the reconciliation), and, under the scheduler's lock, no lease of its device, no entry waiting in its
+queue but the Runtime's own routine ones its pause holds back (a ladder, a startup package; ruling
+83: a person's or a client's request waiting there, or any other entry, keeps it not quiet) and, with
+a session open, its device out of the takeover cool-down; the scheduler then retires the device. The
+routine entries go with the removal: each ends as a request the scheduler refuses
+`instance_unknown` ends (its `scheduler.denied`, its work forgotten); no thread waits on one. From
+the door on the scheduler refuses every request of the device `instance_unknown`, as it refuses a
+request naming an instance the Runtime does not hold, a request that resolved the alias before the
+removal and reaches the scheduler after it among them: nothing is queued, prepared or granted there
+and no scheduler state of the device is built again; an instance of that id added later opens the
+device again. The requests that do not reach the scheduler check the instance again under the lock
+they wait for (ruling 85): a keyless observation, once it holds the instance's admission guard (a
+removal holds it to its end); an instance pause, under the pause persist gate; a monitor's
+configure or clear, under the monitor registry's lock (the removal retires the alias there). An
+instance removed meanwhile is `instance_unknown`, before a capture or recognition record and before
+the kernel, before any pause row, or with the monitor command's `command.rejected` and nothing of
+the monitor changed. From the door nothing turns back (ruling 80): every failure is the
+Runtime's own and stops it, whatever instance it names (no boundary fences the removed instance in
+its place), and the next start of the file reaches the state the removal would have left. The
+instance's session is closed under its guard by the fenced close a dedicated close lease takes, the
+one lease the retired device is granted, so a removal reaches its device under the configuration's
+gate. A close that fails with its resources confirmed released is recorded as the current rules say
+and the instance goes on out, the lease released before the instance leaves the registered set. A
+close that leaves them unconfirmed (ruling 81) is recorded as the current rules record it (the
+close's own failure, and the instance's fence when the close did not enter one), and then the
+Runtime stops, the lease, the fence and the kernel's record of the close kept: a restart clears what
+the process left, a removal cannot. Then the records: `host.scheduling_pause` without its pause; an
+applied clear of its monitor when it has one (ruling 84: the record `monitor clear` writes, so
+neither a start nor the alias added again brings the monitor back), after which the registry no
+longer admits the alias (a probe read due before finds it gone and records nothing); then the file's
+configuration facts (`config.subsystems`, `config.selection`, a `config_override_dropped` note per
+instruction value of it, `host.config_overrides` when its rows changed, each
+`config.parameters.<section>` that changed). `host.start_pause_applied` is not recorded again (the
+coordinator's ruling 76): a start keeps the row of an id it does not configure until the fact's next
+record drops it, and recording it again would make a start after a removal that stopped halfway
+differ from a start after the completed one; only the first-start rule's memory of the id is
+forgotten. Then memory: under the policy's lock, so an evaluation sees the instance whole or not at
+all, the configuration in effect, its backend entry, its registration and instance table record (the
+others' places numbered again by the file's order) and the policy inputs, the remedy table and its
+variable table marked to be built again; then every other memory of it (its pause, the first-start
+rule's, the idle planner's with `host.idle_state` when what it keeps changed, its recognition
+binding, its worker, its device's scheduler state, a person's wait, a fence, an unavailability, an
+entry block, the failure pairs, the ladder windows, the emulator watch's counts, the observe marks,
+the touch history, a stopped run, the routine summary, the fact refresh recorder, the performance
+measurement, and the performance control's level and rank of it, ruling 87: a level raised above
+the global one is kept without a workload until a recovery) and the process images handed over
+again. The task package suspensions (the coordinator's ruling 78): in composer mode, when no
+instance of the file plays the removed instance's game any more, the packages the composition binds
+for that game are forgotten with their suspensions, as a start of the file composes without the game
+and never admits them; in configured mode the bindings are the configuration's, which a start admits
+again, so their suspensions stay; the instance leaves what each suspension was copied for. The fact
+store, the ledger's history and the decision memory are not touched, as a restart does not touch
+them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
+of the removed one, a fence included, comes with it.
+
+Every refusal is Denied `instance_change_refused` with `instance_change_problem`
+(`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
+`not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
+`unsupported_change`, `discovery_failed`, `instance_not_quiet`) and, as the problem names them,
+`alias`, `keys` (the key
+paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
+a change would reach) and `generation` (an installed Runtime's); a dry run's refusal records
+nothing. A failure of the Runtime's own while it
+judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
+fails the request as any request's own failure does.
+
+**The client's receipt wait** (Workflow #513 B1-2 fix round 1, since 0.12.132; the coordinator's
+ruling 32; no revision changes). The runtime client waits for the receipt of a dry run 30 s and
+for that of an apply 180 s (which covers the one discovery, its process listing bounded at 60 s,
+the wait for an evaluation to let the policy's lock go, and the records), each plus the
+connection's IO timeout, as its other long requests do. A receipt that does not come in time is
+`runtime_receipt_timeout`: an unconfirmed result, never "not applied".
+
+### The rule a frame is judged under
+
+Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
+[display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
+frame_width, frame_height, base_width?, base_height?, rotation?}`, a general read on the `ui` list
+(its first reader the console) that records nothing and touches no device, answers
+`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?}`.
+
+- **What the caller gives.** `game` is the game of the package the caller asks about, and
+  `base_width` x `base_height` that package's coordinate space when the caller knows it: both or
+  neither (one alone is `invalid_frame_dimensions`). The Runtime does not guess the game: a game
+  whose standard-pack root holds no directory or no `display-layout.json` declares no layout, as
+  for a run or a Lab request of a package of that game, and the rule is the instance's or none.
+- **Without a base** the Runtime takes the coordinate space of the game's packages it has
+  admitted. The task package registry (the one the scheduling's package suspension reads) keeps,
+  beside each package location's `package_id`, the game and the coordinate space (`resolution`)
+  its admission read: the admission after the start and a scheduled run's preparation each set
+  them with the entry; memory only, nothing recorded, published or written. They go with the entry:
+  a later admission at the location replaces them, a refusal with a suspend code of the same
+  package keeps them (a package suspended after it was admitted still counts) and one of another
+  package drops them; nothing else removes an entry, and a restart starts without any. No other
+  reader takes them: admission, suspension, its copies and lifts, and every decision of the
+  evaluation are as before. The read
+  takes that registry's lock alone, collects the coordinate spaces of the entries of `game`, and
+  waits for no admission and starts none: one coordinate space is the base, and the answer is
+  exactly the one given that base; none (no package of the game admitted yet, the admission after
+  the start not having reached it included) is `unresolved` `display_map_unresolved` with
+  `display_problem` `base_undeclared`; more than one is `unresolved` with `base_not_unique`; each
+  at `stage` `display_map_build` with the frame's size (`frame_width`, `frame_height`) and no
+  base's size, and with its `rule_source`. No game root file declares a game's coordinate space.
+  With a base the read is as given. **`base_undeclared` can be passing** (the coordinator's
+  rulings of 12-05, item 20): after every start (a deploy, a restart) the registry is empty until
+  the admission after the start has read the bound packages (one after another, each within its
+  own read budget), and where `scheduling.pack_admission.check_after_start` is false until a
+  scheduled run's preparation of a package of the game; in that time a request without a base is
+  answered `base_undeclared` (and, while the admission is part way, may first be answered from the
+  packages admitted so far), so a caller asks again a little later. **A game's packages of two
+  coordinate spaces** (item 21): the base is taken by game, not by instance, so while the registry
+  holds admitted packages of the game of more than one coordinate space, every instance of that
+  game is answered `base_not_unique` without a base, until a restart at the earliest; and a package
+  location no binding names any more, or a package whose coordinate space changed and that no
+  admission has read again, keeps the coordinate space it was admitted with until a restart.
+- **The rule and the map.** The Runtime settles the rule as it settles a Lab request's for a
+  package of `game` on the instance (the game root's own `display-layout.json`, else the instance's
+  three keys, else none: `rule_source` `game_root`, `instance` or `none`) and builds the map of a
+  frame of `frame_width` x `frame_height` for the base with the frame gate's own function, for a
+  frame that shows itself (its display its own size, no crop) with the insets below: `map_kind`
+  `identity`, `scale` or `translate` when the gate takes it, else
+  `unresolved`, the gate's refusal itself (the coordinator's rulings of 12-05, item 18): the outcome
+  the gate gives, serialized as an outcome always is, `{code, category, values}`, here
+  `display_map_unresolved` (`error`) with its `display_problem`, its `stage` and the frame's and
+  the base's sizes (`frame_width`, `frame_height`, `base_width`, `base_height`). For example, a
+  request without a base before any package of the game is admitted answers
+  `{"rule_source": "instance", "unresolved": {"code": "display_map_unresolved", "category":
+  "error", "values": {"display_problem": "base_undeclared", "stage": "display_map_build",
+  "frame_width": 2, "frame_height": 1}}}`. So the answer is what `observe --capture` concludes of
+  such a frame.
+- **Insets.** Every source is the configuration ([display-adapter.md](display-adapter.md) section
+  9.3), read without a device: under a rule on the safe area an emulator that declares no device
+  model takes 0 (the map is as on the screen), and a handset that declares none takes none, which
+  the gate refuses `safe_area_unavailable`; a rule that measures nothing on the safe area takes
+  none. None of these reads `rotation`: their answer is the same with it, without it and whatever
+  it says. **An instance that declares a device model** (the coordinator's rulings of 12-05, item
+  19) takes, under a rule on the safe area, the insets its declaration file gives the display at
+  its rotation, which only a device's frame records: `rotation` is that rotation as the frame's
+  capture geometry records it (`CaptureGeometry.rotation` of a run's `task.geometry_observed`
+  record, `CaptureRotationObservation`, passed as recorded). Three cases:
+  - `{"state": "observed", "rotation": ..., "source": ...}`: the Runtime reads the declarations
+    with the same function and the same arguments as a run's frame of that size whose display is
+    that size at that rotation (`display_safe_area.directory`, `check_interval_ms` and the model in
+    effect), and answers as the frame gate judges such a frame: the map's kind under the insets
+    found, or, when the declarations refuse it, the run's own refusal (`display_map_unresolved` at
+    `display_map_build` with the frame's size and `safe_area_declaration_invalid`,
+    `safe_area_model_repeated`, `safe_area_model_undeclared` or `safe_area_form_undeclared` with its
+    path, other path or setting, as a run's frame is refused).
+  - absent, or `{"state": "not_provided_by_source"}`: the rotation is unknown, which is no refusal
+    of the request: the answer is `unresolved` `display_map_unresolved` with `display_problem`
+    `rotation_unknown` at `display_map_build` with the frame's size. **`rotation_unknown` does not
+    say a run would be refused**: a run's frame records its rotation, and the run takes the insets
+    of that rotation; it says only that the Runtime cannot judge the frame without it.
+
+  `observe --capture`, whose frame is read back from its picture and records no rotation, is still
+  refused `safe_area_unavailable` on such an instance. The answer carries no insets.
+- **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
+  `display-layout.json` that cannot be read or is not one refuses the read with the root's code
+  (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
+  is no identifier is `invalid_arguments`, and a size with a side of 0, a base with one side or a
+  base with a side of 0 `invalid_frame_dimensions`, each before anything is read; a `rotation` of
+  the closed form is never refused (an unknown one is answered, above). A client sends it only to a
+  Runtime whose manifest declares `runtime-client` 22 or later.
+
+### The pools of an application
+
+POOL-VIEW (`runtime-client` revision 23; the coordinator's rulings P1 to P8): `PoolView
+{instance_alias}`, a general read on the `ui` list (its first reader the console's resource bar)
+that itself records nothing and stores nothing, answers `PoolViewed {view}`: `{instance_alias,
+read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
+
+- **What is read.** Each time it is asked, under the locks `ResourceTargetView` reads under (the
+  policy outcome gate, the policy, the fact write gate, in that order): the authoritative
+  projection at the latest ledger position (`as_of_ledger_position`), with the readings the
+  Runtime computes of the pools read from rows of a list, and the active catalog
+  (`catalog_hash`; absent, with no row, when none is active). Before the gates, from memory, the
+  instance's game from the policy inputs (an alias they do not configure is Denied
+  `resource_target_view_instance_unconfigured`) and the accepted `goal-tables.json` the scheduler
+  workbench keeps of that game's root alone. No copy is stored and no fact is written; the request
+  appends nothing itself. The projection's fact-store synchronization is that of every policy read
+  (a pending `fact.invalidated` it finds is appended then, and wakes the scheduler).
+- **Not the evaluation's pool values.** A row reads its pool as a resource target's observation
+  does, from the latest reading: what a run dispatched since that reading consumed or produced is
+  neither taken off nor added until a reading shows it, and a `static_snapshot` pool (the default
+  without `value_source`) is given as its fact reads, where the evaluation reads the snapshot the
+  policy inputs give it.
+- **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
+  each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
+  `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not
+  cover the instance has no row. A row `{pool, source, fact_key?, current?, observed_at_unix_ms?,
+  fresh_until_unix_ms?, pending?, capacity, regenerating?, valuation_name?, valuation_unit?,
+  names?}`:
+  - `source` is `fact`, `list_rows` or `outcome`, and `fact_key` the fact, or the list reading's
+    key, it reads (none for `outcome`);
+  - `current` is the reading at `read_at_unix_ms`, as a resource target's observation reads it: a
+    `ledger_fact` pool's projected by its regeneration rule up to its capacity, any other as
+    observed; `observed_at_unix_ms` when it was observed; `fresh_until_unix_ms` the earliest end of
+    the freshness of what it was read from (the record or the list, and a capacity fact), when one
+    ends. A reading above the pool's capacity is given as read and projected no further, whether
+    the capacity is a number or read from a fact (for a `ledger_fact` pool of a capacity written as
+    a number the evaluation takes such a reading as none, `type_mismatch`). Without a reading,
+    `pending` says why: `missing`, `expired`, `low_confidence`, `invalid_value` (a resource
+    target's four words), or `not_observable` for a pool observed through a task's outcome;
+  - when a capacity read from a fact gives no number (`capacity.pending`): a pool that does not
+    regenerate still has its reading, as its record or list gives it, `fresh_until_unix_ms` that
+    reading's alone and no `pending`; a `ledger_fact` pool that regenerates cannot be projected
+    without its capacity and has no reading, its `pending` the capacity fact's word, the same as
+    `capacity.pending`, which tells it from a reading of its own that is missing, expired or
+    below its confidence;
+  - `capacity` `{source, fact_key?, value?, pending?}`: `source` `constant` with the catalog's
+    `value`, or `fact` with the capacity reference's `fact_key` and the number it gives
+    (`value`, the fact's integer plus the offset) or why it gives none (`pending`);
+  - `regenerating` `{amount, per_ms}`, only for a pool that regenerates;
+  - the names, copied as written and never made or translated: `valuation_name` and
+    `valuation_unit` the pool valuation's `name` and `unit`; `names` the names (an object of
+    locale to text) the accepted `goal-tables.json` gives the item that names the pool, when it
+    gives that item any (an accepted file names a pool by one item at most). Without either the
+    pool is shown by its id.
+
+  No line of the pool (trigger, stop, hard) is in a row: only the evaluation computes them.
+- **Bounded.** The rows are cut, in their order, once their JSON passes 256 KiB
+  (`MAX_POOL_VIEW_POOLS_BYTES`, each row with one separator); `pools_total` counts every row, so a
+  cut answer says so (`pools_total` more than the rows given).
+- **The numbers stay in the answer.** A refusal (`instance_unknown`,
+  `resource_target_view_instance_unconfigured`, `policy_evaluation_rejected` caused by the policy's
+  code, `runtime_read_too_large_for_frame`) carries its code, its place and the byte counts of a
+  frame, never a reading or a capacity; nothing of the read is written to a log or a file. The
+  request's `Debug` is redacted, as every request's.
+- A client sends it only to a Runtime whose manifest declares `runtime-client` 23 or later; one of
+  22 or lower ends the connection, which the client reports as `runtime_operation_unsupported`. The
+  Lab's row `pools` sends it; past a caller's budget (MCP's) its answer is cut, its last pools
+  first, marked `pools_truncated: true`, and never written to a file.
+
+### The variable values of a contained run
+
+Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;
+[package-variables.md](package-variables.md), "Runs without a dispatch"). A direct run is given
+values for the variables its package declares, as a dispatch gives its run the values set on the
+application. Shape: `crates/actingcommand-contract`, `runtime.rs`, `ContainedTaskRequest`.
+
+| Member | Shape | Absent |
+|---|---|---|
+| `RunContainedTask`'s `request.variables?` | `{name: json}`: at most 16 values (a package declares at most 16 variables; more is `invalid_contained_task_variable_count`), each under a name of a variable's form (1 to 64 bytes of `[a-z][a-z0-9_]*`; another is `invalid_contained_task_variable_name`): the contract's check, so a client cannot build such a request (actinglab's `run start` answers too many values `--variable` `out_of_range`, since fix round 1, and a name out of form `--variable` `not_recognised`, before anything is sent) and the Runtime refuses one it receives, Denied, before reading the package | when no value is given: the request is then byte for byte the request of revision 10, and every variable reads its default |
+
+**The judgement**, in the run's preparation, after its package and its prerequisite chain are
+read and before any record, claim or lease (`check_run_variables`), each value in the order of its
+name, each refusal Denied with `invalid_request`, the package's `package_id` and the value's
+`variable_name`, nothing run:
+
+0. Workflow #455 TK-1 (since 0.12.89, register §1.532; [package-variables.md](package-variables.md),
+   "A variable a rule gives"), before the values, whether the request gives any or none: a variable
+   the package declares only a rule gives (`given_by: "rule"`, no default) that the request gives
+   no value of, the first in declaration order: `run_variable_missing`;
+1. a name the package declares no variable of: `run_variable_undeclared`;
+2. a variable that does not apply on the instance now, as the variable table a dispatch reads says
+   it (`VariableTable::root_word` for the instance's game, as the policy's inputs bind it; with a
+   composed standard pack the scheduler workbench's table, else the one the last evaluation's
+   remedy table built, else none; an instance bound to no game, or a game no check judges, is
+   `root_unchecked`): `run_variable_not_applying` with that word as `variable_problem`;
+3. a value the variable does not take whole, judged by the dispatch's own function (the policy
+   crate's `resolve_variable`, the value given as the application's stored entry, set through the
+   request's channel at the Runtime's clock): `run_variable_value_refused` with the judgement's
+   word as `variable_problem` (`not_an_option`, `out_of_range`, `off_step`, `type_changed`,
+   `key_repeated`, `keys_removed`, `count_out_of_range`, or `keys_left_out` for an `ordered` value
+   a dispatch would take in part);
+4. a judgement that gives neither the value nor a word, which cannot happen (for an entry whose
+   setter is known and a variable that applies, `resolve_variable` answers the value or the default
+   with its word): `run_variable_unjudged` (the 0.12.68 train's fix round), this run alone refused
+   and the Runtime going on.
+
+Workflow #455 TK-1: a given value of a variable only a rule gives, of which no stored value is read
+(the resolution answers none for it), is judged at 3 by the contract crate's one check of a value
+taken whole (`PackageVariable::takes_whole`, which that resolution's judgement of a stored entry
+amounts to), with the same code and words.
+
+**The overlay.** The values pass into the run's parameters where a dispatch's values pass
+(`execute_contained_task_with_lease`: `dispatched_variable_values` and `with_variables`, one
+line for both), so the package reads each as `session.dispatch.parameter.<name>` with its kind's
+type, exactly as it reads a dispatched value; a variable not given reads its default. A request
+without values reads every default (`default_run_values`), as before. Nothing of the values is
+recorded with the run: a direct run's command record carries no parameters, and no ledger member
+is added.
+
+**An older Runtime.** A Runtime below revision 11 cannot decode a request that carries
+`variables` (the request denies unknown members): it ends the connection without a receipt,
+nothing runs, and the client reports the connection ended before its receipt. Nothing on the wire
+tells a client the Runtime's revision before a request (`runtime-info.json`, `Health`, `Status`
+and `ChannelBound` carry none), so no client asks first; in an installation the Lab and the
+Runtime come from one build. A request without values is answered by every Runtime as before.
+
+The Lab: `run start --variable <name>=<json>` (repeatable, read by the scan replay's own parser)
+and `standard-pack trial --variable` ([standard-pack-trial.md](standard-pack-trial.md), "The
+run") send the values; their MCP tools `ac_run_start` and `ac_standard_pack_trial` take
+`variable` as a list.
+
+### The prerequisite paths of a contained run
+
+Workflow #482 T (since 0.12.110; `runtime-client` revision 17). A direct run may read a
+prerequisite package its chain declares at a path its request gives, in place of the
+standard-pack registry's entry of that id, so that a package and the prerequisite packages of the
+same checkout are tried together before any of them is registered. Shape:
+`crates/actingcommand-contract`, `runtime.rs`, `ContainedTaskRequest`,
+`ContainedTaskPrerequisitePath`.
+
+| Member | Shape | Absent |
+|---|---|---|
+| `RunContainedTask`'s `request.prerequisite_paths?` | `[{package_id, package_path}]`, unknown members refused; each path held to a contained task's package path (not blank, at most 32 KiB, no NUL; else `invalid_contained_task_path`, the contract's check, at the door) | when no path is given: the request is then byte for byte the request of revision 16 |
+
+**The resolution** (`resolve_direct_prerequisite_chain`), in the run's preparation, before any
+record, claim or lease: each layer of the chain is resolved in its order as before; a declared
+layer (a `prerequisite_package_id`) whose id the member names is read at the first path given for
+that id, and every other layer, a return-home layer included, where the registry lists it. The
+package read there is admitted and checked as a registry's is: its control must declare the id
+(`contained_task_prerequisite_mismatch`), and the chain keeps its limits (three declared layers,
+`contained_task_prerequisite_depth_exceeded`; cycles; game, server and resolution). After the
+chain resolves, every entry must be the first of its id and name a declared layer of the chain:
+the first that does not (an id the chain does not declare, a return-home layer's id, an id given
+twice) is `contained_task_prerequisite_path_unused` with its `package_id`, Denied with nothing run.
+A refusal of the chain itself comes first.
+
+**Only a direct run.** A scheduled run, the host's own runs (a startup package, a ladder's rung, a
+rest) and the stuck-recovery ladder resolve their chain from the registry alone and never read the
+member, whatever their request holds. The run's records name each layer by its id as before; where
+a layer was read is not recorded, and no ledger member is added.
+
+**An older Runtime.** A Runtime below revision 17 cannot decode a request that carries the member:
+it ends the connection without a receipt and nothing runs. The Lab: `run start --prerequisite
+<package_id>=<path>` (repeatable, each path resolved as the package's) and `standard-pack trial`,
+which carries the prerequisite packages of the checkout of the package tried
+([standard-pack-trial.md](standard-pack-trial.md), "The prerequisites"); their MCP tools
+`ac_run_start` and `ac_standard_pack_trial`.
 
 ### Instance fact key families
 
@@ -923,7 +1754,7 @@ stood.
 | new: `perf-status [--instance <alias\|instance_id\|ADB port>]` (#385 P-m) | PerformanceStatus (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_overview` answers the same object as its block `performance`; the status' `instances` narrowed to the one instance; actingd absent: the client's failure, exit 1; success `runtime_performance_reported` (retired in 0.12.64 with the command, Workflow #434 LAB-7: the Lab's `status` answers the block) |
 | new: `fact-refresh [--instance <alias\|instance_id\|ADB port>]` (#384 D2-S5) | FactRefreshStatus (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_overview` answers the same object as its block `fact_refresh`; the status' `instances` narrowed to the one instance; actingd absent: the client's failure, exit 1; success `runtime_fact_refresh_reported` (retired in 0.12.64 with the command, Workflow #434 LAB-7: the Lab's `status` answers the block) |
 | new: `schedule [--instance <alias\|instance_id\|ADB port>]` (#386 SR-6b, MCP-19b; register §1.144) | ScheduleExplanation with `candidates: true` (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_schedule` answers the same object; the answer verbatim, narrowed to the one instance's entry; actingd absent: the client's failure, exit 1; success `runtime_schedule_reported` |
-| new: `packs` (#389 MCP-11, before U-3) | not a request: reads the selected configuration generation (`install\active.json` → its configuration file); from U-3 also the loaded-pack table through RuntimeFactSnapshot; Workflow #357 DB-1 (`v012-register.md` §1.65 TB4): with `standard_packs.root` set, also `standard_packs {root, games [{game, tables}]}`, the tables of each sound game root as check-config lists them; ROUT-L RL-1c (#411): in composer mode (no `policy.catalog`) the installation rows are the procedures the scheduler workbench composes from the bound games' `schedule.json` ([standard-pack-schedule.md](standard-pack-schedule.md), "The readers of composer mode"); Workflow #429 R-11 (`v012-register.md` §1.240, since 0.12.36, offline, no revision): each game of `standard_packs` also carries `ui` (its `ui.json` as written, when it keeps its rules) and `display` (that file's `display`), and each composed installation row `task_ids` (the composed tasks that run its package, in id order, until SS-7's schedule view), `irreversible` (derived as the Runtime derives it: an entry of the package's `control.json` `provides` declares `irreversible: true`, [remedies.md](remedies.md) §2.2; absent with `package_binding_unreadable` when the control file cannot be read) and, from its game's valid `ui.json`, `ui` (the file's entry for the package) and `display`; without `ui.json` a row is as before plus `task_ids` and `irreversible`, and a client shows the `package_id`; a refused `ui.json` adds its `standard_pack_root_invalid` warnings and changes no row ([package-reference.md](package-reference.md), "Standard package root", `ui.json`); a catalog-mode binding carries none of the four | general read (offline, no `--state-root`) | actingctl; `ac_packs` (new) |
+| new: `packs` (#389 MCP-11, before U-3) | not a request: reads the selected configuration generation (`install\active.json` → its configuration file); from U-3 also the loaded-pack table through RuntimeFactSnapshot; Workflow #357 DB-1 (`v012-register.md` §1.65 TB4): with `standard_packs.root` set, also `standard_packs {root, games [{game, tables}]}`, the tables of each sound game root as check-config lists them; ROUT-L RL-1c (#411): in composer mode (no `policy.catalog`) the installation rows are the procedures the scheduler workbench composes from the bound games' `schedule.json` ([standard-pack-schedule.md](standard-pack-schedule.md), "The readers of composer mode"); Workflow #429 R-11 (`v012-register.md` §1.240, since 0.12.36, offline, no revision): each game of `standard_packs` also carries `ui` (its `ui.json` as written, when it keeps its rules) and `display` (that file's `display`), and each composed installation row `task_ids` (the composed tasks that run its package, in id order, until SS-7's schedule view), `irreversible` (derived as the Runtime derives it: an entry of the package's `control.json` `provides` declares `irreversible: true`, [remedies.md](remedies.md) §2.2; absent with `package_binding_unreadable` when the control file cannot be read) and, from its game's valid `ui.json`, `ui` (the file's entry for the package) and `display`; without `ui.json` a row is as before plus `task_ids` and `irreversible`, and a client shows the `package_id`; a refused `ui.json` adds its `standard_pack_root_invalid` warnings and changes no row; a catalog-mode binding carries none of the four; Workflow #477 PC-1 (`v012-register.md` §1.438, since 0.12.68, offline, no revision): `pack-catalog.json` replaced `ui.json`, which nothing reads any more ([pack-catalog.md](pack-catalog.md)): a game's `ui` is the file's display part as a client reads it, `{groups, packs}` (the groups and the package displays that keep their rules, as written), `display` the file's `display` and `index` `{producing, consuming}` (per pool the packages that produce or consume it, computed, never stored); a composed row's `ui` is its package's display members, `display` its game's and `catalog` `{consumes, produces}` its package's business part; without the file a row is as before plus `task_ids` and `irreversible`; a file wrong in its business part adds one `standard_pack_root_invalid` warning per error and changes no row; a display defect is `standard_pack_catalog_display_invalid` and that package shows by its id; a root that still holds `ui.json` gets `standard_pack_ui_retired`; a catalog-mode binding carries none of these | general read (offline, no `--state-root`) | actingctl; `ac_packs` (new) |
 | new: `codes <code>`, `codes [--prefix <text>] [--owner <owner>] [--limit <1-100>] [--cursor <next_cursor>]` (#389 MCP-14, before U-3) | not a request: reads the outcome catalog the build embeds | general read (offline, no `--state-root`) | actingctl; `ac_outcome_code` (new); one code answers its catalog entry as the catalog holds it with its `code`, the list `{codes: [{code, category, ladder_class, status}], next_cursor?}` in name order; success `outcome_codes_reported`; refusals `outcome_code_unknown`, `cursor_invalid`, `outcome_catalog_unreadable` |
 | new: `capability-gap --capability <text> --why <text>` (#410 item 6) | not a request: appends one line to the user's local log `%LOCALAPPDATA%\ActingCommand\actingctl\capability-gaps.jsonl` | general instruction (local only, no `--state-root`, no Runtime, no ledger record) | actingctl; `ac_capability_gap` (new); each text one line, `capability` 1–120 and `why` 1–500 characters; answers `{path, gap: {schema_version, recorded_at_unix_ms, via, capability, why}}`, `via` `cli` or `mcp`; success `actingctl_capability_gap_recorded`; refusals `actingctl_usage_invalid`, `actingctl_capability_gap_write_failed`; nothing reads the log back and nothing sends it anywhere |
 | new: `run evidence (--request-id <id> \| --run-id <id>) [--from-step <n>] [--limit <1-100>] [--detail full\|summary]` (#389 MCP-6, before U-3; `--detail` #411 A42) | QueryEvents (Forensic) by the run's request_id, after the run is found as `ac_get_run` finds it; #411 A42: only the record types the evidence folds, page by page, none kept; the frames and the overlay are material refs read with ReadMaterial (`ac_material`) | general read | actingctl; `ac_run_evidence` (new); `{request_id, run_id?, task_id?, steps: [{step_index, page, targets: [{target, matched, box?}], action?: {kind, point?, rect?}, frames: [{ref}]}], final: {page?, frame_ref?}, next_step?, overlay?: {ref}}`; #411 A42: with `--detail summary` each step is `{step_index, page, kind?, started_unix_ms, duration_ms?, frames_total, frame_sequence?, finished?, failure_code?}` and the page holds up to 100 steps by default; the output shape is the client's only; success `run_evidence_reported`; refusals `run_unknown`, `actingctl_usage_invalid` |
@@ -961,7 +1792,7 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
 | Tool | Class | Mapped to until LAB-7 | Parameters | Block |
 |---|---|---|---|---|
 | `ac_overview` | read | `actingctl overview` | `instance` ↔ `--instance`; `sections` ↔ `--sections` (#389 MCP-8: a list of block names, `global_pause`, `instances`, `run_window`, `lab_tool`, `install`, #385 P-m's `performance`, and #389 MCP-9a's `catalog`, `config_generation`, `watchdog`, default all; `daemon` and `incomplete` are always answered; another name is `arguments_invalid`); each instance row carries `foreground {package, observed_at_unix_ms}` from the instance program fact `application.foreground` when it has one: the package last seen before a pointer input, read with RuntimeFactSnapshot, no wire change (#389 MCP-5b, D10); each instance row carries `emulator_state`, the status' reading of whether the instance's emulator runs (`on`, `off` or `unknown`, with `observed_at_unix_ms` for `on` and `off`), as `actingctl status` shows it (#390 九处-1), never cut; each instance row carries `backend_selfcheck {<entry>: {status, checked_at_unix_ms}}`, the last self-check of each backend entry (`input`, `capture`, `nemu`) the instance's program facts hold, `status` verbatim from `backend.selfcheck.<entry>.status` (`passed`, `failed`, `unknown`) and the time from `.checked_at_unix_ms`, read with RuntimeFactSnapshot, no wire change; an entry whose facts are absent or invalidated is omitted, `{}` while none was checked, and the member is absent only when the snapshot could not be read (a warning and `incomplete`); never cut (#411 A7, register §1.98 A7-1); each instance row whose instance the latest policy evaluation decided for carries `not_running`, that instance's not-running row as `ac_schedule` answers it, from one ScheduleExplanation read with `candidates: false` (a failed read is a warning and `incomplete`, and no row has the member), never cut (#386 SR-6b, MCP-19b, register §1.144 M19B-3); each instance row whose recovery ladder's hold waits carries `ladder_busy_hold {kind, held_ms, limit_ms}`, the status member verbatim (#411 A35-S5, register §1.170); each instance row that does something now carries `activity {kind, request_id?, package_id?, since_unix_ms}`, the status member verbatim ("What an instance does now"), read with the one Status read, with no further request and nothing read from the ledger, absent while the instance has none, never cut (#429 R-0b2, register §1.243, since 0.12.36); `catalog` is the program fact `config.catalog` (register A5) read back, null while no generation is active, and, while the active composed generation has compile warnings, its member `compile_warnings {count, codes, items}` read from the program fact `config.catalog_warnings`: how many warnings, their codes, and each warning's place `{warning, game?, pointer}` in its game's `schedule.json`, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out (fix 1), `items_omitted` and `counts_omitted`, how many place rows and count rows are missing (a warning whose count row is missing is in neither `count` nor `codes`); absent without warnings, so the block is unchanged (#428 CW-1, register §1.290, since 0.12.47); and, while the active composed generation holds fixed values or declared valuations, its member `benefit_provenance {fixed_value {pack, model}, valuation {pack, model}, items}` read from the program fact `config.catalog_provenance` ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): how many judged rules run on a fixed value and how many pools on a declared valuation block, over every game, as the pack wrote them (`pack`) and as the model's export marked them (`model`), and each one `{game, kind, origin, id}` (`kind` `fixed_value` or `valuation`, `id` the rule's or pool's id in its game's `schedule.json`), in the fact's order, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out, `items_omitted` and `counts_omitted`, how many id rows and count rows are missing (a value whose count row is missing is in no count); absent without the fact (a state root an earlier build wrote) or with nothing in it, so the block is unchanged (#428 SCHED-C1b, register §1.299, since 0.12.53); `config_generation {running?, selected?}` is the generation of `config.selection` beside the one `install\active.json` selects now, with the warning `config_generation_mismatch` (`path`, the selected configuration) when they differ, or when the selected configuration file's sha256 is not the `config_sha256` of `config.selection` (an edit actingd has not loaded; so also on an install without generations, #422 OV-24K), and one `package_binding_unreadable` per binding of the selected configuration whose path is missing or unreadable (MCP-11's read); `watchdog {decision, attention, starts_24h?, last_tick?}` is `actingctl watchdog status` read locally, null without an install root (#389 MCP-9a); the server's location stands for `--root`; output as the CLI's; only MCP cuts an answer past the output budget, in the order below (presentation) | general |
-| `ac_events` | read | `actingctl events` | `instance`, `view`, `since_unix_ms`, `until_unix_ms`, `after_sequence`, `through_sequence`, `event_type`, `event_types`, `exclude_event_types`, `fact_key`, `min_severity`, `max_severity`, `origin_module`, `task_id`, `run_id`, `request_id`, `correlation_id`, `detail`, `limit`, `cursor`, `wait_s` ↔ same flags (#389 MCP-1; `event_types` and `fact_key` #389 MCP-2, a list comma-separated on the CLI). `detail` is `brief` (the default), `summary` (each row adds the outcome its record carries, none on a state change; the MCP-1 follow-up) or `payload`. Workflow #434 CLI-EV ([v012-register.md](v012-register.md) §1.306): without a position or a window (`after_sequence`, `cursor`, `through_sequence`, `since_unix_ms`, `until_unix_ms`, `run_id`, `request_id`, `correlation_id`) the page is the newest `limit` records the other filters match, oldest first, searched in windows of 256, 4 096 and 65 536 sequences that end at the ledger's head, with `first_sequence` (the records before it: `through_sequence` `first_sequence - 1`) and, when fewer than `limit` were found and older records were not searched, `searched_from_sequence`, the lowest sequence searched; with a position or a window the page starts there, oldest first, as before. Paging: MCP with `next_cursor`; the CLI with `--after-sequence <last_sequence>`, because a cursor is bound to the process and connection that issued it, so the `next_cursor` one CLI call prints always answers `cursor_invalid` in the next (by design). #411 B27: an `event_type`, or an element of `event_types` or `exclude_event_types`, that names no event type is `arguments_invalid` (`not_recognised`) with `argument_value`, the value given | general |
+| `ac_events` | read | `actingctl events` | `instance`, `view`, `since_unix_ms`, `until_unix_ms`, `after_sequence`, `through_sequence`, `event_type`, `event_types`, `exclude_event_types`, `fact_key`, `min_severity`, `max_severity`, `origin_module`, `task_id`, `run_id`, `request_id`, `correlation_id`, `task_prefix`, `detail`, `limit`, `cursor`, `wait_s` ↔ same flags (#389 MCP-1; `event_types` and `fact_key` #389 MCP-2, a list comma-separated on the CLI; `task_prefix` Workflow #512, the query's `policy_task_prefix`: the records of the scheduled runs whose policy task id starts with it, given with `instance`, else the query rule's `invalid_event_query_policy_task_prefix_filter` before any read). `detail` is `brief` (the default), `summary` (each row adds the outcome its record carries, none on a state change; the MCP-1 follow-up) or `payload`. Workflow #434 CLI-EV ([v012-register.md](v012-register.md) §1.306): without a position or a window (`after_sequence`, `cursor`, `through_sequence`, `since_unix_ms`, `until_unix_ms`, `run_id`, `request_id`, `correlation_id`) the page is the newest `limit` records the other filters match, oldest first, searched in windows of 256, 4 096 and 65 536 sequences that end at the ledger's head, with `first_sequence` (the records before it: `through_sequence` `first_sequence - 1`) and, when fewer than `limit` were found and older records were not searched, `searched_from_sequence`, the lowest sequence searched; with a position or a window the page starts there, oldest first, as before. Paging: MCP with `next_cursor`; the CLI with `--after-sequence <last_sequence>`, because a cursor is bound to the process and connection that issued it, so the `next_cursor` one CLI call prints always answers `cursor_invalid` in the next (by design). #411 B27: an `event_type`, or an element of `event_types` or `exclude_event_types`, that names no event type is `arguments_invalid` (`not_recognised`) with `argument_value`, the value given | general |
 | `ac_get_run` | read | `actingctl run get` | `handle` or `run_id` ↔ `--handle` or `--run-id`; `wait_s` is presentation | general |
 | `ac_material` | read | `actingctl material` | `ref`, `mode`, `offset`, `max_bytes` ↔ same flags | general |
 | `ac_diagnose` | read | `actingctl diagnose` | `instance` (optional: without it every instance, #389 MCP-7), `task_id`, `since_unix_ms` ↔ same flags; the server's location stands for `--root`. Beside today's sections it answers `runs_grouped` and `failures_grouped`, read with QueryEvents, and `not_run` (#386 SR-6b, MCP-19b, register §1.144 M19B-4): per instance of one ScheduleExplanation read with `candidates: true`, in its order, the candidate rows whose `state` is `deferred` (due, or waiting for a gate; not those blocked by their own trigger), and since the #427-B follow-up those whose `state` is `blocked` with a `why` of a shared run limit (`heavy_scene_budget_exhausted`, `heavy_scene_budget_deferred`, `policy_concurrent_runs_deferred`, with their numbers), at most `scheduling.not_run.diagnose_rows` per instance, read from the program fact `config.parameters.scheduling` (RuntimeFactSnapshot; the way MCP learns settings), each with its `instance_alias`, and `not_run_total` when one was left out; a failed read or a missing row is a warning and `incomplete`, with no `not_run`; MCP cuts it from its end after `clock_slots` and before `errors_page` (`not_run_truncated`). #422 QR-2b: the window's runs are listed once for `runs` and `runs_grouped`, a run the listing shows succeeded or cancelled is not read, every page asks for no run recovery, and every section reads only before the call's deadline (the errors page, `failures_grouped`, `not_run`, then the run listing, `runs` and `runs_grouped`); a section the deadline cut or whose read failed answers `<section>_incomplete: true` with `call_budget_exhausted` naming it (`member`) or the read's failure while the others answer, and `not_run` not read is absent with `call_budget_exhausted` (`member` `not_run`) ([runtime-state-observation.md](runtime-state-observation.md)). Its text says that `actingd suspended` reports the configuration and not runtime pack loads or unloads; as in the CLI, the generation it reads is found again at every call; only MCP cuts lists to the output budget (presentation) | general |
@@ -987,8 +1818,8 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
 | `ac_monitor_set`, `ac_monitor_clear` (new) | instruction | `actingctl monitor-set`, `monitor-clear` | `instance`, `interval_ms`, `expect`, `recover` ↔ same flags (defaults 30 000 ms, `home`) | general |
 | `ac_task_offset` (new) | instruction | `actingctl task-offset` | as the CLI | general |
 | `ac_lab_observe` | read | actinglab `observe` | unchanged, without package reference parameters (M-PKG); `preview` ↔ `--preview` (#410 item 1: every answer states `frame_coordinates`, the preview is a JPEG file answered by its path and scale, never inlined; an exported answer keeps the frame parts inline while they fit); `sample_scenes` (1 to 4) ↔ the earlier `--scene` frames, before `scene`'s (#411 Lab B-2) | option one |
-| `ac_record_start`, `ac_record_mark`, `ac_record_stop`, `ac_record_status` | offline (recording files) | actinglab `record start`, `mark`, `stop`, `status` | unchanged | option one |
-| `ac_record_candidates`, `ac_record_amend`, `ac_record_step`, `ac_record_archive`, `ac_record_reopen` (new, #463 L1; author before U-3) | offline (recording files); `ac_record_step` with `capture` reads a frame through the Runtime | actinglab `record candidates`, `amend`, `step`, `archive`, `reopen` | each its command's flags by name (`step_id` ↔ `--step-id`, `from_drift_diagnostics` ↔ `--from-drift-diagnostics`, `copy_to` ↔ `--copy-to`, …; [lab-operations.json](lab-operations.json), the rows); `ac_record_step` requires `instance` and `kind`; actinglab's data verbatim and its errors as every Lab tool relays them; no `client.action` | option one |
+| `ac_record_start`, `ac_record_mark`, `ac_record_stop`, `ac_record_status` | recording files; #463 S1-7 (0.12.64): the installed actinglab these tools run holds the instance, `ac_record_start` pausing its scheduling through the Runtime with the recording's own reason (it waits as the pause waits) and `ac_record_stop` resuming that pause ([lab-recording.md](lab-recording.md), "A recording holds its instance"; an author-tier session holding and releasing its own recording's instance is intended) | actinglab `record start`, `mark`, `stop`, `status` | unchanged | option one |
+| `ac_record_candidates`, `ac_record_amend`, `ac_record_step`, `ac_record_archive`, `ac_record_reopen` (new, #463 L1; author before U-3) | offline (recording files); `ac_record_step` with `capture` reads a frame through the Runtime; #463 S1-7 (0.12.64): `ac_record_archive` resumes the recording's own scheduling pause through the Runtime, as `record archive` does | actinglab `record candidates`, `amend`, `step`, `archive`, `reopen` | each its command's flags by name (`step_id` ↔ `--step-id`, `from_drift_diagnostics` ↔ `--from-drift-diagnostics`, `copy_to` ↔ `--copy-to`, …; [lab-operations.json](lab-operations.json), the rows); `ac_record_step` requires `instance` and `kind`; actinglab's data verbatim and its errors as every Lab tool relays them; no `client.action` | option one |
 | `ac_binding_draft` | offline | actinglab `record binding-draft` (new composite) | `record_stop`, `record_stop_export` ↔ same flags | option one |
 | `ac_pack_check` | offline | actinglab `package check` (structural admission, M-PKG; #411 A5: answers `{status, package_id, entry_task_id}`) | `package` ↔ `--package` | option one |
 | `ac_catalog_check` | offline | actinglab `resource catalog` | unchanged | option one |
@@ -1128,7 +1959,8 @@ Both console connections bind `ui`; from U-6 both send `(User, Ui)`.
 | new: `pack load`, `pack unload` | LoadPack, UnloadPack | option two; `pack unload --wait-s` (0–25) |
 | new: `clear-kept` (planned) | ClearKeptFolder | option two, with #375 R5e |
 | `package check` (#411 A5); new: `record binding-draft` | offline (`record binding-draft` a composite) | option one |
-| record (with `record binding-draft`), resource catalog, package, resource, scheduling and operation offline commands | none (no Runtime connection) | option one (package tools); judged by actinglab itself; the per-command list is U-3's |
+| `record start`, `record stop`, `record archive` (#463 S1-7: the recording holds its instance); the status read before each `--record` press and `session app … --record` | `record start`: Status, then PauseScheduling of the instance; the end: Status, then ResumeScheduling of the recording's own pause; a press or an operation: Status, on a connection of its own | general read; general instruction (as `pause` and `resume`) |
+| record (with `record binding-draft`) but for the requests of the row above, resource catalog, package, resource, scheduling and operation offline commands | none (no Runtime connection) | option one (package tools); judged by actinglab itself; the per-command list is U-3's |
 | help, version, paths, capabilities, doctor, schema, config, explain | none | actinglab's own upkeep; not judged |
 | `resource restore` cold read | none | unchanged |
 

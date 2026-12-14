@@ -10,7 +10,8 @@
 //! - **Which rows** ([`LAB_ROWS`], one table in one place): `record stop`, `observe` and `do`, the
 //!   rows of today's `ac_record_stop`, `ac_lab_observe` and `ac_lab_do`, each with the parts its
 //!   exported line keeps inline and whether a capture records a client action. The operation
-//!   table cannot say either (see the table).
+//!   table cannot say either (see the table). #463 RC-1: and `resource regression`, which keeps
+//!   its counts (fix round 1: a failing run's line is bounded by its operation and fits).
 //! - **The client action after a capture** ([`client_action`]; today's `author` and
 //!   `record_action`): once the child of a call of `observe` or `do` with `capture` true answered,
 //!   whatever its `dry_run` says (the coordinator's ruling 2 of 2026-11-13: as today's server
@@ -30,9 +31,12 @@
 //!   while the answer still fits, its warnings `answer_exported` first (or the export's
 //!   `material_export_failed`, and no `export`, when the file could not be written) and then the
 //!   line's, and the line's `outcome`. A failure line is never exported. An answer that does not
-//!   fit even so is the job's, as every line over the budget is (LAB-5G3, point 10).
+//!   fit even so is the job's, as every line over the budget is (LAB-5G3, point 10). POOL-VIEW fix
+//!   round 1: nor is a line of `pools` ever exported ([`NEVER_EXPORTED`]): over the budget it is
+//!   refused `output_budget_exceeded`.
 
 use crate::children::Answer;
+use crate::look::{self, LookImage};
 use crate::runtime;
 use actingcommand_contract::ClientActionValue;
 use actingcommand_contract::outcome::Outcome;
@@ -56,10 +60,12 @@ const PATH: &str = "path";
 const SHA256: &str = "sha256";
 const SIZE: &str = "size";
 /// `record stop`'s member that holds its binding parts, and the parts (today's `BINDING_PARTS`;
-/// Workflow #336 PKG-S5: record stop answers no package reference).
+/// Workflow #336 PKG-S5: record stop answers no package reference; #464 P4, fix round 2: beside
+/// them the adoption's skeleton, `adoption_example`, the way the package reaches the schedule).
 const LAB: &str = "lab";
-const BINDING_PARTS: [&str; 4] = [
+const BINDING_PARTS: [&str; 5] = [
     "binding_example",
+    "adoption_example",
     "binding_requires",
     "prerequisite_entry_example",
     "catalog_on_failure_example",
@@ -75,6 +81,21 @@ const FRAME_PARTS: [&str; 5] = [
     "next_frame",
     "after_attachment",
 ];
+/// #463 RC-1: the parts of a `resource regression` success line kept beside its export: the counts
+/// of the cases' verdicts (`cases`, the rows a filter asked for, is what grows). Fix round 1: a
+/// failing run's line lists at most its operation's bound of rows, so it fits and is never
+/// exported, as no failure line is.
+const REGRESSION_PARTS: [&str; 1] = ["counts"];
+/// #517 LOOK: the part of a press's success line kept beside its export: its look (the image's
+/// path and how the screen was taken), whose image is attached beside the line; #517 LOOK-2: and
+/// of a line of `look`.
+const LOOK_PARTS: [&str; 1] = ["look"];
+/// POOL-VIEW fix round 1 (the coordinator's ruling P7): the rows whose line is never written to a
+/// file, `pools`, whose answer holds an account's numbers. This server serves `pools` in its own
+/// process (`lab_ops::core_ops`, which cuts its answer to the budget); should a child ever answer
+/// it, a success line over the budget is answered as it is, which the call then refuses
+/// `output_budget_exceeded` (`calls::call_result`), and nothing is exported.
+const NEVER_EXPORTED: [&str; 1] = ["pools"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
 #[derive(Debug, Clone, Copy)]
@@ -109,8 +130,11 @@ struct LabRow {
 /// (`output`), but no member of the line it answers, so it cannot name the parts to keep beside
 /// an export; and seven of its rows take `capture` (`observe`, `do`, `recover`, `ensure`, `wait`,
 /// `record step`, `locate`), of which today's server records a client action after `observe` and
-/// `do` alone, the Lab requests the Runtime records (`lab.request`).
-static LAB_ROWS: [LabRow; 3] = [
+/// `do` alone, the Lab requests the Runtime records (`lab.request`). #463 RC-1: and `resource
+/// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
+/// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look; #517
+/// LOOK-2: and the row `look`, keeping its look the same way.
+static LAB_ROWS: [LabRow; 8] = [
     LabRow {
         row: "record stop",
         kept: Kept::Together {
@@ -129,6 +153,31 @@ static LAB_ROWS: [LabRow; 3] = [
         kept: Kept::EachInOrder(&FRAME_PARTS),
         capture_recorded: true,
     },
+    LabRow {
+        row: "resource regression",
+        kept: Kept::EachInOrder(&REGRESSION_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "tap",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "swipe",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "long-tap",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "look",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
 ];
 
 /// The entry of [`LAB_ROWS`] of the row `row`, if it has one.
@@ -141,14 +190,19 @@ fn lab_row(row: &str) -> Option<&'static LabRow> {
 /// measure in the call's era and its export writer): the client action after a capture
 /// ([`client_action`]), its warnings joined after the line's own, then the Lab overflow rule
 /// ([`overflow_rule`]). A call no child answered (refused past `--children`, or a child that gave
-/// no answer) is answered as it is: no Lab command ran, nothing is recorded or exported.
+/// no answer) is answered as it is: no Lab command ran, nothing is recorded or exported. #517
+/// LOOK: of a success line of a call that asked for a look, the image its `look.path` names
+/// (`look::image_of`), within `look_image` (its bound and, fix round 1, G5, the folder its file
+/// must lie in), answered beside the line and never in it (so never in an export either); one not
+/// attached is the warning `mcp_look_image_not_attached`, joined after the line's own.
 pub(crate) fn answered(
     row: &str,
     tool: &str,
     params: &Map<String, Value>,
     answer: Answer,
     budget: &Budget<'_>,
-) -> Exit {
+    look_image: &look::Attach,
+) -> (Exit, Option<LookImage>) {
     let Answer {
         exit,
         req_id,
@@ -162,24 +216,38 @@ pub(crate) fn answered(
     let child_line = match line {
         Ok(Value::Object(child_line)) if answered => child_line,
         line => {
-            return Exit {
+            let exit = Exit {
                 line,
                 developer,
                 code,
             };
+            return (exit, None);
         }
     };
-    let added = if records_capture(row, params) {
+    let mut added = if records_capture(row, params) {
         client_action(tool, params, req_id.as_deref())
     } else {
         Vec::new()
     };
+    let image = if code == 0 && look::asked(row, params) {
+        match look::image_of(&child_line, look_image) {
+            Some(Ok(image)) => Some(image),
+            Some(Err(not_attached)) => {
+                added.push(not_attached);
+                None
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let line = overflow_rule(row, child_line, code, req_id.as_deref(), added, budget);
-    Exit {
+    let exit = Exit {
         line: Ok(line),
         developer,
         code,
-    }
+    };
+    (exit, image)
 }
 
 /// Whether a call of the row `row` with `params` records the client action once its child
@@ -221,8 +289,8 @@ fn client_action(tool: &str, params: &Map<String, Value>, req_id: Option<&str>) 
 /// exit code `code` and the request id `req_id`, `added` the warnings this server joins after the
 /// line's own (today's `finish` and `keep_frame_parts`). The line with them joined is answered as
 /// it is when it fits `budget`, when it is a failure (`code` not 0: a failure is never exported),
-/// and when `budget` has no export writer. Else the child's line is written whole and answered
-/// [`exported`].
+/// when the row is one whose line is never exported ([`NEVER_EXPORTED`]), and when `budget` has no
+/// export writer. Else the child's line is written whole and answered [`exported`].
 fn overflow_rule(
     row: &str,
     child_line: Map<String, Value>,
@@ -232,7 +300,7 @@ fn overflow_rule(
     budget: &Budget<'_>,
 ) -> Value {
     let whole = Value::Object(joined(child_line.clone(), added));
-    if code != 0 || (budget.fits)(&whole) {
+    if code != 0 || NEVER_EXPORTED.contains(&row) || (budget.fits)(&whole) {
         return whole;
     }
     let Some(export) = budget.export else {
@@ -260,8 +328,9 @@ fn joined(mut line: Map<String, Value>, added: Vec<Value>) -> Map<String, Value>
 }
 
 /// The warnings a line's `warnings` member holds: its items, a member that is no list as one
-/// warning, none without it.
-fn listed(warnings: Option<&Value>) -> Vec<Value> {
+/// warning, none without it. Workflow #434 PP-1: also the header of a rescue row's line written
+/// whole (`crate::rescue_export`).
+pub(crate) fn listed(warnings: Option<&Value>) -> Vec<Value> {
     match warnings {
         None => Vec::new(),
         Some(Value::Array(warnings)) => warnings.clone(),
@@ -355,8 +424,9 @@ fn parts(row: &str, line: &Value) -> Vec<(String, Value)> {
 }
 
 /// The warning on a line written whole to the export `reference` (`{path, sha256, size}`),
-/// today's: `answer_exported` with `path`, `actual_sha256` and `actual_bytes`.
-fn answer_exported(reference: &Value) -> Outcome {
+/// today's: `answer_exported` with `path`, `actual_sha256` and `actual_bytes`. Workflow #434 PP-1:
+/// also on a rescue row's line written whole (`crate::rescue_export`).
+pub(crate) fn answer_exported(reference: &Value) -> Outcome {
     let mut warning = Outcome::new(ActingctlCode::AnswerExported);
     if let Some(path) = reference.get(PATH).and_then(Value::as_str) {
         warning = warning.path(path);

@@ -392,11 +392,15 @@ impl PackageInput {
 /// target consensus, as the Runtime's kernel computes them from the same admission
 /// (`PreparedPageObservation::frame_plan`); the client's receipt wait allows for them. A package
 /// the kernel does not admit for observation is refused here, before any Runtime request.
+/// Workflow #392 DA-2b-C1b: with the package's base (width, height) from the same admission
+/// (`PreparedPageObservation::base`), which tells a projection of a translation's scale frame from
+/// one of the base.
 pub(super) fn online_frame_plan(
     instance: &str,
     path: &std::path::Path,
-) -> CliOutcome<actingcommand_contract::ObservationFramePlan> {
-    online_observation(instance, path).map(|observation| observation.frame_plan())
+) -> CliOutcome<(actingcommand_contract::ObservationFramePlan, (u32, u32))> {
+    online_observation(instance, path)
+        .map(|observation| (observation.frame_plan(), observation.base()))
 }
 
 /// #411 Lab L5b: the most frames and the longest waits one online `observe` of the package at
@@ -404,12 +408,13 @@ pub(super) fn online_frame_plan(
 /// the Runtime's kernel computes them from the same admission
 /// (`PreparedPageObservation::series_plan`); the client's receipt wait allows for them. A
 /// package the kernel does not admit for observation is refused here, before any Runtime
-/// request.
+/// request. Workflow #392 DA-2b-C1b: with the package's base, as [`online_frame_plan`] gives it.
 pub(super) fn online_series_plan(
     instance: &str,
     path: &std::path::Path,
-) -> CliOutcome<actingcommand_contract::ObservationSeriesPlan> {
-    online_observation(instance, path).map(|observation| observation.series_plan())
+) -> CliOutcome<(actingcommand_contract::ObservationSeriesPlan, (u32, u32))> {
+    online_observation(instance, path)
+        .map(|observation| (observation.series_plan(), observation.base()))
 }
 
 /// The kernel's admission of the package at `path` for an online observation.

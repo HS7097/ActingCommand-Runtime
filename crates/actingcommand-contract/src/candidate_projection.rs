@@ -32,8 +32,13 @@ pub const CANDIDATE_PROJECTION_MAX_FEATURES: usize = 8;
 pub const CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PAGE: usize = 4;
 /// Layouts one package declares.
 pub const CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PACKAGE: usize = 64;
-/// OCR and NN feature evaluations one projection performs.
+/// OCR and NN feature evaluations one projection performs, unless its layout declares more.
 pub const CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS: usize = 16;
+/// Workflow #503 LIST-D (`package` revision 31): the most OCR and NN feature evaluations a
+/// candidate layout may declare for one projection of it (`provider_evaluations`, above
+/// [`CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS`] only), written once for the recognition pack,
+/// which admits and reads the declaration, and the source declaration gate.
+pub const CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS: usize = 64;
 /// Compact JSON bytes of one core projection.
 pub const CANDIDATE_PROJECTION_MAX_BYTES: usize = 32 * 1024;
 /// Compact JSON bytes of every public candidate set one observation carries.
@@ -54,6 +59,19 @@ pub const INVALID_CANDIDATE_ID: Code = CandidateProjectionCode::InvalidCandidate
 pub const CANDIDATE_LAYOUT_ID_MAX_BYTES: usize = 64;
 pub const CANDIDATE_FEATURE_NAME_MAX_BYTES: usize = 32;
 const PAGE_ID_MAX_BYTES: usize = 256;
+
+/// Workflow #463 SEL-GRID G2 (`contracts/selection-graph.md`, "The lines of a name box"): the most
+/// lines a layout's shared read may declare its name boxes to hold, written once for the
+/// recognition pack, which admits the declaration, and the vision boundary, which checks the
+/// request.
+pub const NAME_BOX_LINES_MAX: u8 = 3;
+/// Workflow #463 SEL-GRID G2: the least line height a shared read may declare, in pixels of the
+/// package's base, which is the picture the text provider is given.
+pub const NAME_BOX_LINE_HEIGHT_MIN: u32 = 8;
+/// The least band height a shared read's lines may declare (`band_height`, `package` revision 42),
+/// in the same pixels: the band is one strip of a line, and the text provider makes no strip lower
+/// than this. Its most is the declared `line_height`.
+pub const NAME_BOX_BAND_HEIGHT_MIN: u32 = 8;
 
 /// One failure of this contract: its code, the item or field it concerns, and a detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +171,18 @@ impl CandidateRect {
             && self.y >= 0
             && i64::from(self.x) + i64::from(self.width) <= i64::from(frame.width)
             && i64::from(self.y) + i64::from(self.height) <= i64::from(frame.height)
+    }
+
+    /// Whether the centre `(x + floor(width / 2), y + floor(height / 2))` of `block` lies in this
+    /// rectangle, its left and top edges inside and its right and bottom edges outside. Workflow
+    /// #463 SEL-GRID G1: the one rule by which a layout's shared read gives a text block to a
+    /// target it serves (the recognition pack) and by which the text provider keeps the blocks of
+    /// the name boxes such a read serves (the vision boundary), written here once for both.
+    pub fn holds_centre_of(self, block: CandidateRect) -> bool {
+        let x = i64::from(block.x) + i64::from(block.width) / 2;
+        let y = i64::from(block.y) + i64::from(block.height) / 2;
+        (i64::from(self.x)..i64::from(self.x) + i64::from(self.width)).contains(&x)
+            && (i64::from(self.y)..i64::from(self.y) + i64::from(self.height)).contains(&y)
     }
 }
 

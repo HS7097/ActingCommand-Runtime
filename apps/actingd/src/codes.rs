@@ -73,6 +73,17 @@ actingcommand_contract::outcome_codes! {
         /// #398 R1 §3.2 (RD-1b): the private binding file binds an alias no handset instance of
         /// the configuration has (`alias`); a check-config note, not a failure.
         DeviceBindingUnused => "device_binding_unused": info / none,
+        /// Workflow #479 F-2 fix round 1: the private binding file's row of a handset is of another
+        /// device system than its configuration names (`alias`, `device_binding_problem`
+        /// `system_mismatch`): a start registers that handset unbound, says so in one warning
+        /// daemon line and starts every other instance; check-config refuses the file.
+        DeviceBindingIgnored => "device_binding_ignored": warning / none,
+        /// Workflow #479 F-3a: an iOS handset is configured and `acib` is not where the Runtime
+        /// runs it from (`aliases` the iOS handsets; `program`, the install root's
+        /// `tools\acib.exe`, when the check knows an install root): a check-config note, never a
+        /// refusal; a start goes on, and those handsets' captures answer `capture_ios_failed`
+        /// `acib_missing`.
+        DeviceAcibMissing => "device_acib_missing": warning / none,
         /// Workflow #369 S6a: an instance names `start_emulator: true` but has no emulator the
         /// daemon can start: a fixture, or an instance not bound by discovery (`alias`).
         StartEmulatorRequiresDiscoveryBinding => "start_emulator_requires_discovery_binding": error / none,
@@ -129,6 +140,10 @@ actingcommand_contract::outcome_codes! {
         // Workflow #421 INST-0 (contracts/actingd-check-config.md, "Invocation"): the root
         // `--install-root` names is no install root.
         CheckConfigInstallRootInvalid => "check_config_install_root_invalid": error / none,
+        // Workflow #479 INST-H fix round 1 (contracts/actingd-check-config.md, "Invocation"): the
+        // file `--instructions` names cannot be read, is not of its shape, or holds a row a start
+        // would refuse.
+        CheckConfigInstructionsInvalid => "check_config_instructions_invalid": error / none,
         CheckConfigConfigMissing => "check_config_config_missing": error / none,
         CheckConfigReportEncodeFailed => "check_config_report_encode_failed": error / none,
         MaintenanceUsageInvalid => "maintenance_usage_invalid": error / none,
@@ -162,10 +177,8 @@ actingcommand_contract::outcome_codes! {
         UnlockOwnerActorMissing => "unlock_owner_actor_missing": error / none,
         UnlockOwnerActorInvalid => "unlock_owner_actor_invalid": error / none,
         UnlockOwnerReportEncodeFailed => "unlock_owner_report_encode_failed": error / none,
-        // Workflow #429 R-15b (since 0.12.35; contracts/install-cli.md, "Start rules, the
-        // installer list and recovery"): unlock-owner refuses while the install root holds an
-        // unfinished installer operation. Registered here; R-15c emits it.
-        UnlockOwnerInstallUnfinished => "unlock_owner_install_unfinished": error / none,
+        // Workflow #429 AB-1 (0.12.78): `unlock_owner_install_unfinished`, registered for the A/B
+        // layout and never emitted, left the catalogue with it (pending, held by no release).
         SuspendedUsageInvalid => "suspended_usage_invalid": error / none,
         SuspendedOptionInvalid => "suspended_option_invalid": error / none,
         SuspendedConfigMissing => "suspended_config_missing": error / none,
@@ -191,11 +204,10 @@ actingcommand_contract::outcome_codes! {
         PolicyDriverWakeMissing => "policy_driver_wake_missing": error / none,
         PolicyRecomputeTriggerMissing => "policy_recompute_trigger_missing": error / none,
         PolicyDriverTimeOverflow => "policy_driver_time_overflow": error / none,
-        // Workflow #397: the policy monitor's own requests to its Runtime.
-        PolicyMonitorRequestRetried => "policy_monitor_request_retried": warning / none,
-        PolicyMonitorRetriesExhausted => "policy_monitor_retries_exhausted": error / none,
-        PolicyMonitorRuntimeIdentityChanged => "policy_monitor_runtime_identity_changed": error / none,
-        PolicyMonitorConfigInvalid => "policy_monitor_config_invalid": error / none,
+        // Workflow #513 A2 (0.12.130): `policy_monitor_request_retried`,
+        // `policy_monitor_retries_exhausted`, `policy_monitor_runtime_identity_changed` and
+        // `policy_monitor_config_invalid` are retired with `policy.monitor` and the policy
+        // monitor's retry of its own request (Workflow #397), which nothing ran since #383 AO-7.
         // Workflow #378 A3 (ledger revision 3): a provider startup failure of the device layer
         // that names no registered code of its own (was the dynamic `<category>.<stage>`
         // spelling and its `device_error` fallback).
@@ -248,10 +260,17 @@ actingcommand_contract::outcome_vocabulary! {
         SerialInConfig => "serial_in_config",
         /// A handset names `instance_index`, `instance_name` or `nemu_app_index`.
         DiscoveryKeyWithHandset => "discovery_key_with_handset",
-        /// The instance selects a backend its device kind does not allow.
+        /// The instance selects a backend its device kind does not allow; Workflow #479 F-2: or
+        /// any backend on an iOS handset, which has none in this build.
         BackendKindUnsupported => "backend_kind_unsupported",
         /// A handset's alias is longer than 248 bytes, so its label would not fit a name.
         AliasTooLong => "alias_too_long",
+        /// Workflow #479 F-2: `device.system` is neither `android` nor `ios`, or is named beside a
+        /// kind other than `handset`.
+        SystemUnsupported => "system_unsupported",
+        /// Workflow #479 F-2 fix round 1: an iOS handset names a member only a device reached
+        /// through adb has (`adb_path`, `command_timeout_ms` or a touch tool's member).
+        AdbMemberWithIos => "adb_member_with_ios",
     }
 }
 
@@ -263,10 +282,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// An entry's `device_group` is not a name of 1 to 64 bytes under the alias rules; the
         /// first of the group checks.
         NameInvalid => "name_invalid",
-        /// The members of a group of several name the device by different keys or values.
+        /// The members of a group of several name the device by different keys or values
+        /// (Workflow #479 G1: handsets bound to different devices, or some bound and some not).
         DeviceMismatch => "device_mismatch",
-        /// A member of a group of several is a handset.
-        HandsetMember => "handset_member",
         /// A member of a group of several is a fixture entry.
         FixtureMember => "fixture_member",
         /// Two members of a group of several have one `application_id`.
@@ -276,7 +294,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// A member of a group of several turns on a device-level action the first slice
         /// refuses there.
         DeviceActionUnsupported => "device_action_unsupported",
-        /// Two entries outside one group name the same device.
+        /// Two entries outside one group name the same device (Workflow #479 G1: two handsets
+        /// bound to one device too).
         UndeclaredSharedDevice => "undeclared_shared_device",
         /// A group of several, refused until the slice "order within one device".
         SeveralMembersUnsupported => "several_members_unsupported",

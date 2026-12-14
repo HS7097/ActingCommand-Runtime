@@ -7,20 +7,30 @@
 //! the first step under an overall darkening). Every refusal is
 //! `record_artifact_admission_failed` or `record_step_self_mismatch`; warnings never refuse.
 
+use super::checks::{CHECK_FAILED, demonstrated_failure, slot_verdicts, without_check_gates};
 use super::ending::ending_invalid;
 use super::follow::followed_evaluation_box;
 use super::frames::LoadedFrame;
-use super::generate::{Plan, PlanEnding, PlanStep, follows_located_text, select_policy_document};
-use super::model::{
-    ClickFollow, ClickGesture, MarkFamily, RecordRect, RecordedFrame, SelectDecision,
-    SelectFrameDecision, StepSelect,
+use super::generate::{
+    Plan, PlanEnding, PlanStep, SELECT_FEATURE, follows_located_text, guard_marks,
+    select_policy_document,
 };
+use super::identity::{IDENTITY_MISMATCH, read_against};
+use super::model::{
+    ClickFollow, ClickGesture, MarkFamily, RecordRect, RecordedFrame, RecordedKey, SelectDecision,
+    SelectFrameDecision, SelectSelfTest, SelectSpec, SelectWantedSpec, StepSelect,
+};
+use super::near::{NearThresholdAt, Nearest, TemplateNearThreshold, TemplateScore};
 use super::select::{
-    NAME_UNREAD, PRESS_MISMATCH, PRESSED_ABSENT, SELF_TEST_ERROR, decide, on_empty_key,
+    NAME_UNREAD, PAGE_PASSES_ON_OTHER_FRAME, PRESS_MISMATCH, PRESSED_ABSENT, SELF_TEST_ERROR,
+    decide, empty_end_key, on_empty_key, rule_value, trial_values,
 };
 use super::store::{blocked, invalid, with_details};
 use crate::LabOcr;
-use crate::codes::{EndingAgainst, EndingProblem, LabCode};
+use crate::codes::{
+    EndingAgainst, EndingProblem, LabCode, ReadyCheck, ReadyCheckStop, TemplateThresholdSide,
+};
+use crate::regression_case::RegressionCheck;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     InputAction, LabError, LabResult, SEGMENTED_SWIPE_BRAKE_DISTANCE_PX,
@@ -29,14 +39,15 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_execution_kernel::{
-    ExternallyVerifiedBundle, OfflineDecision, PreparedContainedTask, simulate_contained_task,
-    simulate_contained_task_at,
+    ExternallyVerifiedBundle, OfflineDecision, OfflineDraw, OfflineSimulationResult,
+    PreparedContainedTask, RunTables, simulate_contained_task, simulate_contained_task_with_tables,
 };
 use actingcommand_pack_containment::{
     ContainmentError, ContainmentLimits, ContentContainer, expand_content_container,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::{RecognitionEvaluator, TargetEvaluation};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -50,6 +61,146 @@ const OVERLAY_PERCENT: u16 = 45;
 
 /// The live frames of the recording by sha256, read back after their sha256 check.
 pub(crate) type FrameCache = BTreeMap<String, LoadedFrame>;
+
+/// #463 S2-1c (`contracts/lab-recording.md`, "Self-checks", "What a recording still lacks"): where
+/// a self-check's failure is: the step it is about (its serial number and its number in the
+/// package), the frames it failed on, and the page or the target it is about; for an ending, its
+/// outcome key and its page. Empty for a refusal of the package as a whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Locus {
+    pub(crate) step: Option<(u32, u32)>,
+    pub(crate) frames: Vec<String>,
+    pub(crate) page: Option<String>,
+    pub(crate) target: Option<String>,
+    pub(crate) outcome_key: Option<String>,
+    /// #463 S2-10: the regression case a failure of the self-check `cases` is about (its id), and
+    /// the checks of it that failed, as the runner answered them.
+    pub(crate) case: Option<String>,
+    pub(crate) checks: Vec<RegressionCheck>,
+}
+
+impl Locus {
+    /// On the package step `step`.
+    pub(crate) fn on_step(step: &PlanStep) -> Self {
+        Self {
+            step: Some((step.step.index, step.number)),
+            ..Self::default()
+        }
+    }
+
+    /// On the ending `ending`, which is no step: its outcome key and its page.
+    pub(crate) fn on_ending(ending: &PlanEnding) -> Self {
+        Self {
+            page: Some(ending.page.clone()),
+            outcome_key: Some(ending.ending.outcome_key.clone()),
+            ..Self::default()
+        }
+    }
+
+    /// On the frame `frame`.
+    pub(crate) fn with_frame(mut self, frame: &RecordedFrame) -> Self {
+        self.frames = vec![frame.frame_id.clone()];
+        self
+    }
+
+    /// On the frames `frames`.
+    pub(crate) fn with_frames(mut self, frames: &[String]) -> Self {
+        self.frames = frames.to_vec();
+        self
+    }
+
+    /// About the page `page`.
+    pub(crate) fn with_page(mut self, page: &str) -> Self {
+        self.page = Some(page.to_string());
+        self
+    }
+
+    /// About the target `target`: a template's crop, the mark a click follows, (fix round 1) the
+    /// target that reads a select slot's name.
+    pub(crate) fn with_target(mut self, target: &str) -> Self {
+        self.target = Some(target.to_string());
+        self
+    }
+
+    /// #463 S2-10: about the regression case `case`, whose checks `checks` failed.
+    pub(crate) fn with_case(mut self, case: &str, checks: Vec<RegressionCheck>) -> Self {
+        self.case = Some(case.to_string());
+        self.checks = checks;
+        self
+    }
+}
+
+/// #463 S2-1c: one failure a self-check met: where it is, and the refusal `record stop` answers for
+/// it.
+#[derive(Debug, Clone)]
+pub(crate) struct CheckFailure {
+    pub(crate) locus: Locus,
+    pub(crate) error: LabError,
+}
+
+/// #463 S2-1c: one self-check that ran: its failures, in the order it met them, and, when it did not
+/// go to its end, why (`stopped`); its last failure is then the one it stopped at.
+#[derive(Debug, Clone)]
+pub(crate) struct CheckRun {
+    pub(crate) check: ReadyCheck,
+    pub(crate) failures: Vec<CheckFailure>,
+    pub(crate) stopped: Option<ReadyCheckStop>,
+}
+
+/// #463 S2-1c: how a self-check meets a failure, one implementation for its two callers. `record
+/// stop` (`first`) ends the check at its first failure, which is its refusal, as before; `record
+/// ready` (`every`) collects every failure and the check goes on to the next thing it judges. An
+/// error that is none of the check's verdicts (a target the evaluator cannot evaluate, a frame it
+/// cannot decode) is no failure met here: it ends the check for both.
+#[derive(Debug)]
+pub(crate) struct Failures {
+    every: bool,
+    found: Vec<CheckFailure>,
+}
+
+impl Failures {
+    /// `record stop`'s: the first failure is the refusal.
+    pub(crate) const fn first() -> Self {
+        Self {
+            every: false,
+            found: Vec::new(),
+        }
+    }
+
+    /// `record ready`'s: every failure is collected.
+    pub(crate) const fn every() -> Self {
+        Self {
+            every: true,
+            found: Vec::new(),
+        }
+    }
+
+    /// Whether every failure is collected (`record ready`).
+    pub(crate) const fn collects(&self) -> bool {
+        self.every
+    }
+
+    /// The failure `error` at `locus`: for `record stop` the refusal (`Err`), for `record ready`
+    /// collected (`Ok`), and the check goes on.
+    pub(crate) fn fail(&mut self, locus: Locus, error: LabError) -> LabResult<()> {
+        if self.every {
+            self.found.push(CheckFailure { locus, error });
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
+    /// How many failures were collected so far.
+    pub(crate) fn count(&self) -> usize {
+        self.found.len()
+    }
+
+    /// The failures collected so far, which are no longer held here.
+    pub(crate) fn take(&mut self) -> Vec<CheckFailure> {
+        std::mem::take(&mut self.found)
+    }
+}
 
 fn admission_failed(stage: &str, message: String, mut details: Value) -> LabError {
     if let Some(object) = details.as_object_mut() {
@@ -176,6 +327,17 @@ pub(crate) struct FirstDecision {
     pub(crate) warning: Option<Value>,
 }
 
+impl FirstDecision {
+    /// #463 S2-1c: what the first decision answers once `record ready` collected a failure of it:
+    /// no decision. It is never read: a failed self-check leaves the final package unbuilt.
+    const fn undecided() -> Self {
+        Self {
+            value: Value::Null,
+            warning: None,
+        }
+    }
+}
+
 fn not_evaluated_warning(reason: &str, message: &str) -> Value {
     json!({
         "code": "first_decision_not_evaluated",
@@ -216,13 +378,16 @@ fn followed_rect(
 /// simulated when the Lab has no OCR model (Workflow #396 LAB-3: `lab_ocr_unavailable`);
 /// otherwise the first step's primary frame must give the first click, inside its rectangle.
 /// Workflow #396 REC-4: when that click follows a template, every live frame of step 1 must give
-/// it inside the box the template gives on that frame (`evaluator` evaluates the template).
+/// it inside the box the template gives on that frame (`evaluator` evaluates the template). #463
+/// S2-1c: each frame's decision is one judgement; a frame that fails it is a failure `failures`
+/// meets (step 1, that frame), and under `record ready` the other frames are still judged.
 pub(crate) fn first_decision(
     prepared: &PreparedContainedTask,
     plan: &Plan,
     cache: &FrameCache,
     ocr: &LabOcr,
     evaluator: &RecognitionEvaluator,
+    failures: &mut Failures,
 ) -> LabResult<FirstDecision> {
     let first = plan
         .steps
@@ -231,13 +396,40 @@ pub(crate) fn first_decision(
     // #463 L2: a click on located text confirms its guard on one fresh frame before the input
     // (`input_recheck`), which the simulation is given as the same recorded frame once more.
     let rechecks = follows_located_text(plan, first)?;
+    // #500 SEEK-REC: a package with a paged choice runs with the value a rule gives its variable,
+    // which has no default (a run without it is refused before any input): the simulation is handed
+    // the pressed name, as the demonstration was. LAB-SELECT-B: so is one with a select whose
+    // variable a rule gives. A package without one is simulated as before.
+    let given = super::scan::rule_given_values(plan);
+    let parameters = if given.is_empty() {
+        None
+    } else {
+        let values = prepared.given_variable_values(&given).map_err(|refusal| {
+            invalid(
+                "validation_failed",
+                format!("the package's variables take no value of {given:?}: {refusal:?}"),
+            )
+        })?;
+        Some(prepared.default_run_parameters().with_variables(values))
+    };
     let simulate = |frame: &RecordedFrame| -> LabResult<_> {
         let loaded = cached(cache, frame)?;
         let mut frames = vec![device_frame(loaded)?];
         if rechecks {
             frames.push(device_frame(loaded)?);
         }
-        simulate_contained_task(prepared, frames).map_err(|error| {
+        let simulated = match &parameters {
+            None => simulate_contained_task(prepared, frames),
+            Some(parameters) => simulate_contained_task_with_tables(
+                prepared,
+                frames,
+                None,
+                OfflineDraw::default(),
+                RunTables::default(),
+                parameters.clone(),
+            ),
+        };
+        simulated.map_err(|error| {
             admission_failed(
                 "first_decision",
                 format!("the offline simulation failed: {error}"),
@@ -245,23 +437,31 @@ pub(crate) fn first_decision(
             )
         })
     };
+    let on = |frame: &RecordedFrame| Locus::on_step(first).with_frame(frame);
     if plan.has_application_step() {
         let frame = plan
             .steps
             .iter()
             .find_map(PlanStep::primary)
             .ok_or_else(|| invalid("validation_failed", "the package has no frame"))?;
-        let result = simulate(frame)?;
-        let refused = matches!(&result.decision, OfflineDecision::Refused { code, .. } if code.as_str() == APPLICATION_REFUSAL);
-        if !refused || result.capture_count != 0 {
-            return Err(admission_failed(
-                "first_decision",
-                format!(
-                    "a package with an application step must be refused offline with \
-                     {APPLICATION_REFUSAL} before any capture"
-                ),
-                json!({"decision": result.decision, "capture_count": result.capture_count}),
-            ));
+        // One decision on one frame: the run refuses the package before any capture.
+        let decided = simulate(frame).and_then(|result| {
+            let refused = matches!(&result.decision, OfflineDecision::Refused { code, .. } if code.as_str() == APPLICATION_REFUSAL);
+            if !refused || result.capture_count != 0 {
+                return Err(admission_failed(
+                    "first_decision",
+                    format!(
+                        "a package with an application step must be refused offline with \
+                         {APPLICATION_REFUSAL} before any capture"
+                    ),
+                    json!({"decision": result.decision, "capture_count": result.capture_count}),
+                ));
+            }
+            Ok(())
+        });
+        if let Err(error) = decided {
+            failures.fail(on(frame), error)?;
+            return Ok(FirstDecision::undecided());
         }
         // Only a click of step 1 is left unsimulated; an application step 1 has nothing to
         // simulate offline.
@@ -304,32 +504,56 @@ pub(crate) fn first_decision(
     let frame = first
         .primary()
         .ok_or_else(|| invalid("validation_failed", "step 1 has no frame"))?;
+    // #463 KR-1: a key at step 1 is pressed on its primary frame (`would_press_key`).
+    if let Some(key) = &first.step.key {
+        return key_first_decision(plan, first, key, frame, simulate(frame), failures);
+    }
     // #463 R1: a select at step 1 decides on its primary frame by the kernel's dry run; a slot it
     // selects is then simulated as the run taps it, and an empty decision is the run's normal end.
     if let Some(select) = &first.step.select {
-        return select_first_decision(prepared, plan, first, select, frame, cache);
+        // #463 S2-9a: a scrolling select at step 1 decides over its demonstration's screens by the
+        // kernel's offline entry; its tap follows a return that no saved frame shows.
+        if let Some(scan) = &select.scan {
+            return super::scan::scan_first_decision(
+                prepared,
+                plan,
+                (first, select, scan),
+                cache,
+                failures,
+            );
+        }
+        return select_first_decision(prepared, plan, first, select, frame, cache, failures);
     }
-    let result = simulate(frame)?;
+    let start = failures.count();
+    // The primary frame's decision is the one the answer shows.
+    let primary = match simulate(frame) {
+        Ok(result) => Some(result),
+        Err(error) => {
+            failures.fail(on(frame), error)?;
+            None
+        }
+    };
     let operation = plan.operation_id(first);
     let click = first.step.click.as_ref();
     let follow = click.and_then(|click| click.follow.as_ref());
     // Workflow #396 REC-4: a click that follows a template clicks the box the template gives
-    // on the frame, so every live frame of step 1 is simulated, each against its own box.
-    let checked = match follow {
-        None => vec![(frame, result.clone())],
-        Some(_) => {
-            let mut checked = Vec::new();
-            for live in first.live_frames() {
-                let decision = if live.sha256 == frame.sha256 && live.frame_id == frame.frame_id {
-                    result.clone()
-                } else {
-                    simulate(live)?
-                };
-                checked.push((live, decision));
+    // on the frame, so every live frame of step 1 is simulated, each against its own box. #463
+    // S2-1c: a frame whose simulation failed is judged no further.
+    let mut checked = Vec::new();
+    if follow.is_none() {
+        checked.extend(primary.iter().map(|result| (frame, result.clone())));
+    } else {
+        for live in first.live_frames() {
+            if live.sha256 == frame.sha256 && live.frame_id == frame.frame_id {
+                checked.extend(primary.iter().map(|result| (live, result.clone())));
+                continue;
             }
-            checked
+            match simulate(live) {
+                Ok(decision) => checked.push((live, decision)),
+                Err(error) => failures.fail(on(live), error)?,
+            }
         }
-    };
+    }
     let point_in = |x: i32, y: i32, rect: RecordRect| {
         x >= rect.x
             && y >= rect.y
@@ -481,17 +705,80 @@ pub(crate) fn first_decision(
                     checked_frame.frame_id, follow.mark_id
                 ),
             };
-            return Err(admission_failed(
-                "first_decision",
-                message,
-                json!({
-                    "decision": checked_result.decision,
-                    "frame": checked_frame.frame_id,
-                    "rect": rect
-                }),
-            ));
+            let mut locus = Locus::on_step(first).with_frame(checked_frame);
+            if let Some(follow) = follow {
+                locus = locus.with_target(&follow.mark_id);
+            }
+            failures.fail(
+                locus,
+                admission_failed(
+                    "first_decision",
+                    message,
+                    json!({
+                        "decision": checked_result.decision,
+                        "frame": checked_frame.frame_id,
+                        "rect": rect
+                    }),
+                ),
+            )?;
         }
     }
+    let Some(result) = primary.filter(|_| failures.count() == start) else {
+        return Ok(FirstDecision::undecided());
+    };
+    let mut value = serde_json::to_value(&result.decision).map_err(|error| {
+        invalid(
+            "validation_failed",
+            format!("failed to encode the first decision: {error}"),
+        )
+    })?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("frame".to_string(), json!(frame.frame_id));
+    }
+    Ok(FirstDecision {
+        value,
+        warning: None,
+    })
+}
+
+/// #463 KR-1 (`contracts/lab-recording.md`, "Key steps"): the first decision of a package whose
+/// step 1 presses a key: the offline simulation on step 1's primary frame (`simulated`) presses that
+/// key under its guard (`would_press_key`, the step's operation and its key); a key has no place on
+/// the screen to judge. Anything else is a failure `failures` meets (step 1, its primary frame).
+fn key_first_decision(
+    plan: &Plan,
+    first: &PlanStep,
+    key: &RecordedKey,
+    frame: &RecordedFrame,
+    simulated: LabResult<OfflineSimulationResult>,
+    failures: &mut Failures,
+) -> LabResult<FirstDecision> {
+    let operation = plan.operation_id(first);
+    let decided = simulated.and_then(|result| {
+        let pressed = matches!(
+            &result.decision,
+            OfflineDecision::WouldPressKey { operation_label, key: pressed, .. }
+                if *operation_label == operation && pressed.as_str() == key.key
+        );
+        if pressed {
+            return Ok(result);
+        }
+        Err(admission_failed(
+            "first_decision",
+            format!(
+                "on its primary frame, step 1 must give the press of its key {} ({operation})",
+                key.key
+            ),
+            json!({"decision": result.decision, "frame": frame.frame_id}),
+        ))
+    });
+    let result = match decided {
+        Ok(result) => result,
+        Err(error) => {
+            failures.fail(Locus::on_step(first).with_frame(frame), error)?;
+            return Ok(FirstDecision::undecided());
+        }
+    };
     let mut value = serde_json::to_value(&result.decision).map_err(|error| {
         invalid(
             "validation_failed",
@@ -520,7 +807,13 @@ fn rect_holds(x: i32, y: i32, rect: RecordRect) -> bool {
 /// then the tap the offline simulation of the package makes (`simulate_contained_task_at`, the
 /// confirmation on the same frame), inside that slot's click box; an empty decision is the run's
 /// normal end with the `on_empty` key, which the simulation does not report
-/// (`offline_simulation_executed_step_invariant`).
+/// (`offline_simulation_executed_step_invariant`); #482 L1: on the select that opens each round of
+/// the loop it is the loop's end (`would_end_loop`; LAB-SELECT-B: not where the loop declares
+/// `empty_ends_run`, whose empty decision is the run's end with the key). #463 S2-1c: one frame's
+/// decision, each part read from the one before, so its first failure is the step's only one
+/// (`failures`: step 1, its primary frame). LAB-SELECT-B: the dry run hands a variable a rule
+/// gives the pressed name, and the simulation every such variable of the package its pressed name
+/// (`scan::rule_given_values`), as a run is handed its rule's value.
 fn select_first_decision(
     prepared: &PreparedContainedTask,
     plan: &Plan,
@@ -528,28 +821,36 @@ fn select_first_decision(
     select: &StepSelect,
     frame: &RecordedFrame,
     cache: &FrameCache,
+    failures: &mut Failures,
 ) -> LabResult<FirstDecision> {
     let operation = plan.operation_id(first);
     let loaded = cached(cache, frame)?;
-    let decided = decide(
+    let mut refuse = |error: LabError| -> LabResult<FirstDecision> {
+        failures.fail(Locus::on_step(first).with_frame(frame), error)?;
+        Ok(FirstDecision::undecided())
+    };
+    let decided = match decide(
         prepared,
         &operation,
         &loaded.frame,
         None,
+        &rule_value(&select.declaration),
         plan.generated_at_unix_ms,
-    )?
-    .map_err(|failure| {
-        admission_failed(
-            "first_decision",
-            format!(
-                "the dry run of step 1's select fails on its primary frame {}",
-                frame.frame_id
-            ),
-            json!({"frame": frame.frame_id, "failure": failure}),
-        )
-    })?;
+    )? {
+        Ok(decided) => decided,
+        Err(failure) => {
+            return refuse(admission_failed(
+                "first_decision",
+                format!(
+                    "the dry run of step 1's select fails on its primary frame {}",
+                    frame.frame_id
+                ),
+                json!({"frame": frame.frame_id, "failure": failure}),
+            ));
+        }
+    };
     if !decided.unread.is_empty() {
-        return Err(admission_failed(
+        return refuse(admission_failed(
             "first_decision",
             format!(
                 "on its primary frame {} a slot of step 1's select reads no known name",
@@ -566,9 +867,21 @@ fn select_first_decision(
         ));
     }
     // #463 R1 fix 1: only an empty decision is the run's normal end; any other decision that
-    // selects no slot is one the run fails on.
+    // selects no slot is one the run fails on. #482 L1: on the select that opens each round of the
+    // loop, an empty decision ends the loop, and the step after its last decides on that frame
+    // (LAB-SELECT-B: unless the loop declares `empty_ends_run`, the run's normal end below).
     let slot = match decided.kind {
         SelectDecision::Selected { slot } => slot,
+        SelectDecision::Empty if plan.empty_ends_loop(first) => {
+            return Ok(FirstDecision {
+                value: json!({
+                    "status": "would_end_loop",
+                    "operation_label": operation,
+                    "frame": frame.frame_id
+                }),
+                warning: None,
+            });
+        }
         SelectDecision::Empty => {
             return Ok(FirstDecision {
                 value: json!({
@@ -581,7 +894,7 @@ fn select_first_decision(
             });
         }
         other => {
-            return Err(admission_failed(
+            return refuse(admission_failed(
                 "first_decision",
                 format!(
                     "on its primary frame {} the select of step 1 selects no slot, and the run \
@@ -598,18 +911,26 @@ fn select_first_decision(
             format!("the dry run of step 1 selected slot {slot}, which it lacks"),
         )
     })?;
-    let result = simulate_contained_task_at(
+    // LAB-SELECT-B: with nothing a rule gives, the defaults alone, as `simulate_contained_task_at`
+    // reads them.
+    let parameters = trial_values(prepared, &super::scan::rule_given_values(plan))?;
+    let result = match simulate_contained_task_with_tables(
         prepared,
         vec![device_frame(loaded)?],
-        plan.generated_at_unix_ms,
-    )
-    .map_err(|error| {
-        admission_failed(
-            "first_decision",
-            format!("the offline simulation failed: {error}"),
-            json!({"code": error.code().as_str(), "detail": error.detail()}),
-        )
-    })?;
+        Some(plan.generated_at_unix_ms),
+        OfflineDraw::default(),
+        RunTables::default(),
+        parameters,
+    ) {
+        Ok(result) => result,
+        Err(error) => {
+            return refuse(admission_failed(
+                "first_decision",
+                format!("the offline simulation failed: {error}"),
+                json!({"code": error.code().as_str(), "detail": error.detail()}),
+            ));
+        }
+    };
     let inside = matches!(
         &result.decision,
         OfflineDecision::WouldClick {
@@ -619,7 +940,7 @@ fn select_first_decision(
         } if *operation_label == operation && rect_holds(*x, *y, rect)
     );
     if !inside {
-        return Err(admission_failed(
+        return refuse(admission_failed(
             "first_decision",
             format!(
                 "on its primary frame, step 1 must tap {operation} inside slot {slot}, the slot its \
@@ -650,10 +971,16 @@ fn select_first_decision(
 }
 
 /// #463 R1: what the cross-check of the select steps leaves: one entry per select step (its
-/// decisions on every live frame) and the steps not evaluated without an OCR model.
+/// decisions on every live frame) and the steps not evaluated without an OCR model. #463 SC-1 fix
+/// round 1: and the warnings `record_select_page_passes_after_press`, which the answers carry and
+/// the package's provenance does not. #463 PRIV-SCAN: and, one per select step in the same order,
+/// the entry a public recording's provenance records ([`public_select_record`]), built apart from
+/// the answers' entry.
 pub(crate) struct SelectChecks {
     pub(crate) selects: Vec<Value>,
+    pub(crate) records: Vec<Value>,
     pub(crate) not_evaluated: Vec<u32>,
+    pub(crate) after_press: Vec<SelectPagePassesAfterPress>,
 }
 
 /// #463 R1: a select step's frame on which the package would not choose as recorded:
@@ -692,15 +1019,32 @@ fn select_mismatch(
 /// on the frame (the page rule and the layout share it), every slot's name reads a known name, and
 /// on the primary frame the pressed name selects a slot, the slot the recorded press hit. Each
 /// frame's decisions are listed; any other frame is `record_step_self_mismatch`. Without an OCR
-/// model nothing is called and the step is undetermined.
+/// model nothing is called and the step is undetermined. #463 S2-1c: each frame's decision is one
+/// judgement, its parts read from the one before; a frame that fails it is a failure `failures`
+/// meets (the step, the frame, its page), and under `record ready` the next frame is judged. Fix
+/// round 1: a frame on which slots read no known name is one failure per such slot (the target that
+/// reads its name), so that one read lists them all. #463 SC-1: then the other way round, the
+/// step's page on the other frames its confirmation can meet and on the frames after its press,
+/// with `evaluator`, the evaluator of item 4 ([`select_page_elsewhere`]), after the step's own
+/// frames, so that a failure on those is answered first; fix round 1: the first are failures, the
+/// second the warnings it leaves (`after_press`).
 pub(crate) fn select_checks(
     prepared: &PreparedContainedTask,
     plan: &Plan,
     cache: &FrameCache,
     ocr: &LabOcr,
+    evaluator: &RecognitionEvaluator,
+    failures: &mut Failures,
 ) -> LabResult<SelectChecks> {
+    let evaluation = Evaluation {
+        plan,
+        evaluator,
+        ocr_available: ocr.ocr_provider().is_some(),
+    };
     let mut selects = Vec::new();
+    let mut records = Vec::new();
     let mut not_evaluated = Vec::new();
+    let mut after_press = Vec::new();
     for (step, select) in plan.select_steps() {
         let spec = &select.declaration;
         let operation = plan.operation_id(step);
@@ -711,21 +1055,67 @@ pub(crate) fn select_checks(
             "layout": plan.select_layout_id(step),
             "wanted": spec.wanted,
             "pressed": spec.pressed_name(),
-            "on_empty_key": on_empty_key(&plan.task_id, spec)
+            // #463 S2-9b: `null` for a select that declares no `on_empty` (#482 L1: the one whose
+            // empty decision ends the loop it opens among them).
+            "on_empty_key": empty_end_key(&plan.task_id, spec, plan.empty_ends_loop(step))
         });
         if ocr.ocr_provider().is_none() {
             not_evaluated.push(step.number);
-            item["frames"] = json!(
+            let undetermined = json!(
                 step.live_frames()
                     .iter()
                     .map(|frame| json!({"frame_id": frame.frame_id, "result": "undetermined"}))
                     .collect::<Vec<_>>()
             );
+            records.push(public_select_record(
+                (plan, step, spec),
+                &operation,
+                undetermined.clone(),
+                None,
+            ));
+            item["frames"] = undetermined;
             selects.push(item);
             continue;
         }
-        let override_document = (spec.pressed_name() != spec.wanted.default)
+        // #463 S2-9a: a scrolling select is checked on its own frames and on the screens of its
+        // demonstration, with the kernel's offline entry over them.
+        if let Some(scan) = &select.scan {
+            let scanned = super::scan::scan_select_checks(
+                prepared,
+                plan,
+                (step, select, scan),
+                cache,
+                failures,
+                &mut item,
+            )?;
+            after_press.extend(select_page_elsewhere(
+                plan,
+                step,
+                &evaluation,
+                cache,
+                failures,
+            )?);
+            records.push(public_select_record(
+                (plan, step, spec),
+                &operation,
+                scanned.frames,
+                Some(scanned.scan),
+            ));
+            selects.push(item);
+            continue;
+        }
+        let override_document = (!spec.keeps_pressed_alone())
             .then(|| select_policy_document(plan, step, spec, spec.pressed_name()));
+        // #482 S1: the pressed name's constant policy without the checks' gates, by which the
+        // slot the demonstration pressed is found before a press is executed.
+        let unchecked = (!spec.checks.is_empty()).then(|| {
+            without_check_gates(&select_policy_document(
+                plan,
+                step,
+                spec,
+                spec.pressed_name(),
+            ))
+        });
         let executed = step
             .step
             .click
@@ -733,45 +1123,94 @@ pub(crate) fn select_checks(
             .filter(|click| click.executed())
             .and_then(|click| click.execution.as_ref())
             .map(|execution| execution.point);
+        // LAB-SELECT-B: a variable a rule gives is tried at the pressed name.
+        let given = rule_value(spec);
         let mut frames = Vec::new();
         for frame in step.live_frames() {
             let loaded = cached(cache, frame)?;
+            let on = || Locus {
+                page: step.page.clone(),
+                ..Locus::on_step(step).with_frame(frame)
+            };
+            // The kernel's dry run: a decision, or the frame's `self_test_error`.
             let run = |document: Option<&Value>| {
                 decide(
                     prepared,
                     &operation,
                     &loaded.frame,
                     document,
+                    &given,
                     plan.generated_at_unix_ms,
                 )
-                .and_then(|decided| {
+                .map(|decided| {
                     decided.map_err(|failure| {
                         select_mismatch(step, frame, SELF_TEST_ERROR, json!({"failure": failure}))
                     })
                 })
             };
-            let default = run(None)?;
-            if let Some((slot, cause)) = default.unread.first() {
-                return Err(select_mismatch(
-                    step,
-                    frame,
-                    NAME_UNREAD,
-                    json!({"slot": slot, "cause": cause, "default": default.kind}),
-                ));
+            let default = match run(None)? {
+                Ok(default) => default,
+                Err(mismatch) => {
+                    failures.fail(on(), mismatch)?;
+                    continue;
+                }
+            };
+            // Fix round 1: every slot of the frame whose name reads no known name, each about the
+            // target that reads it; `record stop` answers the first, as before.
+            if !default.unread.is_empty() {
+                for (slot, cause) in &default.unread {
+                    failures.fail(
+                        on().with_target(&plan.select_slot_target_id(step, *slot as usize)),
+                        // #463 SEL-GRID G2: with what the slot's read saw.
+                        select_mismatch(
+                            step,
+                            frame,
+                            NAME_UNREAD,
+                            default.with_blocks(
+                                json!({"slot": slot, "cause": cause, "default": default.kind}),
+                                *slot,
+                            ),
+                        ),
+                    )?;
+                }
+                continue;
             }
             let pressed = match &override_document {
                 None => default.kind,
-                Some(document) => run(Some(document))?.kind,
+                Some(document) => match run(Some(document))? {
+                    Ok(decided) => decided.kind,
+                    Err(mismatch) => {
+                        failures.fail(on(), mismatch)?;
+                        continue;
+                    }
+                },
             };
             if frame.role == "primary" {
-                let slot = pressed.slot().ok_or_else(|| {
-                    select_mismatch(
-                        step,
-                        frame,
-                        PRESSED_ABSENT,
-                        json!({"pressed": spec.pressed_name(), "decision": pressed}),
-                    )
-                })?;
+                // #482 S1: the slot the demonstration pressed passes every check of the select.
+                let bare = || -> LabResult<Option<u32>> {
+                    let Some(document) = unchecked.as_ref() else {
+                        return Ok(None);
+                    };
+                    Ok(run(Some(document))?
+                        .ok()
+                        .and_then(|decided| decided.kind.slot()))
+                };
+                if let Some(detail) = demonstrated_failure(spec, &default, executed, bare)? {
+                    failures.fail(on(), select_mismatch(step, frame, CHECK_FAILED, detail))?;
+                    continue;
+                }
+                let Some(slot) = pressed.slot() else {
+                    failures.fail(
+                        on(),
+                        select_mismatch(
+                            step,
+                            frame,
+                            PRESSED_ABSENT,
+                            json!({"pressed": spec.pressed_name(), "decision": pressed}),
+                        ),
+                    )?;
+                    continue;
+                };
                 if let Some(point) = executed {
                     let rect = default.clicks.get(&slot).copied().ok_or_else(|| {
                         invalid(
@@ -780,29 +1219,519 @@ pub(crate) fn select_checks(
                         )
                     })?;
                     if !rect_holds(point.x, point.y, rect) {
-                        return Err(select_mismatch(
-                            step,
-                            frame,
-                            PRESS_MISMATCH,
-                            json!({"slot": slot, "click_rect": rect, "point": point}),
-                        ));
+                        failures.fail(
+                            on(),
+                            select_mismatch(
+                                step,
+                                frame,
+                                PRESS_MISMATCH,
+                                json!({"slot": slot, "click_rect": rect, "point": point}),
+                            ),
+                        )?;
+                        continue;
                     }
                 }
             }
             // #463 R1 fix 1: each decision by its kind, as at mark time.
-            frames.push(json!(SelectFrameDecision {
+            frames.push(SelectFrameDecision {
                 frame_id: frame.frame_id.clone(),
                 pressed,
                 default: default.kind,
-            }));
+                // #482 S1: each slot's checks on the frame.
+                checks: slot_verdicts(spec, &default),
+            });
         }
+        records.push(public_select_record(
+            (plan, step, spec),
+            &operation,
+            public_frames(&frames),
+            None,
+        ));
         item["frames"] = json!(frames);
+        after_press.extend(select_page_elsewhere(
+            plan,
+            step,
+            &evaluation,
+            cache,
+            failures,
+        )?);
         selects.push(item);
     }
     Ok(SelectChecks {
         selects,
+        records,
         not_evaluated,
+        after_press,
     })
+}
+
+/// #463 PRIV-SCAN (`contracts/lab-recording.md`, "What a public recording records of a select"):
+/// the entry of the select step `step` (its declaration `spec`, its operation `operation`) that a
+/// public recording's provenance records: a new object of the named members only, built here and
+/// never from the answers' entry: the step and its serial number, its operation and layout, the
+/// wanted value (fix round 1: its `name` and `default`, each named; #463 SEL-F: of a fixed select
+/// its `name` and `fixed`, [`public_wanted`]), the pressed name, the
+/// `on_empty` key, `frames`, the decisions on its own live frames as [`public_frames`] gives them
+/// (or each frame undetermined), and, of a scrolling select, `scan`, what
+/// [`super::scan::ScanRecord`] keeps of it. A member the answers' entry has or gains is in it only
+/// when it is named here; no value in it is serialized from a type whose members are not named.
+fn public_select_record(
+    (plan, step, spec): (&Plan, &PlanStep, &SelectSpec),
+    operation: &str,
+    frames: Value,
+    scan: Option<Value>,
+) -> Value {
+    let mut record = json!({
+        "step": step.number,
+        "record_index": step.step.index,
+        "op": operation,
+        "layout": plan.select_layout_id(step),
+        "wanted": public_wanted(&spec.wanted),
+        "pressed": spec.pressed_name(),
+        "on_empty_key": empty_end_key(&plan.task_id, spec, plan.empty_ends_loop(step)),
+        "frames": frames
+    });
+    if let Some(scan) = scan {
+        record["scan"] = scan;
+    }
+    record
+}
+
+/// #463 PRIV-SCAN fix round 1, #463 SEL-F: the wanted value as a public recording records it, of
+/// named members only: `{name, default}`, or of a select the package fixes `{name, fixed}`, the
+/// names the package declares; LAB-SELECT-B: of a select whose variable a rule gives `{name,
+/// given_by: "rule"}`.
+fn public_wanted(wanted: &SelectWantedSpec) -> Value {
+    match &wanted.fixed {
+        Some(fixed) => json!({"name": wanted.name, "fixed": fixed}),
+        None if wanted.rule_given() => json!({"name": wanted.name, "given_by": "rule"}),
+        None => json!({"name": wanted.name, "default": wanted.default}),
+    }
+}
+
+/// #463 PRIV-SCAN fix round 1 (`contracts/lab-recording.md`, "What a public recording records of a
+/// select"): the decisions on a select step's own live frames as a public recording records them,
+/// each of named members only: the frame's id and, for the pressed name and for the default, the
+/// decision's kind alone (`{result}`). Never the row a `selected` decision chose (`slot`, the row's
+/// index on the pressed screen, which, pressed on a scrolling list's first screen, is the pressed
+/// name's position in the list).
+pub(crate) fn public_frames(decisions: &[SelectFrameDecision]) -> Value {
+    Value::Array(
+        decisions
+            .iter()
+            .map(|decision| {
+                json!({
+                    "frame_id": decision.frame_id,
+                    "pressed": {"result": decision_kind(decision.pressed)},
+                    "default": {"result": decision_kind(decision.default)}
+                })
+            })
+            .collect(),
+    )
+}
+
+/// #463 PRIV-SCAN fix round 1: the mark-time self-test of a select step as a public recording's
+/// provenance records it in the step's entry (`steps[].select.self_test`), of named members only:
+/// its status, its reason when it has one, and its decisions as [`public_frames`] gives them.
+pub(crate) fn public_self_test(test: &SelectSelfTest) -> Value {
+    let mut kept = json!({"status": test.status.as_str()});
+    if let Some(reason) = &test.reason {
+        kept["reason"] = json!(reason);
+    }
+    kept["frames"] = public_frames(&test.frames);
+    kept
+}
+
+/// #463 PRIV-SCAN fix round 1: the word of a decision's kind, the tag its JSON carries, each kind
+/// named, so that a member a kind carries or gains never reaches a public record.
+fn decision_kind(decision: SelectDecision) -> &'static str {
+    match decision {
+        SelectDecision::Selected { .. } => "selected",
+        SelectDecision::Empty => "empty",
+        SelectDecision::Ambiguous => "ambiguous",
+        SelectDecision::Insufficient => "insufficient",
+        SelectDecision::Blocked => "blocked",
+        SelectDecision::Unknown => "unknown",
+    }
+}
+
+/// #463 SC-1: where a page of the package comes from, or whose frame a frame is: a step's own (its
+/// package number and serial number), its page transition's (`transition`), or an ending's (its
+/// outcome key).
+#[derive(Clone, Copy)]
+enum SelectPageOwner<'p> {
+    Step {
+        step: &'p PlanStep,
+        transition: bool,
+    },
+    Ending(&'p PlanEnding),
+}
+
+impl SelectPageOwner<'_> {
+    /// The owner's members under `prefix` in a refusal's details: `<prefix>_step`,
+    /// `<prefix>_record_index` and `<prefix>_transition`, or `<prefix>_outcome_key`.
+    fn put(self, prefix: &str, details: &mut Map<String, Value>) {
+        match self {
+            Self::Step { step, transition } => {
+                details.insert(format!("{prefix}_step"), json!(step.number));
+                details.insert(format!("{prefix}_record_index"), json!(step.step.index));
+                details.insert(format!("{prefix}_transition"), json!(transition));
+            }
+            Self::Ending(ending) => {
+                details.insert(
+                    format!("{prefix}_outcome_key"),
+                    json!(ending.ending.outcome_key),
+                );
+            }
+        }
+    }
+
+    /// How the refusal's text names the owner.
+    fn named(self) -> String {
+        match self {
+            Self::Step {
+                step,
+                transition: false,
+            } => format!("step {}", step.step.index),
+            Self::Step {
+                step,
+                transition: true,
+            } => format!("the page transition of step {}", step.step.index),
+            Self::Ending(ending) => format!("the ending '{}'", ending.ending.outcome_key),
+        }
+    }
+
+    /// Fix round 1: the owner's members in a warning ([`SelectPagePassesAfterPress`]).
+    fn at(self) -> OwnerAt {
+        match self {
+            Self::Step { step, transition } => OwnerAt {
+                step: Some(step.number),
+                record_index: Some(step.step.index),
+                transition: Some(transition),
+                outcome_key: None,
+            },
+            Self::Ending(ending) => OwnerAt {
+                outcome_key: Some(ending.ending.outcome_key.clone()),
+                ..OwnerAt::default()
+            },
+        }
+    }
+}
+
+/// #463 SC-1 fix round 1: a step's number in the package, its serial number and whether it is its
+/// page transition's, or an ending's outcome key ([`SelectPageOwner::at`]).
+#[derive(Default)]
+struct OwnerAt {
+    step: Option<u32>,
+    record_index: Option<u32>,
+    transition: Option<bool>,
+    outcome_key: Option<String>,
+}
+
+/// #463 SC-1: a page of the package other than the select step's, with the marks it requires and
+/// forbids and whose it is.
+#[derive(Clone, Copy)]
+struct OtherPage<'p> {
+    page: &'p str,
+    required: &'p [String],
+    forbidden: &'p [String],
+    owner: SelectPageOwner<'p>,
+}
+
+/// #463 SC-1 fix round 1 (`contracts/lab-recording.md`, "Self-checks", item 8): the warning
+/// `record_select_page_passes_after_press`. On the frames `frames` of a screen after the press of
+/// the select step (`step`, its number in the package; `record_index`, its serial number, which
+/// `record mark --step` and `record review` take), the select step's page `page` passes, and so does
+/// the page `other_page` of the package. Whose the frames are: a step's (`frame_step`,
+/// `frame_record_index`, and `frame_transition`, whether they are the frames of that step's page
+/// transition) or an ending's (`frame_outcome_key`); whose the other page is, the same way
+/// (`other_step`, `other_record_index`, `other_transition`, or `other_outcome_key`); `after_press`,
+/// that the frames come after the select step's press. Fix round 2 (the coordinator's ruling): one
+/// warning for each select step, owner of the frames and other page, as `arrival_unconfirmed` and
+/// `record_optional_step_ambiguous` carry theirs: `frames` is every frame of that owner the two
+/// pages pass on, in the order the owner holds them, none left out. The fact only: it refuses
+/// nothing, changes no exit status and is never written into the package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SelectPagePassesAfterPress {
+    /// `record_select_page_passes_after_press`.
+    pub code: String,
+    pub step: u32,
+    pub record_index: u32,
+    pub page: String,
+    pub frames: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_step: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_record_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_transition: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_outcome_key: Option<String>,
+    pub other_page: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_step: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_record_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_transition: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_outcome_key: Option<String>,
+    pub after_press: bool,
+}
+
+/// #463 SC-1 fix round 1: the warning of the select step `step`'s page `page` passing on the frames
+/// `frames` of `frame_owner`, after its press, beside the page `other` (fix round 2: every such
+/// frame of that owner, by its id).
+fn select_page_after_press(
+    step: &PlanStep,
+    page: &str,
+    (frames, frame_owner): (Vec<String>, SelectPageOwner<'_>),
+    other: OtherPage<'_>,
+) -> SelectPagePassesAfterPress {
+    let at = frame_owner.at();
+    let of = other.owner.at();
+    SelectPagePassesAfterPress {
+        code: LabCode::RecordSelectPagePassesAfterPress
+            .as_str()
+            .to_owned(),
+        step: step.number,
+        record_index: step.step.index,
+        page: page.to_owned(),
+        frames,
+        frame_step: at.step,
+        frame_record_index: at.record_index,
+        frame_transition: at.transition,
+        frame_outcome_key: at.outcome_key,
+        other_page: other.page.to_owned(),
+        other_step: of.step,
+        other_record_index: of.record_index,
+        other_transition: of.transition,
+        other_outcome_key: of.outcome_key,
+        after_press: true,
+    }
+}
+
+/// #463 SC-1: the select step `step`'s page `page` passes on the frame `frame` of `frame_owner`,
+/// and so does the page `other_page` of `page_owner`: `record_step_self_mismatch` with `reason`
+/// `select_page_passes_on_other_frame`, naming the select step, the frame and whose it is, and both
+/// pages and whose the other is.
+fn select_page_passes(
+    step: &PlanStep,
+    page: &str,
+    (frame, frame_owner): (&RecordedFrame, SelectPageOwner<'_>),
+    (other_page, page_owner): (&str, SelectPageOwner<'_>),
+) -> LabError {
+    let mut details = Map::new();
+    details.insert("step".to_string(), json!(step.number));
+    details.insert("record_index".to_string(), json!(step.step.index));
+    details.insert("frame_id".to_string(), json!(frame.frame_id));
+    details.insert("reason".to_string(), json!(PAGE_PASSES_ON_OTHER_FRAME));
+    details.insert("page".to_string(), json!(page));
+    details.insert("other_page".to_string(), json!(other_page));
+    page_owner.put("other", &mut details);
+    frame_owner.put("frame", &mut details);
+    with_details(
+        blocked(
+            "record_step_self_mismatch",
+            format!(
+                "the page {page} of the select of step {} passes on frame {} of {}, and so does \
+                 the page {other_page} of {}: the run's select confirms that one page of the \
+                 package alone is on its screen, and on such a screen it would see two",
+                step.step.index,
+                frame.frame_id,
+                frame_owner.named(),
+                page_owner.named()
+            ),
+        ),
+        Value::Object(details),
+    )
+}
+
+/// #463 SC-1, self-check item 8 the other way round (`contracts/lab-recording.md`, "Self-checks"):
+/// the page of the select step `step`, with `evaluation` (the evaluator of item 4), against every
+/// other page of the package (every other step's, every page transition's, the step's own among
+/// them, and every ending's; #482 L1: not the page the step after the loop's last takes where the
+/// select opens the loop, its own page). Fix round 1, the coordinator's ruling after the review:
+/// the run's select confirms, before its press, on a fresh frame that exactly one page of the
+/// whole package is recognised there; that frame shows the step's own screen, or, taken on arrival
+/// before the screen changed, the screen left after the press of the step before it, never a
+/// screen after the select step's own press. So:
+/// - on the frames of the step before it (the nearest step before it that is not optional, as item
+///   7a's `previous`: its page transition's frames when it has one, else its own; the optional steps
+///   between are item 7b's), each other page that matches where the step's page matches is a
+///   failure `failures` meets ([`select_page_passes`]; the select step, that frame, its page), and
+///   under `record ready` the next is judged;
+/// - on the frames after its press (every later step's own and its page transition's, and every
+///   ending's), each such page is the warning `record_select_page_passes_after_press`
+///   ([`select_page_after_press`]), returned, never a failure; fix round 2: one warning for each
+///   owner of the frames (a later step, a later step's page transition, an ending) and other page,
+///   naming every frame of that owner the two pass on;
+/// - the frames of the step's own page transition, and every earlier frame, are judged neither way.
+///
+/// A page the evaluation cannot decide there (OCR without a model; item 8 calls this with a model
+/// only) is neither.
+fn select_page_elsewhere(
+    plan: &Plan,
+    step: &PlanStep,
+    evaluation: &Evaluation<'_>,
+    cache: &FrameCache,
+    failures: &mut Failures,
+) -> LabResult<Vec<SelectPagePassesAfterPress>> {
+    let page = step.page_id()?;
+    let index = step.step.index;
+    let position = plan
+        .steps
+        .iter()
+        .position(|other| other.step.index == index)
+        .ok_or_else(|| {
+            invalid(
+                "validation_failed",
+                format!("the select step {index} is no step of the package"),
+            )
+        })?;
+    // A page transition's page and an ending's forbid nothing.
+    let none: &[String] = &[];
+    let mut pages = Vec::new();
+    for (at, other) in plan.steps.iter().enumerate() {
+        // #482 L1: the step after the loop's last takes the page of the loop's first step; where
+        // this select opens the loop, that page is its own, not another.
+        if let Some(other_page) = other
+            .page
+            .as_deref()
+            .filter(|_| other.step.index != index)
+            .filter(|other_page| !plan.takes_loop_page(at) || *other_page != page)
+        {
+            pages.push(OtherPage {
+                page: other_page,
+                required: &other.required,
+                forbidden: &other.forbidden,
+                owner: SelectPageOwner::Step {
+                    step: other,
+                    transition: false,
+                },
+            });
+        }
+        if let Some(transition_page) = &other.transition_page {
+            pages.push(OtherPage {
+                page: transition_page,
+                required: &other.transition_required,
+                forbidden: none,
+                owner: SelectPageOwner::Step {
+                    step: other,
+                    transition: true,
+                },
+            });
+        }
+    }
+    for ending in &plan.endings {
+        pages.push(OtherPage {
+            page: &ending.page,
+            required: &ending.required,
+            forbidden: none,
+            owner: SelectPageOwner::Ending(ending),
+        });
+    }
+    // The frames the confirmation can meet besides the step's own: the step before it's.
+    let mut before = Vec::new();
+    if let Some(previous) = plan.steps[..position]
+        .iter()
+        .rfind(|other| other.settle_ms().is_none())
+    {
+        let transition = previous.transition_page.is_some();
+        let owner = SelectPageOwner::Step {
+            step: previous,
+            transition,
+        };
+        let frames = if transition {
+            previous.transition_live_frames()
+        } else {
+            previous.live_frames()
+        };
+        before.extend(frames.into_iter().map(|frame| (frame, owner)));
+    }
+    // The frames after its press, which it never meets in the same run, by whose they are (fix
+    // round 2): every later step's own, its page transition's, every ending's.
+    let mut after = Vec::new();
+    for later in &plan.steps[position + 1..] {
+        after.push((
+            SelectPageOwner::Step {
+                step: later,
+                transition: false,
+            },
+            later.live_frames(),
+        ));
+        after.push((
+            SelectPageOwner::Step {
+                step: later,
+                transition: true,
+            },
+            later.transition_live_frames(),
+        ));
+    }
+    for ending in &plan.endings {
+        after.push((SelectPageOwner::Ending(ending), ending.live_frames()));
+    }
+    for (frame, frame_owner) in before {
+        for at in beside_select_page(step, &pages, frame, evaluation, cache)? {
+            let other = pages[at];
+            failures.fail(
+                Locus::on_step(step).with_frame(frame).with_page(page),
+                select_page_passes(step, page, (frame, frame_owner), (other.page, other.owner)),
+            )?;
+        }
+    }
+    // Fix round 2 (the coordinator's ruling): one warning for each owner of the frames and other
+    // page, with every frame of that owner on which the two pass, in the owner's order; the
+    // warnings in the order of the owners, then of the other pages in `pages`.
+    let mut warnings = Vec::new();
+    for (frame_owner, frames) in after {
+        let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for frame in frames {
+            for at in beside_select_page(step, &pages, frame, evaluation, cache)? {
+                found.entry(at).or_default().push(frame.frame_id.clone());
+            }
+        }
+        for (at, frame_ids) in found {
+            warnings.push(select_page_after_press(
+                step,
+                page,
+                (frame_ids, frame_owner),
+                pages[at],
+            ));
+        }
+    }
+    Ok(warnings)
+}
+
+/// #463 SC-1: the positions in `pages` of the pages that match on `frame` beside the page of the
+/// select step `step`, with `evaluation`, in their order; none when the step's page does not match
+/// there.
+fn beside_select_page(
+    step: &PlanStep,
+    pages: &[OtherPage<'_>],
+    frame: &RecordedFrame,
+    evaluation: &Evaluation<'_>,
+    cache: &FrameCache,
+) -> LabResult<Vec<usize>> {
+    let scene = &cached(cache, frame)?.scene;
+    if evaluation
+        .page(scene, &step.required, &step.forbidden)?
+        .verdict
+        != PageVerdict::Match
+    {
+        return Ok(Vec::new());
+    }
+    let mut matched = Vec::new();
+    for (at, other) in pages.iter().enumerate() {
+        if evaluation
+            .page(scene, other.required, other.forbidden)?
+            .verdict
+            == PageVerdict::Match
+        {
+            matched.push(at);
+        }
+    }
+    Ok(matched)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -835,6 +1764,93 @@ struct PageResult {
     /// Workflow #390 LAB-2: the forbidden marks that pass.
     forbidden_passed: Vec<String>,
     margins: Vec<(String, f64)>,
+    /// #463 RM-1: whether a target the page names was undetermined (OCR without a model).
+    undetermined: bool,
+    /// #463 RM-1: each template mark the page names, required or forbidden, with its verdict and
+    /// its score.
+    templates: Vec<MarkScore>,
+}
+
+/// #463 RM-1: a template mark a page names on one frame: its id, whether the page forbids it,
+/// whether it passed, and its score and threshold.
+struct MarkScore {
+    id: String,
+    forbidden: bool,
+    passed: bool,
+    score: TemplateScore,
+}
+
+impl PageResult {
+    /// #463 RM-1: on a frame the page does not match, the one template mark its not matching rests
+    /// on: nothing else of the page fails or is undetermined there, no forbidden mark passes, and
+    /// the one required mark that fails is a template whose score lies below its threshold. `None`
+    /// on any other frame, where no single template tells the page from the screen.
+    fn held_apart_by(&self) -> Option<&MarkScore> {
+        if self.verdict != PageVerdict::NoMatch
+            || self.undetermined
+            || !self.forbidden_passed.is_empty()
+        {
+            return None;
+        }
+        let [only] = self.failed.as_slice() else {
+            return None;
+        };
+        self.templates
+            .iter()
+            .find(|mark| !mark.forbidden && mark.id == *only && !mark.score.at_or_above())
+    }
+}
+
+/// #463 RM-1: what the template marks of one page gave on the page's own frames: per mark it
+/// requires that passes there, and per mark it forbids that misses there, the score nearest its
+/// threshold.
+#[derive(Default)]
+struct OwnNearest {
+    passes: Nearest,
+    misses: Nearest,
+}
+
+impl OwnNearest {
+    /// The page's result on its own frame `frame`.
+    fn note(&mut self, result: &PageResult, frame: &RecordedFrame) {
+        for mark in &result.templates {
+            match (mark.forbidden, mark.passed, mark.score.at_or_above()) {
+                (false, true, true) => self.passes.note(&mark.id, frame, mark.score),
+                (true, false, false) => self.misses.note(&mark.id, frame, mark.score),
+                _ => {}
+            }
+        }
+    }
+
+    /// The warnings of the page at `at`: its required marks that pass and its forbidden marks that
+    /// miss by less than `bound`, judged by `record_step_self_mismatch`.
+    fn warnings(&self, bound: f64, at: &NearThresholdAt) -> Vec<TemplateNearThreshold> {
+        let mut warnings =
+            self.passes
+                .within(bound, TemplateThresholdSide::Passes, SELF_MISMATCH, at);
+        warnings.extend(self.misses.within(
+            bound,
+            TemplateThresholdSide::Misses,
+            SELF_MISMATCH,
+            at,
+        ));
+        warnings
+    }
+}
+
+/// #463 RM-1: the checks a warning `record_template_near_threshold` names, by the code each answers
+/// when its judgement fails (as `optional_ambiguity_not_evaluated` names its check).
+const SELF_MISMATCH: &str = "record_step_self_mismatch";
+const ARRIVAL_UNCONFIRMED: &str = "arrival_unconfirmed";
+const OPTIONAL_AMBIGUOUS: &str = "record_optional_step_ambiguous";
+const SKIP_TARGET_INSENSITIVE: &str = "record_optional_skip_target_insensitive";
+
+/// What one target gave on a scene: its verdict, its margin ([`evaluation_margin`]) and (#463 RM-1)
+/// a template's score and threshold.
+struct TargetResult {
+    verdict: Verdict,
+    margin: Option<f64>,
+    template: Option<TemplateScore>,
 }
 
 /// The margin of a target evaluation: score minus threshold, color distance limit minus
@@ -862,18 +1878,23 @@ struct Evaluation<'a> {
 }
 
 impl Evaluation<'_> {
-    fn target(&self, scene: &Scene, id: &str) -> LabResult<(Verdict, Option<f64>)> {
+    fn target(&self, scene: &Scene, id: &str) -> LabResult<TargetResult> {
         let mark = self.plan.mark(id)?;
+        let derived = |verdict| TargetResult {
+            verdict,
+            margin: None,
+            template: None,
+        };
         match mark.family {
             // #411 Lab B-9: a value test reads OCR; with a model the admitted evaluator evaluates
             // it below, as any other target.
             MarkFamily::Ocr | MarkFamily::ValueTest if !self.ocr_available => {
-                Ok((Verdict::Undetermined, None))
+                Ok(derived(Verdict::Undetermined))
             }
             MarkFamily::Check => {
                 let mut members = Vec::new();
                 for member in mark.check_members() {
-                    members.push(self.target(scene, member)?.0);
+                    members.push(self.target(scene, member)?.verdict);
                 }
                 let verdict = if mark.all_of.is_some() {
                     if members.contains(&Verdict::Failed) {
@@ -890,7 +1911,7 @@ impl Evaluation<'_> {
                 } else {
                     Verdict::Undetermined
                 };
-                Ok((verdict, None))
+                Ok(derived(verdict))
             }
             _ => {
                 // Workflow #390 LAB-2: a template that anchors a page is its `page/` target.
@@ -910,7 +1931,14 @@ impl Evaluation<'_> {
                 } else {
                     Verdict::Failed
                 };
-                Ok((verdict, evaluation_margin(&evaluation)))
+                Ok(TargetResult {
+                    verdict,
+                    margin: evaluation_margin(&evaluation),
+                    template: evaluation.template.as_ref().map(|template| TemplateScore {
+                        score: template.score,
+                        threshold: template.threshold,
+                    }),
+                })
             }
         }
     }
@@ -928,22 +1956,40 @@ impl Evaluation<'_> {
         let mut forbidden_passed = Vec::new();
         let mut undetermined = false;
         let mut margins = Vec::new();
+        let mut templates = Vec::new();
         for id in required {
-            let (verdict, margin) = self.target(scene, id)?;
-            match verdict {
+            let result = self.target(scene, id)?;
+            match result.verdict {
                 Verdict::Passed => {}
                 Verdict::Failed => failed.push(id.clone()),
                 Verdict::Undetermined => undetermined = true,
             }
-            if let Some(margin) = margin {
+            if let Some(margin) = result.margin {
                 margins.push((self.plan.target_id(id), margin));
+            }
+            if let Some(score) = result.template {
+                templates.push(MarkScore {
+                    id: id.clone(),
+                    forbidden: false,
+                    passed: result.verdict == Verdict::Passed,
+                    score,
+                });
             }
         }
         for id in forbidden {
-            match self.target(scene, id)?.0 {
+            let result = self.target(scene, id)?;
+            match result.verdict {
                 Verdict::Passed => forbidden_passed.push(id.clone()),
                 Verdict::Failed => {}
                 Verdict::Undetermined => undetermined = true,
+            }
+            if let Some(score) = result.template {
+                templates.push(MarkScore {
+                    id: id.clone(),
+                    forbidden: true,
+                    passed: result.verdict == Verdict::Passed,
+                    score,
+                });
             }
         }
         let verdict = if !failed.is_empty() || !forbidden_passed.is_empty() {
@@ -958,6 +2004,8 @@ impl Evaluation<'_> {
             failed,
             forbidden_passed,
             margins,
+            undetermined,
+            templates,
         })
     }
 
@@ -981,7 +2029,9 @@ impl Evaluation<'_> {
     }
 }
 
-/// The cross-check results the output and the package provenance carry.
+/// The cross-check results the output and the package provenance carry. #463 S2-1c: empty
+/// (`Default`) once `record ready` collected a failure of the cross-check, when nothing reads them.
+#[derive(Default)]
 pub(crate) struct CrossCheck {
     pub(crate) warnings: Vec<Value>,
     pub(crate) arrival_by_time_window: Vec<u32>,
@@ -990,6 +2040,10 @@ pub(crate) struct CrossCheck {
     /// Workflow #339 section 4.7c: an optional step (index into `Plan::steps`) and the earlier
     /// step of its run recorded for the same pop-up.
     pub(crate) same_as: BTreeMap<usize, usize>,
+    /// #463 RM-1: the warnings `record_template_near_threshold` of the pages on their own frames,
+    /// the arrival gates and the optional steps, answered beside `warnings` and never written into
+    /// the package's provenance.
+    pub(crate) near_threshold: Vec<TemplateNearThreshold>,
 }
 
 const ARRIVAL_MESSAGE: &str = "Arrival unconfirmed: the screen the run waits for after this \
@@ -1136,27 +2190,80 @@ fn guard_mismatch(
     )
 }
 
-/// The frames a page matches on and the frames it is undetermined on.
+/// LINEAR-IDENTITY: on one of its step's own frames, the mark `mark_id` of `step` that reads the
+/// choice of the select step `chooser` back reads another name than the one it pressed, or none
+/// (`detail`: `identity_state`, `expected_identity`, `observed_identity` and `read`, as
+/// [`read_against`] gives them). As the cross-check's other details, `step` and `select_step` are
+/// the steps' numbers in the package, `record_index` and `select_record_index` their serial numbers.
+fn identity_mismatch(
+    (step, chooser): (&PlanStep, &PlanStep),
+    mark_id: &str,
+    frame: &RecordedFrame,
+    detail: Value,
+) -> LabError {
+    let mut details = json!({
+        "step": step.number,
+        "record_index": step.step.index,
+        "mark_id": mark_id,
+        "frame_id": frame.frame_id,
+        "select_step": chooser.number,
+        "select_record_index": chooser.step.index,
+        "reason": IDENTITY_MISMATCH
+    });
+    if let (Some(object), Some(extra)) = (details.as_object_mut(), detail.as_object()) {
+        for (key, value) in extra {
+            object.insert(key.clone(), value.clone());
+        }
+    }
+    with_details(
+        blocked(
+            "record_step_self_mismatch",
+            format!(
+                "the mark '{mark_id}' of step {} does not read, on its own frame {}, the name step \
+                 {} pressed",
+                step.step.index, frame.frame_id, chooser.step.index
+            ),
+        ),
+        details,
+    )
+}
+
+/// What a page gave on the frames of a screen it must not pass on: the frames it matches on, the
+/// frames it is undetermined on and (#463 RM-1), over the frames it does not match on because one
+/// template mark it requires alone fails there ([`PageResult::held_apart_by`]), that mark's score
+/// nearest its threshold.
+struct OnFrames {
+    matched: Vec<String>,
+    undetermined: Vec<String>,
+    held: Nearest,
+}
+
+/// The page of `required` and `forbidden` on `frames`.
 fn page_on_frames(
     evaluation: &Evaluation<'_>,
     cache: &FrameCache,
     required: &[String],
     forbidden: &[String],
     frames: &[&RecordedFrame],
-) -> LabResult<(Vec<String>, Vec<String>)> {
-    let mut matched = Vec::new();
-    let mut undetermined = Vec::new();
+) -> LabResult<OnFrames> {
+    let mut on = OnFrames {
+        matched: Vec::new(),
+        undetermined: Vec::new(),
+        held: Nearest::default(),
+    };
     for frame in frames {
-        match evaluation
-            .page(&cached(cache, frame)?.scene, required, forbidden)?
-            .verdict
-        {
-            PageVerdict::Match => matched.push(frame.frame_id.clone()),
-            PageVerdict::Undetermined => undetermined.push(frame.frame_id.clone()),
-            PageVerdict::NoMatch => {}
+        let result = evaluation.page(&cached(cache, frame)?.scene, required, forbidden)?;
+        match result.verdict {
+            PageVerdict::Match => on.matched.push(frame.frame_id.clone()),
+            PageVerdict::Undetermined => on.undetermined.push(frame.frame_id.clone()),
+            PageVerdict::NoMatch => {
+                if let Some(mark) = result.held_apart_by() {
+                    on.held.note(&mark.id, frame, mark.score);
+                }
+            }
         }
     }
-    Ok((matched, undetermined))
+    Ok(on)
 }
 
 /// What the optional-step checks leave when none refuses.
@@ -1168,6 +2275,9 @@ struct OptionalChecks {
     /// The skip target on each member's frames (`distinct` or `not_evaluated`), by step index.
     member_gates: BTreeMap<usize, &'static str>,
     partial: bool,
+    /// #463 RM-1: the template marks that tell an optional page, or the skip target, from a screen
+    /// it must not pass on by less than the bound.
+    near: Vec<TemplateNearThreshold>,
 }
 
 /// The screen a run may show when an optional page is absent (section 4.7a).
@@ -1197,9 +2307,10 @@ impl Against {
                 "on every run without the pop-up this step's click would be executed on that \
                  page"
             }
+            // #463 KR-1 fix round 1: the effect, a different click or a key on another page.
             Self::OtherOptional => {
                 "when only that pop-up appears it would be taken for this one and this step's \
-                 different click executed on it"
+                 effect executed on it"
             }
         }
     }
@@ -1232,8 +2343,11 @@ fn optional_ambiguous(
                 step.step.index
             ),
         ),
+        // #463 R4 fix round 2: `step` is the package's number of the optional step, `record_index`
+        // its serial number, which `record mark --step` takes.
         json!({
             "step": step.number,
+            "record_index": step.step.index,
             "page": page,
             "against": against.as_str(),
             "frames": frames
@@ -1267,9 +2381,14 @@ fn skip_target_insensitive(
                 skip.step.index
             ),
         ),
+        // #463 R4 fix round 2: `step` and `optional_step` are the package's numbers of the skip
+        // target and of the optional step, `record_index` and `optional_record_index` their serial
+        // numbers, which `record mark --step` takes.
         json!({
             "step": skip.number,
+            "record_index": skip.step.index,
             "optional_step": optional.number,
+            "optional_record_index": optional.step.index,
             "frames": frames
         }),
     )
@@ -1281,10 +2400,20 @@ fn skip_target_insensitive(
 /// recorded twice with the same click is `same_as` with one `arrival_unconfirmed` (c), and an
 /// undetermined evaluation is a warning (e). Every pair of frames and page is evaluated once and
 /// any refusal comes before every warning (f); the step before a run (d) is the arrival gate.
+/// #463 S2-1c: each page against each screen is one judgement; one that fails is a failure
+/// `failures` meets (a: the optional step, the frames its page passes on, its page; b: the skip
+/// target, the optional step's frames it passes on, its page), and under `record ready` the next
+/// is judged; a member whose skip target failed has no gate result. #463 RM-1: a page that does not
+/// pass on such a screen only because one template mark it requires misses there by less than
+/// `bound` is that mark's warning `record_template_near_threshold` (`misses`); fix round 2: but for
+/// the frames of another optional step closed by the same press ([`same_closing`]), on which c lets
+/// the page pass.
 fn optional_checks(
     evaluation: &Evaluation<'_>,
     plan: &Plan,
     cache: &FrameCache,
+    bound: f64,
+    failures: &mut Failures,
 ) -> LabResult<OptionalChecks> {
     let mut checks = OptionalChecks::default();
     for run in &plan.runs {
@@ -1320,35 +2449,65 @@ fn optional_checks(
                 if frames.is_empty() {
                     continue;
                 }
-                let (matched, undetermined) =
-                    page_on_frames(evaluation, cache, &step.required, &step.forbidden, &frames)?;
+                let OnFrames {
+                    matched,
+                    undetermined,
+                    held,
+                } = page_on_frames(evaluation, cache, &step.required, &step.forbidden, &frames)?;
                 let other_step = &plan.steps[other];
+                // Section 4.7c: on the frames of another optional step of the run closed by the
+                // same press the page may pass (one pop-up recorded twice).
+                let same_click =
+                    matches!(kind, Against::OtherOptional) && same_closing(step, other_step);
                 if !matched.is_empty() {
-                    let same_click = matches!(kind, Against::OtherOptional)
-                        && step.step.click.as_ref().map(|click| click.rect)
-                            == other_step.step.click.as_ref().map(|click| click.rect);
                     if !same_click {
-                        return Err(optional_ambiguous(step, page, kind, other_step, &matched));
+                        failures.fail(
+                            Locus::on_step(step).with_frames(&matched).with_page(page),
+                            optional_ambiguous(step, page, kind, other_step, &matched),
+                        )?;
+                        continue;
                     }
                     same_pairs.insert((member.min(other), member.max(other)));
                     same_pages.insert((other, member), matched);
-                } else if !undetermined.is_empty() {
-                    checks.partial = true;
-                    checks.warnings.push(json!({
-                        "code": "optional_ambiguity_not_evaluated",
-                        "check": "record_optional_step_ambiguous",
-                        "step": step.number,
-                        "page": page,
-                        "against": kind.as_str(),
-                        "frames": undetermined,
-                        "message": AMBIGUITY_NOT_EVALUATED_MESSAGE
-                    }));
+                } else {
+                    // #463 RM-1: told from that screen by one template mark alone; fix round 2:
+                    // not on a screen section 4.7c lets the page pass on, where it need not miss.
+                    if !same_click {
+                        checks.near.extend(held.within(
+                            bound,
+                            TemplateThresholdSide::Misses,
+                            OPTIONAL_AMBIGUOUS,
+                            &NearThresholdAt {
+                                step: Some(step.number),
+                                record_index: Some(step.step.index),
+                                page: Some(page.to_owned()),
+                                against: Some(kind.as_str().to_owned()),
+                                ..NearThresholdAt::default()
+                            },
+                        ));
+                    }
+                    if !undetermined.is_empty() {
+                        checks.partial = true;
+                        checks.warnings.push(json!({
+                            "code": "optional_ambiguity_not_evaluated",
+                            "check": "record_optional_step_ambiguous",
+                            "step": step.number,
+                            "page": page,
+                            "against": kind.as_str(),
+                            "frames": undetermined,
+                            "message": AMBIGUITY_NOT_EVALUATED_MESSAGE
+                        }));
+                    }
                 }
             }
         }
         for &member in &run.members {
             let step = &plan.steps[member];
-            let (matched, undetermined) = page_on_frames(
+            let OnFrames {
+                matched,
+                undetermined,
+                held,
+            } = page_on_frames(
                 evaluation,
                 cache,
                 &skip.required,
@@ -1356,8 +2515,27 @@ fn optional_checks(
                 &step.live_frames(),
             )?;
             if !matched.is_empty() {
-                return Err(skip_target_insensitive(skip, skip_page, step, &matched));
+                failures.fail(
+                    Locus::on_step(skip)
+                        .with_frames(&matched)
+                        .with_page(skip_page),
+                    skip_target_insensitive(skip, skip_page, step, &matched),
+                )?;
+                continue;
             }
+            // #463 RM-1: the skip target told from the pop-up by one template mark alone.
+            checks.near.extend(held.within(
+                bound,
+                TemplateThresholdSide::Misses,
+                SKIP_TARGET_INSENSITIVE,
+                &NearThresholdAt {
+                    step: Some(skip.number),
+                    record_index: Some(skip.step.index),
+                    page: Some(skip_page.to_owned()),
+                    optional_step: Some(step.number),
+                    ..NearThresholdAt::default()
+                },
+            ));
             let result = if undetermined.is_empty() {
                 "distinct"
             } else {
@@ -1409,6 +2587,33 @@ fn optional_checks(
     Ok(checks)
 }
 
+/// Section 4.7c: whether two optional steps of one run, the page of `step` passing on the frames
+/// of `other`, record one pop-up closed one way (`same_as`): the same click rectangle, as before.
+/// #463 KR-1 fix round 1 (the coordinator's ruling on the review's answer 5): what closes them
+/// tells two pop-ups apart, and a key does not, since every pop-up a key closes is closed by the
+/// same key; two optional steps closed by a key are one pop-up only when they also have one page,
+/// the same key on the same marks required and forbidden (a copy that reuses the first's marks),
+/// so that two different optional pages are never taken for one. A key and a click are two.
+fn same_closing(step: &PlanStep, other: &PlanStep) -> bool {
+    match (&step.step.key, &other.step.key) {
+        (Some(key), Some(other_key)) => {
+            key.key == other_key.key
+                && same_ids(&step.required, &other.required)
+                && same_ids(&step.forbidden, &other.forbidden)
+        }
+        (None, None) => {
+            step.step.click.as_ref().map(|click| click.rect)
+                == other.step.click.as_ref().map(|click| click.rect)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `one` and `other` name the same marks, in any order.
+fn same_ids(one: &[String], other: &[String]) -> bool {
+    one.iter().collect::<BTreeSet<_>>() == other.iter().collect::<BTreeSet<_>>()
+}
+
 /// #463 L2 fix 1: every step whose click follows a located-text mark whose names were changed
 /// after the click was executed, with the followed mark and the recorded press; fix 2: with the
 /// live frames its new names are not found on (`without_names`, by step), when there are any.
@@ -1438,25 +2643,37 @@ fn names_changed_after_press(
         .collect()
 }
 
-/// Section 4.6 item 4 (self and arrival gates) and a15 item 5 (entry overlay).
+/// Section 4.6 item 4 (self and arrival gates) and a15 item 5 (entry overlay). #463 S2-1c: each
+/// page on each of its frames, each guard on each frame and each optional page against each screen
+/// is one judgement; one that fails is a failure `failures` meets (the step, the frame, the page or
+/// the guard's mark), and under `record ready` the next is judged. The arrival gates and the entry
+/// overlay only warn: once a failure is collected they are not evaluated, and nothing is answered.
+/// #463 RM-1: a template mark a page requires that passes on the page's own frames, or one it
+/// forbids that misses there, by less than `bound`, and the one template mark an arrival gate or an
+/// optional step's page is told from a screen by, missing there by less than `bound`, is the
+/// warning `record_template_near_threshold` (`near_threshold`); it refuses nothing.
 pub(crate) fn cross_check(
     plan: &Plan,
     evaluator: &RecognitionEvaluator,
     cache: &FrameCache,
     ocr: &LabOcr,
+    bound: f64,
+    failures: &mut Failures,
 ) -> LabResult<CrossCheck> {
     let evaluation = Evaluation {
         plan,
         evaluator,
         ocr_available: ocr.ocr_provider().is_some(),
     };
+    let start = failures.count();
     let mut partial = false;
     let mut own = Vec::new();
     let mut margins: BTreeMap<(u32, String, String), f64> = BTreeMap::new();
     let mut single_sample = Vec::new();
+    let mut near_threshold = Vec::new();
 
     // a. every page on its own live frames
-    for step in &plan.steps {
+    for (index, step) in plan.steps.iter().enumerate() {
         let mut pages = Vec::new();
         if let Some(page) = &step.page {
             pages.push((
@@ -1468,6 +2685,21 @@ pub(crate) fn cross_check(
             ));
             if step.live_frames().len() == 1 {
                 single_sample.push(step.number);
+            }
+            // #506 T2: a press step's own marks, which guard its press, on its frames and on the
+            // live frames of the step on whose page it presses.
+            if step.is_press() {
+                let mut frames = step.live_frames();
+                if let Some(pressed) = plan.pressed_page_step(index) {
+                    frames.extend(pressed.live_frames());
+                }
+                pages.push((
+                    page.clone(),
+                    guard_marks(plan, step),
+                    Vec::new(),
+                    frames,
+                    false,
+                ));
             }
         }
         if let Some(page) = &step.transition_page {
@@ -1481,13 +2713,19 @@ pub(crate) fn cross_check(
         }
         for (page, required, forbidden, frames, transition) in pages {
             let mut results = Vec::new();
+            let mut nearest = OwnNearest::default();
             for frame in frames {
                 let result =
                     evaluation.page(&cached(cache, frame)?.scene, &required, &forbidden)?;
                 if result.verdict == PageVerdict::NoMatch {
-                    return Err(self_mismatch(step, &page, frame, &result));
+                    failures.fail(
+                        Locus::on_step(step).with_frame(frame).with_page(&page),
+                        self_mismatch(step, &page, frame, &result),
+                    )?;
+                    continue;
                 }
                 partial |= result.verdict == PageVerdict::Undetermined;
+                nearest.note(&result, frame);
                 for (target, margin) in result.margins {
                     let entry = margins
                         .entry((step.number, page.clone(), target))
@@ -1497,6 +2735,16 @@ pub(crate) fn cross_check(
                 results
                     .push(json!({"frame_id": frame.frame_id, "result": result.verdict.as_str()}));
             }
+            // #463 RM-1: the page's template marks on its own frames.
+            near_threshold.extend(nearest.warnings(
+                bound,
+                &NearThresholdAt {
+                    step: Some(step.number),
+                    record_index: Some(step.step.index),
+                    page: Some(page.clone()),
+                    ..NearThresholdAt::default()
+                },
+            ));
             own.push(json!({
                 "step": step.number,
                 "page": page,
@@ -1543,7 +2791,13 @@ pub(crate) fn cross_check(
                     "not_found"
                 }
                 Some(refused) => {
-                    return Err(guard_mismatch(step, &follow.mark_id, frame, &refused));
+                    failures.fail(
+                        Locus::on_step(step)
+                            .with_frame(frame)
+                            .with_target(&follow.mark_id),
+                        guard_mismatch(step, &follow.mark_id, frame, &refused),
+                    )?;
+                    continue;
                 }
             };
             results.push(json!({"frame_id": frame.frame_id, "result": result}));
@@ -1560,9 +2814,100 @@ pub(crate) fn cross_check(
         }));
     }
 
+    // LINEAR-IDENTITY: the mark that reads a select's choice back is no mark of a page either: on
+    // every live frame of its step, its target's text mapped by the select's identity declaration
+    // as the admitted package's layout declares it is the name the select pressed. A frame on which
+    // it is another name or none is the mark's step's mismatch.
+    let mut identity_reads = Vec::new();
+    let mut identities_not_evaluated = Vec::new();
+    for chooser in &plan.steps {
+        let (Some(select), Some(reader)) = (&chooser.step.select, plan.identity_mark_of(chooser))
+        else {
+            continue;
+        };
+        let step = plan
+            .steps
+            .iter()
+            .find(|step| step.step.marks.iter().any(|mark| mark.id == reader.id))
+            .ok_or_else(|| {
+                admission_failed(
+                    "cross_check",
+                    format!(
+                        "the mark '{}' reads the choice of step {} back, and no step of the \
+                         package holds it as its own mark",
+                        reader.id, chooser.step.index
+                    ),
+                    json!({"mark_id": reader.id, "select_record_index": chooser.step.index}),
+                )
+            })?;
+        let pressed = select.declaration.pressed_name();
+        let layout = plan.select_layout_id(chooser);
+        let declaration = evaluator
+            .candidate_layout(&layout)
+            .and_then(|declared| {
+                declared
+                    .features
+                    .iter()
+                    .find(|feature| feature.name == SELECT_FEATURE)
+            })
+            .and_then(|feature| feature.identity.as_ref())
+            .ok_or_else(|| {
+                admission_failed(
+                    "cross_check",
+                    format!(
+                        "the layout '{layout}' of step {} declares no identity to read its choice \
+                         back by",
+                        chooser.step.index
+                    ),
+                    json!({"layout": layout}),
+                )
+            })?;
+        let mut results = Vec::new();
+        let mut undetermined = false;
+        for frame in step.live_frames() {
+            let scene = &cached(cache, frame)?.scene;
+            let result = match evaluation.located_guard(scene, &reader.id)? {
+                None => {
+                    undetermined = true;
+                    "undetermined"
+                }
+                Some(read) => match read_against(declaration, &read, pressed) {
+                    None => "pressed",
+                    Some(detail) => {
+                        failures.fail(
+                            Locus::on_step(step)
+                                .with_frame(frame)
+                                .with_target(&reader.id),
+                            identity_mismatch((step, chooser), &reader.id, frame, detail),
+                        )?;
+                        continue;
+                    }
+                },
+            };
+            results.push(json!({"frame_id": frame.frame_id, "result": result}));
+        }
+        if undetermined {
+            partial = true;
+            identities_not_evaluated.push(step.number);
+        }
+        identity_reads.push(json!({
+            "step": step.number,
+            "record_index": step.step.index,
+            "mark_id": reader.id,
+            "select_step": chooser.number,
+            "select_record_index": chooser.step.index,
+            "pressed": pressed,
+            "frames": results
+        }));
+    }
+
     // Workflow #339 section 4.7: the optional steps, refusals before any warning.
-    let optional = optional_checks(&evaluation, plan, cache)?;
+    let optional = optional_checks(&evaluation, plan, cache, bound, failures)?;
     partial |= optional.partial;
+    // #463 S2-1c: what follows only warns, and a failure leaves nothing that reads it.
+    if failures.count() > start {
+        return Ok(CrossCheck::default());
+    }
 
     // b. the arrival gate after every effect, on the frames of its own step
     let mut warnings = Vec::new();
@@ -1591,7 +2936,8 @@ pub(crate) fn cross_check(
             }
             None => plan.gate(index)?,
         };
-        if step.is_entry() {
+        // #506 T2: a press step stays on its page, whose arrival after each press is its own.
+        if step.is_entry() || step.is_press() {
             gates.push(json!({"step": step.number, "gate": gate, "result": "not_applicable"}));
             continue;
         }
@@ -1605,17 +2951,30 @@ pub(crate) fn cross_check(
             gates.push(json!({"step": step.number, "gate": gate, "result": result}));
             continue;
         }
-        let mut matched = Vec::new();
-        let mut undetermined = Vec::new();
-        for frame in step.live_frames() {
-            match evaluation
-                .page(&cached(cache, frame)?.scene, &required, &gate_forbidden)?
-                .verdict
-            {
-                PageVerdict::Match => matched.push(frame.frame_id.clone()),
-                PageVerdict::Undetermined => undetermined.push(frame.frame_id.clone()),
-                PageVerdict::NoMatch => {}
-            }
+        let OnFrames {
+            matched,
+            undetermined,
+            held,
+        } = page_on_frames(
+            &evaluation,
+            cache,
+            &required,
+            &gate_forbidden,
+            &step.live_frames(),
+        )?;
+        // #463 RM-1: the gate told from this step's own screen by one template mark alone.
+        if matched.is_empty() {
+            near_threshold.extend(held.within(
+                bound,
+                TemplateThresholdSide::Misses,
+                ARRIVAL_UNCONFIRMED,
+                &NearThresholdAt {
+                    step: Some(step.number),
+                    record_index: Some(step.step.index),
+                    gate: Some(gate.clone()),
+                    ..NearThresholdAt::default()
+                },
+            ));
         }
         let result = if !matched.is_empty() {
             "passes_on_previous"
@@ -1657,6 +3016,7 @@ pub(crate) fn cross_check(
         gates.push(json!({"step": step.number, "gate": gate, "result": result}));
     }
     warnings.extend(optional.warnings);
+    near_threshold.extend(optional.near);
     for number in optional.arrival_by_time_window {
         if !arrival_by_time_window.contains(&number) {
             arrival_by_time_window.push(number);
@@ -1745,12 +3105,24 @@ pub(crate) fn cross_check(
             json!(guards_not_evaluated),
         );
     }
+    // LINEAR-IDENTITY: the marks that read a select's choice back, and the steps whose mark was not
+    // evaluated (no OCR model), present only when a select's choice is read back.
+    if !identity_reads.is_empty() {
+        cross_check.insert("identity_reads".to_string(), json!(identity_reads));
+    }
+    if !identities_not_evaluated.is_empty() {
+        cross_check.insert(
+            "identities_not_evaluated".to_string(),
+            json!(identities_not_evaluated),
+        );
+    }
     Ok(CrossCheck {
         warnings,
         arrival_by_time_window,
         cross_check: Value::Object(cross_check),
         entry_overlay,
         same_as: optional.same_as,
+        near_threshold,
     })
 }
 
@@ -1779,13 +3151,19 @@ pub(crate) struct EndingChecks {
     pub(crate) endings: Vec<Value>,
     pub(crate) warnings: Vec<Value>,
     pub(crate) partial: bool,
+    /// #463 RM-1: the warnings `record_template_near_threshold` of the endings' pages on their own
+    /// frames and against the screens a run may show instead, and of the usual ending's page on
+    /// their frames; never written into the package's provenance.
+    pub(crate) near_threshold: Vec<TemplateNearThreshold>,
 }
 
 /// #463 R2: a recorded screen an ending's page is checked against: which (`against`), what names
-/// it in the refusal's details, and its live frames.
+/// it in the refusal's details, and its live frames; #463 RM-1: and what names it in a warning
+/// `record_template_near_threshold` (`at`), as `names` does.
 struct EndingScreen<'p> {
     against: EndingAgainst,
     names: Value,
+    at: NearThresholdAt,
     frames: Vec<&'p RecordedFrame>,
 }
 
@@ -1915,17 +3293,26 @@ fn ending_ambiguous(ending: &PlanEnding, screen: &EndingScreen<'_>, frames: &[St
 /// `ocr_alone_unchecked`. Every refusal comes before every warning. The usual ending's page passing
 /// on an ending's frames is the warning `ending_usual_insensitive`; any other undetermined
 /// evaluation (OCR without a model) the warning `ending_ambiguity_not_evaluated`, and the
-/// cross-check is then `partially_evaluated`.
+/// cross-check is then `partially_evaluated`. #463 S2-1c: each ending's page on each of its own
+/// frames and against each screen is one judgement; one that fails is a failure `failures` meets
+/// (the ending's outcome key and page, the frames), and under `record ready` the next is judged.
+/// #463 RM-1: a template mark an ending's page requires that passes on its own frames by less than
+/// `bound`, and the one template mark an ending's page, or the usual ending's page, is told from a
+/// screen by, missing there by less than `bound`, is the warning `record_template_near_threshold`
+/// (`near_threshold`); it refuses nothing.
 pub(crate) fn ending_checks(
     plan: &Plan,
     evaluator: &RecognitionEvaluator,
     cache: &FrameCache,
     ocr: &LabOcr,
+    bound: f64,
+    failures: &mut Failures,
 ) -> LabResult<EndingChecks> {
     let mut checks = EndingChecks {
         endings: Vec::new(),
         warnings: Vec::new(),
         partial: false,
+        near_threshold: Vec::new(),
     };
     if plan.endings.is_empty() {
         return Ok(checks);
@@ -1946,19 +3333,38 @@ pub(crate) fn ending_checks(
         let ocr_alone = !evaluation.ocr_available && plan.rests_on_ocr(&ending.required)?;
         let own_frames = ending.live_frames();
         let mut own = Vec::new();
+        let mut nearest = OwnNearest::default();
         for frame in &own_frames {
             let result = evaluation.page(&cached(cache, frame)?.scene, &ending.required, &[])?;
             if result.verdict == PageVerdict::NoMatch {
-                return Err(ending_self_mismatch(ending, frame, &result));
+                failures.fail(
+                    Locus::on_ending(ending).with_frame(frame),
+                    ending_self_mismatch(ending, frame, &result),
+                )?;
+                continue;
             }
             checks.partial |= result.verdict == PageVerdict::Undetermined;
+            nearest.note(&result, frame);
             own.push(json!({"frame_id": frame.frame_id, "result": result.verdict.as_str()}));
         }
+        // #463 RM-1: the ending's template marks on its own frames.
+        checks.near_threshold.extend(nearest.warnings(
+            bound,
+            &NearThresholdAt {
+                outcome_key: Some(key.to_owned()),
+                page: Some(ending.page.clone()),
+                ..NearThresholdAt::default()
+            },
+        ));
         let mut screens = Vec::new();
         for step in &awaiting {
             screens.push(EndingScreen {
                 against: EndingAgainst::Previous,
                 names: json!({"step": step.number}),
+                at: NearThresholdAt {
+                    step: Some(step.number),
+                    ..NearThresholdAt::default()
+                },
                 frames: if step.transition_page.is_some() {
                     step.transition_live_frames()
                 } else {
@@ -1969,6 +3375,10 @@ pub(crate) fn ending_checks(
         screens.push(EndingScreen {
             against: EndingAgainst::Usual,
             names: json!({"step": last.number}),
+            at: NearThresholdAt {
+                step: Some(last.number),
+                ..NearThresholdAt::default()
+            },
             frames: last.live_frames(),
         });
         for other in plan
@@ -1979,6 +3389,10 @@ pub(crate) fn ending_checks(
             screens.push(EndingScreen {
                 against: EndingAgainst::OtherEnding,
                 names: json!({"other_outcome_key": other.ending.outcome_key}),
+                at: NearThresholdAt {
+                    other_outcome_key: Some(other.ending.outcome_key.clone()),
+                    ..NearThresholdAt::default()
+                },
                 frames: other.live_frames(),
             });
         }
@@ -1987,17 +3401,40 @@ pub(crate) fn ending_checks(
             if screen.frames.is_empty() {
                 continue;
             }
-            let (matched, undetermined) =
-                page_on_frames(&evaluation, cache, &ending.required, &[], &screen.frames)?;
+            let OnFrames {
+                matched,
+                undetermined,
+                held,
+            } = page_on_frames(&evaluation, cache, &ending.required, &[], &screen.frames)?;
             if !matched.is_empty() {
-                return Err(ending_ambiguous(ending, screen, &matched));
+                failures.fail(
+                    Locus::on_ending(ending).with_frames(&matched),
+                    ending_ambiguous(ending, screen, &matched),
+                )?;
+                continue;
             }
             // Fix 1: an ending only OCR marks tell apart, which no model checked, could turn a
             // failure into a silent success: refused; one with a mark of another family is the
             // warning below.
             if !undetermined.is_empty() && ocr_alone {
-                return Err(ending_unchecked(ending, screen, &undetermined));
+                failures.fail(
+                    Locus::on_ending(ending).with_frames(&undetermined),
+                    ending_unchecked(ending, screen, &undetermined),
+                )?;
+                continue;
             }
+            // #463 RM-1: the ending told from that screen by one template mark alone.
+            checks.near_threshold.extend(held.within(
+                bound,
+                TemplateThresholdSide::Misses,
+                LabCode::RecordEndingAmbiguous.as_str(),
+                &NearThresholdAt {
+                    against: Some(screen.against.as_str().to_owned()),
+                    outcome_key: Some(key.to_owned()),
+                    page: Some(ending.page.clone()),
+                    ..screen.at.clone()
+                },
+            ));
             if !undetermined.is_empty() {
                 checks.partial = true;
                 let mut warning = json!({
@@ -2019,13 +3456,32 @@ pub(crate) fn ending_checks(
                 checks.warnings.push(warning);
             }
         }
-        let (matched, undetermined) = page_on_frames(
+        let OnFrames {
+            matched,
+            undetermined,
+            held,
+        } = page_on_frames(
             &evaluation,
             cache,
             &last.required,
             &last.forbidden,
             &own_frames,
         )?;
+        // #463 RM-1: the usual ending's page told from this ending's screen by one template mark
+        // alone.
+        if matched.is_empty() {
+            checks.near_threshold.extend(held.within(
+                bound,
+                TemplateThresholdSide::Misses,
+                ENDING_USUAL_INSENSITIVE,
+                &NearThresholdAt {
+                    outcome_key: Some(key.to_owned()),
+                    page: Some(ending.page.clone()),
+                    usual_page: Some(usual_page.to_owned()),
+                    ..NearThresholdAt::default()
+                },
+            ));
+        }
         let usual = if !matched.is_empty() {
             checks.warnings.push(json!({
                 "code": ENDING_USUAL_INSENSITIVE,

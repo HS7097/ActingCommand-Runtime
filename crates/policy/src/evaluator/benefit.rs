@@ -28,6 +28,30 @@
 //!   makes `B` unknown: the candidate is not dispatched (`benefit_unknown`), and the known part
 //!   is never added up. An unknown reading also asks the fact refresh for it. A known `B ≤ 0` is
 //!   not dispatched either (`policy_benefit_nonpositive`).
+//! - **A declared 0** (#455 SL1, register §1.540; `contracts/scheduling/README.md`, "A pool whose
+//!   spending a line governs"). A pool that writes `spend_line` (it writes no valuation) and that
+//!   the task consumes is no gap: while no line is set its consumption adds no term to `B` and no
+//!   share to `ε`, whatever its amount, and its item `<pool>:-0` stands at its place among the
+//!   consumption's. The pool says its spending is governed by a line and no line is set; this is
+//!   not an unknown read as 0. A pending amount on it stays `entry_pending`; a production of it is
+//!   read as any pool's without a valuation; its reading is not read here. A task without a fixed
+//!   value whose only effect is such a consumption has `S = ε = 0`: a sum without a rounding bound
+//!   is exact, so it is not within the band and its known `B = 0` is `policy_benefit_nonpositive`.
+//! - **Below a line** (#455 SL3, register §1.559; `contracts/scheduling/README.md`, "A pool whose
+//!   spending a line governs"). With a line `L` in effect on the instance on such a pool (a stored
+//!   goal `{at_least}` on it, read from the stored records by the walk that leaves it out of what
+//!   is weighed) and a net consumption `c` of it above 0 (a run's consumption less its production
+//!   of the pool, in whole units), the pool's amount `r` is read as the pools' lines read it
+//!   ([`line_read`], [`super::capped::pool_amount`]); unknown, `B` is unknown (`reading_unknown`)
+//!   and the fact refresh is asked for the reading, as for a regenerating pool's. With
+//!   `a = r − c` `a ≥ L` adds nothing, as before; otherwise, `d = L − a`, the pressing
+//!   `P = price_milli · min(d, scale) · min(c, d) ÷ scale²` in milli (the pool's `spend_line`) is
+//!   subtracted from `S` exactly, adds no share of `ε` and no consumed term, its item is
+//!   `<pool>:-⌈P⌉` (never `-0`: `P` is above 0), and the decision carries `spend_line_pressed`
+//!   (`pressing_milli` ⌊P⌋, the exact `P` in its text) where `benefit_fixed_value` is
+//!   placed. The codes that decide stay the others. The price rises with the shortfall, so the
+//!   task with the least return for each unit stops first. The turns a dispatch is told are held
+//!   to the line by the spend values (`crate::resource_targets::LineAllowance`).
 //! - **The one-way rule.** Nothing here writes a pool weight: the weights are read from the
 //!   resource layer's own term, which reads no task state.
 //! - **The zero band** (SS-2d, register §1.235; Alice's ruling 127, the review's version; design
@@ -52,13 +76,38 @@
 //! - **A fixed value** (SCHED-C1a, register §1.299; Alice's two kinds of scoring of 11-09 15:47
 //!   and 15:50; `contracts/scheduling/README.md`, "Fixed values written in the pack"). A task
 //!   that writes `benefit_fixed_value_milli` `V` is judged by
-//!   `B = V − Σ_p consume(k,p)·W(k,p)/Q_p`: `V` itself without a consumption, its `produces`
-//!   unread. A consumed pool still needs its valuation and a regenerating one its reading, as
-//!   above; `ε` holds the consumption's terms only, a fixed value being exact. So below the cap a
-//!   consumer's `B` is `V − W·c`, and in a capped round its value without the pool's cost is `V`
-//!   less the other pools' cost ([`super::capped`] reads it from `S`). Static and dynamic
-//!   candidates rank on the one scale `B ÷ E`. Every decision whose `B` came from a fixed value
-//!   carries `benefit_fixed_value` before its other reasons.
+//!   `B = V + Σ_g produce(k,g)·Γ(k,g)/Q_g − Σ_p consume(k,p)·W(k,p)/Q_p`: `V` itself without a
+//!   consumption and without a goal term. #503 FIXV (register §1.550): `V` is of either sign, 0
+//!   included, and its base value alone: a produced pool's base valuation is never added to it. A
+//!   consumed pool still needs its valuation and a
+//!   regenerating one its reading, as above; a fixed value is exact and adds nothing to `ε`. So
+//!   below the cap a consumer's `B` is `V − W·c` plus its goal terms, and in a capped round its
+//!   value without the pool's cost is `V` plus its goal terms less the other pools' cost
+//!   ([`super::capped`] reads it from `S`). Static and dynamic candidates rank on the one scale
+//!   `B ÷ E`. Every decision whose `B` came from a fixed value carries `benefit_fixed_value` before
+//!   its other reasons.
+//! - **A goal term of a fixed value** (#455 B1, register §1.518; the coordinator's rulings of
+//!   11-23; `contracts/resource-targets.md`, "Resource weights (v2)"). Each pool `g` the task
+//!   produces whose gap weight `Γ` the resource layer gives above 0 for it adds
+//!   `produce(k,g)·Γ(k,g)/Q_g`, with its share of `ε` (`Γ` as its `W`) and its item: `Γ` comes only
+//!   from a goal in force that covers the task with an open gap, and `Q` is the step its term
+//!   divides by (a priced pool's `valuation.scale`, else the goal's `scale`). #503 FIXV: a priced
+//!   or pending pool may be produced beside `V`, and its base valuation is not read; for a pool
+//!   without a valuation `Γ` is its whole weight, as before. Any other pool it produces is not read:
+//!   no goal, a pending goal (an unknown reading, `Γ = 0`) and a met goal add nothing, so without
+//!   such a goal `B`, `ε` and every record are `V`'s and the consumption's alone, and a goal never
+//!   lowers a `B`. Ruling 9 (a goal chooses which task
+//!   spends a pool, the pool's lines choose when), as corrected: below the trigger line of a
+//!   regenerating pool it consumes (the capacity without a written one; a pool whose lines give no
+//!   value counts as below), with no capped episode under way ([`super::capped`]), whether the task
+//!   may spend is judged by `S` and `ε` without its goal terms, as before them; the order it takes
+//!   once it passes reads them with the terms. At or above the line, and for a pool that does not
+//!   regenerate, the terms count everywhere. Ruling 11: a reason judged without them lists no goal
+//!   term, says so once in its detail, and `benefit_fixed_value` gives the `B` judged. #455 RR3b
+//!   ruling A1 (register §1.542): the goal term of a pool that writes `goal_tiers`, whose gap weight
+//!   is bounded, is counted below the line too; ruling 9 leaves out only the goal terms of pools
+//!   without the member, and a reason judged so lists the counted ones. When every goal term is of
+//!   such a pool the gate reads the sums with every term and says nothing of it.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -66,19 +115,21 @@ use std::collections::BTreeMap;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_selection_policy::UnknownReason;
 
-use super::capped::{self, CappedMemory, Disposition};
+use super::capped::{self, CappedMemory, Disposition, TriggerAt};
 use super::fact_refresh::{self, AffectedCandidate};
+use super::list_reading::ListWaits;
 use super::{
     DecisionReason, DetectionSuggestion, EvaluationFacts, InstanceSnapshot, PlacementCandidate,
     PlacementContext, PolicyEvaluationError, PolicyEvaluationResult, SchedulingDecisionState,
-    TaskWork, UnknownReasonToken, live_pool_unknown_reason, min_wake, next_pool_projection_change,
-    offset_rank, project_pool_value, reason_with, resource_suggestion, scope_matches_instance,
-    unknown_token,
+    TaskWork, UnknownReasonToken, activity_window_at, asleep_below_trigger_reason, min_wake,
+    next_pool_projection_change, offset_rank, project_pool_value, reason_with, resource_suggestion,
+    scope_matches_instance, unknown_token,
 };
 use crate::codes::{BenefitGap, PolicyCode, ZeroTier};
+use crate::resource_targets::PoolWeight;
 use crate::{
-    ObservationRef, PoolProjection, PoolSpec, PredicateSpec, TaskSpec, TaskTerminalState,
-    ValuationDeclaration,
+    ObservationRef, PoolProjection, PoolSpec, PoolSpendLine, PredicateSpec, TaskSpec,
+    TaskTerminalState, ValuationDeclaration,
 };
 
 /// The instance fact family of instructions: a person's or an agent's request is a fact of it.
@@ -161,8 +212,18 @@ enum Judgement {
         /// SS-2d: a pool it produces is weighed above 0 on the instance (a model price or a
         /// goal's shortfall gives it a use).
         downstream: bool,
-        /// SS-2h: the term of each pool it consumes, in declaration order (each pool once).
+        /// SS-2h: the term of each pool it consumes, in declaration order (each pool once); #455
+        /// SL1: a pool whose spending a line governs has none (it has no valuation and no lines).
         consumed: Vec<ConsumedTerm>,
+        /// #455 B1 ruling 9 (register §1.518): for a task with a fixed value and at least one
+        /// goal term, its judgement without them, which the gate reads below the trigger line of
+        /// a regenerating pool it consumes; `None` otherwise. #455 RR3b ruling A1 (register
+        /// §1.542): without those of pools that do not write `goal_tiers`; `None` too when every
+        /// goal term is of a pool that writes it.
+        without_goals: Option<WithoutGoals>,
+        /// #455 SL3 (register §1.559): `spend_line_pressed` for each pool whose line in effect
+        /// presses its consumption, in the consumption's declaration order; empty otherwise.
+        pressed: Vec<DecisionReason>,
     },
     Unknown {
         gap: Gap,
@@ -170,6 +231,22 @@ enum Judgement {
         suggestions: Vec<DetectionSuggestion>,
     },
 }
+
+/// #455 B1 ruling 9 (register §1.518): a fixed value's judgement without its goal terms; #455 RR3b
+/// ruling A1 (register §1.542): without the goal terms of pools that do not write `goal_tiers`,
+/// those of pools that write it counted.
+struct WithoutGoals {
+    /// `S` without the goal terms left out.
+    sum: ExactSum,
+    /// `ε` without their bounds.
+    tolerance: ExactSum,
+    /// Ruling 11: the judgement's items without the goal terms left out, in their order.
+    items: Vec<String>,
+}
+
+/// #455 B1 ruling 11 (register §1.518): what the detail of a judged candidate's reason says once
+/// when the goal terms were not counted, below the trigger line of a pool it consumes.
+const GOAL_TERMS_UNCOUNTED: &str = " goal_terms=not_counted_below_trigger_line";
 
 /// SS-2h (register §1.289): one consumed pool's part of a judged candidate's `S` and `ε`, which
 /// the capped spending order takes out again: its value without the pool's cost is `S` plus
@@ -202,6 +279,17 @@ impl ExactSum {
             numerator: 0,
             denominator: 1,
         }
+    }
+
+    /// #455 B1 (register §1.518): this sum with `other` added; `None` on overflow.
+    fn joined(&self, other: &Self) -> Option<Self> {
+        let mut sum = self.clone();
+        sum.add(
+            other.numerator.unsigned_abs(),
+            other.denominator.unsigned_abs(),
+            other.numerator < 0,
+        )?;
+        Some(sum)
     }
 
     /// SS-2h: this sum with one more term; `None` on overflow.
@@ -246,6 +334,11 @@ impl ExactSum {
         self.numerator = sum / reduce;
         self.denominator = product / reduce;
         Some(())
+    }
+
+    /// #455 SL1 (register §1.540): whether the sum is 0.
+    fn is_zero(&self) -> bool {
+        self.numerator == 0
     }
 
     /// The floor of the sum.
@@ -373,36 +466,189 @@ fn valued_pool<'a>(
     }
 }
 
+/// #455 SL1 (register §1.540; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs"): `pool_id`'s pool when it is a pool of the instance that writes `spend_line`. A judged
+/// task's consumption of it is no gap and, while no line is in effect, costs nothing (module doc,
+/// "A declared 0"); its production is read as any pool's without a valuation. #455 SL3 (register
+/// §1.559): below a line in effect its consumption is pressed (module doc, "Below a line").
+pub(super) fn spend_line_pool<'a>(
+    pool_id: &str,
+    instance: &InstanceSnapshot,
+    context: &PlacementContext<'a>,
+) -> Option<&'a PoolSpec> {
+    context
+        .pool_specs
+        .get(pool_id)
+        .copied()
+        .filter(|pool| pool.spend_line.is_some() && scope_matches_instance(&pool.scope, instance))
+}
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs", "Below a line"): what a judged candidate reads of a pool whose spending a line
+/// governs ([`line_read`]).
+pub(super) enum LineRead<'a> {
+    /// No line is in effect on the instance, or the task's net consumption of the pool is 0:
+    /// nothing is read, and the consumption costs nothing.
+    Free,
+    /// A line is in effect and the pool's amount is not known at the evaluation.
+    Unread(&'a PoolSpec),
+    /// A line `line` (`L`) is in effect, the pool's amount is `reading` (`r`), the task's net
+    /// consumption `spent` (`c`, at least 1), and the pool's `spend_line` is `declared`.
+    Read {
+        line: u64,
+        reading: i128,
+        spent: u64,
+        declared: &'a PoolSpendLine,
+    },
+}
+
+/// #455 SL3 (register §1.559, rulings 1, 2 and 5 and the coordinator's ruling on the net of
+/// 11-29): `pool`, a pool of the instance that writes `spend_line` ([`spend_line_pool`]), as a
+/// judged candidate of `task` reads it: the line `L` in effect on the instance
+/// ([`crate::resource_targets::StoredSpendLines`]); the task's net consumption `c`, `max(0,
+/// consumption − production)` of the pool for one run in thousandths, in whole units as a
+/// consumption is counted ([`super::capped::units`]): a production is never weighed by the line,
+/// and a token production does not take a spending out of it; and the pool's amount `r` as the
+/// pools' lines read it ([`super::capped::pool_amount`]). The one reading both the pressing
+/// ([`judge`]) and the turns a dispatch is told (the evaluation's spend values) take.
+pub(super) fn line_read<'a>(
+    task: &TaskSpec,
+    instance: &InstanceSnapshot,
+    context: &PlacementContext<'a>,
+    facts: &EvaluationFacts,
+    pool: &'a PoolSpec,
+) -> PolicyEvaluationResult<LineRead<'a>> {
+    let (Some(line), Some(declared)) = (
+        context.stored_lines.line(&instance.instance_id, &pool.id),
+        pool.spend_line.as_ref(),
+    ) else {
+        return Ok(LineRead::Free);
+    };
+    let consumed = crate::resource_targets::consumption_milli(
+        task,
+        &pool.id,
+        context.amounts.on(&instance.instance_id),
+    )?;
+    let produced = crate::resource_targets::production_milli(&task.produces, &pool.id);
+    let spent = capped::units(consumed.saturating_sub(produced))?;
+    if spent == 0 {
+        return Ok(LineRead::Free);
+    }
+    let Some(value) = context.pool_values.get(pool.id.as_str()) else {
+        return Ok(LineRead::Unread(pool));
+    };
+    let Some(holding) = capped::pool_amount(context, facts, instance, pool, value)? else {
+        return Ok(LineRead::Unread(pool));
+    };
+    Ok(LineRead::Read {
+        line,
+        reading: holding.reading(),
+        spent,
+        declared,
+    })
+}
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs", "Below a line"): what a consumption is charged below a pool's line.
+struct Pressing {
+    /// `d = L − (r − c)`, the shortfall the spending leaves, at least 1.
+    shortfall: u128,
+    /// `P` in milli as a reduced fraction.
+    cost: (u128, u128),
+}
+
+/// #455 SL3 (register §1.559): the pressing of a consumption of `consumed` whole units (`c`) of a
+/// pool read at `reading` (`r`) whose line in effect is `line` (`L`) and whose `spend_line` is
+/// `declared`. With `a = r − c ≥ L` nothing (`None`), and nothing where the spending takes no unit
+/// from below the line (`c = 0`). Otherwise `d = L − a`, the units below the line `min(c, d)` and
+/// `P = price_milli · min(d, scale) · min(c, d) ÷ scale²` in milli, exact: the price of `scale`
+/// units at `f = min(1, d ÷ scale)` of it, on every unit taken from below the line. An overflow is
+/// the evaluation's overflow error, as for the other terms.
+fn pressing(
+    line: u64,
+    reading: i128,
+    consumed: u64,
+    declared: &PoolSpendLine,
+) -> PolicyEvaluationResult<Option<Pressing>> {
+    let overflow = || PolicyEvaluationError::overflow("a pressing below a line overflowed");
+    let after = reading
+        .checked_sub(i128::from(consumed))
+        .ok_or_else(overflow)?;
+    if after >= i128::from(line) {
+        return Ok(None);
+    }
+    let shortfall = i128::from(line)
+        .checked_sub(after)
+        .and_then(|shortfall| u128::try_from(shortfall).ok())
+        .ok_or_else(overflow)?;
+    let below = shortfall.min(u128::from(consumed));
+    if below == 0 {
+        return Ok(None);
+    }
+    let (price, scale) = (u128::from(declared.price_milli), u128::from(declared.scale));
+    let cost =
+        ratio(&[price, shortfall.min(scale), below], &[scale, scale]).ok_or_else(overflow)?;
+    Ok(Some(Pressing { shortfall, cost }))
+}
+
+/// #455 RR3b ruling A1 (register §1.542; `contracts/scheduling/README.md`, "Fixed values written in
+/// the pack"): whether `pool_id` is a pool of the instance that writes `goal_tiers`. A fixed value's
+/// goal term on it is counted below the trigger line of a regenerating pool the task consumes too;
+/// ruling 9 leaves out only the goal terms of the other pools.
+fn goal_tiers_pool(
+    pool_id: &str,
+    instance: &InstanceSnapshot,
+    context: &PlacementContext<'_>,
+) -> bool {
+    context.pool_specs.get(pool_id).is_some_and(|pool| {
+        pool.goal_tiers.is_some() && scope_matches_instance(&pool.scope, instance)
+    })
+}
+
 /// The candidate's net benefit (module doc). `weight` is the resource layer's effective weight
-/// `W(k,p)` of a pool the task produces, when its term holds one; otherwise the pool's base
-/// weight is `W`.
+/// `W(k,p)` of a pool the task produces, with its step, when its term holds one; otherwise the
+/// pool's base weight is `W`.
 ///
-/// SCHED-C1a (register §1.299): with the task's fixed value `V` the sum starts at `V`, its
-/// `produces` are not read (neither their pools' valuations nor `ε`'s production terms), and the
-/// consumption is judged as before: `B = V` without one, `V` less its cost otherwise.
+/// SCHED-C1a (register §1.299): with the task's fixed value `V` the sum starts at `V` and the
+/// consumption is judged as before: `B = V` without one, `V` less its cost otherwise. #455 B1
+/// (register §1.518): of its `produces` only the pools its term weighs above 0 are read, each a
+/// production term at its term's step `Q` (a goal's `scale`), with its share of `ε` and its item;
+/// no other produced pool is looked up, so neither its valuation nor an entry's pending amount
+/// makes `B` unknown. #503 FIXV (register §1.550): `V` of either sign; a produced pool is read by
+/// its gap weight `Γ` alone ([`PoolWeight::gap_weight_milli`]), at the step its term divides by (a
+/// priced pool's `valuation.scale`), so its base valuation is never added to `V`; for a pool
+/// without a valuation `Γ` is the whole weight, as before. #455 SL1 (register §1.540): a consumed
+/// pool that writes `spend_line` needs no valuation and adds no term, no share of `ε` and no
+/// consumed term, only its item `<pool>:-0`. #455 SL3 (register §1.559): below a line in effect on
+/// it, the term `−P` and its item `<pool>:-⌈P⌉` (module doc, "Below a line").
 fn judge(
     task: &TaskSpec,
     instance: &InstanceSnapshot,
     context: &PlacementContext<'_>,
     facts: &EvaluationFacts,
-    weight: impl Fn(&str) -> Option<u64>,
+    weight: impl Fn(&str) -> Option<PoolWeight>,
 ) -> PolicyEvaluationResult<Judgement> {
     let unknown = |gap| Judgement::Unknown {
         gap,
         suggestions: Vec::new(),
     };
     let fixed_value = task.benefit_fixed_value_milli;
-    let produces: &[crate::ResourceEffectSpec] = match fixed_value {
+    // The entries checked below: a fixed value's `produces` are not (module doc).
+    let checked: &[crate::ResourceEffectSpec] = match fixed_value {
         Some(_) => &[],
         None => &task.produces,
     };
     if fixed_value.is_none() && task.produces.is_empty() && task.consumes.is_empty() {
         return Ok(unknown(Gap::NoEffects));
     }
-    // Every entry and every pool it touches, in declaration order, produces first.
-    for effect in produces.iter().chain(&task.consumes) {
+    // Every entry and every pool it touches, in declaration order, produces first. #455 SL1: a
+    // pool that writes `spend_line` and that it consumes is no gap, its pending amount aside.
+    for (index, effect) in checked.iter().chain(&task.consumes).enumerate() {
         if effect.is_pending() {
             return Ok(unknown(Gap::EntryPending(effect.pool_id.clone())));
+        }
+        if index >= checked.len() && spend_line_pool(&effect.pool_id, instance, context).is_some() {
+            continue;
         }
         if let Err(gap) = valued_pool(&effect.pool_id, instance, context) {
             return Ok(unknown(gap));
@@ -415,38 +661,71 @@ fn judge(
         ))
     };
     let mut sum = ExactSum::new();
-    // SCHED-C1a: a fixed value is exact, so it adds nothing to `ε`.
+    // SCHED-C1a: a fixed value is exact, so it adds nothing to `ε`. #503 FIXV (register §1.550):
+    // of either sign, 0 included, added as it is written.
     if let Some(value) = fixed_value {
-        let value = u128::try_from(value).map_err(|_| {
-            PolicyEvaluationError::invalid(format!(
-                "task '{}' has a negative fixed value on instance '{}'",
-                task.id, instance.instance_id
-            ))
-        })?;
-        sum.add(value, 1, false).ok_or_else(overflow)?;
+        sum.add(u128::from(value.unsigned_abs()), 1, value < 0)
+            .ok_or_else(overflow)?;
     }
     // SS-2d: the rounding bound `ε` of `sum`, accumulated as exactly (module doc).
     let mut tolerance = ExactSum::new();
+    // #455 B1 ruling 9 (register §1.518): a fixed value's goal terms and their bounds, summed apart
+    // and joined to `S` and `ε` at the end, so the pools' lines can read the two without them.
+    let mut goal_sum = ExactSum::new();
+    let mut goal_bound = ExactSum::new();
+    let mut goal_items = 0_usize;
+    // #455 RR3b ruling A1 (register §1.542): of those, the terms of pools that write `goal_tiers`,
+    // which ruling 9's gate counts too, and the places in `items` of the others, which it leaves out.
+    let mut counted_sum = ExactSum::new();
+    let mut counted_bound = ExactSum::new();
+    let mut left_out = Vec::<usize>::new();
     let mut downstream = false;
     let mut items = Vec::new();
     let mut seen = Vec::<&str>::new();
-    for effect in produces {
+    for effect in &task.produces {
         if seen.contains(&effect.pool_id.as_str()) {
             continue;
         }
         seen.push(effect.pool_id.as_str());
-        let (_, valuation) = valued_pool(&effect.pool_id, instance, context)
-            .map_err(|_| PolicyEvaluationError::invalid("a judged pool lost its valuation"))?;
+        // `W` and `Q`: the pool's valuation's, its term's weight where it holds one; #455 B1, with
+        // a fixed value, only a pool its term weighs above 0, at that term's step; #503 FIXV
+        // (register §1.550): by its gap weight `Γ` alone, so a priced product's base valuation is
+        // never added to the fixed value.
+        let (weight_milli, scale) = match fixed_value {
+            None => {
+                let (_, valuation) =
+                    valued_pool(&effect.pool_id, instance, context).map_err(|_| {
+                        PolicyEvaluationError::invalid("a judged pool lost its valuation")
+                    })?;
+                (
+                    weight(&effect.pool_id).map_or_else(
+                        || u64::from(valuation.base_weight_milli),
+                        |term| term.weight_milli,
+                    ),
+                    valuation.scale,
+                )
+            }
+            Some(_) => match weight(&effect.pool_id) {
+                Some(term) if term.gap_weight_milli > 0 => (term.gap_weight_milli, term.step),
+                _ => continue,
+            },
+        };
         let produced = crate::resource_targets::per_run_yield(&task.produces, &effect.pool_id);
-        let weight_milli =
-            weight(&effect.pool_id).unwrap_or_else(|| u64::from(valuation.base_weight_milli));
         downstream |= weight_milli > 0;
+        let (terms, bounds) = match fixed_value {
+            None => (&mut sum, &mut tolerance),
+            Some(_) => {
+                goal_items += 1;
+                (&mut goal_sum, &mut goal_bound)
+            }
+        };
         let (numerator, denominator) = ratio(
             &[produced, u128::from(weight_milli)],
-            &[u128::from(valuation.scale), 1_000],
+            &[u128::from(scale), 1_000],
         )
         .ok_or_else(overflow)?;
-        sum.add(numerator, denominator, false)
+        terms
+            .add(numerator, denominator, false)
             .ok_or_else(overflow)?;
         // SS-2d: `R/(2000·Q) + n·(2W+1)/(4000·Q)`.
         let rounding = rounding_numerator(
@@ -456,10 +735,22 @@ fn judge(
         )
         .ok_or_else(overflow)?;
         let (bound_numerator, bound_denominator) =
-            ratio(&[rounding], &[u128::from(valuation.scale), 4_000]).ok_or_else(overflow)?;
-        tolerance
+            ratio(&[rounding], &[u128::from(scale), 4_000]).ok_or_else(overflow)?;
+        bounds
             .add(bound_numerator, bound_denominator, false)
             .ok_or_else(overflow)?;
+        if fixed_value.is_some() {
+            if goal_tiers_pool(&effect.pool_id, instance, context) {
+                counted_sum
+                    .add(numerator, denominator, false)
+                    .ok_or_else(overflow)?;
+                counted_bound
+                    .add(bound_numerator, bound_denominator, false)
+                    .ok_or_else(overflow)?;
+            } else {
+                left_out.push(items.len());
+            }
+        }
         items.push(format!(
             "{}:+{}",
             effect.pool_id,
@@ -470,11 +761,53 @@ fn judge(
     let mut readings = Vec::new();
     let mut wake_unix_ms = None;
     let mut consumed = Vec::new();
+    let mut pressed = Vec::new();
     for effect in &task.consumes {
         if seen.contains(&effect.pool_id.as_str()) {
             continue;
         }
         seen.push(effect.pool_id.as_str());
+        // #455 SL1 (register §1.540): a pool whose spending a line governs, with no line in
+        // effect, costs nothing whatever the amount: no term of `S`, no share of `ε`, no consumed
+        // term (it has no valuation, so no lines and no capped order); its item says it was read.
+        // #455 SL3 (register §1.559): with a line `L` in effect on the instance and a net
+        // consumption `c` of the pool above 0 ([`line_read`]) its amount `r` is read as the pools'
+        // lines read it; unknown, `B` is unknown as for a regenerating pool's reading; below the
+        // line the consumption is pressed by an exact term `P`, no share of `ε`, its item
+        // `<pool>:-⌈P⌉`, its reason `spend_line_pressed`; at or above the line nothing is added.
+        if let Some(pool) = spend_line_pool(&effect.pool_id, instance, context) {
+            match line_read(task, instance, context, facts, pool)? {
+                LineRead::Free => items.push(format!("{}:-0", effect.pool_id)),
+                LineRead::Unread(unread) => readings.push(unread),
+                LineRead::Read {
+                    line,
+                    reading,
+                    spent,
+                    declared,
+                } => match pressing(line, reading, spent, declared)? {
+                    None => items.push(format!("{}:-0", effect.pool_id)),
+                    Some(charged) => {
+                        let (numerator, denominator) = charged.cost;
+                        sum.add(numerator, denominator, true).ok_or_else(overflow)?;
+                        // The fix round after the review: rounded up, as a valued consumption's
+                        // item is, so a pressing (always above 0) never reads `-0`; `S` is exact.
+                        items.push(format!(
+                            "{}:-{}",
+                            effect.pool_id,
+                            numerator.div_ceil(denominator.max(1))
+                        ));
+                        pressed.push(pressed_reason(
+                            &effect.pool_id,
+                            line,
+                            reading,
+                            spent,
+                            &charged,
+                        ));
+                    }
+                },
+            }
+            continue;
+        }
         let (pool, valuation) = valued_pool(&effect.pool_id, instance, context)
             .map_err(|_| PolicyEvaluationError::invalid("a judged pool lost its valuation"))?;
         // SS-2g: in thousandths, so an expected consumption costs exactly its share; an integer
@@ -486,8 +819,10 @@ fn judge(
             &effect.pool_id,
             context.amounts.on(&instance.instance_id),
         )?;
-        let weight_milli =
-            weight(&effect.pool_id).unwrap_or_else(|| u64::from(valuation.base_weight_milli));
+        let weight_milli = weight(&effect.pool_id).map_or_else(
+            || u64::from(valuation.base_weight_milli),
+            |term| term.weight_milli,
+        );
         // SS-2h (register §1.289): a unit consumed costs its full weight `W` whatever the pool's
         // fill; SS-2b's linear discount is retired. A regenerating pool still needs its reading,
         // as before (unknown or expired, `B` is unknown), and wakes the evaluation at its next
@@ -546,32 +881,77 @@ fn judge(
         });
     }
     if let Some(first) = readings.first() {
+        // #455 P2 (register §1.505): a pool read from rows of a list names its list's key. The
+        // reason is the one the evaluation's pool values give (#477 LF-1: `fact_stale` after a run
+        // handed a `run_cap`).
         let fact_key = match &first.observation {
-            ObservationRef::Fact { fact_key } => Some(fact_key.clone()),
+            ObservationRef::Fact { fact_key } | ObservationRef::ListRows { fact_key, .. } => {
+                Some(fact_key.clone())
+            }
             ObservationRef::Outcome { .. } => None,
         };
-        let unknown_reason = fact_key
-            .as_deref()
-            .and_then(|key| live_pool_unknown_reason(first, key, facts, context.time));
         return Ok(Judgement::Unknown {
             gap: Gap::ReadingUnknown {
                 pool_id: first.id.clone(),
                 fact_key,
-                unknown_reason,
+                unknown_reason: context
+                    .pool_values
+                    .unknown_reason(first, facts, context.time),
             },
             suggestions: readings
                 .iter()
-                .map(|pool| resource_suggestion(pool, facts, context.time))
+                .map(|pool| resource_suggestion(pool, facts, context.pool_values, context.time))
                 .collect(),
         });
     }
+    // #455 B1: `S` and `ε` with the goal terms; ruling 9: without them beside, for the lines. The
+    // goal terms' items lead `items`: a fixed value's every production item is one.
+    if goal_items == 0 {
+        return Ok(Judgement::Known {
+            sum,
+            tolerance,
+            items,
+            wake_unix_ms,
+            downstream,
+            consumed,
+            without_goals: None,
+            pressed,
+        });
+    }
+    let full_sum = sum.joined(&goal_sum).ok_or_else(overflow)?;
+    let full_tolerance = tolerance.joined(&goal_bound).ok_or_else(overflow)?;
+    // #455 RR3b ruling A1 (register §1.542): ruling 9's gate leaves out only the goal terms of pools
+    // that do not write `goal_tiers`. With none left out it reads the sums with every term, as at
+    // the line; with none counted (every goal term of such a pool) the sums of before.
+    let without_goals = if left_out.is_empty() {
+        None
+    } else if left_out.len() == goal_items {
+        Some(WithoutGoals {
+            sum,
+            tolerance,
+            items: items[goal_items..].to_vec(),
+        })
+    } else {
+        Some(WithoutGoals {
+            sum: sum.joined(&counted_sum).ok_or_else(overflow)?,
+            tolerance: tolerance.joined(&counted_bound).ok_or_else(overflow)?,
+            items: items
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !left_out.contains(index))
+                .map(|(_, item)| item.clone())
+                .collect(),
+        })
+    };
     Ok(Judgement::Known {
-        sum,
-        tolerance,
+        sum: full_sum,
+        tolerance: full_tolerance,
         items,
         wake_unix_ms,
         downstream,
         consumed,
+        without_goals,
+        pressed,
     })
 }
 
@@ -593,8 +973,8 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// gate: an unjudged candidate passes untouched; a judged one passes with its known positive `B`
 /// and `E`, or is deferred with `policy_benefit_nonpositive` or `benefit_unknown` and takes no
 /// part in the allocation. `weights` holds, by work index, the effective weight of each pool
-/// the candidate's resource term weighs. With `refreshing`, a candidate whose only gap is an
-/// unknown reading asks the fact refresh for it through `affected`.
+/// the candidate's resource term weighs, with its step. With `refreshing`, a candidate whose only
+/// gap is an unknown reading asks the fact refresh for it through `affected`.
 ///
 /// SS-2d (register §1.235): three ways for a known `B`. Within its rounding error (`|S| ≤ ε`)
 /// it is `benefit_within_tolerance`: released (`zero_tier`, the allocation's last place in its
@@ -605,16 +985,32 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// a consumer a capped round tries is kept with its own `B` whatever its sign, another consumer of
 /// a capped pool is held, and a candidate that would pass but leave a pool below its hard line is
 /// held. Without a valued pool nothing changes.
+///
+/// #455 RR3e ruling 1 (register §1.560; `contracts/resource-targets.md`, "A pool a run was told
+/// enough to close the gap on"): `unread_goals` holds, by work index, the pools on which a goal that
+/// covers the candidate waits for a reading because the production told under its gap left the
+/// pool unread. With `refreshing`, a candidate held as not positive (`policy_benefit_nonpositive`)
+/// asks the fact refresh for those pools' readings through `affected`, as one whose only gap is an
+/// unknown reading does; a pool read from rows of a list is left out there, so nothing is asked for
+/// it. A candidate that passes asks nothing. Ruling 2: every reading such a candidate, or one whose
+/// net benefit is unknown, waits for is added to `waits` by its instance and key, refreshing or
+/// not, so the owed reading of a list sees the candidates that wait on it. Fix round 1 (ruling 2):
+/// a wait of one held as not positive is not due, so on an instance the idle action closed it
+/// starts nothing, neither the fact refresh's reader nor a list's; one whose net benefit is unknown
+/// is due, as before. Ruling 4: the lines' plan adds the waits of the consumers it holds on a pool
+/// read from rows of a list that the runs left unread (`capped::plan`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
     context: &PlacementContext<'_>,
     facts: &EvaluationFacts,
     ranked: Vec<PlacementCandidate>,
     work: &mut [TaskWork],
-    weights: &BTreeMap<usize, BTreeMap<String, u64>>,
+    weights: &BTreeMap<usize, BTreeMap<String, PoolWeight>>,
+    unread_goals: &BTreeMap<usize, Vec<String>>,
     refreshing: bool,
     affected: &mut Vec<AffectedCandidate>,
     memory: &mut CappedMemory,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // Phase 1: judge every judged candidate.
     let mut judged = Vec::with_capacity(ranked.len());
@@ -674,9 +1070,45 @@ pub(super) fn gate(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        capped::plan(context, facts, &ranked, &known, work, memory)?
+        capped::plan(context, facts, &ranked, &known, work, memory, waits)?
     };
-    // Phase 3: decide.
+    // Phase 3: decide. A candidate that waits for readings asks the fact refresh for them, lending
+    // the reader its catalog rank before the score stage, with its manual offset (D2 model §3.4);
+    // #455 RR3e ruling 2: and the readings are noted as waited for on its instance; fix round 1
+    // (ruling 2): `due` whether the candidate is due, false for one held as not positive.
+    let mut ask = |candidate: &PlacementCandidate,
+                   task_work: &TaskWork,
+                   instance: &InstanceSnapshot,
+                   suggestions: &[DetectionSuggestion],
+                   due: bool| {
+        for suggestion in suggestions {
+            waits.note(
+                &instance.instance_id,
+                &suggestion.fact_key,
+                &candidate.task_id,
+                due,
+            );
+        }
+        if !refreshing {
+            return;
+        }
+        let keys = fact_refresh::predicate_keys(suggestions, instance, context.left_out);
+        if keys.is_empty() {
+            return;
+        }
+        let mut rank = candidate.rank.clone();
+        if let Some(record) = task_work.record.as_ref() {
+            rank.total_score = record.base_total;
+        }
+        affected.push(AffectedCandidate {
+            work_index: candidate.work_index,
+            instance_id: candidate.instance_id.clone(),
+            rank: offset_rank(&rank, facts, &candidate.task_id, &candidate.instance_id),
+            keys,
+            predicate: false,
+            held_not_positive: !due,
+        });
+    };
     let mut kept = Vec::with_capacity(ranked.len());
     for ((mut candidate, judged), disposition) in ranked.into_iter().zip(judged).zip(dispositions) {
         let Some((task, instance, judgement)) = judged else {
@@ -693,6 +1125,8 @@ pub(super) fn gate(
                 wake_unix_ms,
                 downstream,
                 consumed: _,
+                without_goals,
+                pressed,
             } => {
                 let defer = |task_work: &mut TaskWork, reason: DecisionReason| {
                     task_work.state = SchedulingDecisionState::Deferred;
@@ -703,14 +1137,17 @@ pub(super) fn gate(
                     }
                 };
                 // SS-2h: a capped pool's order decides before the sign of `B`. SCHED-C1a: a `B`
-                // computed from a fixed value says so first, whatever the gate then decides.
-                let hold = match disposition {
+                // computed from a fixed value says so first, whatever the gate then decides. #455
+                // SL3 (register §1.559): so does each pressing below a pool's line, after it.
+                let (hold, below_trigger, trigger_at) = match disposition {
                     Disposition::Held(reason) => {
+                        note_pressed(task_work, &pressed);
                         note_fixed_value(task_work, task, saturating_milli(sum.floor()), expected);
                         defer(task_work, reason);
                         continue;
                     }
                     Disposition::Member { benefit, mut slot } => {
+                        note_pressed(task_work, &pressed);
                         note_fixed_value(task_work, task, benefit.benefit_milli, expected);
                         // SS-2h fix 1: a fallback of its block that waits takes the wake a held
                         // candidate takes.
@@ -724,17 +1161,49 @@ pub(super) fn gate(
                         kept.push(candidate);
                         continue;
                     }
-                    Disposition::Normal { hold } => hold,
+                    Disposition::Normal {
+                        hold,
+                        below_trigger,
+                        trigger_at,
+                    } => (hold, below_trigger, trigger_at),
                 };
                 let benefit_milli = saturating_milli(sum.floor());
-                note_fixed_value(task_work, task, benefit_milli, expected);
-                // SS-2d: within its rounding error the sign is not trusted (module doc).
-                let within = sum.within(&tolerance).ok_or_else(|| {
+                // #455 B1 ruling 9 (register §1.518): below the trigger line of a regenerating pool
+                // it consumes, whether a task with a fixed value may spend is judged without its
+                // goal terms, as before them; once it passes, its order reads `B` with them. Ruling
+                // 11: a reason judged without them lists no goal term and says so once. #455 RR3b
+                // ruling A1 (register §1.542): only the goal terms of pools that do not write
+                // `goal_tiers` are left out; the others are counted and listed.
+                let (gated_sum, gated_tolerance, gated_items, uncounted) = match &without_goals {
+                    Some(plain) if below_trigger => (
+                        &plain.sum,
+                        &plain.tolerance,
+                        plain.items.as_slice(),
+                        GOAL_TERMS_UNCOUNTED,
+                    ),
+                    _ => (&sum, &tolerance, items.as_slice(), ""),
+                };
+                let gated_milli = saturating_milli(gated_sum.floor());
+                // SS-2d: within its rounding error the sign is not trusted (module doc). #455 SL1
+                // (register §1.540): a sum without a rounding bound is exact, so its sign is: the
+                // only such known `B` that is not positive is a task without a fixed value whose
+                // only effects consume pools whose spending a line governs, `S = ε = 0`.
+                let within = gated_sum.within(gated_tolerance).ok_or_else(|| {
                     PolicyEvaluationError::invalid(format!(
                         "task '{}' net benefit tolerance is negative on instance '{}'",
                         task.id, instance.instance_id
                     ))
-                })?;
+                })? && !gated_tolerance.is_zero();
+                // SCHED-C1a: the `B` the decision reads, with the goal terms once it passes, else the
+                // one judged (ruling 11).
+                let passes = !within && gated_milli > 0;
+                note_pressed(task_work, &pressed);
+                note_fixed_value(
+                    task_work,
+                    task,
+                    if passes { benefit_milli } else { gated_milli },
+                    expected,
+                );
                 if within {
                     let tier = if !task.is_benefit_realization() {
                         ZeroTier::Unmarked
@@ -747,12 +1216,14 @@ pub(super) fn gate(
                     } else {
                         ZeroTier::Released
                     };
-                    task_work.reasons.push(tolerance_reason(
-                        (benefit_milli, &sum),
-                        (saturating_milli(tolerance.ceil()), &tolerance),
+                    let mut said = tolerance_reason(
+                        (gated_milli, gated_sum),
+                        (saturating_milli(gated_tolerance.ceil()), gated_tolerance),
                         tier,
-                        &items,
-                    ));
+                        gated_items,
+                    );
+                    said.detail.push_str(uncounted);
+                    task_work.reasons.push(said);
                     if matches!(tier, ZeroTier::Released) {
                         // SS-2h: a released one is held by a pool's lines as a positive one is.
                         if let Some(hold) = hold {
@@ -771,11 +1242,30 @@ pub(super) fn gate(
                     }
                     continue;
                 }
-                if benefit_milli > 0 {
+                if passes {
                     // SS-2h: positive, but a pool's lines hold it (its hard line, or a capped
                     // pool's order).
                     if let Some(hold) = hold {
                         defer(task_work, hold);
+                        continue;
+                    }
+                    // #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a
+                    // pool's trigger line"): on an asleep instance, below the trigger line of a
+                    // regenerating pool it consumes whose lines read, it is no reason to wake the
+                    // instance before its release; it waits, kept by no later gate, and the round
+                    // goes on to the instance's next candidate. With no release after now it
+                    // passes as on an awake instance.
+                    if let Some(trigger) = &trigger_at
+                        && let Some(release) =
+                            asleep_release(context, &candidate, task_work, trigger, expected)?
+                    {
+                        task_work.state = SchedulingDecisionState::Deferred;
+                        task_work.reasons.push(asleep_below_trigger_reason(
+                            &candidate.instance_id,
+                            trigger,
+                            release,
+                        ));
+                        task_work.next_wake_unix_ms = Some(release);
                         continue;
                     }
                     let known = KnownBenefit {
@@ -791,44 +1281,73 @@ pub(super) fn gate(
                     continue;
                 }
                 task_work.state = SchedulingDecisionState::Deferred;
-                task_work
-                    .reasons
-                    .push(nonpositive_reason(benefit_milli, expected, &items));
+                let mut said = nonpositive_reason(gated_milli, expected, gated_items);
+                said.detail.push_str(uncounted);
+                task_work.reasons.push(said);
                 if let Some(wake) = wake_unix_ms.filter(|wake| *wake > context.time.unix_ms) {
                     task_work.next_wake_unix_ms = min_wake(task_work.next_wake_unix_ms, Some(wake));
+                }
+                // #455 RR3e ruling 1 (register §1.560): held so while a goal that covers it waits on
+                // a pool the production told under the goal's gap left unread, it asks for that
+                // pool's reading, the key and reason a trigger that reads the pool asks for.
+                if let Some(pools) = unread_goals.get(&candidate.work_index) {
+                    let suggestions = pools
+                        .iter()
+                        .filter_map(|pool_id| context.pool_specs.get(pool_id.as_str()))
+                        .map(|pool| {
+                            resource_suggestion(pool, facts, context.pool_values, context.time)
+                        })
+                        .collect::<Vec<_>>();
+                    ask(&candidate, task_work, instance, &suggestions, false);
                 }
             }
             Judgement::Unknown { gap, suggestions } => {
                 task_work.state = SchedulingDecisionState::Deferred;
                 task_work.reasons.push(unknown_reason(&gap));
-                if refreshing && !suggestions.is_empty() {
-                    let keys =
-                        fact_refresh::predicate_keys(&suggestions, instance, context.left_out);
-                    if !keys.is_empty() {
-                        // The rank it lends the reader: its catalog rank before the score stage,
-                        // with its manual offset (D2 model §3.4).
-                        let mut rank = candidate.rank.clone();
-                        if let Some(record) = task_work.record.as_ref() {
-                            rank.total_score = record.base_total;
-                        }
-                        affected.push(AffectedCandidate {
-                            work_index: candidate.work_index,
-                            instance_id: candidate.instance_id.clone(),
-                            rank: offset_rank(
-                                &rank,
-                                facts,
-                                &candidate.task_id,
-                                &candidate.instance_id,
-                            ),
-                            keys,
-                            predicate: false,
-                        });
-                    }
+                if !suggestions.is_empty() {
+                    ask(&candidate, task_work, instance, &suggestions, true);
                 }
             }
         }
     }
     Ok(kept)
+}
+
+/// #503 WAKE (register §1.549, the coordinator's ruling 1 as fix round 1 states it;
+/// `contracts/scheduling/README.md`, "Below a pool's trigger line"): when a consumer that would
+/// pass on an asleep instance below a regenerating pool's trigger line is let through: the earlier
+/// of the time the pool reaches the line (`trigger`, the earliest of such pools it consumes) and
+/// the end of its chance less its expected duration `expected`. Its chance ends at the earliest
+/// time at which what lets it run now stops for a reason of time: its trigger's and its feedback
+/// stop's own boundaries (`TaskWork::chance_end_unix_ms`, which never holds a regenerating pool's
+/// projection step, whatever its value: that is the evaluation's next reading of the pool, no end
+/// of anything) and the end of the activity window open now. `None` when that release is not after
+/// the evaluation: the consumer passes as on an awake instance. Fix round 2 (review F7): the run
+/// that release leaves room for is the longer of `expected` and the duration the candidate's
+/// dispatch would carry (its pair's measured `E`, else the declared one), which the host's
+/// day-boundary fit checks, so a release at a window's end is never later than that fit allows.
+fn asleep_release(
+    context: &PlacementContext<'_>,
+    candidate: &PlacementCandidate,
+    task_work: &TaskWork,
+    trigger: &TriggerAt,
+    expected: u64,
+) -> PolicyEvaluationResult<Option<u64>> {
+    let now = context.time.unix_ms;
+    let window_end = context
+        .profiles
+        .iter()
+        .find(|profile| profile.id == candidate.activity_profile_id)
+        .map(|profile| activity_window_at(profile, now))
+        .transpose()?
+        .flatten()
+        .map(|window| window.until_unix_ms);
+    let run = expected.max(candidate.expected_duration_ms);
+    let release = match min_wake(task_work.chance_end_unix_ms, window_end) {
+        Some(end) => trigger.unix_ms.min(end.saturating_sub(run)),
+        None => trigger.unix_ms,
+    };
+    Ok((release > now).then_some(release))
 }
 
 /// `B` or `ε` in milli as a record value, saturated at the `i64` range.
@@ -866,15 +1385,63 @@ fn tolerance_reason(
 /// (register §1.303 SC1F-4): after the warnings `consumption_fact_unusable`, which come first.
 fn note_fixed_value(task_work: &mut TaskWork, task: &TaskSpec, benefit_milli: i64, expected: u64) {
     if let Some(value) = task.benefit_fixed_value_milli {
-        let first = task_work
-            .reasons
-            .iter()
-            .take_while(|reason| reason.outcome.is(PolicyCode::ConsumptionFactUnusable))
-            .count();
+        let first = leading_warnings(task_work);
         task_work
             .reasons
             .insert(first, fixed_value_reason(benefit_milli, value, expected));
     }
+}
+
+/// SCHED-C1f1 (register §1.303 SC1F-4): how many warnings `consumption_fact_unusable` open a
+/// decision, which come before `benefit_fixed_value` and (#455 SL3) `spend_line_pressed`.
+fn leading_warnings(task_work: &TaskWork) -> usize {
+    task_work
+        .reasons
+        .iter()
+        .take_while(|reason| reason.outcome.is(PolicyCode::ConsumptionFactUnusable))
+        .count()
+}
+
+/// #455 SL3 (register §1.559): a judged candidate pressed below the lines of pools it consumes
+/// carries `spend_line_pressed` for each, in its consumption's order, placed as
+/// `benefit_fixed_value` is: before its other reasons, after the warnings
+/// `consumption_fact_unusable`. [`note_fixed_value`] runs after it, so `benefit_fixed_value`
+/// comes first.
+fn note_pressed(task_work: &mut TaskWork, pressed: &[DecisionReason]) {
+    let first = leading_warnings(task_work);
+    for (offset, reason) in pressed.iter().enumerate() {
+        task_work.reasons.insert(first + offset, reason.clone());
+    }
+}
+
+/// #455 SL3 (register §1.559): `spend_line_pressed` (info; `pool_id`, `line_at_least` `L`,
+/// `pool_reading` `r`, `consumption` `c`, `line_shortfall` `d`, `pressing_milli` ⌊P⌋); the
+/// developer text also gives `P` as an exact reduced fraction in milli. Each integer is saturated
+/// at the `i64` range of a record value.
+fn pressed_reason(
+    pool_id: &str,
+    line: u64,
+    reading: i128,
+    spent: u64,
+    charged: &Pressing,
+) -> DecisionReason {
+    let (numerator, denominator) = charged.cost;
+    let floor = i64::try_from(numerator / denominator.max(1)).unwrap_or(i64::MAX);
+    let outcome = Outcome::new(PolicyCode::SpendLinePressed)
+        .pool_id(pool_id)
+        .line_at_least(i64::try_from(line).unwrap_or(i64::MAX))
+        .pool_reading(saturating_milli(reading))
+        .consumption(i64::try_from(spent).unwrap_or(i64::MAX))
+        .line_shortfall(i64::try_from(charged.shortfall).unwrap_or(i64::MAX))
+        .pressing_milli(floor);
+    reason_with(
+        outcome,
+        format!(
+            "pool_id={pool_id} line_at_least={line} pool_reading={reading} consumption={spent} \
+             line_shortfall={} pressing_milli={floor} pressing={numerator}/{denominator}",
+            charged.shortfall
+        ),
+    )
 }
 
 /// SCHED-C1a (register §1.299): `benefit_fixed_value` (info; `benefit_milli` `B`,

@@ -61,7 +61,8 @@ actingcommand_contract::outcome_codes! {
         RuntimeContainedTaskCancelWaitInvalid => "runtime_contained_task_cancel_wait_invalid": error / none,
         RuntimeContainedTaskRecoveryRequired => "runtime_contained_task_recovery_required": error / none,
         RuntimeContainedTaskCancellationIdentityMismatch => "runtime_contained_task_cancellation_identity_mismatch": error / none,
-        AgentResponseInvalid => "agent_response_invalid": error / none,
+        // Workflow #513 A3 (0.12.137): `agent_response_invalid` is retired with
+        // `record_agent_response`.
         StrategicReportRequestInvalid => "strategic_report_request_invalid": error / none,
         ForwardProjectionConfigInvalid => "forward_projection_config_invalid": error / none,
         ForwardProjectionRequestInvalid => "forward_projection_request_invalid": error / none,
@@ -271,6 +272,14 @@ actingcommand_contract::outcome_locations! {
         // Workflow #463 V3 (register §1.383): the goal page's methods of `runtime-client` 9.
         RuntimeGoalView => "runtime_goal_view",
         RuntimeEditGoal => "runtime_edit_goal",
+        // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, `runtime-client` 15.
+        RuntimeGoalPageView => "runtime_goal_page_view",
+        // Workflow #513 B1-1a: a change of one instance's entry, `runtime-client` 21.
+        RuntimeApplyInstanceChange => "runtime_apply_instance_change",
+        // Workflow #392: how the frame gate judges a frame of a size, `runtime-client` 22.
+        RuntimeDisplayRuleView => "runtime_display_rule_view",
+        // POOL-VIEW: an application's pools read now, `runtime-client` 23.
+        RuntimePoolView => "runtime_pool_view",
         RuntimeMonitorConfigure => "runtime_monitor_configure",
         RuntimeMonitorClear => "runtime_monitor_clear",
         RuntimeConfigureSettings => "runtime_configure_settings",
@@ -285,7 +294,7 @@ actingcommand_contract::outcome_locations! {
         ApplicationLifecycle => "application_lifecycle",
         RecoverContainedTaskTimeout => "recover_contained_task_timeout",
         RuntimeInput => "runtime_input",
-        AgentSessionStatus => "agent_session_status",
+        // Workflow #513 A3 (0.12.137): `agent_session_status` is retired with its request.
         SummarizeRun => "summarize_run",
         MatchDiagnosticSignatures => "match_diagnostic_signatures",
         BeginResourceAuthoring => "begin_resource_authoring",

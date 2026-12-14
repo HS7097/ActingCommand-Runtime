@@ -50,7 +50,13 @@
 //!   `goals.json` takes. A check that reads roots keeps each game's judgement and builds the
 //!   variable table the policy cycle reads from memory (`standard_pack_variables`); `goals.json`
 //!   is marked with the root's files, so a change of it, of a package's declaration files, of
-//!   `schedule.json` or of `bundle.json` is read again at the next check. Fix round 2: the
+//!   `schedule.json` or of `bundle.json` is read again at the next check. Workflow #477 CV-2
+//!   (register §1.508): a root whose `schedule.json` names `catalog_business` is read with its
+//!   `pack-catalog.json`, which the composer takes the rules' business part from; the file is
+//!   marked with the root's (a placement that changes it alone is composed at the next check), a
+//!   composed generation keeps it beside the game's fragment (`fragment-catalogs/<game>.json`),
+//!   and a refused or missing catalog keeps the game's last good rules as a refused file does. A
+//!   root that does not name it is read, marked and kept as before. Fix round 2: the
 //!   judgement is the contract crate's `judge_root_variables`, which takes the goal document as
 //!   its reader read it; each check builds the table again with the games no check judges now
 //!   (`uncomposed`: their root failed its check, or their composition was refused or not
@@ -58,36 +64,64 @@
 //!   `goals.json` (or why it is not applied) and judgement stay in the workbench's state from one
 //!   check to the next (`RuntimeHost::standard_pack_goal_roots`); a `goals.json` the reader
 //!   refuses or that cannot be read is `standard_pack_goals_not_applied`.
+//! - **The tables of goals** (Workflow #455 RR1, register §1.535). Where it reads `goals.json`
+//!   the workbench reads the root's `goal-tables.json` with the contract crate's reader, marked
+//!   with the root's files, and keeps what it read with the root's goals for the generation in
+//!   force, with its sha256 ([`RootGoalTables`]); a read whose bytes have the sha256 of what it
+//!   keeps takes what it keeps, so the file is parsed once per content. A file the reader refuses
+//!   or that cannot be read applies no `records` entry: `standard_pack_goal_tables_not_applied`
+//!   (fix round 1: the file's own code; `standard_pack_goals_not_applied` is `goals.json`'s) names
+//!   it, once per sha256 of a refused file and once until an unreadable one reads again; the root
+//!   runs and every other entry of `goals.json` applies as before. Nothing reads the tables in an
+//!   evaluation yet.
+//! - **What the Runtime keeps beside the workbench** (#503 PLACE-R, register §1.569). The check
+//!   that finds the files of a game in use's packages changed (the comparison that releases the
+//!   pairs of that game's instances, SETASIDE-KEEP) also has the rest of what the Runtime keeps in
+//!   memory of those files read again, for any game in use that changed,
+//!   whether or not a catalogue is activated: the remedy table at the next evaluation, the
+//!   recognition maintenance packages' marks at once (`reread_package_files`). Fix round 1
+//!   (ruling 3): every other check reads again the marks of a binding that could not be read,
+//!   until they read.
 
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
 use crate::codes::{GoalsFailure, HostCode, HostLocation, StandardPackGoalsCode};
+use crate::failure_pacing::PairChange;
+use crate::goal_needs::{RecordRoots, RecordsRoot};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, Record};
 use actingcommand_contract::{
     BundleIndex, BundleMaintenance, CONFIG_CATALOG_PROVENANCE_FACT_KEY,
     CONFIG_CATALOG_WARNINGS_FACT_KEY, CatalogProvenanceEntry, CatalogValueKind, CatalogValueOrigin,
-    ConfigCatalogProvenance, ConfigCatalogWarnings, IrreversiblePackages,
-    MAX_STANDARD_PACK_GOALS_BYTES, RootGoalDocument, RootPackageVariables,
-    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOALS_FILE,
+    ConfigCatalogProvenance, ConfigCatalogWarnings, DeclaredGoalKind, IrreversiblePackages,
+    MAX_STANDARD_PACK_GOAL_TABLES_BYTES, MAX_STANDARD_PACK_GOALS_BYTES, RootGoalDocument,
+    RootPackageVariables, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackGoals,
-    StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue, judge_root_variables,
-    parse_standard_pack_goals, read_standard_pack_root,
+    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackGoalTables,
+    StandardPackGoals, StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue,
+    judge_root_variables, parse_standard_pack_goal_tables, parse_standard_pack_goals,
+    parse_standard_pack_schedule, read_standard_pack_root,
 };
 use actingcommand_policy::{
     BenefitProvenance, CompiledCatalog, PolicyCode, RootVariableJudgement,
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
+    standard_pack_maximum_not_opted_in, standard_pack_schedule_takes_catalog,
+    standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::convert::Infallible;
 use std::io::{self, Read as _};
 use std::time::SystemTime;
 
-/// The composition record's schema, kept in each composed generation's directory.
-const COMPOSITION_RECORD_SCHEMA: &str = "actingcommand.standard-pack-composition.v1";
+/// The composition record's schema, kept in each composed generation's directory (Workflow #453
+/// S5b fix round 1: the contract crate's, which the rescue module's check after a placement reads
+/// the record by too).
+const COMPOSITION_RECORD_SCHEMA: &str =
+    actingcommand_contract::STANDARD_PACK_COMPOSITION_RECORD_SCHEMA;
 /// RL-1c: how long the task package admission after start waits at a time for the workbench's
 /// first check before it looks at the shutdown request again. It bounds only how soon a stop ends
 /// a wait; the first check itself wakes the admission at once.
@@ -134,18 +168,25 @@ enum DeclarationMark {
 /// The marks of a game root the workbench compares at each check: `schedule.json`,
 /// `bundle.json`, Workflow #463 V2 fix round 1 `goals.json` (a failed mark never stops the check:
 /// the root's variables are then judged without it), and, G-R2s, the declaration files of each
-/// package the root registered when the workbench last read it, by package id.
+/// package the root registered when the workbench last read it, by package id. Workflow #477
+/// CV-2: and `pack-catalog.json` of a root whose `schedule.json` named `catalog_business` when it
+/// was last read (`None`: not marked, the root is not switched; a failure of its metadata is the
+/// root's own, as `schedule.json`'s is).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GameMarks {
     schedule: FileMark,
     bundle: FileMark,
     goals: DeclarationMark,
+    /// Workflow #455 RR1: `goal-tables.json`'s, as `goals.json`'s.
+    goal_tables: DeclarationMark,
     packages: BTreeMap<String, Vec<DeclarationMark>>,
+    catalog: Option<FileMark>,
 }
 
-/// Workflow #463 V2 fix round 1: the mark of the game root's `goals.json` in `directory`.
-fn goals_mark(directory: &Path) -> DeclarationMark {
-    match file_mark(&directory.join(STANDARD_PACK_GOALS_FILE)) {
+/// Workflow #463 V2 fix round 1: the mark of the game root's `goals.json` in `directory`; Workflow
+/// #455 RR1: or of another root file `file` of it the same way.
+fn goals_mark(directory: &Path, file: &str) -> DeclarationMark {
+    match file_mark(&directory.join(file)) {
         Ok(mark) => DeclarationMark::Read(mark),
         Err(_) => DeclarationMark::Failed,
     }
@@ -214,6 +255,88 @@ impl RootGoals {
     }
 }
 
+/// Workflow #455 RR1 (register §1.535; `contracts/standard-pack-goal-tables.md`, "Who reads it"):
+/// a game root's `goal-tables.json` as the workbench read it with the contract crate's reader
+/// (`parse_standard_pack_goal_tables`), with `goals.json` and kept with it for the generation in
+/// force ([`StandardPackGoalRoot`]). The file is parsed once per content: a read whose bytes have
+/// the sha256 of what the workbench keeps takes what it keeps. A file that is refused or cannot be
+/// read applies no `records` entry of `goals.json`; every other entry applies as before and the
+/// root runs. Nothing is computed from it in this release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootGoalTables {
+    /// The root holds none.
+    Absent,
+    /// The reader accepted it: the parsed tables, shared with the read it was kept from, and the
+    /// sha256 of its bytes. Workflow #455 RR4a: the parsed tables carry the names the file writes
+    /// (`StandardPackGoalTables::names`), kept with them by the same rule; nothing here reads them.
+    Accepted {
+        sha256: String,
+        tables: Arc<StandardPackGoalTables>,
+    },
+    /// The reader refused it, with its problems in file order and the sha256 of the bytes read.
+    Refused {
+        sha256: String,
+        issues: Vec<StandardPackRootIssue>,
+    },
+    /// It could not be read (an I/O failure other than its absence): the operating system's
+    /// failure, the cause of its `standard_pack_goal_tables_not_applied` (fix round 1).
+    Unreadable(Outcome),
+}
+
+impl RootGoalTables {
+    /// The root's `goal-tables.json` in `directory` for `game`, read through its bound plus one
+    /// byte (a file of any size is then the reader's `table_out_of_limits`), and parsed unless
+    /// `kept`, what the workbench keeps of the root, was read from bytes of the same sha256.
+    fn read(directory: &Path, game: &str, kept: Option<&Self>) -> Self {
+        let path = directory.join(STANDARD_PACK_GOAL_TABLES_FILE);
+        let unreadable =
+            |error: io::Error, op: IoOp| Self::Unreadable(Outcome::from_io_error(&error, op));
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::Absent,
+            Err(error) => return unreadable(error, IoOp::Open),
+        };
+        let mut bytes = Vec::new();
+        if let Err(error) = file
+            .take(MAX_STANDARD_PACK_GOAL_TABLES_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+        {
+            return unreadable(error, IoOp::Read);
+        }
+        let digest = sha256(&bytes);
+        if let Some(same) = kept.filter(|held| held.sha256() == Some(digest.as_str())) {
+            return same.clone();
+        }
+        match parse_standard_pack_goal_tables(&bytes, game) {
+            Ok(tables) => Self::Accepted {
+                sha256: digest,
+                tables: Arc::new(tables),
+            },
+            Err(issues) => Self::Refused {
+                sha256: digest,
+                issues,
+            },
+        }
+    }
+
+    /// The sha256 of the bytes the reader read, of a file it accepted or refused.
+    pub fn sha256(&self) -> Option<&str> {
+        match self {
+            Self::Accepted { sha256, .. } | Self::Refused { sha256, .. } => Some(sha256),
+            Self::Absent | Self::Unreadable(_) => None,
+        }
+    }
+
+    /// The tables of a file the reader accepted, which a `records` entry of `goals.json` may name;
+    /// `None` for any other.
+    pub fn accepted(&self) -> Option<&Arc<StandardPackGoalTables>> {
+        match self {
+            Self::Accepted { tables, .. } => Some(tables),
+            Self::Absent | Self::Refused { .. } | Self::Unreadable(_) => None,
+        }
+    }
+}
+
 /// Workflow #463 V2 fix round 2 (`contracts/package-variables.md`, "What the next slice reads"):
 /// what the scheduler workbench keeps of one game root for its variables, from one check to the
 /// next: its `goals.json` as the contract crate's reader read it (or why it is not applied), and
@@ -222,6 +345,8 @@ impl RootGoals {
 pub struct StandardPackGoalRoot {
     pub goals: RootGoals,
     pub variables: RootVariableJudgement,
+    /// Workflow #455 RR1: its `goal-tables.json` as the reader read it, once per content.
+    pub goal_tables: RootGoalTables,
 }
 
 /// Workflow #463 V2 fix round 2: what the scheduler workbench keeps of every game root it read
@@ -292,6 +417,61 @@ fn declaration_marks(package: &Path) -> Vec<DeclarationMark> {
         .collect()
 }
 
+/// Workflow #490 ENTRY-A fix round 6 (ruling 4): the game root's files the page recognition of
+/// its packages reads beside each package's own (the shared pages, interrupts and navigation),
+/// which a placement replaces as root files.
+const RECOGNITION_FILES: [&str; 3] = [
+    STANDARD_PACK_PAGES_FILE,
+    STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_NAVIGATION_FILE,
+];
+
+/// Workflow #490 ENTRY-A fix round 6 (ruling 4): what the workbench compares of a game in use to
+/// tell that its packages changed without a catalogue's activation, which releases the pairs of
+/// its instances (SETASIDE-KEEP, `release_pairs_of_games`): the mark of `bundle.json` (the root's
+/// index of its packs, which holds
+/// each pack's file and byte counts and no digest, and which `place` writes again only when its
+/// bytes change), the marks of the recognition files ([`RECOGNITION_FILES`]) and the marks of
+/// each registered package's declaration files ([`DECLARATION_FILES`]; `place` replaces a
+/// package's directory whole, so a placement of a package writes both files again).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PairMarks {
+    bundle: FileMark,
+    recognition: Vec<DeclarationMark>,
+    packages: BTreeMap<String, Vec<DeclarationMark>>,
+}
+
+impl PairMarks {
+    /// The marks of `game_marks`' game, whose root directory is `directory`.
+    fn of(game_marks: &GameMarks, directory: &Path) -> Self {
+        Self {
+            bundle: game_marks.bundle,
+            recognition: RECOGNITION_FILES
+                .iter()
+                .map(|file| match file_mark(&directory.join(file)) {
+                    Ok(mark) => DeclarationMark::Read(mark),
+                    Err(_) => DeclarationMark::Failed,
+                })
+                .collect(),
+            packages: game_marks.packages.clone(),
+        }
+    }
+
+    /// Whether these marks tell a change since `kept`: another `bundle.json` or recognition file,
+    /// or a package marked both times whose marks differ. A package marked only now (the first
+    /// check after a start marks none, the registry not read yet) or only then is no change by
+    /// itself: its registration is `bundle.json`'s.
+    fn changed_since(&self, kept: &Self) -> bool {
+        self.bundle != kept.bundle
+            || self.recognition != kept.recognition
+            || self.packages.iter().any(|(package_id, marks)| {
+                kept.packages
+                    .get(package_id)
+                    .is_some_and(|then| then != marks)
+            })
+    }
+}
+
 /// The scheduler workbench of one host (composer mode).
 pub(super) struct StandardPackWorkbench {
     /// The configuration manifest's subsystems each `requires` must name; `None` when the host
@@ -334,6 +514,11 @@ struct WorkbenchState {
     bound: BTreeMap<String, StandardPackBinding>,
     /// The marks of each game in use when the last composition read it.
     marks: BTreeMap<String, GameMarks>,
+    /// Workflow #490 ENTRY-A fix round 6 (ruling 4): the marks of each game's packages as the
+    /// check that last compared them for the entry pairs saw them ([`PairMarks`]), kept apart
+    /// from the composition's own, so a change releases its game's pairs at one check only
+    /// (SETASIDE-KEEP), whether or not a composition follows.
+    pair_marks: BTreeMap<String, PairMarks>,
     /// G-R2s: the packages each game root registered when the workbench last read it, each with
     /// its directory: whose declaration files the next check marks.
     packages: BTreeMap<String, BTreeMap<String, PathBuf>>,
@@ -377,18 +562,29 @@ struct WorkbenchState {
 /// Workflow #463 V2 fix round 1: the key under which a game's `goals.json` that could not be read
 /// is recorded once (`report_once`), cleared when the file reads again.
 const GOALS_UNREADABLE_KEY: &str = "goals:unreadable";
+/// Workflow #455 RR1: the key under which a game's `goal-tables.json` that could not be read is
+/// recorded once, cleared when the file reads again.
+const GOAL_TABLES_UNREADABLE_KEY: &str = "goal-tables:unreadable";
+/// #503 SPC-1: the prefix of the key under which a rule that names an outcome key its package
+/// does not declare is recorded once (`report_once`), the rule's id after it; cleared when the
+/// game is composed without it.
+const UNDECLARED_OUTCOME_KEY: &str = "outcome-undeclared:";
+/// Workflow #506 S4: the prefix of the key under which a rule whose package presses a dialog's
+/// maximum and that does not opt in to its dispatch's values is recorded once, the rule's id after
+/// it; cleared when the game is composed without it.
+const MAXIMUM_NOT_OPTED_IN_KEY: &str = "maximum-not-opted-in:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
 pub(super) type StandardPackVariables = Arc<VariableTable>;
 
-/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A task that
-/// can do something irreversible"): at a check whose composition is refused (as a whole, or no
+/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A game whose
+/// root cannot be composed"): at a check whose composition is refused (as a whole, or no
 /// refused game can be taken out), notes as uncomposed `failed`, the games whose own root failed
 /// at this check (fix round 3), and every game in use whose marks this check did not find equal to
 /// those of its last composed read (`state.marks`): a game whose files have not changed since is
 /// composed in the active generation as it is now, its marks those of its declarations; any other
-/// may have changed into something the active generation does not mark. A game whose metadata
+/// may have changed into something the active generation does not hold. A game whose metadata
 /// failed has no marks here, so it is noted too. A failed root whose other games compose is
 /// [`held_otherwise`]'s instead.
 fn note_uncomposed(
@@ -409,12 +605,13 @@ fn note_uncomposed(
 /// while a game's own root fails, the games in use whose tasks the active generation `active` does
 /// not hold as `composition`, the other games' roots as they are now, composes them: a task of the
 /// game (its instance bound to it in `bound`) in `active` that `composition` does not compose with
-/// the same id and procedure, or that `composition` marks irreversible (`irreversible_reach`) and
-/// `active` does not. Any other game's tasks run in the active generation as its files give them
-/// now as far as the mark goes, so its goals stay in effect, also at the first check after a start
-/// (when the workbench holds no marks yet). A game whose root failed is in no `composition`, so
-/// each of its tasks in `active` names it too. Fix round 4: the check records each other game
-/// voided this way, one `resource_target_root_uncomposed` naming it at each check that voids it.
+/// the same id and procedure. Any other game's tasks run in the active generation as its files
+/// give them now, so its goals stay in effect, also at the first check after a start (when the
+/// workbench holds no marks yet). A game whose root failed is in no `composition`, so each of its
+/// tasks in `active` names it too. Fix round 4: the check records each other game voided this way,
+/// one `resource_target_root_uncomposed` naming it at each check that voids it. Workflow #455
+/// G-R2x (register §1.499): the irreversible mark is compared no more (no composition writes it,
+/// and nothing reads it in an active generation of before that carries it).
 fn held_otherwise(
     composition: &StandardPackComposition,
     active: Option<&CompiledCatalog>,
@@ -439,10 +636,9 @@ fn held_otherwise(
         let Some(binding) = bound.get(instance_id) else {
             continue;
         };
-        let held = composed.get(task.id.as_str()).is_some_and(|now| {
-            now.procedure_ref == task.procedure_ref
-                && (task.is_irreversible_reach() || !now.is_irreversible_reach())
-        });
+        let held = composed
+            .get(task.id.as_str())
+            .is_some_and(|now| now.procedure_ref == task.procedure_ref);
         if !held {
             games.insert(binding.game_id.clone());
         }
@@ -519,6 +715,12 @@ struct ScheduleGame {
     /// G-R2s: the declarations of every package the root registers, read when the root holds
     /// `schedule.json` (the composer's required input); `None` without it.
     declarations: Option<RootDeclarations>,
+    /// Workflow #477 CV-2: of a `schedule.json` that names `catalog_business`, the mark of
+    /// `pack-catalog.json` taken just before it was read (`Some(None)`: the root holds none);
+    /// `None` for any other root, whose catalog is not looked at.
+    catalog_mark: Option<FileMark>,
+    /// CV-2: that file's bytes, which the composer takes the rules' business part from.
+    catalog: Option<Vec<u8>>,
 }
 
 /// G-R2s (register §1.369): one game root's package declarations as the composer takes them.
@@ -536,8 +738,20 @@ struct RootDeclarations {
     /// makes).
     goals: RootGoals,
     /// Workflow #463 V2 fix round 1: the root's variables as judged over the whole root (every
-    /// package of the registry, `goals.json`, the rule of irreversibility).
+    /// package of the registry, `goals.json`; until Workflow #455 G-SLx the rule of
+    /// irreversibility too).
     variables: RootVariableJudgement,
+    /// Workflow #455 RR1: the root's `goal-tables.json` as the contract crate's reader read it,
+    /// with `goals.json`, once per content ([`RootGoalTables::read`]).
+    goal_tables: RootGoalTables,
+    /// #503 SPC-1 (register §1.567): the outcome keys each package the reader read declares (its
+    /// entry task's `scheduling_outcome` mappings), by package id; a package it could not read
+    /// has none here, and its rules are not judged.
+    outcome_keys: BTreeMap<String, BTreeSet<String>>,
+    /// Workflow #506 S4 (register §1.572): of each package the reader read, the operation of its
+    /// entry task that presses a dialog's maximum, `None` for one without; a package it could not
+    /// read is not here, and its rules are not judged.
+    maximum_presses: BTreeMap<String, Option<String>>,
 }
 
 /// G-R2s: one package's directory and the marks of its declaration files.
@@ -564,14 +778,24 @@ struct PackageMarks {
 /// over every package of the registry, held ones included, with the goal document as the reader
 /// read it (an accepted file's entries take the names they use for anything but a placement, a
 /// refused one takes none, one that could not be read keeps every other name of the root from
-/// applying, `goals_unreadable`) and the rule of irreversibility built here. Fix round 2: each
-/// package that could not be read is kept with the state of its files ([`files_state`]).
-fn read_declarations(directory: &Path, game: &str, root: &StandardPackRoot) -> RootDeclarations {
+/// applying, `goals_unreadable`); Workflow #455 G-SLx (register §1.501): no longer with the rule
+/// of irreversibility built here, which serves the composer alone since. Fix round 2: each
+/// package that could not be read is kept with the state of its files ([`files_state`]). Workflow
+/// #455 RR1: and the root's `goal-tables.json`, parsed only when its content is not that of
+/// `kept_tables`, what the workbench keeps of the root ([`RootGoalTables::read`]).
+fn read_declarations(
+    directory: &Path,
+    game: &str,
+    root: &StandardPackRoot,
+    kept_tables: Option<&RootGoalTables>,
+) -> RootDeclarations {
     let mut declared = BTreeMap::new();
     let mut refusals = BTreeMap::new();
     let mut marks = BTreeMap::new();
     let mut variables = Vec::new();
     let mut unreadable = BTreeMap::new();
+    let mut outcome_keys = BTreeMap::new();
+    let mut maximum_presses = BTreeMap::new();
     for package_id in root.registry.package_ids() {
         let Some(entry) = root.registry.get(package_id) else {
             declared.insert(package_id.to_owned(), None);
@@ -592,6 +816,17 @@ fn read_declarations(directory: &Path, game: &str, root: &StandardPackRoot) -> R
                 // Fix round 3: what it provides and what its remedies list.
                 Ok(declarations) => {
                     let capabilities = declarations.declared_capabilities();
+                    // #503 SPC-1: and the outcome keys it declares.
+                    outcome_keys.insert(
+                        package_id.to_owned(),
+                        declarations
+                            .outcome_keys
+                            .iter()
+                            .cloned()
+                            .collect::<BTreeSet<_>>(),
+                    );
+                    // Workflow #506 S4: and the step that presses a dialog's maximum, if any.
+                    maximum_presses.insert(package_id.to_owned(), declarations.maximum_press);
                     // Workflow #463 V2 fix round 1: and what it declares of variables.
                     variables.push(RootPackageVariables {
                         package_id: package_id.to_owned(),
@@ -622,14 +857,18 @@ fn read_declarations(directory: &Path, game: &str, root: &StandardPackRoot) -> R
     }
     let irreversible = IrreversiblePackages::new(declared);
     let goals = RootGoals::read(directory, game);
-    let judged = judge_root_variables(&variables, goals.document(), &irreversible);
+    let judged = judge_root_variables(&variables, goals.document());
     let judgement = RootVariableJudgement::new(&variables, judged, unreadable);
+    let goal_tables = RootGoalTables::read(directory, game, kept_tables);
     RootDeclarations {
         irreversible,
         refusals,
         marks,
         goals,
         variables: judgement,
+        goal_tables,
+        outcome_keys,
+        maximum_presses,
     }
 }
 
@@ -663,6 +902,19 @@ fn goals_not_applied(game: &str, path: &Path, failure: GoalsFailure) -> Outcome 
         .goals_failure(failure)
 }
 
+/// Workflow #455 RR1 fix round 1 (`contracts/standard-pack-goal-tables.md`, "Who reads it"): the
+/// `standard_pack_goal_tables_not_applied` of `game`'s `goal-tables.json` at `path` for the reason
+/// `failure`, with the members of [`goals_not_applied`]: the root runs and every entry of its
+/// `goals.json` applies but the `records` entries. A code of its own, as its consequence is not
+/// `goals.json`'s. The caller links the cause.
+fn goal_tables_not_applied(game: &str, path: &Path, failure: GoalsFailure) -> Outcome {
+    Outcome::new(StandardPackGoalsCode::TablesNotApplied)
+        .operation(HostLocation::StandardPackRead)
+        .game(game)
+        .path(path)
+        .goals_failure(failure)
+}
+
 /// ROUT-L RL-1b, pending decision 58 (recommended A): the bound instances whose games are in
 /// use. Every configured instance is; an operator pause does not unload a game's rules. Answer B
 /// would leave out an instance under a whole-instance pause here.
@@ -681,8 +933,47 @@ fn games_in_use(identities: &[(String, String, String)]) -> BTreeMap<String, Sta
         .collect()
 }
 
+/// Workflow #513 B1-1b and B1-3a: the procedures of `game_id` the workbench's composition holds,
+/// by reference.
+fn game_procedures(state: &WorkbenchState, game_id: &str) -> BTreeSet<String> {
+    state
+        .procedures
+        .values()
+        .filter(|procedure| procedure.game_id == game_id)
+        .map(|procedure| procedure.procedure_ref.clone())
+        .collect()
+}
+
 fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// Workflow #455 RR3 (register §1.538, ruling 1): what the needs computed from stored records read
+/// of one game root the workbench keeps: the `records` entries of its accepted `goals.json` (none
+/// for a file absent, refused or unreadable) and its accepted `goal-tables.json` with its sha256
+/// (none otherwise). Workflow #455 RR4b-1: the goal page's view reads it of the same root, by this
+/// one function.
+pub(super) fn records_root(root: &StandardPackGoalRoot) -> RecordsRoot {
+    let entries = match &root.goals {
+        RootGoals::Accepted(goals) => goals
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                DeclaredGoalKind::Records { table, .. } => {
+                    Some((entry.name.clone(), table.clone()))
+                }
+                _ => None,
+            })
+            .collect(),
+        RootGoals::Absent | RootGoals::Refused { .. } | RootGoals::Unreadable(_) => BTreeMap::new(),
+    };
+    let tables = match &root.goal_tables {
+        RootGoalTables::Accepted { sha256, tables } => Some((Arc::clone(tables), sha256.clone())),
+        RootGoalTables::Absent | RootGoalTables::Refused { .. } | RootGoalTables::Unreadable(_) => {
+            None
+        }
+    };
+    RecordsRoot { entries, tables }
 }
 
 /// Workflow #463 V2 fix round 2: the state of the files of a package the workbench could not
@@ -719,11 +1010,14 @@ fn file_mark(path: &Path) -> Result<FileMark, RootFailure> {
 /// Reads one game root for the composer: its root files by the contract crate's one check, the
 /// bundle's maintenance entries, and `schedule.json` when it holds one (counted in `reads`);
 /// G-R2s: with `schedule.json`, the declarations of every package its registry lists
-/// ([`read_declarations`]). `None` when the directory holds no game root.
+/// ([`read_declarations`]; Workflow #455 RR1: `kept_tables` is the `goal-tables.json` the
+/// workbench keeps of the root, `None` for a reader that keeps none). `None` when the directory
+/// holds no game root.
 fn read_schedule_game(
     directory: &Path,
     game: &str,
     reads: &mut BTreeMap<String, u64>,
+    kept_tables: Option<&RootGoalTables>,
 ) -> Result<Option<ScheduleGame>, RootFailure> {
     let path_of = |file: &str| directory.join(file);
     let bundle = read_root_file(&path_of(STANDARD_PACK_BUNDLE_FILE))?;
@@ -777,12 +1071,24 @@ fn read_schedule_game(
     };
     let declarations = schedule
         .as_ref()
-        .map(|_| read_declarations(directory, game, &root));
+        .map(|_| read_declarations(directory, game, &root, kept_tables));
+    // Workflow #477 CV-2: a file that names `catalog_business` is read with `pack-catalog.json`,
+    // marked just before it is read, so a change after the mark is seen by the next check.
+    let (catalog_mark, catalog) = match &schedule {
+        Some(bytes) if standard_pack_schedule_takes_catalog(bytes) => {
+            let path = path_of(STANDARD_PACK_CATALOG_FILE);
+            let mark = file_mark(&path)?;
+            (Some(mark), read_root_file(&path)?)
+        }
+        _ => (None, None),
+    };
     Ok(Some(ScheduleGame {
         root,
         maintenance,
         schedule,
         declarations,
+        catalog_mark,
+        catalog,
     }))
 }
 
@@ -848,10 +1154,12 @@ fn provenance_entries(game: &str, provenance: &BenefitProvenance) -> Vec<Catalog
 /// The composer's per-game files of every game of `read` whose rules `schedule` gives (`None`
 /// leaves the game out), each with its root, its maintenance entries and, G-R2s, the
 /// irreversibility of its packages as [`read_declarations`] read them: a game whose root holds
-/// `schedule.json` always has them, so a game without them is left out too.
+/// `schedule.json` always has them, so a game without them is left out too. Workflow #477 CV-2:
+/// with the `pack-catalog.json` `catalog` gives for it (a switched file's, or none).
 fn composer_inputs<'a>(
     read: &'a BTreeMap<String, ScheduleGame>,
     schedule: impl Fn(&str) -> Option<&'a [u8]>,
+    catalog: impl Fn(&str) -> Option<&'a [u8]>,
 ) -> BTreeMap<String, StandardPackGameFiles<'a>> {
     read.iter()
         .filter_map(|(game, files)| {
@@ -864,13 +1172,15 @@ fn composer_inputs<'a>(
                     root: &files.root,
                     maintenance: files.maintenance.as_slice(),
                     irreversible: &declarations.irreversible,
+                    catalog: catalog(game.as_str()),
                 },
             ))
         })
         .collect()
 }
 
-/// The refusal record of one issue of `game`'s `schedule.json` at `path`.
+/// The refusal record of one issue of `game`'s `schedule.json` at `path`; Workflow #477 CV-2: or
+/// of its `pack-catalog.json`, at the path of the file the issue names.
 fn schedule_refusal(game: &str, path: &Path, issue: &StandardPackRuleIssue) -> Outcome {
     RootFailure::Invalid {
         path: path.to_owned(),
@@ -962,6 +1272,76 @@ impl HostShared {
         Ok(true)
     }
 
+    /// Workflow #513 B1-1b: in composer mode, waits until a check of the workbench has
+    /// composed with `instance_alias` bound (an instance added while the Runtime runs) and answers
+    /// the package locations of the procedures of `game_id` that composition binds, the bindings
+    /// the admission after start admits for that game; `None` in configured mode, whose bindings
+    /// are the configuration's, admitted after the start, and once a stop is requested first. A
+    /// check that cannot compose the game keeps it waiting, until a later check does or the stop.
+    pub(super) fn await_composed_game_packages(
+        &self,
+        instance_alias: &str,
+        game_id: &str,
+    ) -> RuntimeHostResult<Option<BTreeSet<String>>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        let mut state = lock(&workbench.state, HostLocation::CheckPackAdmission)?;
+        // A check holds the state for its whole run, so a binding seen here is a check's that
+        // has ended.
+        while !state.bound.contains_key(instance_alias) {
+            if self.fatal.is_shutdown_requested() {
+                return Ok(None);
+            }
+            state = workbench
+                .checked
+                .wait_timeout(state, FIRST_CHECK_WAIT_TICK)
+                .map_err(|_| lock_poison_error(HostLocation::CheckPackAdmission))?
+                .0;
+        }
+        let procedures = game_procedures(&state, game_id);
+        drop(state);
+        self.bound_package_paths(&procedures).map(Some)
+    }
+
+    /// Workflow #513 B1-3a (the coordinator's ruling 78): in composer mode, the package locations
+    /// of the procedures of `game_id` the workbench's composition binds now, as
+    /// [`Self::await_composed_game_packages`] reads them, without waiting for a check; none in
+    /// configured mode, whose bindings are the configuration's.
+    pub(super) fn composed_game_packages(
+        &self,
+        game_id: &str,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(BTreeSet::new());
+        };
+        let procedures = {
+            let state = lock(&workbench.state, HostLocation::CheckPackAdmission)?;
+            game_procedures(&state, game_id)
+        };
+        self.bound_package_paths(&procedures)
+    }
+
+    /// The package locations the host's procedure manifest binds `procedures` to.
+    fn bound_package_paths(
+        &self,
+        procedures: &BTreeSet<String>,
+    ) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(
+            lock(&self.procedure_manifest, HostLocation::CheckPackAdmission)?
+                .as_ref()
+                .map(|manifest| {
+                    manifest
+                        .bindings()
+                        .filter(|binding| procedures.contains(binding.procedure_ref()))
+                        .filter_map(crate::ProcedureBinding::package_path)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    }
+
     /// Workflow #442 REM-1 (register §1.326; `contracts/remedies.md` section 7.1): at start, in
     /// composer mode, the workbench adopts the active generation `policy` loaded, as its first
     /// check would: the procedure bindings of its composition record are the host's procedure
@@ -1027,6 +1407,37 @@ impl HostShared {
         Ok(())
     }
 
+    /// SETASIDE-KEEP: the workbench's check found the packages of the games `changed` changed: the
+    /// pairs (ENTRY-A's and #503 PACE's) of each instance `bound` (by alias) to one of them are
+    /// released with their evidence, and so are those of an instance whose game the check cannot
+    /// tell (no binding of its alias); every other pair stays as it is, set aside if it was. A
+    /// composition instantiates a game's rules for the instances bound to it alone, so a pair's
+    /// game is its instance's.
+    fn release_pairs_of_games(
+        &self,
+        bound: &BTreeMap<String, StandardPackBinding>,
+        changed: &BTreeSet<String>,
+    ) -> RuntimeHostResult<()> {
+        let unchanged = lock(&self.registered_instances, HostLocation::StandardPackRead)?
+            .iter()
+            .filter(|(_, instance)| {
+                bound
+                    .get(&instance.instance_alias)
+                    .is_some_and(|binding| !changed.contains(&binding.game_id))
+            })
+            .map(|(instance_id, _)| *instance_id)
+            .collect::<BTreeSet<_>>();
+        let change = |instance_id: InstanceId, _: &str| {
+            if unchanged.contains(&instance_id) {
+                PairChange::Kept
+            } else {
+                PairChange::Released
+            }
+        };
+        self.change_entry_pairs(&change)?;
+        self.change_failure_pairs(&change)
+    }
+
     fn refresh_standard_pack_rules(
         &self,
         workbench: &StandardPackWorkbench,
@@ -1081,13 +1492,27 @@ impl HostShared {
         if let Some(root) = &root {
             for game in &games {
                 let directory = root.join(game);
-                let read =
-                    file_mark(&directory.join(STANDARD_PACK_SCHEDULE_FILE)).and_then(|schedule| {
+                // Workflow #477 CV-2: and `pack-catalog.json` of a root the last composed read
+                // found switched.
+                let switched = state
+                    .marks
+                    .get(game)
+                    .is_some_and(|marks| marks.catalog.is_some());
+                let read = file_mark(&directory.join(STANDARD_PACK_SCHEDULE_FILE))
+                    .and_then(|schedule| {
                         file_mark(&directory.join(STANDARD_PACK_BUNDLE_FILE))
                             .map(|bundle| (schedule, bundle))
+                    })
+                    .and_then(|(schedule, bundle)| {
+                        let catalog = if switched {
+                            Some(file_mark(&directory.join(STANDARD_PACK_CATALOG_FILE))?)
+                        } else {
+                            None
+                        };
+                        Ok((schedule, bundle, catalog))
                     });
                 match read {
-                    Ok((schedule, bundle)) => {
+                    Ok((schedule, bundle, catalog)) => {
                         // G-R2s: and the declaration files of each package the root registered
                         // when the workbench last read it; a metadata failure there is that
                         // package's own mark and never stops the check.
@@ -1109,9 +1534,11 @@ impl HostShared {
                                 schedule,
                                 bundle,
                                 // Workflow #463 V2 fix round 1: a change of `goals.json` is read
-                                // again too.
-                                goals: goals_mark(&directory),
+                                // again too; Workflow #455 RR1: and of `goal-tables.json`.
+                                goals: goals_mark(&directory, STANDARD_PACK_GOALS_FILE),
+                                goal_tables: goals_mark(&directory, STANDARD_PACK_GOAL_TABLES_FILE),
                                 packages,
+                                catalog,
                             },
                         );
                     }
@@ -1128,6 +1555,57 @@ impl HostShared {
                     }
                 }
             }
+        }
+        // Workflow #490 ENTRY-A fix round 5 (ruling 5): a placement can replace a registered
+        // package's files without changing the rules a composition activates, and a scheduled run
+        // takes its package as the registry places it when it is dispatched, so a pair's packages
+        // can change while no catalogue becomes active. SETASIDE-KEEP (it replaces fix round 5's
+        // freeing of every pair): the pairs of the instances bound to a game in use whose
+        // packages changed since the last check are released with their evidence
+        // ([`Self::release_pairs_of_games`]): a pair that waits or is set aside is dispatched
+        // again, and its next failure with the same packages counts on. Fix round 6 (ruling 4):
+        // compared with the marks this comparison kept last ([`PairMarks`]), not the composition's
+        // (which only a composition that succeeds updates), so one change releases the pairs once,
+        // while a game root is broken or a composition refused too; a game whose root failed at
+        // this check keeps its last marks. Before the check's early return: the recognition files
+        // are none of the composition's marks.
+        let mut bindings_read = false;
+        if let Some(root) = &root {
+            let now = marks
+                .iter()
+                .map(|(game, game_marks)| {
+                    (game.clone(), PairMarks::of(game_marks, &root.join(game)))
+                })
+                .collect::<BTreeMap<_, _>>();
+            let changed = now
+                .iter()
+                .filter(|(game, marked)| {
+                    state
+                        .pair_marks
+                        .get(*game)
+                        .is_some_and(|kept| marked.changed_since(kept))
+                })
+                .map(|(game, _)| game.clone())
+                .collect::<BTreeSet<_>>();
+            state.pair_marks.retain(|game, _| games.contains(game));
+            state.pair_marks.extend(now);
+            if !changed.is_empty() {
+                // ENTRY-A's pairs and #503 PACE's (register §1.545) alike, of the changed games
+                // alone.
+                self.release_pairs_of_games(&bound, &changed)?;
+                // #503 PLACE-R (register §1.569, rulings 1 and 2): and what the Runtime keeps in
+                // memory of the packages' files beside this workbench is read again, whichever
+                // game in use changed (not narrowed to the changed games' pairs).
+                self.reread_package_files()?;
+                bindings_read = true;
+            }
+        }
+        // #503 PLACE-R fix round 1 (register §1.569, ruling 3): at every other check, a
+        // recognition maintenance package whose marks could not be read is read again until they
+        // read, so a package half written while it was placed does not stay unbound until the next
+        // change or start. A read that fails again records nothing.
+        if !bindings_read {
+            self.reread_fact_refresh_bindings(false)?;
         }
         // G-R2s round 2: while a game is noted uncomposed, the check reads and composes again
         // even when nothing changed, so a root that reads again ends it.
@@ -1146,7 +1624,15 @@ impl HostShared {
                 if failed_roots.contains(game) {
                     continue;
                 }
-                match read_schedule_game(&root.join(game), game, &mut state.schedule_reads) {
+                // Workflow #455 RR1: with the `goal-tables.json` the workbench keeps of the root,
+                // which a read of the same content takes as it is.
+                let kept_tables = state.roots.get(game).map(|kept| &kept.goal_tables);
+                match read_schedule_game(
+                    &root.join(game),
+                    game,
+                    &mut state.schedule_reads,
+                    kept_tables,
+                ) {
                     Ok(Some(files)) => {
                         read.insert(game.clone(), files);
                     }
@@ -1165,6 +1651,13 @@ impl HostShared {
                 }
             }
         }
+        // Workflow #477 CV-2: a root read now is marked by what this read found of its catalog:
+        // the mark taken just before the catalog was read, of a switched file, else none.
+        for (game, files) in &read {
+            if let Some(game_marks) = marks.get_mut(game) {
+                game_marks.catalog = files.catalog_mark;
+            }
+        }
         // Workflow #463 V2 fix round 1: the variables of every root this check read, judged over
         // the whole root, for the policy cycle; before any composition, which may not succeed.
         self.keep_root_variables(state, &games, &root_failures, &read, root.as_deref())?;
@@ -1177,6 +1670,21 @@ impl HostShared {
                     .map(|bytes| (game.clone(), bytes.clone()))
             })
             .collect::<BTreeMap<_, _>>();
+        // CV-2: the catalog each switched file composes with, and the switched files, by game.
+        let mut catalogs = read
+            .iter()
+            .filter_map(|(game, files)| {
+                files
+                    .catalog
+                    .as_ref()
+                    .map(|bytes| (game.clone(), bytes.clone()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let switched = read
+            .iter()
+            .filter(|(_, files)| files.catalog_mark.is_some())
+            .map(|(game, _)| game.clone())
+            .collect::<BTreeSet<_>>();
         let catalog_version = self
             .ledger
             .latest_sequence()
@@ -1184,7 +1692,11 @@ impl HostShared {
             .saturating_add(1);
         let mut fallen_back = BTreeSet::new();
         let composition = loop {
-            let inputs = composer_inputs(&read, |game| schedules.get(game).map(Vec::as_slice));
+            let inputs = composer_inputs(
+                &read,
+                |game| schedules.get(game).map(Vec::as_slice),
+                |game| catalogs.get(game).map(Vec::as_slice),
+            );
             let failure = match compose_standard_pack_rules(&StandardPackComposeInput {
                 instances: &bound,
                 games: &inputs,
@@ -1238,7 +1750,8 @@ impl HostShared {
                 let Some(bytes) = take_refused_schedule(&mut schedules, &game, root.as_deref())
                 else {
                     if let Some(root) = &root {
-                        let path = root.join(&game).join(STANDARD_PACK_SCHEDULE_FILE);
+                        // Workflow #477 CV-2: a refusal in `pack-catalog.json` names that file.
+                        let path = root.join(&game).join(issue.issue.file);
                         let refusal = schedule_refusal(&game, &path, issue);
                         self.report_once(state, &game, "unplaced", refusal)?;
                     }
@@ -1246,12 +1759,21 @@ impl HostShared {
                 };
                 progressed = true;
                 let sha = sha256(&bytes);
+                // CV-2: a switched file is composed with its catalog, which is refused with it and
+                // recorded once per pair of the two.
+                let refused_catalog = catalogs.remove(&game);
+                let key = match &refused_catalog {
+                    Some(catalog) => format!("{sha}+{}", sha256(catalog)),
+                    None => sha.clone(),
+                };
                 if let Some(root) = &root {
-                    let path = root.join(&game).join(STANDARD_PACK_SCHEDULE_FILE);
-                    self.report_once(state, &game, &sha, schedule_refusal(&game, &path, issue))?;
+                    let path = root.join(&game).join(issue.issue.file);
+                    self.report_once(state, &game, &key, schedule_refusal(&game, &path, issue))?;
                 }
                 // §3.6: the game keeps its last good `schedule.json`, the active generation's
-                // fragment; a game that never had one has no rules.
+                // fragment; a game that never had one has no rules. CV-2: a switched file keeps
+                // the catalog that generation composed it with too, so a game whose catalog alone
+                // is refused or gone keeps its last good rules as well.
                 if fallen_back.insert(game.clone())
                     && let (Some(hash), Some(Some(good))) = (
                         state.active_hash.as_deref(),
@@ -1260,11 +1782,24 @@ impl HostShared {
                             .as_ref()
                             .and_then(|record| record.games.get(&game)),
                     )
-                    && *good != sha
-                    && let Some(fragment) = lock(self.policy()?, HostLocation::StandardPackRead)?
-                        .composed_fragment(hash, &game)?
+                    && (*good != sha || switched.contains(&game))
                 {
-                    schedules.insert(game, fragment);
+                    // One lock for both files: a guard of a condition lives through its block.
+                    let (fragment, kept) = {
+                        let policy = lock(self.policy()?, HostLocation::StandardPackRead)?;
+                        (
+                            policy.composed_fragment(hash, &game)?,
+                            policy.composed_fragment_catalog(hash, &game)?,
+                        )
+                    };
+                    if let Some(fragment) = fragment
+                        && (*good != sha || kept != refused_catalog)
+                    {
+                        schedules.insert(game.clone(), fragment);
+                        if let Some(kept) = kept {
+                            catalogs.insert(game, kept);
+                        }
+                    }
                 }
             }
             if !progressed {
@@ -1301,9 +1836,9 @@ impl HostShared {
             }
         }
         // G-R2s (register §1.369): a package of a composed game whose declaration could not be
-        // read marks every task of its game; it is recorded once while it stays unreadable, with
-        // the reader's refusal as its cause when the reader refused it, and again only after it
-        // has read once.
+        // read is recorded once while it stays unreadable, with the reader's refusal as its cause
+        // when the reader refused it, and again only after it has read once. G-R2x (register
+        // §1.499): it marks no task; this record is what tells a person.
         let unreadable = composition
             .unreadable_packages()
             .iter()
@@ -1326,6 +1861,31 @@ impl HostShared {
                 let outcome = unreadable_package(game, package_id, Some(files))
                     .operation(HostLocation::StandardPackRead);
                 self.report_once(state, game, &key, outcome)?;
+            }
+        }
+        // #503 SPC-1 (register §1.567): a rule of a composed game, held or not, that names an
+        // outcome key its package does not declare, by the policy crate's one comparison, is
+        // recorded once per rule while it does, and again only after it has been composed
+        // without one. A warning beside the problems above: nothing is refused, the generation is
+        // activated as without it, and every dispatch of the rule stays refused.
+        if let Some(root) = &root {
+            for (game, files) in &read {
+                self.report_undeclared_outcomes(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
+                // Workflow #506 S4 (register §1.572): and a rule whose package presses a dialog's
+                // maximum and that does not opt in to its dispatch's values, once per rule.
+                self.report_maximum_not_opted_in(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
             }
         }
         if !failed_roots.is_empty() {
@@ -1370,6 +1930,16 @@ impl HostShared {
                         .map(|bytes| (game.game_id.clone(), bytes.clone()))
                 })
                 .collect::<BTreeMap<_, _>>();
+            // Workflow #477 CV-2: and the catalog each switched file was composed with.
+            let fragment_catalogs = composition
+                .games()
+                .iter()
+                .filter_map(|game| {
+                    catalogs
+                        .get(&game.game_id)
+                        .map(|bytes| (game.game_id.clone(), bytes.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
             let record_bytes = serde_json::to_vec_pretty(&record).map_err(|_| {
                 RuntimeHostError::fatal(
                     HostCode::CatalogManifestEncodeFailed,
@@ -1383,7 +1953,12 @@ impl HostShared {
                     return Err(error);
                 }
                 (
-                    policy.stage_composed(&composition, &fragments, &record_bytes)?,
+                    policy.stage_composed(
+                        &composition,
+                        &fragments,
+                        &fragment_catalogs,
+                        &record_bytes,
+                    )?,
                     policy.active_generation(),
                 )
             };
@@ -1486,6 +2061,16 @@ impl HostShared {
                 read_marks.insert(package_id.clone(), package.marks.clone());
                 directories.insert(package_id.clone(), package.directory.clone());
             }
+            // Workflow #490 ENTRY-A fix round 6 (ruling 4): a package the entry pairs' marks do
+            // not hold yet (the first check after a start marks no package before the registry is
+            // read) is compared from this read's marks at the next check.
+            if let Some(kept) = state.pair_marks.get_mut(game) {
+                for (package_id, package_marks) in &read_marks {
+                    kept.packages
+                        .entry(package_id.clone())
+                        .or_insert_with(|| package_marks.clone());
+                }
+            }
             if let Some(game_marks) = marks.get_mut(game) {
                 game_marks.packages = read_marks;
             }
@@ -1496,6 +2081,111 @@ impl HostShared {
         // now; the goals of a game noted uncomposed are in effect again.
         state.uncomposed.clear();
         Ok(())
+    }
+
+    /// #503 PLACE-R (register §1.569, rulings 1 and 2): after a check that found the files of a
+    /// game in use's packages changed ([`PairMarks::changed_since`], the one comparison; the check
+    /// that releases that game's pairs, SETASIDE-KEEP), whether or not it activates a catalogue,
+    /// what the Runtime keeps in memory of those files beside this workbench's own reads is what
+    /// the files say: the remedy table (each remedy, each provider's capabilities and parameters
+    /// with their options and default, the store update tasks, each task's package) is built
+    /// again by the next evaluation,
+    /// and no reader takes the old one for the table in force meanwhile; the recognition
+    /// maintenance packages' marks are read again now ([`Self::reread_fact_refresh_bindings`]).
+    /// The runs in flight keep what they were admitted with.
+    fn reread_package_files(&self) -> RuntimeHostResult<()> {
+        lock(self.policy()?, HostLocation::StandardPackRead)?.note_package_files_changed();
+        self.reread_fact_refresh_bindings(true)
+    }
+
+    /// #503 PLACE-R (register §1.569): the marks of the recognition maintenance packages the start
+    /// kept, read again as the start reads them (`crate::fact_refresh::read_bindings`), each binding
+    /// at its own location: every binding when `every` (the files of a game in use's packages
+    /// changed), else (fix round 1, ruling 3) only those whose marks could not be read, until they
+    /// read; the others keep the marks they hold. Nothing is recorded: a package whose marks cannot
+    /// be read binds no key, and every candidate that needs it says so (`fact_refresh_unbound`,
+    /// `package_unreadable`), as after the first failed read. Only the marks are read: the start's
+    /// judgement of a binding whose marks write a key the configuration's facts also declare, and
+    /// its row of `config.subsystems`, are not applied here (register §1.569, known limits). The
+    /// files are read under the workbench's state lock, which the check holds, as the check's own
+    /// reads of the game roots are, with the bindings' own lock let go. Workflow #513 B1-1b (the
+    /// coordinator's ruling: a writer of a shared table never puts back a copy it took before it
+    /// let the lock go): the map is then taken again, as it is at that moment, and only the
+    /// bindings read here that it still holds are replaced, in that one hold of its lock; a binding
+    /// an apply added meanwhile ([`Self::insert_fact_refresh_binding`]) stays as it is.
+    fn reread_fact_refresh_bindings(&self, every: bool) -> RuntimeHostResult<()> {
+        let locations = self
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+            .iter()
+            .filter(|(_, binding)| every || binding.marks.is_none())
+            .map(|(alias, binding)| (alias.clone(), binding.path.clone()))
+            .collect::<BTreeMap<_, _>>();
+        if locations.is_empty() {
+            return Ok(());
+        }
+        let read = crate::fact_refresh::read_bindings(&locations);
+        #[cfg(test)]
+        self.run_fact_refresh_hook_for_test(FactRefreshHookPoint::AfterReread)?;
+        let mut held = lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)?;
+        let mut bindings = (**held).clone();
+        for (alias, binding) in read {
+            if let Some(kept) = bindings.get_mut(&alias) {
+                *kept = binding;
+            }
+        }
+        *held = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// Workflow #513 B1-1b (`instance_add.rs`): the binding of an instance added while the
+    /// Runtime runs (`alias`'s, its marks read as the start reads them), put into the map in one
+    /// hold of the map's lock, with every other binding as the map holds it at that moment (the
+    /// coordinator's ruling: no writer of a shared table puts back a copy it took before it let
+    /// the lock go; [`Self::reread_fact_refresh_bindings`] is the other writer).
+    pub(super) fn insert_fact_refresh_binding(
+        &self,
+        alias: String,
+        binding: crate::fact_refresh::FactRefreshBinding,
+    ) -> RuntimeHostResult<()> {
+        let mut held = lock(
+            &self.fact_refresh_bindings,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        let mut bindings = (**held).clone();
+        bindings.insert(alias, binding);
+        #[cfg(test)]
+        self.run_fact_refresh_hook_for_test(FactRefreshHookPoint::WhileInserting)?;
+        *held = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a (`instance_remove.rs`): the binding of an instance removed while the
+    /// Runtime runs (`alias`'s) taken out of the map in one hold of the map's lock, every other
+    /// binding as the map holds it at that moment. A reread that read the files before writes
+    /// only the bindings the map still holds, so it never puts this one back.
+    pub(super) fn remove_fact_refresh_binding(&self, alias: &str) -> RuntimeHostResult<()> {
+        let mut held = lock(
+            &self.fact_refresh_bindings,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        if held.contains_key(alias) {
+            let mut bindings = (**held).clone();
+            bindings.remove(alias);
+            *held = Arc::new(bindings);
+        }
+        Ok(())
+    }
+
+    /// Workflow #384 D2-S4: the recognition maintenance packages the start kept, by instance alias,
+    /// with their marks as last read; #503 PLACE-R (register §1.569): read again by
+    /// [`Self::reread_fact_refresh_bindings`]; Workflow #513 B1-1b: an instance added while the
+    /// Runtime runs adds its own ([`Self::insert_fact_refresh_binding`]). One leaf lock, held only
+    /// to take the shared map or, by those two writers, to change it.
+    pub(super) fn fact_refresh_bindings(
+        &self,
+        operation: impl Into<Location>,
+    ) -> RuntimeHostResult<Arc<crate::fact_refresh::FactRefreshBindings>> {
+        Ok(Arc::clone(&*lock(&self.fact_refresh_bindings, operation)?))
     }
 
     /// Workflow #455 G-R2s round 2 (register §1.369): the games in use whose root the
@@ -1543,6 +2233,55 @@ impl HostShared {
             table: Arc::clone(&state.variable_table),
             unread: state.unread_roots.clone(),
         }))
+    }
+
+    /// POOL-VIEW fix round 1: the accepted `goal-tables.json` the workbench keeps of the root of
+    /// `game` alone, the one shared copy ([`RootGoalTables::accepted`]), read from memory under the
+    /// workbench's state, never from a file and nothing else of any root cloned; `None` without a
+    /// composed standard pack (configured mode), without a root of `game`, and for a file absent,
+    /// refused or unreadable. Read before the policy, as the goal page reads the roots (the
+    /// workbench's check holds its state while it locks the policy).
+    pub(super) fn standard_pack_goal_tables(
+        &self,
+        game: &str,
+    ) -> RuntimeHostResult<Option<Arc<StandardPackGoalTables>>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        Ok(lock(&workbench.state, HostLocation::StandardPackRead)?
+            .roots
+            .get(game)
+            .and_then(|root| root.goal_tables.accepted())
+            .cloned())
+    }
+
+    /// Workflow #455 RR3 (register §1.538, ruling 1): what the workbench keeps of each game root it
+    /// read that the needs computed from stored records read, by game, from memory: the `records`
+    /// entries of its accepted `goals.json` (none for a file absent, refused or unreadable) and its
+    /// accepted `goal-tables.json` with its sha256 (none otherwise), for the generation in force.
+    /// Empty without a composed standard pack. Read before the policy, as the goal page reads the
+    /// roots (the workbench's check holds its state while it locks the policy).
+    pub(super) fn goal_record_roots(&self) -> RuntimeHostResult<RecordRoots> {
+        #[cfg(test)]
+        {
+            let overridden = lock(
+                &self.goal_record_roots_for_test,
+                HostLocation::StandardPackRead,
+            )?
+            .clone();
+            if let Some(roots) = overridden {
+                return Ok(roots);
+            }
+        }
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(RecordRoots::new());
+        };
+        let state = lock(&workbench.state, HostLocation::StandardPackRead)?;
+        Ok(state
+            .roots
+            .iter()
+            .map(|(game, root)| (game.clone(), records_root(root)))
+            .collect())
     }
 
     /// Workflow #463 V2 fix round 1: keeps the variables' judgement of every root of `read` (this
@@ -1608,11 +2347,52 @@ impl HostShared {
                 (RootGoals::Absent | RootGoals::Accepted(_), _)
                 | (RootGoals::Refused { .. } | RootGoals::Unreadable(_), None) => {}
             }
+            // Workflow #455 RR1: a `goal-tables.json` the reader refused, or that could not be
+            // read, applies no records entry while the root runs: one record names it, once per
+            // sha256 of a refused file and once until an unreadable one reads again. Fix round 1:
+            // `standard_pack_goal_tables_not_applied`, the file's own code.
+            if !matches!(declarations.goal_tables, RootGoalTables::Unreadable(_)) {
+                state
+                    .reported
+                    .remove(&(game.clone(), GOAL_TABLES_UNREADABLE_KEY.to_owned()));
+            }
+            let tables_path =
+                root.map(|directory| directory.join(game).join(STANDARD_PACK_GOAL_TABLES_FILE));
+            match (&declarations.goal_tables, &tables_path) {
+                (
+                    RootGoalTables::Refused {
+                        sha256: digest,
+                        issues,
+                    },
+                    Some(refused_path),
+                ) => {
+                    if let Some(issue) = issues.first() {
+                        let refusal = RootFailure::Invalid {
+                            path: refused_path.clone(),
+                            issue: issue.clone(),
+                        }
+                        .outcome(Some(game.as_str()));
+                        let outcome =
+                            goal_tables_not_applied(game, refused_path, GoalsFailure::Refused)
+                                .caused_by(refusal);
+                        self.report_once(state, game, &format!("goal-tables:{digest}"), outcome)?;
+                    }
+                }
+                (RootGoalTables::Unreadable(failure), Some(unreadable_path)) => {
+                    let outcome =
+                        goal_tables_not_applied(game, unreadable_path, GoalsFailure::Unreadable)
+                            .caused_by(failure.clone());
+                    self.report_once(state, game, GOAL_TABLES_UNREADABLE_KEY, outcome)?;
+                }
+                (RootGoalTables::Absent | RootGoalTables::Accepted { .. }, _)
+                | (RootGoalTables::Refused { .. } | RootGoalTables::Unreadable(_), None) => {}
+            }
             state.roots.insert(
                 game.clone(),
                 StandardPackGoalRoot {
                     goals: declarations.goals.clone(),
                     variables: declarations.variables.clone(),
+                    goal_tables: declarations.goal_tables.clone(),
                 },
             );
         }
@@ -1628,6 +2408,112 @@ impl HostShared {
             })
             .collect();
         state.unread_roots = unread;
+        Ok(())
+    }
+
+    /// #503 SPC-1 (register §1.567): one `standard_pack_rule_outcome_undeclared` per rule of
+    /// `game`'s composed `schedule.json` (`schedule`, its bytes; the root `files` as this check
+    /// read it, below `root`) that names an outcome key its package does not declare, by the
+    /// policy crate's one comparison over the outcome keys `files`' declarations read: the first
+    /// such member of the rule, recorded once while the rule names one ([`Self::report_once`]),
+    /// and again only after a composition of the game in which it names none. A file the reader
+    /// refuses is the composer's (a refused file is not composed); a package whose declaration
+    /// could not be read is recorded as such above, and its rules are not judged.
+    fn report_undeclared_outcomes(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let undeclared = standard_pack_undeclared_outcomes(&schedule, |package_id| {
+            Ok::<_, Infallible>(declarations.outcome_keys.get(package_id).cloned())
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for found in &undeclared {
+            let key = format!("{UNDECLARED_OUTCOME_KEY}{}", found.reference.task_id);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleOutcomeUndeclared)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(found.reference.file_pointer())
+                .task_id(found.reference.task_id.as_str())
+                .package_id(found.package_id.as_str())
+                .outcome_key(found.reference.outcome_key.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(UNDECLARED_OUTCOME_KEY) || named.contains(key)
+        });
+        Ok(())
+    }
+
+    /// Workflow #506 S4 (register §1.572; `contracts/standard-pack-schedule.md`, "A maximum press
+    /// and the opt-in"): one `standard_pack_rule_maximum_not_opted_in` per rule of `game`'s
+    /// composed `schedule.json` (`schedule`, its bytes; the root `files` as this check read it,
+    /// below `root`), held or not, that does not opt in to its dispatch's values while its package
+    /// presses a dialog's maximum, by the policy crate's one comparison over the steps `files`'
+    /// declarations read: recorded once while the rule does ([`Self::report_once`]), and again
+    /// only after a composition of the game in which it does not. A warning: nothing is refused
+    /// and the generation is activated as without it; every scheduled run of the rule is refused
+    /// before it touches the device (`contained_task_spend_unbounded_refused`). A package whose
+    /// declaration could not be read is recorded as such above, and its rules are not judged.
+    fn report_maximum_not_opted_in(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let found = standard_pack_maximum_not_opted_in(&schedule, |package_id| {
+            Ok::<_, Infallible>(
+                declarations
+                    .maximum_presses
+                    .get(package_id)
+                    .cloned()
+                    .flatten(),
+            )
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for rule in &found {
+            let key = format!("{MAXIMUM_NOT_OPTED_IN_KEY}{}", rule.task_id);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleMaximumNotOptedIn)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(rule.file_pointer())
+                .task_id(rule.task_id.as_str())
+                .package_id(rule.package_id.as_str())
+                .pack_operation_id(rule.pack_operation_id.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(MAXIMUM_NOT_OPTED_IN_KEY) || named.contains(key)
+        });
         Ok(())
     }
 
@@ -1893,7 +2779,8 @@ pub fn compose_configured_standard_packs(
             .collect::<BTreeSet<_>>();
         let mut reads = BTreeMap::new();
         for game in &games {
-            match read_schedule_game(&root.join(game), game, &mut reads) {
+            // Workflow #455 RR1: an offline reader keeps no `goal-tables.json` of before.
+            match read_schedule_game(&root.join(game), game, &mut reads, None) {
                 Ok(Some(files)) => {
                     read.insert(game.clone(), files);
                 }
@@ -1912,8 +2799,13 @@ pub fn compose_configured_standard_packs(
         })
         .collect::<BTreeMap<_, _>>();
     let composition = loop {
-        // G-R2s: with each game's package declarations, read as the workbench reads them.
-        let inputs = composer_inputs(&read, |game| schedules.get(game).copied());
+        // G-R2s: with each game's package declarations, read as the workbench reads them;
+        // Workflow #477 CV-2: and a switched file's catalog.
+        let inputs = composer_inputs(
+            &read,
+            |game| schedules.get(game).copied(),
+            |game| read.get(game).and_then(|files| files.catalog.as_deref()),
+        );
         let failure = match compose_standard_pack_rules(&StandardPackComposeInput {
             instances: &bound,
             games: &inputs,
@@ -1926,7 +2818,8 @@ pub fn compose_configured_standard_packs(
         let mut refused = BTreeSet::new();
         for issue in failure.issues() {
             // A refusal of the composition as a whole is each composed game's problem: every
-            // `standard_pack_root_invalid` names its game and file.
+            // `standard_pack_root_invalid` names its game and file (CV-2: the file the issue
+            // names, `pack-catalog.json` for a refusal there).
             let games = match &issue.game_id {
                 Some(game) => vec![game.clone()],
                 None => schedules.keys().cloned().collect(),
@@ -1935,7 +2828,7 @@ pub fn compose_configured_standard_packs(
                 for game in &games {
                     problems.push(
                         RootFailure::Invalid {
-                            path: root.join(game).join(STANDARD_PACK_SCHEDULE_FILE),
+                            path: root.join(game).join(issue.issue.file),
                             issue: issue.issue.clone(),
                         }
                         .outcome(Some(game.as_str())),
@@ -2003,12 +2896,20 @@ pub struct StandardPackSchedulePreview {
     pub unclassified: usize,
     /// One `standard_pack_root_invalid` per refusal of a `schedule.json`; Workflow #455 G-R2s fix
     /// round 1: and one `standard_pack_package_unreadable` per package of a composed game whose
-    /// declaration could not be read (every task of that game carries the irreversible mark, so
-    /// no goal weighs it), with the reader's refusal as its cause, by game, then package id.
+    /// declaration could not be read (G-R2x: it marks no task), with the reader's refusal as its
+    /// cause, by game, then package id.
     pub problems: Vec<Outcome>,
     /// The games in use whose game root is broken (listed with their problem in check-config's
     /// `standard_packs`), left out of the preview.
     pub left_out: Vec<String>,
+    /// Workflow #453 S5b (register §1.474): the composition's rules digest
+    /// ([`StandardPackComposition::rules_digest`]), the one the workbench records as its
+    /// generation's `rules_digest` and compares to decide whether a check activates a new
+    /// generation; `None` when the composition is refused. The catalog version (1 here, the
+    /// ledger head plus one in the workbench) does not enter it: the digest covers the compiled
+    /// items and the manifest, not the documents' catalog descriptor. The rescue module's check
+    /// after a placement compares it with the running Runtime's generation.
+    pub rules_digest: Option<String>,
 }
 
 /// ROUT-L RL-1b: check-config's preview of the composition for the bound instances
@@ -2029,6 +2930,7 @@ pub fn preview_standard_pack_schedule(
         unclassified: 0,
         problems: Vec::new(),
         left_out: Vec::new(),
+        rules_digest: None,
     };
     let Some(root) = root else {
         return preview;
@@ -2041,7 +2943,8 @@ pub fn preview_standard_pack_schedule(
     let mut reads = BTreeMap::new();
     let mut read = BTreeMap::new();
     for game in &games {
-        match read_schedule_game(&root.join(game), game, &mut reads) {
+        // Workflow #455 RR1: an offline reader keeps no `goal-tables.json` of before.
+        match read_schedule_game(&root.join(game), game, &mut reads, None) {
             Ok(Some(files)) => {
                 read.insert(game.clone(), files);
             }
@@ -2051,10 +2954,13 @@ pub fn preview_standard_pack_schedule(
             Err(_) => preview.left_out.push(game.clone()),
         }
     }
-    // G-R2s: with each game's package declarations, read as the workbench reads them.
-    let inputs = composer_inputs(&read, |game| {
-        read.get(game).and_then(|files| files.schedule.as_deref())
-    });
+    // G-R2s: with each game's package declarations, read as the workbench reads them; Workflow
+    // #477 CV-2: and a switched file's catalog.
+    let inputs = composer_inputs(
+        &read,
+        |game| read.get(game).and_then(|files| files.schedule.as_deref()),
+        |game| read.get(game).and_then(|files| files.catalog.as_deref()),
+    );
     match compose_standard_pack_rules(&StandardPackComposeInput {
         instances: &bound,
         games: &inputs,
@@ -2073,9 +2979,11 @@ pub fn preview_standard_pack_schedule(
                 .map(|game| game.unclassified.len())
                 .sum();
             preview.games = composition.games().to_vec();
-            // G-R2s fix round 1: a package of a composed game whose declaration could not be
-            // read marks every task of its game, so no goal weighs any of them; check-config
-            // shows each such package, with the reader's refusal as its cause.
+            // Workflow #453 S5b: the digest the workbench's `CompositionRecord::of` records.
+            preview.rules_digest = Some(composition.rules_digest().to_owned());
+            // G-R2s fix round 1: check-config shows each package of a composed game whose
+            // declaration could not be read, with the reader's refusal as its cause (G-R2x: it
+            // marks no task).
             for (game, packages) in composition.unreadable_packages() {
                 for package_id in packages {
                     preview
@@ -2095,9 +3003,10 @@ pub fn preview_standard_pack_schedule(
                     None => inputs.keys().cloned().collect(),
                 };
                 for game in &games {
+                    // Workflow #477 CV-2: at the file the issue names.
                     preview.problems.push(
                         RootFailure::Invalid {
-                            path: root.join(game).join(STANDARD_PACK_SCHEDULE_FILE),
+                            path: root.join(game).join(issue.issue.file),
                             issue: issue.issue.clone(),
                         }
                         .outcome(Some(game.as_str())),
@@ -2107,4 +3016,169 @@ pub fn preview_standard_pack_schedule(
         }
     }
     preview
+}
+
+/// Workflow #513 B1-1b, tests only: a step a test runs inside a writer of the recognition
+/// bindings' map, given the host.
+#[cfg(test)]
+pub(super) type FactRefreshHookForTest =
+    Box<dyn FnOnce(&HostShared) -> RuntimeHostResult<()> + Send>;
+
+/// Workflow #513 B1-1b, tests only: where a writer of the recognition bindings' map runs a test's
+/// step.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FactRefreshHookPoint {
+    /// The reread, after it read the files and before it takes the map again.
+    AfterReread,
+    /// The insert of an added instance's binding, while it holds the map.
+    WhileInserting,
+}
+
+/// Workflow #513 B1-1b, tests only: the steps a test set, each run once by its writer.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct FactRefreshHooksForTest {
+    after_reread: Option<FactRefreshHookForTest>,
+    while_inserting: Option<FactRefreshHookForTest>,
+}
+
+#[cfg(test)]
+impl FactRefreshHooksForTest {
+    fn slot(&mut self, point: FactRefreshHookPoint) -> &mut Option<FactRefreshHookForTest> {
+        match point {
+            FactRefreshHookPoint::AfterReread => &mut self.after_reread,
+            FactRefreshHookPoint::WhileInserting => &mut self.while_inserting,
+        }
+    }
+}
+
+#[cfg(test)]
+impl HostShared {
+    /// Tests: runs the step a test set at `point`, once, with no lock of the hooks held.
+    fn run_fact_refresh_hook_for_test(&self, point: FactRefreshHookPoint) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.fact_refresh_hooks_for_test,
+            HostLocation::StandardPackRead,
+        )?
+        .slot(point)
+        .take();
+        match hook {
+            Some(hook) => hook(self),
+            None => Ok(()),
+        }
+    }
+
+    /// Tests: sets the step `hook` at `point`.
+    fn set_fact_refresh_hook_for_test(
+        &self,
+        point: FactRefreshHookPoint,
+        hook: Option<FactRefreshHookForTest>,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self.fact_refresh_hooks_for_test,
+            HostLocation::StandardPackRead,
+        )?
+        .slot(point) = hook;
+        Ok(())
+    }
+}
+
+/// Workflow #513 B1-1b, tests only: the recognition bindings' map and its two writers, each met in
+/// the middle of the other.
+#[cfg(test)]
+impl RuntimeHost {
+    /// The recognition bindings' map as the host holds it.
+    pub(crate) fn fact_refresh_bindings_for_test(
+        &self,
+    ) -> RuntimeHostResult<crate::fact_refresh::FactRefreshBindings> {
+        Ok(self
+            .shared_ref(HostLocation::StandardPackRead)?
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+            .as_ref()
+            .clone())
+    }
+
+    /// The map replaced by `bindings`, as a start that kept them leaves it.
+    pub(crate) fn set_fact_refresh_bindings_for_test(
+        &self,
+        bindings: crate::fact_refresh::FactRefreshBindings,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        *lock(
+            &shared.fact_refresh_bindings,
+            HostLocation::StandardPackRead,
+        )? = Arc::new(bindings);
+        Ok(())
+    }
+
+    /// A reread of every binding's marks (as after a check that found the files of a game in
+    /// use's packages changed) during which `alias`'s `binding` is inserted as an apply inserts
+    /// it, after the reread read the files and before it takes the map again.
+    pub(crate) fn reread_fact_refresh_bindings_meeting_an_insert_for_test(
+        &self,
+        alias: &str,
+        binding: crate::fact_refresh::FactRefreshBinding,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        let alias = alias.to_owned();
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::AfterReread,
+            Some(Box::new(move |shared: &HostShared| {
+                shared.insert_fact_refresh_binding(alias, binding)
+            })),
+        )?;
+        shared.reread_fact_refresh_bindings(true)
+    }
+
+    /// `alias`'s `binding` inserted as an apply inserts it while a reread of every binding's marks
+    /// runs on another thread: the reread read the files before the insert took the map, and it
+    /// goes on to take the map again only once the insert holds it, so it writes after the insert
+    /// took the map. `wait` bounds the wait for the reread to have read the files.
+    pub(crate) fn insert_fact_refresh_binding_meeting_a_reread_for_test(
+        &self,
+        alias: &str,
+        binding: crate::fact_refresh::FactRefreshBinding,
+        wait: Duration,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        let owned = shared
+            .own_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| lock_poison_error(HostLocation::StandardPackRead))?;
+        let (read_sender, read) = std::sync::mpsc::channel::<()>();
+        let (go_sender, go) = std::sync::mpsc::channel::<()>();
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::AfterReread,
+            Some(Box::new(move |_: &HostShared| {
+                let _ = read_sender.send(());
+                let _ = go.recv();
+                Ok(())
+            })),
+        )?;
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::WhileInserting,
+            Some(Box::new(move |_: &HostShared| {
+                let _ = go_sender.send(());
+                Ok(())
+            })),
+        )?;
+        let reread = thread::spawn(move || owned.reread_fact_refresh_bindings(true));
+        let inserted = match read.recv_timeout(wait) {
+            Ok(()) => shared.insert_fact_refresh_binding(alias.to_owned(), binding),
+            Err(_) => {
+                // The reread never read: the insert's step is dropped, so a reread that waits for
+                // it goes on.
+                shared
+                    .set_fact_refresh_hook_for_test(FactRefreshHookPoint::WhileInserting, None)?;
+                Err(lock_poison_error(HostLocation::StandardPackRead))
+            }
+        };
+        let reread = reread
+            .join()
+            .map_err(|_| lock_poison_error(HostLocation::StandardPackRead))?;
+        inserted?;
+        reread
+    }
 }

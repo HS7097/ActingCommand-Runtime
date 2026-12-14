@@ -5,7 +5,10 @@ use actingcommand_contract::outcome::{FileState, Record, VocabularyToken};
 use actingcommand_contract::{
     ConfigParameter, FactScalar, InstanceResourcePackage, RuntimeConfigManifest,
 };
-use actingcommand_device::{MumuInstallSource, MumuManagerSource, resolve_mumu_manager};
+use actingcommand_device::{
+    MumuInstallSource, MumuManagerReads, MumuManagerSource, SystemMumuManagerReads,
+    resolve_mumu_manager_with,
+};
 use actingcommand_runtime_host::{
     CatalogGeneration, CatalogPreview, CatalogPreviewRequest, ExecutionBackendProvider,
     ExecutionBackendRegistry, ResolvedAdbEndpoint, ResolvedInstanceEndpoint, RuntimeHostConfig,
@@ -50,18 +53,26 @@ const DEVICE_PATH_NAMES: [&str; 5] = [
 /// missing fact reader) is a `note` link of it. A refused one is the refusal's code with the
 /// `stage` that refused it and the values that name what was refused.
 pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, ActingdError> {
-    // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once.
-    if arguments.len() > 5 {
+    // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once. Workflow #479
+    // INST-H: and the optional `--device-bindings <file>`, once; fix round 1: and the optional
+    // `--instructions <file>`, once.
+    if arguments.len() > 9 {
         return Err(ActingdError::config(ActingdCode::CheckConfigUsageInvalid));
     }
     let mut config = None;
     let mut install_root = None;
+    let mut device_bindings = None;
+    let mut instructions = None;
     let (pairs, remaining) = arguments[1..].as_chunks::<2>();
     for pair in pairs {
         let slot = if pair[0] == "--config" {
             &mut config
         } else if pair[0] == "--install-root" {
             &mut install_root
+        } else if pair[0] == "--device-bindings" {
+            &mut device_bindings
+        } else if pair[0] == "--instructions" {
+            &mut instructions
         } else {
             return Err(ActingdError::config(ActingdCode::CheckConfigOptionInvalid));
         };
@@ -94,6 +105,12 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         Some(root) => file.with_install_root(root),
         None => file,
     };
+    // Workflow #479 INST-H: the binding file named in place of the state root's private file;
+    // without the option nothing here changes.
+    let file = match device_bindings {
+        Some(bindings) => file.with_device_bindings(bindings),
+        None => file,
+    };
     // Workflow #398 RD-1b: the device refusal's outcome, when the assembly meets it.
     let device = file.device_refusal();
     // Workflow #369 S6a: the instance a `start_emulator` refusal names.
@@ -110,13 +127,18 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         adb_requirement,
         unbound_handsets,
         unused_device_bindings,
+        mismatched_handsets,
+        // Workflow #513 B1-1a: the rows the binding is judged by are the dry run's, not
+        // check-config's.
+        device_bindings: _,
+        acib_missing,
         emulator_autostart,
         // RB-2: check-config checks the `host` section (its rows are in the manifest) and
         // applies nothing; only the start sets its own priorities.
         process_priority: _,
         device_groups,
     } = file.assemble_or_refusal().map_err(|(code, refusal)| {
-        let error = match device.filter(|device| device.code() == code) {
+        let error = match device.as_ref().filter(|device| device.code() == code) {
             Some(device) => {
                 ActingdError::refused(code, device.outcome()).with_detail(device.to_string())
             }
@@ -125,6 +147,18 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         };
         staged(error, ActingdLocation::ConfigAssemble)
     })?;
+    // Workflow #479 F-2 fix round 1: a private row of another device system than its handset's
+    // configuration names, which a start ignores (that handset registered unbound, with one
+    // warning), is refused here as before (`device_binding_file_invalid` `system_mismatch`).
+    if !mismatched_handsets.is_empty()
+        && let Some(refused) = device
+    {
+        return Err(staged(
+            ActingdError::refused(refused.code(), refused.outcome())
+                .with_detail(refused.to_string()),
+            ActingdLocation::ConfigAssemble,
+        ));
+    }
     // Workflow #398 RD-1b (model-398 v1.1 §3.6): a handset the private binding file binds
     // no device to is refused here; a start registers it unavailable and goes on.
     if let Some(alias) = unbound_handsets.into_iter().next() {
@@ -239,6 +273,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         adb_default,
         vision,
         unused_device_bindings,
+        acib_missing,
         emulator_autostart,
         device_groups: device_groups.names(),
     };
@@ -405,6 +440,18 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     {
         not_checked.push(json!(STATE_ROOT_ABSENT_NOT_CHECKED));
     }
+    // Workflow #479 INST-H fix round 1: with `--instructions <file>`, the running Runtime's
+    // run-time instructions restored over this configuration as a start restores them; each one a
+    // start would not restore as it was is in the report's `instructions` by its key and a note
+    // of the code why with that key, never its value. Without the option nothing here runs.
+    if let Some(file) = &instructions {
+        let (member, not_restored) = restored_instructions(file, &checked)?;
+        report["instructions"] = member;
+        notes.extend(not_restored);
+        if let Some(not_checked) = report["not_checked"].as_array_mut() {
+            not_checked.retain(|item| item != "instruction_values");
+        }
+    }
     let passed = notes.into_iter().fold(
         Outcome::new(ActingdCode::CheckConfigPassed),
         |outcome, note| outcome.joined(CauseRelation::Note, note),
@@ -435,6 +482,107 @@ pub(super) fn install_root_of(given: &Path) -> Result<PathBuf, ActingdError> {
         return Err(refused(None));
     }
     Ok(root)
+}
+
+/// Workflow #479 INST-H fix round 1: the `schema` of the file `--instructions` names.
+const INSTRUCTIONS_SCHEMA: &str = "actingcommand.actingd.check-config.instructions.v1";
+
+/// Workflow #479 INST-H fix round 1: the file `--instructions` names: the running Runtime's
+/// `host.config_overrides` rows, each field its fact scalar, as a start reads them.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstructionsFile {
+    schema: String,
+    rows: Vec<BTreeMap<String, FactScalar>>,
+}
+
+/// Workflow #479 INST-H fix round 1 (`contracts/actingd-check-config.md`, "Invocation"): the rows
+/// of the instructions file `file` restored over the checked configuration as a start restores
+/// them (the file layer checked whole, then `EffectiveConfig::restore`), with the start's check
+/// context but for the instances it binds by discovery, which only a start knows (check-config
+/// leaves that rule unasked, as for the configuration itself). The report member `instructions`,
+/// `{rows, not_restored: [{config_key}]}`, and a note per instruction a start would not restore as
+/// it was (`config_override_dropped`, `config_override_superseded`, its `config_key`): the report
+/// names the keys, the notes say why; never a value. A file that cannot be read, is not of this
+/// shape, or holds a row a start would refuse is `check_config_instructions_invalid` naming it.
+fn restored_instructions(
+    file: &Path,
+    checked: &CheckedAssembly,
+) -> Result<(serde_json::Value, Vec<Outcome>), ActingdError> {
+    let refused = |cause: Option<Outcome>| {
+        let outcome = Outcome::new(ActingdCode::CheckConfigInstructionsInvalid).path(file);
+        let outcome = match cause {
+            Some(cause) => outcome.caused_by(cause),
+            None => outcome,
+        };
+        staged(
+            ActingdError::refused(ActingdCode::CheckConfigInstructionsInvalid, outcome),
+            ActingdLocation::ConfigAssemble,
+        )
+    };
+    let bytes = std::fs::read(file).map_err(|error| {
+        refused(Some(Outcome::from_io_error(
+            &error,
+            actingcommand_contract::outcome::IoOp::Read,
+        )))
+    })?;
+    let read = serde_json::from_slice::<InstructionsFile>(&bytes).map_err(|_| refused(None))?;
+    if read.schema != INSTRUCTIONS_SCHEMA {
+        return Err(refused(None));
+    }
+    let not_restored = not_restored_instructions(&checked.host, &checked.manifest, &read.rows)
+        .map_err(|refusal| match refusal {
+            InstructionsRefused::Config(failure) => staged(
+                ActingdError::refused(failure.failure_code(), failure.outcome()),
+                ActingdLocation::ConfigAssemble,
+            ),
+            InstructionsRefused::Rows => refused(None),
+        })?;
+    let member = json!({
+        "rows": read.rows.len(),
+        "not_restored": not_restored
+            .iter()
+            .map(|note| json!({"config_key": note.value("config_key")}))
+            .collect::<Vec<_>>(),
+    });
+    Ok((member, not_restored))
+}
+
+/// Workflow #479 INST-H fix round 1: why [`not_restored_instructions`] could not restore: the file
+/// layer failed its check, or a row is not of the shape a start reads.
+pub(super) enum InstructionsRefused {
+    Config(Box<actingcommand_runtime_config::ConfigFailure>),
+    Rows,
+}
+
+/// Workflow #479 INST-H fix round 1: `rows` (`host.config_overrides`) restored over the file layer
+/// `manifest` of a configuration whose host is `host`, as a start restores them
+/// (`EffectiveConfig::from_manifest`, its whole-section check, then `restore`), with the start's
+/// check context but for the instances it binds by discovery, which a start alone knows (so a
+/// `start_emulator` instruction is judged by nothing of that rule here); each instruction a start
+/// would not restore as it was, as its note (`config_override_dropped`,
+/// `config_override_superseded`, its `config_key`), in the order the start notes them.
+pub(super) fn not_restored_instructions(
+    host: &RuntimeHostConfig,
+    manifest: &RuntimeConfigManifest,
+    rows: &[BTreeMap<String, FactScalar>],
+) -> Result<Vec<Outcome>, InstructionsRefused> {
+    let context = actingcommand_runtime_config::CheckContext::new(
+        host.scheduler().maximum_client_heartbeat_interval_ms,
+        actingcommand_runtime_host::recovery_ladder_device_bounds(),
+    )
+    .with_backends(actingcommand_runtime_host::backend_kind_rules());
+    let mut effective = actingcommand_runtime_config::EffectiveConfig::from_manifest(manifest)
+        .and_then(|effective| effective.check(&context).map(|()| effective))
+        .map_err(|failure| InstructionsRefused::Config(Box::new(failure)))?;
+    let notes = effective
+        .restore(rows, &context)
+        .map_err(|_| InstructionsRefused::Rows)?;
+    Ok(notes
+        .iter()
+        .filter(|note| !note.restored())
+        .map(actingcommand_runtime_config::RestoreNote::outcome)
+        .collect())
 }
 
 /// The error with the check-config stage that refused (Workflow #378 A6a: its outcome's
@@ -499,6 +647,8 @@ struct CheckedAssembly {
     /// Workflow #398 RD-1b: the aliases the private binding file binds that no handset instance
     /// has, in file order.
     unused_device_bindings: Vec<String>,
+    /// Workflow #479 F-3a: the iOS handsets when `acib` is not where their captures run it from.
+    acib_missing: Option<config::AcibMissing>,
     /// Workflow #369 S6a: the instances whose `start_emulator` is `true`.
     emulator_autostart: Vec<String>,
     /// Workflow #437 MAPP-1: the device group of each entry that names one, by alias.
@@ -822,6 +972,7 @@ fn summarize(
     let (mumu_root, mumu_root_unresolved) = mumu_root_report(
         checked.mumu_root.as_deref(),
         checked.env_nemu_folder.as_deref(),
+        &mut SystemMumuManagerReads,
     );
     if let Some(unresolved) = mumu_root_unresolved {
         not_checked.push(MUMU_DISCOVERY_NOT_CHECKED);
@@ -834,6 +985,10 @@ fn summarize(
             .iter()
             .map(|alias| Outcome::new(ActingdCode::DeviceBindingUnused).alias(alias)),
     );
+    // Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): `acib` missing is a
+    // note, never a refusal: a configuration that names an iOS handset passes while the release
+    // does not carry the program, and those handsets' captures answer `acib_missing`.
+    notes.extend(checked.acib_missing.as_ref().map(config::AcibMissing::note));
     // Workflow #453 S2 (`contracts/scheduling-pause.md`, "Pauses held at a first start"): with an
     // entry that declares `start_paused`, a `ledger_observer.tag.workbench_patterns` in effect that
     // leaves out `host.start_pause_applied` leaves the fact unclassified. Today's start still
@@ -1011,16 +1166,19 @@ fn manifest_integer(
 }
 
 /// The MuMu install root the daemon would use: the configured `mumu_root`, else one
-/// read-only `resolve_mumu_manager(None, env_folder)` run (the injected
+/// read-only `resolve_mumu_manager_with(None, env_folder, reads)` run (the injected
 /// `ACTINGCOMMAND_NEMU_FOLDER` only under `allow_env_overrides`, running process, uninstall
 /// registry, vendor folders). `MuMuManager.exe` is never run; no instance is started or
 /// stopped. A failed resolution is reported as `null` plus its outcome, a note of the passed
 /// check, never refused: the Nemu resolution reason, else `provider_native_failed` with the
 /// device failure's category, as provider startup records it (Workflow #378 A6a: was v1's
-/// `mumu_root_unresolved`).
-fn mumu_root_report(
+/// `mumu_root_unresolved`). Workflow #503 NOISE-B: the resolver's process listing is `reads`'
+/// (the program's [`SystemMumuManagerReads`], bounded at 60 s; a test injects its own), and a
+/// listing past its bound is such a failed resolution.
+pub(crate) fn mumu_root_report(
     configured: Option<&Path>,
     env_folder: Option<&Path>,
+    reads: &mut dyn MumuManagerReads,
 ) -> (serde_json::Value, Option<Outcome>) {
     if let Some(root) = configured {
         return (
@@ -1028,7 +1186,7 @@ fn mumu_root_report(
             None,
         );
     }
-    match resolve_mumu_manager(None, env_folder) {
+    match resolve_mumu_manager_with(None, env_folder, reads) {
         Ok(resolved) => (
             json!({
                 "path": resolved.install_root.to_string_lossy(),

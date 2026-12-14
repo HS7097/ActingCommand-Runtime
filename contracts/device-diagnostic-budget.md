@@ -1,8 +1,10 @@
 # Device diagnostic budget
 
 The resident Host keeps one device diagnostic slot for its `owner_epoch`, created
-by `RuntimeHost::start`. The default `device_diagnostic_mode` is `shadow`; actingd
-configuration may state this value explicitly. RuntimeStarted/RuntimeTakeover
+by `RuntimeHost::start`. Its mode is always `shadow`, the one word the mode has;
+Workflow #513 A1 retired the configuration key `device_diagnostic_mode`
+(`actingd-config` revision 44), and the records keep their `mode` member and its
+word, so every record already written reads as before. RuntimeStarted/RuntimeTakeover
 records the selected mode and the detail limit in `device_diagnostics`; the limit
 is 0 because no per-occurrence detail fact is written (ledgers written before
 Workflow #328 record 16).

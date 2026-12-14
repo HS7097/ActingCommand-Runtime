@@ -198,10 +198,6 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::RecordDebugEvent => "record_runtime_debug_event",
         Kind::ReleaseLabPin => "release_lab_pin",
         Kind::RecordClientAction => "record_client_action",
-        Kind::StartAgentSession => "start_agent_session",
-        Kind::ResumeAgentSession => "resume_agent_session",
-        Kind::AgentSessionStatus => "agent_session_status",
-        Kind::RecordAgentResponse => "record_agent_response",
         Kind::PrepareStrategicReport => "prepare_strategic_report",
         Kind::ProjectPolicyForward => "project_policy_forward",
         Kind::AssessPredictiveMaintenance => "assess_predictive_maintenance",
@@ -225,5 +221,13 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         // Workflow #463 V3: the host's own locations of the two kinds.
         Kind::GoalView => "goal_view",
         Kind::EditGoal => "edit_goal",
+        // Workflow #455 RR4b-1: the host's own location of the kind.
+        Kind::GoalPageView => "goal_page_view",
+        // Workflow #513 B1-1a: the host's own location of the kind.
+        Kind::ApplyInstanceChange => "apply_instance_change",
+        // Workflow #392: the runtime client's name of the request.
+        Kind::DisplayRuleView => "runtime_display_rule_view",
+        // POOL-VIEW: the host's own location of the kind.
+        Kind::PoolView => "pool_view",
     }
 }

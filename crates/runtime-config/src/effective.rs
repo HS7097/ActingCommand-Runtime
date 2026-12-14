@@ -38,9 +38,9 @@ use crate::table::{
 use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
-    agent_wake, device_link, device_state, display_safe_area, emulator_control, execution, host,
-    host_claims, idle, instance, ledger_observer, performance, recovery_ladder, scheduling,
-    startup_discovery, store_foreground, touch,
+    agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
+    execution, host, host_claims, idle, instance, ledger_observer, performance, recovery_ladder,
+    scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
@@ -539,10 +539,32 @@ impl EffectiveConfig {
         emulator_control::restart_exit_wait_ms(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// #503 EMU-UNSTOP: `emulator_control.end_unstoppable_instance` in effect: whether a restart
+    /// whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator
+    /// process, and every Stop reads the instance's processes first.
+    pub fn end_unstoppable_instance(&self) -> Result<bool, ConfigFailure> {
+        emulator_control::end_unstoppable_instance(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// emu-watch: the emulator watch's keys of the `emulator_control` section in effect
     /// (`watch_enabled`, `watch_interval_ms`, `restart_attempts`, `restart_window_ms`).
     pub fn emulator_watch(&self) -> Result<emulator_control::EmulatorWatchConfig, ConfigFailure> {
         emulator_control::EmulatorWatchConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// #503 MEM: the automatic emulator starts' gate keys of the `emulator_control` section in
+    /// effect (`start_commit_reserve_bytes`, `start_spacing_ms`; #503 MEM-R the relief line's two;
+    /// #503 MEM-4 `start_ramp_ms` and `start_ramp_reserve_bytes`).
+    pub fn emulator_start_gate(
+        &self,
+    ) -> Result<emulator_control::EmulatorStartGateConfig, ConfigFailure> {
+        emulator_control::EmulatorStartGateConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// Workflow #511 HOSTDESK-2: the `emulator_host` section in effect (`next_start`,
+    /// `background_desktop`, `duplicate_confirm_ms`), checked whole.
+    pub fn emulator_host(&self) -> Result<emulator_host::EmulatorHostConfig, ConfigFailure> {
+        emulator_host::EmulatorHostConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
     /// Workflow #385 P-c: the `performance` section in effect, checked whole (PERF §4.1,
@@ -644,11 +666,53 @@ impl EffectiveConfig {
         execution::section_loading_mode(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
+    /// frame"): `execution.smoothed_retry.enabled` in effect, whether a template that did not reach
+    /// its bar on a frame the frame gate resampled is compared once more, both sides smoothed;
+    /// `false` unless the configuration turns it on (the defaults file's value). The host reads it
+    /// whenever it prepares a package or an observation, as it reads an instance's template
+    /// allowance.
+    pub fn smoothed_retry_enabled(&self) -> Result<bool, ConfigFailure> {
+        execution::smoothed_retry_enabled(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// STILL-1: `execution.capture.still_limit_ms` in effect for the instance whose registry id is
     /// `instance_id`, its own when the configuration carries one, otherwise the section's; 0 is
     /// off. The host hands it to the kernel with each step's pacing.
     pub fn still_limit_ms(&self, instance_id: &str) -> Result<u64, ConfigFailure> {
         execution::instance_still_limit_ms(&|key: &str| self.value_or_shipped(key), instance_id)
+    }
+
+    /// #479 TPL-ALLOW: the template score allowance in effect for the instance whose registry id
+    /// is `instance_id`, in thousandths: its own `instance.<instance_id>.execution.
+    /// template_allowance_milli` when the configuration carries one, otherwise 0 (none; there is
+    /// no section key and no shipped default). The host reads it when it prepares a package for
+    /// the instance.
+    pub fn template_allowance_milli(&self, instance_id: &str) -> Result<u32, ConfigFailure> {
+        execution::instance_template_allowance_milli(
+            &|key: &str| self.value(key).cloned(),
+            instance_id,
+        )
+    }
+
+    /// Workflow #392 DA-V: the template variants in effect for the instance whose registry id is
+    /// `instance_id`, in order: its own `instance.<instance_id>.execution.template_variants` when
+    /// the configuration carries them, otherwise none (there is no section key and no shipped
+    /// default). The host reads them when it prepares a package for the instance.
+    pub fn template_variants(&self, instance_id: &str) -> Result<Vec<String>, ConfigFailure> {
+        execution::instance_template_variants(&|key: &str| self.value(key).cloned(), instance_id)
+    }
+
+    /// Workflow #392 DA-2b-B: the display layout rule in effect for the instance whose registry
+    /// id is `instance_id`: its own `instance.<instance_id>.display_layout.*` when the
+    /// configuration carries them, otherwise none (there is no section key and no shipped
+    /// default). The host reads it when it prepares a run for the instance whose game declares no
+    /// display layout.
+    pub fn display_layout_rule(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<crate::display_layout::InstanceDisplayRule>, ConfigFailure> {
+        crate::display_layout::instance_rule(&|key: &str| self.value(key).cloned(), instance_id)
     }
 
     /// Workflow #407 PF-1: `artifact_store.stream_admit_chunk_bytes` in effect, the bytes one
@@ -693,6 +757,13 @@ impl EffectiveConfig {
     /// lift checks.
     pub fn lift_check_min_interval_ms(&self) -> Result<u64, ConfigFailure> {
         scheduling::lift_check_min_interval_ms(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// Workflow #463 U1b: `scheduling.suspension.break_in_runs` and
+    /// `scheduling.suspension.break_in_ms` in effect: a pair's break-in of one package content
+    /// lasts at least that many settled runs and at least that many milliseconds since the first.
+    pub fn break_in(&self) -> Result<(u32, u64), ConfigFailure> {
+        scheduling::break_in(&|key: &str| self.value_or_shipped(key))
     }
 
     /// Workflow #427-A: `scheduling.parallel.enabled` in effect, read by actingd at the start of
@@ -1112,6 +1183,11 @@ impl EffectiveConfig {
         if sections.contains(emulator_control::SECTION) {
             self.restart_exit_wait_ms()?;
             self.emulator_watch()?;
+            self.emulator_start_gate()?;
+            self.end_unstoppable_instance()?;
+        }
+        if sections.contains(emulator_host::SECTION) {
+            self.emulator_host()?;
         }
         if sections.contains(execution::SECTION) {
             self.capture_cadence()?;
@@ -1119,6 +1195,8 @@ impl EffectiveConfig {
                 &|key: &str| self.value_or_shipped(key),
                 execution::CAPTURE_STILL_LIMIT_MS,
             )?;
+            // Workflow #392 RM-1: the second comparison's switch is a boolean.
+            self.smoothed_retry_enabled()?;
         }
         if sections.contains(crate::artifact_store::SECTION) {
             self.stream_admit_chunk_bytes()?;

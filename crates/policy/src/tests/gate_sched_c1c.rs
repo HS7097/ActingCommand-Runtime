@@ -687,6 +687,7 @@ impl World {
             failure_streak: None,
             expected_runtime_ms: None,
             expected_runtime_runs: None,
+            clock_owed: false,
         });
         self.reading -= spent;
         self.read_at = self.now + 30_000;
@@ -1139,6 +1140,7 @@ fn compose(schedule: &Value) -> Result<StandardPackComposition, crate::StandardP
             root: &root,
             maintenance: &maintenance,
             irreversible: &irreversible,
+            catalog: None,
         },
     )]);
     let instances = BTreeMap::from([(

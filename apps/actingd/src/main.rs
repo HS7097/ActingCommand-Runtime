@@ -9,8 +9,10 @@ mod codes;
 mod config;
 // Workflow #453 S10: `actingd discover`, this machine's emulator instances without a Runtime.
 mod discover;
+// Workflow #513 B1-1a: the daemon's reader of its own configuration file for the dry run of a
+// change of one instance (`ApplyInstanceChange`).
+mod instance_change;
 mod ledger_maintenance;
-mod monitor_retry;
 mod owner_unlock;
 // RB-2: the memory and I/O priority the start gives its own process.
 mod process_priority;
@@ -37,9 +39,8 @@ mod gate_382_a4;
 // cycle against an in-process Runtime.
 #[cfg(test)]
 mod gate_382_a4_cycle;
-// Test-only: Workflow #397 MON-1, a receipt-header timeout of the policy monitor's own request.
-#[cfg(test)]
-mod gate_397;
+// Workflow #513 A2 (0.12.130): `gate_397`, the tests of the policy monitor's retry of its own
+// request (Workflow #397 MON-1), went with the retry and `policy.monitor`.
 // Test-only: Workflow #378 A2a, registered refusal codes and the env-override warning.
 #[cfg(test)]
 mod gate_a2a;
@@ -89,6 +90,29 @@ mod gate_453_s4;
 // temporary vision roots.
 #[cfg(test)]
 mod gate_453_s7;
+// Test-only: #398 DB-1, `devices bind --config` against a candidate configuration, read back by
+// the start's assembly and by check-config.
+#[cfg(test)]
+mod gate_398_db1;
+// Test-only: #486 ASLEEP-5, the daemon's line of an evaluated policy cycle and its cap.
+#[cfg(test)]
+mod gate_486_asleep5;
+// Test-only: #503 CYC-1, the line's stretches and the driver's clock jump judged on both clocks.
+#[cfg(test)]
+mod gate_503_cyc1;
+// Test-only: #503 CYC-2, the line's slowest calls of the evaluation's setup.
+#[cfg(test)]
+mod gate_503_cyc2;
+// Test-only: Workflow #513 B1-1a, the daemon's reader of its own configuration file for the dry
+// run of a change of one instance, on real files.
+#[cfg(test)]
+mod gate_513_b1_1a;
+// Test-only: Workflow #513 B1-1b, the apply of one instance added, through the daemon's own reader
+// and backend table, on real files.
+#[cfg(test)]
+mod gate_513_b1_1b;
+// #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
+mod policy_cycle_line;
 
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{
@@ -109,6 +133,7 @@ use actingcommand_runtime_host::{
 };
 use codes::{ActingdCode, ActingdLocation};
 use config::{PolicyBootstrap, RuntimeAssembly, ScheduledExecutionMode};
+use policy_cycle_line::{PolicyCycleLines, add_count};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
@@ -125,6 +150,8 @@ const POLICY_EVENT_WAIT_MS: u64 = 250;
 const MAX_POLICY_CYCLE_DURATION: Duration = Duration::from_secs(10 * 60);
 
 fn main() -> ExitCode {
+    // Workflow #485 START-1 (register §1.489): the daemon's start counts its stages from here.
+    let process_started_at = Instant::now();
     let arguments: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
     let installed = |purpose| {
         actingcommand_contract::process_installation_for(purpose)
@@ -206,7 +233,7 @@ fn main() -> ExitCode {
                 installed(candidate).and_then(|()| vision_report::run(arguments)),
             )
         }
-        _ => run_daemon(arguments),
+        _ => run_daemon(arguments, process_started_at),
     };
     ExitCode::from(category.exit_code())
 }
@@ -306,6 +333,14 @@ fn write_stderr(text: &str) {
     let mut stderr = std::io::stderr().lock();
     let _ = stderr.write_all(text.as_bytes());
     let _ = stderr.flush();
+}
+
+/// A start line on stdout, beside `actingd start_stages`; as on stderr, a failed write never
+/// stops actingd.
+fn write_stdout(text: &str) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
 }
 
 /// Workflow #369 S6c (model-369-queue H-5): the configured emulator starts' report lines taken
@@ -467,7 +502,7 @@ fn report_line(
 /// is a daemon line, and the last one is the terminal outcome: `runtime_stopped` on a requested
 /// stop, else `runtime_stopped` followed by the stopping condition. The process exits by the
 /// terminal outcome's category.
-fn run_daemon(arguments: Vec<std::ffi::OsString>) -> Category {
+fn run_daemon(arguments: Vec<std::ffi::OsString>, process_started_at: Instant) -> Category {
     // WD-MT (Workflow #421, INV-1119): before anything can start a child process, the daemon's
     // own stdout and stderr (its log) are made not inheritable, so no adb server, MuMuManager or
     // PowerShell it starts, directly or through another child, keeps the log open. A failure is
@@ -484,7 +519,7 @@ fn run_daemon(arguments: Vec<std::ffi::OsString>) -> Category {
     let install_root = installation.map(actingcommand_contract::InstalledProcess::root);
     // Workflow #434 LAB-6S4a (0.12.63): a starting Runtime answers a shutdown request busy, so no
     // start ends as a requested stop any more (`install_startup_shut_down`, retired).
-    let (host, policy) = match start_daemon(arguments) {
+    let (host, policy) = match start_daemon(arguments, process_started_at) {
         Ok(started) => started,
         Err(error) => return start_refused(&error, install_root),
     };
@@ -510,6 +545,10 @@ fn run_daemon(arguments: Vec<std::ffi::OsString>) -> Category {
     // Workflow #361 B1: each scheduling pause the start restored or dropped.
     for pause in host.scheduling_pause_restore() {
         lines.push_str(&daemon_lines(pause, None));
+    }
+    // Workflow #513 B1-3a: each alias whose monitor records the start dropped, as a pause's.
+    for dropped in host.monitor_registry_restore() {
+        lines.push_str(&daemon_lines(dropped, None));
     }
     write_stderr(&lines);
     let stopped = Outcome::new(ActingdCode::RuntimeStopped);
@@ -638,13 +677,13 @@ fn append_fallback_log(
 /// `check-config` checks them. A refusal here is a start refusal (model section 8.2).
 fn start_daemon(
     arguments: Vec<std::ffi::OsString>,
+    process_started_at: Instant,
 ) -> Result<(RuntimeHost, Option<PolicyBootstrap>), ActingdError> {
     let config_path = parse_arguments(arguments)?;
     let file = config::load(&config_path).map_err(ActingdError::config)?;
-    // Workflow #398 RD-1b: a device refusal names its instance or file in its outcome.
-    let device_refusal = file.device_refusal();
-    // Workflow #369 S6a: the instance a `start_emulator` refusal names.
-    let start_emulator = file.start_emulator_refusal();
+    // Workflow #513 B1-1a: what the daemon keeps of the file it read, for the dry run of a change
+    // of one instance (`instance_change.rs`).
+    let read = instance_change::ReadConfig::of(&file);
     let RuntimeAssembly {
         host,
         provider,
@@ -654,16 +693,11 @@ fn start_daemon(
         adb_requirement,
         emulator_autostart,
         process_priority: priorities,
+        mismatched_handsets,
+        device_bindings,
+        device_groups,
         ..
-    } = file.assemble_or_refusal().map_err(|(code, refusal)| {
-        match device_refusal.filter(|refused| refused.code() == code) {
-            Some(refused) => {
-                ActingdError::refused(code, refused.outcome()).with_detail(refused.to_string())
-            }
-            None => start_emulator_refused(code, start_emulator)
-                .unwrap_or_else(|| ActingdError::refused(code, refusal)),
-        }
-    })?;
+    } = assemble_configuration(file)?;
     // RB-2 (Alice 2026-10-29 「设回正常」): right after the configuration is read, the process's
     // own memory and I/O priority, before the ledger opens; the CPU priority class stays as
     // started. The one outcome is a daemon line at once; a failure is a warning and the start
@@ -672,21 +706,27 @@ fn start_daemon(
         &process_priority::apply(priorities, &process_priority::SystemProcessPriority),
         None,
     ));
+    // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a private
+    // row of another device system than its handset's configuration names binds nothing; that
+    // handset alone starts unbound, and the start says so in one warning daemon line each, its
+    // alias and the word, never an identifier.
+    for warning in config::binding_mismatch_warnings(&mismatched_handsets) {
+        write_stderr(&daemon_lines(&warning, None));
+    }
     // Workflow #337: the install root's adb check of `check-config`, before any side effect.
-    config::ac_adb::require(&adb_requirement).map_err(|rejection| {
-        ActingdError::refused(rejection.code(), rejection.outcome())
-            .with_detail(rejection.to_string())
-    })?;
+    require_adb(&adb_requirement)?;
     // The same resource package admission as `check-config`, before any side effect.
-    let resource_packages =
-        config::validate_resource_packages(&resource_packages).map_err(|rejection| {
-            ActingdError::refused(rejection.code, rejection.outcome())
-                .with_detail(rejection.to_string())
-        })?;
+    let resource_packages = admit_resource_packages(&resource_packages)?;
     let host = host.with_resource_packages(resource_packages);
     // Workflow #369 S6c: the instances whose stopped emulator the daemon starts (S6a's
     // `start_emulator`, off unless an instance names it), in configuration order.
     let host = host.with_emulator_autostart(emulator_autostart);
+    // Workflow #513 B1-1a: the reader of the configuration in use, which reads a candidate as this
+    // start read its file and compares the two.
+    let host = match read.reassembler(device_bindings, &device_groups) {
+        Some(reassembler) => host.with_instance_reassembler(Arc::new(reassembler)),
+        None => host,
+    };
     // Workflow #383 AO-1: the ledger's retried writes and its fatal stop after a dump; the
     // commit actingd was built from names the dump's header.
     let host = host.with_ledger_failure_sink(Arc::new(DaemonLedgerFailure));
@@ -716,10 +756,64 @@ fn start_daemon(
         Some(root) => host.with_installation_root(root),
         None => host,
     };
-    let host =
-        RuntimeHost::start_with_provider(host, |startup| provider.assemble_provider(startup))
-            .map_err(state_root_refusal)?;
+    // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
+    let host = host.with_process_started_at(process_started_at);
+    // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
+    // the vendor sink in the state root, where a vendor library's load points both standard
+    // slots, and writes one line: whether this process's stdout and stderr are valid handles and
+    // whether the sink opened.
+    let state_root = host.state_root().to_path_buf();
+    let host = RuntimeHost::start_with_provider(host, |startup| {
+        write_stdout(&format!(
+            "actingd vendor_output {}\n",
+            actingcommand_device::open_vendor_output_sink(&state_root)
+        ));
+        provider.assemble_provider(startup)
+    })
+    .map_err(state_root_refusal)?;
     Ok((host, policy))
+}
+
+/// The start's assembly of a read configuration file, with its refusal as the start reports it:
+/// Workflow #398 RD-1b, a device refusal names its instance or file in its outcome; Workflow #369
+/// S6a, a `start_emulator` refusal its instance. Workflow #513 B1-1a: the dry run of a change of
+/// one instance assembles its candidate through it too (`instance_change.rs`).
+fn assemble_configuration(
+    file: config::ActingdConfigFile,
+) -> Result<RuntimeAssembly, ActingdError> {
+    let device_refusal = file.device_refusal();
+    let start_emulator = file.start_emulator_refusal();
+    file.assemble_or_refusal().map_err(|(code, refusal)| {
+        match device_refusal.filter(|refused| refused.code() == code) {
+            Some(refused) => {
+                ActingdError::refused(code, refused.outcome()).with_detail(refused.to_string())
+            }
+            None => start_emulator_refused(code, start_emulator)
+                .unwrap_or_else(|| ActingdError::refused(code, refusal)),
+        }
+    })
+}
+
+/// Workflow #337: the install root's adb check of `check-config`, as the start makes it (and,
+/// Workflow #513 B1-1a, the dry run of a change of one instance).
+fn require_adb(requirement: &config::ac_adb::AdbRequirement) -> Result<(), ActingdError> {
+    config::ac_adb::require(requirement)
+        .map(|_| ())
+        .map_err(|rejection| {
+            ActingdError::refused(rejection.code(), rejection.outcome())
+                .with_detail(rejection.to_string())
+        })
+}
+
+/// The same resource package admission as `check-config`, as the start makes it (and, Workflow
+/// #513 B1-1a, the dry run of a change of one instance).
+fn admit_resource_packages(
+    configured: &BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<String, actingcommand_contract::InstanceResourcePackage>, ActingdError> {
+    config::validate_resource_packages(configured).map_err(|rejection| {
+        ActingdError::refused(rejection.code, rejection.outcome())
+            .with_detail(rejection.to_string())
+    })
 }
 
 /// Workflow #453 S11: a host error as actingd's, with the text of a refusal of the state root's
@@ -1035,6 +1129,7 @@ fn given_up_policy_cycle(policy: &PolicyBootstrap) -> Result<PolicyCycle, Acting
         task_held_signals: Vec::new(),
         measurement: None,
         fact_refresh_transitions: Vec::new(),
+        idle_wake_unix_ms: None,
     })
 }
 
@@ -1111,7 +1206,7 @@ fn execute_policy_cycle_on(
         if let Some(task) = scheduled_task {
             validate_scheduled_execution_mode(
                 task.mode,
-                policy.registry_modes.get(&intent.instance_id).copied(),
+                registry_mode(host, &intent.instance_id)?,
             )?;
         }
         // Workflow #384 D2-S4: a fact refresh runs the recognition maintenance package the start
@@ -1173,7 +1268,7 @@ fn execute_policy_cycle_on(
             if let Some(task) = scheduled_task {
                 validate_scheduled_execution_mode(
                     task.mode,
-                    policy.registry_modes.get(context.instance_alias()).copied(),
+                    registry_mode(host, context.instance_alias())?,
                 )?;
             }
             // Workflow #427-A (plan r2 point 1): with the lanes on, the run goes to its
@@ -1355,6 +1450,11 @@ struct DriverLaneSink {
 
 impl PolicyRunSink for DriverLaneSink {
     fn settled(&self, settled: PolicyRunSettled) {
+        // #486 ASLEEP-5 (register §1.524): the run's end is what wakes the driver, as the line of
+        // the cycle it causes names it.
+        let noted = self
+            .control
+            .note_wakes([(policy_cycle_line::RUN_ENDED_WAKE.to_owned(), 1)]);
         let woken = match settled {
             PolicyRunSettled::Completed(completion) => {
                 let completion = *completion;
@@ -1373,10 +1473,32 @@ impl PolicyRunSink for DriverLaneSink {
                 self.control.notify(PolicyTrigger::FactsChanged)
             }
         };
-        if let Err(error) = woken {
+        if let Err(error) = noted.and(woken) {
             self.control.fail(error);
         }
     }
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): the scheduled-execution mode of the instance
+/// `instance_alias` as the host's registered set holds it now, read at each dispatch where the
+/// policy loop held a map fixed at the start: a fixture simulation, or a device of the registry
+/// (an instance bound by its port or by discovery, a handset). `None` for an alias the host has
+/// not registered.
+fn registry_mode(
+    host: &RuntimeHost,
+    instance_alias: &str,
+) -> Result<Option<ScheduledExecutionMode>, ActingdError> {
+    Ok(host
+        .instance_provenance(instance_alias)
+        .map_err(ActingdError::runtime)?
+        .map(|provenance| match provenance {
+            actingcommand_contract::ExecutionBackendProvenance::PhysicalDevice => {
+                ScheduledExecutionMode::DeviceRegistry
+            }
+            actingcommand_contract::ExecutionBackendProvenance::FixtureSimulation => {
+                ScheduledExecutionMode::FixtureSimulation
+            }
+        }))
 }
 
 fn validate_scheduled_execution_mode(
@@ -1549,7 +1671,17 @@ fn forward_policy_wakes(
     wakes: &PolicyWakes,
     wait: Duration,
 ) -> Result<(), ActingdError> {
-    match wakes.take(wait).into_iter().reduce(coalesce_policy_trigger) {
+    // #486 ASLEEP-5 (register §1.524): with the type of each committed record that raised a wake
+    // and their number, which the line of the cycle they cause names.
+    let (triggers, raised) = wakes.take_counted(wait);
+    if !raised.is_empty() {
+        control.note_wakes(
+            raised.into_iter().map(|(event_type, count)| {
+                (policy_cycle_line::event_type_token(event_type), count)
+            }),
+        )?;
+    }
+    match triggers.into_iter().reduce(coalesce_policy_trigger) {
         Some(trigger) => control.notify(trigger),
         None => Ok(()),
     }
@@ -1695,6 +1827,15 @@ fn combine_monitor_results(
 // (`actingcommand_runtime_host::policy_trigger_for_event`); the monitor coalesces the
 // host's wakes with the priority below, as it coalesced a batch of ledger events.
 fn coalesce_policy_trigger(left: PolicyTrigger, right: PolicyTrigger) -> PolicyTrigger {
+    // Review of #1897 (#503 CYC-1): two clock observations coalesce into one that jumped when
+    // either did, so a jump is not lost behind an observation already kept.
+    if let (
+        PolicyTrigger::ClockObserved { jumped: a },
+        PolicyTrigger::ClockObserved { jumped: b },
+    ) = (left, right)
+    {
+        return PolicyTrigger::ClockObserved { jumped: a || b };
+    }
     if trigger_priority(right) > trigger_priority(left) {
         right
     } else {
@@ -1729,6 +1870,10 @@ struct PolicyDriverSignal {
     /// Workflow #427-A: the first failure an instance worker's report met (`fail`); the
     /// driver's next wait returns it, so the driver stops with it.
     failure: Option<ActingdError>,
+    /// #486 ASLEEP-5 (register §1.524): what woke the driver since it last took them, each cause
+    /// with its number (a committed record's type, or the driver's own wake), for the line of the
+    /// next evaluated cycle.
+    wakes: Vec<(String, u64)>,
     #[cfg(test)]
     wait_predicate_checks: usize,
 }
@@ -1853,6 +1998,31 @@ impl PolicyDriverControl {
         state.shutdown = true;
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// #486 ASLEEP-5 (register §1.524): notes what woke the driver, each cause with its number,
+    /// for the line of the next evaluated cycle. It wakes nothing by itself.
+    fn note_wakes(
+        &self,
+        wakes: impl IntoIterator<Item = (String, u64)>,
+    ) -> Result<(), ActingdError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ActingdError::process(ActingdCode::PolicyDriverSignalPoisoned))?;
+        for (cause, count) in wakes {
+            add_count(&mut state.wakes, cause, count);
+        }
+        Ok(())
+    }
+
+    /// #486 ASLEEP-5: what woke the driver since the last take.
+    fn take_wakes(&self) -> Result<Vec<(String, u64)>, ActingdError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ActingdError::process(ActingdCode::PolicyDriverSignalPoisoned))?;
+        Ok(std::mem::take(&mut state.wakes))
     }
 
     /// Workflow #427-A: an instance worker's report of a handed-off run met `error`; the
@@ -1992,7 +2162,17 @@ struct PolicyDriverSchedule {
     next_reconciliation_unix_ms: u64,
     next_clock_observation_unix_ms: u64,
     last_clock_observation_unix_ms: u64,
+    /// #503 CYC-1 (register §1.526, ruling 3): the schedule's monotonic milliseconds
+    /// ([`Self::line_clock_ms`]) at that observation, against which a clock jump is judged.
+    last_clock_observation_monotonic_ms: u64,
     deferred: Option<DeferredPolicyTrigger>,
+    /// #486 ASLEEP-5 (register §1.524, ruling 4): the daemon's lines of the evaluated cycles,
+    /// with what woke the driver since the last one (the schedule's own wakes among them: a time
+    /// come, the reconciliation, a clock jump, deferred work come due).
+    lines: PolicyCycleLines,
+    /// #486 ASLEEP-5 (fix round 1): the schedule's start on the monotonic clock, from which the
+    /// lines' cap of one a second is counted, so a wall clock set back holds no line back.
+    started: Instant,
 }
 
 impl PolicyDriverSchedule {
@@ -2012,7 +2192,10 @@ impl PolicyDriverSchedule {
                 clock_observation_interval_ms(&cadence),
             )?,
             last_clock_observation_unix_ms: now_unix_ms,
+            last_clock_observation_monotonic_ms: 0,
             deferred: None,
+            lines: PolicyCycleLines::default(),
+            started: Instant::now(),
             cadence,
         };
         schedule.apply_cycle(PolicyTrigger::Recovery, initial_cycle, now_unix_ms)?;
@@ -2027,6 +2210,12 @@ impl PolicyDriverSchedule {
     ) -> Result<(), ActingdError> {
         if let Some(evaluation) = cycle.evaluation.as_ref() {
             self.next_wake_unix_ms = evaluation.next_wake_unix_ms;
+            // #486 ASLEEP-5 (register §1.524, ruling 2): beside the evaluation's own wake, the
+            // time the host names for the instances its idle check left asleep; none while each
+            // is being woken, its action is under way or what holds it names no time.
+            if let Some(at) = cycle.idle_wake_unix_ms {
+                self.wake_no_later_than(at);
+            }
         }
         if cycle.directive.kind == PolicyRecomputeKind::Deferred {
             self.merge_deferred_work(trigger, Vec::new(), cycle.directive.eligible_at_unix_ms)?;
@@ -2097,25 +2286,39 @@ impl PolicyDriverSchedule {
         Ok(())
     }
 
+    /// The work due at `now_unix_ms` on the wall clock, `now_monotonic_ms` on the schedule's
+    /// monotonic clock ([`Self::line_clock_ms`]). #503 CYC-1 (register §1.526, ruling 3;
+    /// `contracts/scheduling/README.md`, "The policy driver's clock and the line of a cycle"): a
+    /// clock jump is the wall clock disagreeing with the monotonic clock since the last
+    /// observation, by more than `clock_jump_threshold_ms` in either direction, or a wall clock
+    /// that went backwards; however long a cycle or a wait took, both clocks moved by it. Until
+    /// 0.12.84 the wall clock alone was compared, so a cycle longer than the threshold made the
+    /// next look a jump, and its cycle the next one at once.
     fn take_due_work(
         &mut self,
         now_unix_ms: u64,
+        now_monotonic_ms: u64,
     ) -> Result<Option<(PolicyTrigger, Vec<PolicyRecomputeWake>)>, ActingdError> {
-        let previous = self.last_clock_observation_unix_ms;
-        let delta = now_unix_ms.saturating_sub(previous);
-        if now_unix_ms < previous || delta > self.cadence.clock_jump_threshold_ms {
-            self.record_clock_observation(now_unix_ms)?;
+        let monotonic_ms =
+            now_monotonic_ms.saturating_sub(self.last_clock_observation_monotonic_ms);
+        let jumped = now_unix_ms
+            .checked_sub(self.last_clock_observation_unix_ms)
+            .is_none_or(|wall_ms| {
+                wall_ms.abs_diff(monotonic_ms) > self.cadence.clock_jump_threshold_ms
+            });
+        if jumped {
+            self.record_clock_observation(now_unix_ms, now_monotonic_ms)?;
+            self.note_due(policy_cycle_line::CLOCK_JUMP_WAKE);
             return Ok(Some((
-                PolicyTrigger::ClockObserved {
-                    previous_unix_ms: previous,
-                },
+                PolicyTrigger::ClockObserved { jumped: true },
                 Vec::new(),
             )));
         }
         if now_unix_ms >= self.next_clock_observation_unix_ms {
-            self.record_clock_observation(now_unix_ms)?;
+            self.record_clock_observation(now_unix_ms, now_monotonic_ms)?;
         }
         if now_unix_ms >= self.next_reconciliation_unix_ms {
+            self.note_due(policy_cycle_line::RECONCILIATION_WAKE);
             return Ok(Some((PolicyTrigger::Reconciliation, Vec::new())));
         }
         if self
@@ -2123,6 +2326,7 @@ impl PolicyDriverSchedule {
             .as_ref()
             .is_some_and(|deferred| now_unix_ms >= deferred.eligible_at_unix_ms)
         {
+            self.note_due(policy_cycle_line::DEFERRED_WAKE);
             return Ok(self.deferred.take().map(|deferred| {
                 (
                     deferred.trigger,
@@ -2135,14 +2339,26 @@ impl PolicyDriverSchedule {
             .is_some_and(|next_wake| now_unix_ms >= next_wake)
         {
             self.next_wake_unix_ms = None;
-            let previous_unix_ms = self.last_clock_observation_unix_ms;
-            self.record_clock_observation(now_unix_ms)?;
+            self.record_clock_observation(now_unix_ms, now_monotonic_ms)?;
+            self.note_due(policy_cycle_line::NEXT_WAKE);
             return Ok(Some((
-                PolicyTrigger::ClockObserved { previous_unix_ms },
+                PolicyTrigger::ClockObserved { jumped: false },
                 Vec::new(),
             )));
         }
         Ok(None)
+    }
+
+    /// #486 ASLEEP-5: one of the schedule's own wakes, for the line of the next evaluated cycle.
+    fn note_due(&mut self, cause: &str) {
+        self.lines.note_wakes([(cause.to_owned(), 1)]);
+    }
+
+    /// #486 ASLEEP-5 (fix round 1): the milliseconds since the schedule started, on the monotonic
+    /// clock, which the lines' cap counts by; it reads no clock that can fail. #503 CYC-1 (ruling
+    /// 3): the monotonic clock a clock observation is judged against, too.
+    fn line_clock_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Workflow #369 W-1 (review L1): wakes the driver at `wake_unix_ms` at the latest.
@@ -2169,8 +2385,13 @@ impl PolicyDriverSchedule {
         Duration::from_millis(next.saturating_sub(now_unix_ms))
     }
 
-    fn record_clock_observation(&mut self, now_unix_ms: u64) -> Result<(), ActingdError> {
+    fn record_clock_observation(
+        &mut self,
+        now_unix_ms: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), ActingdError> {
         self.last_clock_observation_unix_ms = now_unix_ms;
+        self.last_clock_observation_monotonic_ms = now_monotonic_ms;
         self.next_clock_observation_unix_ms =
             checked_deadline(now_unix_ms, clock_observation_interval_ms(&self.cadence))?;
         Ok(())
@@ -2192,53 +2413,63 @@ fn drive_policy(
         control.notify_recompute(wake)?;
     }
     if initial_cycle.yielded_intents > 0 || initial_cycle.failed_runs {
+        control.note_wakes([(policy_cycle_line::CYCLE_FOLLOW_UP_WAKE.to_owned(), 1)])?;
         control.notify(PolicyTrigger::FactsChanged)?;
     }
+    let ended = run_policy_driver(&host, &policy, &control, &mut schedule);
+    // #486 ASLEEP-5 (fix round 1): the cycles still kept for a line are written as the driver
+    // ends, however it ends.
+    if let Some(line) = schedule.lines.finish() {
+        write_policy_cycle_line(&line);
+    }
+    ended
+}
+
+/// The driver's loop, until a shutdown or the failure that ends it.
+fn run_policy_driver(
+    host: &RuntimeHost,
+    policy: &PolicyBootstrap,
+    control: &Arc<PolicyDriverControl>,
+    schedule: &mut PolicyDriverSchedule,
+) -> Result<(), ActingdError> {
     loop {
         match control.wait(Duration::ZERO)? {
             PolicyDriverWake::Shutdown => return Ok(()),
             PolicyDriverWake::Trigger(trigger, recomputes) => {
-                handle_policy_driver_trigger(
-                    &host,
-                    &policy,
-                    &control,
-                    &mut schedule,
-                    trigger,
-                    recomputes,
-                )?;
+                handle_policy_driver_trigger(host, policy, control, schedule, trigger, recomputes)?;
                 continue;
             }
             PolicyDriverWake::TimedOut => {}
         }
 
         let now = system_unix_ms()?;
-        if let Some((trigger, recomputes)) = schedule.take_due_work(now)? {
+        // #486 ASLEEP-5 (register §1.524, ruling 4): the cycles kept less than a second after the
+        // last line, once the second has passed on the monotonic clock.
+        let at_ms = schedule.line_clock_ms();
+        if let Some(line) = schedule.lines.flush(at_ms) {
+            write_policy_cycle_line(&line);
+        }
+        // #503 CYC-1 (ruling 3): the clocks are judged on both readings.
+        if let Some((trigger, recomputes)) = schedule.take_due_work(now, at_ms)? {
             execute_ready_policy_trigger(
-                &host,
-                &policy,
-                &control,
-                &mut schedule,
-                trigger,
-                recomputes,
-                now,
+                host, policy, control, schedule, trigger, recomputes, now,
             )?;
             continue;
         }
         match control.wait(schedule.wait_duration(now))? {
             PolicyDriverWake::Shutdown => return Ok(()),
             PolicyDriverWake::Trigger(trigger, recomputes) => {
-                handle_policy_driver_trigger(
-                    &host,
-                    &policy,
-                    &control,
-                    &mut schedule,
-                    trigger,
-                    recomputes,
-                )?;
+                handle_policy_driver_trigger(host, policy, control, schedule, trigger, recomputes)?;
             }
             PolicyDriverWake::TimedOut => {}
         }
     }
+}
+
+/// #486 ASLEEP-5: one line of an evaluated cycle on the daemon's stdout. Like the other
+/// informational daemon lines, a failed write does not stop the daemon.
+fn write_policy_cycle_line(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
 }
 
 fn handle_policy_driver_trigger(
@@ -2253,7 +2484,8 @@ fn handle_policy_driver_trigger(
         return Ok(());
     }
     let now = system_unix_ms()?;
-    if let Some((due, due_recomputes)) = schedule.take_due_work(now)? {
+    let now_monotonic_ms = schedule.line_clock_ms();
+    if let Some((due, due_recomputes)) = schedule.take_due_work(now, now_monotonic_ms)? {
         trigger = coalesce_policy_trigger(due, trigger);
         let mut keyed = recompute_wakes_by_key(recomputes)?;
         merge_recompute_wakes(&mut keyed, due_recomputes)?;
@@ -2274,14 +2506,23 @@ fn execute_ready_policy_trigger(
     let Some(_work) = host.wait_policy_work().map_err(ActingdError::runtime)? else {
         return Ok(());
     };
-    apply_policy_cycle_result(
-        control,
-        schedule,
-        trigger,
-        recomputes,
-        now_unix_ms,
-        execute_policy_cycle_in(host, policy, trigger, Some(control)),
-    )
+    // #486 ASLEEP-5 (register §1.524, ruling 4): what woke the driver for this cycle (the host's
+    // records and the driver's own wakes) and the cycle's whole time; an evaluated cycle writes
+    // its line, at most one a second, and any other writes none. Fix round 1: the line reads only
+    // the monotonic clock, so it can never cost a cycle its result.
+    schedule.lines.note_wakes(control.take_wakes()?);
+    let started = Instant::now();
+    let result = execute_policy_cycle_in(host, policy, trigger, Some(control));
+    let at_ms = schedule.line_clock_ms();
+    if let Ok(execution) = &result
+        && let Some(measurement) = execution.cycle.measurement.as_ref()
+        && let Some(line) = schedule
+            .lines
+            .record(at_ms, trigger, measurement, started.elapsed())
+    {
+        write_policy_cycle_line(&line);
+    }
+    apply_policy_cycle_result(control, schedule, trigger, recomputes, now_unix_ms, result)
 }
 
 fn apply_policy_cycle_result(
@@ -2308,9 +2549,13 @@ fn apply_policy_cycle_result(
                     )?;
                 }
                 for wake in execution.recompute_wakes {
+                    // #486 ASLEEP-5: a run the cycle ran itself ended.
+                    control.note_wakes([(policy_cycle_line::RUN_ENDED_WAKE.to_owned(), 1)])?;
                     control.notify_recompute(wake)?;
                 }
                 if execution.yielded_intents > 0 || execution.failed_runs {
+                    control
+                        .note_wakes([(policy_cycle_line::CYCLE_FOLLOW_UP_WAKE.to_owned(), 1)])?;
                     control.notify(PolicyTrigger::FactsChanged)?;
                 }
                 Ok(())
@@ -2980,10 +3225,6 @@ mod tests {
                     mode: ScheduledExecutionMode::DeviceRegistry,
                 },
             )]),
-            registry_modes: BTreeMap::from([(
-                "fixture-instance-a".to_string(),
-                ScheduledExecutionMode::DeviceRegistry,
-            )]),
             cadence: PolicyCadence::default(),
         };
         let execution = initialize_policy(&host, &policy).expect("formal scheduled Recovery cycle");
@@ -3127,12 +3368,15 @@ mod tests {
         .expect("first bounded not-ready defer");
         assert!(
             projection_schedule
-                .take_due_work(defer_now)
+                .take_due_work(defer_now, 0)
                 .expect("pre-deadline projection work")
                 .is_none()
         );
         let (first_deferred_trigger, first_deferred_recomputes) = projection_schedule
-            .take_due_work(defer_now + policy.cadence.debounce_ms)
+            .take_due_work(
+                defer_now + policy.cadence.debounce_ms,
+                policy.cadence.debounce_ms,
+            )
             .expect("first projection deadline")
             .expect("first retained exact projection work");
         assert_eq!(first_deferred_trigger, PolicyTrigger::FactsChanged);
@@ -3161,7 +3405,10 @@ mod tests {
         )
         .expect("second bounded not-ready defer");
         let (second_deferred_trigger, second_deferred_recomputes) = projection_schedule
-            .take_due_work(defer_now + (policy.cadence.debounce_ms * 2))
+            .take_due_work(
+                defer_now + (policy.cadence.debounce_ms * 2),
+                policy.cadence.debounce_ms * 2,
+            )
             .expect("second projection deadline")
             .expect("second retained exact projection work");
         assert_eq!(second_deferred_trigger, PolicyTrigger::FactsChanged);
@@ -3324,7 +3571,7 @@ mod tests {
         assert_eq!(schedule.wait_duration(now), Duration::from_millis(1_000));
         assert_eq!(
             schedule
-                .take_due_work(now + 1_000)
+                .take_due_work(now + 1_000, 1_000)
                 .expect("reconciliation deadline"),
             Some((PolicyTrigger::Reconciliation, Vec::new()))
         );
@@ -3337,14 +3584,11 @@ mod tests {
         };
         let cycle = policy_cycle(PolicyRecomputeKind::Full, now);
         let mut schedule = PolicyDriverSchedule::new(cadence, &cycle, now).expect("clock schedule");
+        // #503 CYC-1 (ruling 3): the wall clock set 1 001 ms forward while no monotonic time
+        // passed.
         assert_eq!(
-            schedule.take_due_work(now + 1_001).expect("clock jump"),
-            Some((
-                PolicyTrigger::ClockObserved {
-                    previous_unix_ms: now
-                },
-                Vec::new()
-            ))
+            schedule.take_due_work(now + 1_001, 0).expect("clock jump"),
+            Some((PolicyTrigger::ClockObserved { jumped: true }, Vec::new()))
         );
     }
 
@@ -3387,13 +3631,15 @@ mod tests {
         .expect("a skipped evaluation does not end the driver");
         assert_eq!(
             schedule
-                .take_due_work(now + retry_ms - 1)
+                .take_due_work(now + retry_ms - 1, retry_ms - 1)
                 .expect("before the retry"),
             None,
             "nothing is evaluated before the retry"
         );
         assert_eq!(
-            schedule.take_due_work(now + retry_ms).expect("the retry"),
+            schedule
+                .take_due_work(now + retry_ms, retry_ms)
+                .expect("the retry"),
             Some((PolicyTrigger::FactsChanged, Vec::new())),
             "the kept trigger is evaluated again at the retry"
         );
@@ -3416,7 +3662,7 @@ mod tests {
         )
         .expect("a projection not ready yet does not end the driver");
         assert_eq!(
-            schedule.take_due_work(now + 10).expect("the debounce"),
+            schedule.take_due_work(now + 10, 10).expect("the debounce"),
             Some((PolicyTrigger::FactsChanged, Vec::new()))
         );
     }
@@ -3857,6 +4103,7 @@ mod tests {
             task_held_signals: Vec::new(),
             measurement: None,
             fact_refresh_transitions: Vec::new(),
+            idle_wake_unix_ms: None,
         }
     }
 

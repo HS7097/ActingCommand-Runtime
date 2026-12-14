@@ -1020,7 +1020,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's task program breaks a rule. Workflow #411 A39: where the refusal names its rule, program_problem is that rule, path the task declaration's path inside the package and json_pointer the refused member.",
+      "description": "A contained task package's task program breaks a rule. Workflow #411 A39: where the refusal names its rule, program_problem is that rule, path the task declaration's path inside the package and json_pointer the refused member. MARK-LOUD ML8 (since 0.12.161): so do the public checks of the task declaration against its schema and its control declaration (schema_version_unknown, post_admission_ocr_invalid, entry_page_set_unsupported, task_id_mismatch, game_mismatch, server_out_of_scope, coordinate_space_mismatch, error_page_blank, timeout_mismatch, max_steps_mismatch); what is refused is as before.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -1445,9 +1445,31 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #390 OUT-2: a member of a task's designated effect set (pack_operation_id) takes its repeat cap from the instance fact fact_key, and before the run's first step the fact gave no cap: the runtime had no fact snapshot for the run or one of another game or server (no further value), the fact was unreadable (unknown_reason: missing, expired, not a scalar, not an integer), or its integer was outside 0 to limit_count (count). No input was made.",
+      "description": "Workflow #390 OUT-2: a member of a task's designated effect set (pack_operation_id) takes its repeat cap from the instance fact fact_key, and before the run's first step the fact gave no cap: the runtime had no fact snapshot for the run or one of another game or server (no further value), the fact was unreadable (unknown_reason: missing, expired, not a scalar, not an integer), or its integer was outside 0 to limit_count (count). No input was made. Workflow #477 LR-1: so does a linear press step whose count reads fact_key. Workflow #506 S1 (since 0.12.106, contracts/linear-steps.md \"A bounded loop\"): so does a policy dispatch's run of a linear_steps package with a loop, whose rounds in effect it reads before the run's first capture (pack_operation_id the loop's first): session.dispatch.schedule.run_cap held in the snapshot and unreadable as above, or session.dispatch.schedule.spend_bounded held and not a usable Boolean (unknown_reason as for a cap, fact_expired or fact_not_scalar among them, and type_mismatch for a value that is not a Boolean), or a policy dispatch whose runtime gave no snapshot (no further value). A key the snapshot does not hold is not this code: it leaves the rounds to the next row of the loop's table.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "contained_task_variable_value_missing": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "variable_name": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.89",
+      "description": "Workflow #455 TK-1 (register section 1.532; contracts/package-variables.md, \"A variable a rule gives\"): the package package_id declares the variable variable_name with given_by rule, so it has no default, and the run holds no value of it: a policy run whose dispatch carries none that its task's rule gave and the declaration takes (the package was changed between its dispatch and its run; fix round 1: a default or a stored value the dispatch resolved under the earlier declaration is no value of it and is left out), a run the host starts itself, or an offline simulation or replay given no --variable for it. The kernel refuses the run before any capture or input of the package; the first such variable in declaration order is named, and the detail says variable_name=<name>. In the Runtime it settles as any failure of its class: it never accumulates and is rerun after its backoff, each rerun spending what a dispatch spends, until the next evaluation after the scheduler workbench reads the changed package holds the task back with goal_value_rule_missing.",
+      "common_causes": "A package replaced in place by one that declares a variable only a rule gives, before the scheduler workbench read it again; a package that declares one bound where no rule dispatches it; an offline run without the variable's --variable.",
+      "handling": "Give the value: for a scheduled run, make each rule of the package in schedule.json carry it (actinglab standard-pack check --root <game root> names the rule); for an offline run, add --variable <name>=<json>. A run the host starts itself cannot be given one: bind a package that declares no such variable."
     },
     "contained_task_resource_reading_invalid": {
       "category": "error",
@@ -2173,9 +2195,30 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.60",
-      "description": "Workflow #463 U1: after the input of a linear_steps click or select step (pack_operation_id, after attempts attempts) the step's closing decision found a screen the package never recorded: where its failed wait ended the run with page_confirmation_failed (the last attempt's arrival, the next page after a seen intermediate page or skip target, the continued wait after a late gate, a retry decision that saw neither page), it observed for the step timeout, and from its first frame to its bound's end no frame passed the pages the wait awaited or the step's own page (page_ids, the awaited pages first and the step's own page last), none was a loading frame or showed a shared interrupt page, its last two captures and its first and last frames were unchanged by the Runtime's one frame-change measure, and no other page the package declares passed on its last frame. The closing decision never inputs, never hands a frame to the shared interrupt pages and only classifies: every other end of it keeps page_confirmation_failed, and so does every error raised by its own capture, recognition or evaluation, whatever its kind; the one exception is a failure of the Runtime's own bookkeeping (a record it cannot write), which ends the run as it ends any run. It is made only in a task's own run (a scheduled, a direct or a Lab run of the package; never a prerequisite, return-home, navigation or interrupt layer, a startup package or a ladder rung), outside a restart segment, after a wait that neither missed the intermediate page nor ended on its loading allowance, for a package without sample consensus, and when the run's time left before its deadline or the end of its admitted runtime budget is at least twice its bound (a scheduled run whose budget's end could not be read makes none). The run ends with no further input; its detail and timing are those page_confirmation_failed gives that end (operation, attempts, after_page, hit_error_page, transition, intermediate_seen, awaited). artifact_id is the frame of the run's Failure pin, the closing decision's last frame. A scheduled run pauses its pair (catalog task, instance) at once, whatever its on_failure, with no rerun; nothing else is paused. Its class starts the stuck-recovery ladder through the default item pack_logic, as page_confirmation_failed does. Workflow #469 V0 and K1 (since 0.12.62): confirmation_problem is always present and is unrecorded_screen, the word page_confirmation_failed carries for the same screen.",
+      "description": "Workflow #463 U1: after the input of a linear_steps click or select step (pack_operation_id, after attempts attempts) the step's closing decision found a screen the package never recorded: where its failed wait ended the run with page_confirmation_failed (the last attempt's arrival, the next page after a seen intermediate page or skip target, the continued wait after a late gate, a retry decision that saw neither page), it observed for the step timeout, and from its first frame to its bound's end no frame passed the pages the wait awaited or the step's own page (page_ids, the awaited pages first and the step's own page last), none was a loading frame or showed a shared interrupt page, its last two captures and its first and last frames were unchanged by the Runtime's one frame-change measure, and no other page the package declares passed on its last frame. The closing decision never inputs, never hands a frame to the shared interrupt pages and only classifies: every other end of it keeps page_confirmation_failed, and so does every error raised by its own capture, recognition or evaluation, whatever its kind; the one exception is a failure of the Runtime's own bookkeeping (a record it cannot write), which ends the run as it ends any run. It is made only in a task's own run (a scheduled, a direct or a Lab run of the package; never a prerequisite, return-home, navigation or interrupt layer, a startup package or a ladder rung), outside a restart segment, after a wait that neither missed the intermediate page nor ended on its loading allowance, for a package without sample consensus, and when the run's time left before its deadline or the end of its admitted runtime budget is at least twice its bound (a scheduled run whose budget's end could not be read makes none). The run ends with no further input; its detail and timing are those page_confirmation_failed gives that end (operation, attempts, after_page, hit_error_page, transition, intermediate_seen, awaited). artifact_id is the frame of the run's Failure pin, the closing decision's last frame. A scheduled run pauses its pair (catalog task, instance) at once, whatever its on_failure, with no rerun; nothing else is paused. Its class starts the stuck-recovery ladder through the default item pack_logic, as page_confirmation_failed does. Workflow #469 V0 and K1 (since 0.12.62): confirmation_problem is always present and is unrecorded_screen, the word page_confirmation_failed carries for the same screen. Workflow #463 U1b (since 0.12.63): a scheduled run raises it only during its pair's break-in of the package's content, until scheduling.suspension.break_in_runs runs of that content have settled as a success or a failure and scheduling.suspension.break_in_ms have passed since the first of them (defaults 20 runs and 7 days; a new content starts a new break-in; a stopped run, a condition end and a run that never began its package count nothing); after it the same verdict ends the run with page_confirmation_failed, its confirmation_problem unrecorded_screen. A direct run and a Lab run raise it always.",
       "common_causes": "A result the recording never met: a dialog nobody recorded (a balance that is not enough, a notice, a confirmation), or a page a game update added, shown after the step's click. Also a static screen nobody declared that outlasted the failed wait and the closing decision (a connecting overlay, a slow loading screen).",
-      "handling": "Take the pinned frame as a file: artifact_id is no material reference by itself; actinglab run evidence <request_id> lists the run's frames as material references <seq>:<event_id>:<artifact_id>, and the one whose last part is this artifact_id is the pinned frame; actinglab material <ref> --out <dir> writes it as <dir>/<sha256>.png (the MCP tool ac_material with mode export writes the same file). Take it in time: a pinned frame nobody confirmed as read is removed once frame_retention_evidence_max_age_days (a top-level key, 15 by default) have passed since its ingestion, and one confirmed as read at the ledger store's next pass. A screen that ends the business after the path's last press (too little balance, nothing to collect) is an ending of the recording, its message left on the screen: on the stopped recording, actinglab record mark --ending --frame <png> --outcome-key <key> with a mark of that screen only (such as --template of its message) adds it, and actinglab record stop regenerates the package, which then ends that run Completed on the screen with that key; a frame of another resolution that is a pure scale of the recording's is converted by the Lab itself, so give the file as written. Every other answer is a new recording: a pop-up after which the path goes on (an optional step), a result after an earlier press or a branch that continues the business (a step and a page). A slow screen is declared as a page or a loading page. A changed package content lifts the pause at the pair's next due evaluation; actingd suspended and ac_diagnose list the paused pair until then."
+      "handling": "Take the pinned frame as a file: artifact_id is no material reference by itself; actinglab run evidence <request_id> lists the run's frames as material references <seq>:<event_id>:<artifact_id>, and the one whose last part is this artifact_id is the pinned frame; actinglab material <ref> --out <dir> writes it as <dir>/<sha256>.png (the MCP tool ac_material with mode export writes the same file). Take it in time: a pinned frame nobody confirmed as read is removed once frame_retention_evidence_max_age_days (a top-level key, 15 by default) have passed since its ingestion, and one confirmed as read at the ledger store's next pass. A screen that ends the business after the path's last press (too little balance, nothing to collect) is an ending of the recording, its message left on the screen: on the stopped recording, actinglab record mark --ending --frame <png> --outcome-key <key> with a mark of that screen only (such as --template of its message) adds it, and actinglab record stop regenerates the package, which then ends that run Completed on the screen with that key; a frame of another resolution that is a pure scale of the recording's is converted by the Lab itself, so give the file as written. A pop-up after which the path goes on (a notice, a reward) is an optional step of the recording: on the stopped recording, actinglab record mark --optional-after <k> --frame <png> with a mark of the pop-up only (such as --template of its title) and the click that closes it inserts it after step k, the step whose press the run met it after, its frame taken and converted as an ending's; k is that step's serial number in the recording, not the number inside the package that pack_operation_id carries (step_<nn>_click or step_<nn>_select): in actinglab record status, find the row whose artifact_step is the number nn (02 is 2) and take its index; actinglab record stop then checks it as every optional step and regenerates the package, whose runs press it when it shows and go on as before when it does not. Every other answer is a new recording: a result after an earlier press or a branch that continues the business (a step and a page). A slow screen is declared as a page or a loading page. A changed package content lifts the pause at the pair's next due evaluation; actingd suspended and ac_diagnose list the paused pair until then."
+    },
+    "contained_task_linear_key_unsupported": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.69",
+      "description": "Workflow #463 KP-1: a linear_steps package declares a key step (its operation's effect \"key\": {\"key\": \"back\"}), and the input of the instance it runs on does not send that key, as the instance's capability table declares (the row input.key says its configured input does not implement it). The run asks once, after RunStarted and before any capture, input or effect intent, and ends here: nothing was sent and no effect was intended, so no record of the run calls an effect indeterminate. pack_operation_id names the package's first key step. A runtime without a capability table (an instance whose provider declares none, a fixture, the offline simulation) refuses nothing here; the input path still answers for every key it is sent. The key train (since 0.12.69): the table declares input.key for the touch backends maatouch (every key), nemu_ipc and adb_shell_input (the back key alone), so a run with a key step starts on those and is refused here on minitouch. The table is built without opening the emulator's library: on an installation whose library lacks the two key calls the run starts, and its key is refused when it is sent, with nemu_input_capability_unsupported, not this code. On such an installation every attempt of the run really performs the steps before its key step, their inputs sent to the device, before its key is refused. A scheduled run that ends with this code is a recoverable failure that does not accumulate toward a pause, so its failure identity is new at every dispatch and the policy counts each such failure as the first of its kind: while the task's on_failure.retry_limit is at least 1 it is retried after the first back-off step every time (on_failure.retry_backoff_ms, never doubled), its pair is not paused, and no recovery ladder starts, since no trigger of the shipped recovery_ladder names the code or its class; only the task's own failure policy can pause it at the first failure (a task marked sensitive, an on_failure.escalation_threshold of 1, or an on_failure.retry_limit of 0 with the action pause), as for any failure.",
+      "common_causes": "The instance's touch backend is minitouch, which sends no key, or the instance was switched to it. The package was made with a back-key step (an agent added it to a recording) for an instance whose input sends keys.",
+      "handling": "Read the instance's capability table (actinglab status, or ac_status: the instance's capabilities, the row input.key and its evidence_ref, the configured touch backend). Run the package on an instance whose input sends the key, or configure the instance's touch backend to one that does (maatouch, nemu_ipc or adb_shell_input). Or record the step again as a press of the screen's own control instead of the back key. A scheduled task whose package has such a step is not paused for it: at every dispatch its run fails with this code before anything is sent, which is what a person sees at each attempt, and the task is retried after its retry backoff and fails the same way until one of these changes. The code does not accumulate toward a pause and starts no recovery ladder, so actingd suspended does not list the task; only a task whose own failure policy pauses on a first failure (a task marked sensitive) is paused, as for any failure."
     },
     "contained_task_input_stability_unconfirmed": {
       "category": "error",
@@ -2240,8 +2283,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A page-graph operation declared a stable observation window, and no destination of the operation passed on that many consecutive frames before the window (timeout_ms) ended; pack_operation_id names the operation. The input had been made; no further input was made.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The destination did not hold for frames consecutive frames within window_ms (the window's extra rounds, when the task's budget left room for them, included): a frame of no destination (another page of the package, no page, a transition or loading frame, or a destination that is not the step's final state), a frame whose sampling failed, or a frame of another destination starts the count again, so a page that settles slowly, an animation, toast or popup over it, or a destination whose recognition passes on some frames only ends the window first. A window too short for frames frames one confirmation interval apart, each frame's capture and recognition added, does the same.",
+      "handling": "Read the step's frames in the run's evidence (run evidence, ac_run_evidence) to see which frame broke the count. Make the destination pass on every frame of the state it settles in, lower frames, raise window_ms (at most 60,000) or, when only a late popup matters, declare until window_end. A scheduled run's failure starts the recovery ladder by the default pack_logic trigger (class pack_logic_mismatch)."
     },
     "page_confirmation_failed": {
       "category": "error",
@@ -2255,6 +2298,7 @@
         "loading_page_id": "optional",
         "loading_ms": "optional",
         "loading_limit_ms": "optional",
+        "artifact_id": "optional",
         "confirmation_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
@@ -2265,7 +2309,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A step's expected page was not confirmed after its input. STILL-1: held_ms and limit_ms are present when the wait ended early on execution.capture.still_limit_ms: how long its frames had stayed unchanged, and the limit in effect. LOAD-3 (since 0.12.37): loading_page_id, loading_ms and loading_limit_ms are present when the wait ended on a transition frame after its loading allowance was spent under execution.loading.mode on. LOAD-4 (since 0.12.38): so in a linear_steps task, for the wait of the intermediate page, of the next step's page or of its candidates, and of the retry decision. Workflow #469 V0 (since 0.12.62): confirmation_problem, when present, says what the program saw where the confirmation ended. Workflow #469 K2 (since 0.12.62): in a page-graph task, error_page on a declared error page, loading_limit when the loading allowance ended the wait, screen_still when the still limit did, otherwise by the page the wait's last frame matched: nothing_recognised for none (moving or still alike), final_state_unmet for one of the step's destinations whose declared final state did not hold, input_not_taken for the page the step was dispatched from, returned_to_own_page for that page at the end of an observation window (which opens on the destination), other_page_shown for another page of the package.",
+      "description": "A step's expected page was not confirmed after its input. STILL-1: held_ms and limit_ms are present when the wait ended early on execution.capture.still_limit_ms: how long its frames had stayed unchanged, and the limit in effect. LOAD-3 (since 0.12.37): loading_page_id, loading_ms and loading_limit_ms are present when the wait ended on a transition frame after its loading allowance was spent under execution.loading.mode on. LOAD-4 (since 0.12.38): so in a linear_steps task, for the wait of the intermediate page, of the next step's page or of its candidates, and of the retry decision. Workflow #469 V0 (since 0.12.62): confirmation_problem, when present, says what the program saw where the confirmation ended. Workflow #469 K2 (since 0.12.62): in a page-graph task, error_page on a declared error page, loading_limit when the loading allowance ended the wait, screen_still when the still limit did, otherwise by the page the wait's last frame matched: nothing_recognised for none (moving or still alike), final_state_unmet for one of the step's destinations whose declared final state did not hold, input_not_taken for the page the step was dispatched from, returned_to_own_page for that page at the end of an observation window (which opens on the destination), other_page_shown for another page of the package. Workflow #463 U1b (since 0.12.63): a scheduled run of a linear_steps task whose pair is past the break-in of its package's content (scheduling.suspension.break_in_runs runs settled and scheduling.suspension.break_in_ms passed since the first) ends with this code, not contained_task_linear_unrecorded_screen, where the step's closing decision found a screen the package never recorded: confirmation_problem is unrecorded_screen, the detail and the timing are this code's for that end, artifact_id names the frame of the run's Failure pin, the closing decision's last frame, and the run follows on_failure as every page_confirmation_failed does (no pause at its first occurrence).",
       "common_causes": "After a step's input the page it expects next did not pass within its confirmation wait: in a page-graph task an operation that declares no retries (none of retryable, max_attempts, retry_interval_ms) ended its wait without a destination page or on a declared error page (hit_error_page=true), or a retry's wait matched no page at all; in a linear_steps task the next step's page did not pass after the step's attempts. held_ms or loading_ms mean the wait ended early on an unchanged or a loading screen.",
       "handling": "Read the detail of the run's runtime.failed record (after_page is the page the last frame matched, or <unrecognized>) and the run's frames (actinglab run evidence <run_id>): the step's own page means its input did not take, another page needs declaring as a destination or an interrupt, no page needs the frame's page declared or its targets fixed; all are the pack author's. A scheduled run's failure starts the default recovery ladder (trigger pack_logic), and the same failure again with a similar frame can pause the task until the package changes."
     },
@@ -2281,6 +2325,9 @@
         "reading_problem": "required",
         "count": "optional",
         "frame_indices": "optional",
+        "reading_misses": "optional",
+        "instance_id": "optional",
+        "package_id": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2290,9 +2337,59 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #384 D2-S2: a reading mark gave no reading on a frame the run handed to recognition (its text did not parse, its confidence was missing or below the mark's floor, its region or provider failed, or its recognition had not returned when the join timeout ended). The run goes on and settles as it would without the mark; the key's earlier record stays until its own expiry. Written as a recognition error row of the task diagnostic, on the frame. Workflow #428 S168-4 (since 0.12.50): a read_list step's list that could not be read whole (reading_problem list_position_unread, list_duplicate_key or list_rows_exceeded), with reading_id the operation's id and count the unread positions, the repeated keys or the position past the bound (1025 since 0.12.55, Workflow #428 S168-LB1a; 257 before), written on the step's last viewport; nothing is written for the list. Workflow #428 S168-LB1a (since 0.12.55): a list read whole whose record is larger than one observation holds (512 KiB) is reading_problem list_bytes_exceeded, count the rows read, written the same way; the run settles as without the list. Workflow #450 FL-1b (since 0.12.59): a field list that could not be read whole, with reading_id the list's id: reading_problem list_start_unseen, list_position_unread, list_duplicate_key or list_rows_exceeded on the frame its end was read on, or list_end_unseen at a successful end on the frame captured last, each with count and frame_indices, the fields report's frames it names (frame_indices_total past 64); nothing is written for the list and the key's earlier record stays.",
+      "description": "Workflow #384 D2-S2: a reading mark gave no reading on a frame the run handed to recognition (its text did not parse, its confidence was missing or below the mark's floor, its region or provider failed, or its recognition had not returned when the join timeout ended). The run goes on and settles as it would without the mark; the key's earlier record stays until its own expiry. Written as a recognition error row of the task diagnostic, on the frame. Workflow #428 S168-4 (since 0.12.50): a read_list step's list that could not be read whole (reading_problem list_position_unread, list_duplicate_key or list_rows_exceeded), with reading_id the operation's id and count the unread positions, the repeated keys or the position past the bound (1025 since 0.12.55, Workflow #428 S168-LB1a; 257 before), written on the step's last viewport; nothing is written for the list. Workflow #428 S168-LB1a (since 0.12.55): a list read whole whose record is larger than one observation holds (512 KiB) is reading_problem list_bytes_exceeded, count the rows read, written the same way; the run settles as without the list. Workflow #450 FL-1b (since 0.12.59): a field list that could not be read whole, with reading_id the list's id: reading_problem list_start_unseen, list_position_unread, list_duplicate_key or list_rows_exceeded on the frame its end was read on, or list_end_unseen at a successful end on the frame captured last, each with count and frame_indices, the fields report's frames it names (frame_indices_total past 64); nothing is written for the list and the key's earlier record stays. READ-LOUD (package 46): the row of a list's miss stays as it is, and the run then fails with contained_task_list_reading_unresolved, unless the list declares on_unresolved warn, whose run goes on as above; a mark's miss never fails its run. MARK-LOUD (since 0.12.161; contracts/resource-readings.md \"A reading the run left unresolved\"): the result: a run that succeeded left a reading unresolved (a mark, an adjustment's amount, or a list that declares on_unresolved warn) that, on its instance and package, the last successful run that judged it read, or that the Runtime has not seen unresolved since its start, or that gave another reading_problem then; the operation: the host's comparison of the run's readings after its terminal. The host then also writes this code as one Warning runtime.failed record of the run, under the run's links, after its terminal and before its lease ends, and hands it to the daemon's log: reading_id, fact_key and reading_problem of the first such reading, reading_misses every reading the run left unresolved, instance_id the instance's alias, package_id the package, request_id the run's request. A run that leaves the same readings unresolved with the same problems writes none, and one that reads such a reading again writes contained_task_resource_reading_recovered; a run that fails or is cancelled writes neither. The run still succeeds: its receipt, terminal and published facts are as before.",
       "common_causes": "The marked page showed no readable value on that frame, or the OCR provider was slow or failed.",
-      "handling": "Read the task diagnostic row and the OCR evaluation of the frame; adjust the mark's target or confidence floor in the package if the value was on screen."
+      "handling": "Read the task diagnostic row and the OCR evaluation of the frame; adjust the mark's target or confidence floor in the package if the value was on screen. For the run's Warning runtime.failed record, read that run's diagnostic rows by its request (actinglab run show answers them as unresolved_readings while its stream is kept); each key the record names keeps its earlier fact only until that fact's own expiry."
+    },
+    "contained_task_resource_reading_passed_over": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "count": "required",
+        "passed_over_positions": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.90",
+      "description": "Workflow #503 LIST-A: a read_list step that declares others pass_over read its list, whole or not, and passed over count positions (0 included): each a card whose name the identity mapping read, with at least its confidence floor, further than max_distance plus minimum_margin from every alias of every wanted key, on every viewport that read it. reading_id is the operation's id and fact_key the list's key; no card's text is written. Written as a recognition error row of the task diagnostic, without a target, on the frame the list was observed on (the frame its end check passed on for a whole list, the step's last viewport for a miss, whose warning row follows it); nothing else of the run changes. Workflow #482 K1-L (since 0.12.112): when count is above 0, passed_over_positions names each position passed over, in first-seen order, by numbers only: the coverage viewport that first read it (viewport_index) and its index in first-seen order (position_index), as the Lab's offline check of the list names a position; a reading that declares passed_over_fact_key also writes count beside its list read whole, as an instance fact of that key (contracts/resource-readings.md, \"How many were passed over\").",
+      "common_causes": "The list screen shows cards of items the reading does not want, which is what the member is for.",
+      "handling": "Nothing is needed. A count larger than the cards the screen shows of unwanted items may mean a wanted name is read wrong, far from every alias, every time, which reads its item as 0 at every run. The count is the sign to look; the Lab's offline check (actinglab package list-check, since 0.12.91) then shows, over saved frames of the step, each passed-over position with the text it was read as and its distance to the nearest wanted name: add an alias for the misreading."
+    },
+    "contained_task_list_reading_unresolved": {
+      "category": "error",
+      "ladder_class": "pack_logic_mismatch",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "reading_id": "required",
+        "fact_key": "required",
+        "reading_problem": "required",
+        "count": "required",
+        "stage": "optional",
+        "frame_indices": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.112",
+      "description": "Workflow #482 6b and READ-LOUD: the result: the run failed at a list that gave no reading and does not declare on_unresolved warn: a read_list step (reading_id the operation's id, fact_key the list's key, stage read_list) or a field list (below); the operation: reading the list whole. reading_problem and count are the miss's, as the warning contained_task_resource_reading_unresolved written just before on the step's last viewport gives them (list_position_unread, list_duplicate_key, list_rows_exceeded, or list_bytes_exceeded for a list read whole whose record is over one observation). The run ends there with this code, after the step's moves and before any later step; nothing is written for the list and the key's earlier record stays. READ-LOUD (package 46): every list that gives no reading fails its run so unless it declares on_unresolved warn, which warns and goes on as every list did before: a read_list step without the member, and a field list (reading_id the list's id, no stage, and frame_indices, with frame_indices_total past 64, as its warning gives them: the frames its miss names, none for list_bytes_exceeded), on the frame its list was decided on, or at the run's successful end for list_end_unseen (contracts/resource-readings.md, \"A list that must be read whole\").",
+      "common_causes": "The list's screen showed a card the reading could not read: a name out of its dictionary or read too unsure, two cards of one key, more cards than a list holds, or a list too large to write; for a field list also an item whose name is out of the dictionary or below the list's floor, a key read twice, or a list whose start or end was not seen.",
+      "handling": "Read the warning row before it and the step's frames (a field list's frames by its frame_indices, in the fields projection); the Lab's offline check (actinglab package list-check) names each position a read_list step could not read. Add the missing name to the layout's identity entries or the fields dictionary, or declare others pass_over for cards nobody wants, then run the package again. A package whose list may give no reading and whose run should go on declares on_unresolved warn."
     },
     "contained_task_stability_comparison_failed": {
       "category": "error",
@@ -2661,7 +2758,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's confirmation frame shows another page.",
+      "description": "A select step's confirmation frame shows another page: a selected candidate's confirmation frame, or (EMPTY-CONFIRM) the frame that confirms the end a single-frame select decided on its one frame (on_empty, a passed-over end or a linear loop's exit).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2704,9 +2801,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.10",
-      "description": "The confirmation frame of a select step that confirms by its decision (select.confirm decision) led to a different decision than the frame it was chosen on: the actionable candidates' IDs, click boxes or statuses, the selected candidate or the outcome key differ. Workflow #404 FS-3 (since 0.12.43): for a step that confirms by tracking (select.confirm track, confirm track), the confirmation frame's decision selected no candidate (selection_kind names its kind) or one whose anchor match origin lies farther than the step's track_px from the chosen one's (shift_px, the Chebyshev distance in pixels). No input was made.",
-      "common_causes": "The list moved or changed between the two frames; for confirm track, the target moved farther than track_px, left the frame, or another candidate now ranks first.",
-      "handling": "Retry on the next frame; if it repeats, the layout's rows are unstable. For confirm track, compare shift_px with track_px: a target that moves this far between two frames needs a larger track_px."
+      "description": "The confirmation frame of a select step that confirms by its decision (select.confirm decision) led to a different decision than the frame it was chosen on: the actionable candidates' IDs, click boxes or statuses, the selected candidate or the outcome key differ. Workflow #404 FS-3 (since 0.12.43): for a step that confirms by tracking (select.confirm track, confirm track), the confirmation frame's decision selected no candidate (selection_kind names its kind) or one whose anchor match origin lies farther than the step's track_px from the chosen one's (shift_px, the Chebyshev distance in pixels). No input was made. EMPTY-CONFIRM: also a single-frame select whose decision on its one frame ended it (on_empty, a passed-over end or a linear loop's exit), when the frame that was to confirm that end decided another end, the step took that frame up in its one redo, and the frame that was to confirm the new end decided neither it nor a failure (selection_kind names that frame's decision kind).",
+      "common_causes": "The list moved or changed between the two frames; for confirm track, the target moved farther than track_px, left the frame, or another candidate now ranks first; for a one-frame end, the screen kept changing for three frames, beyond the wait for its slots to be still.",
+      "handling": "Retry on the next frame; if it repeats, the layout's rows are unstable. For confirm track, compare shift_px with track_px: a target that moves this far between two frames needs a larger track_px. For a one-frame end, read the step's task.selection_evaluated records: the screen the step decided on did not settle, which the pack author fixes by waiting for it before the step."
     },
     "selection_confirmation_capture_failed": {
       "category": "error",
@@ -2910,9 +3007,31 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared end check passing; the scan is stuck, and repeats never end a scan by themselves.",
+      "description": "A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared end check passing; the scan is stuck, and repeats never end a scan by themselves. Package 42: likewise a scan that reads its sought page by its seek's within_page drag and whose page stopped moving (its foot, viewport_index) before every key of the page's group of members was read, the positive evidence of a whole page; nothing is tapped.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "selection_scan_early_stop_unreached": {
+      "category": "error",
+      "ladder_class": "pack_logic_mismatch",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "stage": "required",
+        "viewport_index": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.70",
+      "description": "Workflow #463 K-c: a select step's scan that declares no end (it declares early_stop) advanced twice without the list moving (two consecutive forward viewports repeated the one before them, stage select_scan_end, viewport_index the last of them) before its early stop held: the wanted item was not read on the list as far as it moved, and nothing is pressed, a lower preference it read neither.",
+      "common_causes": "The item the package wants (its variable's first preference) is not on the list today; or the list stopped short of it, so that what follows was never shown.",
+      "handling": "Read the step's frames up to the last viewport: if the list ends there and the item is absent, the run's goal does not hold today; if the list goes on, the package's moves or bounds need the pack author's fix. The scan has no end mark, so it never decides that the list holds no wanted item."
     },
     "selection_scan_position_unread": {
       "category": "error",
@@ -3054,6 +3173,30 @@
       "description": "An expect_identity did not read the business ID its choice_of select step chose in this run on the destination page (stage select_expect_identity), through its OCR target_id or, on the template path, through its pool of template targets, of which exactly one business ID passing is a reading: another Known identity, given as observed_identity (identity_state different), readings without a Known identity until expect_after.timeout_ms, reported by the last one (unknown: Unknown text, or two or more business IDs of the pool passing; absent: no pool entry passing), or a choice_of step that chose nothing in this run (no_choice, without expected_identity). It follows the step's input; there is no retry.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "selection_passed_over": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "count": "required",
+        "passed_over_slots": "optional",
+        "passed_over_positions": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.111",
+      "description": "Workflow #482 K1-S1: the result: a select step that declares others pass_over (pack_operation_id) recorded its decision; the operation: judging which of its unknown instances were names out of its dictionary. count is how many cells it passed over (0 included): each an actionable cell whose name the identity mapping read, at or above its confidence floor, further than max_distance plus minimum_margin from every alias of every key, on every viewport that read it. Each is named in passed_over_slots (a single-frame select's slot, slot_index) or passed_over_positions (a scan's position, position_index, and the coverage viewport that first read it, viewport_index), with selection_blocking where the decision did not stand by it: unknown_instances for an empty or insufficient decision (a passed-over cell stays an unknown instance), outranked_possible for a selected decision it might outrank, its upper bound taken over every key but the chosen one. No text read. Written as a recognition error row of the task diagnostic, phase select, without a target, after the step's task.selection_evaluated record, on the frame the run captured last; not written for a run-ending record. No ledger record.",
+      "common_causes": "The step's page showed a card whose name the package's dictionary does not hold, a new name for example, or a name read so wrongly that it lies far from every alias.",
+      "handling": "Nothing is needed when the step selected. When selection_result_blocked followed, the cells marked selection_blocking are the ones that kept the decision from standing: read their name in the step's frames and add it to the layout's identity entries (or as another entry) in the package."
     },
     "ocr_fields_missing": {
       "category": "error",
@@ -4225,6 +4368,204 @@
       "description": "An environment detection result's value is older than its declared lifetime.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "contained_task_loop_condition_not_met": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "rounds_source": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.106",
+      "description": "Workflow #506 S1: a linear_steps task's loop ended because, on the frame its round opened on, the loop's continue was read and does not hold, or the select that opens the round (pack_operation_id, the loop's first) found nothing to choose, every slot or every frame of its scan read. No input of that round was sent; the run goes on at the operation after the loop's last. page_id is the page that frame showed, count the rounds made before it and limit_count the rounds in effect, as rounds_source gave them. Written as a recognition error row of the task diagnostic, phase loop, without a target; no ledger record, and the run's result is that of the operations after the loop.",
+      "common_causes": "What the rounds were for is done on the screen: nothing left to buy, the control the condition reads gone, the list empty.",
+      "handling": "Nothing is needed. A count of 0 on a screen that did show something to do means the condition's target or the select's slots read the screen wrongly: read the row's frame with the Lab's recognize."
+    },
+    "contained_task_loop_rounds_reached": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "rounds_source": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.106",
+      "description": "Workflow #506 S1: a linear_steps task's loop ended because it had made the rounds in effect (count equals limit_count): at_most for a run without a policy dispatch (rounds_source requested), the lesser of at_most and run_cap for a policy dispatch that carries run_cap (run_cap), at_most where it carries spend_bounded false (unbounded), one otherwise (one_run). The run goes on at the operation after the loop's last; pack_operation_id is the loop's first, page_id the loop page (its first's page, on which its last arrived). Written as a recognition error row of the task diagnostic, phase loop, without a target, on the frame the run captured last; no ledger record.",
+      "common_causes": "The bound was reached before the condition stopped holding, which is what a bound is for.",
+      "handling": "Nothing is needed. A loop that always ends here on one_run with more to do waits for its next dispatch; one that ends here on requested asks for more rounds than at_most allows."
+    },
+    "contained_task_loop_time_short": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "rounds_source": "required",
+        "required_ms": "required",
+        "remaining_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.106",
+      "description": "Workflow #506 S1: before a round of a linear_steps task's loop after the first, the task's time left (remaining_ms) was below the loop's round_ms (required_ms), so the loop ended there with count rounds made of limit_count in effect and the run went on at the operation after the loop's last, which then has that time for itself. pack_operation_id is the loop's first, page_id the loop page (its first's page, on which its last arrived). Written as a recognition error row of the task diagnostic, phase loop, without a target, on the frame the run captured last; no ledger record. The first round is never cut this way.",
+      "common_causes": "Slow rounds or a round_ms close to the task timeout; host load lengthened the run.",
+      "handling": "Nothing for one occurrence. Repeated ones with count well below limit_count mean the task timeout is too tight for the rounds asked, or round_ms is larger than a round takes."
+    },
+    "contained_task_loop_condition_unresolved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "rounds_source": "required",
+        "failure_code": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.106",
+      "description": "Workflow #506 S1: a round of a linear_steps task's loop could not judge its continue on the frame it opened on: its target's evaluation gave neither present nor definitely absent (a recognition that failed, failure_code when one is known, or a value that could not be read), so the run failed before any input of that round, with count rounds made of limit_count in effect. pack_operation_id is the loop's first and page_id the page of that frame. A round is never sent on a condition the frame did not decide.",
+      "common_causes": "The condition's target reads a region the frame did not show clearly (a transition, an overlay), its OCR provider failed, or the target does not fit the screen it is read on.",
+      "handling": "Read the run's guard evaluation of the frame (kind when) and the frame itself: fix the target in the package if the screen showed what it reads. Its class is none, so it starts no recovery ladder, and it does not accumulate toward a pause (contracts/policy-suspension.md, \"Which failures accumulate\"): a scheduled run that ends with it is rerun only, paced as every such failure."
+    },
+    "contained_task_loop_round_read": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "round_readings": "required",
+        "observed_at_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "Workflow #506 S2: the result: a round of a linear_steps task's loop that declares reads judged the marks reads names on a frame; the operation: the select that opens the round (pack_operation_id, the loop's first) judging them on the frame its layout is projected on, before it decides. count is the round's number (the first round is 1), page_id the page that frame showed, observed_at_unix_ms its capture time, and round_readings one record per key a mark of reads publishes: the mark, the key, and the value the selects of the round are given with its confidence, or why the key is unknown that round. Written as a recognition error row of the task diagnostic, phase loop, without a target, on that frame, before the round's first input, so it stands whether the round then selects, ends the loop or fails the run; a judgement on a later frame of the same attempt (a fresh observation) writes a row of its own. No ledger record; the readings are not stored or published, the marks' own readings are published at the run's end as before.",
+      "common_causes": "A loop with reads ran a round: one row per round, more where the select observed again.",
+      "handling": "Nothing is needed. To see what a purchase of the loop was decided by, read this row of its round; a reading that differs from the screen in the row's frame means the mark's target reads the region wrongly, which is the package's to fix."
+    },
+    "contained_task_spend_unbounded_refused": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "rounds_source": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "Workflow #506 S4: the result: a run of a linear_steps package whose press step presses a dialog's maximum (presses {\"maximum\": true}; pack_operation_id, the package's first such step) ended after its start was recorded and before any capture, input or effect intent, nothing of the package run, the steps before the press included; the operation: the run's judgement of what it was told of the bound of its spending, the rounds' source of a loop (rounds_source, the source found), which lets the maximum be pressed only where it is unbounded (a policy dispatch told spend_bounded false) or requested (a run without a dispatch: the Lab's run start, a standard pack's trial). It is run_cap for a dispatch told run_cap, and one_run for one told spend_bounded true or neither (a task that does not opt in to the schedule values of its dispatch is never told spend_bounded). The Runtime asks it before anything touches the device, before a handset's start gate and before an entry gate's first capture; the kernel asks it again before its own first capture. No record of the run calls an effect indeterminate. A scheduled run that ends with this code is rerun only: it does not accumulate toward a pause and starts no recovery ladder (contracts/policy-suspension.md, \"Which failures accumulate\"), so the task is dispatched and refused again, paced as every failure that repeats, until the package or its rule changes; only a task whose own failure policy pauses at a first failure (a task marked sensitive) is paused, as for any failure.",
+      "common_causes": "A package that presses a dialog's maximum is scheduled by a rule that does not opt in to the schedule values of its dispatch (dispatch_parameters), or something the evaluation knows bounds what the task may spend (a reserve, a valued pool's lines, a goal, a spend line): the maximum would spend through that bound. actinglab standard-pack check warns of the first case (standard_pack_rule_maximum_not_opted_in).",
+      "handling": "Where nothing should bound the spending, let the rule opt in (dispatch_parameters true) and remove what bounds it; where something does, record the quantity as presses that read run_cap (\"Pressing on one page\" in contracts/linear-steps.md) instead of the maximum. A person may still run the package directly, which presses the maximum."
+    },
+    "contained_task_again_round_not_taken": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.154",
+      "description": "LINEAR-AGAIN: the result: a round of a linear_steps task's again block did not take, the screen being back on the block's page (page_id, the page its first step leaves) after the step pack_operation_id, round count of limit_count (the block's at_most); the operation: the run waits the block's settle_ms, then awaits that page within the step timeout as the entry page is awaited (contained_task_page_unknown when it does not come), and goes through the block again from its first step, whose guard judges the frame the page passed on. The round confirmed no resource adjustment. Written as a recognition error row of the task diagnostic, phase again, without a target, on the frame the page passed on; no ledger record.",
+      "common_causes": "The step's tap was swallowed on the block's page, or the game sent the screen back to that page after a later step of the block (an entry that expired since the list was drawn).",
+      "handling": "Nothing for one occurrence: the block goes again by itself. Rows on most runs mean the block's first step needs something before it (a refresh of the page) or a longer settle_ms."
+    },
+    "contained_task_again_rounds_exhausted": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "execution-kernel",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "page_id": "required",
+        "count": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.154",
+      "description": "LINEAR-AGAIN: the result: every round of a linear_steps task's again block came back to the block's page (page_id), the last after the step pack_operation_id, count rounds of limit_count (the block's at_most), so the run failed there; nothing the block does took effect, so nothing was spent; the operation: the failure starts no recovery ladder (class none) and does not accumulate toward a pause; a scheduled run that ends with it is paced as every failure that repeats and is never rerun at once (contracts/policy-suspension.md, \"Immediate rerun (R22)\"), its pair dispatched again by its own trigger and cooldown; only a task whose own failure policy pauses at a first failure (a task marked sensitive, a rule whose escalation_threshold is 1, or one whose retry_limit is 0 with action pause) is paused at the first one, as for every failure that is rerun only.",
+      "common_causes": "The entry the block opens is not available for now (every round's tap swallowed, or every round sent back to the list).",
+      "handling": "Nothing for an occasional run: the next one tries again, unless the task's own failure policy pauses at a first failure (sensitive, escalation_threshold 1, or retry_limit 0 with pause), which pauses it at once. A pair that keeps ending so waits longer between its runs, as the pacing of failures says, and is set aside for its window when other runs succeed on its instance meanwhile; read the rows of its rounds (phase again) to see after which step the page came back. Every run ending so may also mean the block's page passes on a page of the block: check it against the frames recorded after each press of the block (contracts/linear-steps.md, \"Going again\")."
     }
   },
   "locations": {

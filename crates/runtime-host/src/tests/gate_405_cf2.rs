@@ -237,6 +237,11 @@ fn published_countdown(root: &TempDir) -> (RuntimeHost, FactRecord) {
     .expect("runtime host");
 
     let mut client = TestClient::connect(&host);
+    // #71: the run's receipt is waited for with the support's 10 s receipt budget, as
+    // `lease_queue`'s clients wait for theirs. On a slow CI runner (the Runtime's start phases in
+    // this test took some nine hundred milliseconds, usually about one hundred) the 2 s of
+    // `TestClient::connect` ran out before the receipt came (`test_receipt_missing`, Idle).
+    client.set_receipt_read_timeout();
     let request = client.request(RuntimeOperation::run_contained_task(
         POLICY_INSTANCE_ALIAS,
         client.ids.mint_holder_id().expect("holder"),

@@ -1,0 +1,1037 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #513 B1-2 (the coordinator's rulings 27 to 31 on board #513, and 32 to 38 of fix round
+//! 1; `contracts/install-cli.md`, "Without a restart"; `contracts/runtime-interface.md`, "Changing
+//! one instance while the Runtime runs"): the rescue module's `instance add` while a Runtime runs
+//! that applies an added instance (`ApplyInstanceChange`, `runtime-client` 21), without a hold, a
+//! pause of another instance, a shutdown or a start.
+//!
+//! - **Who is asked** ([`applies`]): a Runtime whose root's Runtime manifest declares
+//!   `runtime-client` 21 or later. The module reads no revision from the Runtime itself (its
+//!   `runtime-info` carries none); a declaration below 21, or one that cannot be read, keeps the
+//!   restart path as it was.
+//! - **The dry run** ([`dry_run`]): after check-config, the candidate's part and hash. The answer
+//!   "this one instance added" takes the hot path; a refusal whose `instance_change_problem` is
+//!   `not_single_instance`, `subsystems_changed` or `unsupported_change` ([`RESTART_PROBLEMS`]),
+//!   and (fix round 1, ruling 34) a Runtime that does not know the request, the restart path with
+//!   the same candidate; every other refusal refuses the command (`config_refused_by_target`, the
+//!   Runtime's refusal as its cause) and a dry run with no answer (`runtime_not_running`, the
+//!   client's failure as its cause), each before anything is held, swapped or journalled.
+//! - **The operation**: one `config_replace` with no hold, S0 or guards: the candidate staged (it
+//!   is the part), swapped in (the live file kept as `.prev-<ms>`), then the step `apply_change`
+//!   ([`planned`], [`apply_step`]): the apply of the new file's hash, and after it a read of the
+//!   Runtime's status and one of its configuration facts with three checks (ruling 30): the alias
+//!   registered (`bindings`), held by `instance.added` (`pauses`, judged of a registered instance),
+//!   and `config.selection` the new file's hash (`config`). A check that fails ends the operation
+//!   `post_check_failed` (`alias`, `count`, `failed_checks`); the file stays (the Runtime applied
+//!   it).
+//! - **A refused apply** (rulings 28, 36, 37): the Runtime wrote nothing. The refusal is recorded
+//!   in the step's evidence first; then the Runtime is read: the new file already in use (a Runtime
+//!   that came up on it) is the change applied, checked as above; no Runtime answering, the stopped
+//!   rule. Otherwise the swap is put back (`config_swap::put_back`: only the operation's own file is
+//!   replaced) and the operation ends `config_refused_by_target`, the refusal its cause; a file
+//!   another hand replaced since the swap is left as it is and the operation ends refused all the
+//!   same, naming the files (`config_swap::replaced`). The command takes the restart path only for
+//!   `unsupported_change` with the file put back (ruling 34, [`restarts`]).
+//! - **An apply with no answer** (ruling 28; ruling 38: a connection dropped before the apply's
+//!   receipt too): nothing is moved and the step stays `started`, the operation
+//!   `install_operation_interrupted`. `op resume` of such a step (rulings 29, 35, 36) keeps what
+//!   the first run recorded and adds its own record to `resumed`: a refusal recorded, the refused
+//!   apply's end above; no Runtime answering, the stopped rule and the step done unchecked (the
+//!   Runtime's next start reads the new file, whose entry starts paused; the answer says so and
+//!   names the start and the undo, [`finished`]); the new file in use, the checks above, no apply;
+//!   otherwise the apply is sent again.
+//! - **Undo** ([`undo_allowed`], rulings 29, 35, 36): before the apply is sent, after a refusal
+//!   (the file put back, or not taken as applied), or once it was sent while no Runtime runs, the
+//!   swap is put back as any swap; once it is sent, while a Runtime answers, the undo is refused
+//!   `change_applied` (`alias`): only removing the instance takes it back.
+//! - **An Android handset** (Workflow #513 B1-H2; the coordinator's rulings of 12-05, 40 to 61;
+//!   `contracts/install-cli.md`, "An Android handset without a restart"): the operation also
+//!   stages and swaps the private binding file, its swap before the configuration's
+//!   (`config_swap::BindingsSwap`), and the step names it (`bindings_swap`). The checks stay three
+//!   (ruling 50: with the binding file swapped first, the three passing say it is in place too). A
+//!   refused apply puts both back, the configuration first ([`refused_apply`]). Fix round 1 (ruling
+//!   62): a binding file another hand replaced is left as it is and the configuration put back all
+//!   the same; a configuration another hand replaced leaves both as they are; either ends refused,
+//!   its answer listing both files as they are now (`files`) and naming the undo (`next`). Every
+//!   stop resumes and undoes as above: between the two swaps `op resume` swaps the configuration in
+//!   and sends the apply, `undo` puts the binding file back. The checks also read the handset's
+//!   link (`device.link` of the fact snapshot, `super::runtime::config_seen`); `unwatched`, which
+//!   only a person's self-check opens again (ruling 61), has the answer's `next` name `emu
+//!   selfcheck <alias>` ([`finished`]). `next` naming `instance add` again names the command and
+//!   the alias alone (ruling 52: the journal keeps no device key).
+//! - **An instance removed** (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on board
+//!   #513; `contracts/install-cli.md`, "Removing an instance"): `instance remove` takes the same
+//!   dry run ([`dry_run`] of [`InstanceChangeKind::Remove`]), and its one `config_replace` holds its
+//!   target first (the hold's pause step of that one instance, `instance.removing`); its step
+//!   `apply_change` says so (`remove: true`, [`removes`]) and differs where the rulings say: the
+//!   three checks are the alias no longer registered (`bindings`), no pause row of it, neither in the
+//!   status nor in the fact snapshot's pauses (`pauses`), and the new file in use (`config`); a
+//!   refused apply puts the file back, then hands back the pause the operation set (ruling 91,
+//!   [`hand_back`]), naming `config replace` of the candidate for a problem the restart path
+//!   answers; `op resume` of the old file in use holds the target again when nothing holds it any
+//!   more (ruling 94, [`hold_target`]); its undo is refused `change_applied` once the apply was
+//!   sent, whether a Runtime runs or not, naming `instance add` again (ruling 95, [`way_back`]), and
+//!   before it hands the pause back too (`super::undo`).
+
+use super::config_swap::{self, Candidate};
+use super::deploy::StepEnd;
+use super::files;
+use super::host::Host;
+use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
+use super::manifest::{self, Half};
+use super::plan::{self, Loaded};
+use super::runtime::{ChangeFailed, ConfigSeen, PauseFailed};
+use super::state::{KindLocation, Paths};
+use crate::codes::{InstallLocation, InstallRefusal};
+use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
+use actingcommand_contract::{
+    DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
+};
+use actingcommand_runtime_client::ClientCode;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::path::Path;
+
+/// The `runtime-client` revision of `ApplyInstanceChange`.
+pub(crate) const APPLY_REVISION: u64 = 21;
+/// The interface whose declaration says which revisions a Runtime serves.
+const CLIENT_INTERFACE: &str = "runtime-client";
+/// The problems of a refused dry run that the restart path answers (ruling 27): a change of more
+/// than one instance, of the subsystems, or one this Runtime does not apply (a handset, an
+/// installed Runtime, a Runtime that serves the dry run alone).
+pub(crate) const RESTART_PROBLEMS: [&str; 3] = [
+    "not_single_instance",
+    "subsystems_changed",
+    "unsupported_change",
+];
+/// Fix round 1 (ruling 34): the one problem of a refused apply that the restart path answers; a
+/// dry run that passed and an apply refused otherwise say that something changed in between.
+const APPLY_RESTART_PROBLEM: &str = "unsupported_change";
+/// The value that says why the Runtime refused a change (`instance_change_refused` carries it).
+const CHANGE_PROBLEM: &str = "instance_change_problem";
+/// The three checks after an apply (ruling 30), named as the restart path's post-start rows that
+/// judge the same: the alias registered, its pause, the configuration the Runtime uses.
+const BINDINGS: &str = "bindings";
+const PAUSES: &str = "pauses";
+const CONFIG: &str = "config";
+/// The members of the step's evidence: the Runtime's refusal (fix round 1, ruling 36: recorded
+/// before anything else), the swap put back, the checks, and each run after the first (ruling 38).
+const REFUSED: &str = "refused";
+const PUT_BACK: &str = "put_back";
+const VERIFIED: &str = "verified";
+const RESUMED: &str = "resumed";
+/// Workflow #513 B1-H2: the intent member naming the binding file's swap, and the member of the
+/// checks' record that holds the handset's link as the fact snapshot showed it.
+const BINDINGS_SWAP: &str = "bindings_swap";
+const LINK: &str = "link";
+/// Workflow #513 B1-H2 (ruling 52): the member of a handset's record (`instance_add`'s input) that
+/// tells it from an emulator's; its record holds no device key.
+const DEVICE_MEMBER: &str = "device";
+/// Workflow #513 B1-H2 (ruling 61): the `next` form that names the self-check of an instance (the
+/// Lab's row `emu selfcheck`).
+const SELF_CHECK: &str = "selfcheck";
+/// Workflow #513 B1-3b: the intent member of a removal's step (`true`; absent for an addition), the
+/// member of its checks' record that says whether the fact snapshot's pauses hold a row of the alias,
+/// and the member of a resumed run's record that says it held the target again.
+const REMOVE_MEMBER: &str = "remove";
+const PAUSE_ROW: &str = "pause_row";
+const REPAUSED: &str = "repaused";
+/// Workflow #513 B1-3b fix round 1 (ruling 102): the member of a removal's checks' record that says
+/// the held pauses' fact could not be read (`pause_row` then `null`, the check `pauses` failed).
+const PAUSE_ROWS_UNREAD: &str = "pause_rows_unread";
+/// Workflow #513 B1-3b (ruling 88): the `next` form of `config replace` of the candidate.
+const CONFIG_REPLACE: &str = "config_replace";
+/// Workflow #513 B1-3b (ruling 88): the edge's check that a Runtime is asked a removal only once its
+/// manifest declares [`APPLY_REVISION`].
+const APPLY_EDGE_CHECK: &str = "runtime_serves_apply";
+
+/// Whether the root's Runtime applies an added instance: its Runtime manifest declares
+/// `runtime-client` [`APPLY_REVISION`] or later. A manifest or a declaration that cannot be read
+/// says no.
+pub(crate) fn applies(paths: &Paths) -> bool {
+    declared(paths).is_some_and(|[_, max]| max >= APPLY_REVISION)
+}
+
+/// The `runtime-client` range the root's Runtime manifest declares; `None` when the manifest or
+/// the declaration cannot be read.
+fn declared(paths: &Paths) -> Option<[u64; 2]> {
+    manifest::read_manifest(&paths.root.join(Half::Runtime.dir()))
+        .ok()
+        .and_then(|manifest| manifest.speaks())
+        .and_then(|speaks| speaks.get(CLIENT_INTERFACE).copied())
+}
+
+/// Workflow #513 B1-3b (ruling 88): the interface edge a removal is refused by when the root's
+/// Runtime is not asked ([`applies`] says no): the range its manifest declares (none when it cannot
+/// be read) against the revision of `ApplyInstanceChange`, failed.
+pub(crate) fn apply_edge(paths: &Paths) -> plan::Edge {
+    let party = |party: &'static str, source: &'static str, range: Option<[u64; 2]>| plan::Party {
+        party,
+        source,
+        range,
+        game: None,
+    };
+    plan::Edge {
+        interface: CLIENT_INTERFACE,
+        check: APPLY_EDGE_CHECK,
+        result: plan::EdgeResult::Fail,
+        parties: vec![
+            party("R", "manifest", declared(paths)),
+            party("I", "request", Some([APPLY_REVISION, APPLY_REVISION])),
+        ],
+        keys: Vec::new(),
+    }
+}
+
+/// The `instance_change_problem` of the Runtime's refusal of a change in `outcome`: its own, or
+/// that of a cause below it. Fix round 1: found by the value the refusal alone carries.
+fn problem(outcome: &Outcome) -> Option<&str> {
+    outcome
+        .value(CHANGE_PROBLEM)
+        .and_then(Value::as_str)
+        .or_else(|| {
+            outcome
+                .causes()
+                .iter()
+                .find_map(|link| problem(link.outcome()))
+        })
+}
+
+/// Fix round 1 (rulings 34 and 37): whether the hot path's operation that ended as `outcome`, its
+/// step `apply_change` having recorded `evidence`, sends the command to the restart path: the apply
+/// refused `unsupported_change` and the file put back.
+pub(crate) fn restarts(outcome: &Outcome, evidence: &Value) -> bool {
+    problem(outcome) == Some(APPLY_RESTART_PROBLEM)
+        && evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
+}
+
+/// What the dry run decided.
+pub(crate) enum DryRun {
+    /// The Runtime takes the candidate as the one instance added: the hot path. Workflow #513
+    /// B1-3b: or removed.
+    Applies(InstanceChange),
+    /// The Runtime refused it with a problem of [`RESTART_PROBLEMS`], or (fix round 1) does not
+    /// know the request: the restart path; its answer. Workflow #513 B1-3b: a removal, which has no
+    /// restart path, is refused then (ruling 88).
+    Restart(Outcome),
+}
+
+/// The id an answer names, as the configuration spells it.
+fn id_text(change: &InstanceChange) -> Option<String> {
+    change
+        .instance_id
+        .as_ref()
+        .and_then(|id| serde_json::to_value(id).ok())
+        .and_then(|id| id.as_str().map(str::to_owned))
+}
+
+/// Whether `change` is the change of `kind` of the instance `record` records (`instance_add`'s
+/// record; Workflow #513 B1-3b: or `instance_remove`'s): its alias and id.
+fn names(change: &InstanceChange, record: &Value, kind: InstanceChangeKind) -> bool {
+    change.kind == kind
+        && change.instance_alias.as_deref() == record.get("alias").and_then(Value::as_str)
+        && id_text(change).as_deref() == record.get("instance_id").and_then(Value::as_str)
+}
+
+/// The dry run of `candidate`, staged as `part` beside the configuration file, for the change of
+/// `kind` of the instance `record` records, as the command `command` (module documentation).
+/// Nothing is written.
+pub(crate) fn dry_run(
+    host: &dyn Host,
+    loaded: &Loaded,
+    candidate: &Candidate,
+    part: &str,
+    record: &Value,
+    kind: InstanceChangeKind,
+    command: InstallLocation,
+) -> Result<DryRun, Outcome> {
+    let config_sha256 = format!("sha256:{}", candidate.sha256);
+    let refused_by_target = |cause: Outcome| {
+        super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+            .path(&candidate.path)
+            .joined(CauseRelation::CausedBy, cause)
+    };
+    match host
+        .runtime()
+        .apply_instance_change(&loaded.state_root, &config_sha256, Some(part), true)
+    {
+        Ok(change) if names(&change, record, kind) => Ok(DryRun::Applies(change)),
+        // Another change than the one composed: the configuration in use is not the one the
+        // candidate was composed from.
+        Ok(_) => Err(refused_by_target(Outcome::new(
+            ClientCode::RuntimeResultUnexpected,
+        ))),
+        Err(ChangeFailed::Refused(refused))
+            if problem(&refused).is_some_and(|value| RESTART_PROBLEMS.contains(&value)) =>
+        {
+            Ok(DryRun::Restart(refused))
+        }
+        Err(ChangeFailed::Refused(refused)) => Err(refused_by_target(refused)),
+        // Fix round 1 (ruling 34, review K1): a Runtime that does not know the request.
+        Err(ChangeFailed::Unsupported(unsupported)) => Ok(DryRun::Restart(unsupported)),
+        Err(ChangeFailed::Unknown(cause)) => {
+            Err(super::refusal(command, InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root)
+                .joined(CauseRelation::CausedBy, cause))
+        }
+    }
+}
+
+/// The step `apply_change` of the operation that swaps `candidate` in for the instance `added`
+/// records, the configuration's swap its step `swap`. Workflow #513 B1-H2: the binding file's swap
+/// its step `bindings_swap`, when the operation has one (an Android handset's; the member is
+/// absent otherwise). Workflow #513 B1-3b: `removes`, the instance `added` records is removed
+/// (`remove: true`; absent for an addition, whose intent is the one of before).
+pub(crate) fn planned(
+    candidate: &Candidate,
+    added: &Value,
+    swap: usize,
+    bindings_swap: Option<usize>,
+    removes: bool,
+) -> PlannedStep {
+    let mut intent = json!({
+        "config_sha256": format!("sha256:{}", candidate.sha256),
+        "replaced_sha256": format!("sha256:{}", candidate.live_sha256),
+        "alias": added.get("alias"),
+        "instance_id": added.get("instance_id"),
+        "swap": swap,
+    });
+    if let Some(bindings_swap) = bindings_swap {
+        intent[BINDINGS_SWAP] = json!(bindings_swap);
+    }
+    if removes {
+        intent[REMOVE_MEMBER] = Value::Bool(true);
+    }
+    (StepKind::ApplyChange, "runtime".to_owned(), intent)
+}
+
+/// The intent members the step reads; the other (`replaced_sha256`) is the record's. Workflow
+/// #513 B1-H2: `instance_id`, whose link the checks read, and `bindings_swap`, the binding file's
+/// swap put back after the configuration's. Workflow #513 B1-3b: `remove`, the instance removed.
+#[derive(Debug, Deserialize)]
+struct ApplyIntent {
+    config_sha256: String,
+    alias: String,
+    swap: usize,
+    #[serde(default)]
+    instance_id: Option<String>,
+    #[serde(default)]
+    bindings_swap: Option<usize>,
+    #[serde(default)]
+    remove: bool,
+}
+
+impl ApplyIntent {
+    /// Workflow #513 B1-H2 (ruling 51): the swaps a refused apply puts back, in that order: the
+    /// configuration's, then the binding file's.
+    fn swaps(&self) -> Vec<usize> {
+        std::iter::once(self.swap)
+            .chain(self.bindings_swap)
+            .collect()
+    }
+}
+
+/// Whether a journal is a hot one: it has a step `apply_change`.
+pub(crate) fn is_hot(journal: &Journal) -> bool {
+    journal
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::ApplyChange)
+}
+
+/// Workflow #513 B1-3b: whether a journal is a removal's: its step `apply_change` says `remove`.
+pub(crate) fn removes(journal: &Journal) -> bool {
+    journal.steps.iter().any(|step| {
+        step.kind == StepKind::ApplyChange
+            && step.intent.get(REMOVE_MEMBER).and_then(Value::as_bool) == Some(true)
+    })
+}
+
+/// Whether the Runtime uses the file the step applies.
+fn selected(config: &ConfigSeen, intent: &ApplyIntent) -> bool {
+    config.selection.as_deref() == Some(intent.config_sha256.as_str())
+}
+
+/// An outcome as a step's evidence keeps it: its full envelope.
+fn envelope(outcome: &Outcome) -> Result<Value, Outcome> {
+    serde_json::to_value(outcome.envelope(Detail::Full))
+        .map_err(|error| files::json_failure(&error))
+}
+
+/// Fix round 1 (ruling 38): `evidence` with `record` added to the runs after the first
+/// (`resumed`), what the first run recorded kept as it was.
+fn resumed(mut evidence: Value, record: Value) -> Value {
+    if !evidence.is_object() {
+        evidence = json!({});
+    }
+    if let Some(runs) = evidence.get_mut(RESUMED).and_then(Value::as_array_mut) {
+        runs.push(record);
+    } else {
+        evidence[RESUMED] = Value::Array(vec![record]);
+    }
+    evidence
+}
+
+/// Fix round 1 (ruling 36): the Runtime's refusal `evidence` records, the first run's or a later
+/// one's (a refused apply is never sent again, so there is at most one).
+fn refusal_record(evidence: &Value) -> Option<&Value> {
+    evidence.get(REFUSED).or_else(|| {
+        evidence
+            .get(RESUMED)?
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(|run| run.get(REFUSED))
+    })
+}
+
+/// Fix round 1 (ruling 36): whether `evidence` says the apply took no effect: refused and never
+/// taken as applied (no checks ran on it), or its swap put back.
+fn not_applied(evidence: &Value) -> bool {
+    evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
+        || (refusal_record(evidence).is_some() && evidence.get(VERIFIED).is_none())
+}
+
+/// Runs the step `apply_change` `n` of `operation` (module documentation). A failure here (a read
+/// of the Runtime that fails, an apply with no answer, a swap that cannot be put back, the stopped
+/// rule) is the caller's `install_operation_interrupted`, the step left as it is. Workflow #513
+/// B1-3b: `notes` take the failure of a removal's hand-back, as the hold's notes do.
+pub(crate) fn apply_step(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    notes: &mut Vec<Outcome>,
+) -> Result<StepEnd, Outcome> {
+    let intent: ApplyIntent = operation.intent(n)?;
+    let state_root = loaded.state_root.as_path();
+    let step = &operation.journal().steps[n - 1];
+    if step.state != StepState::Started {
+        // From here on the apply counts as sent.
+        operation.start(n)?;
+        return send(operation, n, loaded, &intent, None, notes);
+    }
+    // Ruling 29 (as rulings 35, 36 and 38 change it): begun before, so sent or perhaps sent. What
+    // the first run recorded stays; this run adds its own record.
+    let evidence = step.evidence.clone().unwrap_or_else(|| json!({}));
+    if let Some(record) = refusal_record(&evidence) {
+        // Ruling 36: refused, and recorded so before the file was put back: nothing took effect.
+        let refused = serde_json::from_value::<OutcomeEnvelope>(record.clone())
+            .map_err(|error| files::json_failure(&error))?
+            .into_outcome();
+        return refused_apply(
+            operation, n, loaded, &intent, evidence, refused, true, notes,
+        );
+    }
+    let host = operation.host();
+    let runtime = host.runtime();
+    if runtime.status(state_root)?.is_none() {
+        // Ruling 35: no Runtime answers: its next start reads the new file, whose entry starts
+        // paused. Nothing is checked; the answer says so and how to go on (`finished`). Workflow
+        // #513 B1-3b (ruling 94): a removal's alike: its next start holds no such instance.
+        super::launch::refuse_running(
+            host,
+            operation.paths(),
+            state_root,
+            InstallLocation::Resume,
+        )?;
+        let record = json!({"sent": false, "runtime_running": false});
+        return Ok(StepEnd::Done(Some(resumed(evidence, record))));
+    }
+    if selected(&runtime.config(state_root)?, &intent) {
+        let evidence = resumed(evidence, json!({"sent": false}));
+        return verify(operation, n, state_root, &intent, evidence);
+    }
+    // Workflow #513 B1-3b (ruling 94): the old file in use: a removal's target is held again
+    // first when nothing holds it any more, recorded before the apply is sent again.
+    let evidence = hold_target(operation, n, loaded, &intent, evidence)?;
+    send(operation, n, loaded, &intent, Some(evidence), notes)
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 94): before `op resume` sends a removal's apply
+/// again, its target must still be held: one the running Runtime shows registered and unpaused
+/// (its pause lifted since) is paused again with the removal's reason and drained as the hold's
+/// pause step drains it, before anything is sent; one held by any pause (this operation's, or
+/// another party's, which is left as it is) or not registered (the apply answers) is not. Ruling
+/// 103: the run's record (`repaused`) is written into the step's evidence before the pause is
+/// asked, so that `release-hold` of the reason knows the pause whatever follows
+/// ([`repaused_target`]); its drain is added once the pause is answered. `evidence` with that
+/// record, as it is when nothing is paused and for an addition. A pause that fails is the caller's
+/// failure, the step left `started`.
+fn hold_target(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    intent: &ApplyIntent,
+    evidence: Value,
+) -> Result<Value, Outcome> {
+    if !intent.remove {
+        return Ok(evidence);
+    }
+    let runtime = operation.host().runtime();
+    let state_root = loaded.state_root.as_path();
+    let Some(seen) = runtime.status(state_root)? else {
+        return Ok(evidence);
+    };
+    let unpaused = seen
+        .instance(&intent.alias)
+        .is_some_and(|instance| instance.pause.is_none());
+    if !unpaused {
+        return Ok(evidence);
+    }
+    let reason = super::instance_remove::pause_reason()?;
+    let mut evidence = resumed(evidence, json!({REPAUSED: true}));
+    operation.progress(n, evidence.clone())?;
+    let drained = runtime
+        .pause(
+            state_root,
+            &intent.alias,
+            &reason,
+            loaded.settings.stop_drain_timeout_ms,
+        )
+        .map_err(PauseFailed::into_outcome)?;
+    if let Some(run) = evidence
+        .get_mut(RESUMED)
+        .and_then(Value::as_array_mut)
+        .and_then(|runs| runs.last_mut())
+    {
+        run["drained"] = json!(drained);
+    }
+    operation.progress(n, evidence.clone())?;
+    Ok(evidence)
+}
+
+/// The apply of `intent` sent by the step `n`: by its first run (`earlier` none: its record is the
+/// evidence), or by a later one (`earlier` what the runs before recorded: its record is added to
+/// it). An answered change is recorded and checked ([`verify`]); a refusal is recorded before
+/// anything else (ruling 36), then ended ([`refused_apply`]); no answer that settles it is the
+/// caller's failure, the step left `started`.
+fn send(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    intent: &ApplyIntent,
+    earlier: Option<Value>,
+    notes: &mut Vec<Outcome>,
+) -> Result<StepEnd, Outcome> {
+    let state_root = loaded.state_root.as_path();
+    let resuming = earlier.is_some();
+    let record = |answer: Value| match &earlier {
+        None => answer,
+        Some(evidence) => resumed(evidence.clone(), answer),
+    };
+    let answered = operation.host().runtime().apply_instance_change(
+        state_root,
+        &intent.config_sha256,
+        None,
+        false,
+    );
+    match answered {
+        Ok(change) => {
+            let evidence = record(json!({"sent": true, "change": change}));
+            operation.progress(n, evidence.clone())?;
+            verify(operation, n, state_root, intent, evidence)
+        }
+        Err(ChangeFailed::Refused(refused)) => {
+            let refusal = envelope(&refused)?;
+            let evidence = record(json!({"sent": true, "refused": refusal}));
+            operation.progress(n, evidence.clone())?;
+            refused_apply(
+                operation, n, loaded, intent, evidence, refused, resuming, notes,
+            )
+        }
+        // Ruling 28; ruling 38: an apply's dropped connection settles nothing either.
+        Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => Err(cause),
+    }
+}
+
+/// Ruling 30: one read of the Runtime's status and one of its configuration facts after the
+/// change, three checks; the step done with `evidence` and what they read, or the operation ended
+/// `post_check_failed` naming the checks that failed. A read that fails leaves the step for `op
+/// resume`. Workflow #513 B1-3b (ruling 93): a removal's three: the alias not registered, no pause
+/// row of it (none in the status, none among the fact snapshot's pauses, `pause_row`), the new file
+/// in use; the pause is not handed back after them (its row went with the instance).
+fn verify(
+    operation: &mut Operation<'_>,
+    n: usize,
+    state_root: &Path,
+    intent: &ApplyIntent,
+    mut evidence: Value,
+) -> Result<StepEnd, Outcome> {
+    let command = operation.journal().kind.location();
+    let runtime = operation.host().runtime();
+    let seen = runtime.status(state_root)?.ok_or_else(|| {
+        super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root)
+    })?;
+    let config = runtime.config(state_root)?;
+    let instance = seen.instance(&intent.alias);
+    let pause = instance
+        .and_then(|instance| instance.pause.as_ref())
+        .map(|pause| pause.reason.as_str().to_owned());
+    // Fix round 1 (ruling 102): `None` when the held pauses' fact does not read, which fails the
+    // removal's check `pauses` as unread.
+    let pause_row = config
+        .paused
+        .as_ref()
+        .map(|paused| paused.contains(&intent.alias));
+    // Each check names its own fault: the pause is judged of a registered instance alone.
+    let checks = if intent.remove {
+        [
+            (BINDINGS, instance.is_none()),
+            (PAUSES, pause.is_none() && pause_row == Some(false)),
+            (CONFIG, selected(&config, intent)),
+        ]
+    } else {
+        [
+            (BINDINGS, instance.is_some()),
+            (
+                PAUSES,
+                instance.is_none() || pause.as_deref() == Some(INSTANCE_ADDED_PAUSE_REASON),
+            ),
+            (CONFIG, selected(&config, intent)),
+        ]
+    };
+    let failed = checks
+        .iter()
+        .filter(|(_, passed)| !passed)
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    evidence[VERIFIED] = json!({
+        "registered": instance.is_some(),
+        "pause": pause,
+        "selection": config.selection,
+        "failed": failed,
+    });
+    if intent.remove {
+        evidence[VERIFIED][PAUSE_ROW] = json!(pause_row);
+        if pause_row.is_none() {
+            evidence[VERIFIED][PAUSE_ROWS_UNREAD] = Value::Bool(true);
+        }
+    }
+    // Workflow #513 B1-H2 (ruling 61): a handset's link as the same snapshot shows it, no check of
+    // its own; an instance with none (an emulator) records none.
+    if let Some(link) = intent
+        .instance_id
+        .as_deref()
+        .and_then(|id| config.links.get(id))
+    {
+        evidence[VERIFIED][LINK] = json!(link);
+    }
+    if failed.is_empty() {
+        return Ok(StepEnd::Done(Some(evidence)));
+    }
+    operation.close_with_end(n, evidence);
+    let refusal = super::refusal(command, InstallRefusal::PostCheckFailed)
+        .alias(intent.alias.clone())
+        .count(failed.len());
+    let mut members = Map::new();
+    members.insert("failed_checks".to_owned(), json!(failed));
+    Ok(StepEnd::Ends(refusal, members))
+}
+
+/// Rulings 28, 35, 36 and 37: the apply refused (`refused`, which `evidence` records on disk
+/// already), so the Runtime wrote nothing. The Runtime answering with the new file in use is the
+/// change applied ([`verify`]); with none answering, the stopped rule first (`resuming`: as `op
+/// resume`). A configuration file another hand replaced since the swap is left as it is
+/// (`config_swap::replaced`); otherwise the swap is put back and recorded undone. Either way the
+/// operation ends `config_refused_by_target` caused by the refusal; found by `op resume` with the
+/// problem the restart path answers and the file put back, its `next` names `instance add` again.
+/// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 51): an Android handset's two swaps,
+/// the configuration's first, then the binding file's ([`ApplyIntent::swaps`]); a swap recorded
+/// undone (by an earlier run stopped between the two) is not put back again. Fix round 1 (ruling
+/// 62): a binding file another hand replaced is left as it is and the configuration is put back
+/// all the same (what stays is a row of no instance in that other file, which a start only notes);
+/// a configuration another hand replaced leaves both as they are (that configuration may hold the
+/// entry the binding file binds). Either way the operation ends refused with nothing unfinished and
+/// no restart, each such file named, the refusal's `files` listing both files as they are now and
+/// `next` naming the undo. Each swap put back and recorded undone lets the host stop there
+/// (`Host::after_undone`, a test's crash). Workflow #513 B1-3b (the coordinator's ruling 91): a
+/// removal's file put back (or left as another hand replaced it), the pause its operation set on
+/// the target is handed back, and that alone ([`hand_back`]: another party's pause stays); its
+/// answer carries the hand-back (`hold`) and, for a problem of [`RESTART_PROBLEMS`] with the file
+/// put back, `next` names `config replace` of the candidate, which is its part again.
+#[allow(clippy::too_many_arguments)]
+fn refused_apply(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    intent: &ApplyIntent,
+    mut evidence: Value,
+    refused: Outcome,
+    resuming: bool,
+    notes: &mut Vec<Outcome>,
+) -> Result<StepEnd, Outcome> {
+    let state_root = loaded.state_root.as_path();
+    let command = operation.journal().kind.location();
+    let host = operation.host();
+    let runtime = host.runtime();
+    match runtime.status(state_root)? {
+        Some(_) => {
+            if selected(&runtime.config(state_root)?, intent) {
+                return verify(operation, n, state_root, intent, evidence);
+            }
+        }
+        None => {
+            let location = if resuming {
+                InstallLocation::Resume
+            } else {
+                command
+            };
+            super::launch::refuse_running(host, operation.paths(), state_root, location)?;
+        }
+    }
+    let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+        .path(operation.paths().config())
+        .joined(CauseRelation::CausedBy, refused.clone());
+    let swaps = intent.swaps();
+    let mut replaced = Vec::new();
+    for &swap in &swaps {
+        if let Some(found) = config_swap::replaced(operation, swap)? {
+            replaced.push((swap, found));
+        }
+    }
+    // Fix round 1 (ruling 62): a configuration another hand replaced keeps both files as they are;
+    // otherwise each swap still the operation's own is put back, the configuration's first.
+    let configuration_replaced = replaced.iter().any(|(swap, _)| *swap == intent.swap);
+    if !configuration_replaced {
+        for &swap in &swaps {
+            let left = replaced.iter().any(|(other, _)| *other == swap);
+            let undone = operation
+                .journal()
+                .steps
+                .get(swap.saturating_sub(1))
+                .is_some_and(|step| step.state == StepState::Undone);
+            if left || undone {
+                continue;
+            }
+            config_swap::put_back(operation, swap)
+                .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
+            operation.undone(swap, Some(json!({"put_back": true})))?;
+            host.after_undone(operation.id(), swap)?;
+        }
+    }
+    // Workflow #513 B1-3b (ruling 91): then a removal's own pause handed back.
+    let mut members = if intent.remove {
+        hand_back(operation, state_root, notes)?
+    } else {
+        Map::new()
+    };
+    if !replaced.is_empty() {
+        let mut refusal = replaced.into_iter().fold(refusal, |refusal, (_, found)| {
+            refusal.joined(CauseRelation::Related, found)
+        });
+        // Ruling 62: an Android handset's two files as they are now, and the undo.
+        if intent.bindings_swap.is_some() {
+            let mut files = Vec::new();
+            for &swap in &swaps {
+                files.extend(config_swap::swap_files(operation, swap)?);
+            }
+            refusal = refusal.files(files);
+            next_form(
+                &mut members,
+                "undo",
+                undo_words(operation.paths(), operation.id()),
+            );
+        }
+        evidence[PUT_BACK] = Value::Bool(false);
+        operation.close_with_end(n, evidence);
+        return Ok(StepEnd::Ends(refusal, members));
+    }
+    evidence[PUT_BACK] = Value::Bool(true);
+    operation.close_with_end(n, evidence);
+    if resuming
+        && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
+        && let Some(record) = operation.journal().inputs.get(config_swap::ADDED_INPUT)
+    {
+        next_form(&mut members, "instance_add", add_again(record));
+    }
+    // Workflow #513 B1-3b (rulings 88 and 101): a removal the Runtime takes only with a restart names
+    // `config replace` of the candidate (the file the operation staged, its part again) while the
+    // live file is still the one the candidate was composed from; else it ends
+    // `config_base_changed` (the Runtime's refusal a related link) and names no way out.
+    if intent.remove && problem(&refused).is_some_and(|value| RESTART_PROBLEMS.contains(&value)) {
+        if let Some(moved) = config_swap::base_moved(operation) {
+            return Ok(StepEnd::Ends(
+                moved.joined(CauseRelation::Related, refused),
+                members,
+            ));
+        }
+        if let Some(file) = operation
+            .journal()
+            .inputs
+            .get("file")
+            .and_then(Value::as_str)
+        {
+            next_form(
+                &mut members,
+                CONFIG_REPLACE,
+                json!(["config", "replace", file]),
+            );
+        }
+    }
+    Ok(StepEnd::Ends(refusal, members))
+}
+
+/// One more `next` form of an answer's members (`next` an object of forms by name).
+fn next_form(members: &mut Map<String, Value>, name: &str, form: Value) {
+    let next = members
+        .entry("next".to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Value::Object(next) = next {
+        next.insert(name.to_owned(), form);
+    }
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 91): the hand-back of a removal whose apply took
+/// no effect: the pause of the removal's reason its operation set on the target, by its hold's
+/// pause step or (ruling 103) by a resumed run ([`hold_target`]), as the module's journals record
+/// them (`super::deploy::owned_hold`, which reads both); `super::deploy::hand_back_own_at` lifts
+/// such a pause only while it shows that reason, so another party's pause of the target is left as
+/// it is. The answer's members it gives (`hold`, and `next` naming `release-hold` when no Runtime
+/// takes the hand-back).
+fn hand_back(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    notes: &mut Vec<Outcome>,
+) -> Result<Map<String, Value>, Outcome> {
+    super::deploy::hand_back_own_at(operation, state_root, notes, false)
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 103): the target a removal's `op resume` held
+/// again with the removal's reason ([`hold_target`]: recorded in its step `apply_change` before it
+/// pauses), which `release-hold` of that reason hands back as the module's own; `None` for any
+/// other journal and when no run held it again.
+pub(crate) fn repaused_target(journal: &Journal) -> Option<String> {
+    let again = journal
+        .steps
+        .iter()
+        .filter(|step| step.kind == StepKind::ApplyChange)
+        .filter_map(|step| step.evidence.as_ref()?.get(RESUMED)?.as_array())
+        .flatten()
+        .any(|run| run.get(REPAUSED).and_then(Value::as_bool) == Some(true));
+    if again { removal_target(journal) } else { None }
+}
+
+/// Workflow #513 B1-3b: the target of a removal's journal (its step `apply_change`'s alias); `None`
+/// for any other journal.
+pub(crate) fn removal_target(journal: &Journal) -> Option<String> {
+    journal
+        .steps
+        .iter()
+        .find(|step| {
+            step.kind == StepKind::ApplyChange
+                && step.intent.get(REMOVE_MEMBER).and_then(Value::as_bool) == Some(true)
+        })
+        .and_then(|step| step.intent.get("alias"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Fix round 1 (ruling 36): the rescue module's `instance add` of the emulator `record` records
+/// (the journal's input `instance_add`), as the words that run it again. Workflow #513 B1-H2
+/// (the coordinator's rulings of 12-05, 52): of a handset's record, which holds no device key, the
+/// command and the alias alone.
+fn add_again(record: &Value) -> Value {
+    let mut words = vec![
+        json!("instance"),
+        json!("add"),
+        record.get("alias").cloned().unwrap_or(Value::Null),
+    ];
+    if record.get(DEVICE_MEMBER).is_some() {
+        return Value::Array(words);
+    }
+    for (flag, member) in [
+        ("--game", "game"),
+        ("--server", "server"),
+        ("--mumu-index", "instance_index"),
+        ("--touch-backend", "touch_backend"),
+        ("--capture-backend", "capture_backend"),
+        ("--application-id", "application_id"),
+        ("--like", "like"),
+    ] {
+        let value = match record.get(member) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => continue,
+        };
+        words.push(json!(flag));
+        words.push(json!(value));
+    }
+    Value::Array(words)
+}
+
+/// The undo of `operation` judged under the writer lock (rulings 29, 35 and 36): allowed for an
+/// operation with no apply, before its apply was sent, once its apply took no effect (refused, or
+/// its swap put back), and for an undo already under way; once the apply was sent (answered or
+/// not, the operation finished or not) the Runtime of `state_root` decides: one answering refuses
+/// the undo `change_applied` with the instance's `alias` (only removing the instance takes it
+/// back); with none, the stopped rule (`runtime_running`, `owner_lock_held`,
+/// `processes_unreadable`), and then the swap is put back as any swap: a stopped Runtime holds
+/// nothing of the instance in memory, and its next start reads the old file. A status that cannot
+/// be read is `processes_unreadable`. Workflow #513 B1-3b (the coordinator's ruling 95): a
+/// removal's undo once its apply was sent is refused `change_applied` whether a Runtime runs or
+/// not, before any read: what the removal recorded (its monitor cleared, its pause row gone) is not
+/// what the old file gives back, and the same instance id is not added back without a restart; the
+/// refusal names `instance add` again ([`way_back`]).
+pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Result<(), Outcome> {
+    let Some(step) = operation
+        .journal()
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ApplyChange)
+    else {
+        return Ok(());
+    };
+    let sent = match step.state {
+        StepState::Started | StepState::Done => !step.evidence.as_ref().is_some_and(not_applied),
+        StepState::Planned | StepState::Undone => false,
+    };
+    if operation.journal().undo.is_some() {
+        return Ok(());
+    }
+    let alias = step
+        .intent
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let applied = || {
+        super::refusal(InstallLocation::Undo, InstallRefusal::ChangeApplied)
+            .install_operation_id(operation.id())
+            .alias(alias.clone())
+    };
+    let removal = removes(operation.journal());
+    if !sent {
+        // Workflow #513 B1-3b fix round 1 (ruling 104): a removal whose new file the answering
+        // Runtime uses already took effect (that Runtime started on it): refused alike.
+        let new = step.intent.get("config_sha256").and_then(Value::as_str);
+        if removal && runs_file(operation, state_root, new)? {
+            return Err(applied());
+        }
+        return Ok(());
+    }
+    if removal {
+        return Err(applied());
+    }
+    let host = operation.host();
+    let running = host.runtime().status(state_root).map_err(|cause| {
+        super::refusal(InstallLocation::Undo, InstallRefusal::ProcessesUnreadable).caused_by(cause)
+    })?;
+    if running.is_some() {
+        return Err(applied());
+    }
+    super::launch::refuse_running(host, operation.paths(), state_root, InstallLocation::Undo)
+}
+
+/// Workflow #513 B1-3b fix round 1 (the coordinator's ruling 104): whether the Runtime of
+/// `state_root` answers and uses the file whose hash is `config_sha256` (`sha256:<hex>`; its
+/// `config.selection`); none answering, or no hash, is no. A status or a fact snapshot that cannot
+/// be read is `processes_unreadable` of `install_undo`.
+fn runs_file(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    config_sha256: Option<&str>,
+) -> Result<bool, Outcome> {
+    let unreadable = |cause: Outcome| {
+        super::refusal(InstallLocation::Undo, InstallRefusal::ProcessesUnreadable).caused_by(cause)
+    };
+    let runtime = operation.host().runtime();
+    if runtime.status(state_root).map_err(unreadable)?.is_none() {
+        return Ok(false);
+    }
+    let selection = runtime.config(state_root).map_err(unreadable)?.selection;
+    Ok(config_sha256.is_some() && selection.as_deref() == config_sha256)
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 95): the `next` a removal's undo refused
+/// `change_applied` (`refusal`) names. Fix round 1 (ruling 105): the operation unfinished, `op
+/// resume` of it (`resume`), which checks and ends it; ended, the way back: `instance add` of the
+/// alias again from the journal's record of the instance removed (a new instance; what the fact
+/// store keeps by its alias stays). `None` for any other operation and any other refusal.
+pub(crate) fn way_back(operation: &Operation<'_>, refusal: &Outcome) -> Option<Value> {
+    let journal = operation.journal();
+    let applied = refusal.value("install_refusal").and_then(Value::as_str)
+        == Some(InstallRefusal::ChangeApplied.as_str());
+    if !removes(journal) || !applied {
+        return None;
+    }
+    if !journal.finished() {
+        return Some(json!({"resume": ["op", "resume", operation.id()]}));
+    }
+    let record = journal.inputs.get(config_swap::REMOVED_INPUT)?;
+    Some(json!({"instance_add": add_again(record)}))
+}
+
+/// What the step `apply_change` of the operation `operation_id` recorded (`null` when its journal
+/// cannot be read or has none).
+pub(crate) fn applied(host: &dyn Host, paths: &Paths, operation_id: &str) -> Value {
+    Operation::load(host, paths, operation_id, InstallLocation::Status)
+        .ok()
+        .and_then(|operation| {
+            operation
+                .journal()
+                .steps
+                .iter()
+                .find(|step| step.kind == StepKind::ApplyChange)
+                .and_then(|step| step.evidence.clone())
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// The undo of the operation `operation_id` of the root `paths`, as `next` names it (the rescue
+/// module answers it in its own words, `undo <id>`).
+fn undo_words(paths: &Paths, operation_id: &str) -> Value {
+    json!([
+        "install",
+        "undo",
+        "--root",
+        paths.plain,
+        "--operation",
+        operation_id
+    ])
+}
+
+/// Fix round 1 (ruling 35): what the end of the `config_replace` `journal` (the operation
+/// `operation_id` of the root `paths`) whose step `apply_change` is done answers beside its
+/// members: what that step recorded, as the checks after the change (`post_check`), and, when it
+/// was done with no Runtime to check it, how to go on (`next`): the start, and the undo should the
+/// Runtime not come up. `None` for an operation with no apply. Workflow #513 B1-H2 (the
+/// coordinator's rulings of 12-05, 61): checked with the handset's link `unwatched`, its
+/// self-check (`emu selfcheck <alias>`): only a person's self-check opens its watch again, a
+/// resume does not. Workflow #513 B1-3b (rulings 94 and 95): a removal done with no Runtime names
+/// the start alone (its undo is refused once the apply was sent).
+pub(crate) fn finished(
+    journal: &Journal,
+    paths: &Paths,
+    operation_id: &str,
+) -> Option<(Value, Option<Value>)> {
+    let step = journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ApplyChange)?;
+    let record = step.evidence.clone().unwrap_or(Value::Null);
+    let mut next = Map::new();
+    match record.get(VERIFIED) {
+        None => {
+            next.insert(
+                "up".to_owned(),
+                json!(["install", "start", "--root", paths.plain]),
+            );
+            if !removes(journal) {
+                next.insert("undo".to_owned(), undo_words(paths, operation_id));
+            }
+        }
+        Some(verified) => {
+            if verified.get(LINK).and_then(Value::as_str)
+                == Some(DeviceLinkState::Unwatched.as_str())
+            {
+                next.insert(
+                    SELF_CHECK.to_owned(),
+                    json!(["emu", "selfcheck", step.intent.get("alias")]),
+                );
+            }
+        }
+    }
+    let next = (!next.is_empty()).then_some(Value::Object(next));
+    Some((record, next))
+}

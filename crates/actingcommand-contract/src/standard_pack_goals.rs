@@ -11,31 +11,43 @@
 //! shape and limits, the names, the five types and their members, the blocks, the ranges, the
 //! defaults and the rates. [`check_standard_pack_goal_references`] then holds the typed entries
 //! to what the game root offers ([`GoalReferences`]: the composed schedule's pools and rules, each
-//! rule with the package it runs, the bundle's packages, each with what its control declaration
-//! provides, and the variables its packages declare). Every violation is one
-//! [`StandardPackRootIssue`] of [`STANDARD_PACK_GOALS_FILE`] at its JSON pointer, in document order
-//! (a member repeated in one object first), at most [`MAX_STANDARD_PACK_GOALS_ISSUES`]; the
-//! references are judged only for a file the reader accepts.
+//! rule with the package it runs, the bundle's packages, and the variables its packages declare).
+//! Every violation is one [`StandardPackRootIssue`] of [`STANDARD_PACK_GOALS_FILE`] at its JSON
+//! pointer, in document order (a member repeated in one object first), at most
+//! [`MAX_STANDARD_PACK_GOALS_ISSUES`]; the references are judged only for a file the reader
+//! accepts.
 //!
-//! G-R1 fix round 1 (the independent review): a package can do something irreversible when it
-//! provides a capability that any package of the game root marks irreversible
-//! (contracts/remedies.md §2.3), whether it marks it itself or not; a `tier` entry is held to the
-//! package each rule it governs runs; and [`GoalReferences`] is made only by
-//! [`GoalReferences::new`], from what every package of the root provides, so no reader can leave
-//! that answer empty by omission. G-R1 fix round 2 (the differential review): a `tier` entry is
-//! also held to the packages the rules that follow its rules run ([`GoalRule::followers`]).
+//! G-R1 fix round 1 (the independent review): a `tier` entry is held to the package each rule it
+//! governs runs, which must be a package of the root; and [`GoalReferences`] is made only by
+//! [`GoalReferences::new`], from every package of the root, so no reader can leave the packages
+//! out by omission. Workflow #455 G-SLx (register §1.501): until 0.12.77 the check also refused
+//! an entry that governed, reached or followed a package that can do something irreversible
+//! (`goal_governs_irreversible`, by [`IrreversiblePackages`] over the whole root; a `tier` entry
+//! held to the packages of the rules that follow its rules since G-R1 fix round 2); such an entry
+//! is accepted as for any other package since, and nothing gives that word.
 //!
 //! Workflow #463 V1 (`contracts/package-variables.md`): the four types that governed packages
 //! (`integer`, `choice`, `switch`, `ordered`) are replaced by the placement `variable`, and the
 //! value-type code they had moved to [`crate::package_variables`], which reads a package's
 //! `variables` with this module's [`Check`]. A placement is held to the variables the root's
-//! packages declare (`goal_variable_unknown`) and, as a governed package was, to the packages that
-//! declare it (`goal_governs_irreversible`). V1 fix round 3 (the coordinator's ruling 2 on the
+//! packages declare (`goal_variable_unknown`) and to the packages that declare it, which must be
+//! packages of the root (`goal_package_unknown`). V1 fix round 3 (the coordinator's ruling 2 on the
 //! design's questions, release 0.12.60 having shipped version 1 with its eight types): the
 //! document of the five types is version 2, [`STANDARD_PACK_GOALS_SCHEMA_VERSION`], which a bundle
 //! declares with `package` [`GOALS_PACKAGE_REVISION`]; a version 1 document is
 //! `goal_version_retired` at `/schema_version` and read no further, and a version this build does
 //! not know yet stays `malformed` there.
+//!
+//! Workflow #455 RR1 (register §1.535; release 0.12.89 having shipped version 2): the document is
+//! version 3, [`STANDARD_PACK_GOALS_SCHEMA_VERSION`], version 2 with one more type, `records`
+//! (`{name, type, title, help?, block?, table, max_records}`: the records of whom to raise and to
+//! which grade, read against a table of the root's `goal-tables.json`,
+//! [`crate::standard_pack_goal_tables`]); a bundle declares it with `package` 28. A version 1 or
+//! version 2 document is `goal_version_retired` at `/schema_version` and read no further
+//! ([`STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSIONS`]); a version 3 document without a `records`
+//! entry reads to what its version 2 form read to. The references hold a records entry's table to
+//! the tables of the root's accepted `goal-tables.json` ([`GoalReferences::tables`],
+//! `goal_table_unknown`).
 //!
 //! The file stores no value: a value is the installation's, set by a person or an agent (Workflow
 //! #463 V3, `EditGoal`). The Runtime interprets no text here: titles, help texts, unit texts,
@@ -48,28 +60,34 @@
 //! standard-pack check` reports a refused file without failing the root, and `package bundle
 //! --goals` refuses one.
 
+use crate::package_variables::PackageVariable;
 use crate::standard_pack::{StandardPackProblem, StandardPackRootIssue};
-use crate::standard_pack_ui::{
-    MAX_PACK_UI_LOCALE_BYTES, MAX_PACK_UI_LOCALES, MAX_PACK_UI_SUMMARY_BYTES,
-    MAX_PACK_UI_TITLE_BYTES, at, read_document,
+use crate::standard_pack_catalog::{
+    MAX_PACK_CATALOG_LOCALE_BYTES, MAX_PACK_CATALOG_LOCALES, MAX_PACK_CATALOG_SUMMARY_BYTES,
+    MAX_PACK_CATALOG_TITLE_BYTES, at, read_document,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The game root's goal declaration (G-R1).
 pub const STANDARD_PACK_GOALS_FILE: &str = "goals.json";
-/// The one version of `goals.json` this build reads: version 2 (Workflow #463 V1 fix round 3),
-/// whose five types place a package's variable where version 1 governed packages.
-pub const STANDARD_PACK_GOALS_SCHEMA_VERSION: &str = "actingcommand.goals.v2";
-/// Workflow #463 V1 fix round 3: version 1, the version release 0.12.60 read with its eight
-/// types, which this build reads no more: a document of it is `goal_version_retired` at
-/// `/schema_version` and is read no further.
-pub const STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSION: &str = "actingcommand.goals.v1";
-/// The `package` interface revision a bundle that carries `goals.json` declares: `[14, 14]` since
-/// Workflow #463 V1 fix round 3, the revision that brought version 2, the version this build reads
-/// (`contracts/component-interfaces.md`, the `package` row 14, with a package's `variables`);
-/// revision 12 (the row 12, Workflow #455 G-R1) brought version 1.
-pub const GOALS_PACKAGE_REVISION: u64 = 14;
+/// The one version of `goals.json` this build reads: version 3 (Workflow #455 RR1), version 2's
+/// five types and `records`.
+pub const STANDARD_PACK_GOALS_SCHEMA_VERSION: &str = "actingcommand.goals.v3";
+/// The versions this build reads no more: version 1, the version release 0.12.60 read with its
+/// eight types (Workflow #463 V1 fix round 3), and version 2, the version releases 0.12.61 to
+/// 0.12.91 read with its five types (Workflow #455 RR1). A document of either is
+/// `goal_version_retired` at `/schema_version` and is read no further.
+pub const STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSIONS: [&str; 2] =
+    ["actingcommand.goals.v1", "actingcommand.goals.v2"];
+/// The `package` interface revision a bundle that carries `goals.json` declares: `[28, 28]` since
+/// Workflow #455 RR1, the revision that brought version 3, the version this build reads
+/// (`contracts/component-interfaces.md`, the `package` row 28, with `goal-tables.json`); revision
+/// 14 (Workflow #463 V1 fix round 3) brought version 2 and revision 12 (Workflow #455 G-R1)
+/// version 1.
+pub const GOALS_PACKAGE_REVISION: u64 = 28;
+/// Workflow #455 RR1: the largest `max_records` of a `records` entry (the smallest is 1).
+pub const MAX_GOAL_RECORDS: u64 = 128;
 /// The largest `goals.json`, in bytes (1 MiB).
 pub const MAX_STANDARD_PACK_GOALS_BYTES: usize = 1_048_576;
 /// The most violations one refused `goals.json` reports; the first ones in document order.
@@ -98,8 +116,9 @@ pub const MAX_GOAL_SCALE_MILLI: i64 = 1_000_000;
 /// The largest integer of the file, in magnitude: the safe integers of JSON, 2^53 - 1.
 pub const MAX_GOAL_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
-/// The type of an entry (`type`), one of the five of version 2 (Workflow #463 V1, which replaced
-/// version 1's four types that governed packages by `variable`; version 2 since its fix round 3).
+/// The type of an entry (`type`), one of the six of version 3 (Workflow #463 V1, which replaced
+/// version 1's four types that governed packages by `variable`; version 2 since its fix round 3;
+/// Workflow #455 RR1: version 3, `records` added).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GoalType {
     /// A group title between entries; no value, governs nothing.
@@ -113,16 +132,20 @@ pub enum GoalType {
     /// Workflow #463 V1: the place on the page of a variable a package of the root declares; its
     /// value, its texts and its block are the variable's.
     Variable,
+    /// Workflow #455 RR1: the records of whom to raise and to which grade, each a key of a table
+    /// of the root's `goal-tables.json`; their values are a later slice's.
+    Records,
 }
 
 impl GoalType {
-    /// The five types of version 2, in the contract's order.
-    pub const ALL: [Self; 5] = [
+    /// The six types of version 3, in the contract's order.
+    pub const ALL: [Self; 6] = [
         Self::Heading,
         Self::Note,
         Self::Resource,
         Self::Tier,
         Self::Variable,
+        Self::Records,
     ];
 
     /// The type's word in the file.
@@ -133,6 +156,7 @@ impl GoalType {
             Self::Resource => "resource",
             Self::Tier => "tier",
             Self::Variable => "variable",
+            Self::Records => "records",
         }
     }
 
@@ -144,7 +168,7 @@ impl GoalType {
             .find(|goal_type| goal_type.as_str() == word)
     }
 
-    /// The block every reader shows the type with: the only block version 2 gives it. `None` for
+    /// The block every reader shows the type with: the only block version 3 gives it. `None` for
     /// a `variable` placement, which a reader shows with the placed variable's block.
     pub const fn base_block(self) -> Option<GoalBlock> {
         match self {
@@ -153,6 +177,7 @@ impl GoalType {
             Self::Resource => Some(GoalBlock::GoalRow),
             Self::Tier => Some(GoalBlock::Choice),
             Self::Variable => None,
+            Self::Records => Some(GoalBlock::RecordList),
         }
     }
 
@@ -163,13 +188,14 @@ impl GoalType {
             Self::Resource => RESOURCE_REQUIRED,
             Self::Tier => TIER_REQUIRED,
             Self::Variable => VARIABLE_REQUIRED,
+            Self::Records => RECORDS_REQUIRED,
         }
     }
 
     /// The members an entry of the type may hold besides the required ones.
     const fn optional(self) -> &'static [&'static str] {
         match self {
-            Self::Heading | Self::Note | Self::Tier => COMMON_OPTIONAL,
+            Self::Heading | Self::Note | Self::Tier | Self::Records => COMMON_OPTIONAL,
             Self::Resource => RESOURCE_OPTIONAL,
             Self::Variable => VARIABLE_OPTIONAL,
         }
@@ -181,6 +207,8 @@ const RESOURCE_REQUIRED: &[&str] = &["name", "type", "title", "governs"];
 const TIER_REQUIRED: &[&str] = &["name", "type", "title", "governs", "options", "default"];
 /// Workflow #463 V1: a placement writes no texts and no value of its own.
 const VARIABLE_REQUIRED: &[&str] = &["name", "type"];
+/// Workflow #455 RR1: a `records` entry names its table and the most records it keeps.
+const RECORDS_REQUIRED: &[&str] = &["name", "type", "title", "table", "max_records"];
 const COMMON_OPTIONAL: &[&str] = &["block", "help"];
 const RESOURCE_OPTIONAL: &[&str] = &["block", "help", "rate"];
 const VARIABLE_OPTIONAL: &[&str] = &["block"];
@@ -206,11 +234,13 @@ pub enum GoalBlock {
     /// Values in an order a person sets, with search when the list is long (an `ordered`
     /// variable).
     OrderedList,
+    /// Workflow #455 RR1: the records of whom to raise and to which grade (`records`).
+    RecordList,
 }
 
 impl GoalBlock {
-    /// The seven blocks of version 2, version 1's.
-    pub const ALL: [Self; 7] = [
+    /// The eight blocks of version 3: version 2's seven (version 1's) and `record_list`.
+    pub const ALL: [Self; 8] = [
         Self::Group,
         Self::Text,
         Self::GoalRow,
@@ -218,6 +248,7 @@ impl GoalBlock {
         Self::Choice,
         Self::Switch,
         Self::OrderedList,
+        Self::RecordList,
     ];
 
     /// The block's word in the file.
@@ -230,6 +261,7 @@ impl GoalBlock {
             Self::Choice => "choice",
             Self::Switch => "switch",
             Self::OrderedList => "ordered_list",
+            Self::RecordList => "record_list",
         }
     }
 
@@ -319,6 +351,13 @@ pub enum DeclaredGoalKind {
     },
     /// Workflow #463 V1: the place of the variable the entry's name names.
     Variable,
+    /// Workflow #455 RR1: the table of the root's `goal-tables.json` the records are keys of
+    /// (`table`), and the most records the entry keeps (`max_records`, 1 to
+    /// [`MAX_GOAL_RECORDS`]). Its default is "no record": the entry writes none.
+    Records {
+        table: String,
+        max_records: u64,
+    },
 }
 
 impl DeclaredGoalKind {
@@ -329,6 +368,7 @@ impl DeclaredGoalKind {
             Self::Resource { .. } => GoalType::Resource,
             Self::Tier { .. } => GoalType::Tier,
             Self::Variable => GoalType::Variable,
+            Self::Records { .. } => GoalType::Records,
         }
     }
 }
@@ -394,75 +434,110 @@ pub struct GoalTierOption {
 
 /// A rule of `schedule.json` as the references hold it (G-R1 fix round 1): the package it runs,
 /// which a `tier` entry that governs the rule is held to, and whether it writes
-/// `fixed_value_milli`; fix round 2: and the rules that follow it, whose packages the tier is held
-/// to as well.
+/// `fixed_value_milli`. Workflow #455 G-SLx (register §1.501): the rules that follow it, which
+/// G-R1 fix round 2 held the tier to for the rule of irreversibility, are no reference any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalRule {
     /// The rule's `package_id`.
     pub package_id: String,
     /// The rule writes `fixed_value_milli`.
     pub fixed_value: bool,
-    /// G-R1 fix round 2: the ids of the rules that follow this one, which run when it completes
-    /// (`dependency_completed`, contracts/scheduling/README.md, "Ties and chain heads"), so that
-    /// scaling its value makes them run more with it. Workflow #455 G-R2s fix round 1: every rule,
-    /// not held, whose trigger has a chain link to this one as the evaluator reads a link, in file
-    /// order (the policy crate's `standard_pack_rule_followers`, the lists the composer's mark
-    /// reads), not only the followers the coverage lists (`benefit_followers`). Required, so that
-    /// no reader leaves them out by omission.
-    pub followers: Vec<String>,
 }
 
 /// Workflow #463 V1: a variable of the game root as the references hold it: the block its kind is
 /// shown with (the first declaration's, in registry order) and every package that declares it, in
-/// registry order.
+/// registry order. Workflow #455 TK-1: and whether only a rule gives its value (the first
+/// declaration's `given_by`), which no placement may place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalVariable {
     pub block: GoalBlock,
+    pub rule_given: bool,
     pub packages: Vec<String>,
 }
 
+/// #455 SL2 (register §1.547; contracts/standard-pack-goals.md, the row of `goal_pool_unvalued`;
+/// contracts/standard-pack-goal-tables.md, the row of `table_pool_unvalued`): what a pool of the
+/// composed schedule offers a goal, as [`GoalReferences::pools`] holds it: the one map the goal check
+/// and the goal tables' check both read, each by its own rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalPool {
+    /// Its `valuation` holds both `scale` and `gap`, or (#455 B3-P) it writes no `valuation` and
+    /// its `target_defaults` holds both `scale` and `importance_milli`: a `resource` entry may
+    /// govern it, and a need may land on it.
+    Valued,
+    /// It writes `spend_line` (#455 SL1) and is not [`Self::Valued`]: a `resource` entry may govern
+    /// it, the goal on it being the pool's line; no need may land on it (`table_pool_unvalued`), as
+    /// a line gives no step and no importance.
+    Line,
+    /// Neither: `goal_pool_unvalued` for a `resource` entry, `table_pool_unvalued` for an item a
+    /// need lands on.
+    Unvalued,
+}
+
 /// What the references of a declaration are held to (`check_standard_pack_goal_references`): what
-/// the game root offers. G-R1 fix round 1: made only by [`GoalReferences::new`], from what every
-/// package of the root provides; there is no default, so a reader cannot leave the answer to
-/// which packages can do something irreversible empty by omission.
+/// the game root offers. G-R1 fix round 1: made only by [`GoalReferences::new`], from every
+/// package of the root; there is no default, so a reader cannot leave the packages out by
+/// omission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalReferences {
-    /// The pools of the composed schedule by id, each `true` when its `valuation` holds both
-    /// `scale` and `gap`; none without `schedule.json`.
-    pub pools: BTreeMap<String, bool>,
+    /// The pools of the composed schedule by id, each with what it offers a goal ([`GoalPool`]):
+    /// [`GoalPool::Valued`] when its `valuation` holds both `scale` and `gap`, or (#455 B3-P) when
+    /// it writes no `valuation` and its `target_defaults` holds both `scale` and
+    /// `importance_milli`; else (#455 SL2) [`GoalPool::Line`] when it writes `spend_line`; else
+    /// [`GoalPool::Unvalued`]. None without `schedule.json`.
+    pub pools: BTreeMap<String, GoalPool>,
     /// The rules of `schedule.json` by id; none without `schedule.json`.
     pub rules: BTreeMap<String, GoalRule>,
     /// Workflow #463 V1: the variables the packages of the root declare, by name; none until a
     /// reader adds them, so that every placement is then `goal_variable_unknown`.
     pub variables: BTreeMap<String, GoalVariable>,
-    /// The packages of the game root's `bundle.json` by id, each `true` when it can do something
-    /// irreversible ([`GoalReferences::new`]); Workflow #455 G-R2s: held as the one copy of the
-    /// rule, [`IrreversiblePackages`].
-    packages: IrreversiblePackages,
+    /// Workflow #455 RR1: the tables of the root's `goal-tables.json` a `records` entry may name:
+    /// `Some` of the tables of a file the reader and its references accept, `Some` empty (the
+    /// default) for a root without the file, so that every records entry is then
+    /// `goal_table_unknown`; `None` for a root whose file is refused: a records entry's table is
+    /// then not judged (that file's problems are its own, and it applies no records entry).
+    pub tables: Option<BTreeSet<String>>,
+    /// The packages of the game root's `bundle.json` by id ([`GoalReferences::new`]). Workflow
+    /// #455 G-SLx (register §1.501): only which packages the root has; until 0.12.77 each with
+    /// whether it can do something irreversible.
+    packages: BTreeSet<String>,
 }
 
-/// Workflow #455 G-R2s (register §1.369; contracts/standard-pack-goals.md, "Irreversibility"):
-/// which packages of one game root can do something irreversible, by G-R1's rule over the whole
-/// root ([`IrreversiblePackages::new`]), and which packages of the root could not be read. The
-/// one copy of the rule: the goal check holds one in [`GoalReferences`], and the standard-pack
-/// composer takes one per game root as a required input. Made only by
-/// [`IrreversiblePackages::new`], from what a reader read of every package of the root; there is
-/// no default, so no reader can answer "nothing is irreversible" by omission.
+/// Workflow #455 G-R2s (register §1.369; contracts/standard-pack-schedule.md, "The irreversible
+/// mark"): which packages of one game root can do something irreversible, by G-R1's rule over the
+/// whole root ([`IrreversiblePackages::new`]), and which packages of the root could not be read.
+/// The one copy of the rule. Its readers since Workflow #455 G-SLx (register §1.501), which took
+/// it out of the goal check and out of the variables' judgement: the standard-pack composer, which
+/// takes one per game root as a required input for its `standard_pack_package_unreadable`
+/// warnings (the packages that could not be read), and the standard-pack trial's irreversible
+/// mark. Made only by [`IrreversiblePackages::new`], from what a reader read of every package of
+/// the root; there is no default, so no reader can answer "nothing is irreversible" by omission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrreversiblePackages {
     /// The packages whose declaration was read, by id, each with the capabilities it provides or
     /// its remedies list that a package of the root marks irreversible: it can do something
     /// irreversible when there is one. Workflow #463 V2 fix round 2: kept, so that a reader can
-    /// name the capability that makes a package irreversible ([`Self::irreversible_capabilities`]).
+    /// name the capability that makes a package irreversible ([`Self::irreversible_capabilities`];
+    /// since Workflow #455 G-SLx the standard-pack trial's basis alone).
     packages: BTreeMap<String, BTreeSet<String>>,
     /// The packages whose declaration could not be read, by id.
     unreadable: BTreeSet<String>,
+    /// Workflow #500 SV-2 (register §1.511): what each package whose declaration was read declares
+    /// of variables, by id, when its reader read them ([`DeclaredCapabilities::variables`]): the
+    /// standard-pack composer holds a rule's values to it ([`Self::package_variables`]).
+    variables: BTreeMap<String, Vec<PackageVariable>>,
+    /// Workflow #482 P: the packages a package of the root whose declaration was read names as its
+    /// prerequisite, by id ([`crate::standard_pack_prerequisite_packages`]), which the composer's
+    /// classification reads ([`Self::prerequisite_packages`]).
+    prerequisites: BTreeSet<String>,
 }
 
 /// Workflow #455 G-R2s fix round 3 (register §1.369; contracts/standard-pack-goals.md,
 /// "Irreversibility"): what a reader read of one package's declarations that the rule
 /// ([`IrreversiblePackages::new`]) judges. Both members are required, so no reader leaves the
-/// remedies out by omission; there is no default.
+/// remedies out by omission; there is no default. Workflow #500 SV-2 (register §1.511): and, a
+/// third required member, the variables its control declaration declares, which the standard-pack
+/// composer holds a rule's `variables` to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaredCapabilities {
     /// The capabilities its control declaration provides (`provides[]`), every one `true` when
@@ -471,6 +546,19 @@ pub struct DeclaredCapabilities {
     /// Every capability a remedy declaration of its mappings lists (`remedy.capabilities`): every
     /// capability the mapping lists, its default or not, whatever an instance chooses.
     pub remedies: BTreeSet<String>,
+    /// Workflow #500 SV-2: the variables its control declaration declares (`variables`, empty when
+    /// it declares none), as the Runtime's metadata reader reads them; `None` where the reader
+    /// reads no variables (the offline pack rows and `standard-pack catalog --cut`, which compose
+    /// a root to show and to compare it): the composer then holds no rule's values of the package
+    /// to its declaration, and the Runtime's own composition, which reads them, is the one that
+    /// decides.
+    pub variables: Option<Vec<PackageVariable>>,
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the package its
+    /// control declaration names in `prerequisite_package_id`; `None` when it names none, and where
+    /// the reader reads no prerequisite (the offline pack rows and `standard-pack catalog --cut`,
+    /// whose compositions answer no classification). The composer's classification reads it
+    /// ([`IrreversiblePackages::prerequisite_packages`]).
+    pub prerequisite: Option<String>,
 }
 
 impl IrreversiblePackages {
@@ -491,6 +579,8 @@ impl IrreversiblePackages {
             .collect::<BTreeSet<_>>();
         let mut packages = BTreeMap::new();
         let mut unreadable = BTreeSet::new();
+        let mut variables = BTreeMap::new();
+        let mut named = Vec::new();
         for (package_id, declaration) in declared {
             match declaration {
                 Some(declaration) => {
@@ -501,6 +591,14 @@ impl IrreversiblePackages {
                         .filter(|capability| irreversible.contains(*capability))
                         .cloned()
                         .collect::<BTreeSet<_>>();
+                    // Workflow #500 SV-2: what it declares of variables, when its reader read it.
+                    if let Some(declared_variables) = declaration.variables {
+                        variables.insert(package_id.clone(), declared_variables);
+                    }
+                    // Workflow #482 P: the package it names as its prerequisite, if any.
+                    if let Some(prerequisite) = declaration.prerequisite {
+                        named.push((package_id.clone(), prerequisite));
+                    }
                     packages.insert(package_id, reached);
                 }
                 None => {
@@ -508,10 +606,34 @@ impl IrreversiblePackages {
                 }
             }
         }
+        let prerequisites = crate::standard_pack_prerequisite_packages(
+            named
+                .iter()
+                .map(|(package_id, prerequisite)| (package_id.as_str(), prerequisite.as_str())),
+        );
         Self {
             packages,
             unreadable,
+            variables,
+            prerequisites,
         }
+    }
+
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the packages a
+    /// package of the root whose declaration was read names as its prerequisite (its control
+    /// declaration's `prerequisite_package_id`), a held or unclassified package's too, a package
+    /// that names itself left out; the composer's classification sets apart those of them nothing
+    /// else classifies (`classify_standard_pack_packages`).
+    pub fn prerequisite_packages(&self) -> &BTreeSet<String> {
+        &self.prerequisites
+    }
+
+    /// Workflow #500 SV-2 (register §1.511; contracts/standard-pack-schedule.md, "A rule's
+    /// variable values"): the variables the package `package_id` declares, in declaration order;
+    /// `None` when it is no package of the root, its declaration could not be read, or its reader
+    /// read no variables ([`DeclaredCapabilities::variables`]).
+    pub fn package_variables(&self, package_id: &str) -> Option<&[PackageVariable]> {
+        self.variables.get(package_id).map(Vec::as_slice)
     }
 
     /// Whether the package `package_id`, whose declaration was read, can do something
@@ -536,89 +658,37 @@ impl IrreversiblePackages {
         &self.unreadable
     }
 
-    /// G-R2s, the safe side: whether a rule that runs `package_id` counts as able to do something
-    /// irreversible. It does unless every package of the root was read and `package_id` is one of
-    /// them that provides no irreversible capability: a package of the root that could not be
+    /// G-R2s, the safe side: whether the package `package_id` counts as able to do something
+    /// irreversible (since Workflow #455 G-SLx, register §1.501, the standard-pack trial's mark
+    /// alone reads it). It does unless every package of the root was read and `package_id` is one
+    /// of them that provides no irreversible capability: a package of the root that could not be
     /// read leaves every capability of the root unknown, and a package no reader read is no
     /// package the rule can clear.
     pub fn counts_irreversible(&self, package_id: &str) -> bool {
         !self.unreadable.is_empty() || self.package(package_id) != Some(false)
     }
-
-    /// G-R1 fix round 2, shared with the composer (G-R2s): whether a rule among `followers` (the
-    /// rules that follow one rule, [`GoalRule::followers`]), or a rule that follows one of them in
-    /// turn, runs a package that counts as irreversible ([`Self::counts_irreversible`]) or is a
-    /// rule `rule` does not know. `rule` gives a follower's package and its own followers by the
-    /// follower's id. Each follower is visited once, so a cycle of followers ends the walk.
-    pub fn followers_irreversible<'a>(
-        &self,
-        followers: &'a [String],
-        rule: impl Fn(&str) -> Option<(&'a str, &'a [String])>,
-    ) -> bool {
-        let mut visited = BTreeSet::new();
-        let mut pending = vec![followers];
-        while let Some(current) = pending.pop() {
-            for follower_id in current {
-                if !visited.insert(follower_id.as_str()) {
-                    continue;
-                }
-                match rule(follower_id) {
-                    Some((package_id, further)) if !self.counts_irreversible(package_id) => {
-                        pending.push(further);
-                    }
-                    _ => return true,
-                }
-            }
-        }
-        false
-    }
 }
 
 impl GoalReferences {
-    /// The references of a game root whose `bundle.json` lists exactly the packages of
-    /// `declared`, each with what its declarations say ([`DeclaredCapabilities`]: the capabilities
-    /// its control declaration provides, every one `true` when its entry writes `irreversible:
-    /// true`, and, G-R2s fix round 3, every capability its remedies list). A capability is
-    /// irreversible when any package of the root marks it so (contracts/remedies.md §2.3, "any
-    /// provider"), and a package can do something irreversible when it provides such a capability,
-    /// marked by itself or not, or when its remedies list one. A package `declared` does not name
-    /// is no package of the root: a rule that runs it, or (Workflow #463 V1) a variable it
-    /// declares, is never passed. The pools, the rules and the variables start empty.
-    pub fn new(declared: BTreeMap<String, DeclaredCapabilities>) -> Self {
-        // G-R2s: the rule has one copy, [`IrreversiblePackages::new`]; every package of the
-        // check's root was read (a package it cannot read is the check's error).
-        let packages = IrreversiblePackages::new(
-            declared
-                .into_iter()
-                .map(|(package_id, declaration)| (package_id, Some(declaration)))
-                .collect(),
-        );
+    /// The references of a game root whose `bundle.json` lists exactly the packages `packages`,
+    /// by id. A package `packages` does not name is no package of the root: a rule that runs it,
+    /// or (Workflow #463 V1) a variable it declares, is never passed (`goal_package_unknown`). The
+    /// pools, the rules and the variables start empty. Workflow #455 G-SLx (register §1.501):
+    /// until 0.12.77 it took what each package's declarations provide and list, for the rule of
+    /// irreversibility, which the check no longer applies.
+    pub fn new(packages: BTreeSet<String>) -> Self {
         Self {
             pools: BTreeMap::new(),
             rules: BTreeMap::new(),
             variables: BTreeMap::new(),
+            tables: Some(BTreeSet::new()),
             packages,
         }
     }
 
-    /// Whether the package `package_id` can do something irreversible; `None` when it is no
-    /// package of the root.
-    fn irreversible(&self, package_id: &str) -> Option<bool> {
-        self.packages.package(package_id)
-    }
-
-    /// G-R1 fix round 2: whether a rule that follows `rule` ([`GoalRule::followers`]), directly
-    /// or through further followers, runs a package that can do something irreversible, or is a
-    /// rule or runs a package the references were not told of (never passed). Each follower is
-    /// visited once, so a cycle of followers ends the walk. G-R2s: the walk is the one the
-    /// composer runs, [`IrreversiblePackages::followers_irreversible`].
-    fn follower_irreversible(&self, rule: &GoalRule) -> bool {
-        self.packages
-            .followers_irreversible(&rule.followers, |follower_id| {
-                self.rules
-                    .get(follower_id)
-                    .map(|follower| (follower.package_id.as_str(), follower.followers.as_slice()))
-            })
+    /// Whether `package_id` is a package of the root.
+    fn knows(&self, package_id: &str) -> bool {
+        self.packages.contains(package_id)
     }
 }
 
@@ -629,18 +699,19 @@ impl GoalReferences {
 ///
 /// - `goal_out_of_limits` (fix round 1): the file is larger than [`MAX_STANDARD_PACK_GOALS_BYTES`]
 ///   (the whole document); a list, a map, a text's locales, or the bytes of a name, an option
-///   value, an id, a locale or a text outside its limit (at what exceeds);
+///   value, an id, a locale or a text outside its limit (at what exceeds); Workflow #455 RR1: a
+///   `records` entry's `max_records` outside 1 to [`MAX_GOAL_RECORDS`];
 /// - `malformed`: no JSON or no object (the whole document; a byte-order mark too); a member
 ///   repeated in one object, unknown, missing or not of its type (an integer outside the safe
 ///   integers too), a `schema_version` other than [`STANDARD_PACK_GOALS_SCHEMA_VERSION`] and
-///   [`STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSION`] (a version this build does not know yet), a
-///   name, an option value or an id outside its form;
-/// - `goal_version_retired` (Workflow #463 V1 fix round 3): `schema_version` is
-///   [`STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSION`], version 1, at `/schema_version`; the document
-///   is read no further;
+///   the [`STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSIONS`] (a version this build does not know yet),
+///   a name, an option value or an id outside its form;
+/// - `goal_version_retired` (Workflow #463 V1 fix round 3): `schema_version` is one of the
+///   [`STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSIONS`], version 1 or (Workflow #455 RR1) version 2,
+///   at `/schema_version`; the document is read no further;
 /// - `game_mismatch`: `game` is not the directory's;
 /// - `goal_name_duplicate`: a name an earlier entry has (at the later `name`);
-/// - `goal_type_unknown`: a `type` that is none of the five of version 2 (Workflow #463 V1: the
+/// - `goal_type_unknown`: a `type` that is none of the six of version 3 (Workflow #463 V1: the
 ///   four types version 1 governed packages with too);
 /// - `goal_block_mismatch`: a `block` other than the type's base block, or (Workflow #463 V1) a
 ///   placement's `block` that is no block a variable is shown with;
@@ -683,20 +754,27 @@ pub fn parse_standard_pack_goals(
 /// checks", the references' rows), entry by entry in file order:
 ///
 /// - `goal_pool_unknown`: a `resource` entry's pool is not a pool of the composed schedule;
-/// - `goal_pool_unvalued`: its pool's `valuation` lacks `scale` or `gap`;
+/// - `goal_pool_unvalued`: its pool gives a goal no step and importance: its `valuation` lacks
+///   `scale` or `gap`, and (#455 B3-P) it writes no `target_defaults` in their place, nor (#455
+///   SL2) `spend_line`, whose goal is the pool's line ([`GoalReferences::pools`],
+///   [`GoalPool::Unvalued`]);
 /// - `goal_package_unknown`: (fix round 1) the package a governed rule runs, or (Workflow #463 V1)
 ///   a package that declares a placed variable, is not a package of `bundle.json`;
-/// - `goal_governs_irreversible`: (fix round 1) the package a governed rule runs can do something
-///   irreversible ([`GoalReferences::new`]); or (fix round 2, at the governed rule) a rule that
-///   follows it, directly or through further followers, runs such a package or one the
-///   references were not told of; or (Workflow #463 V1, at the placement's `name`) a package that
-///   declares the placed variable can;
 /// - `goal_rule_unknown`: a `tier` entry's rule is not a rule of `schedule.json`;
-/// - `goal_tier_without_fixed_value`: that rule, its package and its followers passed, writes no
+/// - `goal_tier_without_fixed_value`: that rule, its package passed, writes no
 ///   `fixed_value_milli`;
 /// - Workflow #463 V1: `goal_variable_unknown` (a placement names no variable a package of the
 ///   root declares, at its `name`) and `goal_block_mismatch` (a placement's `block` is not the
-///   placed variable's, at its `block`).
+///   placed variable's, at its `block`);
+/// - Workflow #455 TK-1: `goal_variable_rule_given` (a placement places a variable only a rule
+///   gives, `given_by`, which is no person's to set, at its `name`);
+/// - Workflow #455 RR1: `goal_table_unknown` (a `records` entry's table is no table of the root's
+///   accepted `goal-tables.json`, [`GoalReferences::tables`], at its `table`; not judged while that
+///   file is refused).
+///
+/// Workflow #455 G-SLx (register §1.501): `goal_governs_irreversible`, which until 0.12.77 an
+/// entry got that governed, reached or followed a package that can do something irreversible, is
+/// given here no more; such an entry is judged as for any other package.
 pub fn check_standard_pack_goal_references(
     goals: &StandardPackGoals,
     references: &GoalReferences,
@@ -706,18 +784,20 @@ pub fn check_standard_pack_goal_references(
         let pointer = format!("/entries/{index}");
         let governs = at(&pointer, "governs");
         // G-R1 fix round 2, for whoever adds an entry kind: this match has no wildcard, so a new
-        // kind needs an arm, and that arm must either judge everything the kind can reach (its
-        // packages, its rules and their followers, its pools) against the references, or state
-        // why the kind can reach no package, as a heading and a note reach none. An empty arm
-        // without that reason lets the kind past the safety line.
+        // kind needs an arm, and that arm must either judge everything the kind names (its
+        // packages, its rules, its pools) against the references, or state why the kind names
+        // nothing, as a heading and a note name nothing.
         match &goal.kind {
             DeclaredGoalKind::Heading | DeclaredGoalKind::Note => {}
             DeclaredGoalKind::Resource { pool, .. } => {
                 let at_pool = at(&governs, "pool");
+                // #455 SL2: a pool that writes `spend_line` takes its line from a resource entry.
                 match references.pools.get(pool) {
                     None => check.issue(StandardPackProblem::GoalPoolUnknown, at_pool),
-                    Some(false) => check.issue(StandardPackProblem::GoalPoolUnvalued, at_pool),
-                    Some(true) => {}
+                    Some(GoalPool::Unvalued) => {
+                        check.issue(StandardPackProblem::GoalPoolUnvalued, at_pool);
+                    }
+                    Some(GoalPool::Valued | GoalPool::Line) => {}
                 }
             }
             DeclaredGoalKind::Tier { rules, .. } => {
@@ -728,51 +808,50 @@ pub fn check_standard_pack_goal_references(
                         check.issue(StandardPackProblem::GoalRuleUnknown, at_rule);
                         continue;
                     };
-                    // Fix round 1: a rule names the package it runs, and a tier that governs the
-                    // rule scales that package's weight; the rule is held to its package as a
-                    // governed package is.
-                    match references.irreversible(&rule.package_id) {
-                        None => check.issue(StandardPackProblem::GoalPackageUnknown, at_rule),
-                        Some(true) => {
-                            check.issue(StandardPackProblem::GoalGovernsIrreversible, at_rule);
-                        }
-                        // Fix round 2: a rule that follows the governed rule runs when it
-                        // completes, so scaling the governed rule's value runs it more too; the
-                        // governed rule is held to its followers' packages, at its own pointer.
-                        Some(false) if references.follower_irreversible(rule) => {
-                            check.issue(StandardPackProblem::GoalGovernsIrreversible, at_rule);
-                        }
-                        Some(false) if !rule.fixed_value => {
-                            check.issue(StandardPackProblem::GoalTierWithoutFixedValue, at_rule);
-                        }
-                        Some(false) => {}
+                    // Fix round 1: a rule names the package it runs, which is held to be a package
+                    // of the root. Workflow #455 G-SLx: whether that package, or one a rule that
+                    // follows it runs, can do something irreversible is not judged any more.
+                    if !references.knows(&rule.package_id) {
+                        check.issue(StandardPackProblem::GoalPackageUnknown, at_rule);
+                    } else if !rule.fixed_value {
+                        check.issue(StandardPackProblem::GoalTierWithoutFixedValue, at_rule);
                     }
                 }
             }
-            // Workflow #463 V1: a placement reaches the packages that declare the variable it
-            // places, so it is held to each of them as a governed package was: admission keeps a
-            // variable off a package that marks an irreversible capability itself, and this arm
-            // keeps a placement off one that provides a capability another package marks so.
+            // Workflow #463 V1: a placement names the packages that declare the variable it
+            // places, each held to be a package of the root. Workflow #455 G-SLx: whether one of
+            // them can do something irreversible is not judged any more.
             DeclaredGoalKind::Variable => {
                 let at_name = at(&pointer, "name");
                 let Some(variable) = references.variables.get(&goal.name) else {
                     check.issue(StandardPackProblem::GoalVariableUnknown, at_name);
                     continue;
                 };
-                let reached = variable
+                if variable.rule_given {
+                    check.issue(StandardPackProblem::GoalVariableRuleGiven, at_name);
+                } else if !variable
                     .packages
                     .iter()
-                    .map(|package_id| references.irreversible(package_id))
-                    .collect::<Vec<_>>();
-                if reached.contains(&None) {
+                    .all(|package_id| references.knows(package_id))
+                {
                     check.issue(StandardPackProblem::GoalPackageUnknown, at_name);
-                } else if reached.contains(&Some(true)) {
-                    check.issue(StandardPackProblem::GoalGovernsIrreversible, at_name);
                 } else if goal.block.is_some_and(|block| block != variable.block) {
                     check.issue(
                         StandardPackProblem::GoalBlockMismatch,
                         at(&pointer, "block"),
                     );
+                }
+            }
+            // Workflow #455 RR1: a records entry names a table of the root's `goal-tables.json`,
+            // judged against an accepted file only: while that file is refused its own problems
+            // say why, and it applies no records entry.
+            DeclaredGoalKind::Records { table, .. } => {
+                if references
+                    .tables
+                    .as_ref()
+                    .is_some_and(|tables| !tables.contains(table))
+                {
+                    check.issue(StandardPackProblem::GoalTableUnknown, at(&pointer, "table"));
                 }
             }
         }
@@ -830,14 +909,23 @@ pub(crate) fn bounded(
 /// reader read before it, with the file it reports in.
 pub(crate) struct Check {
     file: &'static str,
+    /// Workflow #455 RR1: the word of a bound of the shape broken: `goal_out_of_limits`, or the
+    /// word of the file [`Check::with_limits`] names (`goal-tables.json`'s `table_out_of_limits`).
+    limits: StandardPackProblem,
     issues: Vec<StandardPackRootIssue>,
 }
 
 impl Check {
     /// The checks of a document of `file`, with no issue yet.
     pub(crate) const fn new(file: &'static str) -> Self {
+        Self::with_limits(file, StandardPackProblem::GoalOutOfLimits)
+    }
+
+    /// Workflow #455 RR1: the checks of a document of `file` whose broken bounds are `limits`.
+    pub(crate) const fn with_limits(file: &'static str, limits: StandardPackProblem) -> Self {
         Self {
             file,
+            limits,
             issues: Vec::new(),
         }
     }
@@ -845,6 +933,11 @@ impl Check {
     /// The issues found so far, in the order they were found.
     pub(crate) fn issues(&self) -> &[StandardPackRootIssue] {
         &self.issues
+    }
+
+    /// Workflow #455 RR1: the issues found, in the order they were found.
+    pub(crate) fn into_issues(self) -> Vec<StandardPackRootIssue> {
+        self.issues
     }
 
     pub(crate) fn issue(&mut self, problem: StandardPackProblem, pointer: impl Into<String>) {
@@ -858,9 +951,10 @@ impl Check {
         self.issue(StandardPackProblem::Malformed, pointer);
     }
 
-    /// Fix round 1: a bound of the shape broken, at what exceeds it.
+    /// Fix round 1: a bound of the shape broken, at what exceeds it (Workflow #455 RR1: with the
+    /// file's own word).
     pub(crate) fn out_of_limits(&mut self, pointer: impl Into<String>) {
-        self.issue(StandardPackProblem::GoalOutOfLimits, pointer);
+        self.issue(self.limits, pointer);
     }
 
     /// An object of the members `required` and `optional`: an unknown member and a missing one
@@ -932,21 +1026,22 @@ impl Check {
         }
     }
 
-    /// A text: 1 to 16 locales of 1 to 35 bytes each, each text 1 to `max` bytes, as `ui.json`'s;
-    /// a count or a length outside is `goal_out_of_limits` at what exceeds.
+    /// A text: 1 to 16 locales of 1 to 35 bytes each, each text 1 to `max` bytes, as the display
+    /// texts of `pack-catalog.json` (`ui.json`'s before Workflow #477 PC-1); a count or a length
+    /// outside is `goal_out_of_limits` at what exceeds.
     pub(crate) fn text(&mut self, value: &Value, pointer: &str, max: usize) -> Option<GoalText> {
         let Some(locales) = value.as_object() else {
             self.malformed(pointer);
             return None;
         };
-        let mut complete = (1..=MAX_PACK_UI_LOCALES).contains(&locales.len());
+        let mut complete = (1..=MAX_PACK_CATALOG_LOCALES).contains(&locales.len());
         if !complete {
             self.out_of_limits(pointer);
         }
         let mut text = Vec::new();
         for (locale, value) in locales {
             let at_locale = at(pointer, locale);
-            if locale.is_empty() || locale.len() > MAX_PACK_UI_LOCALE_BYTES {
+            if locale.is_empty() || locale.len() > MAX_PACK_CATALOG_LOCALE_BYTES {
                 self.out_of_limits(at_locale);
                 complete = false;
                 continue;
@@ -966,13 +1061,13 @@ impl Check {
         object: &Map<String, Value>,
         pointer: &str,
     ) -> Option<(GoalText, Option<GoalText>)> {
-        let title = object
-            .get("title")
-            .and_then(|title| self.text(title, &at(pointer, "title"), MAX_PACK_UI_TITLE_BYTES));
+        let title = object.get("title").and_then(|title| {
+            self.text(title, &at(pointer, "title"), MAX_PACK_CATALOG_TITLE_BYTES)
+        });
         let help = match object.get("help") {
             None => Some(None),
             Some(help) => self
-                .text(help, &at(pointer, "help"), MAX_PACK_UI_SUMMARY_BYTES)
+                .text(help, &at(pointer, "help"), MAX_PACK_CATALOG_SUMMARY_BYTES)
                 .map(Some),
         };
         Some((title?, help?))
@@ -1025,8 +1120,11 @@ impl Check {
             None | Some(Some(STANDARD_PACK_GOALS_SCHEMA_VERSION)) => {}
             // Workflow #463 V1 fix round 3: version 1, which release 0.12.60 read, is read no
             // more and says so with a word of its own; the document is read no further, as an
-            // entry of an unknown type is not.
-            Some(Some(STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSION)) => {
+            // entry of an unknown type is not. Workflow #455 RR1: so is version 2, which releases
+            // 0.12.61 to 0.12.91 read.
+            Some(Some(retired))
+                if STANDARD_PACK_GOALS_RETIRED_SCHEMA_VERSIONS.contains(&retired) =>
+            {
                 self.issue(StandardPackProblem::GoalVersionRetired, "/schema_version");
                 return None;
             }
@@ -1205,6 +1303,47 @@ impl Check {
                 })
             }
             GoalType::Variable => Some(DeclaredGoalKind::Variable),
+            // Workflow #455 RR1: the table's name, of an entry name's form, and the most records.
+            GoalType::Records => {
+                let table = object
+                    .get("table")
+                    .and_then(|table| self.table_name(table, &at(pointer, "table")));
+                let max_records = object
+                    .get("max_records")
+                    .and_then(|count| self.max_records(count, &at(pointer, "max_records")));
+                Some(DeclaredGoalKind::Records {
+                    table: table?,
+                    max_records: max_records?,
+                })
+            }
+        }
+    }
+
+    /// Workflow #455 RR1: a `records` entry's `table`, the name of a table of `goal-tables.json`,
+    /// of an entry name's form ([`goal_name`]; its length [`bounded`]).
+    fn table_name(&mut self, value: &Value, pointer: &str) -> Option<String> {
+        let Some(name) = value.as_str() else {
+            self.malformed(pointer);
+            return None;
+        };
+        match bounded(name, MAX_GOAL_NAME_BYTES, goal_name) {
+            None => Some(name.to_owned()),
+            Some(problem) => {
+                self.issue(problem, pointer);
+                None
+            }
+        }
+    }
+
+    /// Workflow #455 RR1: a `records` entry's `max_records`, a whole number ([`Check::count`]:
+    /// `malformed` otherwise) from 1 to [`MAX_GOAL_RECORDS`] (`goal_out_of_limits` otherwise).
+    fn max_records(&mut self, value: &Value, pointer: &str) -> Option<u64> {
+        let count = self.count(value, pointer)?;
+        if (1..=MAX_GOAL_RECORDS).contains(&count) {
+            Some(count)
+        } else {
+            self.out_of_limits(pointer);
+            None
         }
     }
 
@@ -1295,7 +1434,11 @@ impl Check {
                 self.option_value(value, &at(&at_option, "value"), &mut seen, option_value)
             });
             let title = option.get("title").and_then(|title| {
-                self.text(title, &at(&at_option, "title"), MAX_PACK_UI_TITLE_BYTES)
+                self.text(
+                    title,
+                    &at(&at_option, "title"),
+                    MAX_PACK_CATALOG_TITLE_BYTES,
+                )
             });
             let scale_milli = option
                 .get("scale_milli")

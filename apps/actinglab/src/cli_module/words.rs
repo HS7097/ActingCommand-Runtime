@@ -23,7 +23,8 @@
 //!   - the flags of [`KEPT_FLAGS`] go on as written too: a positional given as its flag (`run show
 //!     --id <id>` and the like; `runs` and `monitor set --instance <x>` since Workflow #434 CLI-IN
 //!     by the instance's own rule, below), and a flag of the source command the row does not
-//!     declare (`op status --operation <op>`, `devices bind --root <r>`);
+//!     declare (`op status --operation <op>`; `devices bind --root <r>` is the row's `root` since
+//!     #398 DB-2 fix round 1);
 //!   - on a row of [`COMPLETED_ROWS`], an option LAB-5A declared takes no word that begins with
 //!     `--` as its value, as the further flag it was took none.
 //!
@@ -61,17 +62,38 @@ use serde_json::{Map, Value};
 /// `record archive` and `record reopen`, since Workflow #464 P1 its row `standard-pack adopt`
 /// (slice SP-ADOPT), since Workflow #464 P2 its row `standard-pack build` (slice `PACK-BUILD`),
 /// since Workflow #464 P3 its row `standard-pack ready` (slice `464-P3`), since Workflow #467
-/// RPT-1 its row `report export`, and since Workflow #463 V3 its rows `goals`, `goals get`,
-/// `goals set`, `goals clear` and `package variables`. The rescue module's rows are those
-/// `crates/lab-rescue` serves (Workflow #434 LAB-3: [`rescue_served`]); a reserved row comes with
-/// the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 11] = [
+/// RPT-1 its row `report export`, since Workflow #463 V3 its rows `goals`, `goals get`, `goals
+/// set`, `goals clear` and `package variables`, since Workflow #463 S3-10 its row
+/// `standard-pack trial` (slice `PACK-TRIAL`), since #463 S2-1 its row `record ready`, since
+/// #463 S2-13 its row `record frames` (slice `463-S2-13`), since #463 S3-14 its row
+/// `standard-pack status` (slice `463-S3-14`), since Workflow #477 PC-1 its row
+/// `standard-pack catalog` (slice `477-PC1`), since #463 S2-2 its row `record review`
+/// (slice `463-S22`), since #463 RC-1 its row `resource regression` (slice `463-RC1`), since
+/// Workflow #392 DA-L0 its row `layout probe` (slice `392-DAL0`), since #463 SEL-F its row
+/// `package fix-select` (slice `463-SELF`), since Workflow #503 LIST-A3 its row `package
+/// list-check` (slice `503-LIST-A3`), since #517 LOOK-2 its row `look` (slice `517-LOOK2`), and
+/// since POOL-VIEW its row `pools` (slice `POOL-VIEW`).
+/// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
+/// [`rescue_served`]); a reserved row comes with the slice that opens it.
+pub(crate) const BUILT_SLICES: [&str; 23] = [
+    "392-DAL0",
+    "463-RC1",
+    "463-S2-13",
+    "463-S21",
+    "463-S22",
+    "463-S3-14",
+    "463-SELF",
     "463-V3",
     "464-P3",
+    "477-PC1",
+    "503-LIST-A3",
+    "517-LOOK2",
     "LAB-1",
     "LAB-1b",
     "LAB-2",
     "PACK-BUILD",
+    "PACK-TRIAL",
+    "POOL-VIEW",
     "R-6",
     "R-8",
     "REC-ARCH",
@@ -128,16 +150,17 @@ pub(crate) const GLOBAL_OPTIONS: [&str; 17] = [
 /// (operation, the flag's name with `_`), as it did when the row took its source command's
 /// further flags: `--flag value`, or `--flag` alone (`true`) when no value follows, as the member
 /// of the flag's name, given twice a list. A positional's own name fills that positional, as it
-/// did (its note says so); `operation` and `root` are the source command's own flags, which no
-/// row declares and the module writes as further flags, as before (the row's notes say so).
-/// Only the command line: `serve --stdio` takes the declared parameters only. Workflow #434 CLI-IN:
-/// `runs --instance <x>` and `monitor set --instance <x>`, two entries here before, are read by the
-/// rule every row with a positional instance follows ([`INSTANCE_FLAG`]), which gives them the
-/// same parameter.
-pub(crate) const KEPT_FLAGS: [(&str, &str); 7] = [
+/// did (its note says so); `operation` is the source command's own flag, which no row declares
+/// and the module writes as a further flag, as before (the row's notes say so). Only the command
+/// line: `serve --stdio` takes the declared parameters only. Workflow #434 CLI-IN:
+/// `runs --instance <x>` and `monitor set --instance <x>`, two entries here before, are read by
+/// the rule every row with a positional instance follows ([`INSTANCE_FLAG`]), which gives them
+/// the same parameter. #398 DB-2 fix round 1: `devices bind --root <r>`, an entry here before, is
+/// the row's parameter `root` now, handed on in the same place, so that `help devices bind` names
+/// it.
+pub(crate) const KEPT_FLAGS: [(&str, &str); 6] = [
     ("run show", "id"),
     ("run evidence", "id"),
-    ("devices bind", "root"),
     ("op status", "op"),
     ("op status", "operation"),
     ("release verify", "dir"),

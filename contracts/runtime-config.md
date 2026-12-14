@@ -21,6 +21,20 @@ arrive with their slices (D1c `recovery_ladder` and `host_claims`, AO-1, P-c, SR
 | File | `actingd.defaults.json` ⊕ the committed `actingd.config.json` | the person, through `acsetup --commit-config` | at the next start |
 | Instruction | `host.config_overrides` | the three counters (the Lab's `config set\|clear` on the command line and through MCP `ac_config_set`, the console) through `ConfigureSettings` | at once, for a settable key |
 
+Workflow #513 B1-1a (since 0.12.131): a running Runtime tells which one instance a candidate file
+beside its configuration file changes against the file layer in use (`ApplyInstanceChange` with
+`dry_run`, [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime
+runs"): it reads the candidate as its start reads the file and records and changes nothing.
+Workflow #513 B1-1b (since 0.12.132): the apply of one instance added to the configuration file
+takes that file's layer into effect while the Runtime runs (`ApplyInstanceChange` without
+`dry_run`), as a start of it would: the instruction values in effect restored over it, its
+configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the apply of one
+emulator or fixture instance in no device group removed from the file, once the instance is paused
+at `released` and quiet: its instruction values are dropped as a start of the file drops them
+(`config_override_dropped`), `host.config_overrides` recorded again without them, and the
+instance's rows leave `config.parameters.instance`. Any other change of the file still takes effect
+at the next start.
+
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks
   that the shipped file's SHA-256 is the `defaults_sha256` `check-config` reports. It holds
@@ -80,7 +94,11 @@ Workflow #383 AO-1's rows: the `ledger_observer` section below.
 Workflow #398 RD-1b's row: the per-instance `device_kind` (string
 `emulator` or `handset`, from the entry's `device.kind`, default `none`, not settable, read once
 at assembly; [device-binding.md](device-binding.md)), present only for an instance that names
-`device`. Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
+`device`. Workflow #479 F-2's row (since 0.12.74, `actingd-config` revision 34): the per-instance
+`device_system` (string `android` or `ios`, from the entry's `device.system`, a handset's member
+only, default `none`, not settable, read once at assembly; [device-binding.md](device-binding.md),
+"An iOS handset"), present only for an entry that names it, so a configuration without it renders
+the rows it rendered before. Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
 of the instance's recognition maintenance package, from the entry's `recognition_package.package`
 resolved against the configuration file's directory; a location only, never a digest; default
 `none`, not settable, read once at assembly; [resource-readings.md](resource-readings.md),
@@ -123,6 +141,20 @@ whole-instance check is part of the per-instance section's (see "Backends" below
 #428 SCHED-C1e's row ([v012-register.md](v012-register.md) §1.299 SC1-12; since 0.12.54): the
 per-instance `scheduling.pool_lines` (object, default `none`, settable; "Pool lines for one
 instance" below), reported only for an instance whose entry names it or an instruction sets it.
+Workflow #513 A1 (since 0.12.129, `actingd-config` revision 44) retires two of D1b's rows, the
+top-level `frame_retention_enabled` and `device_diagnostic_mode`: the frame cleaner always runs and
+the device diagnostic mode is always `shadow`. Neither has a row or a parameter, and a file that
+names either is refused as an unknown member (`config_decode_failed`).
+Workflow #513 A2 (since 0.12.130, `actingd-config` revision 45) retires four more of D1b's rows,
+`policy.monitor.io_timeout_ms`, `.retry_limit`, `.retry_backoff_ms` and `.retry_backoff_max_ms`,
+with the section `policy.monitor` and the policy monitor's retry of its own request, which
+nothing ran since Workflow #383 AO-7 ([actingd-check-config.md](actingd-check-config.md)): none
+has a row or a parameter, and a file whose `policy` names `monitor` is refused as an unknown
+member (`config_decode_failed`).
+Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three more,
+`agent_dispatcher.max_attempts`, `.max_session_ms` and `.max_projection_events`, with the section
+`agent_dispatcher` and the agent dispatcher: none has a row or a parameter, and a file that names
+`agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -141,8 +173,8 @@ climbs by the section it was admitted with (§4.7).
 | `recovery_ladder.trigger_defaults.start` | `immediately` \| `after_performance_release` | `immediately` |
 | `recovery_ladder.trigger_defaults.start_rung` | integer 1..=3 | `1` |
 | `recovery_ladder.trigger_defaults.respect_cooldown` | boolean | `true` |
-| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `stability_burst`, `preparation_backend`, `task_capture_backend` |
-| `recovery_ladder.exclude_codes` | list of codes or `prefix*` | `contained_task_prerequisite_*`, `contained_task_return_home_entry_unmatched`, `device_link_lost` |
+| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `foreground_lost` (FG-LOST: `stability_warnings`, the code `application_foreground_unknown` alone, `count` 3, `window_ms` 1 800 000, `start_rung` 2; before `stability_burst`, so the foreground gate's refusal of that code counts here too), `stability_burst`, `preparation_backend`, `task_capture_backend` |
+| `recovery_ladder.exclude_codes` | list of codes or `prefix*`: a failure whose code it names starts no ladder by itself; since 0.12.77 (Workflow #490 ENTRY-A) such a code of class `pack_logic_mismatch` that a scheduled run meets at its entry blocks the instance, whose own recovery climbs under the item that takes the class, the list not read ([emulator-control.md](emulator-control.md), "Triggers"; [policy-suspension.md](policy-suspension.md), "A failure at the entry") | `contained_task_prerequisite_*`, `contained_task_return_home_entry_unmatched`, `device_link_lost` |
 | `recovery_ladder.rules.direct_runs` | `exempt` \| `trigger` | `exempt` |
 | `recovery_ladder.rules.preparation_superseded` | `suppress` \| `keep` | `suppress` |
 | `recovery_ladder.rules.already_running` | `suppress` \| `queue` | `suppress` |
@@ -266,7 +298,7 @@ function.
 | Key | Type | Default (`actingd.defaults.json`) |
 |---|---|---|
 | `host_claims.renewal_slack_ms` | milliseconds, settable (read at the next renewal) | `1000` |
-| `host_claims.run_end_grace_ms` | milliseconds, `10000..=600000`, settable (read when a run reaches its deadline) | `120000` |
+| `host_claims.run_end_grace_ms` | milliseconds, `10000..=600000`, settable (read when any run's end begins, and by the lease sweep at a running run's lapsed lease; LEASE-GONE, below) | `120000` |
 
 Before a step a Runtime-held key renews to the step's bound (capped at a task's longest deadline
 plus the heartbeat bound, as every claim TTL), unless its remaining time plus
@@ -289,12 +321,55 @@ included) keeps its behaviour from before C-43.
 
 ISO-5a (Workflow #419, ISO-M rows A08, A11; C-43 point 3, since Runtime 0.12.27; no new key, no
 revision): a contained run that ends otherwise (a success, another failure, a cancel) enters its
-end phase the same way while it holds its lease and the lease has not lapsed yet; a run whose
-failure poisons (a ledger failure) ends as before. Its lease is renewed once to
+end phase the same way while it holds its lease and the lease has not lapsed yet (since LEASE-GONE,
+below, lapsed or not); a run whose failure poisons (a ledger failure) and that did not end at its
+deadline ends as before, with no end phase. Its lease is renewed once to
 `run_end_grace_ms` from then only when it would lapse inside that grace; a lease that outlasts the
 grace is kept as it is. The key is therefore read when any run's end begins. A scheduled run
 whose success terminal was committed and whose lease end then met its lease already ended (its end
 ran past the grace) settles as a success; only its receipt fails, never the Runtime.
+
+LEASE-GONE (the owner's rule that an error of one run fails only that run; no new key, no
+revision, no new code). A run's lease lasts
+its deadline plus the heartbeat reserve and is not renewed while the run runs, so a long wait, a
+device step or a stop can take the run past it before its end begins:
+- **The sweep waits for a running run.** A lapsed lease whose run still executes under it and has
+  not begun its end is left to that run until the run's host deadline plus `run_end_grace_ms`
+  (the value in effect, read at the sweep); meanwhile the instance stays the run's, as while it
+  runs, and the run reaches the device no more (its deadline and the lapsed lease stop its next
+  capture or write). Past that bound the sweep expires the lease as any lapsed lease, with its
+  device handling. So a lease's `lease.expired` can come up to that grace later than the lease's
+  own end. The scheduler's expiry itself is unchanged.
+- **Every end keeps a held lease.** Whatever the run ended with (a success, a failure, its
+  deadline, a cancel, a pause), its end enters the end phase above while the scheduler still holds
+  its lease, lapsed or not. A deadline end is renewed as before (a renewal the lapsed lease
+  refuses is recorded by the renewal, and the end goes on under the old token). An end that is not
+  the deadline and begins with its lease already lapsed attempts no renewal (the lapsed lease
+  refuses it every time) and goes on under its token; its closes under that lease are not #411
+  A64's but those of a holder's own end of a lapsed lease
+  ([read-session-resource-close.md](read-session-resource-close.md), Workflows #461 and #475):
+  recorded once, fenced, owed, and the key handed to no one until the close is made.
+- **A session closed at every lease end.** On an instance whose session closes at every lease end
+  (two or more instances on the Nemu IPC, a member of a device group of several) the close of an
+  end that runs under a lapsed lease is refused by it and fences that instance, as #411 A64's
+  deadline end does: the run's terminal is written, the Runtime goes on, the other instances (the
+  other members, whose device a refused close's fence does not hold) are untouched, and the fence
+  is lifted as any is, by a preparation whose self-check passes (the fence's recovery ladder, its
+  recheck while it waits for a person, a person's self-check or resume). Until then the fenced
+  instance gets no dispatch; on an instance that keeps its session the next run runs at once.
+- **A lease gone before the end.** A run whose lease the scheduler no longer holds when its end
+  begins (the sweep took it past that bound, or it was released or handed on, so the instance may
+  be another holder's), a shutdown asked or not, writes no terminal and makes no step that needs
+  the lease (no capture summary, reset, release, close, ladder or fence); it closes only its own
+  diagnostic stream and ends with the scheduler's refusal (`lease_missing` or `lease_mismatch`),
+  not severe. A direct run's receipt is that failure; a scheduled run settles as a run without a
+  terminal, its settlement writing the lease's run-linked release, and the settlement's end of
+  that lease under the run's old token does nothing to the device (the session may be the new
+  holder's). It is told once as a breach of a run is
+  ([runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's own account"). The Runtime
+  and the instance are not stopped or fenced. A run whose failure poisons (a select record the
+  ledger refused) and that ended at its deadline ends with that failure instead, the lease's
+  refusal joined to it, and stops the Runtime as that failure does.
 
 ## The `standard_packs` section (Workflow #373 NAV-6; moved by D1c)
 
@@ -447,7 +522,21 @@ to recognition ([resource-readings.md](resource-readings.md), "Kernel reading");
 D2-S4 reads `fact_refresh.enabled`, `min_interval_ms`, `daily_limit`, `failure_backoff_ms` and
 `max_consecutive_failures` at every policy cycle, the pace of the scheduler's recognition
 maintenance package dispatches ([scheduling/README.md](scheduling/README.md), "Fact refresh"); a
-change takes effect from the next round. Workflow #384 D2-S5 reads `fact_refresh.overdue_ms`
+change takes effect from the next round. Workflow #490 FR-1 (since 0.12.81; no key, name or
+default changed): `failure_backoff_ms` is both the least time from a failed reading to the next
+dispatch and the unit of the rest once the failed readings in a row since the last success reach
+`max_consecutive_failures` (the latest in the current activity day): the rest lasts
+`failure_backoff_ms × 2^(k+1)`, `k` the failures beyond `max_consecutive_failures` (0 at it), at
+most two hours, from the latest failed dispatch and never past the activity window's end, so with
+the defaults 20, 40 and 80 minutes after the third, fourth and fifth failure in a row and two
+hours from the sixth on; a successful scheduled run of another task on the instance, dispatched
+after that failed dispatch, ends it at once. A `failure_backoff_ms` of 0 gives no backoff and no rest (the arithmetic saturates):
+`min_interval_ms` and `daily_limit` then bound the readings. #503 REFRESH-MISS (since 0.12.136;
+the coordinator's rulings of 12-05; no key, name or default changed): `min_interval_ms` is also the
+unit of one key's own wait after successful readings in a row that left that key unknown,
+`min_interval_ms × 2^(n−1)` after the end of the latest of `n`, at most two hours; every other key
+keeps its own pace ([scheduling/README.md](scheduling/README.md), "A key a reading left unknown").
+Workflow #384 D2-S5 reads `fact_refresh.overdue_ms`
 at every policy cycle: how long one instance's candidates may wait for one key before the
 transition recorder reports `fact_reader_overdue`; it has no default, so without it nothing is
 reported; an instruction can set it whether or not the configuration file names it (before
@@ -456,7 +545,14 @@ instruction over a file that does not name it leaves it unset (Workflow #429 R-1
 does not write"). Workflow #336 PKG-S3 reads
 `suspension.lift_check_min_interval_ms` at each suspension lift check: a package's content
 hash is measured at most once per interval ([policy-suspension.md](policy-suspension.md),
-"Lifting (R19)"). Workflow #386 SR-3 reads `pack_admission.check_in_check_config` in
+"Lifting (R19)"). Workflow #463 U1b (since 0.12.63, `actingd-config` revision 33, register
+§1.389) reads `suspension.break_in_runs` and `suspension.break_in_ms` before each scheduled run
+executes, so an instruction counts from the next run: a pair's break-in of one package content
+lasts until at least that many of its runs have settled as a success or a failure and at least
+that long has passed since the first of them; inside it, a linear step that meets a screen its
+package never recorded ends with `contained_task_linear_unrecorded_screen` and pauses its pair at
+once, after it with `page_confirmation_failed` ([policy-suspension.md](policy-suspension.md), "A
+failure that pauses at its first occurrence"). No per-instance form. Workflow #386 SR-3 reads `pack_admission.check_in_check_config` in
 `check-config`, `pack_admission.check_after_start` when the background admission after start
 runs, and `pack_admission.suspend_codes` at each refusal of a scheduled run's preparation and in
 both checks ([policy-suspension.md](policy-suspension.md), "Task package suspension").
@@ -464,7 +560,7 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | Key | Type | Default (`actingd.defaults.json`) |
 |---|---|---|
 | `scheduling.recognition.sample_timeout_retries` | integer `0..=4294967295` | `2` |
-| `scheduling.rerun.condition_codes` | list of codes the catalog lists and has not retired | the model's eight codes and, since 0.12.28 (Alice's decision 92, 2026-10-29), `contained_task_paused`, and since 0.12.30 (UPD-1, a changed default), `contained_task_application_update_required` ([policy-suspension.md](policy-suspension.md), "Which runs") |
+| `scheduling.rerun.condition_codes` | list of codes the catalog lists and has not retired | the model's eight codes and, since 0.12.28 (the owner's decision 92, 2026-10-29), `contained_task_paused`, and since 0.12.30 (UPD-1, a changed default), `contained_task_application_update_required`, and since 0.12.116 (#479 PERSON, a changed default), `contained_task_person_required`, and since 0.12.153 (MAINT-HOLD, a changed default), `contained_task_maintenance` ([policy-suspension.md](policy-suspension.md), "Which runs") |
 | `scheduling.rerun.max_per_occurrence` | integer `0..=4294967295` | `2` |
 | `scheduling.rerun.resume_stage` | `s0`…`s4` (vocabulary `pacing_stage`) | `s2` |
 | `scheduling.rerun.resume_settle_ms` | milliseconds | `60000` |
@@ -493,6 +589,8 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.expected_runtime.runs` (SCH-M ED-1) | integer `1..=16` | `5` |
 | `scheduling.expected_runtime.margin_ms` (SCH-M ED-1) | milliseconds `0..=3600000` | `300000` |
 | `scheduling.suspension.lift_check_min_interval_ms` (Workflow #336 PKG-S3) | milliseconds | `60000` |
+| `scheduling.suspension.break_in_runs` (Workflow #463 U1b, since 0.12.63) | integer `1..=4294967295` | `20` |
+| `scheduling.suspension.break_in_ms` (Workflow #463 U1b, since 0.12.63) | milliseconds | `604800000` |
 | `scheduling.pack_admission.check_in_check_config`, `.check_after_start` (Workflow #386 SR-3) | boolean | `true`, `true` |
 | `scheduling.pack_admission.suspend_codes` (Workflow #386 SR-3) | list of codes, as `rerun.condition_codes` | `["recognition_sample_budget_invalid"]` |
 | `scheduling.remedy.enabled` (Workflow #411 B15) | boolean | `true` |
@@ -506,6 +604,34 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.task_held.after_ms` (Workflow #438 HELD-1, since 0.12.56) | milliseconds `60000..=86400000` | `1800000` |
 | `scheduling.device_group.switch_failure_cooldown_ms` (Workflow #437 MAPP-2b, since 0.12.60) | milliseconds `1..=3600000` | `300000` |
 | `scheduling.device_group.max_queue_wait_ms` (Workflow #437 ORD-1c, since 0.12.60) | milliseconds `60000..=86400000` | `1800000` |
+| `scheduling.unavailable_probe.first_interval_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `10000..=86400000` | `60000` |
+| `scheduling.unavailable_probe.factor` (Workflow #489 AVAIL-1, since 0.12.76) | integer `1..=16` | `2` |
+| `scheduling.unavailable_probe.max_interval_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `10000..=86400000` | `1800000` |
+| `scheduling.unavailable_probe.attention_after_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `60000..=604800000` | `3600000` |
+
+**The probes of an unavailable instance (Workflow #489 AVAIL-1, since 0.12.76; `actingd-config`
+revision 35; [scheduling/README.md](scheduling/README.md), "An unavailable instance is probed
+again").** The four `scheduling.unavailable_probe` keys are settable and read at every lease sweep
+tick while an instance is unavailable by a failed device self-check (or, since fix round 1, by
+another failed step of a connection preparation), so an instruction applies from the next tick;
+none has a per-instance form. The wait before probe *n* is `first_interval_ms`
+times `factor` to the power *n* − 1, never above `max_interval_ms` (a first interval above the cap
+is the cap; `factor` 1 keeps every interval the first), counted from the latest of: the end of
+the probe before, the instance's latest recorded self-check or dropped self-check facts (a run's,
+a rung's or a preparation's opens touched the device), and the latest sweep tick at which a claim
+held or waited for the instance's key. `attention_after_ms` is how long such an instance stays unavailable before a person
+is told, once per unavailability, counted from its entry into the unavailable instances, not from
+an earlier withdrawal (UNAVAIL-SINCE, the coordinator's ruling of 12-12). No cross-key rule refuses a value. The same intervals pace a
+pair that keeps failing at its entry (Workflow #490 ENTRY-A, [policy-suspension.md](policy-suspension.md),
+"A pair that keeps failing at its entry") and, since 0.12.100 (#503 PACE, register §1.545), a pair
+whose scheduled runs keep failing otherwise: after its n-th failure in a row, n of 2 or more, it is
+not dispatched on its instance before the interval for n − 1 has passed since that failure's
+settlement ([policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing"), read
+at that settlement; no key is added for either. Since 0.12.153 (MAINT-HOLD) they also time the
+maintenance deferral: an instance whose `health.application.maintenance` holds *n* waits the
+interval for *n* from that fact's observation, read at each evaluation
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"); `attention_after_ms`
+tells no one of it. No key is added.
 
 The section is checked whole at start, in `check-config` and after every instruction: a code
 list entry the catalog does not list is `config_value_invalid` with `code_unknown`, a retired
@@ -834,7 +960,8 @@ cleaner's statements take; it is settable, and the cleaner reads the value in ef
 each statement. `frame_query_chunk_frames` is the frames of one statement L or K, read at
 start (not settable). A value outside its range is `config_value_invalid` (`out_of_range`).
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
-settable; beside the three frame retention switches of revision 4) is the age, by a frame's
+settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
+which Workflow #513 A1 retired) is the age, by a frame's
 ingestion time, at which the cleaner removes an evidence frame in `kept\` that no agent or
 person confirmed reading; a confirmed one goes at its next pass, whatever its age. The
 cleaner takes it at each pass start, so an instruction takes effect at the next pass; a value
@@ -869,6 +996,9 @@ link change, restore or timer. The values are starting points the real-device ch
   waits for the next link change or a person's self-check.
 - `kick_once` sends one `adb -s <serial> reconnect` per `offline` episode (only that transport);
   `wait` sends nothing. No value makes the Runtime run `kill-server`, `reboot`, `usb` or `tcpip`.
+  Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial share
+  that one reconnect per episode; each still waits and is prepared again as its own handset
+  ([device-group.md](device-group.md), "Handsets of one Android device").
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: both lists are
@@ -908,6 +1038,10 @@ model-398 §16 item 2).
   lifts only below `thermal_resume_below`, an in-use hold only at a sample after
   `in_use_backoff_ms`. No value makes the Runtime change a setting of the handset, press its
   power key or enter a credential.
+- Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial are read
+  once per sample, and what a sample or a member's run finds of the device holds or lifts every
+  member, each with its own record and availability; another member's application in front is no
+  other application ([device-group.md](device-group.md), "Handsets of one Android device").
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: `fact_ttl_ms` is at
@@ -975,12 +1109,19 @@ a file that does not name it keeps its revision.
 | `emulator_control.watch_interval_ms` | milliseconds `5000..=3600000`, the time between two polls, on the Runtime clock | `60000` | yes |
 | `emulator_control.restart_attempts` | integer `1..=100`, the most starts of one configured instance's stopped emulator by the watch within `restart_window_ms` (emu-watch R3) | `3` | yes |
 | `emulator_control.restart_window_ms` | milliseconds `60000..=86400000`, the window `restart_attempts` counts in | `1800000` | yes |
+| `emulator_control.start_commit_reserve_bytes` (#503 MEM, since 0.12.102) | integer `0..=1099511627776`, the host's available commit, in bytes, an automatic emulator start requires; `0` checks nothing | `17179869184` | yes |
+| `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing | `30000` | yes |
+| `emulator_control.relief_commit_bytes` (#503 MEM-R, since 0.12.105) | integer `0..=1099511627776`, the relief line, in bytes: below the lesser of it and `start_commit_reserve_bytes` for the confirm time the Runtime stops one emulator that runs nothing; `0` turns relief off | `6442450944` | yes |
+| `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
+| `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
+| `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
+| `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again (since 0.12.139, EMU-HANG H1, so does an automatic Stop: the idle action's `stop_emulator`), and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
 `wrong_type` (`watch_enabled`: no boolean). The rows are those of
 `config.parameters.emulator_control`. The client's receipt wait of a restart adds the range's
-maximum of `restart_exit_wait_ms` (745 s).
+maximum of `restart_exit_wait_ms` twice (1050 s; 745 s before #503 EMU-UNSTOP).
 
 emu-watch (Alice's ruling 35; [emulator-control.md](emulator-control.md), "Emulator watch"): the
 watch reads its four keys at every tick, so an instruction changes them while the Runtime runs;
@@ -992,6 +1133,100 @@ or bound to another port, or bound to the reported port but unprepared (EMU-BIND
 restarts (no new key).
 `actingd-config` revision 11 ([component-interfaces.md](component-interfaces.md)) adds the four
 keys; a file that names none of them keeps its revision.
+
+**The start gate of the automatic emulator starts (#503 MEM, since 0.12.102; `actingd-config`
+revision 36; [emulator-control.md](emulator-control.md), "Commit headroom and spacing";
+[v012-register.md](v012-register.md) §1.556).** `start_commit_reserve_bytes` and
+`start_spacing_ms` hold an automatic emulator start (the daemon start's configured start, the
+emulator watch's restart, an idle wake after `stop_emulator`) whose turn has come until the host's
+available commit is at or above the reserve and the spacing has passed since the latest emulator
+Start of any kind returned. Since 0.12.108 (#503 MEM-3, [v012-register.md](v012-register.md)
+§1.573; [emulator-control.md](emulator-control.md), "Rungs") the recovery ladder's
+emulator-restart rung asks the same gate through the same function, once before its Start, reading
+both keys in effect then: it is also held while an automatic start holds the start turn or another
+rung's Start is under way, and from its pass until its Start has returned (or the rung has ended
+otherwise) no automatic start and no other rung passes; its Start stamps the spacing where it
+returns. A person's, an agent's or the Lab's emulator control and any stop are not held, and can
+still coincide with a rung's Start. Both keys are settable and read by the waiting claim at every
+tick of its wait (every 500 ms), so an instruction applies at the next tick without a restart; no
+per-instance form; no cross-key rule refuses a value. No key is added for the rung. The keys are
+`hidden` in the console's tiers (the `advanced` tier holds its eight keys): a person sets them with
+the Lab's `config set`, MCP `ac_config_set` or the configuration file. A file that names neither
+keeps its revision, and the defaults file's values apply.
+
+**Relief below the start gate (#503 MEM-R, since 0.12.105; `actingd-config` revision 37;
+[emulator-control.md](emulator-control.md), "Relief below the start gate";
+[v012-register.md](v012-register.md) §1.561).** `relief_commit_bytes` and `relief_confirm_ms`:
+when the host's available commit, read at every sample of the performance monitor by the start
+gate's own read, has stayed below the line in effect (the lesser of `relief_commit_bytes` and
+`start_commit_reserve_bytes`) at every sample for `relief_confirm_ms`, the Runtime stops one
+emulator that runs nothing by the idle action's `stop_emulator`, and a second only after another
+confirm time still below the line. Relief needs the gate: with `start_commit_reserve_bytes` `0`
+relief is off whatever `relief_commit_bytes` says, and with both set the line in effect is the
+lesser of the two, so a line above the reserve acts at the reserve; without the gate an emulator
+relief stopped would be started again at once. A relief line closer to the reserve than one
+emulator's commit lets the gate's next start push the headroom below the line, so that another
+instance's idle emulator is then stopped; the defaults leave about ten gibibytes between them.
+Both keys are settable and read at every sample,
+so an instruction applies at the next sample without a restart; no per-instance form; no cross-key
+rule refuses a value (the lesser of the two is taken). The keys are `hidden` in the console's
+tiers, as the gate's: a person sets them with the Lab's `config set`, MCP `ac_config_set` or the
+configuration file. A file that names neither keeps its revision, and the defaults file's values
+apply.
+
+**The share of the emulators just started (#503 MEM-4, since 0.12.120; `actingd-config` revision
+41; [emulator-control.md](emulator-control.md), "Commit headroom and spacing").** An emulator
+takes its commit over minutes after its Start returns, so the start gate (an automatic start's and
+the ladder's rung's) requires `start_commit_reserve_bytes` plus `start_ramp_reserve_bytes` for
+each emulator of another instance than the asker's whose Start of any kind returned within
+`start_ramp_ms` and that no Stop has returned stopped since (a failed Stop leaves it counted),
+an emulator started again counted once from its latest Start. Either key `0`, or the reserve
+`0`, turns the share off. Both keys are settable and read at every ask of the gate; no
+per-instance form; no cross-key rule refuses a value; `hidden` in the console's tiers, as the
+gate's. A file that names neither keeps its revision, and the defaults file's values apply.
+
+**The end of an instance's own emulator process (#503 EMU-UNSTOP, since 0.12.128; `actingd-config`
+revision 43; [emulator-control.md](emulator-control.md), "Restart" and "An instance's own
+processes").** `end_unstoppable_instance` true (the default): a restart (an operator's, or the
+recovery ladder's emulator-restart rung) whose old emulator still runs at `restart_exit_wait_ms`
+ends the instance's one own emulator process, never its virtual machine, and reads the status
+again for at most the same bound before it fails; every Stop of any kind first reads the instance's
+own processes, ending nothing, and records what it found. EMU-HANG H1 (since 0.12.139; the
+coordinator's rulings of 12-06): an automatic Stop (the idle action's `stop_emulator`, relief's
+among them) whose readiness wait expired waits and ends the same way, and counts as stopped once
+the status reads stopped; with `false` it still waits, ends nothing, and fails with
+`instance_process_problem` `unread`. A person's, an agent's or the Lab's single `stop` ends
+nothing. `false`: nothing is read, recorded or ended, as before 0.12.128. Settable, read at every
+Stop and at every such restart or automatic Stop, so an instruction applies at the next one without
+a restart; no per-instance form; a value that is no
+boolean is `config_value_invalid` (`wrong_type`); `hidden` in the console's tiers. A file that
+does not name it keeps its revision, and the defaults file's value applies.
+
+## The `emulator_host` section (Workflow #511 HOSTDESK-2)
+
+Where the emulator host program belongs, and how a start decision reads where it runs
+([emulator-control.md](emulator-control.md), "Where the emulator host runs"). Host-wide, no
+per-instance form; console tier `hidden`. `actingd-config` revision 38
+([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name
+it keeps its revision. Revision 39 (Workflow #511 HOSTDESK-3, since 0.12.115) adds the keys
+`placement_spacing_ms` and `placement_wait_ms`; a file that names neither keeps its revision.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `emulator_host.next_start` | `foreground` (the default desktop, the vendor's own way) or `background` (`background_desktop`): the desktop the host program's next start belongs on | `foreground` | yes |
+| `emulator_host.background_desktop` | the desktop `background` names: 1 to 64 ASCII letters, digits, `-`, `_` or `.`, never `Default` in any case | `ActingCommandHost` | no (the configuration file changes it at the next start) |
+| `emulator_host.duplicate_confirm_ms` | milliseconds `1000..=60000`: how long after a read that finds only a service running twice a second read confirms it, on the Runtime clock | `5000` | yes |
+| `emulator_host.placement_spacing_ms` | milliseconds `60000..=86400000`: how long after one placement attempt of the host program the next may be made, on the Runtime clock (Workflow #511 HOSTDESK-3); HOSTDESK-HELD: also how long a held placement's word is told only once; within it a busy process is not waited for and holds no placement | `600000` | yes |
+| `emulator_host.placement_wait_ms` | milliseconds `1000..=20000`: the bound of one placement, the replaced host program's exit and the new one showing on the desktop included; its top keeps a placement inside the margin an automatic start's key is renewed by (Workflow #511 HOSTDESK-3); HOSTDESK-HELD: the wait for a busy process that alone holds a placement is inside it too, and ends a third of it after the placement began, so acting keeps the rest | `15000` | yes |
+
+`next_start` moves nothing by itself, and a host program on another desktop holds no start; the
+status shows the setting and why the host program's place differs from it. Since Workflow #511
+HOSTDESK-3 a start decision that nothing holds places the host program on the setting's desktop
+when it may ([emulator-control.md](emulator-control.md), "Where the emulator host runs", "The
+placement"), so a changed setting takes effect at the next such decision, and never by switching a
+running host program while an emulator runs. The Lab and MCP change it with `config set` /
+`ac_config_set`. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
+for a value of another type) at start, in `check-config` and in `ConfigureSettings`.
 
 ## The `watchdog` section (#411 A66)
 
@@ -1044,6 +1279,7 @@ keeps its revision.
 | `execution.capture.backoff_enabled` | boolean, whether a step's wait for a page lengthens its pause over unchanged frames | `true` | yes |
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
+| `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.141) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -1126,7 +1362,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | Key | Type | Default (`actingd.defaults.json`) | Read by |
 |---|---|---|---|
 | `install.lock_wait_ms` | milliseconds `1000..=600000` | `60000` | the wait for `install\writer.lock` |
-| `install.stop.drain_timeout_ms` | milliseconds `1000..=3600000` | `300000` | the hold's drain (INST-2) |
+| `install.stop.drain_timeout_ms` | milliseconds `1000..=3600000` | `300000` | the hold's drain (INST-2): how long a tool's hold waits at most for the runs in flight on the instances it holds to end on their own (the Runtime adds its `30_000` ms grace), once for the whole pause step: a pause it sends again asks only for what is left of this time (HOLD-WAIT fix round 1); it stops none (HOLD-WAIT), and a run still in flight then makes the hold give up, changing nothing ([scheduling-pause.md](scheduling-pause.md), "Two modes"). Every value of the range is one the Runtime takes (`PauseScheduling.drain_timeout_ms`, since HOLD-WAIT `1_000..=3_600_000`); one place, deploy, rollback, `down`, configuration swap or instance change may wait that long, the held instances paused meanwhile |
 | `install.stop.shutdown_wait_ms` | milliseconds `10000..=600000` | `60000` | the close (INST-2) |
 | `install.start.ready_timeout_ms` | milliseconds `60000..=3600000` | `900000` | the installer start's readiness (INST-2) |
 | `install.start.attempts` | integer `1..=5` | `2` | start attempts after an error terminal outcome (INST-2) |
@@ -1149,7 +1385,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | `install.start.stall_after_ms` | milliseconds `60000..=3600000` | `720000` | the stall rule's detection: a start log that did not grow for this long is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
 | `install.start.stall_read_bytes` | integer `0..=1099511627776` | `53687091200` | the stall rule's detection: a starting Runtime that read more than this before it was ready is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
 | `install.start.memory_wait_ms` | milliseconds `0..=3600000` | `120000` | how long a start attempt waits for guard `memory` to pass (the pages of a Runtime that just stopped are released over time) before it refuses (INST-2 fix round 1, revision 18, since v0.12.19) |
-| `install.stop.busy_wait_ms` | milliseconds `0..=3600000` | `300000` | how long the hold waits for an instance's queued requests to clear when the Runtime refuses its pause, before it pauses it again once (a run in flight is left to the pause's own drain) (INST-2 fix round 1, revision 18, since v0.12.19) |
+| `install.stop.busy_wait_ms` | milliseconds `0..=3600000` | `300000` | how long the hold waits for an instance's queued requests to clear when the Runtime refuses its pause, before it pauses it again once (a run in flight is left to the pause's own drain) (INST-2 fix round 1, revision 18, since v0.12.19); it never makes the pause step outlast `install.stop.drain_timeout_ms`: the wait is cut at the end of the step's drain, and the pause sent again asks only for what is left of it (HOLD-WAIT fix round 1) |
 
 A child still running at its `install.child.*` deadline is left running, never killed (the
 stall rule), and reported with its `pid` and the key ([install-cli.md](install-cli.md),
@@ -1270,7 +1506,11 @@ scheduling pause holds it (nor a resource fence), its emulator runs, it can be b
 startup package, and for `stop_emulator` its configured emulator start), and the latest policy
 evaluation, one that counts the end of the instance's last run, has no due task for it and no next
 wake closer than `idle.min_gap_ms` (the not-run explanation's due candidates and next wake of the
-instance, the evaluator's own; no other estimate). An evaluation counts the end of the instance's
+instance, the evaluator's own; no other estimate). It does not stop an emulator, or (#486
+ASLEEP-2, since 0.12.78) close an application, that an idle wake started while no scheduled run
+admitted on the instance since answers that wake, and (#486 ASLEEP-3, since 0.12.79) only for
+that wake's hold ("What wakes an idle instance" below). An
+evaluation counts the end of the instance's
 last run (IDLE-3, #447, since 0.12.57, [v012-register.md](v012-register.md) §1.332) when it
 counted the end of every run the policy dispatched on the instance: at the time it read its inputs
 the policy held no dispatch of the instance that was still open (from its intent to the record of
@@ -1286,8 +1526,11 @@ than the gap the step is taken from (`close_app`'s `idle.min_gap_ms`; under `aut
 `stop_emulator`'s `idle.stop_emulator_min_gap_ms` and a rest's `idle.return_home_min_gap_ms`) leaves
 the instance alone: nothing is sent and nothing is recorded, and a later check decides again.
 `close_app` stops the application `<standard_packs.root>/<game>/applications.json`
-declares for the instance's server (`servers.<server>.application_id`), which must be the
-instance's assigned application, through the application lifecycle path; `stop_emulator` is the
+declares for the instance's server (`servers.<server>.application_id`; since 0.12.116, Workflow
+#479 APP-SYS, the row of the instance's device system in the server's `system_application_ids`
+when it writes one, [resource-declarations.md](resource-declarations.md), "The applications
+table"), which must be the instance's assigned application, through the application lifecycle
+path; `stop_emulator` is the
 emulator-control Stop on the claim's key (the fence on the key, the retained session's close, the
 provider's Stop, never MuMuManager `api`). The wake comes at the next due time minus the action's
 wake lead, or at once when a later evaluation shows a due task: after `close_app` the startup
@@ -1299,7 +1542,10 @@ its wake, one `emulator_autostart_skipped` (`skip_reason` `instance_paused`, `id
 `stop_emulator`) per pause revision says so, and a wake's configured start that meets the pause on
 its key starts nothing and leaves the wake owed again; the first idle check after the resume
 queues it ([emulator-control.md](emulator-control.md), "Pauses (PAUSE-AUTO)"). A wake after
-`close_app` queues its startup package behind the pause as before.
+`close_app` queues its startup package behind the pause as before. #480 PG-1 (since 0.12.72): the
+global pause holds such a wake the same way (`skip_reason` `global_paused`), and the first idle
+check after the global resume queues it ([emulator-control.md](emulator-control.md), "Pauses
+(PG-1)").
 
 What wakes an idle instance (IDLE-WG, since 0.12.27; production v0.12.26 on 10-29 02:43: an
 instance resume's reconnect claim held an idle instance, its candidates waited
@@ -1310,15 +1556,371 @@ evaluation, on an instance no blackout covers ([scheduling-blackout.md](scheduli
 and whose activity window is open at the evaluation. So the wake comes at once for a task really
 due, for a switched action, for a wake whose time has come (also one that fell due while a pause,
 an install hold or a claim held the instance, whose claims then wait behind the holder), and for
-the start's owed wake (an instance restored woken, or with no usable record). It does not come for
+the start's owed wake (an instance restored woken, or with no usable record; since 0.12.79 only as
+a sleeping instance's wake comes, with the start's first plan, "At a start" below). It does not come for
 a task a time-bound gate holds back: a blackout that covers the instance, or its closed activity
 window (`policy_activity_window_closed`), also when its decision names a hold that comes before
 those gates in the order of the deferrals (a scheduling pause, `dispatch_instance_held` for a claim
 on the instance's key such as a resume's reconnect). Such a task moves the wake only to the time
 the gates let it through, the blackout's end and then the next opening of the activity window,
 minus the action's wake lead, and an earlier wake in effect stays. The evaluation's decisions and
-the not-run explanation are unchanged; only the plan the idle check reads counts the gates. Each action and each wake is one `instance_idle_action` record (`operation` `run_idle_action`
-or `queue_idle_wake`, `idle_action` naming the action). An instance whose action in effect cannot
+the not-run explanation are unchanged; only the plan the idle check reads counts the gates.
+
+The same holds for every gate a hold of the instance hides (#484 IDLE-W2, since 0.12.75,
+[v012-register.md](v012-register.md) §1.488; production 0.12.74 on 11-19 from 08:00 to 08:12: an
+application the action had closed, its next work ten hours away, was started cold again half a
+second later, seven times in twelve minutes, because the evaluation that fell inside the close's
+own claim, a Lab run or a start's preparation deferred the only candidate `dispatch_instance_held`
+with no wake while its budget was spent). A candidate that a hold of its instance defers (positions
+1 and 2 of [scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals": a control
+gate such as a pause, a claim on its key, a cooldown, a wait for another member of its device) is
+counted, for the idle plan only, as positions 3 to 8 of that order would answer it once the hold is
+gone: a suspended package, a blackout, a client update, a closed pack schedule, an owed rerun's
+pacing, the quiet before a blackout or the day boundary, a remedy round, a spent budget, a backoff,
+the activity interval, a closed activity window or a task pause make it not due, and its wake is
+that position's own release (none when it names none) less the action's wake lead (with a
+time-bound gate as well, the later of the two). A hold with a time of its own, a cooldown, lets
+the candidate through no earlier than its end: its wake is the later of the cooldown's end and
+that position's release, none when either names none (fix round 1). Only a candidate no later
+position holds back is due, and it still wakes the instance at once, under the hold too (the case
+above, unchanged) while the instance is available: a held key, an occupancy, a cooldown, a pause
+that stands on an available instance. The exception (fix round 3, the coordinator's ruling): on an
+instance a hold holds and whose availability is withdrawn, no task wakes it until the hold ends
+(below; a wake whose time has come, a switched action and the start's owed wake still come, as
+above). Each position is read as the evaluation reads it, read only: no lift check runs
+(a suspended package and a paused task count as standing until the evaluation without the hold
+checks them), nothing is copied, drawn (the random delay of position 9 is not read) or noted for a
+clock slot. A position that cannot answer there leaves the candidate counted as before, due, and
+its failure is not hidden: one that stops the Runtime ends the evaluation, as it ends the
+evaluation that reads that position itself; any other is written to the daemon's log as a skipped
+background step is (the reporter's `step_skipped`: the failure's code and operation), and the
+evaluation goes on. Nothing a dispatch decides changes: the order, each deferral's code and wake,
+the not-run explanation, the clock-slot records and the budgets are the evaluation's as before.
+What a person watching an instance sees: an application closed as idle stays closed until work can
+really be dispatched (or its planned wake), whatever claims, Lab runs or pauses come in between,
+except behind a later position that names no time of its own (a suspended package, a paused
+task): once the hold ends, the evaluation without it defers such a candidate with no wake, and the
+plan counts it due and wakes the instance, as before this rule (#486 ASLEEP-3, since 0.12.79: not
+on an asleep instance, "A later position that names no time" below). A client's run on it meets the
+closed application as before (whether it should wake it first is not this rule's). So after a
+restart and after a resume, too: the first evaluation after a start reads a restored pause and a
+claim on the key as any hold, and an application closed as idle stays closed until its planned
+wake, with the same exception. That includes a candidate the evaluation blocks before the order
+of the deferrals because its instance is unavailable (`instance_unavailable`, fix round 2), which
+reaches no position of that order: on an instance the action closed, while a hold of positions 1
+or 2 holds it too, such a candidate counts for the idle plan as held back by a later position that
+names no time: not due, and its trigger's next time is no wake. That is the exception above, the
+rule since fix round 3 (the coordinator's ruling): a hold under which the Runtime let go of the
+instance means hands off, the Runtime starts no application there, and nothing could be dispatched
+before the hold ends anyway. The holds that leave an instance unavailable themselves: every
+instance pause a start restores or holds itself (each is `released`; the start withholds the
+availability of every instance it prepares until its self-check passes, and prepares none such a
+pause holds), until the resume's reconnect and its self-check prove it again (a resume that holds
+the instance again with `instance.added` reconnects nothing); and a resource fence, until the
+passing preparation that lifts it. A pause made on a running Runtime does not, in either mode and
+at no stage, `released` included: its hand-back keeps the device session or closes it and leaves
+the availability as it was (but for a close left unconfirmed, whose fence withholds it), so the
+instance stays available under it and the case above applies; nor does the global pause, under
+which a start prepares as before. The wake comes with the hold's end: once no hold of positions 1
+or 2 stands, the evaluation reads the candidate as before fix round 2, whether or not the instance
+is available; after a resume whose reconnect and self-check pass, the first evaluation wakes the
+instance at once for a task really due, one cold start later than before fix round 2. What this
+slice leaves: an instance the action closed that is unavailable and under no hold (its emulator
+stopped by the idle action itself, a reconnect that failed, a hold that ended before the
+availability came back) is still woken for a task that cannot be dispatched, at its trigger's next
+time or at once as before this slice, a spent budget included: the look ahead never reads a
+candidate the placement blocks. That is an issue of its own.
+
+An instance whose emulator its idle action stopped is asleep, not unavailable (#486 ASLEEP-1,
+since 0.12.77, [v012-register.md](v012-register.md) §1.497; the first case above). While its idle
+action stops or holds its emulator stopped and nothing but that stop withdrew its availability
+(its configured seed available; no fence, no device link, device state or device system
+withdrawal; no failed self-check or preparation step of its own), the evaluation judges it as if
+it were available and selects nothing on it ([scheduling/README.md](scheduling/README.md), "An
+asleep instance"): every candidate carries the decision of the gate that holds it, and the one the
+round would select there waits with `instance_asleep_wake_due` and, since 0.12.83 (#486 ASLEEP-5),
+no wake of its own (before, the evaluation's time). The plan counts that one due and names it, so the wake comes at once for a task that would be
+dispatched (the emulator's start, then the startup package), and counts every other decision as on
+an available instance: a spent budget, a backoff or the activity interval wakes the instance at its
+release less the lead, and a candidate whose trigger has not come at its trigger's time less the
+lead. The case of an instance whose reconnect or self-check failed after `close_app` is AVAIL-1's
+([scheduling/README.md](scheduling/README.md), "An unavailable instance is probed again"). A pause
+holds an asleep instance's wake as any `stop_emulator` wake (PAUSE-AUTO above).
+
+An instance whose application its idle action closed is asleep too (#486 ASLEEP-2, since 0.12.78,
+[v012-register.md](v012-register.md) §1.506; production v0.12.76 on 11-21: eleven rounds of close
+and wake in sixteen minutes, each wake four seconds after the close, for a judged task the real
+evaluation deferred by a gate without a time). While its idle action closes or holds its
+application closed (`close_app`, or `auto`'s `close_app` tier: asked for and not ended, its claim
+holding the key while the close runs, and done, its wake not come), its startup package configured,
+and nothing withdrew its availability (no fence; no failed self-check or preparation step of its
+own), the evaluation judges it as it is, an available instance, and selects nothing on it: the one
+candidate the round would select there waits with `instance_asleep_wake_due` (since 0.12.83 with
+no wake of its own, #486 ASLEEP-5), and the plan wakes the instance for it alone, by its startup package. No
+candidate of such an instance is due through #484's look ahead (above): while a hold of positions 1
+or 2 holds it (the idle action's own claim while the close runs, a person's pause, a Lab run's
+claim), a candidate no later position of the order holds back, or one whose later positions cannot
+answer, counts as held back by a later position that names no time (not due, no wake of its own),
+since the look ahead reads no benefit gate, no pool line and no no-progress guard; once the hold
+ends the evaluation judges it, and only the task it would select wakes the instance. A closed
+instance whose availability is withdrawn, whatever withdrew it, is not asleep, as before.
+
+A decision a gate without a time holds wakes no instance whose emulator the idle action can stop
+(#486 ASLEEP-1 fix round 1, the coordinator's ruling 2 of the round). On an instance whose idle
+action in effect is `stop_emulator`, or `auto` with `stop_emulator` within its reach (its startup
+package and its configured emulator start in effect), a decision the benefit gate holds (its benefit
+unknown or not positive), the no-progress guard holds or a pool's lines hold contributes no wake to
+the idle plan, whatever next time its trigger names: that time would start a stopped emulator when
+nothing can be dispatched. This holds for the plan the action itself is decided by, since a wake
+only ever moves earlier, so the wake fixed at the stop is already without them. Nothing is lost but
+the lead: every evaluation judges an asleep instance as available, so the evaluation in which such
+a task can be dispatched finds it due and wakes the instance. A decision a time-bound gate holds
+keeps contributing that gate's release, and one whose trigger has not come its trigger's time.
+#486 ASLEEP-2 (ruling 2): the same holds on an instance whose idle action in effect can close its
+application, `close_app` and `auto` at any tier, with its startup package in effect, whose closed
+application the trigger's time would start for nothing. On an instance whose idle action is `none`,
+or one it cannot take (no startup package), the plan is as before.
+
+A regenerating pool's next step wakes no such instance either (#486 ASLEEP-2, ruling 7; production
+v0.12.77 on 11-22: instances set to `stop_emulator`, and before them to `close_app`, never idled,
+because each plan held a wake less than five minutes ahead, the wake of a candidate blocked
+`trigger_false` whose trigger reads a pool that gains one unit every five minutes). A
+`resource_projection` trigger, and the benefit of a judged candidate that consumes a regenerating
+pool, name the pool's next projection step as their wake: that is when the evaluation reads the
+pool again, no time a task is due. On an instance whose idle action in effect can stop its emulator
+or close its application, a decision whose wake is such a step (one of the next projection steps
+of the regenerating pools the evaluation read, `actingcommand_policy::pool_projection_steps`),
+whatever its code, contributes no wake to the idle plan. The evaluation goes on at those steps as
+before; the one in which the candidate would be selected wakes the asleep instance for it
+(`instance_asleep_wake_due`), one wake lead later than a wake at the crossing would have (the
+evaluator names no time at which a projection crosses a threshold). A wake a time names stays: a
+clock or timeline time of the trigger, a cooldown's end, a budget's release, an activity window's
+opening, a deadline, a reading's expiry. An instance whose idle action is `none`, and the plan the
+evaluation's own rows show, are as before.
+
+A consumer below its pool's trigger line wakes an asleep instance only when the pool reaches the
+line (#503 WAKE, since 0.12.101, [v012-register.md](v012-register.md) §1.549; the owner's direction
+of 11-28: an asleep instance waits until the pool has reached its trigger line and is then woken to
+spend it; an awake one counts goals and spends as before). Before 0.12.101 a judged consumer of a
+regenerating pool below its trigger line, with no capped episode under way, became the task an
+asleep instance is woken for as soon as one run fit above the hard line: the instance was started
+for one run and stopped again each time one run's cost had regenerated. Now the evaluation defers
+such a consumer on an asleep instance with `instance_asleep_below_trigger_line` until its release,
+the earlier of the time the pool's projection reaches the trigger line and the end of the task's
+chance less its expected duration ([scheduling/README.md](scheduling/README.md), "An asleep
+instance", "Below a pool's trigger line"). The idle plan does not count that decision due, and its
+release is its wake on every instance, also on one whose idle action can put it to sleep when the
+release is a regenerating pool's next projection step: the instance is woken at the release less
+the wake lead (`planned_time_reached`), and awake, the consumer is judged and dispatched as on any
+awake instance. A blackout covering the instance or its closed activity window holds that wake
+until it lets the instance through, and one that names no such time leaves none (fix round 2). Another task of the instance that is due still wakes it at once, as before.
+
+Three more answers wake nothing (#503 WAKE, ruling 3). A decision whose last reason is
+`fact_refresh_unbound` (a realistic key no reader can read), `selection_input_unknown` (a selection
+input no reading supplies) or `resource_reserve_insufficient` carrying `amount_after` (a known
+amount below the reserve) counts as held by a gate without a time, as the benefit gate's holds do:
+it is never due, and on an instance whose idle action can put it to sleep it names no wake. Only a
+change of the facts, the catalog or the configuration lets such a candidate through, and each such
+change wakes the policy driver. Before 0.12.101 each counted due: an awake instance whose only
+candidates were of these kinds never took its idle action, and an asleep one was woken for nothing,
+again at growing intervals (#486 ASLEEP-3's hold). The list is closed; due as before: a reserve hold
+without `amount_after` (its amount unknown: a reading may be what is missing), the shared run limits'
+waits (`heavy_scene_budget_deferred`, `policy_concurrent_runs_deferred`), `instance_already_selected`,
+`device_group_waiting` and `policy_chain_handover_waiting` (each ends with another run within
+minutes), and the fact refresh's waits for a reading (IDLE-1: a task waiting for a reading wakes the
+instance for it). #455 RR3e fix round 1 (since 0.12.104; register §1.560): but a producer held as
+not positive (`policy_benefit_nonpositive` among its reasons) that waits for a reading of a pool a
+run left unread wakes nothing: its decision counts as one that ends in `policy_benefit_nonpositive`,
+and on an instance the idle action closed neither its fact refresh nor the reading of a list it
+waits on is given until the instance is awake for another reason.
+
+A Runtime start keeps an asleep instance asleep (#486 ASLEEP-1 fix round 1, ruling 5). The start
+restores the instance stopped with its wake (IDLE-1P above), withdraws its availability as for every
+device self-checked instance (`backend_selfcheck:unchecked`), and does not prepare it: its emulator
+is stopped, so the start's preparation could only fail and take the instance into the unavailable
+instances the probes take up, which are not asleep. So after the start it is asleep with its wake,
+judged as available, never selected, and woken for the task that would be selected, as before the
+start; its wake's configured start prepares it.
+
+What is known and not changed here (#486 ASLEEP-1 fix round 1, ruling 3): a task whose trigger has
+not come when the plan sets the wake, and whose budget will still be spent at that time, wakes an
+asleep instance at its trigger's time for nothing (the plan reads the later positions as of the
+evaluation, not as of the trigger's time); the rule below then keeps the emulator running until a
+scheduled run is admitted on the instance (since 0.12.79 for the wake's hold at most, #486
+ASLEEP-3), and `instance_idle_stop_withheld` says so. A later slice
+lets the plan read the later positions as of the trigger's time.
+
+A wake that started the emulator must be answered (#486 ASLEEP-1, ruling 6; the bound on what the
+rule above does not foresee). After an idle wake whose configured start started the instance's
+emulator (the autostart claim drove its Start; one that found the emulator running started
+nothing), the idle check does not stop that emulator again until a scheduled task's run has been
+admitted on the instance since the wake (its admission counts, whatever follows: a run admitted and
+then refused or failed answers the wake; since 0.12.79 the admission of the instance's fact
+refresh reading does not, #486 ASLEEP-3 fix round 2, ruling 2): under `auto` the tier stops at `close_app` (a rest and `close_app` as before), under
+`stop_emulator` nothing is taken. The first check that would otherwise have
+stopped it records one `instance_idle_stop_withheld` warning for that wake (`operation`
+`check_idle_instances`; `alias`, `idle_action` `stop_emulator`, `idle_wake_cause`, `task_id` with
+`task_due`, `at_unix_ms` when the wake was queued, and since 0.12.79 `next_eligible_unix_ms` when
+its hold ends; a `device_state_observed` record under the instance and the same report line). The
+status has no idle row, so nothing else says it. The memory is the idle planner's and in memory
+only: a scheduled task's run admitted on the instance after the wake, a Runtime start and another
+`idle` configuration of the instance end it (a catalog's activation did too until 0.12.79, #486
+ASLEEP-3 fix round 2, ruling 1), and (#486 ASLEEP-3) its hold's end lets the action be taken again
+("The withheld action expires by itself" below). No key is added.
+
+A wake that started the application must be answered too (#486 ASLEEP-2, ruling 3). After an idle
+wake after `close_app` whose startup package ran to its end (a package that failed, or never got
+the key, started nothing and binds nothing), the idle check does not close that application again
+until a scheduled run has been admitted on the instance since the wake (the same admission as
+above): under `auto` the tier stops at the rest at home (taken once per idle stretch, as always),
+under `close_app` nothing is taken. The first check that would otherwise have closed it records
+the one `instance_idle_stop_withheld` of that wake, as above, with `idle_action` `close_app`. The
+same things end it. A wake after `stop_emulator` is bound by its configured start alone, as
+above: the startup package it hands the key to binds nothing more.
+
+A Runtime start keeps an instance its idle action holds closed asleep (#486 ASLEEP-2, ruling 4).
+`host.idle_state` already keeps it (its row `close_app` with its wake), and the start restores it
+closed with that wake (IDLE-1P above). Unlike a stopped emulator it is prepared as every instance
+is, before the start's first evaluation: its emulator runs, so its self-check passes and its
+availability comes back, and from that evaluation on it is asleep with its wake. One whose
+restored pause the start leaves unprepared stays unavailable, and so not asleep, until the resume's
+reconnect proves it again; under that pause its candidates count as held back with no time (#484
+fix round 2 above). Nothing is added for the start, and the memory of ruling 3 is not kept across
+it.
+
+The withheld action expires by itself (#486 ASLEEP-3, since 0.12.79,
+[v012-register.md](v012-register.md) §1.512, the coordinator's ruling 1; production v0.12.78 on
+11-22: a wake for a task its pack's closed schedule held back started an emulator, and with no
+scheduled run admitted the stop stayed withheld with no end). The two rules above withhold the
+action for a hold, counted from the first check that withholds it: the larger of twice the wake
+lead in effect of the action the wake brought the instance back from
+(`idle.stop_emulator_wake_lead_ms` or `idle.close_app_wake_lead_ms`) and 10 minutes, doubled for
+each consecutive unanswered wake of the instance before it (a wake that started what it woke,
+none answered since), at most two hours (fix round 1, ruling 2: a floor and a cap that no setting
+moves, a lead of 0 included): with a lead of 5 minutes or less 10, 20, 40, 80, then 120 minutes.
+Once the hold has passed (strictly
+after its end), the check takes the action as if no wake had been, recorded as every action
+(`instance_idle_action`). The one `instance_idle_stop_withheld` of the wake names the hold's end
+(`next_eligible_unix_ms`). What answers the wake (the admission of a scheduled task's run on the
+instance, another `idle` configuration) ends the streak, so the next wake's hold is the first
+again; a Runtime start forgets the streak with the rest of that memory. Fix round 2 (rulings 1
+and 2): a catalog's activation answers nothing and clears neither the hold nor the streak (the
+resource side's placements activate a catalog several times an hour), and neither does the
+admission of the instance's fact refresh reading (the reading an awake instance refreshes after a
+wake whose task was not dispatched). No key is added. So a loop of closing and waking, whatever a
+plan gets wrong and however often catalogs are activated and readings run, waits at least one
+hold each round, whatever the lead: four stops and four wakes in its first two hours, then one
+every two hours. Only a scheduled task's run admitted on the instance starts the doubling over.
+
+A later position that names no time makes no task due for the idle plan (#486 ASLEEP-3, ruling 3
+and its fix round 1; the production case above). On an instance whose idle action can put it to
+sleep, awake or asleep, and under no hold of positions 1 or 2, a candidate that a later position
+of the order of the deferrals defers with no time of its own (a suspended package, a closed pack
+schedule's row with no end, Workflow #500 SV-2's value set on the application that excludes the
+task's rule (position 5a, since 0.12.81), an owed rerun's pacing, a remedy round, an availability
+denial with no
+release; the quiet before a blackout always names its time) counts for the idle plan as held back by a later position that
+names no time, as #484's look ahead counts it behind a hold: not due, no wake of its own
+(`PolicyHost::evaluate`, `hold_back_untimed`). "An eligible decision with no wake of its own is
+due" stays for what it was made for, a hold of the instance itself (positions 1 and 2: a pause, a
+held key or claim). Before, the plan counted such a decision due: it woke a sleeping instance for a
+task the next evaluation held back again, and it kept an awake one from its action for as long as
+the gate stood (packs the resource side holds closed would have kept every instance awake). Once
+such a gate opens, the evaluation lets the candidate through: on an awake instance it is selected,
+on an asleep one it is the task the instance is woken for (`instance_asleep_wake_due`). The
+decision, its reason and wake, and the not-run explanation are the evaluation's as before; an
+instance's entry block (position 4b) still counts its candidates due, as ASLEEP-1 settled; an
+instance whose idle action is `none`, or one it cannot take, plans as before.
+
+So does the candidate before its time (#486 ASLEEP-4, since 0.12.82, the coordinator's rulings 1 to 3
+of 11-23; [v012-register.md](v012-register.md) §1.520). Production 0.12.81 on 11-23: an instance
+under `stop_emulator`, asleep since 00:07, was woken at 03:34:40 (`planned_time_reached`) for a
+reading task whose trigger turned true at 03:39:40; at that time its pack schedule, closed with no
+end, held the task back, nothing was admitted, and the emulator was stopped again at 03:49:50. While
+the task waited for its trigger, the plan took the trigger's time. Now, on the same instances, a
+decision whose own wake is a time that has not come (its trigger's next time, a cooldown's end, a
+time-bound position's release) gives the idle plan no wake when a position of the list above would
+hold the candidate back once that time has come: the plan asks each of them (the package's
+suspension without its lift check, the pack schedule's row, the value set on the application or the
+rule's value the package refuses, an owed rerun's pacing, a remedy round) for the candidate as if
+its earlier position had let it through, through the reader the evaluation asks for an eligible
+candidate, and judges the answers as above (`PolicyHost::evaluate`, `names_no_time`,
+`hold_back_with_no_time`). It reads only what the time that has not come does not decide: not the
+availability (budgets, the activity window and interval, a backoff, a task's pause: the admission
+preview judges them on the dispatch the evaluation builds for an eligible candidate), no benefit
+gate, no pool line, no no-progress guard. Where it cannot tell, the candidate keeps its wake, a
+failure said in the daemon's log as #484's look ahead says its own. The decision keeps its own wake,
+so the evaluation still runs at that time and judges the candidate again: a position that opened
+meanwhile without a fact (a repaired package, whose suspension the lift check lifts when the
+candidate reaches it) costs the instance its lead, never the task. A position opened by a fact (a
+pack schedule's edit, a value set or cleared) wakes the policy driver (`FactsChanged`), whose plan
+takes the candidate's time again, or names it the task the instance is woken for once it is
+eligible; nothing of that path changed. An awake instance with such a candidate is not kept from
+its action by that time. What wakes an instance for a task that is due, the hold of a withheld
+action and its lengths, a regenerating pool's `task_due` and an instance whose idle action is
+`none` are as before.
+
+When the policy driver looks again for an asleep instance (#486 ASLEEP-5, since 0.12.83,
+[v012-register.md](v012-register.md) §1.524; [scheduling/README.md](scheduling/README.md), "An
+asleep instance"): the task it is woken for names no wake in the evaluation, and after each
+evaluated cycle's idle check the host names, beside the evaluation's own wake, the earliest time
+the plan of an instance that check left closed or stopped, owing its wake, holds that instance's
+tasks back to, when its plan counts no task due and that time has not come; none otherwise. A
+wake queued, an action under way and a wake a pause holds name none: the end of each claim hands
+the key back and raises the host's business notification, and the lease sweep's check wakes a
+held wake once the pause no longer holds it. Before, the task's wake was the evaluation's time, so
+the driver evaluated again at once whenever the plan did not wake the instance. Nothing the idle
+plan decides changes, and no key is added.
+
+An instance asleep after `stop_emulator` whose emulator runs is awake (#503 IDLE-AWAKE, since
+0.12.113; production 0.12.111 on 12-01: a person started such an emulator through the Runtime, and
+the planned wake hours later ran the startup package against the open game as a cold start, which
+failed). When the idle check finds such an instance, its wake not owed to the start, with its
+emulator on and its endpoint bound in the Runtime's own registry, and the Runtime knows that
+emulator stopped in this sleep (the idle action's own stop, which leaves the endpoint pending, or an
+earlier check that read it not running), it turns it awake instead of judging its wake: no wake and
+no startup package are queued, under a pause too, one `instance_idle_action` says so (`operation`
+`check_idle_instances`, `idle_action` `stop_emulator`, `idle_wake_cause` `emulator_running`,
+`at_unix_ms` the wake dropped), its row leaves `host.idle_state`, and its next action waits for a
+plan made after that check and comes with a wake of its own. A wake the start owes, an emulator
+started outside the Runtime (its endpoint stays pending, or a start restores the sleep with it
+already running and no check reads it stopped) and a closed application are as before.
+
+At a start (#486 ASLEEP-3, ruling 3), the wake of a restored instance obeys the same judgement as
+a wake from sleep. A wake the start owes (an instance restored woken whose startup package had not
+run, or one restored closed because the start could not use a record) no longer comes at the
+start's time or the time it was woken: it waits for the start's first plan (a check with no
+evaluated cycle yet wakes nothing) and comes, as a sleeping instance's, for a task the evaluation
+counts due, judged with every gate the dispatch applies, for a switched action, or at the plan's
+own time less the lead; the record still names the time the start owed it at until a check
+replaces it with the plan's wake. A reading alone never wakes it (fix round 1, ruling 1: IDLE-1P's
+rule for a sleeping instance holds at a start too), whatever readings wait: review N-1's wake at
+the start is gone. The known limit, accepted: an instance none of whose tasks can become
+selectable without a fresh reading (its only task waits for a status reading that expired, which
+waits for the wake) sleeps until a task with a real time (a clock, a cooldown's end) comes due. An
+instance restored so after `stop_emulator` whose emulator in fact runs (its
+emulator state on, its endpoint bound), for which no wake comes, gets the ordinary check's action
+instead, with no startup package first: when the plan lets an active instance's check take the
+action, its emulator is stopped with its wake from the plan, recorded as every action; when it
+does not (a task near, a pause), it stays closed, owing its wake. Its readings are left out of
+that judgement and of the check on the action's key (fix round 2, ruling 4): an instance for which
+only readings wait is stopped, not left running until a task with a real time comes due; an
+action not carried out on its key leaves it closed, owing its wake. A wake whose start then finds
+the emulator running still queues the startup package (review M-1 below). #486 ASLEEP-4 (since
+0.12.82, ruling 4): a start prepares no instance whose emulator its restored idle action holds
+stopped (ASLEEP-1), so it records no `instance_not_running` for it; neither does a self-check of
+such an instance, a person's, a placement's or a resume's reconnect, which answers the code as
+before ([emulator-control.md](emulator-control.md), "An instance asleep by its idle action").
+
+Each action and each wake is one `instance_idle_action` record (`operation` `run_idle_action`
+or `queue_idle_wake`, `idle_action` naming the action). A wake's record says why it came (#484
+IDLE-W2, since 0.12.75): `idle_wake_cause`, the first that holds of `task_due` (a task of the
+instance due that can be dispatched now; the record names it as `task_id`, a catalog task's id,
+nothing of an account), `action_changed` (the action in effect is no longer the one taken),
+`owed_at_start` (the start's owed wake: an instance restored woken, or with no usable record, since
+0.12.79 woken with the start's first plan at the plan's own time) and
+`planned_time_reached` (its planned time came). The value is optional on a pending code of the
+catalog, and a record without it reads as before. An instance whose action in effect cannot
 bring it back (its `instances[]` entry has no `startup_package`, or for `stop_emulator` no
 `start_emulator`) never acts, and the first idle check that finds it records one
 `instance_idle_action_unsupported` warning (`member` naming what the entry lacks, `operation`
@@ -1327,6 +1929,26 @@ the first policy cycle or lease sweep. A failed close or stop is recorded and go
 decision point (`contain_failure`, #419), so it fails only that instance's action: the instance is
 left as it is, no wake follows, its next due task goes through the normal path, and only a failure
 that is the Runtime's as a whole latches it.
+
+A stop that cannot stop the emulator (EMU-HANG, since 0.12.139; the coordinator's rulings of 12-06:
+an idle stop of a hung emulator failed at the vendor's readiness wait, the instance was used again
+and the stop sent again, round after round, until a person's restart ended the emulator's
+process). H1: a `stop_emulator` (relief's stop among them) whose readiness wait expired waits for
+the old emulator to exit as a restart's Stop does, ending the instance's one own emulator process
+at `emulator_control.restart_exit_wait_ms` while `emulator_control.end_unstoppable_instance` is true
+([emulator-control.md](emulator-control.md), "Restart"); once it reads stopped, the stop is done
+(`instance_idle_action`, the instance asleep owing its wake, which is a cold start). It ends nothing
+of an instance a scheduling pause or an operator's request has come to hold since the stop was sent
+(fix round 1, H6: the stop fails with `instance_process_problem` `instance_held`). H2: a
+`stop_emulator` not performed holds every idle action of the instance back, and relief's stop of
+it, for a hold counted from the end of that stop: the larger of twice
+`idle.stop_emulator_wake_lead_ms` and 10 minutes, doubled for each idle stop of the instance that
+failed in a row before it, at most two hours (with the factory lead 10, 20, 40, 80, then 120
+minutes; the same rule as the withheld action's hold above, no key). Strictly after the hold's end
+the check takes its action as before. The first check the hold holds back records
+`instance_idle_held_after_failed_stop` once (`idle_action` the action held back, `attempts` the
+idle stops that failed in a row, `next_eligible_unix_ms` the hold's end); the instance stays usable
+meanwhile, and only no Stop is sent. An idle stop done ends the streak; a Runtime start forgets it.
 
 Across a start (#405 IDLE-1P; on 10-27 a restart at 17:32 forgot a game closed since 14:35 and its
 17:54 wake, and its 18:01 task met the closed game): every change of the instances the action
@@ -1351,21 +1973,26 @@ record the last start that completed its settlement wrote (the anchor `host.cont
 named before this start), as the scheduling pauses are restored and before any instance is
 prepared, and records them again under its own anchor: each comes back
 idle, owing its wake, which the start's first idle check queues when its time has passed or a plan
-shows a task due, so an instance restarted within its wake lead is brought back at once, and a
-woken one whose startup package had not run is woken again at once. An action in flight at the
-stop counts as done. After an earlier start that kept no record, with a record another start wrote
+shows a task due, so an instance restarted within its wake lead is brought back at once; a woken
+one whose startup package had not run owes its wake to the start, which since 0.12.79 (#486
+ASLEEP-3, "At a start" above) comes with the start's first plan as a sleeping instance's. An action
+in flight at the stop counts as done. After an earlier start that kept no record, with a record another start wrote
 (a start that kept none ran in between, such as a rollback's older build, whose idle action was not
 recorded), or with a record of another shape (`invalid_runtime_state_fact`, operation
 `restore_idle_state`, recorded, and the start goes on; a record a build before 0.12.25 wrote under
 its owner epoch is one), the start does not know what the action left: every instance whose action in effect
 could have run on it (its startup package, and for `stop_emulator` its emulator start) counts as
-closed, never as open, and owes its wake at the start's time (review N-1): the start's first idle
-check wakes it once, its startup package waits behind a scheduling pause or an install hold as
-after every wake (for `stop_emulator` after its configured emulator start, which no global pause
-holds; since 0.12.34 the instance's own pause holds the wake itself, PAUSE-AUTO above,
-[emulator-control.md](emulator-control.md)), and the next plan
-closes it again with its proper wake. So an instance whose only work waits for a status reading
-that expired meanwhile is not left closed with no wake. The configured emulator start at daemon
+closed, never as open, and owes its wake to the start (review N-1; its row names the start's
+time): since 0.12.79 (#486 ASLEEP-3, "At a start" above) the start's first plan wakes it as it
+wakes a sleeping instance, and one whose emulator in fact runs after `stop_emulator` gets the
+ordinary check's action when no wake comes. Woken, its startup package waits behind a scheduling
+pause or an install hold as after every wake (for `stop_emulator` after its configured emulator
+start; since 0.12.34 the instance's own pause holds the wake itself, PAUSE-AUTO above, and since
+0.12.72 the global pause does too, PG-1, [emulator-control.md](emulator-control.md)), and the next
+plan closes it again with its proper wake. Since 0.12.79 (fix round 1, ruling 1) an instance whose
+only work waits for a status reading that expired meanwhile is no longer woken at the start for
+that reading: it sleeps until a task with a real time comes due (the known limit, "At a start"
+above). The configured emulator start at daemon
 start leaves an emulator the action holds stopped to its wake.
 
 The scheduler's fact refresh on a closed instance (#405 IDLE-1P): its recognition maintenance
@@ -1729,7 +2356,8 @@ before. An instance turned on by an instruction takes its turn after those the f
 (the configured ones in configuration order, then the others by alias).
 
 **Pauses (Alice's ruling 117 A).** While the instance's own scheduling pause holds it, in any
-stage, no automatic start launches its emulator, whatever the key says, and the pause is asked
+stage, or (#480 PG-1, since 0.12.72) the global pause does, no automatic start launches its
+emulator, whatever the key says, and the pause is asked
 again on every claim's key just before the Start (PAUSE-AUTO, `automatic_start_hold`, the one
 place R-7b extends with the player hold; [emulator-control.md](emulator-control.md), "Pauses
 (PAUSE-AUTO)"). An explicit emulator control (a person, an agent, Lab) asks neither.
@@ -1776,7 +2404,8 @@ switch cooldown is MAPP-2's, not built yet):
 - **Until the slice "order within one device"**, every group of several is refused at assembly
   (`device_group_config_invalid`, `config_key` `device_group`, `several_members_unsupported`;
   MAPP-1), after the rules above; a group of one is accepted
-  ([device-group.md](device-group.md), "The configuration form" and "Release").
+  ([device-group.md](device-group.md), "The configuration form" and "Release"), and (Workflow #479
+  G7, since 0.12.116) so is a group of handsets all bound to one iOS device.
 - **The switch cooldown** (MAPP-2): `scheduling.device_group.switch_failure_cooldown_ms`
   (proposed), milliseconds `1..=3600000`, default `300000`, a member of the `scheduling` section
   (planned: it comes with MAPP-2 and takes the next free revision of `actingd-config`; 0.12.56
@@ -1814,7 +2443,14 @@ may stay in the file after a person resumed the instance. An instance a pause of
 holds at that start keeps that pause; the member is applied when that pause is released, which
 holds the instance with `instance.added` instead (fix 1). An instance id removed from the
 configuration loses its row at the next record of the fact, so if it comes back with the member it
-is held again.
+is held again. Workflow #513 B1-1b: an instance added while the Runtime runs
+(`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md)) is seen first by that apply,
+which holds it so and records its row as the start does; the apply refuses an added entry the rule
+would not hold (`unsupported_change`). Workflow #513 B1-3a: an instance removed while the Runtime
+runs keeps its row, as across a start of the file without it, until the fact's next record drops
+it; the apply does not record the fact again (the coordinator's ruling 76), only forgets the
+rule's memory of the id: recording it again would make a start after a removal that stopped
+halfway differ from a start after the completed one.
 
 - **The key** is a row of the key table (`instance::ROWS`, `START_PAUSED`): boolean, no default
   (no row for an entry that does not name it), `NotSettable::ReadAtAssembly`, console tier
@@ -1841,12 +2477,223 @@ is held again.
 - **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
   member before going back below 0.12.60.
 
+## Template allowance (#479 TPL-ALLOW, since 0.12.116)
+
+`instance.<instance id>.execution.template_allowance_milli`, in the file the `instances[]` entry's
+member `execution.template_allowance_milli` (`actingd-config` revision 40,
+[component-interfaces.md](component-interfaces.md)): the instance's template score allowance, in
+thousandths of a normalized score. A package's templates and thresholds are recorded on frames of
+its base; a device whose frames are brought to the base by a pure scale scores the same element a
+few thousandths lower, so a threshold set tight to the base fails there. The allowance is that
+device's measure, which a person or the resource side sets; the Runtime never derives one from a
+frame's size, and no package changes.
+
+- **The key** is a row of the key table (`execution::INSTANCE_TEMPLATE_ALLOWANCE_ROW`): integer,
+  range `0..=80`, the schema's only bound; no default row (an instance whose entry names none and
+  no instruction sets has none, 0), settable (an instruction sets it over no base, and clearing it
+  leaves none), no section key, console tier `hidden`. A value outside the range is
+  `config_value_invalid` (`out_of_range`, `range_min` 0 and `range_max` 80) for the key, another
+  type `wrong_type`, at a start, in check-config and in an instruction. A configuration without it
+  renders the rows, and `config.parameters` records the facts, it rendered and recorded before; the
+  instance's row in `config` (`ac_config`) shows the allowance in effect, and an instance without a
+  row has none.
+- **What it changes.** The host reads it whenever it prepares a package or an observation for the
+  instance (a run's package, its prerequisite and recovery layers, a standard pack's feature,
+  handler and navigation packages, a recovery ladder's packages, a Lab operation and a live
+  observation), so an instruction takes effect at the instance's next run. Every template
+  comparison of the instance's frames then takes one bar, the declared threshold less the
+  allowance, never below 0 (`TemplateAllowance::bar`): a page's `required`, `any_of`, `optional`
+  and `forbidden` targets, a check's members, an operation's guard (`verify_template`, a check, a
+  located text's anchor), an `expect_after`'s targets, the waits and the scans: a candidate
+  layout's anchor, its features read at an offset and its pool's colour verdicts, and the anchor of
+  a relative OCR region. A forbidden mark that reaches only the lowered bar counts as present, as
+  the same element on such a frame scores low either way. Colour, OCR, NN, colour digest and frame
+  change are no template comparisons and keep their own limits, as do an identity mapping's own
+  `minimum_score_milli` and margins over a pool's scores.
+- **Evidence.** A template evaluation under an allowance above 0 carries `allowance`
+  `{allowance_milli, reached}`, `reached` `threshold` (the declared threshold reached), `allowance`
+  (only the lowered bar: a required mark seen, a forbidden mark counted present, by the allowance
+  alone) or `neither`; its `threshold` stays the declared one. The task diagnostics' template row
+  and an OCR anchor's evidence carry it ([task-diagnostic-stream.md](task-diagnostic-stream.md);
+  `ledger` revision 12); without an allowance no record changes.
+- **Offline.** `actinglab detect-page` and `layout probe` (MCP `ac_detect_page`,
+  `ac_layout_probe`) take `--template-allowance-milli <n>`, the same allowance, so a saved frame of
+  the instance answers what its runs see; their answers mark a comparison made under it the same
+  way (`template.allowance`, a probed mark's `allowance`). #479 TPL-OFFLINE (0.12.120): so do
+  `recognize`, `current-page`, `is-visible`, `tap-target` and `navigate`, and the `--scene` paths
+  of `observe`, `do`, `ensure` and `wait` (MCP members `template_allowance_milli`; a `--capture`
+  path refuses it, `conflicting`), each judging by the evaluator's own rule a run takes. The value
+  is held to this key's range (`validation_failed`, `out_of_range` with `range_min` and
+  `range_max`), and an answer given it carries `template_allowance_milli`; without it every answer
+  is as before.
+- **Live.** #479 TPL-LIVE (0.12.121): the Lab's forms that take an instance's frames through the
+  Runtime and judge its templates on the Lab's side, `do --capture --dry-run`, `ensure --capture`
+  (planned or pressed), `wait --capture` and `recover --capture`, and their MCP tools, judge under
+  the instance's allowance in effect, the value its runs are prepared with: read from the Runtime
+  (`Status` for the instance's id, `RuntimeFactSnapshot` for its row of this key in
+  `config.parameters.instance`, an instruction's value included) by the configuration's own
+  reading, and taken by the evaluator's own rule. An answer judged under an
+  allowance above 0 carries `template_allowance_milli`, and its template evaluations `allowance`;
+  with none every answer is as before. An allowance that cannot be read refuses the form before
+  anything is captured, never judging without it: `instance_not_found` for an alias the Runtime
+  has not registered, `invalid_fact_snapshot_record` for a fact that does not read back,
+  `config_value_invalid` for a value the key does not take, a Runtime that does not answer as for
+  every Runtime-backed Lab command. `--template-allowance-milli` beside `--capture` stays refused
+  (`conflicting`): a live form takes only the instance's own. `observe --capture`, `do --capture`
+  and `do --operation` are judged by the Runtime itself, under the same allowance.
+- **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
+  members): remove the member before going back below 0.12.116.
+
+## An instance's display layout (Workflow #392 DA-2b-B, since 0.12.123)
+
+An instance may carry its own display layout rule, the mapping side of a game's
+`display-layout.json` ([display-adapter.md](display-adapter.md), section 2), for a game whose root
+declares none (`actingd-config` revision 42, [component-interfaces.md](component-interfaces.md)).
+In the file it is the `instances[]` entry's member `display_layout`, written as the game file
+writes it:
+
+```json
+{"instance_id": "...", "display_layout": {"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"}}
+```
+
+- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`), per instance
+  only: `instance.<instance id>.display_layout.scale.by` (`height` or `width`),
+  `instance.<instance id>.display_layout.scale.area` and
+  `instance.<instance id>.display_layout.anchor_area` (`screen` or `safe_area`). No default row
+  and no section key: an instance whose entry names none and that no instruction sets has no rule,
+  and a configuration without it renders the rows it rendered before. Settable: an instruction
+  sets them over no base. The three come together or not at all: one or two alone is
+  `config_value_invalid` (`section_check`) for the first one missing, at a start, in check-config
+  and in an instruction (an instruction sets or clears the three in one request); a word outside a
+  key's list is `out_of_range`, another type `wrong_type`. Console tier `hidden`.
+- **What it changes.** The host reads the rule in effect each time it prepares a run for the
+  instance (its package and every layer of it, and a ladder's comparison of a frame with its entry
+  pages), so an instruction takes effect at the instance's next run (fix round 1: a run the
+  scheduler dispatches, a direct run, a package the host starts and a ladder's comparison all settle
+  it in the one place a run's preparation reads its game root). A game root that holds its own
+  `display-layout.json` decides for its runs, and the instance's rule is not read and nothing warns
+  that it was passed over (the run's record names the game's rule); without one the
+  instance's rule is the run's declaration, its `scale` and `anchor_area` as written (no nearest
+  correction, which no map reads); with neither, a run maps as before: the identity, a pure scale
+  (within a pixel of the base's shape, F-3b) or `layout_undeclared`. A rule that measures on the
+  safe area takes the instance's declared insets ([display-adapter.md](display-adapter.md),
+  section 9) as a game's does, and is refused as a game's is without them.
+- **What a run records.** The run's `task.geometry_observed` records name the map and the rule it
+  was built by (`display_map`: `scale_by`, `scale_area`, `anchor_area`, `declared` true), as for a
+  game's rule; the record does not say whether the rule was the game's or the instance's (that
+  needs a member the `ledger` interface does not have; the configuration in effect says it).
+- **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
+  member before going back below 0.12.123.
+
+## Template variants (Workflow #392 DA-V, since 0.12.138)
+
+`instance.<instance id>.execution.template_variants`, in the file the `instances[]` entry's member
+`execution.template_variants` (`actingd-config` revision 47,
+[component-interfaces.md](component-interfaces.md)): the template variants the instance reads, in
+order, the names under which a package carries another image of its templates
+([package-reference.md](package-reference.md), "Template variants"). A person or the resource
+side names them; the Runtime derives none from a device.
+
+```json
+{"instance_id": "...", "execution": {"template_variants": ["phone_a"]}}
+```
+
+- **The key** is a row of the key table (`execution::INSTANCE_TEMPLATE_VARIANTS_ROW`): a list of 1
+  to 4 variant names (`[a-z0-9_-]`, 1 to 32 bytes, not starting with `-`), none twice, in order; no
+  default row (an instance whose entry names none and no instruction sets has none), settable (an
+  instruction sets it over no base, and clearing it leaves none), no section key, console tier
+  `hidden`. A value that is no list, or an item that is no string, is `config_value_invalid`
+  (`wrong_type`) for the key; an empty list (write nothing instead), more than four names or a name
+  that breaks the rule `out_of_range`; a name written twice `duplicate_id`; at a start, in
+  check-config and in an instruction.
+- **What it changes.** The host reads it with the template allowance, whenever it prepares a
+  package or an observation for the instance (the same places "Template allowance" lists), so an
+  instruction takes effect at the instance's next preparation. Each template of the package is
+  read from the first variant, in the order written, under which the package holds an image of
+  it, and otherwise from its own path; a template no variant holds is read as before. Its rules,
+  thresholds, regions and clicks are the package's, unchanged. An instance without the key reads
+  every template as before, byte for byte.
+- **Offline** (Workflow #392 V5b, 0.12.139). The Lab's readings of a saved frame take
+  `--template-variants <name>[,<name>...]` (MCP member `template_variants`), the variants of the
+  instance whose frame it is, held to this key's rule (`validation_failed`: `out_of_range` with
+  `range_min` and `range_max` for more than four names, `not_recognised` for a name off the rule,
+  `repeated` for one written twice, `value_missing`): `recognize`, `detect-page`, `current-page`,
+  `is-visible`, `tap-target`, `navigate` and `layout probe`, and the `--scene` paths of `observe`,
+  `do`, `ensure` and `wait` (a `--capture` path refuses it, `conflicting`). The package is read as
+  it is prepared for such an instance, each template by the same choice (the layout probe searches
+  with the image so chosen), and an answer given the option carries `template_variants`, the names
+  given; without it every answer is as before.
+- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
+  run's admitted content hash say which image each template was read from.
+- **Live.** Workflow #392 (0.12.139; the coordinator's rulings of 12-06, item 9): the Lab's forms of
+  "Template allowance", "Live" (`do --capture --dry-run`, `ensure --capture`, `wait --capture`,
+  `recover --capture`, and their MCP tools) read the instance's variants in effect from the same
+  reads as its allowance (its row of this key in `config.parameters.instance`, by the
+  configuration's own reading) and read each template for them as the host does (a loose pack of
+  `recover` below its `--pack-root`). Without the row (an instance that names none, or a Runtime
+  before 0.12.138, which renders none) every answer is as before; a row that does not read back
+  refuses the form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
+  `config_value_invalid` with the key and its problem), before anything is captured.
+- **Older Runtimes** refuse a file that names it (the entry's `execution` member denies unknown
+  members): remove the member before going back below 0.12.138.
+
+## A second comparison on a resampled frame (Workflow #392 RM-1, since 0.12.141)
+
+`execution.smoothed_retry.enabled`, in the file the `execution` section's member
+`smoothed_retry.enabled` (`actingd-config` revision 48,
+[component-interfaces.md](component-interfaces.md)): whether a template that did not reach its bar
+on a frame the display adapter's frame gate resampled is compared once more, both sides smoothed
+([display-adapter.md](display-adapter.md), section 8, "A second comparison on a resampled frame";
+the coordinator's rulings of 12-06).
+
+```json
+{"execution": {"smoothed_retry": {"enabled": true}}}
+```
+
+- **The key** is a row of the key table (`execution::ROWS`, `SMOOTHED_RETRY_ENABLED`): boolean,
+  default `false` from the defaults file (fix round 1, the coordinator's ruling of 12-06, item
+  20), settable, host-wide only (no per-instance form), console tier `hidden`. Another type is
+  `config_value_invalid` (`wrong_type`) at a start, in check-config and in an instruction.
+  `config.parameters.execution` records its row. So a Runtime of 0.12.141 judges every frame as
+  before until the key is set `true`, by the file or by an instruction while it runs.
+- **Why two defaults.** The second comparison lifts every score near its bar, a similar template
+  that differs from the shown one only in a detail too, so the Runtime compares once until the
+  frames it is meant for have been checked: the Lab's offline readings of saved frames, whose
+  evaluator compares a second time by default, are that check (each match found so carries
+  `smoothed`), and the key is turned on once they show only the right marks.
+- **What it changes.** The host reads it with an instance's template allowance and variants,
+  whenever it prepares a package or an observation (the places "Template allowance" lists), so an
+  instruction takes effect at the next preparation. On, a template target of a package that
+  compares by `ccoeff_normed` none of whose candidates reached its bar in gray on a resampled frame
+  is compared once more; off, every frame is judged as before 0.12.141, byte for byte. A package
+  that compares by `ccorr_normed` (one that declares no metric) and a frame of the base's size are
+  judged as before either way (fix round 1, the coordinator's ruling of 12-06, item 11). A
+  template the instance reads from one of its variants ("Template variants" above) is compared
+  once, as with the switch off, its region not widened (Workflow #392 RM-1b); one read at its own
+  path is compared a second time. No package, threshold or allowance changes.
+- **Records.** A match found by the second comparison carries `smoothed`
+  `{sigma_milli, scale_milli, dx, dy}` on its template evaluation (the task diagnostics' template
+  row, `ledger` revision 13, [task-diagnostic-stream.md](task-diagnostic-stream.md); a Lab answer's
+  template evaluation); no other record changes.
+- **Live.** The Lab's forms of "Template allowance", "Live" read the switch in effect from the same
+  `RuntimeFactSnapshot`, its row in `config.parameters.execution`, by the configuration's own
+  reading, and judge by it as the instance's runs do. A Runtime before 0.12.141 renders no row, and
+  the switch is then off, as that Runtime compares once. A row that does not read back refuses the
+  form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
+  `config_value_invalid` with the key and its problem), before anything is captured. The offline
+  readings of a saved frame larger than the base compare a second time, the evaluator's own
+  default, whatever the key says ("Why two defaults" above).
+- **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
+  going back.
+- **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
+  member before going back below 0.12.141.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |
 |---|---|---|
 | `config.subsystems` | unchanged; Workflow #384 D2-S2 adds the row `recognition_packages` when the configuration binds a recognition package: enabled when the start kept one, with one `note` link of `fact_reader_binding_ignored` per binding it runs without; SCH-M CF-1 adds the always-on row `condition_edges` (the catalog edge members, [actingd-check-config.md](actingd-check-config.md)); SCH-M CF-2 adds the always-on row `resource_reading_time` (completion-time readings, [actingd-check-config.md](actingd-check-config.md)); #386 CF-4 adds the always-on row `fact_reference` (a `fact` predicate that compares with another fact plus an offset, [actingd-check-config.md](actingd-check-config.md)); #386 CF-5 adds the always-on row `pool_fact_reference` (a pool's capacity and a `resource_projection`'s value read from a fact, [actingd-check-config.md](actingd-check-config.md)); SS-2h adds the always-on row `pool_lines` (a pool's stop line and hard line, and the capped spending order, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1a adds the always-on row `benefit_fixed_value` (a task's fixed value, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1c adds the always-on row `pool_trigger_line` (a pool's trigger line, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1f1 adds the always-on row `consumption_fact` (a `consumes` entry's `amount` read from a fact with a fallback, [actingd-check-config.md](actingd-check-config.md)); Workflow #437 ORD-1a adds the always-on row `queue_wait` (a task's `max_queue_wait_ms`, [actingd-check-config.md](actingd-check-config.md)); Workflow #411 P19 adds the always-on row `reset_exclusions` (a timeline event's `excludes_fact_prefixes`, and a reset keeps a task's own last result, [actingd-check-config.md](actingd-check-config.md)); SCH-M ED-2 adds the always-on row `expected_runtime` (the run-duration samples and E, [actingd-check-config.md](actingd-check-config.md)); SS-5 adds the always-on row `fact_unknown_probe` (a `fact` predicate's `on_unknown: probe`, [actingd-check-config.md](actingd-check-config.md)) | at start |
-| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start |
+| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start; Workflow #513 B1-1b: also at each applied change of one instance, the applied file's (a Runtime started from an installation's selection applies none, so an applied change records no `config_generation`) |
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
 | `config.catalog_provenance` (#428 SCHED-C1b, register §1.299, since 0.12.53) | who wrote the values of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): one count row `{game, kind, origin, count}` per game, kind (`fixed_value`: a judged rule's fixed value; `valuation`: a pool's declared valuation block) and origin (`pack`: no origin member; `model`: the origin member `"model"`) that has at least one value (`count` an integer), in the order game, kind, origin; then one id row `{game, kind, origin, id}` per rule or pool, `id` its id in that game's `schedule.json`, in the same order and each list in file order; at most 256 rows, never cut silently, as `config.catalog_warnings`: the id rows are cut first, then the count rows, and the last row `{counts_omitted, ids_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a fixed value or a declared valuation; no record of its own | by the scheduler workbench where and when it records `config.catalog_warnings` (also after a composition whose rules digest is the active one's, so when only an origin changed), only when it changed; recorded empty once the active generation has none |

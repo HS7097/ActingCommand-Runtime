@@ -28,7 +28,9 @@ use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 use zip::{ZipWriter, write::FileOptions};
 
-const WIDTH: u32 = 4;
+// Workflow #479 IOS-BLACK fix round 1: the fixture's package, frames and agreement are shared with
+// `gate_479_ios_black` (`pub(in crate::contained_task)`).
+pub(in crate::contained_task) const WIDTH: u32 = 4;
 const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PAGES: [(&str, [u8; 3]); 2] = [("home", [255, 0, 0]), ("terminal", [0, 0, 255])];
 const READY_AT: &str = "resource.neutral.ready.slot";
@@ -37,12 +39,12 @@ const READY_AT: &str = "resource.neutral.ready.slot";
 const FIRST_CAPTURE_MS: u64 = 1_700_000_000_000;
 const READY_MS: u64 = FIRST_CAPTURE_MS + 3_900_000 + 400;
 // The mark's agreement: three frames 1000 ms apart, so its tolerance is 2 × 1000 + 1000 ms.
-const FRAMES: u64 = 3;
-const INTERVAL_MS: u64 = 1_000;
+pub(in crate::contained_task) const FRAMES: u64 = 3;
+pub(in crate::contained_task) const INTERVAL_MS: u64 = 1_000;
 // A misread of one digit: the frame shows three minutes more than the time left.
 const MISREAD_S: u64 = 180;
 
-fn colour(page: &str) -> [u8; 3] {
+pub(in crate::contained_task) fn colour(page: &str) -> [u8; 3] {
     PAGES
         .iter()
         .find(|(name, _)| *name == page)
@@ -324,7 +326,7 @@ fn control(max_steps: Option<usize>) -> Value {
 
 // The countdown mark on `terminal`, its value declared as `value`; with `agreement`, the mark's
 // agreement.
-fn countdown_mark(value: Value, agreement: Option<Value>) -> Value {
+pub(in crate::contained_task) fn countdown_mark(value: Value, agreement: Option<Value>) -> Value {
     let mut mark = json!({
         "id": "slot", "fact_key": READY_AT, "page_id": "terminal",
         "target_id": "count/countdown", "trim": "whitespace_v1", "value": value,
@@ -337,12 +339,12 @@ fn countdown_mark(value: Value, agreement: Option<Value>) -> Value {
 }
 
 // A completion time read as a countdown, with `format`.
-fn timestamp_value(format: &str) -> Value {
+pub(in crate::contained_task) fn timestamp_value(format: &str) -> Value {
     json!({"type": "timestamp_ms", "format": format, "base": "observation"})
 }
 
 // The page-graph task: one tap `open` from its entry page `home` to `terminal`, with `marks`.
-fn open_task(marks: Vec<Value>) -> Value {
+pub(in crate::contained_task) fn open_task(marks: Vec<Value>) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -363,7 +365,7 @@ fn open_task(marks: Vec<Value>) -> Value {
     })
 }
 
-fn prepared(program: Value) -> PreparedContainedTask {
+pub(in crate::contained_task) fn prepared(program: Value) -> PreparedContainedTask {
     let control: TaskControl = serde_json::from_value(control(None)).expect("task control");
     let program: TaskProgram = serde_json::from_value(program).expect("task program");
     let evaluator = RecognitionEvaluator::with_vision_provider(

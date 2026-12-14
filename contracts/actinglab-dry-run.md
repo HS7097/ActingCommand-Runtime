@@ -58,7 +58,7 @@ An entry the declaration table does not list is `no_effect` when its status is `
 | `offline_device_scope_forbidden` | 2 | `package dry-run`, `replay` | none |
 | `resource_production_retired` | 2 | `package build-task/build-pack`, `resource convert`, `record build-task/promote/publish`, including `session record` aliases | none; unconditional retirement refusal |
 | `validation_failed` | 2 | `scheduling compile`, `scheduling timeline` | none |
-| `record_flag_unsupported` | 2 | `observe --capture --record`, `do --capture --record`, `session app --record`, `session instance app --record` | none |
+| `record_flag_unsupported` | 2 | `observe --capture --record`, `do --capture --record`, `session app --record`, `session instance app --record`, #463 S1-1: `tap --record`, `swipe --record`, `long-tap --record` | none |
 
 The `dry_run_unsupported` envelope:
 
@@ -126,6 +126,7 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `tap` | preview | `dry_run` | input preview |
 | `swipe` | preview | `dry_run` | input preview |
 | `long-tap` | preview | `dry_run` | input preview |
+| `look` | refused | `dry_run_unsupported` | its own flags and their values first; alternative `frame` (#517 LOOK-2: a look releases its frames' Lab pins and writes its image) |
 | `key` | preview | `dry_run` | input preview; named keys are normalized (`back` is `4`) |
 | `text` | preview | `dry_run` | input preview |
 | `capture` | mixed | | `--out <path>` (any form other than diagnose): refused, `dry_run_unsupported`, flag parsing only, alternative `capture diagnose`; `diagnose` / `--diagnose`: no_effect |
@@ -136,17 +137,19 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `observe` | mixed | | `--capture --record`: refused, `record_flag_unsupported`; `--with-frame <path>` (offline and `--capture`, without `--record`): refused, `dry_run_unsupported`, flag parsing only, alternative `observe` without `--with-frame`; `--preview` (Workflow #410 item 1: a JPEG file written): refused the same way, alternative `observe` without `--preview`; a bare `--with-frame` and other forms without `--record`: no_effect |
 | `replay` | refused | `offline_device_scope_forbidden` | positional arguments; the command only reads, the whole package (Workflow #308 SEL-L6a) and one select step's scan with `--select` and `--scan` (SEL-L6b) |
 | `recognition-regression` | refused | `offline_device_scope_forbidden` | positional arguments; the command only reads (Workflow #331 RSU-1) |
+| `package list-check` | refused | `offline_device_scope_forbidden` | positional arguments; the command only reads a package and its saved frames and writes nothing (Workflow #503 LIST-A3, [resource-readings.md](resource-readings.md), "Offline") |
 | `do` | preview | `executed_false` | `--capture --dry-run` writes the registered debug audit events; `--preview` (Workflow #410 item 1, the frame after a performed action) is refused with `validation_failed` under any dry run |
 | `ensure` | preview | `executed_false` | as `do` |
 | `wait` | no_effect | | |
 | `current-page` | no_effect | | |
 | `is-visible` | no_effect | | |
 | `locate` | no_effect | | |
+| `layout probe` | no_effect | | reads a package and a saved frame only; writes nothing (Workflow #392 DA-L0, [display-adapter.md](display-adapter.md) section 14) |
 | `tap-target` | preview | `executed_false` | |
 | `navigate` | preview | `executed_false` | |
 | `monitor` | no_effect | | retired |
 | `stream` | mixed | | `stream check`: no_effect; every other form, `--input-relay` included: preview, `capture_dry_run` |
-| `record` | mixed | | `start`, `step`, `amend`, and (Workflow #449 REC-ARCH) `archive` and `reopen`: refused, `dry_run_unsupported`, action name only, alternative `record status` (start, archive, reopen) or `record candidates` (step, amend); `status`, `candidates`: no_effect; `stop`, `mark`: preview, `dry_run`; `build-task`, `promote`, `publish`: refused, `resource_production_retired`; `draft` (`record` only, since Workflow #434 LAB-5G4c, its own entry `record draft`): no_effect, it changes nothing |
+| `record` | mixed | | `start`, `step`, `amend`, and (Workflow #449 REC-ARCH) `archive` and `reopen`: refused, `dry_run_unsupported`, action name only, alternative `record status` (start, archive, reopen) or `record candidates` (step, amend); `status`, `candidates`, (#463 S2-1, its own entries `record ready` and `session record ready`) `ready` and (#463 S2-13) `frames`: no_effect; (#463 S2-2, its own entries `record review` and `session record review`) `review`: mixed, `--no-preview` no_effect, without it refused, `dry_run_unsupported`, after the flags and before the recording is read, alternative `record review --no-preview` (its previews are files written); `stop`, `mark`: preview, `dry_run`; `build-task`, `promote`, `publish`: refused, `resource_production_retired`; `draft` (`record` only, since Workflow #434 LAB-5G4c, its own entry `record draft`): no_effect, it changes nothing |
 | `explain` | no_effect | | |
 | `config get` | no_effect | | |
 | `config set` | preview | `dry_run` | `validated`, `persisted: false` |
@@ -181,6 +184,7 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `package fmt` | mixed | | `--check`: no_effect; without `--check`: refused, `dry_run_unsupported`, flag parsing only, alternative `package fmt --check` (Workflow #390 TOOL-1) |
 | `package loading` | mixed | | `--check`: no_effect; `--write`: preview, `dry_run`: every check of `--write` runs and nothing is written; `status: "preview"`, `written: false`, a pack `--write` would write with `state: "stale"` (Workflow #407 LOAD-1) |
 | `package edit` | preview | `dry_run` | the edits are applied and the edited package admitted in memory; `validated`, `written: false`, `persisted: false`, no file written (Workflow #390 TOOL-1) |
+| `package fix-select` | preview | `dry_run` | the conversion is made and the converted package admitted in memory; `validated`, `written: false`, `persisted: false`, no file written (#463 SEL-F, [lab-recording.md](lab-recording.md), "Converting a package from its own files") |
 | `package variables` | no_effect | | reads one package's control declaration only (Workflow #463 V3) |
 | `standard-pack adopt` | preview | `dry_run` | every check runs, the check tree under the state directory's `adopt-check/` included; `validated`, `written` empty and `would_write` what it would write; nothing is written in the repository and no copy is kept (Workflow #464 P1) |
 | `operation validate` | no_effect | | |
@@ -208,10 +212,14 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `resource` drift route of the external-tool data (reserved) | no_effect | | reserved; the other such entry |
 | `resource check-release` | no_effect | | retired (Workflow #411 RV-1): refused with `resource_check_release_retired` (exit 2), which names `resource verify`, until 0.12.47; since then (Workflow #434 LAB-2) the word is gone and the code is retired |
 | `resource verify` | refused | `dry_run_unsupported` | flag parsing (Workflow #411 RV-1: it writes its work directory and report); no alternative |
+| `resource regression` | no_effect | | reads the checkout's cases and packages only (#463 RC-1, [resource-regression-case.md](resource-regression-case.md)) |
 | `standard-pack check` | no_effect | | reads an installed game root only (Workflow #373 NAV-T) |
 | `standard-pack compose` | refused | `dry_run_unsupported` | flag parsing only (ROUT-L RL-1a: it writes a new directory); alternative `standard-pack check` |
 | `standard-pack build` | refused | `dry_run_unsupported` | flag parsing (Workflow #464 P2: it writes its product and its work into `--out`); no alternative |
 | `standard-pack ready` | no_effect | | reads a game root only (Workflow #464 P3) |
+| `standard-pack status` | no_effect | | reads a game root, its packs' directories, the trial records of the state directory and, with `--repo`, the checkout's packs only (Workflow #463 S3-14) |
+| `standard-pack trial` | mixed | | `--plan`: no_effect, it reads the package directory, `--root` and the state directory's place only, writes nothing and sends nothing (Workflow #463 S3-10); without `--plan` (the run, and `--collect`): refused, `dry_run_unsupported`, after the flags and before anything is read, alternative `standard-pack trial --plan` (Workflow #463 S3-11: the run sends one run and writes its record, `--collect` writes the record) |
+| `standard-pack catalog` | mixed | | `--plan`: no_effect, it reads the game root's `bundle.json`, `schedule.json`, `pack-catalog.json` and `ui.json` and answers the document it would write, writing nothing (Workflow #477 PC-1; fix round 1: of a resource repository's checkout it reads `applications.json` and `packs/` instead of `bundle.json` and makes the registry in a scratch directory of the system's temporary folder, removed again before it answers, a transient write); without `--plan`: refused, `dry_run_unsupported`, after the flags and before anything is read, alternative `standard-pack catalog --plan` (the line writes `pack-catalog.json`) |
 | `runtime reset` | refused | `dry_run_unsupported` | positional arguments, Runtime flags, `--state-root`, instance; no alternative; no capability entry |
 | `runtime observe` | no_effect | | |
 | `ledger show` | no_effect | | retired |
@@ -269,8 +277,10 @@ and its session alias likewise preview the mark changes with `dry_run: true`.
 
 `resource catalog` is `no_effect`: it reads the authoring catalog and its validation results.
 
-All six device recording forms declare `refused` and stop before recording locks, Runtime
-access or saved recording changes. `--dry-run` is recognized at every argv position.
+All nine device recording forms (#463 S1-1: the last three rows, each with its own capability
+entry since its fix round 2) declare `refused` and stop before recording locks, Runtime access or
+saved recording changes. `--dry-run` is recognized at
+every argv position.
 
 | Form | `dry_run_refusal_code` | Refusal owner |
 |---|---|---|
@@ -280,6 +290,9 @@ access or saved recording changes. `--dry-run` is recognized at every argv posit
 | `do --capture --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
 | `session app --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
 | `session instance app --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
+| `tap --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
+| `swipe --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
+| `long-tap --record` | `record_flag_unsupported` | the shared record flag gate before dispatch |
 
 ## Bootstrap and transient writes
 

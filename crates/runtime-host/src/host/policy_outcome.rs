@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::entry_blocks::{EntryRule, EntrySettlement};
 use super::*;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
 use crate::failure_identity::identifier_text;
+use crate::failure_pacing::PacingRule;
 use crate::policy_control::{ConditionDecision, ConditionRule, PolicyValueRecord};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Code, CodeStr, Location, Outcome};
@@ -14,6 +16,15 @@ pub(super) enum PolicyOutcomeCacheUpdate<'a> {
     Retain,
     Commit(Option<&'a AuthoritativeSchedulingOutcome>),
     Clear(&'a PolicyRunContext),
+}
+
+/// #503 PACE (register §1.545, ruling 1): which live settlement a scheduled run's record comes
+/// from: its run's own, which its pair's pacing reads, or the interrupted settlement of a run the
+/// Runtime's stop refused, which leaves the pair as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettledBy {
+    Run,
+    Interruption,
 }
 
 impl HostShared {
@@ -1305,6 +1316,8 @@ impl HostShared {
                     .as_ref()
                     .map(SchedulingOutcomeProjection::scheduling_result),
             ),
+            None,
+            SettledBy::Run,
         )?;
         // Workflow #336 L6: the run's resolution is no longer needed once it is recorded.
         self.forget_scheduled_resolution(context.decision_id())?;
@@ -1579,13 +1592,16 @@ impl HostShared {
             }
         };
         // Workflow #336 L6 (§12.4): a run's failure is its failure identity (a `linear_steps`
-        // or, Workflow #390 EXEC-3, a page-graph run's).
-        let input = self.scheduled_failure_identity(context, failure, input)?;
+        // or, Workflow #390 EXEC-3, a page-graph run's). Workflow #490 ENTRY-A: a run that failed
+        // at its entry is settled as a condition of its instance, which it blocks.
+        let failed = self.scheduled_failure_identity(context, failure, input)?;
         let execution = self.record_policy_dispatch_outcome_under_gate(
             context.decision_id(),
-            &input,
+            &failed.input,
             Some(context),
             PolicyOutcomeCacheUpdate::Clear(context),
+            failed.entry,
+            SettledBy::Run,
         )?;
         self.forget_scheduled_resolution(context.decision_id())?;
         Ok(execution)
@@ -1616,6 +1632,8 @@ impl HostShared {
             &input,
             Some(context),
             PolicyOutcomeCacheUpdate::Clear(context),
+            None,
+            SettledBy::Interruption,
         )?;
         self.forget_scheduled_resolution(context.decision_id())?;
         Ok(execution)
@@ -2030,15 +2048,30 @@ impl HostShared {
             &self.policy_outcome_gate,
             crate::codes::HostLocation::RecordPolicyDispatchOutcome,
         )?;
-        self.record_policy_dispatch_outcome_under_gate(decision_id, input, context, cache_update)
+        self.record_policy_dispatch_outcome_under_gate(
+            decision_id,
+            input,
+            context,
+            cache_update,
+            None,
+            SettledBy::Run,
+        )
     }
 
+    /// Workflow #490 ENTRY-A: `entry` is what the failure path knew of a scheduled run
+    /// ([`super::failure_settlement::ScheduledFailure`]): one that failed at its entry, whose failure
+    /// the instance's recovery ladder takes, with what its start knew of its instance and the end
+    /// of its admission's activity window, or one whose main package started; every other
+    /// settlement passes `None`. #503 PACE: `settled_by` says whether the record is the run's own
+    /// settlement, which its pair's pacing reads, or an interrupted one, which leaves it as it is.
     fn record_policy_dispatch_outcome_under_gate(
         &self,
         decision_id: &str,
         input: &PolicyExecutionInput,
         context: Option<&PolicyRunContext>,
         cache_update: PolicyOutcomeCacheUpdate<'_>,
+        entry: Option<EntrySettlement>,
+        settled_by: SettledBy,
     ) -> RuntimeHostResult<PolicyExecutionEventData> {
         let result: RuntimeHostResult<PolicyExecutionEventData> = (|| {
             if let Some(context) = context
@@ -2073,6 +2106,13 @@ impl HostShared {
                     policy.execution_instance_id(decision_id)?.to_owned(),
                     policy.admitted_at(decision_id)?,
                 )
+            };
+            // Workflow #490 ENTRY-A, tests: a settlement armed to be one of a run that failed at
+            // its entry, with the instance's marks now, or of a run whose main package started.
+            #[cfg(test)]
+            let entry = match entry {
+                None => self.entry_settlement_for_test(decision_id)?,
+                entry => entry,
             };
             let sample = self.runtime_clock_sample()?;
             let clock = lock(
@@ -2149,15 +2189,61 @@ impl HostShared {
             // Workflow #386 SR-2b-1: the `scheduling.rerun` values in effect decide whether the
             // run ended by a condition; a test may set the condition itself (SR-2a's hook).
             let rule = self.rerun_condition_rule()?;
+            // Workflow #463 U1b: the package content the run was prepared with, which its pair's
+            // break-in counts, read before the policy is locked. Fix round 2 (review item 3):
+            // only of a run that began its package; a run that never did is no run of it.
+            let break_in_content = self.scheduled_begun_content(decision_id)?;
             #[cfg(test)]
             let forced_condition = self.take_policy_condition_for_test()?;
             let mut policy = lock(self.policy()?, HostLocation::RecordPolicyDispatchOutcome)?;
-            let decision = policy.decide_condition(decision_id, input, &rule)?;
+            // MAINT-HOLD (H7): a run a maintenance page ended (at its entry, in its main package,
+            // or in its switch's startup package) settles by its own condition, which counts none
+            // of the pair's condition terminations and is never exhausted; a sensitive task's
+            // only when its main package did not start.
+            let main_started = matches!(entry, Some(EntrySettlement::TargetStarted { .. }));
+            let decision =
+                match policy.maintenance_condition(decision_id, input, &rule, main_started)? {
+                    Some(condition) => ConditionDecision::Condition(condition),
+                    None => policy.decide_condition(decision_id, input, &rule)?,
+                };
             #[cfg(test)]
             let decision = forced_condition.map_or(decision, ConditionDecision::Condition);
+            // Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"):
+            // a run that failed at its entry, which no configured condition ended, settles as a
+            // condition of its instance: its identity's `F` marked `i…`, its counts given back, no
+            // streak, no retry, no pause and no rerun owed. Fix round 4 (ruling 1): every one.
+            let entry_input = match decision {
+                ConditionDecision::Ordinary
+                    if matches!(entry, Some(EntrySettlement::AtEntry { .. })) =>
+                {
+                    entry_failure_input(input)
+                }
+                ConditionDecision::Ordinary
+                | ConditionDecision::Condition(_)
+                | ConditionDecision::Exhausted { .. } => None,
+            };
+            let entry_condition = match &entry_input {
+                Some(entry_input) => policy.entry_condition(decision_id, entry_input)?,
+                None => None,
+            };
+            let (decision, input) = match (entry_condition, &entry_input) {
+                (Some(condition), Some(entry_input)) => {
+                    (ConditionDecision::Condition(condition), entry_input)
+                }
+                _ => (decision, input),
+            };
             let condition = match decision {
                 ConditionDecision::Condition(condition) => Some(condition),
                 ConditionDecision::Ordinary | ConditionDecision::Exhausted { .. } => None,
+            };
+            // #503 PACE (register §1.545, ruling 2): the end of the activity window the run's
+            // admission was committed in, its pair's window, read before the record is committed
+            // (the dispatch then has its record, and none is read); only a failure needs it.
+            let pacing_window_end = match input {
+                PolicyExecutionInput::Failed { .. } => {
+                    policy.dispatch_window_end(decision_id)?.unwrap_or_default()
+                }
+                PolicyExecutionInput::Succeeded | PolicyExecutionInput::Stopped { .. } => 0,
             };
             let (data, recorded_now) = match policy.prepare_execution(
                 decision_id,
@@ -2215,13 +2301,78 @@ impl HostShared {
                 }
                 PolicyExecutionPreparation::Replay(data) => (data, false),
             };
+            // Workflow #463 U1b (`contracts/policy-suspension.md`, "A failure that pauses at its
+            // first occurrence"): a run that began its package, recorded now as a success or as a
+            // failure no condition ended, counts in its pair's break-in of the content it was
+            // prepared with; a stop, a condition end, a replay and a run that never began its
+            // package (no content above) count nothing. The value record below carries it.
+            let counts_in_break_in = match &data.outcome {
+                PolicyExecutionOutcome::Succeeded { .. } => true,
+                PolicyExecutionOutcome::Failed { failure } => failure.condition.is_none(),
+                PolicyExecutionOutcome::Stopped { .. } => false,
+            };
+            if recorded_now
+                && counts_in_break_in
+                && let Some(content) = &break_in_content
+            {
+                policy.note_break_in_run(decision_id, content, data.observed_at_unix_ms)?;
+            }
             self.finish_policy_dispatch_outcome(&mut policy, &data, context, cache_update)?;
             self.record_policy_values(&mut policy)?;
             // The settled run's four settlement facts (Workflow #308 slice 5b); none for a stopped
             // run (Workflow #429 R-6b2).
             let settlement = settlement_of(&policy, &data)?;
             let rerun_signals = policy.take_rerun_signals();
+            // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause this
+            // settlement recorded, when it holds its pair (and any a reconciliation queued before
+            // it), written and told below.
+            let pause_signals = policy.take_pause_signals();
+            // Workflow #490 ENTRY-A fix round 4 (rulings 3 and 5): what the policy knows of the
+            // run's task, which its pair's count reads: its rule's `escalation_threshold` (only for
+            // a failure at the entry) and whether it is a store update package's task (fix round
+            // 5, ruling 4: whatever the run's end).
+            let entry_rule = EntryRule {
+                threshold: if matches!(entry, Some(EntrySettlement::AtEntry { .. })) {
+                    policy.dispatch_escalation_threshold(decision_id)?
+                } else {
+                    u16::MAX
+                },
+                store_task: policy.is_store_task(&data.task_id),
+            };
+            // #503 PACE (register §1.545, rulings 1 and 4): what the policy knows of the run's
+            // dispatch and task, which its pair's pacing reads: the window above, its rule's
+            // `escalation_threshold` in the dispatch's catalog generation (only for a failure no
+            // condition settled) and whether it is a store update package's task.
+            let pacing_rule = PacingRule {
+                window_end: pacing_window_end,
+                threshold: match &data.outcome {
+                    PolicyExecutionOutcome::Failed { failure } if failure.condition.is_none() => {
+                        policy.dispatch_escalation_threshold(decision_id)?
+                    }
+                    PolicyExecutionOutcome::Failed { .. }
+                    | PolicyExecutionOutcome::Succeeded { .. }
+                    | PolicyExecutionOutcome::Stopped { .. } => u16::MAX,
+                },
+                store_task: entry_rule.store_task,
+            };
             drop(policy);
+            // Workflow #490 ENTRY-A: a run recorded now counts in or starts again its pair's
+            // count, and one that failed at its entry blocks its instance, under the policy outcome
+            // gate the evaluation reads the blocks under. The execution is committed, so a failure
+            // here is fatal, as the settlement facts' is.
+            if recorded_now {
+                let laddered = self
+                    .settle_entry(&data, entry, context, entry_rule)
+                    .map_err(RuntimeHostError::into_fatal)?;
+                // #503 PACE (register §1.545): the run counts in or starts again its pair's pacing,
+                // under the same gate the evaluation reads the pairs under; an interrupted
+                // settlement leaves the pair as it is. Fatal for the same reason. #503 LADDER-HOLD:
+                // with the end of the cool-down window its failure met the ladder in.
+                if settled_by == SettledBy::Run {
+                    self.settle_failure_pacing(&data, context, pacing_rule, laddered)
+                        .map_err(RuntimeHostError::into_fatal)?;
+                }
+            }
             if let Some(settlement) = settlement {
                 self.record_policy_settlement_facts(&settlement)?;
             }
@@ -2232,6 +2383,16 @@ impl HostShared {
                 self.record_policy_planning_signal(signal)
                     .map_err(RuntimeHostError::into_fatal)?;
             }
+            // PAUSE-LOUD: a pause is written once and told where its record is new. The execution
+            // is committed, so a failure here is fatal, as the settlement facts' is.
+            #[cfg(test)]
+            let pause_signals = if super::SETTLE_UNTOLD_FOR_TEST.with(std::cell::Cell::get) {
+                Vec::new()
+            } else {
+                pause_signals
+            };
+            self.record_pause_signal_list(pause_signals)
+                .map_err(RuntimeHostError::into_fatal)?;
             // SCH-M ED-2 (frozen model v1.0 §3.4 D-13): a successful scheduled run's duration
             // becomes a sample of its package on its instance, once, at the settlement that
             // recorded its execution.
@@ -2982,8 +3143,14 @@ fn reconcile_scheduled_policy_outcomes_for(
             // first time, so the live settlement's rule decides its `condition` from the
             // terminal's failure code. A run with no terminal (`policy_settlement_interrupted`,
             // Severe) is never ended by a condition.
+            // MAINT-HOLD (H7): a run a maintenance page ended settles by its own condition here
+            // too; whether its main package started is not known here, so a sensitive task's
+            // settles as one that started.
             let decision = match terminals.as_slice() {
-                [_] => policy.decide_condition(&decision_id, &input, rule)?,
+                [_] => match policy.maintenance_condition(&decision_id, &input, rule, true)? {
+                    Some(condition) => ConditionDecision::Condition(condition),
+                    None => policy.decide_condition(&decision_id, &input, rule)?,
+                },
                 _ => ConditionDecision::Ordinary,
             };
             let condition = match decision {
@@ -3929,6 +4096,26 @@ fn run_lease_release_matches(
         && event.links().task_id() == Some(task_id)
         && event.links().run_id() == Some(run_id)
         && event.links().lease_id() == Some(lease_id)
+}
+
+/// Workflow #490 ENTRY-A: the input of a run that failed at its entry with its failure identity's
+/// `F` marked as an entry failure's (`i…`, `failure_identity::entry_identity`); `None` for a
+/// success, a stop, and a failure without an identity or whose identity accumulates, which settle
+/// as before.
+fn entry_failure_input(input: &PolicyExecutionInput) -> Option<PolicyExecutionInput> {
+    let PolicyExecutionInput::Failed {
+        outcome,
+        failure_identity: Some(identity),
+        class,
+    } = input
+    else {
+        return None;
+    };
+    Some(PolicyExecutionInput::Failed {
+        outcome: outcome.clone(),
+        failure_identity: Some(crate::failure_identity::entry_identity(identity)?),
+        class: *class,
+    })
 }
 
 /// The settlement the recorded execution `data` gives its pair's four settlement facts (Workflow

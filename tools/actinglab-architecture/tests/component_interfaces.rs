@@ -94,15 +94,44 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   the member `start_paused` of an instance entry; revisions 5 to 30 are still read, so [5, 31].
 ///   Workflow #437 ORD-1c (0.12.60, register §1.373) raises it to 32: the member
 ///   `device_group.max_queue_wait_ms` of the `scheduling` section; revisions 5 to 31 are still
-///   read, so [5, 32].
+///   read, so [5, 32]. Workflow #463 U1b (0.12.63, register §1.389) raises it to 33: the members
+///   `suspension.break_in_runs` and `suspension.break_in_ms` of the `scheduling` section; revisions
+///   5 to 32 are still read, so [5, 33]. Workflow #479 F-2 (0.12.74, register §1.482) raises it to
+///   34: an instance entry's `device.system` (`android` or `ios`, a handset's only); revisions 5
+///   to 33 are still read, so [5, 34]. Workflow #489 AVAIL-1 (0.12.76, register §1.493) raises it
+///   to 35: the member `unavailable_probe` of the `scheduling` section; revisions 5 to 34 are
+///   still read, so [5, 35]. #503 MEM (0.12.102, register §1.556) raises it to 36: the members
+///   `start_commit_reserve_bytes` and `start_spacing_ms` of the `emulator_control` section;
+///   revisions 5 to 35 are still read, so [5, 36]. #503 MEM-R (0.12.105, register §1.561) raises
+///   it to 37: the members `relief_commit_bytes` and `relief_confirm_ms` of the `emulator_control`
+///   section; revisions 5 to 36 are still read, so [5, 37]. Workflow #511 HOSTDESK-2 (0.12.114)
+///   raises it to 38: the section `emulator_host` (`next_start`, `background_desktop`,
+///   `duplicate_confirm_ms`); revisions 5 to 37 are still read, so [5, 38]. Workflow #511
+///   HOSTDESK-3 (0.12.115) raises it to 39: the members `placement_spacing_ms` and
+///   `placement_wait_ms` of the `emulator_host` section; revisions 5 to 38 are still read, so
+///   [5, 39]. #479 TPL-ALLOW (0.12.116) raises it to 40: an instance entry's
+///   `execution.template_allowance_milli`; revisions 5 to 39 are still read, so [5, 40]. #503
+///   MEM-4 (0.12.120) raises it to 41: the members `start_ramp_ms` and
+///   `start_ramp_reserve_bytes` of the `emulator_control` section; revisions 5 to 40 are still
+///   read, so [5, 41]. Workflow #392 DA-2b-B (0.12.123) raises it to 42: an instance entry's
+///   `display_layout` (`scale.by`, `scale.area`, `anchor_area`); revisions 5 to 41 are still read,
+///   so [5, 42]. #503 EMU-UNSTOP (0.12.128) raises it to 43: the member `end_unstoppable_instance`
+///   of the `emulator_control` section; revisions 5 to 42 are still read, so [5, 43]. Workflow
+///   #513 A1 (0.12.129) raises it to 44: the top-level `frame_retention_enabled` and
+///   `device_diagnostic_mode` are retired, and a file that names either is refused; a file of
+///   revisions 5 to 43 that names neither is still read, so [5, 44]. Workflow #513 A2 (0.12.130)
+///   raises it to 45: the `policy` section's member `monitor` is retired, and a file that names it
+///   is refused; a file of revisions 5 to 44 that does not name it is still read, so [5, 45].
+///   Workflow #513 A3 (0.12.137) raises it to 46: the section `agent_dispatcher` is retired, and
+///   a file that names it is refused; a file of revisions 5 to 45 that does not name it is still
+///   read, so [5, 46]. Workflow #392 DA-V (0.12.138) raises it to 47: an instance entry's
+///   `execution.template_variants`; revisions 5 to 46 are still read, so [5, 47]. Workflow #392
+///   RM-1 (0.12.141) raises it to 48: the member `smoothed_retry` (`enabled`) of the `execution`
+///   section; revisions 5 to 47 are still read, so [5, 48].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
 ///   [0, 1] meets [0, 0] and takes its cold path (revision 0).
-/// - `install-cli` [2, 2]: Workflow #434 LAB-7 (since 0.12.64, register §1.287, "Slice LAB-7")
-///   declares it: the installer's face is the Lab's rescue module (revision 2), and revision 1,
-///   `actingctl install`, is deleted with actingctl. An installed installer keeps an interface it
-///   does not know and checks none, so the build stays deployable.
 /// - `install-selection` is unchanged (model-378 §10).
 /// - `ledger` [3, 3]: SQLite format 2, `actingcommand.event.v3`; format 1 is refused. Workflow
 ///   #411 BT-LR (register §1.153) raises `max` to 4 once for the 0.12.x B train (Alice
@@ -117,7 +146,26 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `tracked` and `track_lost`; revision-3 to revision-6 ledgers are still read, so [3, 7], one
 ///   way. Workflow #428 S168-LB1a (0.12.55, register §1.309, §1.311) raises `max` to 8: a
 ///   `fact.published` `record_list` record of 257 to 1024 rows; revision-3 to revision-7 ledgers
-///   are still read, so [3, 8], one way.
+///   are still read, so [3, 8], one way. Workflow #463 CH-1 (0.12.71, register §1.455) raises
+///   `max` to 9: the optional members `content_hash` and `variables` of the run's admission record
+///   (`task.requested`, `PackageAdmitted`); revision-3 to revision-8 ledgers are still read, so
+///   [3, 9], one way. #503 CYC-3 (0.12.86, register §1.529) raises `max` to 10: the optional
+///   member `window_until_unix_ms` of the policy admission record's activity sample
+///   (`PolicyActivitySample`, in `policy.dispatch_admitted` and `policy.dispatch_completed`);
+///   revision-3 to revision-9 ledgers are still read, so [3, 10], one way. #503 FACT-R (0.12.103,
+///   register §1.555) raises `max` to 11: a `fact.invalidated` of the existing shape that reclaims
+///   a record expired for more than seven days, its trigger a `runtime.failed` the record does not
+///   list, a changed rule of an existing record that an older history read refuses; revision-3 to
+///   revision-10 ledgers are still read, so [3, 11], one way. Workflow #479 IOS-RUN (0.12.116)
+///   raises `max` to 12: a run's geometry record of an iOS handset's frame, which names the capture
+///   backend `acib_screen_capture` (F-3a's refusal of it gone), the source `acib_screenshot` and the
+///   rotation source `picture_shape`, and a backend open record of the input `acib_touch` with its
+///   check passed; #479 TPL-ALLOW (the same release) shares the revision: the optional member
+///   `allowance` of a template row and of an OCR anchor's evidence, written only under a template
+///   allowance above 0; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
+///   Workflow #392 RM-1 (0.12.141) raises `max` to 13: the optional member `smoothed` of a template
+///   row, written only for a match found by the second comparison on a resampled frame;
+///   revision-3 to revision-12 ledgers are still read, so [3, 13], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -149,7 +197,109 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   3) version 2 of `goals.json`, which a bundle that carries it declares with 14; a pack without
 ///   them keeps its revision, so [3, 14]. Workflow #463 K2 (0.12.61, register §1.380) raises it to
 ///   15: a `linear_steps` task's ending pages, which every Runtime before it refuses at admission
-///   (`reason=terminal_page`); a pack without one keeps its revision, so [3, 15].
+///   (`reason=terminal_page`); a pack without one keeps its revision, so [3, 15]. Workflow #477
+///   PC-1 fix round 1 (0.12.68, register §1.438) raises it to 16: a bundle zip's root file
+///   `pack-catalog.json`, which no reader of the Runtime opens and which an installer before it
+///   refuses as a member it does not know; a bundle without it keeps its revision, so [3, 16].
+///   Workflow #463 KP-1 (0.12.69, register §1.448) raises it to 17: a `linear_steps` task's key
+///   step, which every Runtime before it refuses at its declaration gate (`UnknownField` at
+///   `/operations/<i>/key`); a pack without one keeps its revision, so [3, 17]. Workflow #463 K-c
+///   (0.12.70, register §1.454) raises it to 18: a select step's scan that declares `early_stop`
+///   and no `end`, which every Runtime before it refuses at its declaration gate (`MissingField`
+///   at `/operations/<i>/select/scan/end`); a pack without one keeps its revision, so [3, 18].
+///   Workflow #463 INT-1 (0.12.73, register §1.473) raises it to 19: an `interrupts.json` entry
+///   that names no handler or whose `result` is `environment_reset`, which every Runtime before
+///   it refuses (the whole game root `standard_pack_root_invalid`); a root without one keeps its
+///   revision, so [3, 19]. Workflow #463 SEL-2L (0.12.74, register §1.480) raises it to 20: a
+///   `repeated_anchor` layout that declares `shared_ocr`, which every Runtime before it refuses at
+///   its declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr`); a pack without
+///   one keeps its revision, so [3, 20]. Workflow #463 SEL-GRID G2 (0.12.76, register §1.491)
+///   raises it to 21: a layout's shared read that declares `lines`, which every Runtime before it
+///   refuses at its declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr/lines`);
+///   a pack without it keeps its revision, so [3, 21]. Workflow #428 S168-LK (0.12.78, register
+///   §1.500) raises it to 22: a `linear_steps` task's list reading (`read_list`), which every
+///   Runtime before it refuses at admission (`contained_task_linear_invalid`, `reason=read_list`);
+///   a pack without one, and a page-graph list reading, keep their revision, so [3, 22].
+///   Workflow #455 G-SLx (0.12.78, register §1.501) raises it to 23: a pack's variables beside a
+///   capability its own `provides` marks irreversible, which every Runtime before it refuses at
+///   admission (`contained_task_control_invalid`, `reason=variables_on_irreversible`); a pack
+///   without such a pair keeps its revision, so [3, 23]. Workflow #477 CV-1 (0.12.79, register
+///   §1.507) raises it to 24: a bundle zip that carries `pack-catalog.json` of version 2, whose
+///   reader in every installer before it takes the file as `malformed` at `/schema_version`; a
+///   bundle with a version 1 file keeps 16, so [3, 24]. Workflow #477 LR-1 (0.12.79, register
+///   §1.513) raises it to 25: a `linear_steps` press step's count (`presses`), which every
+///   Runtime before it refuses at its declaration gate (`UnknownField` at
+///   `/operations/<i>/presses`); a pack without one keeps its revision, so [3, 25]. Workflow #455
+///   TK-1 (0.12.89, register §1.532) raises it to 26: a variable's `given_by` in a pack's
+///   `control.json`, which every reader before it refuses at the declaration (`variables_invalid`
+///   at `/variables/<i>/given_by`); a pack without it keeps its revision, so [3, 26]. Workflow
+///   #503 LIST-A (0.12.90, register §1.533) raises it to 27: a list reading's `others`, which
+///   every Runtime before it refuses at its declaration gate (`UnknownField` at
+///   `/operations/<i>/read_list/others`); a pack without one keeps its revision, so [3, 27].
+///   Workflow #455 RR1 (0.12.92, register §1.535) raises it to 28: a root file `goals.json` of
+///   version 3, which every reader before it takes as `malformed` at `/schema_version`, and the
+///   root file `goal-tables.json`, which no installer before it places; a bundle with neither
+///   keeps its revision, so [3, 28]. Workflow #503 LIST-B (0.12.93, register §1.536) raises it
+///   to 29: a `repeated_anchor` layout's picture pool (`identity_templates`) and its feature's
+///   `region`, which every Runtime before it refuses at its declaration gate (`UnknownField` at
+///   the member); a pack without them keeps its revision, so [3, 29]. Workflow #503 LIST-C (0.12.97,
+///   register §1.541) raises it to 30: a scan's `end` that writes `require_stationary`, which
+///   every Runtime before it refuses at its admission as an unknown member of `end`; a pack without
+///   it keeps its revision, so [3, 30]. Workflow #503 LIST-D (0.12.99, register §1.544) raises it
+///   to 31: a candidate layout's own budget of evaluations (`provider_evaluations`), which every
+///   Runtime before it refuses where it reads a layout (`UnknownField` at the member); a pack
+///   without it keeps its revision, so [3, 31]. Workflow #455 RR4a (0.12.100, register §1.546)
+///   raises it to 32: a root's `goal-tables.json` that writes `names`, the names a person reads,
+///   which every reader before it refuses as an unknown member (the file then applies no records
+///   entry); a file without it keeps its revision, so [3, 32]. Workflow #506 S1 (0.12.106,
+///   register §1.564) raises it to 33: a `linear_steps` task's `loop`, which every Runtime before
+///   it refuses at its declaration gate (`UnknownField` at `/loop`); a pack without one keeps its
+///   revision, so [3, 33]. Workflow #506 S2 (0.12.108, register §1.570) raises it to 34: a loop's
+///   `reads`, which a Runtime of 0.12.106 refuses at its declaration gate (`UnknownField` at
+///   `/loop/reads`); a pack without it keeps its revision, so [3, 34]. Workflow #506 S5 (0.12.108,
+///   register §1.571) raises it to 35: a dictionary's `words`, a layout feature's
+///   `integer.dictionary` and `when_seen` of a reading mark and of a feature's `integer`, which
+///   every Runtime before it refuses at its declaration gate; a pack without them keeps its
+///   revision, so [3, 35]. Workflow #506 S4 (0.12.108, register §1.572) raises it to 36: a press
+///   step's `{"maximum": true}`, which every Runtime before it refuses at its declaration gate
+///   (`UnknownField` at `/operations/<i>/presses/maximum`); a pack without it keeps its revision,
+///   so [3, 36]. Workflow #500 SEEK (0.12.110) raises it to 37: a scan's `page_order.seek`, which
+///   every Runtime before it refuses at its kernel's reader of `page_order`; a pack without it
+///   keeps its revision, so [3, 37]. Workflow #482 K1-S1 (0.12.111) raises it to 38: a select
+///   step's `others`, which every Runtime before it refuses at its declaration gate
+///   (`UnknownField` at `/operations/<i>/select/others`); a pack without it keeps its revision,
+///   so [3, 38]. Workflow #482 K1-L and 6b (0.12.112) raise it to 39: a list reading's
+///   `passed_over_fact_key` and `on_unresolved`, which every Runtime before it refuses at its
+///   declaration gate (`UnknownField` at `/operations/<i>/read_list/<member>`); and Workflow #482
+///   K1-S2 (0.12.112) joins the same revision: a select step's `on_empty.passed_over_key` and a
+///   mapping's `uncertain`, refused there too (`UnknownField` at
+///   `…/select/on_empty/passed_over_key` and at `/scheduling_outcome/mappings/<j>/uncertain`); a
+///   pack without any of them keeps its revision, so [3, 39]. Workflow #482 LOOP-EMPTY (0.12.112)
+///   raises it to 40: a loop's select `first` that declares `on_empty`, which every Runtime before
+///   it refuses at admission (`contained_task_linear_invalid`, `reason=loop_select_on_empty`); a
+///   pack without one keeps its revision, so [3, 40]. Workflow #479 APP-SYS (0.12.116) raises it
+///   to 41: a game root's `applications.json` whose server writes `system_application_ids`, which
+///   every Runtime before it reads as if the member were not there (its idle action compares the
+///   instance's application with the server's `application_id` alone); a table without it keeps
+///   its revision, so [3, 41]. #479 PERSON (the same release) shares revision 41: the word
+///   `person_required` of an `interrupts.json` entry's `result`, which every Runtime before it
+///   refuses as `malformed`; a root without it keeps its revision. The drag within a sought page
+///   raises it to 42: a seek's `within_page`, which every Runtime before it refuses at its
+///   kernel's reader of `seek`; a pack without it keeps its revision. OCR-BAND is of the same 42:
+///   a shared read's `lines.band_height`, which every Runtime before it refuses at its declaration
+///   gate (`UnknownField` at `…/shared_ocr/lines/band_height`); lines without it keep their
+///   revision, so [3, 42]. LINEAR-IDENTITY raises it to 43: a select step's own `expect_identity`
+///   in a `linear_steps` package, which every Runtime before it refuses at admission
+///   (`contained_task_linear_invalid`, `reason=expect_identity`); a pack without it keeps its
+///   revision, so [3, 43]. MAINT-HOLD raises it to 44: the word `maintenance` of an
+///   `interrupts.json` entry's `result`, which every Runtime before it refuses as `malformed`; a
+///   root without it keeps its revision, so [3, 44]. LINEAR-AGAIN raises it to 45: a
+///   `linear_steps` task's `again`, which every Runtime before it refuses at its declaration gate
+///   (`UnknownField` at `/again`); a pack without it keeps its revision, so [3, 45]. READ-LOUD
+///   raises it to 46: the word `warn` of a list reading's `on_unresolved`, which every Runtime
+///   before it refuses at its declaration gate (`InvalidValue`), and a field list's
+///   `on_unresolved`, refused there too (`UnknownField` at `/field_lists/<i>/on_unresolved`); a
+///   pack without them keeps its revision, so [3, 46].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -171,16 +321,69 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `BindChannel`, `ChannelBound` and the receipt; a client of 3 to 7 neither sends nor receives
 ///   it, so [3, 8]. Workflow #463 V3 (0.12.61, register §1.383) raises `max` to 9: the request
 ///   kinds `GoalView` and `EditGoal` with their results; every earlier request is answered as
-///   before and no answer of an earlier kind changes, so [3, 9].
+///   before and no answer of an earlier kind changes, so [3, 9]. Workflow #437 G1 fix round 2
+///   (0.12.67, register §1.433) raises `max` to 10: the status member `device_held`, which a
+///   reader whose `max` is below 10 refuses (the status denies unknown members); no installation
+///   can fill it while the load refuses every device group of several, so `min` stays: [3, 10].
+///   Workflow #463 S3-8 (0.12.68, register §1.444) raises `max` to 11: the request member
+///   `ContainedTaskRequest.variables`, which a Runtime of 10 or lower cannot decode; a request
+///   without it serializes and is answered as before and no answer changes, so [3, 11]. #480
+///   PG-2c (0.12.73, register §1.472) raises `max` to 12: the request member
+///   `PauseScheduling.pause_mode`, which a Runtime of 11 or lower cannot decode and whose absence
+///   is `stand`, and the instance pause's status members `pause_mode` and `in_the_way`, which a
+///   reader of 11 or lower refuses and no Runtime of 0.12.73 answers, so `min` stays: [3, 12].
+///   #480 PG-2e (0.12.75, register §1.485) raises `min` to 12: the Runtime answers both status
+///   members for every instance pause, which a reader below 12 refuses and which the Runtime
+///   cannot withhold from one (it cannot tell a client's revision), so [12, 12]. #479 F-3b fix
+///   round 1 (0.12.75, register §1.487) raises `max` to 13: an observation's projection frame
+///   reduced from a display within a pixel of its base's shape, which a client library of 12 or
+///   lower judges invalid; no request changes and `min` stays, so [12, 13]. Workflow #479 F-3a
+///   (0.12.75, register §1.486) joins revision 13: the value `acib_screen_capture` of
+///   `RuntimeCaptureBackend`, which a reader of 12 or lower refuses and only a configured iOS
+///   handset's observation carries; the range stays [12, 13]. Workflow #489 AVAIL-1 (0.12.76,
+///   register §1.493) raises `max` to 14: the status member `RuntimeInstanceStatus.unavailable`,
+///   which a reader of 13 or lower refuses, so (fix round 1) this build's Runtime answers it for no
+///   instance and `min` stays until the release that answers it, so [12, 14]. Workflow #455 RR4b-1
+///   (0.12.104, register §1.557) raises `max` to 15: the request kind `GoalPageView` with its
+///   result, which no client of 14 sends; every earlier request is answered as before, `GoalView`
+///   byte for byte, so [12, 15]. Workflow #455 RR4b-2 (0.12.105, register §1.562) and Workflow
+///   #503 FACT-P (0.12.105, register §1.563) raise `max` to 16 together: the parts `needs`,
+///   `items` and `lines` of `GoalPageView`, which no client of 15 sends, and the request member
+///   `InstanceFactSnapshot.page` with the answer's `page`, which only a request with the member
+///   gets; every part and every request of 15 is answered byte for byte as before, so [12, 16].
+///   Workflow #482 T (0.12.110) raises `max` to 17: the request member
+///   `ContainedTaskRequest.prerequisite_paths`, which only a direct run given paths sends; a
+///   request without it is byte for byte that of 16, so [12, 17]. Workflow #511 HOSTDESK-1
+///   (0.12.114) raises `max` to 18: the status member `emulator_host`, which a reader of 17 or
+///   lower refuses, so the Runtime answers it on no connection bound to `ui` (the console gets
+///   every answer as before) and `min` stays: [12, 18]. HOSTDESK-2 (the same release, before 18
+///   was first released) changes the member's shape in place and keeps the range. #479 PERSON fix
+///   round 1 (0.12.116) raises `max` to 19: the request member `ResumeScheduling.person_dealt_with`,
+///   which only a person's resume with the word sends; a request without it is byte for byte that
+///   of 18 and answered as before, so [12, 19]. Workflow #512 (0.12.130) raises `max` to 20: the
+///   query member `EventQuery.policy_task_prefix`, which only a read by a task prefix sends; a
+///   query without it is byte for byte that of 19 and answered as before, so [12, 20]. Workflow
+///   #513 B1-1a (0.12.131) raises `max` to 21: the request kind `ApplyInstanceChange` with its
+///   result, which no client of 20 sends; every earlier request is answered as before, so
+///   [12, 21]. Workflow #513 A3 and Workflow #392 (0.12.137) raise `max` to 22 together: the agent
+///   dispatcher's request kinds `StartAgentSession`, `ResumeAgentSession`, `AgentSessionStatus`
+///   and `RecordAgentResponse` and their results are removed, which no client sends; the page
+///   request member `with_sampling`, which only a page asking for its effect intents' sampling
+///   evidence sends (a page without it is byte for byte that of 21, its answer too), and the
+///   request kind `DisplayRuleView` with its result, which no client of 21 sends, are added; every
+///   other request is answered as before, so [12, 22]. POOL-VIEW raises `max` to 23: the request
+///   kind `PoolView` with its result, which no client of 22 sends; every earlier request is
+///   answered as before, so [12, 23]. HOLD-WAIT raises `max` to 24: the same word `quiet_or_lift`
+///   asks no run to stop and `PauseScheduling.drain_timeout_ms` is taken up to 3 600 000; no word
+///   or member changes, so [12, 24].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 32]),
-    ("install-cli", [2, 2]),
+    ("actingd-config", [5, 48]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 8]),
-    ("package", [3, 15]),
-    ("runtime-client", [3, 9]),
+    ("ledger", [3, 13]),
+    ("package", [3, 46]),
+    ("runtime-client", [12, 24]),
     ("runtime-outcomes", [1, 1]),
 ];
 

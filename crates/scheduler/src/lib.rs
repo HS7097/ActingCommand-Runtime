@@ -16,7 +16,7 @@ use actingcommand_contract::{
     LeaseId, LeasePriority, LeaseQueueStatus, LeaseToken, MAX_LEASE_QUEUE_TIMEOUT_MS, OwnerEpoch,
     RequestId, RuntimeErrorCode, RuntimeErrorProjection, issue_fenced_write,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -123,8 +123,13 @@ pub enum ClaimKind {
     /// silence holds it (`ClaimGate::Silenced`).
     StartupPackage,
     /// A configured emulator start: at daemon start, and (emu-watch) the emulator watch's start
-    /// of a configured emulator it found stopped. A scheduling pause never holds it (Alice's
-    /// ruling 35); Workflow #386 SR-4a3: a blackout does (`ClaimGate::Silenced`).
+    /// of a configured emulator it found stopped. A scheduling pause never holds it in the queue
+    /// (ruling 35); Workflow #386 SR-4a3: a blackout does (`ClaimGate::Silenced`). The emulator is
+    /// not started under a pause all the same: the host's claim asks the pause on its key and ends
+    /// there without a Start (PAUSE-AUTO since 0.12.34 for the instance's own pause, #480 PG-1
+    /// since 0.12.72 for the global pause), so a queued one whose member the caller names
+    /// ([`MemberGates::autostart_ends_at_grant`]) refuses no pause's hand-back and no dedicated
+    /// lease.
     Autostart,
     /// A direct task run (CLI, console, MCP).
     DirectTaskRun,
@@ -207,8 +212,8 @@ impl ClaimKind {
 
     /// Q-3 (4): a routine entry is skipped while a pause holds. Since #369 S6b that includes the
     /// startup claim (H-4, M6; `scheduling-pause.md`); since emu-watch (Alice's ruling 35) the
-    /// autostart claim is no routine entry: a pause holds only dispatches, never the emulator
-    /// start.
+    /// autostart claim is no routine entry: in the queue a pause holds only dispatches, never the
+    /// emulator start, whose claim the host ends on its key under a pause (see `Autostart`).
     pub const fn gated_by_pause(self) -> bool {
         matches!(self.class(), ClaimClass::Routine)
     }
@@ -272,14 +277,21 @@ pub enum ClaimGate {
         routine_held: bool,
         autostart: bool,
     },
+    /// Workflow #437 G1 (`contracts/device-group.md`, "A failure stays where it belongs"): the
+    /// device of a member of a device group of several is held for another member's unconfirmed
+    /// close (that member is fenced): every entry of this member waits, whatever its kind, but a
+    /// holder-owned continuation, which only the device's current holder queues.
+    DeviceHeld,
 }
 
 impl ClaimGate {
     /// Whether a scheduling pause (or what the caller reads as one) holds the routine entries.
+    /// Workflow #437 G1: a device held for another member holds them too.
     pub const fn routine_held(self) -> bool {
         matches!(
             self,
             Self::RoutineHeld
+                | Self::DeviceHeld
                 | Self::Silenced {
                     routine_held: true,
                     ..
@@ -315,6 +327,7 @@ impl ClaimGate {
                     || matches!(kind, ClaimKind::StartupPackage)
                     || (autostart && matches!(kind, ClaimKind::Autostart))
             }
+            Self::DeviceHeld => !kind.holder_owned(),
         }
     }
 
@@ -336,6 +349,24 @@ impl ClaimGate {
 pub trait MemberGates {
     /// The routine gate of `member`.
     fn gate_of(&self, member: InstanceId) -> ClaimGate;
+
+    /// #480 PG-1 (`contracts/scheduling-pause.md`, "Instance pause: three stages", (c)): whether a
+    /// queued autostart claim of `member` ends at its grant without a Start, as the caller reads
+    /// it with the gate (a scheduling pause holds `member`: the host's claim asks the pause on its
+    /// key and ends there). Such an entry refuses neither a pause's hand-back nor a dedicated
+    /// lease, and a dedicated lease does not wait behind it. None by default.
+    fn autostart_ends_at_grant(&self, _member: InstanceId) -> bool {
+        false
+    }
+
+    /// #480 PG-2b (`contracts/scheduling-pause.md`, "Instance pause: three stages", (c)): whether
+    /// a dedicated lease of `member` is the close lease of `member`'s own scheduling pause handing
+    /// its device back, as the caller says: the entries of `member` that pause holds back (its
+    /// routine entries, [`ClaimKind::gated_by_pause`]) are then not ahead of that lease
+    /// ([`SeedScheduler::prepare_dedicated_lease`]). None by default.
+    fn pause_hands_back(&self, _member: InstanceId) -> bool {
+        false
+    }
 }
 
 impl MemberGates for ClaimGate {
@@ -350,6 +381,77 @@ impl<F: Fn(InstanceId) -> ClaimGate> MemberGates for F {
     }
 }
 
+/// #480 PG-1: `gates`, with the word that the queued autostart claims of `member` end at their
+/// grant without a Start ([`MemberGates::autostart_ends_at_grant`]): a scheduling pause holds
+/// `member`, as the caller read it with the gates.
+#[derive(Debug, Clone, Copy)]
+pub struct AutostartEndsAtGrant<G> {
+    pub gates: G,
+    pub member: InstanceId,
+}
+
+impl<G: MemberGates> MemberGates for AutostartEndsAtGrant<G> {
+    fn gate_of(&self, member: InstanceId) -> ClaimGate {
+        self.gates.gate_of(member)
+    }
+
+    fn autostart_ends_at_grant(&self, member: InstanceId) -> bool {
+        member == self.member
+    }
+}
+
+/// #480 PG-2b: `gates` for the dedicated close lease of an instance pause's hand-back, with the
+/// word that the lease is `member`'s own pause handing its device back
+/// ([`MemberGates::pause_hands_back`]). That pause holds `member`'s automatic starts, so its queued
+/// autostart claims end at their grant too ([`MemberGates::autostart_ends_at_grant`], as
+/// [`AutostartEndsAtGrant`] says it).
+#[derive(Debug, Clone, Copy)]
+pub struct PauseHandBack<G> {
+    pub gates: G,
+    pub member: InstanceId,
+}
+
+impl<G: MemberGates> MemberGates for PauseHandBack<G> {
+    fn gate_of(&self, member: InstanceId) -> ClaimGate {
+        self.gates.gate_of(member)
+    }
+
+    fn autostart_ends_at_grant(&self, member: InstanceId) -> bool {
+        member == self.member
+    }
+
+    fn pause_hands_back(&self, member: InstanceId) -> bool {
+        member == self.member
+    }
+}
+
+/// #480 PG-1: the queue a dedicated lease of `member` would jump, as [`ClaimGate::Open`] sees it,
+/// less the entries whose claim the caller says ends at its grant. #480 PG-2b: less, too, when the
+/// lease is the close lease of `member`'s own pause handing its device back
+/// ([`MemberGates::pause_hands_back`]), the entries of `member` that pause holds back, read as
+/// [`ClaimGate::RoutineHeld`] reads them (its routine entries): none of them can be granted while
+/// the pause holds, the lease takes none of them out of the queue, and after the resume they are
+/// granted in their place. Every other member's entries, and every entry of `member` that the
+/// pause does not hold back, are read as before.
+struct DedicatedLeaseGate<'a> {
+    gates: &'a dyn MemberGates,
+    member: InstanceId,
+}
+
+impl MemberGates for DedicatedLeaseGate<'_> {
+    fn gate_of(&self, member: InstanceId) -> ClaimGate {
+        if member == self.member && self.gates.pause_hands_back(member) {
+            ClaimGate::RoutineHeld
+        } else {
+            ClaimGate::Open
+        }
+    }
+
+    fn autostart_ends_at_grant(&self, member: InstanceId) -> bool {
+        self.gates.autostart_ends_at_grant(member)
+    }
+}
+
 /// Workflow #369 Q-6, Q-7: a Runtime-internal claim. It is queued with no deadline and never
 /// requests a preemption; a grant gives it `lease_ttl_ms`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,6 +463,15 @@ pub struct ClaimRequest {
     pub kind: ClaimKind,
     pub priority: LeasePriority,
     pub lease_ttl_ms: u64,
+}
+
+/// Workflow #437 G1: one entry the queue's grant may give a free device
+/// ([`SeedScheduler::grant_candidates`]): its request, the member it serves and its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedCandidate {
+    pub request_id: RequestId,
+    pub instance_id: InstanceId,
+    pub kind: ClaimKind,
 }
 
 /// The deadline of an internal claim: never (`scheduler.queued` forbids only 0).
@@ -411,6 +522,9 @@ pub struct PreparedLease {
     /// Workflow #437 MAPP-1c: a session close ahead of the device's queue and through its
     /// takeover cooldown ([`SeedScheduler::prepare_session_close_ahead`]).
     closes_ahead: bool,
+    /// Workflow #513 B1-3a: the close lease of the removal that retired its device
+    /// ([`SeedScheduler::prepare_retiring_close`]), the one lease a retired device is granted.
+    retiring: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -484,6 +598,11 @@ pub enum SchedulerError {
     /// gate); it is never granted at once and waits as a gated entry. Refused `lease_busy`, as a
     /// try that would jump an eligible entry is.
     GateHeld,
+    /// Workflow #513 B1-3a: a request of a device its instance's removal retired
+    /// ([`SeedScheduler::retire_quiet_device`]): nothing is queued, prepared or granted there
+    /// any more, and no state of it is built again. Refused `instance_unknown`, as a request
+    /// naming an instance the Runtime does not hold is.
+    DeviceRetired,
 }
 
 impl SchedulerError {
@@ -516,6 +635,7 @@ impl SchedulerError {
             Self::TransferNotSafe => SchedulerCode::LeaseTransferNotSafe.code(),
             Self::DestructiveStateMismatch => SchedulerCode::DestructiveStateMismatch.code(),
             Self::ResourceCloseOnly => SchedulerCode::ResourceCloseOnly.code(),
+            Self::DeviceRetired => RuntimeErrorCode::InstanceUnknown.code(),
         }
     }
 
@@ -595,6 +715,9 @@ impl SchedulerError {
             Self::TransferNotSafe | Self::DestructiveStateMismatch | Self::ResourceCloseOnly => {
                 RuntimeErrorProjection::new(RuntimeErrorCode::TransferNotSafe, false)
             }
+            Self::DeviceRetired => {
+                RuntimeErrorProjection::new(RuntimeErrorCode::InstanceUnknown, false)
+            }
         }
     }
 }
@@ -649,6 +772,21 @@ impl QueueEntry {
     fn eligible(&self, gate: &dyn MemberGates, now_monotonic_ms: u64) -> bool {
         self.deadline_monotonic_ms > now_monotonic_ms
             && !gate.gate_of(self.instance_id).holds(self.kind)
+    }
+
+    /// #480 PG-1: an autostart entry whose claim the caller says ends at its grant without a
+    /// Start ([`MemberGates::autostart_ends_at_grant`]).
+    fn ends_at_grant(&self, gate: &dyn MemberGates) -> bool {
+        self.kind == ClaimKind::Autostart && gate.autostart_ends_at_grant(self.instance_id)
+    }
+
+    /// Workflow #369 §5.1 (review M-2): an entry that refuses a pause's hand-back or a dedicated
+    /// lease: one `gate` lets through, but the holding ladder's own continuation and (#480 PG-1)
+    /// an autostart entry that ends at its grant.
+    fn refuses_hand_back(&self, gate: &dyn MemberGates, now_monotonic_ms: u64) -> bool {
+        self.eligible(gate, now_monotonic_ms)
+            && !self.kind.holder_owned()
+            && !self.ends_at_grant(gate)
     }
 
     /// C3, Q-7, Workflow #437 MAPP-1: whether this entry asks the holder `lease` for a
@@ -958,6 +1096,10 @@ pub struct SeedScheduler {
     /// → device key map the configuration gave at the start, in memory only. An instance it does
     /// not name keys its own id.
     device_keys: BTreeMap<InstanceId, InstanceId>,
+    /// Workflow #513 B1-3a: the devices whose instance's removal closed them
+    /// ([`Self::retire_quiet_device`]): every request of one is refused `DeviceRetired` and builds
+    /// no state of it, the removal's own close lease aside. In memory only, as every state here.
+    retired: BTreeSet<InstanceId>,
     next_arrival_sequence: u64,
     next_step_id: u64,
 }
@@ -1029,6 +1171,7 @@ impl SeedScheduler {
             instances,
             lease_locations: BTreeMap::new(),
             device_keys,
+            retired: BTreeSet::new(),
             next_arrival_sequence: 1,
             next_step_id: 1,
         })
@@ -1175,7 +1318,12 @@ impl SeedScheduler {
 
     /// [`Self::prepare_resource_close`] for a dedicated lease of `kind` (Workflow #369 Q-2).
     /// Workflow #369 §5.1 (review M-2): only an entry that `gate` lets through refuses it
-    /// (`TransferNotSafe`); a routine entry the pause holds back waits for the device.
+    /// (`TransferNotSafe`); a routine entry the pause holds back waits for the device. #480 PG-1:
+    /// an autostart entry whose member `gate` says its claim ends at its grant neither refuses it
+    /// nor is an entry ahead of it (`QueueAhead`): it is granted after the lease, in its place.
+    /// #480 PG-2b: when `gate` says the lease is `instance_id`'s own pause handing its device back
+    /// ([`PauseHandBack`]), an entry of `instance_id` that pause holds back is not ahead of it
+    /// either; it keeps its place and is granted after the resume.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_dedicated_lease(
         &mut self,
@@ -1201,7 +1349,10 @@ impl SeedScheduler {
                 lease_ttl_ms,
                 kind,
             },
-            &ClaimGate::Open,
+            &DedicatedLeaseGate {
+                gates: &gate,
+                member: instance_id,
+            },
             now_monotonic_ms,
         )?;
         match &mut preparation {
@@ -1229,6 +1380,7 @@ impl SeedScheduler {
         connection_id: ConnectionId,
         now_monotonic_ms: u64,
     ) -> SchedulerResult<LeasePreparation> {
+        self.refuse_retired(instance_id)?;
         {
             let device = self.device(instance_id);
             let state = self.instances.entry(device).or_default();
@@ -1267,6 +1419,7 @@ impl SeedScheduler {
             kind: ClaimKind::ResourceClose,
             from_queue: false,
             closes_ahead: true,
+            retiring: false,
         }))
     }
 
@@ -1283,6 +1436,7 @@ impl SeedScheduler {
         gate: &dyn MemberGates,
         now_monotonic_ms: u64,
     ) -> SchedulerResult<LeasePreparation> {
+        self.refuse_retired(instance_id)?;
         {
             let device = self.device(instance_id);
             let state = self.instances.entry(device).or_default();
@@ -1308,7 +1462,7 @@ impl SeedScheduler {
                     expires_at_monotonic_ms: lease.token.expires_at_monotonic_ms(),
                 });
             }
-            if let Some(ahead) = first_eligible(state, gate, now_monotonic_ms) {
+            if let Some(ahead) = first_ahead(state, gate, now_monotonic_ms) {
                 return Err(queue_ahead(state, ahead));
             }
             // Workflow #369 Q-3 (4) (S6c): while a pause holds the gate, a routine claim that
@@ -1348,6 +1502,7 @@ impl SeedScheduler {
             kind: policy.kind,
             from_queue: false,
             closes_ahead: false,
+            retiring: false,
         }))
     }
 
@@ -1367,6 +1522,11 @@ impl SeedScheduler {
             return Err(SchedulerError::LeaseExpired);
         }
         let device = self.device(prepared.token.instance_id());
+        // Workflow #513 B1-3a: a preparation made before its device was retired is not granted
+        // after it; the removal's own close lease is.
+        if self.retired.contains(&device) && !prepared.retiring {
+            return Err(SchedulerError::DeviceRetired);
+        }
         let state = self
             .instances
             .get_mut(&device)
@@ -1445,6 +1605,7 @@ impl SeedScheduler {
         if timeout_ms == 0 || timeout_ms > self.config.maximum_queue_timeout_ms {
             return Err(SchedulerError::QueueTimeoutInvalid);
         }
+        self.refuse_retired(instance_id)?;
         if let Some(decision) =
             self.replay_queue_request(request_id, instance_id, holder_id, connection_id, priority)?
         {
@@ -1477,7 +1638,12 @@ impl SeedScheduler {
                     retry_after_ms: cooldown_until - now_monotonic_ms,
                 });
             }
-            if immediate_allowed && !entry_ahead {
+            // Workflow #437 G1: a member whose device is held for another member
+            // (`ClaimGate::DeviceHeld`) waits queued, in its place, from the first moment.
+            if immediate_allowed
+                && !entry_ahead
+                && !gate.gate_of(instance_id).holds(ClaimKind::ClientLease)
+            {
                 let lease_ttl_ms = self.config.lease_ttl_ms;
                 let preparation = self.prepare_acquire_with_policy(
                     request_id,
@@ -1529,6 +1695,7 @@ impl SeedScheduler {
         _now_monotonic_ms: u64,
     ) -> SchedulerResult<QueuedLease> {
         self.validate_claim_ttl(claim.lease_ttl_ms)?;
+        self.refuse_retired(claim.instance_id)?;
         if self.instances.values().any(|state| {
             state
                 .lease
@@ -1568,6 +1735,7 @@ impl SeedScheduler {
     /// Queues `entry` on the device of the member it serves (Workflow #437 MAPP-1: one queue per
     /// device, its depth bound per device).
     fn insert_queue_entry(&mut self, mut entry: QueueEntry) -> SchedulerResult<QueuedLease> {
+        self.refuse_retired(entry.instance_id)?;
         let arrival_sequence = self.next_arrival_sequence;
         let next_arrival_sequence = self
             .next_arrival_sequence
@@ -1638,6 +1806,74 @@ impl SeedScheduler {
             return Ok(None);
         };
         let entry = state.queue[position].clone();
+        self.prepare_grant_of_entry(entry, now_monotonic_ms)
+            .map(Some)
+    }
+
+    /// Workflow #437 G1 (`contracts/device-group.md`, "One queue, one worker, one lease per
+    /// device"): the entries the queue's grant may give a free device now, out of its takeover
+    /// cooldown, in the queue's order (priority, then arrival), each by its own member's gate:
+    /// the host passes over an entry its own member's performance directive or ladder wait holds
+    /// and grants the first it lets through. Empty when the device is held or in its cooldown.
+    pub fn grant_candidates(
+        &self,
+        instance_id: InstanceId,
+        gate: impl MemberGates,
+        now_monotonic_ms: u64,
+    ) -> Vec<QueuedCandidate> {
+        let Some(state) = self.instances.get(&self.device(instance_id)) else {
+            return Vec::new();
+        };
+        if state.lease.is_some() || state.cooldown_until_monotonic_ms > now_monotonic_ms {
+            return Vec::new();
+        }
+        state
+            .queue
+            .iter()
+            .filter(|entry| entry.eligible(&gate, now_monotonic_ms))
+            .map(|entry| QueuedCandidate {
+                request_id: entry.request_id,
+                instance_id: entry.instance_id,
+                kind: entry.kind,
+            })
+            .collect()
+    }
+
+    /// Workflow #437 G1: [`Self::prepare_queued_grant`] of the entry of `request_id`, the one the
+    /// host chose from [`Self::grant_candidates`] under the same gates and clock reading: prepared
+    /// only while the device is free and out of its takeover cooldown and that entry still waits,
+    /// eligible; `None` otherwise. The token names the member the entry serves.
+    pub fn prepare_queued_grant_of(
+        &mut self,
+        instance_id: InstanceId,
+        request_id: RequestId,
+        gate: impl MemberGates,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<Option<PreparedLease>> {
+        let Some(state) = self.instances.get(&self.device(instance_id)) else {
+            return Ok(None);
+        };
+        if state.lease.is_some() || state.cooldown_until_monotonic_ms > now_monotonic_ms {
+            return Ok(None);
+        }
+        let Some(entry) = state
+            .queue
+            .iter()
+            .find(|entry| entry.request_id == request_id && entry.eligible(&gate, now_monotonic_ms))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        self.prepare_grant_of_entry(entry, now_monotonic_ms)
+            .map(Some)
+    }
+
+    /// The queue's grant of `entry`, with that entry's TTL.
+    fn prepare_grant_of_entry(
+        &mut self,
+        entry: QueueEntry,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<PreparedLease> {
         let expires_at_monotonic_ms = self.expiry_from_ttl(now_monotonic_ms, entry.lease_ttl_ms)?;
         let lease_id = *self
             .lease_issuer
@@ -1652,7 +1888,7 @@ impl SeedScheduler {
             expires_at_monotonic_ms,
         )
         .map_err(|_| SchedulerError::InvalidConfig)?;
-        Ok(Some(PreparedLease {
+        Ok(PreparedLease {
             token,
             connection_id: entry.connection_id,
             acquire_request_id: entry.request_id,
@@ -1661,7 +1897,8 @@ impl SeedScheduler {
             kind: entry.kind,
             from_queue: true,
             closes_ahead: false,
-        }))
+            retiring: false,
+        })
     }
 
     /// Workflow #369 Q-2: the queued entries of `instance_id` in grant order. Workflow #437
@@ -1696,9 +1933,11 @@ impl SeedScheduler {
 
     /// Workflow #369 §5.1 (review M-2): the entries on `instance_id` that refuse a pause release
     /// or a dedicated lease: those `gate` lets through, except the holding ladder's own
-    /// continuation (its ladder is the holder that the release already waits for). Workflow
-    /// #437 MAPP-1: on its device, whichever member each serves (a dedicated lease takes the
-    /// device); a pause of one member counts its own with [`Self::member_refusing_count`].
+    /// continuation (its ladder is the holder that the release already waits for) and (#480
+    /// PG-1) an autostart entry whose member `gate` says its claim ends at its grant
+    /// ([`MemberGates::autostart_ends_at_grant`]). Workflow #437 MAPP-1: on its device, whichever
+    /// member each serves (a dedicated lease takes the device); a pause of one member counts its
+    /// own with [`Self::member_refusing_count`].
     pub fn refusing_count(
         &self,
         instance_id: InstanceId,
@@ -1720,9 +1959,7 @@ impl SeedScheduler {
                 state
                     .queue
                     .iter()
-                    .filter(|entry| {
-                        entry.eligible(gate, now_monotonic_ms) && !entry.kind.holder_owned()
-                    })
+                    .filter(|entry| entry.refuses_hand_back(gate, now_monotonic_ms))
                     .count()
             })
     }
@@ -1746,8 +1983,7 @@ impl SeedScheduler {
                     .iter()
                     .filter(|entry| {
                         entry.instance_id == instance_id
-                            && entry.eligible(&gate, now_monotonic_ms)
-                            && !entry.kind.holder_owned()
+                            && entry.refuses_hand_back(&gate, now_monotonic_ms)
                     })
                     .count()
             })
@@ -1942,7 +2178,7 @@ impl SeedScheduler {
                     .filter(|entry| entry.connection_id == connection_id)
                     .map(|entry| entry.instance_id)
             })
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
     }
@@ -2897,6 +3133,135 @@ impl SeedScheduler {
         changed
     }
 
+    /// Workflow #513 B1-3a (an instance removed while the Runtime runs): forgets the device
+    /// `device_key` of an instance alone on its device, as a start of a configuration without it
+    /// never builds its state: its state (last release, takeover cooldown) when it holds no lease
+    /// and no queued entry, and its own entry of the member map when it keys itself. Nothing else
+    /// changes; no other device key is touched. Returns whether a state was forgotten (`false`
+    /// also when the device holds a lease or an entry, which keeps its state).
+    pub fn forget_idle_device(&mut self, device_key: InstanceId) -> bool {
+        let idle = self
+            .instances
+            .get(&device_key)
+            .is_some_and(|state| state.lease.is_none() && state.queue.is_empty());
+        if idle {
+            self.instances.remove(&device_key);
+        }
+        if self
+            .device_keys
+            .get(&device_key)
+            .is_some_and(|key| *key == device_key)
+        {
+            self.device_keys.remove(&device_key);
+        }
+        idle
+    }
+
+    /// Workflow #513 B1-3a: `DeviceRetired` for a request of a device
+    /// [`Self::retire_quiet_device`] retired, before anything of it is read or built.
+    fn refuse_retired(&self, instance_id: InstanceId) -> SchedulerResult<()> {
+        if self.retired.contains(&self.device(instance_id)) {
+            return Err(SchedulerError::DeviceRetired);
+        }
+        Ok(())
+    }
+
+    /// Workflow #513 B1-3a (an instance removed while the Runtime runs): the scheduler's half of
+    /// the removal's last refusal, its quiet and its door in one step. The device of
+    /// `instance_id`, an instance alone on its device and paused (its host judged that first), is
+    /// retired when it is quiet: no lease; no queued entry but routine ones, which its pause holds
+    /// back ([`ClaimKind::gated_by_pause`]: a ladder, a startup package; the coordinator's ruling
+    /// 83), while any other entry (a person's or a client's request, a holder's continuation, the
+    /// Runtime's own operator or internal claim) keeps it not quiet; and, when `needs_close` (the
+    /// removal closes a session on it), out of its takeover cooldown, whose close lease would be
+    /// refused. The routine entries are taken out of the queue, in grant order, and answered for
+    /// the host to end them; from then on every request of the device is refused
+    /// `DeviceRetired` and builds no state of it, but the removal's own close lease
+    /// ([`Self::prepare_retiring_close`]). `None`: the device is not quiet and is left as it was.
+    pub fn retire_quiet_device(
+        &mut self,
+        instance_id: InstanceId,
+        needs_close: bool,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<Option<Vec<CancelledQueuedLease>>> {
+        let device = self.device(instance_id);
+        let quiet = self.instances.get(&device).is_none_or(|state| {
+            state.lease.is_none()
+                && state.queue.iter().all(|entry| entry.kind.gated_by_pause())
+                && !(needs_close && state.cooldown_until_monotonic_ms > now_monotonic_ms)
+        });
+        if !quiet {
+            return Ok(None);
+        }
+        let dropped = self.remove_queued_for_instance(instance_id)?;
+        self.retired.insert(device);
+        Ok(Some(dropped))
+    }
+
+    /// Workflow #513 B1-3a: the resource-close-only lease of the removal that retired the device of
+    /// `instance_id` ([`Self::retire_quiet_device`]), the one lease such a device is granted: it
+    /// closes the instance's session before the instance leaves. A device not retired is
+    /// `InstanceMismatch`; a holder there (none can come after the retirement) is `Busy`.
+    pub fn prepare_retiring_close(
+        &mut self,
+        request_id: RequestId,
+        instance_id: InstanceId,
+        holder_id: HolderId,
+        connection_id: ConnectionId,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<LeasePreparation> {
+        let device = self.device(instance_id);
+        if !self.retired.contains(&device) {
+            return Err(SchedulerError::InstanceMismatch);
+        }
+        let state = self.instances.entry(device).or_default();
+        if let Some(lease) = &state.lease {
+            return Err(SchedulerError::Busy {
+                holder_id: lease.token.holder_id(),
+                lease_id: lease.token.lease_id(),
+                expires_at_monotonic_ms: lease.token.expires_at_monotonic_ms(),
+            });
+        }
+        let expires_at_monotonic_ms =
+            self.expiry_from_ttl(now_monotonic_ms, self.config.lease_ttl_ms)?;
+        let lease_id = *self
+            .lease_issuer
+            .mint_lease_id()
+            .map_err(|_| SchedulerError::IdentifierIssuance)?
+            .transport();
+        let token = LeaseToken::new(
+            self.owner_epoch,
+            lease_id,
+            instance_id,
+            holder_id,
+            expires_at_monotonic_ms,
+        )
+        .map_err(|_| SchedulerError::InvalidConfig)?;
+        Ok(LeasePreparation::New(PreparedLease {
+            token,
+            connection_id,
+            acquire_request_id: request_id,
+            priority: LeasePriority::Normal,
+            resource_close_only: true,
+            kind: ClaimKind::ResourceClose,
+            from_queue: false,
+            closes_ahead: false,
+            retiring: true,
+        }))
+    }
+
+    /// Workflow #513 B1-3a: the device of `instance_id` taken out of the retired ones, for an
+    /// instance of that id added while the Runtime runs (a start of its file holds no mark).
+    pub fn reopen_device(&mut self, instance_id: InstanceId) {
+        self.retired.remove(&instance_id);
+    }
+
+    /// Workflow #513 B1-3a: whether the scheduler holds a state of the device `device_key` (its
+    /// lease, last release, cooldown or queue).
+    pub fn holds_device(&self, device_key: InstanceId) -> bool {
+        self.instances.contains_key(&device_key)
+    }
+
     fn replay_queue_request(
         &self,
         request_id: RequestId,
@@ -3066,6 +3431,20 @@ fn first_eligible(
         .queue
         .iter()
         .position(|entry| entry.eligible(gate, now_monotonic_ms))
+}
+
+/// Q-3 (5): the entry an immediate try would jump: the first eligible one, but (#480 PG-1) an
+/// autostart entry whose claim the caller says ends at its grant
+/// ([`MemberGates::autostart_ends_at_grant`]; a dedicated lease's, else none).
+fn first_ahead(
+    state: &InstanceState,
+    gate: &dyn MemberGates,
+    now_monotonic_ms: u64,
+) -> Option<usize> {
+    state
+        .queue
+        .iter()
+        .position(|entry| entry.eligible(gate, now_monotonic_ms) && !entry.ends_at_grant(gate))
 }
 
 /// Q-3 (5): the refusal of an immediate try that would jump the entry at `position`.

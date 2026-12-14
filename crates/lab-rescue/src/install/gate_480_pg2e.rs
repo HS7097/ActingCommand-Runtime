@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// #480 PG-2e (0.12.75; register §1.485; contracts/component-interfaces.md, the `runtime-client`
+// row of revision 12; contracts/install-cli.md, "Interface checks"): the Runtime answers an
+// instance pause's `pause_mode` and `in_the_way`, which a reader below 12 refuses, so this build
+// declares `runtime-client` [12, 12] in the declaration its Runtime and Tools manifests carry, and
+// the interfaces document's row says so. The installer's edges an update or a rollback computes
+// (`plan::interface_edges`, the rows `install update plan`, `install rollback plan`, `install undo`
+// and the Lab's `deploy` and `rollback` refuse by), read on this build's own declaration as R*,
+// Rp and I, beside the builds the plan meets: 0.12.73 and 0.12.74 declare `runtime-client`
+// [3, 12], 0.12.72 and older [3, 11]; every one of them `ledger` [3, 9] from 0.12.71 on,
+// `runtime-outcomes` [1, 1] and `install-control` [0, 0], as this build (no placed pack here, so
+// no `package` edge; #503 CYC-3, 0.12.86: this build's `ledger` is [3, 10] now, and the builds
+// below are given this build's own declaration, so the edges these cases compute are as before):
+// - the update from 0.12.74 passes every edge without `--accept-ledger-one-way`, whether the
+//   installer is the live build's (I [3, 12]) or this build's (I [12, 12]);
+// - the way back to 0.12.74 and to 0.12.73, by this build's installer, passes every edge too;
+// - the way back to a build whose tools end at 11 fails `runtime-client` `installer_meets_next`
+//   alone, both parties named with their source and range; the ledger's edges pass.
+// #479 F-3b fix round 1 (0.12.75; register §1.487; the `runtime-client` row of revision 13) raises
+// `max` to 13 in the same release: this build declares [12, 13]. The first test, renamed for the
+// range it asserts, reads it and the two rows that state it (revision 12 its floor, revision 13
+// the range); the other two ask the same edges on [12, 13] (I [12, 13] in the refused row), and
+// the update from 0.12.74 and the way back to 0.12.74 and 0.12.73 still pass without a flag.
+// Workflow #489 AVAIL-1 (0.12.76; register §1.493; the `runtime-client` row of revision 14) raises
+// `max` to 14 and keeps the floor: this build declares [12, 14]. The first test, renamed for the
+// range it asserts, reads it and the rows that state it (revision 12 its floor, revision 14 the
+// range); the other two ask the same edges on [12, 14] (I [12, 14] in the refused row).
+// Workflow #455 RR4b-1 (0.12.104; register §1.557; the `runtime-client` row of revision 15) raises
+// `max` to 15 and keeps the floor: this build declares [12, 15]. The first test, renamed for the
+// range it asserts, reads it and the rows that state it (revision 12 its floor, revision 15 the
+// range); the other two ask the same edges on [12, 15] (I [12, 15] in the refused row).
+// Workflow #455 RR4b-2 with Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the `runtime-client` row of revision 16) raises
+// `max` to 16 and keeps the floor: this build declares [12, 16]. The first test, renamed for the
+// range it asserts, reads it and the rows that state it (revision 12 its floor, revision 16 the
+// range); the other two ask the same edges on [12, 16] (I [12, 16] in the refused row).
+// Workflow #482 T (0.12.110; the `runtime-client` row of revision 17) raises `max` to 17 and keeps
+// the floor: this build declares [12, 17]. The first test, renamed for the range it asserts, reads
+// it and the rows that state it (revision 12 its floor, revision 17 the range); the other two ask
+// the same edges on [12, 17] (I [12, 17] in the refused row).
+// Workflow #511 HOSTDESK-1 (0.12.114; the `runtime-client` row of revision 18) raises `max` to 18
+// and keeps the floor: this build declares [12, 18]. The first test, renamed for the range it
+// asserts, reads it and the rows that state it (revision 12 its floor, revision 18 the range); the
+// other two ask the same edges on [12, 18] (I [12, 18] in the refused row).
+// #479 PERSON fix round 1 (0.12.116; the `runtime-client` row of revision 19) raises `max` to 19
+// and keeps the floor: this build declares [12, 19]. The first test, renamed for the range it
+// asserts, reads it and the rows that state it (revision 12 its floor, revision 19 the range); the
+// other two ask the same edges on [12, 19] (I [12, 19] in the refused row).
+// Workflow #512 (0.12.130; the `runtime-client` row of revision 20) raises `max` to 20 and keeps
+// the floor: this build declares [12, 20]. The first test, renamed for the range it asserts, reads
+// it and the rows that state it (revision 12 its floor, revision 20 the range); the other two ask
+// the same edges on [12, 20] (I [12, 20] in the refused row).
+// Workflow #513 B1-1a (0.12.131; the `runtime-client` row of revision 21) raises `max` to 21 and
+// keeps the floor: this build declares [12, 21]. The first test, renamed for the range it asserts,
+// reads it and the rows that state it (revision 12 its floor, revision 21 the range); the other
+// two ask the same edges on [12, 21] (I [12, 21] in the refused row).
+// Workflow #513 A3 with Workflow #392 (0.12.137; the `runtime-client` row of revision 22) raises
+// `max` to 22 and keeps the floor: this build declares [12, 22]. The first test, renamed for the
+// range it asserts, reads it and the rows that state it (revision 12 its floor, revision 22 the
+// range); the other two ask the same edges on [12, 22] (I [12, 22] in the refused row).
+// POOL-VIEW (the `runtime-client` row of revision 23) raises `max` to 23 and keeps the floor: this
+// build declares [12, 23]. The first test, renamed for the range it asserts, reads it and the rows
+// that state it (revision 12 its floor, revision 23 the range); the other two ask the same edges on
+// [12, 23] (I [12, 23] in the refused row).
+// HOLD-WAIT (the `runtime-client` row of revision 24) raises `max` to 24 and keeps the floor: this
+// build declares [12, 24]. The first test, renamed for the range it asserts, reads it and the rows
+// that state it (revision 12 its floor, revision 24 the range); the other two ask the same edges on
+// [12, 24] (I [12, 24] in the refused row).
+// No Runtime, no clock.
+
+use super::manifest::{Speaks, parse_declaration};
+use super::plan::{Edge, EdgeResult, interface_edges};
+use crate::codes::InstallLocation;
+use serde_json::{Value, json};
+
+/// The declaration this build copies into its Runtime and Tools manifests.
+const OWN_DECLARATION: &str =
+    include_str!("../../../../distribution/windows/component-interfaces.json");
+/// The interfaces document, whose `runtime-client` rows state each revision and the range.
+const INTERFACES_DOC: &str = include_str!("../../../../contracts/component-interfaces.md");
+const CLIENT: &str = "runtime-client";
+
+fn own() -> Speaks {
+    let value: Value =
+        serde_json::from_str(OWN_DECLARATION).expect("the build's declaration is JSON");
+    parse_declaration(&value).expect("the build's declaration follows the parse rules")
+}
+
+/// A build that declares what this one declares, but `runtime-client` `range`.
+fn with_client(range: [u64; 2]) -> Speaks {
+    let mut speaks = own();
+    speaks.insert(CLIENT.to_owned(), range);
+    speaks
+}
+
+/// The edges of an update or a rollback (`operation`) from `live` to `target` that `installer`
+/// computes, with no placed pack and no acknowledgment of a one-way ledger; nothing is warned.
+fn edges_of(
+    installer: &Speaks,
+    live: &Speaks,
+    target: &Speaks,
+    operation: InstallLocation,
+) -> Vec<Edge> {
+    let mut warnings = Vec::new();
+    let edges = interface_edges(
+        installer,
+        live,
+        target,
+        &[],
+        false,
+        operation,
+        &mut warnings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    edges
+}
+
+fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
+    edges
+        .iter()
+        .filter(|edge| edge.result == EdgeResult::Fail)
+        .map(|edge| (edge.interface, edge.check))
+        .collect()
+}
+
+/// The `runtime-client` row of the interfaces document for `revision`.
+fn client_row(revision: u64) -> &'static str {
+    let head = format!("| | | | {revision} |");
+    INTERFACES_DOC
+        .lines()
+        .skip_while(|line| !line.starts_with("| `runtime-client` |"))
+        .skip(1)
+        .take_while(|line| line.starts_with("| | | | "))
+        .find(|line| line.starts_with(&head))
+        .unwrap_or_else(|| panic!("the runtime-client row of revision {revision}"))
+}
+
+#[test]
+fn pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[12, 24]));
+    assert!(
+        client_row(12).contains("`min` is 12"),
+        "the row of revision 12 states the floor"
+    );
+    assert!(
+        client_row(24).contains("declares [12, 24]"),
+        "the row of revision 24 states the range"
+    );
+}
+
+#[test]
+fn pg2e_the_update_from_0_12_74_and_the_way_back_to_0_12_74_and_0_12_73_pass() {
+    // 0.12.73 and 0.12.74, for the interfaces these edges read.
+    let previous = with_client([3, 12]);
+    let this = own();
+    for (installer, live, target, operation) in [
+        (&previous, &previous, &this, InstallLocation::UpdatePlan),
+        (&this, &previous, &this, InstallLocation::UpdatePlan),
+        (&this, &this, &previous, InstallLocation::RollbackPlan),
+    ] {
+        let edges = edges_of(installer, live, target, operation);
+        assert!(failed(&edges).is_empty(), "{operation:?}: {edges:?}");
+        // No flag: the ledger does not move, so its one-way edge passes without one.
+        assert!(
+            edges.iter().any(|edge| edge.interface == "ledger"
+                && edge.check == "one_way"
+                && edge.result == EdgeResult::Pass),
+            "{operation:?}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next() {
+    // 0.12.72 and older, for the interfaces these edges read.
+    let older = with_client([3, 11]);
+    let this = own();
+    let edges = edges_of(&this, &this, &older, InstallLocation::RollbackPlan);
+    assert_eq!(
+        failed(&edges),
+        [(CLIENT, "installer_meets_next")],
+        "{edges:?}"
+    );
+    let row = edges
+        .iter()
+        .find(|edge| edge.interface == CLIENT && edge.check == "installer_meets_next")
+        .expect("the runtime-client row");
+    assert_eq!(
+        serde_json::to_value(row).expect("a row"),
+        json!({
+            "interface": "runtime-client",
+            "check": "installer_meets_next",
+            "result": "fail",
+            "parties": [
+                {"party": "I", "source": "declaration", "range": [12, 24]},
+                {"party": "R*", "source": "manifest", "range": [3, 11]},
+            ],
+        })
+    );
+}

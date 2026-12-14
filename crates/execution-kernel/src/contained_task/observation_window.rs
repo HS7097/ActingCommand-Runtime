@@ -116,11 +116,38 @@ impl StillScreen {
         }
     }
 
+    /// EMPTY-CONFIRM: `region` in base pixels at the frame-change default, as a `still_frames`
+    /// recheck that declares no threshold compares it (a select's slot, waited still before the
+    /// frame that confirms a one-frame end).
+    pub(super) const fn of_region(region: Rect) -> Self {
+        Self {
+            region: Some(region),
+            max_milli: FRAME_CHANGE_MAX_MILLI,
+        }
+    }
+
+    /// Workflow #392 DA-2b-A, fix round 1: a `still_frames` region in base pixels at the
+    /// frame-change default, as a recheck declares it, for the gate tests outside this module.
+    #[cfg(test)]
+    pub(super) const fn region_for_test(region: Rect) -> Self {
+        Self {
+            region: Some(region),
+            max_milli: FRAME_CHANGE_MAX_MILLI,
+        }
+    }
+
     /// The frame-change digest of `scene`'s region; a region the frame does not hold (admission
     /// keeps it in the coordinate space) is `contained_task_recognition_failed`, caused by the
-    /// digest's refusal.
+    /// digest's refusal. Workflow #392 DA-2b-A: on the scene of a translated frame the declared
+    /// region is a positional box, placed by the scene's layout (the frame's map) whole with the
+    /// zone of its centre; a region the map refuses is the map's `display_map_unresolved`. The
+    /// whole frame is the whole scale frame.
     pub(super) fn digest(self, scene: &Scene) -> Result<ColorDigest, ContainedTaskError> {
-        frame_change_digest(scene, self.region).map_err(recognition_failed)
+        let region = self
+            .region
+            .map(|region| super::display_gate::positional_scene_region(scene, region))
+            .transpose()?;
+        frame_change_digest(scene, region).map_err(recognition_failed)
     }
 
     /// Whether `current` changed by more than the threshold since `previous`.
@@ -619,8 +646,8 @@ impl PreparedContainedTask {
             let observed =
                 match self.capture_page_loading(runtime, ocr_collector, frame_timing, loading) {
                     Ok(observed) => observed,
-                    Err(failure) => {
-                        retries.retry(runtime, failure, budget)?;
+                    Err(observation) => {
+                        retries.retry(runtime, observation.into(), budget)?;
                         latest = false;
                         held = 0;
                         continue;

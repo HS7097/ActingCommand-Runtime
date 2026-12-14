@@ -155,6 +155,7 @@ fn all_payload_drafts(mut input: impl FnMut() -> AuditInput) -> Vec<EventPayload
             profile_id: "activity:fixture-a".to_owned(),
             local_day: 20_000,
             window_id: "activity:fixture-a:20000:0".to_owned(),
+            window_until_unix_ms: None,
             admitted_at_unix_ms: 1_752_147_200_000,
             seed: 7,
             interval_ms: 60_000,
@@ -2419,6 +2420,8 @@ fn task_semantic_payload_rejects_invalid_facts() {
             package_label: String::new(),
             task_label: "task".to_string(),
             response_deadline_monotonic_ms: Some(60_000),
+            content_hash: None,
+            variables: None,
         },
         TaskSemanticFact::RecognitionStarted {
             candidate_pages: Vec::new(),
@@ -4225,3 +4228,11 @@ mod pkg_s2;
 // (register §1.314 R6B-3, §1.315).
 #[path = "gate_429_r6b1.rs"]
 mod gate_429_r6b1;
+// Workflow #479 F-3a fix round 1: the run's geometry record holds no iOS handset's capture backend
+// (register §1.486). Workflow #479 IOS-RUN (`ledger` 12): it holds one, with its source.
+#[path = "gate_479_f3a.rs"]
+mod gate_479_f3a;
+// #503 CYC-3 (0.12.86; register §1.529, ledger revision 10): the admission record's window end on
+// the wire, its check and its projection.
+#[path = "gate_503_cyc3.rs"]
+mod gate_503_cyc3;

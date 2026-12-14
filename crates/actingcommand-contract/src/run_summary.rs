@@ -76,7 +76,8 @@ pub enum ContainedRunState {
     Succeeded,
     Failed,
     Cancelled,
-    /// A run fact precedes a later Runtime start or takeover without a terminal; uncertain.
+    /// A run fact precedes a later Runtime start or takeover, or (RUN-LEASE-END) the run's lease
+    /// ended (released or expired), without a terminal; uncertain.
     InterruptedUnterminated,
 }
 
@@ -91,10 +92,19 @@ pub enum ContainedRunState {
 /// `values` holds them. A value of any other type (an id, a name, a number, a duration) is never
 /// in it, nor are the outcome's causes. Absent when the outcome carries none, so a terminal
 /// without such a value serializes as it did before.
+///
+/// Workflow #463 S3-3 (since 0.12.63): `outcome_key` names the business end the run finished
+/// on, the `outcome_key` of the package's `scheduling_outcome` mapping whose terminal page the
+/// run completed on (the target page, an ending page, a select's `on_empty` page, or any other
+/// terminal page one of its mappings names), as the host wrote it on the terminal fact
+/// (`scheduling_disposition`). Absent when the terminal carries no disposition: a failed or
+/// cancelled run, and a run whose package declares no mappings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContainedRunTerminal {
     pub outcome: TaskOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<CodeStr>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
@@ -558,6 +568,7 @@ impl RunFold {
                 final_page,
                 executed_steps,
                 outcome,
+                scheduling_disposition,
                 ..
             } => {
                 let failure_code = outcome.as_ref().map(|outcome| outcome.code().clone());
@@ -569,6 +580,11 @@ impl RunFold {
                     .unwrap_or_default();
                 let terminal = ContainedRunTerminal {
                     outcome: *task_result,
+                    // Workflow #463 S3-3: the key of the mapping the host keyed the run by, from
+                    // the same terminal fact; the disposition's effect evidence is not read.
+                    outcome_key: scheduling_disposition
+                        .as_ref()
+                        .map(|disposition| disposition.outcome_key().to_owned()),
                     final_page: final_page.clone(),
                     executed_steps: *executed_steps,
                     cancellation_reason: (*task_result == TaskOutcome::Cancelled).then_some(
@@ -702,9 +718,10 @@ impl RunFold {
     }
 
     /// The run's state: by its terminal; without one, `not_found` without a semantic fact,
-    /// `interrupted_unterminated` when the Runtime started or took over after its first fact,
-    /// `running` once a step started or without a main admission, else `admitted`.
-    pub fn state(&self, restarted_after_first_fact: bool) -> ContainedRunState {
+    /// `interrupted_unterminated` when the Runtime started or took over after its first fact or
+    /// (RUN-LEASE-END) its lease has a terminal (released or expired), `running` once a step
+    /// started or without a main admission, else `admitted`.
+    pub fn state(&self, reads: RunReads) -> ContainedRunState {
         match self.terminal() {
             Some((terminal, _)) => match terminal.outcome {
                 TaskOutcome::Success => ContainedRunState::Succeeded,
@@ -712,7 +729,9 @@ impl RunFold {
                 TaskOutcome::Cancelled => ContainedRunState::Cancelled,
             },
             None if self.first_fact.is_none() => ContainedRunState::NotFound,
-            None if restarted_after_first_fact => ContainedRunState::InterruptedUnterminated,
+            None if reads.restarted_after_first_fact || reads.lease_terminal.is_some() => {
+                ContainedRunState::InterruptedUnterminated
+            }
             None if self.step_started || self.admitted_sequence().is_none() => {
                 ContainedRunState::Running
             }
@@ -761,7 +780,7 @@ impl RunFold {
                 .only()
                 .map(|(_, package_label)| package_label.clone()),
             recovery_package_labels: self.recovery_package_labels.values().cloned().collect(),
-            state: self.state(reads.restarted_after_first_fact),
+            state: self.state(reads),
             terminal: self.terminal().map(|(terminal, _)| terminal.clone()),
             lease,
             evidence: ContainedRunEvidence {

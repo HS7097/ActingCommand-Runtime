@@ -143,6 +143,15 @@ actingcommand_contract::outcome_codes! {
         DeviceKindUnsupported => "device_kind_unsupported": error / none,
         DeviceBindingsInvalid => "device_bindings_invalid": error / none,
         DeviceBindingsWriteFailed => "device_bindings_write_failed": error / none,
+        // #398 DB-2 (since 0.12.72): `devices bind --device-key`, a key no row adb lists now
+        // carries; every bind, a row that cannot be a handset's device (`device_row_problem`).
+        DeviceKeyUnknown => "device_key_unknown": error / none,
+        DeviceRowUnbindable => "device_row_unbindable": error / none,
+        // Workflow #479 F-2 (since 0.12.74): a bind of an iOS handset whose list of phones `acib`
+        // did not give (`ios_list_problem`), and one whose configuration provides no installation
+        // secret to write its phone's key under.
+        DeviceIosListFailed => "device_ios_list_failed": error / none,
+        DeviceBindingSecretMissing => "device_binding_secret_missing": error / none,
         // ---- end of RD-1c
         // ---- Workflow #410 item 6: `capability-gap` / `ac_capability_gap`.
         ActingctlCapabilityGapRecorded => "actingctl_capability_gap_recorded": success / none,
@@ -185,6 +194,9 @@ actingcommand_contract::outcome_codes! {
         RunListReported => "run_list_reported": success / none,
         // Workflow #389 MCP-4: `facts --instance`.
         InstanceFactsReported => "instance_facts_reported": success / none,
+        // Workflow #503 FACT-P fix round 1 (since 0.12.105): a warning beside the answer of
+        // `facts --instance` read in pages while the instance's view changed.
+        InstanceFactsViewChanged => "instance_facts_view_changed": warning / none,
         RuntimeDiagnosisReported => "runtime_diagnosis_reported": success / none,
         // Workflow #389 MCP-8: `overview`.
         RuntimeOverviewReported => "runtime_overview_reported": success / none,
@@ -262,6 +274,12 @@ actingcommand_contract::outcome_codes! {
         ReportPartMissing => "report_part_missing": warning / none,
         ReportTrimmed => "report_trimmed": warning / none,
         // ---- end of RPT-1
+        // ---- #480 PG-2c fix round 2 (`contracts/scheduling-pause.md`, "Two modes"): a tool's
+        // hold (the rescue module's, a recording's) whose pause the Runtime answered Completed
+        // with a cause under its success code did not get a quiet instance
+        // (`scheduling::hold_not_quiet`).
+        SchedulingHoldNotQuiet => "scheduling_hold_not_quiet": error / none,
+        // ---- end of PG-2c fix round 2
     }
 }
 
@@ -295,6 +313,67 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #434 LAB-5G2b: a path that is not absolute where an absolute one is required
         /// (the Lab's MCP server, whose current directory means nothing to its caller).
         NotAbsolute => "not_absolute",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// #398 DB-2: why a device row adb lists cannot be bound to a handset instance (vocabulary
+    /// `device_row_problem`, the value of `device_row_unbindable`).
+    pub enum DeviceRowProblem: "device_row_problem" {
+        /// adb reports the row in another state than `device`, the state of an authorized device
+        /// that is online (`unauthorized`, `offline`, no permissions and the like).
+        StateNotDevice => "state_not_device",
+        /// The row's transport is not the one the handset instance declares (`device.transport`,
+        /// `usb` when it names none): a `tcp` row, an emulator's loopback row among them.
+        TransportMismatch => "transport_mismatch",
+        /// Workflow #479 F-2: the row is a phone of another device system than the handset
+        /// instance declares (`device.system`): an Android device's key or handle named for an
+        /// iOS handset, or an iOS phone's key for an Android one.
+        SystemMismatch => "system_mismatch",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #479 F-2 (vocabulary `ios_list_problem`): why `acib`, the project's iOS device
+    /// bridge, gave no list of iOS phones: one of its own words for `acib devices`, or one of the
+    /// Lab's (three, fix round 1's three and fix round 2's one). A listing says it in its member
+    /// `ios_devices_unlisted` and lists its Android rows as before; a bind of an iOS handset is
+    /// refused `device_ios_list_failed` with it.
+    pub enum IosListProblem: "ios_list_problem" {
+        /// `acib` is not installed: no file at the install root's `tools\acib.exe`.
+        NotInstalled => "not_installed",
+        /// The file is there but the system could not start it.
+        NotStarted => "not_started",
+        /// `acib` ran but its line is not one of its `devices` answers (no line, a line its output
+        /// could not be read for, not JSON of its shape, or a word of none of these).
+        AnswerUnreadable => "answer_unreadable",
+        /// `acib`'s word: its command line was refused.
+        CommandLineInvalid => "command_line_invalid",
+        /// `acib`'s word: its asynchronous runtime could not start.
+        AsyncRuntimeFailed => "async_runtime_failed",
+        /// `acib`'s word: its listing did not finish within its deadline.
+        DeadlinePassed => "deadline_passed",
+        /// `acib`'s word: Apple's device service (usbmuxd) does not answer.
+        UsbmuxdUnreachable => "usbmuxd_unreachable",
+        /// `acib`'s word: usbmuxd answered but its device list could not be read.
+        UsbmuxdListFailed => "usbmuxd_list_failed",
+        /// `acib`'s word: the salt it was given for the keys is unusable.
+        KeySaltUnusable => "key_salt_unusable",
+        /// `acib`'s word: the salt it was given for the binding keys is unusable.
+        BindingSaltUnusable => "binding_salt_unusable",
+        /// Workflow #479 F-2 fix round 1: `acib` had not ended with its answer when the Lab's
+        /// wait (a little above the deadline it gives `acib`) passed; the Lab ended it.
+        NoAnswerInTime => "no_answer_in_time",
+        /// Workflow #479 F-2 fix round 1: `acib` printed more than the Lab reads of one of its
+        /// streams; the Lab ended it.
+        AnswerTooLong => "answer_too_long",
+        /// Workflow #479 F-2 fix round 1: the Lab asked `acib` to end (past its wait, past its cap,
+        /// or after a stream or its state could not be read) and ending it failed: it may still
+        /// run. Fix round 2: this cause alone.
+        NotEnded => "not_ended",
+        /// Workflow #479 F-2 fix round 2: the Lab could not read whether `acib` had ended, so it
+        /// ended it, and ending it succeeded: it runs no more, and what it answered is not known.
+        StateUnreadable => "state_unreadable",
     }
 }
 
@@ -488,14 +567,6 @@ actingcommand_contract::outcome_locations! {
         PackRemoveApply => "install_pack_remove_apply",
         PackRestore => "install_pack_restore",
         New => "install_new",
-        // Workflow #429 R-15b (since 0.12.35): the A/B commands frozen in the contract, which
-        // R-15c (prepare), R-15d (clean, restart) and R-15e (convert) build; until then an
-        // earlier slice's build refuses them as unknown commands.
-        Prepare => "install_prepare",
-        ConvertPlan => "install_convert_plan",
-        ConvertApply => "install_convert_apply",
-        Clean => "install_clean",
-        Restart => "install_restart",
         // Workflow #434 LAB-3 (since 0.12.48; contracts/lab-two-entries.md §7): the operations of
         // the Lab's rescue module that no `actingctl install` command has: the composites `deploy`
         // and `config replace`, `alive`, and `unlock`, `check-config` and `ledger verify`, which run
@@ -524,6 +595,9 @@ actingcommand_contract::outcome_locations! {
         // build's `actingd claim-state-root` of the root's configuration while the Runtime is
         // stopped.
         StateRootClaim => "install_state_root_claim",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device`, which
+        // changes what device drives an instance of the root's configuration.
+        InstanceDevice => "install_instance_device",
     }
 }
 
@@ -574,37 +648,6 @@ actingcommand_contract::outcome_vocabulary! {
         RuntimeStopFailed => "runtime_stop_failed",
         PostCheckFailed => "post_check_failed",
         DeployRolledBack => "deploy_rolled_back",
-        // Workflow #429 R-15b (since 0.12.35; design v4.1 §2.9 to §3.15, §4.3, §5.2, §5.7 and
-        // §6.2): the refusals of the A/B layout, the operation attempts, the clean and the
-        // conversion, registered before R-15c to R-15e emit them.
-        SlotOccupied => "slot_occupied",
-        SlotIsActive => "slot_is_active",
-        SlotUnrecognised => "slot_unrecognised",
-        SlotNotClean => "slot_not_clean",
-        PreviousSlotUnconfirmed => "previous_slot_unconfirmed",
-        PlatformToolsChanged => "platform_tools_changed",
-        StateSelectionMismatch => "state_selection_mismatch",
-        SelectionChangedExternally => "selection_changed_externally",
-        SelectionCommitLost => "selection_commit_lost",
-        SelectionCommitFailed => "selection_commit_failed",
-        NotSameVolume => "not_same_volume",
-        ReparsePoint => "reparse_point",
-        RollbackMaterialUnavailable => "rollback_material_unavailable",
-        OperationAttemptRunning => "operation_attempt_running",
-        OperationIdUnavailable => "operation_id_unavailable",
-        AttemptRecordExists => "attempt_record_exists",
-        DetachSpawnFailed => "detach_spawn_failed",
-        DetachIdentityMismatch => "detach_identity_mismatch",
-        ClientRefUnknown => "client_ref_unknown",
-        UiConfirmationStale => "ui_confirmation_stale",
-        CleanIrreversible => "clean_irreversible",
-        EntryModified => "entry_modified",
-        ConfigCandidatePending => "config_candidate_pending",
-        ConvertLayoutUnrecognised => "convert_layout_unrecognised",
-        ConvertRolledBack => "convert_rolled_back",
-        StateRootMismatch => "state_root_mismatch",
-        StateRootPlaceholder => "state_root_placeholder",
-        LayoutSingleConvertFirst => "layout_single_convert_first",
         // Workflow #434 LAB-3 fix 1 (since 0.12.48; contracts/lab-two-entries.md §5): the Lab's
         // rescue module hands back only its own hold; a reason no journal of the module recorded
         // in its pause step, a `down` reason an instance shows already, or a pause that no longer
@@ -640,6 +683,48 @@ actingcommand_contract::outcome_vocabulary! {
         // from the live build's `actingd claim-state-root`: it did not run, printed none, or was
         // left running at its deadline.
         StateRootClaimUnanswered => "state_root_claim_unanswered",
+        // Workflow #463 S3-2 (since 0.12.64): the rescue module's `place` of a plan that changes
+        // something names no authorization (`--authorization` absent or blank); its `--enables`
+        // is not the plan's `enters` (the answer's `expected` and `given`); the plan answers no
+        // `enters` (the zip's side unread), so the packages the placement would enable cannot be
+        // named (the plan's `schedule_changes` beside it). Each before the hold and before any
+        // write.
+        PlaceAuthorizationMissing => "place_authorization_missing",
+        PlaceEnablesMismatch => "place_enables_mismatch",
+        PlaceEnablesUnknown => "place_enables_unknown",
+        // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device` meets a
+        // run-time instruction the running Runtime holds for the instance that its new entry
+        // cannot carry (`alias`, the instruction's `config_key`), before anything is written; the
+        // second of the two swaps of `instance add --handset` or `instance device` failed and the
+        // first could not be put back (`path` the copy kept), the cause of
+        // `install_operation_interrupted`.
+        InstanceInstructionConflict => "instance_instruction_conflict",
+        SwapNotReversed => "swap_not_reversed",
+        // Workflow #479 INST-H fix round 1 (since 0.12.117): the private binding file is no longer
+        // the version the command's part was staged against (`path` the file), before the
+        // operation opens or at its swap; `instance device --restore` finds no journal of the root
+        // that made the instance a handset from an emulator (`alias`), or the copy of the
+        // configuration that operation kept cannot be read or holds no emulator entry of it
+        // (`path` the copy, `install_operation_id` the operation).
+        BindingsChanged => "bindings_changed",
+        DeviceChangeUnrecorded => "device_change_unrecorded",
+        DeviceChangeBackupUnusable => "device_change_backup_unusable",
+        // Workflow #513 B1-2 (since 0.12.132): the undo of the rescue module's `instance add` whose
+        // change a running Runtime was asked to apply, answered or not (`alias`,
+        // `install_operation_id`): only removing the instance takes it back; nothing moved.
+        ChangeApplied => "change_applied",
+        // #503 INST-DISK (since 0.12.132): an operation that stops the Runtime and starts it again
+        // (and the plan of such an update or rollback), before anything is paused, closed or
+        // swapped: the volume of the state root (`path`) holds less free space (`free_bytes`) than
+        // the configuration's soft line (`limit_bytes`); or that free space could not be read
+        // (`path`, `limit_bytes`, the read's failure as the cause).
+        StateDiskLow => "state_disk_low",
+        StateDiskUnreadable => "state_disk_unreadable",
+        // INSTALL-BUSY: a release of a hold (`release-hold`, a composite's release, the hand-back
+        // after a refusal) whose resume an answering Runtime refused otherwise than for a busy
+        // device (`alias` the instance, none for the global pause; the Runtime's refusal the
+        // cause); every other pause was still asked, the hold stays on that one.
+        HoldReleaseRefused => "hold_release_refused",
     }
 }
 
@@ -665,39 +750,16 @@ actingcommand_contract::outcome_vocabulary! {
         CheckConfigWithoutInstallRoot => "check_config_without_install_root",
         // Workflow #421 INST-2 (#421 deploy design §4, §7; decision 75 of 10-27 14:2x): the
         // start looks stalled (no log growth, or reads past the key); a close whose terminal
-        // outcome was not `runtime_stopped` or was not found; runs the hold's drain stopped at a
-        // checkpoint, whose tasks the Runtime evaluates again from their start.
+        // outcome was not `runtime_stopped` or was not found. HOLD-WAIT removed the third, runs
+        // the hold's drain stopped at a checkpoint: a tool's hold stops no run any more.
         StartStalled => "start_stalled",
         StopTerminalUnconfirmed => "stop_terminal_unconfirmed",
-        RunsNotContinued => "runs_not_continued",
         // Workflow #421 INST-2 fix round 1 (review S2 M6; decision 75 of 10-27): the owed idle
         // wakes of the held instances could not be read and are derived again by the Runtime;
         // (decision 75, `actingd-config` revision 18) the configuration names a retired key of
         // the `install` section, which has no effect.
         IdleWakesRederived => "idle_wakes_rederived",
         ConfigKeyRetired => "config_key_retired",
-        // Workflow #429 R-15b (since 0.12.35; design v4.1 §3.3 to §3.14, §5.3 and §6.2): the
-        // caveats of the A/B layout, the attempts and the clean, registered before R-15c to
-        // R-15e note them.
-        UiRestartRequired => "ui_restart_required",
-        RuntimeOnPreviousSlot => "runtime_on_previous_slot",
-        StateBehindSelection => "state_behind_selection",
-        ForeignPart => "foreign_part",
-        EntryModified => "entry_modified",
-        InstallerNotNewest => "installer_not_newest",
-        LegacyAutostart => "legacy_autostart",
-        SlotLeftPrepared => "slot_left_prepared",
-        OperationAttemptUnconfirmed => "operation_attempt_unconfirmed",
-        OperationAttemptLost => "operation_attempt_lost",
-        OperationAttemptMismatch => "operation_attempt_mismatch",
-        KeptHoldMismatch => "kept_hold_mismatch",
-        CleanupPending => "cleanup_pending",
-        CleanupFailed => "cleanup_failed",
-        PlayerHoldPersistenceOff => "player_hold_persistence_off",
-        CleanupWaitingHealth => "cleanup_waiting_health",
-        CleanupDeferred => "cleanup_deferred",
-        PlayerHoldOfflineReadFailed => "player_hold_offline_read_failed",
-        McpEntryGenerationStale => "mcp_entry_generation_stale",
         // Workflow #434 LAB-3 (since 0.12.48; contracts/lab-two-entries.md §6): in the Lab's
         // rescue module a guard that fails or is not evaluated is noted, never refused; the guards
         // as `install_guards`.
@@ -717,6 +779,31 @@ actingcommand_contract::outcome_vocabulary! {
         // record of another installation, or one that could not be read: the ledger's records
         // that carry fingerprints were made with the salt of the configuration that wrote them.
         FingerprintsDiscontinuous => "fingerprints_discontinuous",
+        // Workflow #463 S3-18 (since 0.12.69): the undo of a `pack_place` operation (done, or its
+        // plan form) lets packages enter scheduling or take a role again (`names` them); or the
+        // game root as it would leave it cannot be read, so what it changes of scheduling is not
+        // known (that failure as the cause). Each a note; the undo goes on.
+        UndoEntersScheduling => "undo_enters_scheduling",
+        UndoSchedulingUnknown => "undo_scheduling_unknown",
+        // #503 INST-KEEP (since 0.12.133; contracts/install-cli.md, "What an update keeps"): the
+        // `prune` step that ends an update that succeeded dropped entries of the listing of kept
+        // builds whose folder is gone (`count`, `names` the commits); left an item it would remove
+        // because a running process's image is it or lies below it (`path`, `commit_sha` of a
+        // build), because its removal or a read it needed failed (`path`, the OS failure as the
+        // cause), or because a build's folder is or holds a junction or another reparse point, or
+        // `install\`, `install\builds\` or a program folder is one (`path` that point,
+        // `commit_sha` of a build); removed nothing because the running processes could not be
+        // read (`count` the items left, the probe's failure as the cause). Each a note; the
+        // update stands.
+        BuildFolderMissing => "build_folder_missing",
+        PruneItemHeld => "prune_item_held",
+        PruneItemFailed => "prune_item_failed",
+        PruneBuildLinked => "prune_build_linked",
+        PruneUnprobed => "prune_unprobed",
+        // C2 fix round 1 (since 0.12.145; contracts/install-cli.md, "`place --check`"): the
+        // rescue module's `place --check` found rows of its checks `not_evaluated` (`game`,
+        // `count`, `names` the rows), which prove nothing. A note of its top.
+        CheckNotEvaluated => "check_not_evaluated",
     }
 }
 
@@ -775,13 +862,10 @@ actingcommand_contract::outcome_vocabulary! {
         ForeignPauses => "foreign_pauses",
         LadderHolding => "ladder_holding",
         Adb => "adb",
-        // Workflow #429 R-15b (since 0.12.35; design v4.1 §3.6, §3.10, §3.12, §4.3, §5.2,
-        // §5.3): registered before R-15d and R-15e evaluate them; `install guards` and the
-        // `--ack-guard` list of this build do not take them yet.
-        Disk => "disk",
-        RootInventory => "root_inventory",
-        InstructionsDropped => "instructions_dropped",
-        SelectionExternal => "selection_external",
+        // Workflow #429 R-7a's guard (contracts/player-hold.md, "Interactions"; registered by
+        // R-15b, since 0.12.35): no guard list of this build evaluates it, and `install guards`
+        // and the `--ack-guard` list do not take it. The A/B layout's four other guards left with
+        // it in 0.12.78 (Workflow #429 AB-1).
         PlayerHolds => "player_holds",
     }
 }

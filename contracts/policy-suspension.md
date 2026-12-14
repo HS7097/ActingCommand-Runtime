@@ -49,7 +49,27 @@ loop and activity budgets, the activity's sampled interval after its previous ad
 (`policy_activity_interval_active`) and the activity windows still apply, and every rerun
 consumes the budgets like any dispatch. A failure recorded without a failure identity keeps waiting for
 its trigger and cooldown. A page-graph task's failure carries one (Workflow #390 EXEC-3), so a
-page-graph task is rerun at once as a linear one is.
+page-graph task is rerun at once as a linear one is. Since 0.12.77 (Workflow #490 ENTRY-A) a
+failure at the run's entry (a code of class `pack_logic_mismatch`) is no failure of the task and is
+never rerun at once ("A failure at the entry" below): it settles as a condition, with no retry, and
+blocks its instance; every such failure settles so (fix round 4: none counts against its rule).
+Its pair then waits a growing interval before it is dispatched on that instance again ("A pair that
+keeps failing at its entry"). Since 0.12.100 (#503 PACE) the first rerun after a failure is as
+immediate as here, but a pair that has just failed again, its second failure in a row or later,
+waits a growing interval before its rerun, and one that keeps failing while other runs succeed on
+its instance is set aside for its window ("A pair whose runs keep failing" below).
+
+LINEAR-AGAIN (since 0.12.154; the coordinator's ruling A4): a pair whose latest failure is
+`contained_task_again_rounds_exhausted` (a step plan's `again` block whose every round came back to
+its page, [linear-steps.md](linear-steps.md), "Going again") is never rerun at once: the run has just
+tried its rounds, and another at once would meet the same screen. Its execution record is written
+as any failure's (scheduled for a retry where `retry_limit` allows, its backoff and identity as
+before, so a replay rebuilds it unchanged); only the evaluation does not offer the pair as
+`failure_retry_immediate`, nor does the admission admit it so. The pair comes back by its own
+trigger and cooldown, past its retry backoff, and is paced as every failure that repeats ("A pair
+whose runs keep failing"); a pair whose rule or task pauses at a first failure (a sensitive task,
+`escalation_threshold` 1, `retry_limit` 0 with `pause`) is paused by the first such failure
+instead, as by any failure that is rerun only.
 
 `PolicyControlState` owns the round. An admitted normal trigger opens it using the original
 `PolicyActivitySample` and budget receipt. An admission whose reason is
@@ -108,7 +128,7 @@ The live settlement of a scheduled run whose main package was admitted, as `line
 | `r<G><I><H>` | The return-home layer: `G` the first 8 hex digits of SHA-256 over game, NUL, server; `I` and `H` as above. |
 | `n<I><H>` | Workflow #373 NAV-5 (M-373 §8.5): the navigation, recovery chain or interrupt layer package a navigation failure happened in (the last `EntryRecoveryFailed` of a layer with role `navigation_hop`, `recovery_chain` or `interrupt_handler`), or the package a `contained_task_navigation_package_invalid` names; `I` and `H` as above, `H` at the path the registry of the run's game gives it. Absent when the failure happened in no such layer. |
 | `g<H>` | Workflow #373 NAV-5 (M-373 §8.5): the first 12 hex digits of SHA-256 over the run's game root's `pages.json`, `navigation.json` and `interrupts.json`, in that order (an absent file adds nothing), `x` when they could not be read. Present, after `n`, on a failure whose code starts with `contained_task_navigation_` or `contained_task_interrupt_`, or that happened in such a layer; absent on every other failure. |
-| `F` | The error frame's artifact SHA-256 (first 12 hex digits) of the run where this identity first occurred; `na` without a frame; `u` and the first 12 hex digits of SHA-256 over the decision id for a failure that does not accumulate. |
+| `F` | The error frame's artifact SHA-256 (first 12 hex digits) of the run where this identity first occurred; `na` without a frame; `u` and the first 12 hex digits of SHA-256 over the decision id for a failure that does not accumulate; since 0.12.77 (Workflow #490 ENTRY-A) `i` and the same digits for such a failure at the run's entry that the settlement settled as a condition of the instance ("A failure at the entry"); it does not accumulate either, and (fix round 4) every failure at the entry is written so. |
 
 The identity prefix is everything before `~f`. At most 250 bytes (Workflow #373 NAV-5: was
 214 before `n` and `g`), without whitespace or control characters. A segment out of the order
@@ -117,12 +137,25 @@ The identity prefix is everything before `~f`. At most 250 bytes (Workflow #373 
 **Content hash** (Workflow #336 PKG-S3, option 丙; M-PKG §3.3). A package's content hash is the
 `content-directory.v1` hash of the content table its path holds (a directory, a `.json` or a
 `.zip` content container), or the SHA-256 of the whole file for an assembled package ZIP (one
-holding `resources/manifest.json`). It has one use: a pause. It is measured in two places only,
-read-only: when a scheduled failure is settled (the main package at the path the run used and
-each layer at the path the run's standard-pack registry gave it, Workflow #373 NAV-3a; SR-3
-adds its suspension point) and at a lift check
-("Lifting"). Admission never computes or compares it, and it is stored only inside the failure
-identity.
+holding `resources/manifest.json`). It has two uses: a pause and (Workflow #463 U1b, since
+0.12.63) a pair's break-in. For them it is measured in three places only, read-only: when a scheduled
+failure is settled (the main package at the path the run used and each layer at the path the
+run's standard-pack registry gave it, Workflow #373 NAV-3a; SR-3 adds its suspension point), at a
+lift check ("Lifting"), and (U1b) when a scheduled run of a `linear_steps` main package is
+prepared, at the path the run reads it from ("A failure that pauses at its first occurrence"),
+through the lift checks' memory: a location measured within
+`scheduling.suspension.lift_check_min_interval_ms`, by a preparation or a lift check, is not
+measured again. For a package replaced inside that interval (fix round 3), until the interval ends
+its runs are judged and counted against the content measured before; the new content's break-in
+starts with the first measurement after it. Admission never compares it; it is stored inside the
+failure identity and, as its first 12 hex digits, in the pair's break-in. Since Workflow #463 CH-1
+(Runtime 0.12.71, ledger revision 9; the owner's ruling of 11-16, which relaxes option 丙 for
+computing and recording only; [v012-register.md](v012-register.md) §1.455) the admission of a
+run's package by its path also computes it once, by the same function, on the bytes it read, and
+records it in the run's admission record `task.requested` (`content_hash`), so the ledger says
+which content each run was admitted with. Nothing of the suspension reads that record: the
+failure identity, the break-in and the lift checks measure the content themselves, in the three
+places above, as before, and a pause, a break-in or a lift is decided exactly as without it.
 
 Every other run writes no failure identity: a main package that was not admitted (its mode is
 unknown) and the startup reconciliation of an interrupted settlement.
@@ -133,6 +166,43 @@ it has no terminal, `policy_runtime_budget_exceeded` when it ran over its runtim
 `policy_settlement_interrupted` for an interrupted settlement. The record's severity is that
 outcome's category. The failure's code is the outcome's code, or for
 `outcome_relay_unregistered` the spelling it keeps as `raw_code`.
+
+**A failure without task evidence** (0.12.147; the coordinator's ruling of 12-09). A scheduled run
+that ends with a failure no task step raised (the foreground gate's refusal of an input, a
+handset's start gate, and every other failure of the run's boundary that carries no task failure
+evidence) commits its terminal, `task.failed` with that failure's own outcome, by the same code a
+direct run's failure commits it with; until 0.12.146 it ended with no terminal. Its settlement reads
+that terminal and records what it recorded without one: the same code, the class `recoverable`,
+the same failure identity (a terminal is no row the identity reads, "Scope and step"), so the same
+backoff and `retry_limit`. The settlement no longer writes a `runtime.failed` diagnostic of its own
+for it: the terminal is this failure's record, and each of its causes not recorded yet gets one
+lifecycle failure record. The terminal is no ladder trigger: the run's lease end starts no ladder
+at the task stage and notes no ladder hold (#503 LADDER-HOLD), whatever `recovery_ladder.triggers`
+lists; direction ① counts the run's failure once, as before
+([emulator-control.md](emulator-control.md)). No terminal is written, as before, for a failure that
+poisons, a fatal one, a capacity refusal, one that left resources unconfirmed, a stop's, or one
+whose terminal would settle with another class; nor while the Runtime shuts down; nor once the
+run's lease is no longer current by the terminal's own check (a lease refusal, a lease the sweep
+expired) or the run is not in its end phase under it. Such a run's own lease end releases a lease
+still current, and only a lease already gone gets its release from its settlement. A run the host
+starts itself (a startup package, a rung, a switch's startup run) is unchanged. A run whose capture
+summary could not be written for another cause than a capacity refusal, neither poisoning nor
+fatal, writes no terminal either: its own failure stays the primary one, with the summary's failure
+as its `cleanup` link (as a capacity refusal is kept), and it settles with its own code as it did
+before 0.12.147; a summary failure that poisons or is fatal ends the run as before.
+`run show` and `runs` read such a run `failed` with its code, no longer `interrupted_unterminated`;
+a restart that finds it unsettled settles it once from its terminal, as a failure of its code, the
+rerun rules deciding it as any settled failure, no longer as `policy_settlement_interrupted`; its
+frames are pinned and kept as every failed run's are.
+
+What reads such a run differently since 0.12.147: the routine summary and the daily summary count
+it, as they count every run with a terminal, a failure under its code or an interruption when its
+code's ladder class is `planned_stop` ([runtime-interface.md](runtime-interface.md), the row
+`RoutineSummary`); an agent wake rule of the kind `run_failed` that lists its code wakes for it, a
+scheduled run's as a direct run's ([agent-wake.md](agent-wake.md)); and a Lab diagnosis
+(the Lab's `diagnose`, `ac_diagnose`) counts no settlement diagnostic of it in `failures_grouped`,
+one record fewer, while its `runs` row reads `failed` with its code
+([runtime-state-observation.md](runtime-state-observation.md)).
 
 ### Scope and step
 
@@ -198,13 +268,36 @@ Only these failures can pause a task by repeating:
   identity still names `g`. UPD-1 (0.12.30): `contained_task_application_update_required` (the
   game's update dialog, an `interrupts.json` entry with `result`) is not under the
   `contained_task_interrupt_` prefix and never accumulates; it ends a scheduled run by a
-  condition ("Condition termination and owed reruns", "Which runs").
+  condition ("Condition termination and owed reruns", "Which runs"). Workflow #463 INT-1
+  (0.12.73): `contained_task_environment_reset` (an `interrupts.json` entry whose `result` is
+  `"environment_reset"`: the environment took the game out of the task) is not under that prefix
+  either and never accumulates in any scope: it is an ordinary failure rerun only, its identity's
+  `F` unique, so two in a row on similar frames leave the pair unpaused and the next evaluation
+  reruns it at once (R22). An entry without handlers and without `result` still ends its run with
+  `contained_task_interrupt_escalated`, which accumulates as above. #479 PERSON (0.12.116):
+  `contained_task_person_required` (a page only a person can deal with) is not under that prefix
+  either and never accumulates; it ends a scheduled run by a condition, as UPD-1's code does.
 
 Every other failure is rerun only: its `F` is unique, so it never repeats the previous identity
-and its count stays 1. This covers the gate and every prerequisite and return-home package,
+and its count stays 1, and nothing of this section bounds its reruns; since 0.12.100 (#503 PACE)
+they are paced from the second failure in a row and, with evidence, set aside for the window ("A
+pair whose runs keep failing" below). This covers the gate and every prerequisite and return-home package,
 the start not on the first step, `contained_task_linear_application_unconfirmed`, device and
 backend errors, operator pause, cancellation and deadline, the task timeout and recognition
-errors.
+errors. Since 0.12.106 (Workflow #506 S1) it covers `contained_task_loop_condition_unresolved`
+too, a loop's round whose condition its frame did not decide ([linear-steps.md](linear-steps.md),
+"A bounded loop"): a reading that failed on one frame says nothing of the package. Since 0.12.154
+(LINEAR-AGAIN) it covers `contained_task_again_rounds_exhausted` too, a step plan's `again` block
+whose every round came back to its page ([linear-steps.md](linear-steps.md), "Going again"): the
+entry is not available for now, which says nothing of the package; it is never rerun at once
+either ("Immediate rerun (R22)"). As every failure that is rerun only, it still pauses at the first
+one a task marked sensitive, a rule whose `escalation_threshold` is 1 and one whose `retry_limit` is
+0 with `action` `pause` (below and "Catalog"). Since 0.12.77 (Workflow #490 ENTRY-A) such a failure at the run's entry whose code's
+class is `pack_logic_mismatch` (raised by the entry's own layers, whatever `exclude_codes` says of
+its code) and that its instance's block has a recovery for is not rerun either: it settles as a
+condition of the instance ("A failure at the entry" below), always (fix round 4: it never
+accumulates and never counts against its rule). A failure of any other class met at the entry (the
+capture backend's, the device link's, a fence's) is rerun only, as before.
 
 The restart segment (R25-1): the run had a `launch` or `restart` application effect
 (`application.intent`) and no `StepFinished` after the last one names a main-interface page
@@ -218,7 +311,9 @@ severe. The task terminal, its severity and the `application.*` records are unch
 startup reconciliation still settles from the terminal's severity.
 
 A severe failure, a sensitive task, an exceeded runtime budget and an interrupted settlement
-pause at the first failure, as before. Since Workflow #361 M6 an interrupted settlement (a
+pause at the first failure, as before; since 0.12.77 (Workflow #490 ENTRY-A fix round 5, ruling 1)
+not for a failure at the entry: a sensitive task's failure at the entry settles as any task's ("A
+failure at the entry"). Since Workflow #361 M6 an interrupted settlement (a
 scheduled run the daemon's own end cut short, settled at the next start as
 `policy_settlement_interrupted`) is recorded the same way but does not hold the pair: it is
 no failure of the task, so the restart that recorded it lifts it (see "Lifting"). Only the
@@ -233,6 +328,791 @@ clears the pair's streak and immediate-rerun round; a block that repeats is boun
 round instead. A linear run that ends on a select step's `on_empty` key (Workflow #463 K1,
 [linear-steps.md](linear-steps.md), "Select steps") or on an ending page (Workflow #463 K2, since
 0.12.61, [linear-steps.md](linear-steps.md), "Endings") is a success in the same way.
+
+## A failure at the entry (Workflow #490 ENTRY-A, since 0.12.77)
+
+Register §1.494; the coordinator's work order of 11-20 on board #490, its constraint of 23:18 JST
+and the rulings of its four fix rounds (11-21), not the owner's words. The production defect of
+11-20 (v0.12.75): a package left a game on a screen no package knows; every task due after it
+failed at its entry, was rerun at once (R22) until its runs of the day were spent, a rule whose
+`escalation_threshold` is 1 was paused by one such failure, and once nothing failed any more
+nothing triggered a recovery. The harms kept out: an instance left blocked with nothing to end it
+and nobody told; a rule paused, or kept from running beyond its window's end, by failures at its
+entry; a task that never runs again; a ladder started where the configuration deliberately
+excluded one; an instance or its emulator restarted again and again for nothing.
+
+**Which failures.** The live settlement of a scheduled run decides it, from what it already reads
+for the failure identity ("Failure identity"), and writes the result into the record (below). A
+run failed at its entry when all of these hold:
+
+- its main package was admitted and its prerequisite chain resolved (not the `prepare` scope:
+  a refusal of the chain is a configuration problem and accumulates as before);
+- it checked its entry and its main package never started: a gated run (a prerequisite chain, a
+  page-graph run's entry check) or a home entry's preflight (an `EntryRecoveryDecision` among its
+  rows), and no `EntryTargetDisposition` `Started`, so the main package executed no step. The
+  scopes are `gate` and `pre:<I>`, and the home entry's check and its recovery package (which
+  "Scope and step" counts as `main` for a `linear_steps` run without a chain);
+- its failure does not accumulate ("Which failures accumulate": the navigation and interrupt
+  failures that accumulate in every scope stay accumulating failures of the task);
+- **its code's class is `pack_logic_mismatch`** (fix round 2, ruling 1): the entry's own layers
+  (its prerequisite chain, its return-home layer, its entry check) judged the screen not to be what
+  their packages expect. Nothing else is a failure at the entry, whatever the ladder's triggers say
+  of its code: a code of any other class (the capture backend's four, `environment_fault`, which
+  the shipped item `task_capture_backend` takes; the device link's `device_link_lost`; a fence's
+  `instance_resources_fenced`; a configuration's `declaration_error` codes; a vision provider's)
+  sets no mark, blocks nothing and gives nothing back: it is settled exactly as before ENTRY-A,
+  rerun at once (R22), its ladder the one its trigger item starts at its lease end, if any. The
+  class is the code's own (`ladder_class`); no code is named in the decision;
+- its instance's block has a recovery for it: the run's ladder rules allow a ladder at the task
+  stage at all (not a direct run, a physical instance, `stuck_recovery` on) and a trigger item
+  takes the class at the task stage, matched with `exclude_codes` not read (fix round 1: the
+  block's recovery is the block's own trigger; with the shipped triggers `pack_logic`). Otherwise
+  the failure settles as before ENTRY-A: an instance with no recovery is never blocked;
+- its policy class is `recoverable` (a code the Runtime raises only as fatal, or a terminal its
+  failure point marked `failure_severe`, is `severe` and settles as before). A sensitive task's
+  failure is one too (fix round 5, ruling 1): its main package did not start, so nothing
+  sensitive was begun.
+
+So with the shipped configuration the set is every code of class `pack_logic_mismatch` that the
+gate, a prerequisite or return-home layer, the home entry's check or its recovery package end a run
+with, the excluded ones included: `contained_task_page_unknown`,
+`contained_task_recognition_failed`, `contained_task_home_entry_not_matched`,
+`contained_task_home_recovery_binding_missing`, `contained_task_prerequisite_entry_unmatched`,
+`contained_task_prerequisite_step_limit`, `contained_task_prerequisite_final_page_missing`,
+`contained_task_return_home_entry_unmatched`, a layer's own `page_confirmation_failed`,
+`contained_task_linear_intermediate_unobserved`, `contained_task_step_unconfirmed` and
+`contained_task_guard_refused`. Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset a run's first
+frame of the other orientation than its package's ends the run as `contained_task_page_unknown`
+([device-binding.md](device-binding.md), "A portrait frame at the entry"), so at its entry it is
+one of these. A run the start's reconciliation settles from its terminal (its
+settlement was interrupted) has no failure identity and settles as before. *A known gap, not
+fixed in this slice* (fix round 6, ruling 6): a failure at the entry that a reconciliation settles
+(the process died between the run's terminal state and its settlement, or the online settlement
+of a run whose worker channel was abandoned) is settled from its terminal, so it counts against
+its rule as any failure did before ENTRY-A (its streak, its `on_failure`): a rule whose
+`escalation_threshold` is 1 is paused by it until its package's content changes. The ledger holds
+what would tell it (the run's `EntryRecoveryDecision` and whether its main package started, its
+`task.semantic` rows with the run's links); what forbids settling it as a condition is the
+ledger's own rule that a failure settled from a terminal state carries an empty failure identity,
+so the record cannot carry the entry mark `~fi`.
+
+**Settlement.** Every such run settles by the condition path ("Condition termination and owed
+reruns", "Settlement"): its record carries `condition` with `refunded` true whatever
+`scheduling.rerun.refund_counts` says, `count` 1 and the end of the activity window it was admitted
+in; it adds to no failure streak and no escalation (the pair's counters stay as they were), keeps
+the disposition `continue` with no `retry_at_unix_ms` (so R22 does not rerun it), cannot pause its
+pair whatever `escalation_threshold` says, gives back the four counts its admission took, and its
+runtime is not counted. It owes no rerun: the pair's owed rerun stays as it was, and the task is a
+candidate again by its own trigger and cooldown once its instance is no longer blocked and its own
+wait has passed ("A pair that keeps failing at its entry"). Its failure identity is written as for
+a failure that does not accumulate, with the frame mark `i` in place of `u` (the same digest of the
+decision id): `<base>~v2~…~fi<12 hex>`. That mark is how the record says it: a replay reads
+`condition` and the mark from the record, owes no rerun, and never reads the configuration. No
+member and no word of the record is added; the record's outcome keeps its code. A sensitive task's
+failure at the entry settles the same way (fix round 5, ruling 1; before it, such a failure paused
+the pair at once and lifted only when the package changed): the sensitive rule is not applied, so
+its record's `sensitive` is `false`, as every other record of a failure at the entry, which the
+record's own check requires of a record that continues. *Before a rollback to 0.12.76* (fix round
+6, ruling 5): a v0.12.76 Runtime judges whether a task is sensitive by the catalogue generation the
+dispatch ran under, not by the record, and refuses a sensitive task's record that carries a
+condition, so it stops at its start (`policy_execution_record_mismatch`) on one it compares; a start
+with a start mark compares only the execution records after the decision memory's last value
+record (`policy.control_state_recorded` or `policy.activity_state_recorded`), and this build writes
+the pair's value record right after each settlement, so only a record whose value record was never
+written (the process stopped between the two) stands there; a start that replays the whole
+ledger (none of a start mark) compares every record. What a person checks, in two steps: (1)
+whether any catalogue generation activated since this version was deployed (the
+`catalog.activated` records since the deploy, each naming its generation; the generation's tasks)
+holds a task whose `sensitive` is `true`; if none, nothing more to check and the rollback is safe
+as far as this goes; (2) if one does, whether the ledger holds, after its last
+`policy.control_state_recorded` or `policy.activity_state_recorded` record, a
+`policy.execution_recorded` record of such a task (`task_id`) whose `failure` carries `condition`
+and whose `failure.failure_identity` ends in `~fi` and twelve hex digits; with one there, a
+v0.12.76 start stops on it, and with a start that replays the whole ledger any such record of the
+ledger stops it.
+
+**No failure at the entry counts against its rule** (fix round 4, ruling 1). The earlier rounds
+judged some failures at the entry the pair's own (after a recovery, then after another task was let
+in) and settled them by the rule's `on_failure`; each version of that evidence still paused a
+healthy rule for another's fault (a task that leaves the game on a screen no return home can
+leave, a store update, two broken pairs taking turns), and such a pause lifts only when the
+package's content changes. So there is no "pair's own" failure: every failure at the entry settles
+as above, whatever ran between, and a pair whose entry is broken is held back by two things that
+end by themselves (below). The worst a wrong judgement can do is cost one rule the rest of one
+activity window.
+
+**A pair that keeps failing at its entry** (fix round 4, rulings 2, 3 and 5). The Runtime keeps in
+its memory, per pair (instance, catalog task), its failures at the entry while its scheduled runs
+keep failing there, with the packages the latest failure's identity names (the main package and
+each declared prerequisite and return-home layer with its content hash) and the activity window
+its admission was committed in (the `expires_at_unix_ms` its condition carries). No record, fact or
+status member holds them.
+
+- *The count in a row and the wait* (ruling 2). Each failure at the entry counts one more in a row
+  when the pair's previous one named the same packages in the same window, else it is the first.
+  After the n-th the pair is not dispatched on that instance before `scheduling.unavailable_probe`'s
+  interval for n (`first_interval_ms`, times `factor` for each further one, at most
+  `max_interval_ms`; shipped: one minute, two, four, … thirty; fix round 5, ruling 3 (i): past
+  `max_interval_ms` one more `first_interval_ms` for each further failure in a row, thirty-one,
+  thirty-two, …, so two pairs of an instance whose counts differ never come due together and the
+  one that has just failed again comes after the others) has passed since the end of the block
+  that failure set, whatever ends it (the coordinator's addition to fix round 4); until a block
+  ends, and when none ended since the failure (it set none), since its settlement; and never past
+  the window's end. After a failure that blocked nothing (the owner's ruling of 12-08, E3) the
+  pair also waits at least until the end of the cool-down window that failure met the ladder in,
+  read again at each evaluation as #503 LADDER-HOLD's pair is ("A failure that met the recovery
+  ladder" below: a window in force, a kept recovery, a ladder holding or waiting), which neither
+  the activity window's end nor a run let in cuts. At every block's end the pairs of the instance
+  with a count in a row wait from that end in turn (fix round 7, ruling 1, which replaces fix
+  round 6's rule; fix round 8, ruling 1): first the pairs whose failures did not set the block,
+  in the order of their latest failure
+  at the entry, the one that failed longest ago first (equal times by the task's id, so the order
+  is the same on every run), then the pairs whose failures set or renewed the block, in the same
+  order among themselves; the pair at place n waits n `first_interval_ms` from that end, and a
+  pair that set the block waits its own interval when that is later; a pair set aside takes no
+  place; a wait still running is never shortened (the later time stands). With no other pair, the
+  pair that set the block waits its own interval, as above. So after every block the pairs come
+  due one at a time, least recently failed first and those that set the block last, and a pair
+  the outage left with a long interval waits its turn, not that interval. Any rule that decides a
+  pair's wait from intervals alone lets the evaluation's order pick among the pairs that come due
+  together: under fix rounds 5 and 6 broken pairs could take turns ahead of a healthy pair for
+  hours (the seventh review: a broken pair at four in a row first in the order, a second with none
+  and a healthy pair at six, about eight hours), and fix round 7 left the pairs that set the block
+  at their own interval, so one whose interval was a minute came due with the first turn and,
+  first in the evaluation's order, ran again first. *The bound:* after an outage a healthy pair is
+  let in after each broken pair ahead of it in the order has failed once more at most, about one
+  block each. In a stretch that let nothing in, a block lasts about half an hour from its sixth on
+  ("The worst cases").
+  The candidate waits `instance_entry_task_waiting` (info; `instance_id`,
+  `task_id`, `decision_id`, `failure_code`, `observed_at_unix_ms` of the latest failure, `count` the
+  failures in a row, `next_eligible_unix_ms` the wait's end) and wakes then; a fact refresh names the
+  code as its `gate_code`; the schedule explanation's candidate rows show it. Position 4b of the
+  order of the deferrals ([scheduling-blackout.md](scheduling-blackout.md)) holds it, after the
+  instance's block: the instance's other tasks are not held and run meanwhile. *A run let in ends
+  every wait* (fix round 5, ruling 3 (ii)): a scheduled run let in on the instance (the event that
+  counts below; not a store update task's run, not a client's or the Lab's run) sets the count in a
+  row of every pair of that instance back to none and ends its wait at once, and a later block's
+  end sets it none; what counts against a pair, its window and its packages stay, so its next
+  failure at the entry is one more against it. No pair waits for another to be dispatched.
+- *Set aside for the window* (ruling 3). Of those failures, the Runtime counts the ones that came
+  although the instance had let another scheduled run in since the pair's previous failure at the
+  entry: one that succeeded, or one whose main package started after an entry check it passed (an
+  `EntryTargetDisposition` `Started` among its rows); a run whose package checks no entry starts its
+  main package whatever the screen and is counted only when it succeeds; a client's or the Lab's run
+  is no scheduled run; a store update task's run is none, whether it succeeds (ruling 5) or its
+  main package starts and it fails (fix round 5, ruling 4). When that count reaches the
+  rule's `on_failure.escalation_threshold` (the catalogue requires it of every task, 1 to 1000; where
+  a rule's decision gives no `on_failure`, `standard-pack adopt` writes the neutral `{pause, 1, 0,
+  2}`, so 2), the pair is not dispatched on that instance again until the end of the activity
+  window its admission was in: the candidate waits `instance_entry_task_set_aside` (info; the same
+  values but `count` the failures against it, `limit_count` the threshold and `window_end_unix_ms`)
+  and wakes at the window's end, and a person is told once per pair and window, by
+  `instance_entry_task_set_aside_reported` (a warning `runtime.failed` record under the instance,
+  handed to the daemon's log; the task, the count, the threshold and the window's end), and again
+  when the pair is set aside again after a release (*Released, its evidence kept*, below) or after
+  a Runtime start cleared its counts (fix round 5, ruling 6). A pair whose
+  window the policy does not know is never set aside. Nothing else follows: no pause of the rule, no
+  change to its streak, nothing that outlives the window; the next window starts from nothing.
+- *Its end.* The counts and the wait start from nothing when a scheduled run of the pair settles any
+  other way (its main package started, a success, a stop, an interrupted settlement, a failure of
+  another class or before its chain was resolved), when the window its admission was in ends, when
+  its packages change (at its next failure, which then counts from one), at a restart (memory only),
+  and (ruling 5) when a store update task's run succeeds on the instance, for every pair of the
+  instance: the game is another version. That success still ends the block and the stretch as any
+  run's success does. A catalogue that becomes active and holds the pair's task no more drops the
+  pair.
+- *Released, its evidence kept* (SETASIDE-KEEP; it replaces the clearing of every pair, of every
+  instance, that fix rounds 4 and 5 gave the two events here, under which, on a day of placements
+  and activations, no pair stayed set aside for long). A catalogue that becomes active (an
+  activation or a rollback) may bind another package to a pair's task, and a placement can replace
+  a registered package's files without changing the rules a composition activates (a scheduled run
+  takes its package as the registry places it when it is dispatched). So a catalogue's activation
+  releases each pair whose task it binds otherwise than the catalogue active before it (the task's
+  entry point's operation or its procedure reference differ: the bindings are compared, no
+  package is measured) and keeps every other pair as it is, one set aside still set aside; and
+  the scheduler workbench's check that finds a game in use's packages changed releases the pairs
+  of the instances bound to that game (a composition gives a game's rules to its own instances
+  alone) and keeps those of the other games. A pair whose binding before, or whose instance's
+  game, cannot be told is released. A released pair's wait ends and it is set aside no more: its
+  count in a row is none, its series ends (*A pair failing alone*; nor does it count for another
+  task's failure in (a) of *One failure holds its pair* until it fails again), and it may be
+  dispatched again, but not before the cool-down window its latest failure met the ladder in has
+  ended (SETASIDE-KEEP fix round 1, the coordinator's correction: that wait, E3 above, is the
+  instance's state, not the pair's evidence, so a release leaves it; a package placed while the
+  instance is still in that window, its suppressed recovery not run yet, is tried once the
+  instance can take it). What it saw stays: its packages, its window, the scheduled runs let in
+  it saw and the failures against it. So its next failure at the entry with the same packages in
+  the same window counts on; with other packages it counts from one, as above. Fix round 1: a
+  released pair is set aside again (and a person told again), the count against it at the
+  threshold, only by a failure that comes after the instance let another scheduled run in since
+  the release; its failures before that wait as any other in a row (the first from the first
+  interval), what counts against it going on as above. The identity a pair compares names its
+  main package and its declared prerequisite and return-home layers, not a navigation layer nor
+  the game root's recognition files, so a mend there leaves its packages the same: what it kept
+  brings it one failure short of being set aside, never to a set-aside while nothing else could
+  get in on the instance. A pair that is truly broken fails once more after each release. A
+  restart still starts every pair from nothing. Fix round 6 (ruling 4): the check compares, per
+  game in use, the length
+  and modification time of `bundle.json` (the root's index of its packs: it holds each pack's file
+  and byte counts, no digest, and `place` writes it again only when its bytes change), of the
+  recognition files `pages.json`, `interrupts.json` and `navigation.json`, and of each registered
+  package's `control.json` and `resources/operations/resources.json` (`place` replaces a
+  package's directory whole, so every file of a placed package is written anew), with what this
+  comparison kept at the check before, not with the marks of the last composition that succeeded:
+  one change releases its game's pairs at one check, also while another game's root is broken or
+  a composition is refused. The registered packages whose two files are compared are those of the
+  last composition that succeeded (fix round 7, ruling 3): until a composition has succeeded
+  since the start (while a game root has been broken or every composition refused since then),
+  only the root's `bundle.json` and the three recognition files are compared, so a change of a
+  package's files that leaves those alone is not seen until then. Not seen either: a change by
+  hand to a package's other files (a task file, a
+  template) that leaves those two files as they were, a change of `tables/`, `loading/`,
+  `notices/` or the root's other files, and in configured mode (no workbench) anything but a
+  catalogue's activation. So in configured mode a package mended in place and a catalogue then
+  activated that binds the task as before release nothing (the bindings are compared, not the
+  packages): bind the task anew, or restart the Runtime. #503 PLACE-R (since 0.12.107, register
+  §1.569): the same check, at the
+  same change of any game in use, has the rest of what the Runtime keeps in memory of the
+  packages' files read again, whether or not it activates a catalogue: the remedy table at the
+  next evaluation
+  ([remedies.md](remedies.md) section 7.1) and the recognition maintenance packages' marks at once
+  ([resource-readings.md](resource-readings.md), "Recognition maintenance packages"). A client's run, a
+  recovery, a resume and a blackout end the block but leave the counts as they are (the wait then
+  runs from that end, above).
+
+**The worst cases** (fix round 4, ruling 3; fix round 5, ruling 3; the owner's ruling of 12-08 and
+its fix round 1). Shipped values (`first_interval_ms` 60 000, `factor` 2, `max_interval_ms`
+1 800 000, `attention_after_ms` 3 600 000, `recovery_ladder.cooldown_secs` 600), climbs that end
+within about two minutes and a recovery that brings the game home each time (a pair whose own
+entry is broken), runs of about a minute. Since the owner's ruling of 12-08 ("One failure holds
+its pair" below) a failure at the entry blocks the instance only after another task's failure
+there within the hour with nothing let in since, or when its own recovery did not recover: the
+two cases of a lone broken pair (with a healthy task due, with nothing else due) block nothing,
+and the others walk failures that block the instance (an outage's: several tasks failing within
+the hour with nothing let in). Two exceptions. In a stretch (a block ended and nothing was let in
+since) a lone pair's failure blocks nothing, but the stretch's paced climb its lease end prepared
+is let go at its settlement, so that run climbs nothing (a known limit). A pair whose activity
+window the policy does not know is never set aside (as before the ruling), so where a case below
+sets a pair aside such a pair goes on failing at its wait, and with a healthy task let in between
+its failures nobody is told of it. The three cases that follow an outage (*After a long outage*,
+*A new broken pair ahead of healthy pairs the outage left with long waits*, *Broken pairs at
+different counts ahead of a healthy pair*) stand as fix rounds 5 to 8 computed them, every
+failure at the entry blocking the instance: they were not walked again under the ruling of 12-08,
+under which a broken pair's failure after a run was let in blocks nothing, so their times past
+the first run let in are the old rule's.
+
+- *A broken pair with a healthy task due* (a broken pair first in the evaluation's order; a
+  healthy task that never failed has no wait). The broken pair fails at about 0 and blocks
+  nothing; its own ladder climbs as configured at its lease end (at the shipped values only the
+  return-home rung, no application restart) and opens the instance's ten-minute cool-down window.
+  The healthy task is dispatched as soon as that ladder gives the instance back (about 2) and is
+  let in, which sets the broken pair's count in a row back to none and ends its interval, but not
+  its wait for the window its failure met the ladder in: it fails again at about 11, then about
+  ten minutes a round (22, 33, …), one climb each, the healthy task running between (one that
+  stays due). Each of those failures came after a run was let in and counts against it: it is set
+  aside for its window at about 11 under a threshold of 1, at about 22 under the recommended 2,
+  and a person is told (`instance_entry_task_set_aside_reported`). A second broken pair that fails
+  while nothing was let in since the first one's failure blocks the instance ((a), "One failure
+  holds its pair" below).
+- *After a long outage* (fix round 5, cases (a) and (b); times as the turn order of fix rounds 7
+  and 8 gives them). Every pair of the instance waits the maximum from the outage's last block's end (minute 0
+  here), the broken one first in the evaluation's order. At 30 it fails again, its next wait
+  thirty-one minutes; its climb (the stretch's pace is thirty minutes too) ends its block at about
+  32, and the healthy pairs take turns: the first runs at about 33 and is let in, every wait ends,
+  the broken pair fails at about 34 (one against it: set aside under a threshold of 1), its next
+  block, a new stretch's, waits for the cool-down window and ends at about 42, the second healthy
+  pair runs then, and the broken pair's next failure at about 43 is the second against it (set
+  aside under the recommended threshold 2). With two broken pairs ahead of one healthy pair the
+  healthy pair runs at about 33 when its latest failure is older than the second broken pair's,
+  else that pair fails at 33 (its turn first), its block ends at about 64 and the healthy pair
+  runs at about 65; each broken pair's next failure is then one against it. Fix round 6's rule
+  gave 62 and 94.
+- *A new broken pair ahead of healthy pairs the outage left with long waits* (fix round 6, ruling
+  3; the sixth review's case: two healthy pairs at six and ten in a row, waiting thirty and
+  thirty-four minutes from the outage's end at 0, a broken pair with no count first in the order).
+  The broken pair fails at about 0; its block's climb, held by the stretch's pace, ends at about
+  32; the healthy pairs take turns, one and two first intervals, and the broken pair, whose
+  failure set the block, the third (fix round 8; fix round 7 gave it its own minute, so it came
+  due with the first healthy pair and, first in the evaluation's order, failed again first): the
+  first healthy pair runs at about 33 (34 when the pair with the longer wait failed longest ago:
+  its own wait still runs past its turn) and is let in, the broken pair fails at about 34, the
+  first against it (set aside there under a threshold of 1); under 2 its block's climb, a new
+  stretch's, waits for the cool-down window to about 42, the second healthy pair runs then and
+  the broken pair is set aside at about 43 (fix round 7: 65, 66, 74 and 75). With two such new
+  broken pairs first, the second fails at 32 (it has no wait), its block ends at about 64, and the
+  first healthy pair runs at about 65 (fix round 7: 97; fix round 6: 129). Before fix round 6
+  every block's end pushed the healthy pairs back by their own thirty minutes and more: some
+  three hours for six, five and a half for ten.
+- *Broken pairs at different counts ahead of a healthy pair* (fix round 7; the seventh review's
+  cases; times as fix round 8 gives them). A broken pair at four in a row first in the order, a
+  second with none and a healthy pair at six: the second fails at 0 (its block ends at about 32);
+  the healthy pair runs at about 33 when its latest failure is older than the first broken
+  pair's, else that pair fails at 33 (its turn first), its block ends at about 64 and the healthy
+  pair runs at about 65 (fix round 7: 65 either way; fix round 6: about 478, the two broken pairs
+  taking turns ahead of it). Three broken pairs at two, eight and none ahead of a healthy pair at
+  ten: the healthy pair runs at about 65 to 97 by the order of their latest failures (fix round 6:
+  about 1100).
+- *A broken pair with nothing else due.* Nothing is ever let in, so nothing counts against it and
+  it is never set aside, whatever the threshold; no other pair fails, so it blocks nothing, no
+  stretch begins and the application is never restarted for it. Each failure's own ladder climbs
+  as configured at its lease end (at the shipped values only the return-home rung) and opens the
+  ten-minute cool-down window, which the pair waits for as well as its interval. It fails at about
+  0, 11, 22, 33 and 44 minutes (the window, longer than the intervals of one, two, four and eight
+  minutes, sets the wait), then at about 61 and 92 (sixteen and thirty minutes), then its wait is
+  thirty minutes and one more for each further failure in a row (fix round 5, ruling 3 (i)): at
+  about 124, 157, …, about thirty-five failures in a day's window. Each costs the instance one
+  short run that is given back and one climb at the return-home rung. A person is told once, by
+  `instance_entry_task_failing_awaiting_person` ("A pair failing alone" below), at its first
+  failure an hour or more after the first: at about 61 minutes, or at about 92 when the one before
+  came just under the hour. Before the ruling each failure blocked the instance and climbed from
+  the application restart (about 0, 3, 14, 26, 40, 58, 90, …).
+- *Every task failing at its entry for hours* (a condition nothing mends). No scheduled run gets
+  in, so no failure counts against any pair and nobody is set aside, whatever the threshold. Each
+  pair waits after each block's end (one minute doubling to thirty, then one more each, by its own
+  count), the stretch's climbs are paced (about six in its first hour, then two an hour) and the
+  emulator is restarted at most once in the stretch. At each block's end the pairs take turns a
+  minute apart, least recently failed first and the pair whose failure set the block last, at
+  its own interval when that is later (fix round 7, ruling 1; fix round 8, ruling 1). When the
+  condition ends (a climb recovers, a person's run succeeds, a resume), the pair whose turn is
+  first runs a minute after that block's end (later while its own wait still runs); once one
+  scheduled run gets in, every other pair's wait ends and they run at once, in the evaluation's
+  order.
+
+**One failure holds its pair, not the instance** (the owner's ruling of 12-08, E1 to E6, since
+0.12.144). One task's failure at its entry is weak evidence against its instance, and a block (with
+a climb from the application restart when nothing was let in since the previous one) a heavy
+consequence: the most valuable due task, its own entry broken, blocked its instance, failed again
+as soon as the block ended and blocked it again, for hours. So a failure at the entry blocks the
+instance only when, at its settlement, (a) another task's pair of the instance failed at its entry
+no more than `scheduling.unavailable_probe.attention_after_ms` before it (that pair's latest
+failure's observation time to this one's) and no run was let in on the instance since that
+failure (any run, as a series counts them, "A pair failing alone" below: a scheduled run let in, a
+store update task's run whose main package started, a client's or the Lab's run that succeeded;
+the pairs above say it, nothing is added), (b) the failure's own recovery ended without
+recovering, or (c) the instance is blocked already, which the failure renews. The threshold is the
+one that says how long a condition lasts before a person is told: two tasks that cannot get in
+within it, with nothing let in between, are a condition of the instance; another task's failure
+older than that, or one a run got in after, says nothing of it (fix round 1 of the ruling: before
+it, (a) read the scheduled runs alone and had no bound in time, so on an instance with few tasks
+one failure long ago made every later failure of another task block it). Any other one counts in
+its pair alone and waits (above); its ladder climbs as a
+failed run's does at its lease end, and when that ladder, or the recovery the cool-down kept for
+it, then ends `exhausted`, at the update dialog, at a page for a person or by its worker while the
+instance is not blocked and no scheduled run was let in since, (b) sets the block then, from that
+failure, as the settlement would have with that end (its stretch, its next climb,
+`instance_entry_blocked_recovery_failed`). A code `exclude_codes` names climbs nothing then: the
+block's own trigger is staged for the settlement and let go there, as below (E4). Nobody judges
+whose fault a failure is, and a recovery that recovers is no evidence against the task. The lease
+end is unchanged: in a stretch (a block ended, nothing let in since) a lone failure's ladder is
+still the stretch's paced climb, held for the settlement and let go when it blocks nothing.
+
+**The block.** The settlement of a failure at the entry that blocks the instance (above) blocks
+it under the policy outcome gate the evaluation reads the blocks under: from then
+on every candidate of the instance (owed reruns, immediate reruns, remedy requests and the fact
+refresh included) waits with `instance_entry_blocked` ([scheduling-blackout.md](scheduling-blackout.md),
+"Order of the deferrals", position 4b), but a store update package's task, which passes as it
+passes position 4a: an instance whose game asks for an update fails every entry, and only that task
+can end it; its success ends the block as any run's does. The block ends when a recovery ladder of
+the instance ends `recovered` or `environment_ready`, when any run on the instance succeeds (a
+scheduled run, a store update task's, a client's or the Lab's run, a startup package, a rung's run),
+when a resume lifts the instance's pause or the global one, when a blackout covers the instance at
+the lease sweep's tick or a fence takes it, or at a restart (memory only: the start prepares and
+self-checks the instance again, and nothing of the screen is known to be wrong). Anything of these
+between the run's start and its settlement leaves no block. A recovery the block held when it ends
+is dropped with the record Workflow #489 AVAIL-1 writes for every recovery it drops (fix round 2,
+ruling 9): its trigger's `recovery_ladder_suppressed` `cooldown` once more, under the ladder's links,
+`until_unix_ms` the time it was held to; so is (fix round 3, ruling 7) a held recovery a newer one
+replaces, at each place a recovery is held with a block or for a settlement still to come, and (fix
+round 4, ruling 6) a recovery held for a run whose settlement does not block the instance, or whose
+settlement finds that something ended a block since the run's start; but (#503 LADDER-HOLD, since
+0.12.112) one the cool-down suppressed of a run that did not succeed and does not block the
+instance is kept with the instance until the window's end instead
+([emulator-control.md](emulator-control.md), "Cool-down"). The recovery's own runs and a
+client's or the Lab's run are not scheduled candidates: the block never holds them.
+
+**Where a block's recovery starts and when** (fix round 2, ruling 2; fix round 3, rulings 3, 5 and
+6; fix round 4, ruling 4).
+
+- *A stretch* of the instance runs from its first block since a run was last let in on it (a
+  scheduled run let in as above, or a run there that is not the Runtime's own startup or rung run
+  and succeeded: a scheduled run's, a client's or the Lab's; or since the Runtime started) until the
+  next such run: blocks that something ended (a recovery, a resume, a blackout, a fence) and that
+  came back with nothing let in are one stretch, measured on the Runtime's clock. Memory only.
+- *Where.* A block set when no run was let in on the instance since its previous block ended is
+  climbed from the first rung that restarts the application: the first rung, in the rungs the
+  instance climbs (its profile's, else the section's), whose kind is `application_restart` or
+  `emulator_restart`, the rungs before it skipped `before_start_rung`; whatever ended the previous
+  block let nothing in, so the return home that has just failed is not run again. Any other block
+  (the first since the Runtime started, one after a run got in, a client's or the Lab's successful
+  run included) is climbed from its trigger item's `start_rung`, as configured. A later start the
+  item names is kept, and rungs that hold no such kind are climbed as configured. The rung is told
+  by its kind, never by a name or a position.
+- *When.* The first climb of a stretch starts as before. Every later climb of the same stretch (the
+  block's own climb after an exhausted one, an interrupted climb held again, the first climb of a
+  later block of the stretch) waits `scheduling.unavailable_probe`'s interval for the number of
+  climbs the stretch has had (`first_interval_ms`, times `factor` for each further one, at most
+  `max_interval_ms`), counted from the previous climb's end, and never comes before the instance's
+  cool-down window ends, **whatever ended the previous climb**: `recovered` or `environment_ready`
+  after which nothing was let in, `exhausted`, or an interruption by business capacity, a drain or a
+  shutdown. The lease end of a failure whose climb would be such a later one admits no ladder: it
+  holds it for the block (the lease sweep takes it up). A person's pause is the one exception:
+  nothing climbs under it, and its lifting ends the block. After a panicked worker nothing climbs
+  again in the block; after the game's update dialog nothing climbs again in the stretch ("A
+  recovery that ended without recovering").
+- *The emulator at most once in a stretch* (fix round 4, ruling 4). Once a ladder of the stretch's
+  blocks (a blocking run's own ladder or one of a block's own recoveries) has run the rung that
+  restarts the emulator, every later climb of that stretch skips it: the rung's
+  `recovery_rung_finished` records it `skipped` with the outcome
+  `recovery_rung_skipped_emulator_restarted_in_stretch` (the climb's `recovery_ladder_started` plan
+  lists it `pending`, as a plan drill's does: no word is added to the ledger's skip reasons, which a
+  v0.12.76 reader would refuse), so the climb ends after the application's restart, `exhausted`
+  when the startup package does not reach its page. A new stretch (after a run was let in) may
+  restart the emulator once again; a restart of the Runtime starts with no stretch.
+- *What the lease end reads* (ruling 6). The failure's lease end knows whether its settlement will
+  judge the failure at the entry from what the host already holds of the run in memory, and reads no
+  ledger: the code's class, the run's chain (its scheduled resolution), and the run's own entry facts
+  as its control noted them when they were recorded (an `EntryRecoveryDecision`: it checked its
+  entry; an `EntryTargetDisposition` `Started`: its main package started), the code's accumulation
+  judged outside the restart segment, which only makes more failures accumulate. So it never says
+  "at the entry" of a failure its settlement settles otherwise; nothing is read, and nothing can fail
+  to be read, under the instance's admission lock. A ladder its lease end admits at once starts at
+  the application restart when the block will; a held one is started there when it is taken up.
+- *A night of a condition nothing mends* (shipped values: `first_interval_ms` 60 000, `factor` 2,
+  `max_interval_ms` 1 800 000, `recovery_ladder.cooldown_secs` 600; climbs that end within about two
+  minutes). The stretch's climbs start at about 0, 10, 20, 30 and 40 minutes (the cool-down window,
+  ten minutes from each climb's start, is the longer wait while the interval is one to eight
+  minutes) and 58 minutes (sixteen minutes after the fifth's end): six in the first hour; then every
+  thirty minutes after the previous climb's end: one in the second hour (about 1:30), two in every
+  hour after (about 2:02, 2:34, 3:06, …), some twenty in eight hours. The first climb runs as
+  configured: the return-home package, then (failing) the application's stop, start and startup
+  package, then (on an emulator with control) the emulator's stop and start and the startup package:
+  the one emulator restart of the night (fix round 4, ruling 4). Every later one starts at the
+  application restart: it stops and starts the game and runs the startup package, and ends there,
+  `exhausted` when that fails, the emulator's rung recorded skipped
+  (`recovery_rung_skipped_emulator_restarted_in_stretch`; a handset has the first two rungs only). A climb that ends `recovered` (a startup package that reaches its
+  page while the condition stays) ends the block; the next due task then fails at its entry, a
+  condition, and its block's climb is paced the same way; each pair waits after its failures and
+  none is set aside, nothing being let in. A person is told once per block whose climb ended
+  `exhausted` and once per stretch after `attention_after_ms` (an hour); no rule is paused.
+
+**The way out.** No block without an end and without a person told:
+
+- *Its trigger.* The failure's lease end entered the ladder as a failed run's does (but for a later
+  climb of a stretch, held as above). For a failure `exclude_codes` keeps from starting a ladder by
+  itself the lease end starts none, but prepares the ladder of the block's own trigger (the run's
+  trigger, the item the class's matching gives with the exclusions not read, `pack_logic` with the
+  shipped triggers) and keeps it for the run's settlement, which takes it as the block's held
+  recovery, due at once (or at the stretch's paced time), or lets it go when the run did not fail
+  at its entry or its failure blocked nothing (the owner's ruling of 12-08, E4: a lone failure
+  does not climb past the exclusion). A recovery held for a run whose settlement is still to come
+  is kept by that run, so no other run's (a manual run's) ladder displaces it, and none is kept
+  for a run that settles nothing (a direct run). `exclude_codes` keeps excluding a code from
+  starting a ladder at its lease end: an excluded code failing after the main package started
+  starts no ladder at all.
+- *Held, then taken up.* A ladder its cool-down suppressed is held with the block and admitted when
+  the cool-down ends, as without the cool-down, by the lease sweep's step after the unavailable
+  instances' probes (Workflow #489 AVAIL-1's mechanism, a new request, causation, holder and claim
+  for it); the window in force is read again then, and a later window (another ladder's climb, a
+  `triggered` admission) keeps one that respects the cool-down held until its end. A recovery
+  AVAIL-1 held for an instance unavailable by its device self-check is taken up by AVAIL-1's probe;
+  when the instance leaves that set (a probe passed) the block takes the recovery over instead of
+  dropping it. While the instance is unavailable its candidates answer `instance_unavailable`,
+  which the evaluation gives at placement, before the order of the deferrals. While a pause or an
+  idle stop owns the instance, a held recovery stays held, nothing recorded (a resume ends the
+  block; the idle wake lets it be taken up).
+- *A blackout.* A blackout that covers a blocked instance ends the block at the lease sweep's next
+  tick, whatever its recovery is doing, and its held recovery is dropped (recorded as above):
+  nothing is dispatched during the blackout, and after it the first due task tries its entry anew
+  and, failing, blocks the instance and triggers again; SR-4a3 is kept (no ladder of an earlier
+  trigger after the blackout). A recovery whose admission or climb a covering blackout suppressed
+  ends the block at once; one a blackout only coming within its rung's time limit stopped is held
+  until that blackout's end, and the block ends once the blackout covers the instance.
+- *A transient obstacle.* A recovery refused by the admission's capacity refusal (business
+  capacity from the performance sample), by another ladder that holds or waits for the instance
+  (`already_running`), or by a later preparation that superseded its own, and a climb a holding
+  interruption ended (a pause, business capacity, a drain or a shutdown: `recovery_ladder_finished`
+  `exhausted` at Warning with `recovery_ladder_interrupted`), is no failure of the recovery: the
+  block stays, the recovery stays held and its admission is tried again once nothing holds the
+  instance and, for an interrupted climb, as a later climb of the stretch ("When"); no person is
+  told of an interruption. The sweep judges capacity and another ladder before it tries, so nothing
+  is recorded while either refuses; a held preparation's ladder is admitted naming the instance's
+  latest preparation (AVAIL-1), so the supersession it met is not met again; so none of them records
+  per tick, and none warns by itself.
+- *A claim the queue refuses* (fix round 2, ruling 7). Tried again no more often than once a second
+  at first, the interval doubling at each refusal in the block to at most once a minute, while the
+  block lasts; the refusal is recorded (its `runtime.failed` lifecycle record, as before ENTRY-A)
+  when it first occurs in the block and when its cause (the refusal's code) changes, none per
+  retry. Each try is a claim request of the queue, which writes its own request and denial
+  (`lease.requested`, `scheduler.denied`), so at the longest interval the queue's trace of a refusal
+  that does not end is two records a minute.
+- *A fence.* A fence that takes the instance ends the block and drops its held recovery: the fence
+  and its own recheck own the instance from there.
+- *A recovery that ended without recovering* (fix round 2, ruling 5; fix round 3, rulings 3 and 4).
+  One of the block's own recoveries (the blocking runs' lease ends' ladders, the recoveries the block
+  held, took over or admitted) that ends without recovering leaves the instance blocked and brings it
+  to a person's attention once per block: `instance_entry_blocked_recovery_failed` (a warning
+  `runtime.failed` record under the instance, handed to the daemon's log), with how it ended
+  (`entry_recovery_end`), the trigger item the ladder was admitted under (`trigger_rule`, when it had
+  one) and, when another climb comes, its earliest time (`next_occurrence_unix_ms`). `exhausted` (its
+  rungs ran and failed, or a busy or screen hold's limit stopped it): **the block tries again by
+  itself**, its next climb starting at the application restart and paced as every later climb of the
+  stretch ("When"), and so on while the block lasts. `update_dialog` (the game's update dialog ended
+  a rung's run, UPD-1, which ends the ladder `exhausted` at Warning with `recovery_ladder_interrupted`):
+  the block's ladder is not climbed again in that stretch (a held recovery is let go, recorded), no
+  `next_occurrence_unix_ms`; the store update task passes the block as it passes position 4a, and its
+  success ends the block. On an installation whose catalogue has no store update task nothing ends
+  that block by itself: the instance stays blocked (position 4a holds it too, the update fact being
+  true), nothing touches the device again, and the person told is told once more by the stretch's
+  attention after `attention_after_ms`; a person updates the game and runs a task or resumes the
+  instance (a resume ends the block), or the Runtime's restart forgets it. `worker_panicked`: no
+  `next_occurrence_unix_ms`, and nothing climbs again in that block, as AVAIL-1's probe after a panic
+  (a resume, a run's success or a restart ends the block). `worker_failed` (#503 ISO-A fix round 1,
+  Runtime 0.12.102): the work that climbed the ladder ended with an error its instance worker
+  contained, no panic; the error's own record under the same links says which, and the block does
+  exactly what it does after `worker_panicked` (the climb not counted in the stretch, a held
+  recovery let go, nothing climbing again in that block). A scheduled run's own recovery that ended
+  so before the run's settlement does the same with the block that settlement sets (the owner's
+  ruling of 12-08, E2 (b): that settlement blocks the instance for it), and one that ends so after
+  a settlement that blocked nothing sets the block then and does the same with it; a ladder of
+  another trigger does not make the block warn. No configuration key is added.
+- *The emulator's restarts.* A climb that reaches the `emulator_restart` rung stops and starts the
+  emulator through the control owner on its key; it neither adds to nor clears the emulator watch's
+  bound (`emulator_control.restart_attempts` within `restart_window_ms`, which counts the watch's own
+  restarts, and which a person's emulator control clears). Since fix round 4 (ruling 4) a stretch
+  restarts the emulator at most once, so a night of a condition nothing mends restarts it once,
+  where v0.12.76 restarted it at most a few times and fix round 3's head about twenty times. The
+  stretch's climbs are bounded by their pace and the instance's cool-down window
+  (`recovery_ladder.cooldown_secs`): with the shipped values about six in the first hour of a
+  stretch and two an hour from the third hour on ("A night of a condition nothing mends"), each
+  recorded (`recovery_ladder_started`, `recovery_ladder_finished`), a person told once per block and
+  once per stretch. A night of them therefore uses up no restart bound and leaves no instance that
+  nothing brings back and nobody is told of.
+- *The attention* (fix round 2, ruling 6). An instance blocked in a stretch ("A stretch") that
+  lasted `scheduling.unavailable_probe.attention_after_ms` is brought to a person's attention once
+  per stretch, whatever holds it, a recovery still held or climbing included:
+  `instance_entry_blocked_awaiting_person` (the same kind of record), with `elapsed_ms` the
+  stretch's length and `limit_ms` the threshold. As AVAIL-1's attention for an unavailable
+  instance, it is not raised while a pause (the instance's own or the global one), a fence or an
+  idle stop owns the instance; its clock runs on, so it is raised at the first tick nothing owns the
+  instance and the instance is still blocked. The one key serves AVAIL-1's unavailable instances
+  and the entry blocks; no key is added.
+- *Both.* One code, one cause: `instance_entry_blocked_recovery_failed` at most once per block and
+  `instance_entry_blocked_awaiting_person` at most once per stretch, each when its own condition
+  first holds, so a block may raise both, in the order their conditions came.
+- *A pair failing alone* (the owner's ruling of 12-08, E5). A pair's failures at the entry in a row
+  with no run let in on the instance since the first (a scheduled run let in, or a success there of
+  any run: a store update task's, a client's or the Lab's) form a series. The first failure of the
+  series that blocks nothing and settles `attention_after_ms` or more after the series' first tells
+  a person once per series: `instance_entry_task_failing_awaiting_person` (the same kind of
+  record; `instance_id`, `task_id`, `decision_id`, `failure_code` and `observed_at_unix_ms` of that
+  failure, `count` the series' failures, `elapsed_ms` since its first, `limit_ms`). A run let in
+  ends the series, and so does the pair's release (SETASIDE-KEEP, "A pair that keeps failing at
+  its entry"). Nothing else follows: no block, and the task is tried at its intervals as before.
+  Memory only, as the pair.
+
+**Status.** No member of the status is added (a v0.12.75 reader refuses a status with a member it
+does not know). The not-running row of `ScheduleExplanation` carries it: its `why` is
+`instance_entry_blocked` with the blocking run's `task_id`, `decision_id`, `failure_code` and
+`observed_at_unix_ms`, and its `since_unix_ms` the first evaluation that deferred the instance so.
+A pair that waits or is set aside shows on its candidate rows (`instance_entry_task_waiting`,
+`instance_entry_task_set_aside`, with until when); no member of any answer is added for them.
+
+## A pair whose runs keep failing (#503 PACE, since 0.12.100)
+
+Register §1.545; the coordinator's work order on board #503 and the owner's ruling on it (the
+situation has a code of its own, which says the result and the operation that follows). Only a few
+failures repeat an identity ("Which failures accumulate"); every other one is rerun only, its count
+of the same error 1 each time. So with `retry_limit` 1 or more every such failure scheduled an
+immediate rerun again (R22), offered once its backoff had passed (never longer than the task's
+`next_run_clamp_ms`), and with none, `continue` and no cooldown, the pair was a candidate again at
+the next evaluation while its trigger held; `escalation_threshold` never applied, and `pause` was
+never reached. Only the counts of its rule and its activity bounded such a pair, and the rules are
+losing their daily counts (dispatch follows live state). This gives such a pair what Workflow #490
+ENTRY-A gives a pair that keeps failing at its entry ("A failure at the entry" above), in the
+simplest form: no block, no stretch and no turn order. The first rerun after a failure stays as
+immediate as before (R22): only a pair that has just failed again waits.
+
+- *Which settlements count.* The live settlement of a scheduled run whose execution record is a
+  failure with no `condition` and whose disposition leaves the pair unpaused (`retry_scheduled` or
+  `continue`), whatever its code, an accumulating one included. Not counted, and leaving the pair
+  as it is: a stop, a failure a condition settled (a configured one, or one at the entry, each with
+  its own pacing), a reconciled or an interrupted settlement. A store update package's task is
+  outside this: its runs are neither counted nor made to wait nor set aside.
+- *The memory.* The Runtime keeps it in memory only, per pair (instance, catalog task), beside
+  ENTRY-A's pairs and not inside them: the end of the activity window the failures' admissions were
+  committed in (`0` when the policy knows none), the packages the latest failure's identity names
+  (SETASIDE-KEEP; as ENTRY-A's pair keeps them), the failures in a row in that window, the time
+  before which the pair is not dispatched, the latest failure (its dispatch, code and settlement),
+  the scheduled runs that had succeeded on the instance when it settled, the failures that count
+  against the pair and whether it is set aside. No fact, status member or configuration key holds
+  it, and a restart starts from nothing.
+- *The count in a row and the wait.* A failure is one more in a row when the pair's previous one
+  was in the same window and named the same packages (SETASIDE-KEEP), else the first. After the
+  first nothing is added. After the n-th, n of 2
+  or more, the pair is not dispatched on that instance before `scheduling.unavailable_probe`'s
+  interval for n − 1 has passed since that failure's settlement (`first_interval_ms`, times
+  `factor` for each further one, at most `max_interval_ms`; no key is added and ENTRY-A's step past
+  the longest interval is not taken over), and never past the window's end. The wait holds every
+  candidate of the pair on that instance whatever makes it one (its trigger, an immediate rerun,
+  an owed rerun, a chain's successor, a remedy request for the task, a fact refresh, which names
+  the code as its `gate_code`): `instance_task_failure_waiting` (info; `instance_id` the alias,
+  `task_id`, `decision_id`, `failure_code`, `observed_at_unix_ms` of the latest failure, `count`
+  the failures in a row, `next_eligible_unix_ms`), waking at the wait's end. Only that pair waits:
+  the instance's other candidates and the same task on another instance are untouched, and no rule
+  that orders tasks changes. It only ever delays: it never makes a pair a candidate, never renews
+  an immediate-rerun round, and every budget, window, cooldown and round rule applies as before (a
+  round that ends while the pair waits has ended).
+- *Set aside for the window.* A failure counts against the pair when the wait it sets is
+  `scheduling.unavailable_probe`'s longest interval (fix round 2: `max_interval_ms`, so with the
+  shipped values the pair's seventh failure in a row and every later one; a configuration whose
+  longest interval is its first, a first interval at the cap or a `factor` of 1, counts from the
+  second failure), a scheduled run succeeded on that instance since the pair's previous failure
+  (any task's run, a fact refresh's included; not a store update task's, not a client's or the
+  Lab's run) and its record is not `performance_tax_exempt` (under performance pressure a failure
+  is not held against its task, as for escalation). Before that the pair only waits, each time
+  longer. When that count reaches the rule's `on_failure.escalation_threshold` in the dispatch's
+  catalog generation (never when the generation holds no such task) and the window is known, the
+  pair is not dispatched on that instance again until the window's end: its candidates wait
+  `instance_task_failure_set_aside` (info; the same values but `count` the failures against it,
+  `limit_count` the threshold and `window_end_unix_ms`), waking then. A pair whose window the
+  policy does not know is never set aside. Nothing else follows: no pause of the rule, no change to
+  its streak, nothing that outlives the window. Why the evidence: while nothing succeeds on the
+  instance the fault is most likely the environment's (a network outage, a device), and setting
+  pairs aside for the day then would lose the day's work for an outage of minutes; they keep trying
+  at the longest interval instead. Why the longest interval (fix round 2): a fault of a few minutes
+  can hit some tasks and not others (a server that refuses one kind of request, a notice over one
+  page) while other runs, a reading of the screen among them, succeed between their failures;
+  counted from the second failure, three or four failures in two or three minutes would set such a
+  pair aside until its window's end, most of a day away, with nobody awake to lift it. A pair that
+  still fails after it has waited through every interval up to the longest, while other runs
+  succeed, is broken in itself: with the shipped values and a threshold of 2 or 3 that takes about
+  an hour or an hour and a half.
+- *A failure after its window's end.* A failure settled at or after the end of the window it was
+  admitted in (a run that overran the end) is stored as the pair's latest and one more in a row,
+  but nothing follows from it, so nothing is said: it writes no record of a wait or of a set-aside,
+  counts nothing against the pair and sets nothing aside. The gate lets the pair through at that
+  end anyway, and the next window's first failure is a first (fix round 2).
+- *The records.* The owner's ruling: what follows a failure is said, not only kept. Each failure
+  that sets a wait (the second in a row and every later one, settled before its window's end)
+  writes, at its settlement, one `runtime.failed` record under the instance with
+  `instance_task_failure_waiting` and the wait's values, handed to the daemon's log too: the ledger
+  reads, after each failed run from the second on, the run's own execution record (unchanged) and
+  then this record of what follows. The failure
+  that sets the pair aside writes, in its place, `instance_task_failure_set_aside_reported` (a
+  warning, the set-aside's values), once per pair and window, and again when the pair is set aside
+  again after a release or after its counts were cleared. The first failure writes none: its
+  execution record already
+  says its rerun and its time. No evaluation writes either: a wait writes nothing at each
+  evaluation. A replay reads them as it reads ENTRY-A's report: they rebuild nothing.
+- *A failure that met the recovery ladder* (#503 LADDER-HOLD, since 0.12.112). A failure this
+  section counts whose lease end started a recovery ladder, or had it suppressed by the instance's
+  cool-down window ([emulator-control.md](emulator-control.md), "Cool-down"), keeps the pair off
+  that instance until the window ends, the first failure in a row too: the immediate rerun of the
+  package that has just left the screen where no package knows it would otherwise run again seconds
+  after the ladder recovered the screen, break it again inside the window, and leave the instance
+  with no ladder until the window's end. The window's end is the suppression's `until_unix_ms`, or
+  for a ladder started then its opening time and the instance's cool-down at the earliest, and the
+  instance's window in force at the settlement when that is later. That end is the wait's lower
+  bound only (fix round 1): a fixed end alone let the pair run again in the window the kept
+  recovery opened when the lease sweep let it in at that same end, break the screen again, have
+  its ladder suppressed once more, and so on window after window. So each evaluation reads the
+  instance again, where the lease sweep reads it: while a cool-down window is in force there the
+  pair waits on to that window's end, and while the instance keeps a recovery the cool-down
+  suppressed ([emulator-control.md](emulator-control.md), "Cool-down") it waits for that recovery to
+  be taken up or let go, the recovery first and the pair after it; (fix round 2) one the lease
+  sweep is admitting still counts as kept, and while a ladder holds or waits for the instance (read
+  from the scheduler) the pair waits too. The pair waits as above
+  (`instance_task_failure_waiting`, `next_eligible_unix_ms` the latest of the pacing's end, that
+  lower bound, the window's in force and the kept recovery's due time, `count` its failures in a
+  row); the evaluation wakes at that time, and while a recovery kept past its due time or a ladder
+  that holds or waits for the instance keeps it waiting it wakes at none of its own (that ladder's
+  lease end wakes the driver). The activity window's end does not cut that part, and the failure writes
+  the wait's record at its settlement, the first in a row included; the wait the evaluation reads
+  longer writes nothing more, and nothing else changes (no code, no key, no count). *Which failure
+  and until when* (fix round 2): the wait follows the pair's latest failure alone. Each failure this
+  section counts sets it afresh: to its own window's end when its lease end met the ladder, to none
+  when it did not, an earlier failure's never carried on (also across activity windows). It ends
+  for good at the first moment its fixed end has passed and the instance has no cool-down window in
+  force, keeps no such recovery and has no ladder holding or waiting for it: the first evaluation
+  that finds the instance so ends it, and from then on a window a later ladder opens there
+  (another task's, a preparation's) holds the pair no more. Only that pair
+  waits: the instance's other tasks are dispatched as before, and a client's or the Lab's run of
+  the task is never held by it (nor does its failure hold the pair). A failure no ladder trigger
+  takes, a ladder refused for another reason and a failure at the entry (ENTRY-A paces its own)
+  hold nothing, and a counted one of them ends the pair's earlier wait for the ladder. The pair's
+  ends below end it too.
+- *Its end.* The pair starts from nothing when a scheduled run of it succeeds; when a settlement
+  pauses it; when the window its failures were in has ended (its next failure is a first); when
+  its next failure names other packages (that failure is a first); when a store update task's run
+  succeeds on the instance (every pair of the instance: the game is another version; that success
+  is no run that counts against a pair); at a restart. A catalogue that becomes active and holds
+  its task no more drops it.
+- *Released, its evidence kept* (SETASIDE-KEEP; it replaces the clearing of every pair at both
+  events). A catalogue that becomes active and the scheduler workbench's check that finds a game
+  in use's packages changed (composer mode only, by the marks of `bundle.json`, of the game root's
+  `pages.json`, `interrupts.json` and `navigation.json` and of each package's `control.json` and
+  `resources/operations/resources.json`, which a placement of a package writes) release the same
+  pairs as they release of ENTRY-A ("A pair that keeps failing at its entry", *Released, its
+  evidence kept*): those whose task the catalogue binds otherwise than the one before it, those of
+  the instances of the changed game, and those either cannot tell apart; every other pair stays as
+  it is, set aside if it was. A released pair's wait ends and it is set aside no more, but its
+  wait for the ladder (*A failure that met the recovery ladder* above) stays (SETASIDE-KEEP fix
+  round 1, the coordinator's correction: the cool-down window is the instance's state, not the
+  pair's evidence). Its window, its packages, its failures in a row, the successes it saw and the
+  failures against it stay, so its next failure with the same packages in the same window goes on
+  from there. Fix round 1: it is set aside again (and a person told again), the count against it
+  at the threshold, only by a failure after another scheduled run succeeded on the instance since
+  the release; its failures before that wait as its count in a row says, what counts against it
+  going on as above. Nothing else releases it: a file the check does not compare, mended in place,
+  releases nothing until one of these or one of its ends.
+- *Where in the order.* Position 4b of the order of the deferrals
+  ([scheduling-blackout.md](scheduling-blackout.md)), right after ENTRY-A's pair waits: on an
+  instance that is not blocked, a candidate ENTRY-A's pair gate does not hold is asked this one.
+  The evaluation reads the pairs under the policy outcome gate a settlement counts them under;
+  admission does not judge it again. The idle plan's look ahead reads the wait and the set-aside
+  with their ends as the release, as it reads ENTRY-A's pairs, and the schedule explanation's
+  not-running row and candidate rows name the code.
+
+With the shipped `scheduling.unavailable_probe` (`first_interval_ms` 60 000, `factor` 2,
+`max_interval_ms` 1 800 000), what the Runtime does after each failure in a row of one pair in one
+window:
+
+| Failure in a row | What the Runtime does | Counts against the pair | Record after its execution record |
+|---|---|---|---|
+| 1st | reruns it as before: at once once its backoff has passed (`retry_limit` 1 or more), else as a candidate at the next evaluation by its trigger; but not before the cool-down window's end when its failure started a ladder or had it suppressed (#503 LADDER-HOLD); (LINEAR-AGAIN) `contained_task_again_rounds_exhausted` never at once, by its trigger and cooldown once its backoff has passed ("Immediate rerun (R22)") | no | none; `instance_task_failure_waiting` when it waits for the window |
+| 2nd | not before 1 minute after its settlement, then tries again | no | `instance_task_failure_waiting` |
+| 3rd | not before 2 minutes after | no | `instance_task_failure_waiting` |
+| 4th | not before 4 minutes after | no | `instance_task_failure_waiting` |
+| 5th | not before 8 minutes after | no | `instance_task_failure_waiting` |
+| 6th | not before 16 minutes after | no | `instance_task_failure_waiting` |
+| 7th and every later one | not before 30 minutes after | when another scheduled run succeeded on the instance since the previous failure | `instance_task_failure_waiting` |
+| the one whose count against the pair reaches `escalation_threshold` (window known; the 8th at the earliest with a threshold of 2) | not again on that instance before the window's end | yes | `instance_task_failure_set_aside_reported`, in place of the wait's |
+| any one settled at or after its window's end | nothing more (the window has ended) | no | none |
+
+No wait of this table outlasts the window (a cool-down window's hold may, #503 LADDER-HOLD); a
+success of the pair clears the count. **The worst cases** (shipped
+values, runs short, a failure that does not accumulate each time):
+
+- *A broken pair alone on its instance.* Nothing else succeeds, so nothing counts against it and it
+  is never set aside. It fails at about 0, 0.5 (its immediate rerun after a 30-second backoff),
+  1.5, 3.5, 7.5, 15.5, 31.5 and 61.5 minutes, then every thirty: about
+  thirty-four runs in a window of fourteen hours, where before it was rerun about every thirty
+  seconds until the day's counts were spent (some 1 700 runs in fourteen hours with none).
+- *A broken pair beside a healthy task.* The healthy task runs between the broken pair's failures,
+  but the second to sixth failures count nothing (fix round 2): the seventh, at about 31.5
+  minutes, is the first whose wait is the longest and counts once, so with the recommended
+  `on_failure` (threshold 2) the pair is set aside at its eighth failure, about 61.5 minutes after
+  its first, and with a threshold of 3 at its ninth, about 91.5 minutes after. (A threshold of 1
+  sets no pair aside: a failure not `performance_tax_exempt` already reaches it as its escalation
+  streak, which pauses the task, and an exempt one never counts against the pair.) The healthy
+  task runs meanwhile.
+- *A fault of a few minutes that hits one task and not others.* Its failures meanwhile only wait (1,
+  2, 4 minutes, …), so once the fault ends the task's next run succeeds and clears its count; with
+  a threshold of 2 it is set aside only if it is still failing at its eighth failure, about an hour
+  after its first.
+- *Every task failing for an hour* (an outage). Nothing succeeds, so nobody is set aside; each pair
+  waits by its own count, at most thirty minutes, and once the outage ends each is dispatched at
+  its wait's end at the latest, its first success clearing its count.
 
 ## A failure that pauses at its first occurrence (Workflow #463 U1)
 
@@ -262,13 +1142,96 @@ starts at once), so under the default triggers it starts the stuck-recovery ladd
 consequences, and the order on the instance is the code, the pair's pause, the ladder, then the
 next due pair. Nothing else changes: the pause neither pauses nor fences the instance, no other
 pair's admission, order or timing moves, the next due pair is dispatched as before (its entry gate
-does what it did). Every other failure code follows `on_failure` exactly as before. No configuration key, ledger event type,
-enum value or persisted member is added: the rule is code, as UPD-1's is. A direct run of the
-package fails with the same code and pauses nothing. The pair shows in `actingd suspended` under
-`suspended` (`failure` with the code and its values, `artifact_id` among them, `previous` `null`,
-`effective_class` `severe`, `lifts_when` `content_hash_changes`), in `ac_diagnose` (its `suspended`
-rows and `failures_grouped` by the code), and in `ac_schedule` as a candidate row whose `why` is
-`policy_task_paused`.
+does what it did). Every other failure code follows `on_failure` exactly as before. U1 added no
+configuration key, ledger event type, enum value or persisted member: the rule is code, as
+UPD-1's is. A direct run of the package fails with the same code and pauses nothing.
+
+**Only during a package's break-in** (Workflow #463 U1b, since 0.12.63, register §1.389; the
+owner's ruling on board #463: the code and the pause at once only within a period after a package
+is first run, the ordinary failure handling otherwise; the numbers and the scope are the
+coordinator's proposal the owner agreed to). A scheduled run raises the code only while its pair
+(catalog task, instance) is in the break-in of the content of the package it runs:
+
+- **The content.** The main package's content hash (above, "Content hash"), its first 12 hex
+  digits as the failure identity's `m` segment writes them, read when a scheduled run of a
+  `linear_steps` main package is prepared, at the path the run reads it from, through the lift
+  checks' memory. A page-graph package has none and counts nothing (its run never meets that
+  verdict). A `linear_steps` package whose content is not measured then has none either (fix round
+  3): its run counts nothing and is judged as one outside its break-in ("A break-in that cannot be
+  read").
+- **The break-in.** It starts at the first run of that content on that pair that began its
+  package (its kernel run's `task.package_admitted` is recorded) and was settled as a success or
+  as a failure, counts every such run of the same content, and ends once both hold: at least
+  `scheduling.suspension.break_in_runs` such runs (default 20) and at least
+  `scheduling.suspension.break_in_ms` since the first of them settled (default 604 800 000 ms,
+  seven days). Neither starts nor counts it: a stopped run ("A stopped run"), a condition end
+  ("Condition termination and owed reruns"), and a run that never began its package (fix round
+  2: a refused preparation or outcome declaration, a failed switch before the run, a refusal of
+  the handset's start gate, a prerequisite layer of the run's entry gate that failed, an
+  interrupted settlement), which is no run of the package. A run
+  settled with another content starts a new break-in, that run its first. Both keys are settable
+  and read before each scheduled run executes, so a change counts from the next run
+  ([runtime-config.md](runtime-config.md)).
+- **The verdict.** Before a scheduled run executes, the host judges, on the Runtime clock, whether
+  its pair is past the break-in of the content the run was prepared with, and tells the run
+  which code a closing decision that finds a screen the package never recorded ends with
+  ([linear-steps.md](linear-steps.md), "A screen the package never recorded"). Inside, nothing
+  changes: this code with `confirmation_problem` `unrecorded_screen`, the pause at its first
+  occurrence with `pause_cause` `unrecorded_screen` ("Why a pair is paused"), the lift by a
+  content change. After it, the run ends with `page_confirmation_failed`, with that code's detail
+  and timing for the same end and the same word `confirmation_problem` `unrecorded_screen`, and
+  is settled as that code is (the ordinary repeat rule and `on_failure`; no pause at its first
+  occurrence unless the task is marked sensitive, as for any recoverable failure; a pause it
+  reaches says `repeated_failure`, `retries_exhausted` or `sensitive_task`; its ladder class is
+  the same); the closing decision is still made with the same conditions, and
+  the frame of the run's `Failure` pin, the decision's last, is still named as `artifact_id` on
+  the terminal, the receipt and the recorded failure. A direct run and a Lab run have no pair and
+  raise this code always.
+- **A break-in that cannot be read** (fix rounds 2 and 3). A run is never ended, and its
+  preparation never fails, because the host could not establish its break-in; every such failure
+  falls on one side: the run goes on as a run outside its break-in (the ordinary code above), and
+  before it executes the host records `policy_break_in_unread` (warning; a Warning
+  `runtime.failed` with the run's links, `task_id`, `instance_id`, the failure's code as
+  `failure_code` when registered and the failure as its `caused_by` link) with the required word
+  `break_in_problem`:
+  - `content_unmeasured`: the package's content was not measured when the run was prepared: the
+    containment could not measure the package (its code as `failure_code` when its refusal names
+    one), or the Runtime clock, `scheduling.suspension.lift_check_min_interval_ms` or the lift
+    checks' memory could not be read. The run counts in no break-in.
+  - `record_unread`: the pair's break-in could not be judged before the run executed: the two
+    keys, the pair's break-in in the decision memory (its dispatch not held) or the Runtime clock
+    could not be read. The run counts as any run of its content does.
+
+  What the Runtime treats as fatal wherever it meets it is no failure of the break-in and is not
+  softened here: a lock of the host's own run state that another thread left broken (the
+  scheduled runs' resolutions, the policy's state) and a failure to write that record end the run
+  and stop the Runtime, as they do at every other place.
+- **Where it is kept.** In the pair's value record `policy.control_state_recorded` (register L7),
+  the optional member `break_in: {content_hash, runs, first_settled_at_unix_ms}`, written by the
+  live settlement that counts a run; nothing else is persisted. A loading start loads it with the
+  rest of the decision memory; a seeding start ([ledger-observer.md](ledger-observer.md) §11.5,
+  "Without the marker": a root's second start, whose first wrote no marker), which rebuilds the
+  decision memory from the dispatch records, takes each pair's from its latest value record, since
+  no dispatch record holds it (fix round 2). A run a start's or an abandoned worker's
+  reconciliation settles has no preparation of this process and counts nothing.
+- **A package that ran before this build.** Its pair's records hold no break-in: the records
+  0.12.62 and earlier wrote do not say which content a successful run ran, so the Runtime cannot
+  tell content that has run for weeks from content changed yesterday. As built, such a pair is
+  inside its break-in from its first run on this build: from that run on, until it has settled
+  `scheduling.suspension.break_in_runs` runs (20) that began the package and
+  `scheduling.suspension.break_in_ms` (seven days) have passed since the first of them, a screen
+  the package never recorded ends its scheduled run with this code and pauses the pair at once,
+  until the package's content changes (a changed content starts a new break-in). While the pair
+  is paused it runs nothing, so its count does not grow; the seven days do pass. Once both are
+  reached, the same screen ends the run with `page_confirmation_failed` and the ordinary handling.
+- **Where a person sees it.** `actingd suspended`'s list `break_ins` (below).
+
+A pair paused by this code shows in `actingd suspended` under `suspended` (`failure` with the
+code and its values, `artifact_id` among them, `pause_cause` `unrecorded_screen`, `previous`
+`null`, `effective_class` `severe`, `lifts_when` `content_hash_changes`), in `ac_diagnose` (its
+`suspended` rows and `failures_grouped` by the code), and in `ac_schedule` as a candidate row
+whose `why` is `policy_task_paused`. Since 0.12.163 it is also told once, in the daemon's log and
+a `runtime.failed` record of the instance, with the frame's `artifact_id` ("Telling a pause").
 
 ## Why a pair is paused (Workflow #469 H2)
 
@@ -303,6 +1266,37 @@ streak's dispatch that names its failure, which can be on a start that loaded th
 start's journal holds the dispatches the pair's value record names, and once the pause was lifted,
 a run that a condition ended leaves the streak as it was ("Condition termination and owed reruns
 (Workflow #386 SR-2)", "Settlement") while the value record names that run, not the paused one.
+
+## Telling a pause (PAUSE-LOUD, since 0.12.163)
+
+A pair a settlement holds paused (`paused_task`, whatever its `pause_cause`; not a pair of the fact
+refresh, which no pause holds, and not the first interrupted settlement in a row, which the restart
+lifts, "Lifting (R19)") waits for a person, so it is told, as a remedy stop is
+([remedies.md](remedies.md), 5.5):
+
+- The pause is written once as a `policy.planning_signal_observed` of kind `goal_missed` whose
+  `signal_id` is `signal:task_pause:held:<hex>`, `<hex>` being the lowercase SHA-256 of the UTF-8
+  bytes `task \0 instance \0 decision_id` of the paused dispatch; its `instance_id` is the instance
+  alias, its `task_id` the task, its time the execution record's, and its outcome
+  `policy_task_pause_held` (warning) with `task_id`, `instance_id`, `decision_id`, `pause_cause`,
+  `failure_code` (left out for a spelling the catalog does not register) and the failure's
+  `artifact_id` when it names one. It is checked against the planning-signal projection before it
+  is written, so it is written once per paused dispatch, across restarts too. The live settlement
+  and a reconciliation's settlement (at a start or online) write it; a replay writes nothing.
+- Where that record is new the pause is also **told**: its outcome goes to the daemon's log and
+  into one `runtime.failed` record under the instance's links, asked at warning severity.
+- A start tells what it restores untold: for each pair its decision memory holds paused, it
+  computes the `signal_id` from the pair and the streak's dispatch, and where the projection has no
+  such record (a pause settled before 0.12.163, or one whose record a stop cut off) it writes and
+  tells it from the execution record the dispatch journal holds. A pause whose record is there is
+  not told again. Where the projection cannot be read, nothing is written or told and the read's
+  failure is a daemon line of a skipped step (a fatal one stops the start); where the journal
+  holds no execution record of the paused dispatch ("Why a pair is paused", last paragraph),
+  nothing of the pause is written or told and the start writes one info `runtime.failed`
+  `policy_task_pause_unread` (`task_id`, `instance_id`, `decision_id`) under the instance's links,
+  also in the daemon's log.
+- A lift is not told. The pair paused again after a lift is another dispatch, another `<hex>`,
+  written and told once more.
 
 ## Settlement of an accumulating failure
 
@@ -385,6 +1379,36 @@ a task that fails again starts a new streak, since a recorded hash changed. The 
 interrupted settlement in a row is lifted at the next start of this Runtime. There is
 no manual lift; the Lab's `run start` (a manual run) is not gated by the policy and does not
 lift a suspension.
+
+What such a failure leaves behind for a clock (#477 CK-2, since 0.12.81;
+[v012-register.md](v012-register.md) §1.516; [scheduling/README.md](scheduling/README.md),
+"Clock Sources"): when the pair's latest dispatch settled as interrupted (its run started or
+not), or failed and paused its pair, whatever the failure's class (every `pause_cause` but
+`sensitive_task`: a screen the package never recorded, the common case, included; not a run over
+its runtime budget that reported its success), and the task is not `sensitive`, the clock
+occurrence it answered stays owed, until the activity day that dispatch's admission was counted in
+ends. So the pair is due on it while it is held: its
+`policy_task_paused` is its deferral at every evaluation (a lift check each time, measuring a
+package at most once per interval, as above), and its occurrence is recorded refused once. A
+lift, or the first interrupted settlement in a row, which holds nothing, lets it run on that same
+occurrence at the next evaluation instead of at the next occurrence: a package repaired after a
+screen it never recorded runs the same day. A lift in a later activity day finds the occurrence
+served and waits for the next one. A sensitive task's failure or interrupted settlement, which
+pause too, and a failure scheduled for a retry or continued serve their occurrence as before:
+after a sensitive task's lift, and after the restart that lifts its first interruption, the pair
+waits for its next occurrence.
+
+Workflow #490 FR-1 (since 0.12.81, register §1.517): **a pair of the fact refresh is never held
+by a pause.** A run of the reserved task `_fact_refresh` ([scheduling/README.md](scheduling/README.md),
+"Fact refresh") settles as every run does: a severe failure, the first one included, records
+`paused_task` as before, and the failure counts once in the fact refresh's failed runs in a row.
+But the evaluation and the admission admit such a pair at every check whatever its settlement
+recorded: no lift check runs for it, no `lift_check_hash_unmeasured` is linked, and no
+`policy_task_paused` names it. Its rest after failures is the fact refresh's own gate alone
+("Its own gates": a rest that grows with its failures in a row and ends by itself). Nothing
+persisted changes: a ledger that holds such a pause, written before 0.12.81, replays as before
+(the settlement's records and the decision memory are the same) and admits the fact refresh at
+the first evaluation after the start. Every other task's pause and its lifting are unchanged.
 
 ## `actingd suspended`
 
@@ -517,6 +1541,10 @@ only its registered names (`"detail":"codes"`).
   lifts it at its next check of the pair, without a restart. The first interrupted settlement of a
   pair in a row is listed here with `lifted_by` `restart` and `effective` `active` (Workflow #361
   M6); a second one in a row is listed under `suspended` like any other pause.
+- Workflow #490 FR-1 (since 0.12.81): a pair of the fact refresh (`_fact_refresh`) is never held
+  ("Lifting (R19)"), so an execution of it that recorded a pause is listed neither under
+  `suspended` nor under `lifted` and gives no `task_not_in_catalog` warning; it is judged as any
+  other failure (under `repeating` when it repeats).
 - `repeating`: each pair whose latest execution is a failure that does not accumulate and whose
   previous execution failed with the same identity prefix: a prerequisite or return-home
   package, the restart segment or the device failing again and again.
@@ -628,6 +1656,22 @@ only its registered names (`"detail":"codes"`).
     members, and marks `held_reported: true` on each `not_run` row whose instance, task and
     `since_unix_ms` an open entry names (its `instance_id`, `task_id` and `held_since_unix_ms`).
 
+- `break_ins` (Workflow #463 U1b, since 0.12.63; "A failure that pauses at its first
+  occurrence"): one entry per pair whose latest value record (`policy.control_state_recorded`)
+  carries a break-in, ordered by task, then instance: `task_id`, `instance_id`,
+  `content_hash_prefix` (the content it counts), `runs` of `runs_needed`,
+  `first_settled_at_unix_ms`, `since_first_ms` (the report's now less the first settlement,
+  `null` without one) of `ms_needed`, and `in_break_in`, `false` once both are reached. The
+  report's now (fix round 2) is the ledger's latest event, its head row, as `remedies` and `held`
+  take it: the report reads no clock of its own, and not the ledger's latest time, the maximum
+  over every row, which counts the rows the ledger stamps by the system clock (SR-2b-2 fix round 2),
+  while the first settlement is a time of the Runtime's clock. Of a stopped Runtime it is the time
+  of its last record, so a row can show a pair inside that the Runtime, judging on its own clock
+  at its next run, finds past its break-in. `runs_needed` and `ms_needed` are the two keys of
+  the configuration the report loads; a value set while the Runtime runs is not seen here. The
+  report measures no package: a changed package shows its new break-in from its first settled
+  run, when the Runtime starts it. A pair with no such record has no entry (it is inside).
+
 Every exit, usage errors included, prints that one stdout line, and the process exits by its
 outcome's category (Workflow #378 A6a): 0 for `suspended_reported`, whatever the report lists,
 1 for an error, 2 for a fatal one. A failure is its outcome alone,
@@ -648,6 +1692,9 @@ state root is a directory whose ledger does not open), `suspended_ledger_incompl
   paused, and a look at the frames resolves it.
 - A failure that does not accumulate never pauses: an outdated prerequisite or return-home
   package shows only in `repeating`, and is rerun within its original window and budget cycle.
+  Since 0.12.100 (#503 PACE) those reruns are paced from the second failure in a row and, while
+  other runs succeed on the instance, set aside for the window ("A pair whose runs keep failing");
+  it still never pauses.
 - The same cause can give a different `K` on days with and without an optional popup (the last
   `StepStarted` differs), which delays the pause by one more rerun.
 - The startup reconciliation records no failure identity, so the next failure starts a new
@@ -672,7 +1719,10 @@ refused it. Admission depends only on the package's content and the kernel, so t
 neither a (task, instance) pair nor a standard package: a standard package is always installed
 and activated whole. Right after the refusal the Runtime measures the package's content hash
 once (the `content-directory.v1` computation, or the SHA-256 of the file for a legacy assembled
-ZIP). Admission itself never computes it. The suspension is memory of the daemon process: a
+ZIP). The suspension never takes it from admission: since Workflow #463 CH-1 (Runtime 0.12.71)
+the admission of a run's package by its path computes the same hash, but only for the run's
+admission record ("Content hash" above), and nothing here reads that record. The suspension is
+memory of the daemon process: a
 restart, and so another build, starts without it, and the background check after start judges
 the packages again.
 
@@ -764,15 +1814,17 @@ code is listed in `scheduling.rerun.condition_codes`. The default list is
 `recognition_sample_budget_insufficient`, `candidate_sample_budget_insufficient`,
 `recognition_sample_deadline_exceeded`, `candidate_sample_deadline_exceeded`,
 `blackout_run_stopped` (`scheduling-blackout.md`), `perf_run_yielded` and `perf_hold_expired`
-(Workflow #385), `cost_commit_time_insufficient` (`cost-commit.md`), `contained_task_paused` and
-`contained_task_application_update_required`.
+(Workflow #385), `cost_commit_time_insufficient` (`cost-commit.md`), `contained_task_paused`,
+`contained_task_application_update_required`, (#479 PERSON, since 0.12.116)
+`contained_task_person_required` and (MAINT-HOLD, since 0.12.153) `contained_task_maintenance`.
 A sampling timeout ends a run only after its observe-only retries ran out: an observation that
 times out is repeated without repeating any input, `scheduling.recognition.sample_timeout_retries`
 times (default 2; slice SR-1) plus the pacing curve's extra retries of the step's stage (Workflow
 #385 P-k). `contained_task_paused` is in the default list since 0.12.28, by Alice's decision 92
 of 2026-10-29: a scheduled run that an operator's scheduling pause (the Lab's `pause`, MCP
-`ac_pause`) or a deploy's drain cut off at its drain timeout ([scheduling-pause.md](scheduling-pause.md))
-ends by a condition: it adds to no streak, its counts are given back (with the default
+`ac_pause`) cut off at its drain timeout ([scheduling-pause.md](scheduling-pause.md)) ends by a
+condition (before HOLD-WAIT a deploy's or a placement's drain cut runs off too; a tool's hold now
+stops none, it waits for the run's end or gives up): it adds to no streak, its counts are given back (with the default
 `refund_counts`) and its rerun is owed after the resume. A sensitive task's paused run stays an
 ordinary failure, as every sensitive task's failure does (below).
 `contained_task_application_update_required` is in the default list since 0.12.30 (UPD-1, design
@@ -781,9 +1833,34 @@ default, no new key and no `actingd-config` revision): a scheduled run that met 
 update dialog ([package-reference.md](package-reference.md), `interrupts.json` `result`) ends by a
 condition, adds to no streak, is not rerun at once (R22), has its counts given back and owes its
 rerun, which the application update hold ([scheduling-blackout.md](scheduling-blackout.md),
-position 4a) keeps until a store update package's run has cleared
-`health.application.update_required`; the owed rerun then goes first. A sensitive task's run that
-met the dialog stays an ordinary failure, as above.
+position 4a) keeps until a store update package's run, or (#503 UPD-START) a run of the
+instance's own startup package, has cleared `health.application.update_required`; the owed rerun
+then goes first. A sensitive task's run that
+met the dialog stays an ordinary failure, as above. `contained_task_person_required` (#479 PERSON,
+a changed default as UPD-1's) is so too: a scheduled run that met a page only a person can deal
+with ends by a condition and owes its rerun, which the person's wait
+([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals") keeps until a person's
+resume of the instance with the word that the page is dealt with (`person_dealt_with`) ends it; the
+owed rerun then goes first. That resume also ends the instance's stretch of entry blocks ("A
+failure at the entry"), so a later failure at its entry climbs and tells a person as in a new
+stretch.
+
+**A game closed for maintenance** (MAINT-HOLD, since 0.12.153; a changed default as UPD-1's). A
+scheduled run that met a maintenance page ([package-reference.md](package-reference.md),
+`interrupts.json` `result`) ends with `contained_task_maintenance`, and so is settled a run whose
+switch before it failed at `startup_package` with that code (`application_switch_failed`,
+`failure_code` `contained_task_maintenance`): a condition whose counts are given back whatever
+`refund_counts` says, which adds to no streak, is not rerun at once and owes its rerun, which the
+maintenance deferral ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals")
+holds until its time. It adds nothing to the pair's condition terminations: its record's `count` is
+the pair's count as it stood (1 when none), an owed rerun of the same occurrence is left as it was,
+and one it owes alone (its `failure_code` the code) counts none for the next condition; so no
+`max_per_occurrence` counts it and it is never `policy_rerun_exhausted`, however often the pair
+meets the page. Nor does it count in the pair's failures in a row (a fact refresh's rest), its
+failure pacing, its entry count or its evidence ("A failure at the entry"), or the instance's
+series of failed switches. A sensitive task's run settles so only when it executed no step of its
+own (its main package did not start, or its switch failed); one that met the page after its main
+package started stays an ordinary failure, as above. The switch's own cooldown runs as before.
 
 **Decided once.** The live settlement decides it from the failure code, the configuration and
 the number of consecutive condition terminations of the pair in this occurrence, and writes the
@@ -886,8 +1963,8 @@ None of these codes triggers the recovery ladder.
 | Key | Default | Meaning |
 |---|---|---|
 | `scheduling.recognition.sample_timeout_retries` | 2 | Base number of observe-only retries of a timed-out observation |
-| `scheduling.rerun.condition_codes` | the ten codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
-| `scheduling.rerun.max_per_occurrence` | 2 | Condition terminations per occurrence before an ordinary failure; read when a run is first settled (live settlement or reconciliation from its terminal) |
+| `scheduling.rerun.condition_codes` | the twelve codes above (`contained_task_paused` since 0.12.28, decision 92; `contained_task_application_update_required` since 0.12.30, UPD-1; `contained_task_person_required` since 0.12.116, #479 PERSON; `contained_task_maintenance` since 0.12.153, MAINT-HOLD) | Codes that end a run by a condition; read when a run is first settled (live settlement or reconciliation from its terminal). Every entry is a code the catalog lists and has not retired |
+| `scheduling.rerun.max_per_occurrence` | 2 | Condition terminations per occurrence before an ordinary failure (a maintenance end counts none); read when a run is first settled (live settlement or reconciliation from its terminal) |
 | `scheduling.rerun.resume_stage` | S2 | Highest pacing stage at which an owed rerun runs |
 | `scheduling.rerun.resume_settle_ms` | 60,000 | How long the stage must stay at or below the resume stage |
 | `scheduling.rerun.promote` | true | Rank owed reruns first |

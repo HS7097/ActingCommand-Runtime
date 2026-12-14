@@ -160,14 +160,24 @@ impl HostShared {
                         "admission deadline overflow",
                     )
                 })?;
-            PreparedPageObservation::load_path(
+            // #479 TPL-ALLOW: the instance's template allowance, as its runs judge; Workflow #392
+            // DA-V: and its template variants, as its runs read its templates.
+            let templates = self.instance_templates(instance_alias)?;
+            let observer = PreparedPageObservation::load_path(
                 instance_alias,
                 path,
                 input.targets(),
                 self.execution()?.vision_provider(),
                 deadline,
             )
-            .map_err(observation_kernel_error)
+            .map(|observer| templates.observation(observer))
+            .map_err(observation_kernel_error)?;
+            // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
+            // layout rule a run of the instance maps its frames under, settled now as a run's
+            // preparation settles it, and nothing recorded (fix round 1: with the safe insets a
+            // run's frames of the instance take under it).
+            let display = self.lab_display_layout(instance_alias, observer.game())?;
+            Ok(observer.with_display_layout(display.layout, display.safe_insets))
         })()
         .map_err(|error| {
             self.observation_failure(
@@ -557,7 +567,7 @@ pub(super) fn observation_admission_error(
         .with_native_detail(cause.to_string())
 }
 pub(super) fn observation_kernel_error(error: OnlineObservationError) -> RuntimeHostError {
-    RuntimeHostError::request(
+    let relayed = RuntimeHostError::request(
         error.code(),
         error.stage(),
         if error.stage() == ContractLocation::AdmitContainedObservation.location()
@@ -568,7 +578,17 @@ pub(super) fn observation_kernel_error(error: OnlineObservationError) -> Runtime
             RuntimeErrorCode::RecognitionFailed
         },
     )
-    .with_native_detail(error.cause().to_string())
+    .with_native_detail(error.cause().to_string());
+    // Workflow #392 DA-5ab: a frame the display map refuses answers the run's code for it with
+    // the values that code carries (`display_map_unresolved`: `display_problem`, `stage`, the
+    // frame's and the base's sizes).
+    match error.values() {
+        Some(values) => {
+            let values = values.clone().operation(error.stage());
+            relayed.with_outcome_values(|_| values)
+        }
+        None => relayed,
+    }
 }
 pub(super) fn observation_integrity_failure(code: impl Into<Code>) -> RequestFailure {
     RequestFailure::poison_without_terminal(RuntimeHostError::fatal(

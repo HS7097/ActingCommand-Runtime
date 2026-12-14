@@ -4,9 +4,12 @@
 //! the Runtime's side of the scheduler's fact refresh.
 //!
 //! - The start reads the marks of every recognition maintenance package it kept
-//!   (`instances[].recognition_package`), once; each policy cycle hands the scheduler those
-//!   readers with what the Runtime counts for them, the instances the closure's positions 1-2
-//!   hold, and the `scheduling.fact_refresh.*` settings in effect.
+//!   (`instances[].recognition_package`); #503 PLACE-R (register §1.569): they are read again at
+//!   each check of the scheduler workbench that finds the files of a game in use's packages
+//!   changed, and (fix round 1) a binding whose marks could not be read at every other check
+//!   until they read. Each policy cycle hands the scheduler those readers with what the Runtime
+//!   counts for them, the instances the closure's positions 1-2 hold, and the
+//!   `scheduling.fact_refresh.*` settings in effect.
 //! - The closure tells a fact refresh's deferrals apart: a limit (the activity window or budget,
 //!   a paused pair) or for now.
 //! - A fact refresh dispatch runs its instance's package for the keys its reason chain requests
@@ -22,7 +25,7 @@ use actingcommand_policy::{
     RefreshLimit,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long the start waits to read one recognition maintenance package's marks.
@@ -38,49 +41,63 @@ pub(crate) struct FactRefreshBinding {
     pub(crate) marks: Option<(String, BTreeSet<String>)>,
 }
 
-/// The marks of the kept bindings, read once at the start without preparing any package.
-pub(crate) fn read_bindings(
-    packages: &BTreeMap<String, PathBuf>,
-) -> BTreeMap<String, FactRefreshBinding> {
+/// The kept bindings by instance alias, as the host holds them.
+pub(crate) type FactRefreshBindings = BTreeMap<String, FactRefreshBinding>;
+
+/// The marks of the kept bindings, read at the start without preparing any package; #503 PLACE-R
+/// (register §1.569): and again, the same way, at each check of the scheduler workbench that
+/// finds the files of a game in use's packages changed.
+pub(crate) fn read_bindings(packages: &BTreeMap<String, PathBuf>) -> FactRefreshBindings {
     packages
         .iter()
-        .map(|(alias, path)| {
-            let marks = PreparedContainedTask::read_reading_marks(
-                alias,
-                path,
-                Instant::now() + MARKS_DEADLINE,
-            )
+        .map(|(alias, path)| (alias.clone(), read_binding(alias, path)))
+        .collect()
+}
+
+/// The marks of one kept binding, `alias`'s at `path`, read as [`read_bindings`] reads each
+/// (Workflow #513 B1-1b: the start's step for one instance, which an instance added while the
+/// Runtime runs takes too).
+pub(crate) fn read_binding(alias: &str, path: &Path) -> FactRefreshBinding {
+    let marks =
+        PreparedContainedTask::read_reading_marks(alias, path, Instant::now() + MARKS_DEADLINE)
             .ok()
             .map(|marks| (marks.package_id, marks.fact_keys.into_iter().collect()));
-            (
-                alias.clone(),
-                FactRefreshBinding {
-                    path: path.clone(),
-                    marks,
-                },
-            )
-        })
-        .collect()
+    FactRefreshBinding {
+        path: path.to_path_buf(),
+        marks,
+    }
 }
 
 /// The requested key set of a fact refresh run: the keys its reason chain requests
 /// (`fact_refresh_requested`, D2 model §3.4); `None` for any other run, which reads every mark.
 pub(crate) fn requested_keys(context: &PolicyRunContext) -> Option<BTreeSet<String>> {
     (context.catalog_task_id() == FACT_REFRESH_TASK_ID).then(|| {
-        context
-            .reason_chain()
-            .reasons
-            .iter()
-            .filter(|reason| reason.outcome.is(PolicyCode::FactRefreshRequested))
-            .filter_map(|reason| {
-                reason
-                    .outcome
-                    .value("fact_key")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect()
+        keys_requested(
+            context
+                .reason_chain()
+                .reasons
+                .iter()
+                .map(|reason| &reason.outcome),
+        )
     })
+}
+
+/// The keys `reasons` request (each `fact_refresh_requested`'s `fact_key`): a fact refresh run's
+/// requested key set, read from its reason chain or (#503 REFRESH-MISS) from its dispatch's
+/// recorded reasons.
+pub(crate) fn keys_requested<'r>(
+    reasons: impl IntoIterator<Item = &'r Outcome>,
+) -> BTreeSet<String> {
+    reasons
+        .into_iter()
+        .filter(|outcome| outcome.is(PolicyCode::FactRefreshRequested))
+        .filter_map(|outcome| {
+            outcome
+                .value("fact_key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// What a policy run reads from its own dispatch's `policy_dispatch_parameters`
@@ -97,18 +114,45 @@ pub(crate) struct DispatchedParameters {
     /// reads as JSON, in its order; empty when the reason carries none, so the run reads its
     /// package's variable defaults.
     pub(crate) variables: Vec<(String, serde_json::Value)>,
+    /// Workflow #455 TK-1 fix round 1 (`contracts/package-variables.md`, "A variable a rule
+    /// gives"): the names of the `variable_values` records whose `variable_source` is `rule`: the
+    /// values the dispatch took from its task's rule, the one source of a variable only a rule
+    /// gives.
+    pub(crate) rule_variables: BTreeSet<String>,
+}
+
+impl DispatchedParameters {
+    /// Workflow #455 TK-1 fix round 1 (`contracts/package-variables.md`, "A variable a rule
+    /// gives"): these values as a run of `prepared` reads them. A value of a variable `prepared`'s
+    /// declaration says only a rule gives that the dispatch did not take from its task's rule (a
+    /// default, or a value stored on the application, resolved under the declaration the dispatch
+    /// was planned by, the package changed since) is no value of that variable: it is left out,
+    /// so the run holds none and the kernel refuses it
+    /// (`contained_task_variable_value_missing`). Every other value stays as carried.
+    pub(crate) fn for_run_of(mut self, prepared: &PreparedContainedTask) -> Self {
+        let rule_variables = &self.rule_variables;
+        self.variables.retain(|(name, _)| {
+            rule_variables.contains(name)
+                || !prepared
+                    .declared_variables()
+                    .iter()
+                    .any(|variable| variable.rule_given() && variable.name == *name)
+        });
+        self
+    }
 }
 
 /// Workflow #411 B8: the keys of `policy_dispatch_parameters` a run reads as
 /// `session.dispatch.schedule.<key>` (contracts/remedies.md section 4), with their fact types.
-/// SS-6 adds `run_cap`.
-const DISPATCH_SCHEDULE_KEYS: [(&str, ScheduleValueKind); 6] = [
+/// SS-6 adds `run_cap`; #506 S3 (register §1.565) adds `spend_bounded`, a boolean.
+const DISPATCH_SCHEDULE_KEYS: [(&str, ScheduleValueKind); 7] = [
     ("next_occurrence_unix_ms", ScheduleValueKind::Timestamp),
     ("window_end_unix_ms", ScheduleValueKind::Timestamp),
     ("last_in_window", ScheduleValueKind::Boolean),
     ("last_daily_slot", ScheduleValueKind::Boolean),
     ("daily_remaining", ScheduleValueKind::Integer),
     ("run_cap", ScheduleValueKind::Integer),
+    ("spend_bounded", ScheduleValueKind::Boolean),
 ];
 
 /// SS-6 (contracts/remedies.md section 4): the record lists of `policy_dispatch_parameters` a run
@@ -160,7 +204,34 @@ pub(crate) fn dispatch_parameters(context: &PolicyRunContext) -> Option<Dispatch
         schedule: dispatch_schedule_values(&reason.outcome),
         admitted_at_unix_ms: context.admission().activity.admitted_at_unix_ms,
         variables: dispatch_variable_values(&reason.outcome),
+        rule_variables: dispatch_rule_variables(&reason.outcome),
     })
+}
+
+/// Workflow #455 TK-1 fix round 1 (`contracts/package-variables.md`, "A variable a rule gives"):
+/// the names of `outcome`'s `variable_values` records (a `policy_dispatch_parameters`) whose
+/// `variable_source` is `rule`: the values the dispatch took from its task's rule. A record
+/// without a name, or of another source, gives nothing.
+pub(crate) fn dispatch_rule_variables(outcome: &Outcome) -> BTreeSet<String> {
+    let rule = actingcommand_contract::VariableSource::Rule.as_str();
+    outcome
+        .value("variable_values")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|record| {
+            record
+                .get("variable_source")
+                .and_then(serde_json::Value::as_str)
+                == Some(rule)
+        })
+        .filter_map(|record| {
+            record
+                .get("variable_name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// Workflow #463 V2 (`contracts/package-variables.md`, "The run"): each `(variable_name, value)`

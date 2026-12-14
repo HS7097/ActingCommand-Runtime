@@ -2126,6 +2126,142 @@ fn assert_exported_whole(line: &Value, child_line: &Value, exports: &Path) {
     );
 }
 
+/// Workflow #392 DA-5ab (`contracts/display-adapter.md` section 11; the coordinator's work order
+/// of 11-16 on board #392, test "through the MCP front"): `ac_lab_observe` and `ac_do` answer the
+/// command line's own line, so on a display that maps to the package's base their
+/// `frame_coordinates` name the base space, its size and the device size the frame was reduced
+/// from, member for member as `actinglab` prints them (the command line's statement is pinned by
+/// `actingcommand-actinglab::bin:actinglab::lab2_cli::frame::tests::da5ab_frame_coordinates_name_the_base_and_the_device_size_it_was_reduced_from`),
+/// and the frame file the command line hands out.
+#[test]
+fn da5ab_the_mcp_front_answers_the_command_lines_base_coordinates() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = TempDir::new().expect("tempdir");
+    let state = base.path().join("state");
+    let (program, log) = beside_a_made_up_child(base.path());
+    let statement = json!({
+        "space": "base",
+        "base_pixels": [1280, 720],
+        "reduced_from": [1920, 1080],
+        "orientation": "landscape",
+        "applies_to": ["tap", "tap_rect", "swipe"],
+    });
+    let line = json!({
+        "frame_coordinates": statement,
+        "frame_path": "neutral-base-frame.png",
+        "outcome": completed(),
+    });
+    can_answer(
+        &log,
+        "neutral.observe",
+        &json!({"exit_code": 0, "req_id": OBSERVE_REQ_ID, "line": line}),
+    );
+    can_answer(
+        &log,
+        "neutral.do",
+        &json!({"exit_code": 0, "req_id": DO_REQ_ID, "line": line}),
+    );
+
+    let mut server = Server::start(exporting_into(&program, &log, &state, temp.path()));
+    server.initialize();
+    let observe =
+        answered_as(&server.call_tool(2, LAB_OBSERVE, json!({"instance": "neutral.observe"})));
+    let act = answered_as(&server.call_tool(3, LAB_DO, json!({"instance": "neutral.do"})));
+    let status = server.finish();
+    assert_eq!(status.code(), Some(0), "exit at stdin EOF: {status}");
+
+    for (tool, answer) in [(LAB_OBSERVE, &observe), (LAB_DO, &act)] {
+        assert_eq!(answer["frame_coordinates"], statement, "{tool}: {answer}");
+        assert_eq!(answer["frame_path"], line["frame_path"], "{tool}: {answer}");
+    }
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"; the
+/// coordinator's work order, test "MCP"): on a display whose map is a translation `ac_lab_observe`
+/// and `ac_do` answer the command line's own line, so their `frame_coordinates` are the scale
+/// frame's form, member for member as `actinglab` prints it (pinned by
+/// `actingcommand-actinglab::bin:actinglab::lab2_cli::frame::tests::da2b_c1b_frame_coordinates_on_a_translation_name_the_scale_frame_the_base_and_the_device`),
+/// with the frame file the command line hands out; and the instructions the server gives at
+/// `initialize` say so: the scale frame's form, its `applies_to`, and the device commands that
+/// press by coordinates there.
+#[test]
+fn da2b_c1b_the_mcp_front_answers_the_scale_frame_on_a_translation() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = TempDir::new().expect("tempdir");
+    let state = base.path().join("state");
+    let (program, log) = beside_a_made_up_child(base.path());
+    let statement = json!({
+        "space": "scale_frame",
+        "scale_frame_pixels": [1281, 720],
+        "base_pixels": [1280, 720],
+        "reduced_from": [1334, 750],
+        "orientation": "landscape",
+        "applies_to": ["target", "operation"],
+    });
+    let line = json!({
+        "frame_coordinates": statement,
+        "frame_path": "neutral-scale-frame.png",
+        "outcome": completed(),
+    });
+    can_answer(
+        &log,
+        "neutral.observe",
+        &json!({"exit_code": 0, "req_id": OBSERVE_REQ_ID, "line": line}),
+    );
+    can_answer(
+        &log,
+        "neutral.do",
+        &json!({"exit_code": 0, "req_id": DO_REQ_ID, "line": line}),
+    );
+
+    let mut server = Server::start(exporting_into(&program, &log, &state, temp.path()));
+    let started = server.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "gate-test-client", "version": "0.0.0"},
+        }),
+    );
+    server.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let observe =
+        answered_as(&server.call_tool(2, LAB_OBSERVE, json!({"instance": "neutral.observe"})));
+    let act = answered_as(&server.call_tool(3, LAB_DO, json!({"instance": "neutral.do"})));
+    let status = server.finish();
+    assert_eq!(status.code(), Some(0), "exit at stdin EOF: {status}");
+
+    for (tool, answer) in [(LAB_OBSERVE, &observe), (LAB_DO, &act)] {
+        assert_eq!(answer["frame_coordinates"], statement, "{tool}: {answer}");
+        assert_eq!(answer["frame_path"], line["frame_path"], "{tool}: {answer}");
+    }
+    let instructions = started["result"]["instructions"]
+        .as_str()
+        .unwrap_or_else(|| panic!("initialize answers the instructions: {started}"));
+    for words in [
+        "On a display whose map is a translation ac_lab_observe and ac_do speak its scale frame",
+        "{space: scale_frame, scale_frame_pixels, base_pixels, reduced_from, orientation, \
+         applies_to}",
+        "applies_to names target and operation",
+        "a press by coordinates (tap, swipe) is refused there",
+        "ac_tap, ac_swipe or ac_long_tap, which take the device's pixels",
+    ] {
+        assert!(
+            instructions.contains(words),
+            "the instructions say {words:?}: {instructions}"
+        );
+    }
+    // The base form's sentence stands as it was.
+    assert!(
+        instructions.contains(
+            "On a display that maps to the package's base ac_lab_observe and ac_do speak the \
+             base: their frame_coordinates are {space: base, base_pixels, reduced_from, \
+             orientation, applies_to}"
+        ),
+        "{instructions}"
+    );
+}
+
 #[test]
 fn mcp_lab_overflow_rule() {
     let temp = TempDir::new().expect("tempdir");
@@ -2134,9 +2270,11 @@ fn mcp_lab_overflow_rule() {
     let (program, log) = beside_a_made_up_child(base.path());
     let completed = completed();
     let own_warning = json!({"code": "neutral_child_warning", "values": {}});
-    // `record stop`: its four binding parts under `lab`, beside far more.
+    // `record stop`: its five binding parts under `lab` (#464 P4, fix round 2: the adoption's
+    // skeleton among them), beside far more.
     let binding = json!({
         "binding_example": {"procedure_ref": "neutral.package"},
+        "adoption_example": {"decision": {"class": "held", "held": {"reason": ""}}},
         "binding_requires": ["neutral.prerequisite"],
         "prerequisite_entry_example": {"directory": "neutral"},
         "catalog_on_failure_example": {"action": "pause"},

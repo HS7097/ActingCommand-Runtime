@@ -61,10 +61,10 @@ const UNDECLARED_BUNDLE_PACKAGE: [u64; 2] = [3, 11];
 const CONTROL: &[u8] = br#"{"neutral": 1}"#;
 
 /// The bytes of a `goals.json` of [`GAME`]: one made-up heading (version 2 since Workflow #463 V1
-/// fix round 3).
+/// fix round 3, version 3 since Workflow #455 RR1).
 fn goals_bytes() -> Vec<u8> {
     serde_json::to_vec(&json!({
-        "schema_version": "actingcommand.goals.v2",
+        "schema_version": "actingcommand.goals.v3",
         "game": GAME,
         "entries": [{"name": "stock", "type": "heading", "title": {"en": "Stock"}}]
     }))
@@ -170,12 +170,13 @@ fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Valu
     }
 }
 
-/// `place` of the bundle `zip` on `root`, only its plan when `plan_only`.
+/// `place` of the bundle `zip` on `root`, only its plan when `plan_only`; (Workflow #463 S3-2)
+/// a placement with the authorization it names (`fixture::authorized`).
 fn place(host: &FakeHost, root: &Path, zip: &Path, plan_only: bool) -> (Value, u8) {
     let params = if plan_only {
         json!({"bundle": word(zip), "plan": true})
     } else {
-        json!({"bundle": word(zip)})
+        super::fixture::authorized(host, root, zip, json!({"bundle": word(zip)}))
     };
     rescue_line(host, root, "place", params)
 }

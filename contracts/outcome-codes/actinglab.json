@@ -101,9 +101,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --facts file of actinglab replay is not one complete instance fact answer of a Runtime: the result of actinglab facts <instance> or of the Lab's MCP tool ac_facts with instance (scope, read_at_unix_ms, snapshot, records_total, records_kept), read without prefix so that it holds every record, with a valid snapshot, within 4 MiB.",
-      "common_causes": "The answer was read with --prefix, is of another scope, or was edited.",
-      "handling": "Read the instance's facts again without a key prefix and save the answer unchanged."
+      "description": "The --facts file of actinglab replay is not one complete instance fact answer of a Runtime: the result of actinglab facts <instance> or of the Lab's MCP tool ac_facts with instance (scope, read_at_unix_ms, snapshot, records_total, records_kept), read without prefix so that it holds every record, within 4 MiB, whose snapshot is a valid view of the instance (InstanceFactView: instance_alias, server_id, game_id, records) that binds a server and a game, which a select step compares with its package's.",
+      "common_causes": "The answer was read with --prefix, is of another scope or of another shape, or was edited; the Runtime that answered binds the instance to no server and no game (no policy section).",
+      "handling": "Read the instance's facts again without a key prefix from a Runtime whose configuration binds the instance to its server and game, and save the answer unchanged."
     },
     "replay_scan_refused": {
       "category": "error",
@@ -143,9 +143,23 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --scan file of actinglab replay is not one scan declaration of a select step (selector model S0 v2.1 section 2.1: every member, no unknown member), within 1 MiB.",
+      "description": "The --scan file of actinglab replay is not one scan declaration of a select step (selector model S0 v2.1 section 2.1: every member but early_stop and, since 0.12.70 (Workflow #463 K-c), end, either of which may also be null, no unknown member), within 1 MiB. A file that declares neither end nor early_stop is read, and its replay is refused replay_scan_refused: the kernel refuses its scan session (contained_task_select_invalid).",
       "common_causes": "A member is missing, misspelt or of the wrong type, or the file holds more than the declaration.",
       "handling": "Save the step's scan declaration alone, with every member it requires."
+    },
+    "package_list_check_not_whole": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.91",
+      "description": "Workflow #503 LIST-A3: actinglab package list-check ran the dry run of each list reading it checked over the saved frames, and the scan of at least one of them reached the list's end with the list not whole: a position unread, two positions of one key, or a position past the list's bound. The details carry the whole answer: for each step its status (whole, not_whole, or failed), its miss (reading_problem and count), its summary of the wanted keys and every position it read with the reads of its name. A scan that failed before the list's end answers its own code instead. Nothing was executed or written; the exit code is that of a usage refusal, so a CI job fails on it.",
+      "common_causes": "A card of a wanted key is read near a wanted name without matching it, or below the confidence floor; a list without others: pass_over shows cards of other keys; the frames show a position known on one viewport and passed over on another, or a column that changes between viewports.",
+      "handling": "Read each unread position's cause and the reads of its name in the details; add an alias for a misreading, raise the reading's quality, or record the frames again."
     },
     "recognition_regression_evidence_unreadable": {
       "category": "error",
@@ -301,7 +315,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab package edit admitted the edited package and could not write an edited file over the old one (written to a .part file beside it, then renamed over it). The details name the file it stopped at, the files already written and any .part file left behind; nothing is removed (Workflow #390 TOOL-1).",
+      "description": "actinglab package edit admitted the edited package and could not write an edited file over the old one (written to a .part file beside it, then renamed over it). The details name the file it stopped at, the files already written and any .part file left behind; nothing is removed (Workflow #390 TOOL-1). actinglab package fix-select writes the files it converted the same way and answers this code when one cannot be written (Workflow #463 SEL-F).",
       "common_causes": "The file is open in another program, or the directory is read-only.",
       "handling": "Close the program holding the file, remove a .part file left behind, and run the same edits again on the package as it now is."
     },
@@ -634,6 +648,52 @@
       "common_causes": "The disk is full; the directory is read-only or locked; another program changed the work directory during the build.",
       "handling": "Free space or choose a writable directory, then build again into a new directory."
     },
+    "resource_build_readiness_refused": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "path": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.63",
+      "description": "actinglab standard-pack build wrote its product, and the resource tooling's readiness function, called as standard-pack ready --root calls it, refused the installed root the steps laid out, <out>/work/installed/<game>/, which path names. Its cause is the refusal's own code (validation_failed for a root that is no longer there or cannot be read, standard_pack_root_invalid for a root file the structure check refuses, package_invalid). The answer carries no readiness: its readiness_refused is the refusal and this warning is in its warnings. The build succeeded: it exits 0 and its product stands (Workflow #463 S3-7).",
+      "common_causes": "Another program removed or changed the build's work directory after the steps had checked it; the disk could not be read.",
+      "handling": "The zip, SHA256SUMS and build.json are complete. Judge the readiness with actinglab standard-pack ready --root on the installed root once it can be read again, or build again into a new directory."
+    },
+    "resource_regression_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.69",
+      "description": "#463 RC-1 (contracts/resource-regression-case.md, the operation): actinglab resource regression ran the regression cases of a checkout and at least one case's verdict is failed: a check of the reader, the scene, the package or an expectation failed, each with its word (regression_problem). Every selected case was run. Fix round 1: the details are the answer of a failing run, which always fits: repo, counts, failed_total (the cases that did not pass: failed and partial), listed and cases, a short row of each of the first listed of them, the failed cases first (at most 10; its path, id, package_id, verdict, the checks that did not pass with their words and what they name, its warnings), and warnings (resource_regression_partial when cases are partial). Nothing was written. Exit 1 on actinglab's own line and 2 on the --via line; a refusal through MCP.",
+      "common_causes": "A page or a target of the package no longer recognises its scene as the case expects, or several pages match it; the scene's bytes do not match scene_sha256 (the row names both values), its size the canvas, or a rectangle leaves the canvas; a member of case.json the contract does not list inside the parts it evaluates, or of the wrong type; the case's package is missing, its admission refuses it, or it declares another package_id.",
+      "handling": "Read the rows in details.cases, the failed cases first, and each check's at, problem and what it names; fix the package or the case and run resource regression again (with --case or --package-id to run one). When failed_total is more than listed, the rows left out are those after the listed ones; run again with --game, --case or --package-id to list others."
+    },
+    "resource_regression_partial": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.69",
+      "description": "#463 RC-1 fix round 1 (contracts/resource-regression-case.md, the operation): count cases of the run are partial: what of them ran passed and something did not run (an expectation this version does not evaluate, text recognition without a model, target consensus over several frames). Never passed silently: the run answers this warning once, in its warnings, beside the rows, and writes its developer line. A run with partial and no failed cases succeeds, exit 0 on actinglab's own line and on the --via line; with failed cases it is among the warnings of the refusal resource_regression_failed's details.",
+      "common_causes": "The cases declare expectations the runner does not evaluate yet (entry, prerequisite, step, terminal_outcome, terminal_effect, error_page, after, observe.candidates), or the Lab has no OCR model for a text target.",
+      "handling": "Nothing to do for an expectation this version does not evaluate. Run with --case, --package-id or --game to list the partial cases' rows and the words of what did not run; install the OCR model to evaluate text targets."
+    },
     "resource_check_release_retired": {
       "category": "error",
       "ladder_class": "none",
@@ -668,6 +728,23 @@
       "description": "Workflow #411 B34: actinglab package check admitted the package, and an operation's click declares a box of one point: a point click, a long press without a box, or a rect, specific_rect or long-press box of 1x1. pack_operation_id names the operation; box_x, box_y, box_width and box_height the box in the coordinate space of its task (a point click's box is 1x1 at its point). A click located on the frame (target, target_center, offset) and a drag are not judged. The package still passes; one warning per such click.",
       "common_causes": "An operation of the admitted package declares a click of one point: a point click, a long press without a box, or a rect, specific_rect or long-press box of 1x1; a long press recorded at one point in the Lab is generated as such a click.",
       "handling": "The package still passes. The Runtime draws a run's press from the declared box, so a 1x1 box presses the same point every time: where the press may land anywhere on the control, the pack author gives the operation (pack_operation_id) a rect click that covers it."
+    },
+    "package_check_scan_step_beyond_overlap": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actinglab",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "gap_px": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.111",
+      "description": "Workflow #482 SC: actinglab package check admitted the package, and an operation's scan (a select step's or a list reading's) declares an advance whose largest step (max_content_step_px, of a drag or of a rect paged by overlap) exceeds the window of its step by gap_px pixels. The window, from the scan's declaration alone, is a - e - rows x P - t: a the tracking area's and e the instance_rect's extent along the axis, P the spacing's max_axis_gap_px, rows the whole rows an alignment needs (min_overlap_instances over the spacing's columns, rounded up), t the position tolerance. Past it two neighbouring viewports share those rows or not by where the rows happen to lie. A rect paged by page-order evidence is not judged, but its seek's drag within the sought page (within_page, package 42) is, by its max_content_step_px. Admission does not judge it either: the package still passes; one warning per such operation.",
+      "common_causes": "A scan written by hand whose largest step was taken as the list's length less a card's (b - e, the bound admission holds it to) or measured from one fling, without the rows two screens must share.",
+      "handling": "The package still passes. The pack author lowers the operation's (pack_operation_id) advance max_content_step_px by gap_px (for a scan whose advance pages by page-order evidence and whose seek writes within_page, the warning measures that drag: the author lowers advance.page_order.seek.within_page.max_content_step_px instead), and, where one drag moves the list further than that, shortens the drag (its from and to closer together along the axis) so that each move shows the rows the previous screen showed last."
     },
     "lab_operation_check_failed": {
       "category": "error",

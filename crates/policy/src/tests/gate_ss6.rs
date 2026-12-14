@@ -437,7 +437,8 @@ fn ss6_t5_an_allowance_of_zero_coincides_with_the_reserve_gate_holding_the_candi
 // first, reserves pool A (2000, read at 1000) and produces pool B under an active goal, and is
 // held, so the evaluation computes spend values. Task N is dispatched: without the opt-in its chain
 // has no `policy_dispatch_parameters`, as before; with Workflow #411 B8's opt-in the reason is,
-// byte for byte, the one B8 builds from its own values, and no reason of the chain names an SS-6
+// byte for byte, the one B8 builds from its own values (#506 S3, register §1.565: and the opt-in's
+// `spend_bounded`, false for a task that spends nothing), and no reason of the chain names an SS-6
 // value.
 #[test]
 fn ss6_t7_a_task_that_declares_none_of_these_keeps_its_dispatch_chain() {
@@ -486,7 +487,7 @@ fn ss6_t7_a_task_that_declares_none_of_these_keeps_its_dispatch_chain() {
                 .outcome
                 .values()
                 .keys()
-                .all(|key| B8_KEYS.contains(&key.as_str())),
+                .all(|key| B8_KEYS.contains(&key.as_str()) || key == "spend_bounded"),
             "{reason:?}"
         );
     }
@@ -495,7 +496,9 @@ fn ss6_t7_a_task_that_declares_none_of_these_keeps_its_dispatch_chain() {
 // Work order test 8: incomplete declarations give no `run_cap`, and overflow-sized inputs neither
 // panic nor wrap.
 // - A goal-driven produced pool declared by `expected_amount_milli` (no integer per-run amount)
-//   with an open gap: allowance and gap are handed, `run_cap` is not.
+//   with an open gap: allowance and gap are handed. #455 B1 ruling 10 (register §1.518) changed
+//   this case: a goal never takes `run_cap` away, so `run_cap` is the least of the reserve's
+//   ⌊900 / 30⌋ = 30 runs and the goal's ⌈60·1000 / 5000⌉ = 12 (before: none).
 // - A reserved pool whose projection is unknown: no allowance and no `run_cap`.
 // - A projection of u64::MAX with a reserve of 0 and a consumption of 1: the allowance is
 //   u64::MAX and is recorded as the key table's largest integer, i64::MAX; the cap of u64::MAX
@@ -520,7 +523,7 @@ fn ss6_t8_incomplete_declarations_give_no_run_cap_and_overflow_neither_panics_no
     );
     assert_eq!(spend.spend_allowances, [(0, 900)], "{spend:?}");
     assert_eq!(spend.gaps_remaining, [(0, 60)], "{spend:?}");
-    assert_eq!(spend.run_cap, None, "{spend:?}");
+    assert_eq!(spend.run_cap, Some(12), "{spend:?}");
 
     let unknown = [view(POOL_A, 100, 30, None)];
     let spend = spend_values(&milli, Some(unknown.as_slice()), |_| 0, &[], |_| None);
@@ -739,6 +742,7 @@ fn pending_run() -> TaskRuntimeSnapshot {
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -980,7 +984,9 @@ pub(super) fn parameters<'a>(
 }
 
 /// The reason Workflow #411 B8 builds from the schedule values `reason` carries: a fresh
-/// `policy_dispatch_parameters` with each value set in B8's order, its detail the outcome's text.
+/// `policy_dispatch_parameters` with each value set in B8's order, its detail the outcome's text;
+/// #506 S3 (register §1.565): then the opt-in's `spend_bounded`, false for task N, which spends
+/// nothing.
 fn b8_reason(reason: &DecisionReason) -> DecisionReason {
     let value = |key: &str| reason.outcome.value(key);
     let mut outcome = Outcome::new(PolicyCode::PolicyDispatchParameters);
@@ -999,6 +1005,7 @@ fn b8_reason(reason: &DecisionReason) -> DecisionReason {
     if let Some(remaining) = value("daily_remaining").and_then(Value::as_u64) {
         outcome = outcome.daily_remaining(remaining);
     }
+    outcome = outcome.spend_bounded(false);
     DecisionReason {
         detail: outcome.to_string(),
         outcome,

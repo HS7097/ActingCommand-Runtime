@@ -105,6 +105,7 @@ fn b41_t1_the_successor_goes_before_the_refresh_and_the_refresh_runs_after_it() 
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     };
     let second = evaluate(
         &catalog,
@@ -298,6 +299,7 @@ fn b41_t5_a_successor_waiting_for_its_random_delay_keeps_the_refresh_deferred() 
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     };
     let ran = evaluate(
         &catalog,
@@ -461,6 +463,7 @@ fn lead_state() -> TaskRuntimeSnapshot {
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -522,6 +525,7 @@ fn refresh_inputs() -> FactRefreshInputs {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }],
         instance_facts_loaded_at_unix_ms: None,
         instance_holds: BTreeMap::new(),

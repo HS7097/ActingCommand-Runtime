@@ -377,11 +377,16 @@ fn p2_the_build_carries_resource_verifys_zip_and_verifys_report_is_as_before() {
 
 // G, P2 second item: a committed `notices/` makes the build's zip declare `package` [10, 10], and
 // a committed `goals.json` (no entry) [14, 14], in its `interfaces.json` and in `build.json`; the
-// zip carries `goals.json` byte for byte. `resource verify` of the commit with `goals.json` still
-// leaves it out and declares 10, as before. Revisions 13 and 14 (adapted, renamed from
+// zip carries `goals.json` byte for byte. Revisions 13 and 14 (adapted, renamed from
 // `p2_notices_give_package_10_and_goals_give_12`): the train 0.12.61a made `goals.json` version 2
 // and its revision 14, and `package bundle --goals` refuses a version 1 file
-// (`goal_version_retired`), so the file is version 2 and the range [14, 14].
+// (`goal_version_retired`), so the file is version 2 and the range [14, 14]. Workflow #455
+// GOALS-PACK-1 (adapted, its name kept: the requirement makes `resource verify` carry the file,
+// where this test pinned that it left it out and declared 10): `resource verify` of the commit with
+// `goals.json` carries it byte for byte too, lists it among its root files and declares [14, 14],
+// the highest of what its root carries (the notices directory's 10, the file's 14). Workflow #455
+// RR1 (adapted, its name kept: the requirement retires version 2 and gives version 3 revision
+// 28): the file is version 3 and both zips declare [28, 28].
 #[test]
 fn p2_notices_give_package_10_and_goals_give_14() {
     let fixture = Fixture::new();
@@ -403,7 +408,7 @@ fn p2_notices_give_package_10_and_goals_give_14() {
 
     fixture.write_json(
         "goals.json",
-        &json!({"schema_version": "actingcommand.goals.v2", "game": "neutral", "entries": []}),
+        &json!({"schema_version": "actingcommand.goals.v3", "game": "neutral", "entries": []}),
     );
     let goals = fs::read(fixture.repo().join("goals.json")).unwrap();
     let head = fixture.commit("a goal declaration");
@@ -411,9 +416,9 @@ fn p2_notices_give_package_10_and_goals_give_14() {
     assert_eq!(built.exit_code(), 0, "{}", built.envelope_json());
     let entries = zip_entries(&fixture.out("goals").join(zip_name(&head)));
     assert_eq!(entries.get("goals.json"), Some(&goals));
-    assert_eq!(declared_package(&entries), json!([14, 14]));
+    assert_eq!(declared_package(&entries), json!([28, 28]));
     let document = fixture.build_json("goals");
-    assert_eq!(document["package"], json!([14, 14]));
+    assert_eq!(document["package"], json!([28, 28]));
     assert!(
         document["root_files"]
             .as_array()
@@ -425,16 +430,16 @@ fn p2_notices_give_package_10_and_goals_give_14() {
     let (verified, report) = fixture.verify("goals-verify");
     assert_eq!(verified.exit_code(), 0, "{}", verified.envelope_json());
     let counts = &step(&report, "bundle")["counts"];
-    assert_eq!(counts["package_revision"], 10);
-    assert_eq!(counts["root_files"], json!([]));
+    assert_eq!(counts["package_revision"], 28);
+    assert_eq!(counts["root_files"], json!(["goals.json"]));
     let entries = zip_entries(
         &fixture
             .work("goals-verify")
             .join("out")
             .join(zip_name(&head)),
     );
-    assert!(!entries.contains_key("goals.json"), "{:?}", entries.keys());
-    assert_eq!(declared_package(&entries), json!([10, 10]));
+    assert_eq!(entries.get("goals.json"), Some(&goals));
+    assert_eq!(declared_package(&entries), json!([28, 28]));
 }
 
 // G, P2 third item, and the ruling on `--out`: a tree with a tracked change, and one with an
@@ -673,50 +678,74 @@ fn p2_tables_are_carried_and_listed_and_a_refused_table_fails_the_build() {
     );
 }
 
-// Fix round 1, the review's third point: `ui.json` is a root file of the standard package root
-// (contracts/package-reference.md), which `place` places and sets aside when a zip carries none,
-// so the build carries a commit's `ui.json` byte for byte, `build.json` lists it among the root
-// files and it needs no revision; a `ui.json` its reader (`parse_standard_pack_ui`) refuses
-// against the zip's `bundle.json` (a pack the bundle does not list) fails the build with the
-// reader's refusal, `standard_pack_root_invalid` naming the file and `package_not_listed`.
+// Workflow #477 PC-1 (register §1.438; it takes the place of fix round 1's test of `ui.json`, the
+// file the catalog replaced, which no program reads any more): `pack-catalog.json` is a root file
+// of the standard package root (contracts/package-reference.md), which `place` places with its
+// digest and sets aside when a zip carries none, so the build carries a commit's
+// `pack-catalog.json` byte for byte and `build.json` lists it among the root files; since fix round
+// 1 (contracts/component-interfaces.md, the `package` row 16) the zip that carries it declares
+// `package` [16, 16] (it needed none before, and this assertion read [3, 3]), so that an installer
+// that knows no such file refuses the zip at its `package` edge; a commit's leftover `ui.json` is
+// not carried and is the bundle step's warning
+// `standard_pack_ui_retired`; a catalog its reader (`parse_standard_pack_catalog`) refuses in its
+// business part against the zip's `bundle.json` (a package the bundle does not register) fails the
+// build with the reader's refusal, `standard_pack_root_invalid` naming the file,
+// `package_not_listed` at the entry's `package_id`, and no product.
 #[test]
-fn p2_ui_json_is_carried_and_a_refused_one_fails_the_build() {
+fn p2_pack_catalog_is_carried_and_one_wrong_in_its_business_part_fails_the_build() {
     let fixture = Fixture::new();
-    let ui_of = |package_id: &str| {
+    let catalog_of = |package_id: &str| {
         json!({
-            "schema_version": "actingcommand.ui.v1",
+            "schema_version": "actingcommand.pack-catalog.v1",
             "game": "neutral",
             "groups": [{"id": "daily", "title": {"en": "Daily"}}],
             "packs": [{
                 "package_id": package_id,
                 "title": {"en": "Pack"},
                 "summary": {"en": "A neutral pack"},
-                "group": "daily"
+                "group": "daily",
+                "consumes": [],
+                "produces": []
             }]
         })
     };
-    fixture.write_json("ui.json", &ui_of(PACK_A));
-    let ui = fs::read(fixture.repo().join("ui.json")).unwrap();
-    let head = fixture.commit("display metadata");
-    let built = fixture.build("ui", &[]);
+    fixture.write_json("pack-catalog.json", &catalog_of(PACK_A));
+    fixture.write_json(
+        "ui.json",
+        &json!({"schema_version": "actingcommand.ui.v1", "game": "neutral", "groups": [],
+                "packs": []}),
+    );
+    let catalog = fs::read(fixture.repo().join("pack-catalog.json")).unwrap();
+    let head = fixture.commit("the package declaration");
+    let built = fixture.build("catalog", &[]);
     assert_eq!(built.exit_code(), 0, "{}", built.envelope_json());
-    let entries = zip_entries(&fixture.out("ui").join(zip_name(&head)));
-    assert_eq!(entries.get("ui.json"), Some(&ui));
-    assert_eq!(declared_package(&entries), json!([3, 3]));
-    let document = fixture.build_json("ui");
+    let entries = zip_entries(&fixture.out("catalog").join(zip_name(&head)));
+    assert_eq!(entries.get("pack-catalog.json"), Some(&catalog));
+    assert!(!entries.contains_key("ui.json"), "{:?}", entries.keys());
+    assert_eq!(declared_package(&entries), json!([16, 16]));
+    let document = fixture.build_json("catalog");
+    assert_eq!(document["package"], json!([16, 16]));
     assert_eq!(
         document["root_files"],
         json!([
             "applications.json",
             "bundle.json",
             "interfaces.json",
-            "ui.json"
+            "pack-catalog.json"
         ])
     );
+    let answer = built.envelope.data.clone().unwrap();
+    let warned = step(&answer, "bundle")["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning["code"] == "standard_pack_ui_retired")
+        .count();
+    assert_eq!(warned, 1, "{answer}");
 
-    fixture.write_json("ui.json", &ui_of("neutral.build.unlisted"));
-    fixture.commit("a pack the bundle does not list");
-    let built = fixture.build("refused-ui", &[]);
+    fixture.write_json("pack-catalog.json", &catalog_of("neutral.build.unlisted"));
+    fixture.commit("a package the bundle does not register");
+    let built = fixture.build("refused-catalog", &[]);
     assert_eq!(built.exit_code(), 2, "{}", built.envelope_json());
     assert_eq!(error_code(&built), "resource_build_failed");
     let details = error_details(&built);
@@ -727,21 +756,135 @@ fn p2_ui_json_is_carried_and_a_refused_one_fails_the_build() {
     assert_eq!(refusal["values"]["game"], "neutral");
     assert_eq!(
         refusal["values"]["path"],
-        fixture.repo().join("ui.json").display().to_string()
+        fixture
+            .repo()
+            .join("pack-catalog.json")
+            .display()
+            .to_string()
     );
     assert_eq!(
         refusal["values"]["standard_pack_problem"],
         "package_not_listed"
     );
+    assert_eq!(refusal["values"]["json_pointer"], "/packs/0/package_id");
     assert_eq!(
         report["outcome"]["causes"][0]["code"],
         "standard_pack_root_invalid"
     );
     assert_eq!(
-        entries_of(&fixture.out("refused-ui")),
+        entries_of(&fixture.out("refused-catalog")),
         BTreeSet::from(["work".to_owned()]),
         "no product"
     );
+}
+
+// Workflow #477 CV-2 fix round 1 (register §1.508; the independent review's first point): a commit
+// whose `schedule.json` names `catalog_business` (its two rules write no business member) and
+// whose version 2 `pack-catalog.json` gives each package its production passes `resource verify`:
+// the zip carries the catalog byte for byte, as `standard-pack build`'s does, so that the check of
+// the installed root composes the rules with it (without it the check answered `catalog_missing`),
+// and the zip declares `package` [24, 24], the catalog's revision.
+#[test]
+fn cv2_resource_verify_carries_a_switched_roots_catalog() {
+    let fixture = Fixture::new();
+    let pool = "pool.neutral.switched";
+    let rule = |package_id: &str| {
+        let id = format!("{package_id}.rule");
+        json!({
+            "id": id.as_str(),
+            "package_id": package_id,
+            "priority": 100,
+            "trigger": {
+                "kind": "clock",
+                "schedule": {
+                    "kind": "interval",
+                    "clock_source": {"kind": "local"},
+                    "every_ms": 3600000,
+                    "anchor_ms": 0
+                }
+            },
+            "feedback_stop": {
+                "kind": "outcome",
+                "task_id": id.as_str(),
+                "outcome_key": "completed",
+                "comparison": "eq",
+                "value": {"type": "boolean", "value": true}
+            },
+            "on_failure": {
+                "action": "continue",
+                "retry_limit": 2,
+                "retry_backoff_ms": 30000,
+                "escalation_threshold": 3
+            },
+            "sensitive": false,
+            "next_run_clamp_ms": 86400000,
+            "yield_points": [],
+            "expected_duration_ms": 60000,
+            "cooldown_ms": 1000,
+            "load_profile": {"kind": "light"},
+            "strategic_weight_milli": 1000
+        })
+    };
+    let entry = |package_id: &str| {
+        json!({
+            "package_id": package_id,
+            "consumes": [],
+            "produces": [{
+                "pool_id": pool,
+                "direction": "produce",
+                "amount": 1,
+                "observation_source": "scan_verified",
+                "confidence_milli": 1000
+            }]
+        })
+    };
+    fixture.write_json(
+        "schedule.json",
+        &json!({
+            "schema_version": "actingcommand.schedule.v1",
+            "requires": ["catalog_business"],
+            "rules": [rule(PACK_A), rule(PACK_B)],
+            "pools": [{
+                "id": pool,
+                "capacity": 1000,
+                "projection": {"kind": "none"},
+                "observation": {"kind": "fact", "fact_key": "resource.neutral.switched"},
+                "value_source": {"kind": "ledger_fact", "minimum_confidence_milli": 500},
+                "group_delay": {"minimum_delay_ms": 60000, "maximum_delay_ms": 300000}
+            }],
+            "activity": [],
+            "timeline": [],
+            "held": []
+        }),
+    );
+    fixture.write_json(
+        "pack-catalog.json",
+        &json!({
+            "schema_version": "actingcommand.pack-catalog.v2",
+            "game": "neutral",
+            "packs": [entry(PACK_A), entry(PACK_B)]
+        }),
+    );
+    // #503 SPC-1 fix round 1: each pack's entry task declares the outcome its rule stops on, on
+    // its target page; the TOOL-1 directory the fixture copies is not changed.
+    for package_id in [PACK_A, PACK_B] {
+        let task_path = format!("packs/{package_id}/resources/operations/task/task.json");
+        let mut task: Value =
+            serde_json::from_slice(&fs::read(fixture.repo().join(&task_path)).unwrap()).unwrap();
+        task["scheduling_outcome"] = json!({"mappings": [
+            {"outcome_key": "completed", "effect": "no_designated_effect",
+             "terminal_pages": ["terminal"]}
+        ]});
+        fixture.write_json(&task_path, &task);
+    }
+    let catalog = fs::read(fixture.repo().join("pack-catalog.json")).unwrap();
+    let head = fixture.commit("a root cut over");
+    let (verified, report) = fixture.verify("switched");
+    assert_eq!(verified.exit_code(), 0, "{}", verified.envelope_json());
+    assert_eq!(step(&report, "bundle")["counts"]["package_revision"], 24);
+    let entries = zip_entries(&fixture.work("switched").join("out").join(zip_name(&head)));
+    assert_eq!(entries.get("pack-catalog.json"), Some(&catalog));
+    assert_eq!(declared_package(&entries), json!([24, 24]));
 }
 
 // Fix round 1, the review's first and second points: one test per row of the revision table
@@ -796,11 +939,16 @@ fn interrupt(entry: &Value) -> Entry {
     )
 }
 
-/// Entries whose content needs exactly `revision`, 3 to 11, 13 or 14: nothing for 3, else one
-/// member of a row of that revision in [`BASE_PACK`] (11 and 10 by root and pack files the rows
-/// name; 13 by a select step of a `linear_steps` pack; 14, Workflow #464 P2b, by a control's
-/// `variables`, for row 15). No content needs 12 since `goals.json` needs 14 ("Revisions 13 and
-/// 14").
+/// Entries whose content needs exactly `revision`, 3 to 11, 13, 14, 15, 17, 18 or 19: nothing for
+/// 3, else one member of a row of that revision in [`BASE_PACK`] (11 and 10 by root and pack files
+/// the rows name; 13 by a select step of a `linear_steps` pack; 14, Workflow #464 P2b, by a control's
+/// `variables`, for row 15; 15, Workflow #463 KP-1 fix round 1, by an ending page of a
+/// `linear_steps` pack, for row 17; 17, Workflow #463 S2-9b, by a key step of a `linear_steps`
+/// pack, for row 18; 18, Workflow #463 INT-1, by a select step's scan without an end, for row 19;
+/// 19, Workflow #463 SEL-2L, by an `interrupts.json` entry without handlers, for row 20; 20,
+/// Workflow #463 SEL-GRID G2, by a `repeated_anchor` layout's shared read, for row 21; 21,
+/// Workflow #428 S168-LK, by a `fixed_slots` layout's shared read that declares `lines`, for row
+/// 22). No content needs 12 since `goals.json` needs 14 ("Revisions 13 and 14").
 fn base(revision: u64) -> Vec<Entry> {
     let pack = |path: &str| format!("packs/{BASE_PACK}/{path}");
     let base_task = |value: Value| json_entry(pack(TASK_FILE), &value);
@@ -829,6 +977,53 @@ fn base(revision: u64) -> Vec<Entry> {
             base_task(json!({"operations": [{"select": {}}]})),
         ],
         14 => vec![json_entry(pack("control.json"), &json!({"variables": []}))],
+        15 => vec![
+            json_entry(
+                pack("control.json"),
+                &json!({"execution_mode": "linear_steps", "game": "neutral",
+                        "entry_task_id": "task"}),
+            ),
+            base_task(json!({
+                "target_page": "target",
+                "operations": [{"id": "press", "from": "start", "to": "target", "click": {}}],
+                "scheduling_outcome": {"mappings": [{
+                    "outcome_key": "key_0",
+                    "effect": "no_designated_effect",
+                    "terminal_pages": ["ending"]
+                }]}
+            })),
+        ],
+        17 => vec![
+            json_entry(
+                pack("control.json"),
+                &json!({"execution_mode": "linear_steps"}),
+            ),
+            base_task(json!({"operations": [{"id": "back", "key": {"key": "back"}}]})),
+        ],
+        18 => vec![base_task(json!({"operations": [{
+            "id": "choose",
+            "select": {"scan": {"early_stop": "upper_bound"}}
+        }]}))],
+        19 => vec![json_entry(
+            "interrupts.json".to_owned(),
+            &json!({"interrupts": [{
+                "page": "notice",
+                "handlers": [],
+                "then": "end_run",
+                "max_per_run": 1
+            }]}),
+        )],
+        20 => vec![base_task(json!({"candidate_layouts": [{
+            "id": "layout/base",
+            "kind": "repeated_anchor",
+            "shared_ocr": {"blocks": "detect", "line_merge": {"gap_factor": 0}}
+        }]}))],
+        21 => vec![base_task(json!({"candidate_layouts": [{
+            "id": "layout/base",
+            "kind": "fixed_slots",
+            "shared_ocr": {"blocks": "detect", "line_merge": {"gap_factor": 0},
+                           "lines": {"max": 2, "line_height": 21}}
+        }]}))],
         _ => panic!("no base for revision {revision}"),
     }
 }
@@ -1462,14 +1657,17 @@ fn p2_revision_14_variables_of_control() {
 // requirement moves `goals.json` from 12 to 14): a `goals.json` at the zip's root needs 14 over
 // entries that need 13, whatever it holds, as `place` asks 14 of the file's presence; a version 1
 // document needs 14 too (the check refuses it, `goal_version_retired`, not the revision); without
-// the file the entries stay at 13.
+// the file the entries stay at 13. Workflow #455 RR1 (adapted, its name kept: the requirement
+// moves `goals.json` to 28, the revision of version 3): the file needs 28 over the same entries
+// that need 13, a version 3 document as a version 1 one.
 #[test]
 fn p2_revision_14_goals_json() {
     let goals = |value: Value| json_entry("goals.json".to_owned(), &value);
-    assert_row(
-        14,
+    assert_row_over(
+        13,
+        28,
         &[goals(json!({
-            "schema_version": "actingcommand.goals.v2",
+            "schema_version": "actingcommand.goals.v3",
             "game": "neutral",
             "entries": []
         }))],
@@ -1484,7 +1682,7 @@ fn p2_revision_14_goals_json() {
                 "entries": []
             }))]
         ),
-        14,
+        28,
         "a version 1 goals.json"
     );
 }
@@ -1727,5 +1925,250 @@ fn p2_a_select_step_variables_and_an_ending_declare_15() {
         revision_of(3, &bundle(&["target", "list"])),
         14,
         "a select step and variables, no ending"
+    );
+}
+
+// Row 17 (Workflow #463 KP-1 fix round 1, register §1.448; contracts/component-interfaces.md, the
+// `package` row 17; 16 is Workflow #477 PC-1's): an operation whose effect is `key` in a pack whose
+// control names `linear_steps`, as the kernel's admission finds it, needs 17 over entries that need
+// 15 (an ending page of a `linear_steps` pack in another pack); the same key step in a
+// `navigable_route` pack (which every build refuses), and a `linear_steps` pack whose operation is
+// a click, stay at 15. So `standard-pack build` declares [17, 17] for a bundle whose pack has a key
+// step, which the `package` edge of an installer whose range ends below 17 refuses.
+#[test]
+fn p2_revision_17_key_step_of_a_linear_steps_pack_only() {
+    let linear = control(&json!({"execution_mode": "linear_steps"}));
+    let key = operation(&json!({"id": "back", "from": "list", "key": {"key": "back"}}));
+    assert_row_over(
+        15,
+        17,
+        &[linear.clone(), key.clone()],
+        &[control(&json!({"execution_mode": "navigable_route"})), key],
+    );
+    assert_eq!(
+        revision_of(15, &[linear, operation(&json!({"click": {}}))]),
+        15,
+        "a click step of a linear_steps pack"
+    );
+}
+
+// Row 18 (Workflow #463 K-c, register §1.454, and S2-9b, §1.458; contracts/component-interfaces.md,
+// the `package` row 18): an operation whose `select` holds a `scan` that declares no `end` (a
+// scrolling select straight to the wanted item without an end mark) needs 18 over entries that
+// need 17 (a key step of a `linear_steps` pack in another pack), its `end` absent or `null`, in a
+// pack of either execution mode (a Runtime before 18 refuses a scan without `end` in every pack);
+// the same scan with its `end` stays at 17. So `standard-pack build` declares [18, 18] for a
+// bundle whose pack holds such a scan, which the `package` edge of an installer whose range ends
+// below 18 refuses.
+#[test]
+fn p2_revision_18_a_select_scan_without_an_end() {
+    let choose =
+        |scan: Value| operation(&json!({"id": "choose", "from": "list", "select": {"scan": scan}}));
+    let wanted = json!({"start": {"check": "start"}, "early_stop": "upper_bound"});
+    let mut ended = wanted.clone();
+    ended["end"] = json!({"check": "end"});
+    let mut null_end = wanted.clone();
+    null_end["end"] = Value::Null;
+    assert_row(18, &[choose(wanted.clone())], &[choose(ended)]);
+    assert_eq!(
+        revision_of(17, &[choose(null_end)]),
+        18,
+        "a scan whose end is null"
+    );
+    assert_eq!(
+        revision_of(
+            17,
+            &[
+                control(&json!({"execution_mode": "linear_steps"})),
+                choose(wanted)
+            ]
+        ),
+        18,
+        "the same scan in a linear_steps pack"
+    );
+}
+
+// Row 19 (Workflow #463 INT-1, register §1.473; contracts/component-interfaces.md, the `package`
+// row 19): an `interrupts.json` entry that names no handler (`handlers` an empty array) needs 19
+// over entries that need 18 (a select step's scan without an end in another pack), and so does an
+// entry whose `result` is `environment_reset`, with a handler or without; the same entry with a
+// handler, or with the `result` `application_update_required`, stays at 18. Over entries that
+// need nothing, an entry with a handler is computed as before: 3, and 6 with a `result` of before.
+// So `standard-pack build` declares [19, 19] for a bundle whose `interrupts.json` holds such an
+// entry, which the `package` edge of an installer whose range ends below 19 refuses.
+#[test]
+fn p2_revision_19_an_interrupt_entry_without_handlers_or_resetting_the_environment() {
+    let ends = |handlers: Value, result: Option<&str>| {
+        let mut entry = json!({
+            "page": "notice",
+            "handlers": handlers,
+            "then": "end_run",
+            "max_per_run": 1
+        });
+        if let Some(result) = result {
+            entry["result"] = json!(result);
+        }
+        interrupt(&entry)
+    };
+    let handler = || json!(["neutral.close_notice"]);
+    assert_row(19, &[ends(json!([]), None)], &[ends(handler(), None)]);
+    assert_row(
+        19,
+        &[ends(handler(), Some("environment_reset"))],
+        &[ends(handler(), Some("application_update_required"))],
+    );
+    assert_eq!(
+        revision_of(18, &[ends(json!([]), Some("environment_reset"))]),
+        19,
+        "no handler and the word"
+    );
+    assert_eq!(
+        revision_of(3, &[ends(handler(), None)]),
+        3,
+        "an entry with a handler, as before"
+    );
+    assert_eq!(
+        revision_of(3, &[ends(handler(), Some("application_update_required"))]),
+        6,
+        "an entry with a result of before, as before"
+    );
+}
+
+// Row 44 (MAINT-HOLD; contracts/component-interfaces.md, the `package` row 44): an
+// `interrupts.json` entry whose `result` is `maintenance` needs 44, with a handler or without; the
+// word of row 41 beside the same members keeps 41. So `standard-pack build` declares [44, 44] for a
+// bundle whose `interrupts.json` holds such an entry, which an installer whose range ends below 44
+// refuses at its `package` edge.
+#[test]
+fn maint_hold_revision_44_an_interrupt_entry_that_ends_at_maintenance() {
+    let ends = |handlers: Value, result: &str| {
+        interrupt(&json!({
+            "page": "notice",
+            "handlers": handlers,
+            "then": "end_run",
+            "max_per_run": 1,
+            "result": result
+        }))
+    };
+    assert_eq!(revision_of(3, &[ends(json!([]), "maintenance")]), 44);
+    assert_eq!(
+        revision_of(3, &[ends(json!(["neutral.close_notice"]), "maintenance")]),
+        44,
+        "with a handler too"
+    );
+    assert_eq!(
+        revision_of(3, &[ends(json!([]), "person_required")]),
+        41,
+        "the word of row 41 keeps its revision"
+    );
+}
+
+// Row 20 (Workflow #463 SEL-2L, register §1.480; contracts/component-interfaces.md, the `package`
+// row 20): a task file's candidate layout of the kind `repeated_anchor` that declares `shared_ocr`
+// needs 20 over entries that need 19 (an `interrupts.json` entry without handlers), in a pack of
+// either execution mode; the same layout without it, and a `fixed_slots` layout with it, stay at
+// 19, and over entries that need nothing a `fixed_slots` layout's shared read is computed as
+// before: 3. So `standard-pack build` declares [20, 20] for a bundle whose pack holds such a layout,
+// which the `package` edge of an installer whose range ends below 20 refuses.
+#[test]
+fn p2_revision_20_a_shared_read_of_a_repeated_anchor_layout() {
+    let layout = |kind: &str, shared: bool| {
+        let mut layout = json!({"id": "layout/cards", "kind": kind});
+        if shared {
+            layout["shared_ocr"] = json!({"blocks": "detect", "line_merge": {"gap_factor": 0}});
+        }
+        task(&json!({"candidate_layouts": [layout]}))
+    };
+    assert_row(
+        20,
+        &[layout("repeated_anchor", true)],
+        &[layout("repeated_anchor", false)],
+    );
+    assert_eq!(
+        revision_of(19, &[layout("fixed_slots", true)]),
+        19,
+        "a fixed_slots layout's shared read"
+    );
+    assert_eq!(
+        revision_of(
+            19,
+            &[
+                control(&json!({"execution_mode": "linear_steps"})),
+                layout("repeated_anchor", true)
+            ]
+        ),
+        20,
+        "the same layout in a linear_steps pack"
+    );
+    assert_eq!(
+        revision_of(3, &[layout("fixed_slots", true)]),
+        3,
+        "a fixed_slots layout's shared read, as before"
+    );
+}
+
+// Row 21 (Workflow #463 SEL-GRID G2, register §1.491; contracts/component-interfaces.md, the
+// `package` row 21): a layout's shared read that declares `lines` needs 21 over entries that need 20
+// (a `repeated_anchor` layout's shared read in another pack), a `fixed_slots` layout's as a
+// `repeated_anchor` layout's; the same reads without it stay at 20; over entries that need nothing a
+// `fixed_slots` layout's read with it needs 21 and without it is computed as before, 3. So `standard-pack
+// build` declares [21, 21] for a bundle whose pack declares the lines, which the `package` edge of an
+// installer whose range ends below 21 refuses, and keeps the revision of a bundle that does not.
+#[test]
+fn p2_revision_21_the_lines_of_a_shared_read() {
+    let layout = |kind: &str, lines: bool| {
+        let mut shared = json!({"blocks": "detect", "line_merge": {"gap_factor": 0}});
+        if lines {
+            shared["lines"] = json!({"max": 2, "line_height": 21});
+        }
+        task(&json!({"candidate_layouts": [{
+            "id": "layout/cards",
+            "kind": kind,
+            "shared_ocr": shared
+        }]}))
+    };
+    for kind in ["fixed_slots", "repeated_anchor"] {
+        assert_row(21, &[layout(kind, true)], &[layout(kind, false)]);
+    }
+    assert_eq!(
+        revision_of(3, &[layout("fixed_slots", true)]),
+        21,
+        "a fixed_slots layout's lines"
+    );
+    assert_eq!(
+        revision_of(3, &[layout("fixed_slots", false)]),
+        3,
+        "a fixed_slots layout's shared read without them, as before"
+    );
+}
+
+// Row 22 (Workflow #428 S168-LK, register §1.500; contracts/component-interfaces.md, the `package`
+// row 22): an operation whose effect is `read_list` in a pack whose control names `linear_steps`,
+// as the kernel's admission finds it, needs 22 over entries that need 21 (a shared read's lines in
+// another pack); the same list reading in a `navigable_route` pack (a page-graph list reading,
+// row 8), and a `linear_steps` pack whose operation is a click, stay at 21; over entries that need
+// nothing, the page-graph list reading needs 8, as before. So `standard-pack build` declares
+// [22, 22] for a bundle whose pack has a linear list reading, which the `package` edge of an
+// installer whose range ends below 22 refuses, and keeps the revision of every other bundle.
+#[test]
+fn p2_revision_22_read_list_of_a_linear_steps_pack_only() {
+    let linear = control(&json!({"execution_mode": "linear_steps"}));
+    let page_graph = control(&json!({"execution_mode": "navigable_route"}));
+    let read = operation(&json!({"id": "read_members", "from": "list", "to": "list",
+                                 "read_list": {"fact_key": "inventory.list.example_kind_a"}}));
+    assert_row(
+        22,
+        &[linear.clone(), read.clone()],
+        &[page_graph.clone(), read.clone()],
+    );
+    assert_eq!(
+        revision_of(21, &[linear, operation(&json!({"click": {}}))]),
+        21,
+        "a click step of a linear_steps pack"
+    );
+    assert_eq!(
+        revision_of(3, &[page_graph, read]),
+        8,
+        "a page-graph list reading, as before"
     );
 }

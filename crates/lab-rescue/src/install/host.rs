@@ -12,7 +12,9 @@ use super::manifest::{self, Speaks};
 use super::runtime::{RuntimeLink, SystemRuntime};
 use crate::codes::ActingctlCode;
 use crate::watchdog::observe;
-use actingcommand_contract::outcome::{IoOp, Outcome};
+use actingcommand_contract::codes::{ContractCode, ContractLocation};
+use actingcommand_contract::outcome::{IoOp, Location, Outcome, RawSource};
+use actingcommand_lab_ops::devices::{self, AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator::Initiator;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,6 +140,15 @@ pub(crate) trait Host {
     fn before_retire(&self, _operation_id: &str) -> Result<(), Outcome> {
         Ok(())
     }
+    /// Workflow #463 S3-18 fix round 1: called after `install undo` records the step `step` of
+    /// `operation_id` undone. Production never fails here; a test returns the failure of a crash
+    /// at that point, and the undo stops there as if the process had died (the journal, its undo
+    /// record and `current.json` stay). Workflow #513 B1-H2 fix round 1: also after a refused
+    /// apply of `instance add` records a swap it put back undone (`instance_change`), where a
+    /// crash leaves the apply's step started for `op resume`.
+    fn after_undone(&self, _operation_id: &str, _step: usize) -> Result<(), Outcome> {
+        Ok(())
+    }
     /// Workflow #421 INST-2: the root's Runtime.
     fn runtime(&self) -> &dyn RuntimeLink;
     /// Waits `ms` milliseconds between two polls (readiness, progress). Production sleeps; a
@@ -152,6 +163,10 @@ pub(crate) trait Host {
     /// `actingcommand-actingd.exe` under `root`, which a stop releases; `None` when none runs or
     /// it cannot be read.
     fn runtime_working_set_mb(&self, root: &Path) -> Option<u64>;
+    /// #503 INST-DISK: the bytes free to this process on the volume that holds `path` (the state
+    /// root), read once by the Runtime's own capacity sampler ([`free_on_volume`]); the read's
+    /// failure otherwise.
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome>;
     /// Runs the running installer again with `arguments`, detached (`--detach`): through the
     /// watchdog's manual-run method (WMI `Win32_Process.Create`, hidden, no handle of the
     /// caller), in `directory`, its output appended to `log`; its process id.
@@ -174,6 +189,17 @@ pub(crate) trait Host {
         directory: &Path,
         log: &Path,
     ) -> Result<u32, Outcome>;
+    /// Workflow #479 INST-H: one run of the install root's `acib` (`acib devices` under the salts
+    /// of `call`), which a bind of an iOS handset by its key lists the phones with, as `devices
+    /// bind` runs it (`devices::run_acib`). A test answers it.
+    fn run_acib(&self, program: &Path, call: &AcibCall) -> AcibRun {
+        devices::run_acib(program, call)
+    }
+    /// Workflow #479 INST-H: one `adb devices -l` of the install root's adb (`devices::run_adb`),
+    /// which a bind by key reads to tell a key of the other device system. A test answers it.
+    fn run_adb(&self, program: &Path) -> AdbRun {
+        devices::run_adb(program)
+    }
 }
 
 /// The machine. Workflow #434 LAB-6S2-B1: its Runtime and its watchdog's probe declare the word
@@ -350,6 +376,10 @@ impl Host for SystemHost {
         actingd_counter(root, "ws").map(|bytes| bytes / (1024 * 1024))
     }
 
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome> {
+        free_on_volume(path)
+    }
+
     fn detach(&self, arguments: &[String], directory: &Path, log: &Path) -> Result<u32, Outcome> {
         detach_with_wmi(&running_program()?, arguments, &[], directory, log)
     }
@@ -393,6 +423,43 @@ const LAB_PROGRAM: &str = "actinglab";
 fn running_program() -> Result<PathBuf, Outcome> {
     std::env::current_exe()
         .map_err(|error| super::files::os_failure(Path::new("actinglab.exe"), &error, IoOp::Open))
+}
+
+/// #503 INST-DISK: the free space of the volume that holds `path`, read by the Runtime's own
+/// capacity sampler (`actingcommand_host_metrics::sample_capacity`,
+/// `contracts/capacity-admission.md`): the nearest existing ancestor of `path` resolved to its
+/// actual volume, through junctions and other reparse points, then the bytes available to this
+/// process on that volume, quotas included. A read that fails is [`capacity_failure`].
+fn free_on_volume(path: &Path) -> Result<u64, Outcome> {
+    let target = actingcommand_host_metrics::CapacityTarget {
+        path: path.to_path_buf(),
+    };
+    let sampled = actingcommand_host_metrics::sample_capacity(std::slice::from_ref(&target));
+    match sampled.into_iter().next() {
+        Some(sample) => sample.available_bytes.map_err(|failure| {
+            capacity_failure(failure.operation, failure.raw_os_error, &failure.detail)
+        }),
+        // The sampler answers one sample per target; none would be no read at all.
+        None => Err(capacity_failure(
+            ContractLocation::SampleCapacity.location(),
+            None,
+            "no capacity sample",
+        )),
+    }
+}
+
+/// #503 INST-DISK: a capacity read that failed, as the Runtime's capacity record keeps it:
+/// `foreign_os_error` with the sampler's step as `operation`, the OS error number when it gave one,
+/// and its text.
+fn capacity_failure(operation: Location, os_error: Option<i32>, detail: &str) -> Outcome {
+    let outcome = Outcome::new(ContractCode::ForeignOsError)
+        .raw_source(RawSource::Os)
+        .operation(operation);
+    let outcome = match os_error {
+        Some(number) => outcome.os_error(number),
+        None => outcome,
+    };
+    outcome.raw_text(detail)
 }
 
 /// One counter (`read`: the bytes read so far, `ws`: the working set in bytes) of the

@@ -1,0 +1,1130 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
+//! the daemon's reader of its own configuration file, which the host calls for an
+//! `ApplyInstanceChange` (`actingcommand_runtime_host::InstanceReassembler`; the host does not know
+//! the file's format). Workflow #513 B1-1b: and for its apply, which reads the configuration file
+//! itself.
+//!
+//! - **The start's own reading.** A candidate is a file beside the configuration file the start
+//!   read, named as the Lab writes its candidates: that file's name, `.new-`, 1 to 20 decimal
+//!   digits and `.part` (`candidate_name_invalid` otherwise); the reader makes its path itself and
+//!   takes no other. An apply (B1-1b) reads the configuration file itself, at the place the start
+//!   read it. Either is read by the start's reader as a candidate check reads one
+//!   (`candidate_unreadable`), its sha256 must be the request's (`config_changed`), and it is
+//!   assembled by the start's own steps, in the start's order: the assembly with the start's
+//!   refusals and the install root's adb (`candidate_invalid`, the start's refusal its cause);
+//!   then, once the comparison found the one instance, the admission of that instance's resource
+//!   package (B1-1b: no other instance's package is read again, so one broken on disk since the
+//!   start is refused only by the next start) and the recognition bindings, every binding's marks
+//!   read again for the file's row of `config.subsystems`. What a start does to its own
+//!   process or tells its log (the process priority, the binding warnings) is not done. The
+//!   reader hands the host the instances the file's assembly binds by discovery, with which the
+//!   host answers every check of the file that asks for them.
+//! - **The canonical form.** A file's canonical form is its bytes read as one JSON value: the
+//!   members of an object compared as a set (their order and the file's spacing are not the
+//!   configuration's), arrays in order, every value as written. Nothing is filled in: a member the
+//!   file leaves out stays out and a member it names with its default value stays named, so two
+//!   files have one canonical form exactly when they are one JSON document. The reader keeps the
+//!   canonical form of the configuration in use, the start's, and (B1-1b) each applied file's
+//!   once the host applied it (`adopt`).
+//! - **One instance's change.** An instance's part of a file is its `instances[]` entry and its
+//!   row of `policy.facts.instances` (the row whose `instance_id` is the alias). The instances
+//!   whose parts differ are found by alias; when there is exactly one, the two canonical forms,
+//!   each without that instance's entry and row, must be equal (the other entries' order
+//!   included); then the change is that instance's: added, removed, or changed in the members
+//!   that differ. Otherwise the candidate is no one instance's change (`not_single_instance`),
+//!   and the key paths that differ are named, the entries and rows by alias.
+//! - **Its place** (the coordinator's ruling: an instance's place in the file is only its
+//!   configuration order). A changed instance's entry keeps its index in `instances` and its row
+//!   its index in `policy.facts.instances`; an added instance's entry and row are the last of
+//!   their lists; a removed instance's may be anywhere. Otherwise the candidate is no one
+//!   instance's change either (`not_single_instance`, the key `instances` or
+//!   `policy.facts.instances`): moved, or moved and changed.
+//! - **What is not made** (`unsupported_change`): a change of a handset's entry, a changed
+//!   `instance_id`, and a private binding row that differs. Workflow #513 B1-H1 (the coordinator's
+//!   rulings of 12-05): but an Android handset added is made (an iOS handset's add, and a
+//!   handset's change or removal, are not), and the rows are compared by alias, outside the one
+//!   instance's alias: each other alias's row equal (a file not read, without a handset, binds
+//!   nothing); that instance's row the same, or one more on the file's side. A dry run reads the
+//!   private binding file as it stands, which need not hold the added handset's row yet: its row is
+//!   judged by check-config and by the apply (the host adds only a handset the file binds), so a
+//!   dry run may pass where the apply is refused. A handset bound again after the start, or a row
+//!   left of an alias no instance has when the first handset is added, still makes this refusal
+//!   until the Runtime restarts; fix round 1 (the coordinator's ruling 57): the refusal names the
+//!   aliases whose rows differ (`aliases`). An apply's rows and handsets become those in use with
+//!   its file (`adopt`), so the next dry run compares with them. A change that moves another
+//!   instance's device key is refused too (`other_instances_affected`).
+//! - **An instance added to a group that has members** (Workflow #437 AG-1, the coordinator's
+//!   rulings of 12-05, 6a and 7): an added entry that names a `device_group` another entry of the
+//!   file names too is `unsupported_change` (`alias` the added instance, `keys` its entry's
+//!   `device_group`, `aliases` the group's other members), whatever kind the entries are. It is
+//!   judged by the entries' declarations after the file's hash and its duplicates and before the
+//!   assembly, so a dry run, which reads the private binding file as it stands (without the added
+//!   handset's row, so its assembly would answer `device_mismatch`), and an apply, whose binding
+//!   file holds the row, answer alike; whether the file is right is the restart path's
+//!   check-config's. The first member of a group, alone in it, is an instance added as any other.
+//!   Fix round 1 (the coordinator's ruling 16): an entry is added when the configuration in use
+//!   has no entry of its alias, whatever else the file changes, so a file that is no one
+//!   instance's change answers so too rather than its assembly's `device_mismatch`.
+//! - **A member of a group removed** (Workflow #513 B1-3a, the coordinator's ruling 67): an entry
+//!   in use that names a `device_group` and that the file no longer has is `unsupported_change`
+//!   (`alias` it, `keys` its entry's `device_group`, `aliases` the group's other members in use),
+//!   judged with the added member's rule above, before the assembly and whatever else the files
+//!   differ in, so the removal takes the restart path rather than a refusal for the device key it
+//!   leaves to another member. A removal of an entry in no group is a removal as any other.
+//! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
+//!   from an installation's selection runs the file of the generation the selection names, its
+//!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
+//!   value `generation` naming that generation), before anything is read. A later slice sets how
+//!   a change is made there; a Runtime of one root is not touched by it.
+//! - **An apply** (B1-1b) hands the host, for an instance added, what a start of the file hands
+//!   it and the instance's registration as the start registers it: an explicit or fixture entry's
+//!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
+//!   outside one device group, is the start's refusal: `candidate_invalid`), or an entry bound by
+//!   discovery to complete from the host's discovery by the start's own resolution.
+
+use crate::config::{self, ActingdConfigFile, DeviceGroups};
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{
+    DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose, InstanceChangeKind,
+    InstanceId,
+};
+use actingcommand_runtime_host::codes::InstanceChangeProblem;
+use actingcommand_runtime_host::{
+    AppliedConfiguration, DiscoveredPlace, HostCode, InstanceChangeRefusal, InstanceReassembler,
+    ReassembledCandidate,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// An entry's members, the configuration's list of entries, and an entry's alias.
+const INSTANCES: &str = "instances";
+const ALIAS: &str = "alias";
+const INSTANCE_ID: &str = "instance_id";
+/// The rows of the policy's instances, each naming its instance's alias as `instance_id`.
+const POLICY_ROWS: &str = "/policy/facts/instances";
+const POLICY_ROWS_PATH: &str = "policy.facts.instances";
+/// The most bytes a key path the refusal names may have (an outcome's `name` value).
+const MAX_KEY_PATH_BYTES: usize = actingcommand_contract::outcome::NAME_MAX_BYTES;
+/// How deep the comparison names a key path; below it, the path of the member that differs.
+const MAX_KEY_PATH_DEPTH: usize = 8;
+/// The most digits of a candidate's `<ms>`.
+const MAX_CANDIDATE_DIGITS: usize = 20;
+
+/// What a start keeps of the file it read before its assembly takes the file (module
+/// documentation): the path the start read, its canonical form, its handsets and the
+/// installation's generation it was selected by.
+pub(crate) struct ReadConfig {
+    config_path: PathBuf,
+    canonical: Option<Value>,
+    handsets: BTreeMap<String, DeviceSystem>,
+    config_generation: Option<u64>,
+}
+
+impl ReadConfig {
+    pub(crate) fn of(file: &ActingdConfigFile) -> Self {
+        Self {
+            config_path: file.config_path().to_path_buf(),
+            canonical: file.canonical().cloned(),
+            handsets: file.handset_systems(),
+            config_generation: file.config_generation(),
+        }
+    }
+
+    /// The reader of the configuration the start read, once the start assembled it, with the
+    /// private binding rows the assembly bound and its device groups; `None` for a file the
+    /// start's reader did not read (no canonical form).
+    pub(crate) fn reassembler(
+        self,
+        device_bindings: Option<DeviceBindings>,
+        device_groups: &DeviceGroups,
+    ) -> Option<ConfigReassembler> {
+        let Self {
+            config_path,
+            canonical,
+            handsets,
+            config_generation,
+        } = self;
+        Some(ConfigReassembler {
+            config_path,
+            config_generation,
+            in_use: Mutex::new(ConfigInUse {
+                canonical: canonical?,
+                handsets,
+                device_bindings,
+                device_keys: device_groups.device_keys_by_alias(),
+            }),
+            pending: Mutex::new(None),
+        })
+    }
+}
+
+/// What the reader keeps of the configuration in use (module documentation).
+struct ConfigInUse {
+    canonical: Value,
+    /// The aliases of its handsets, each with its device system (Workflow #513 B1-H1).
+    handsets: BTreeMap<String, DeviceSystem>,
+    /// The private binding rows its assembly bound; `None` without a handset (the file is then
+    /// not read).
+    device_bindings: Option<DeviceBindings>,
+    /// Each entry's device key, by alias.
+    device_keys: BTreeMap<String, InstanceId>,
+}
+
+/// The daemon's reader of its own configuration file (module documentation).
+pub(crate) struct ConfigReassembler {
+    /// The file the start read.
+    config_path: PathBuf,
+    /// Workflow #513 B1-1b: the installation's generation the start's file was selected by.
+    config_generation: Option<u64>,
+    /// The configuration in use. Every write replaces it whole, so a poisoned lock holds a
+    /// consistent value.
+    in_use: Mutex<ConfigInUse>,
+    /// Workflow #513 B1-1b: the configuration file an apply last read, by its sha256, which
+    /// becomes the configuration in use once the host applied it (`adopt`).
+    pending: Mutex<Option<(String, ConfigInUse)>>,
+}
+
+fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
+    InstanceChangeRefusal::new(problem)
+}
+
+/// A start's refusal of the candidate: `candidate_invalid` caused by it.
+fn invalid(error: &crate::ActingdError) -> InstanceChangeRefusal {
+    refusal(InstanceChangeProblem::CandidateInvalid).caused_by(error.outcome())
+}
+
+/// A lock of the reader, whose writers replace whole values (`ConfigReassembler`).
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A file read and assembled by the start's steps before the comparison: its canonical form, its
+/// handsets and its assembly.
+struct Candidate {
+    canonical: Value,
+    handsets: BTreeMap<String, DeviceSystem>,
+    assembly: config::RuntimeAssembly,
+}
+
+/// What the comparison of a file with the configuration in use found: the change, and the
+/// instance (alias and id) it is of.
+struct Judged {
+    change: OneInstance,
+    instance: Option<(String, InstanceId)>,
+}
+
+/// A judged file once the start's remaining steps took it: the manifest with the recognition
+/// row, what a start hands the host, the instances it binds by discovery and its provider.
+struct Finished {
+    manifest: actingcommand_contract::RuntimeConfigManifest,
+    host: actingcommand_runtime_host::RuntimeHostConfig,
+    discovery_bound: BTreeSet<InstanceId>,
+    provider: config::ConfiguredProvider,
+}
+
+impl ConfigReassembler {
+    /// The path of the candidate `part`: beside the file the start read, when `part` is that
+    /// file's name, `.new-`, 1 to [`MAX_CANDIDATE_DIGITS`] decimal digits and `.part`.
+    fn candidate_path(&self, part: &str) -> Option<PathBuf> {
+        let live = self.config_path.file_name()?.to_str()?;
+        let digits = part
+            .strip_prefix(live)?
+            .strip_prefix(".new-")?
+            .strip_suffix(".part")?;
+        let well_formed = !digits.is_empty()
+            && digits.len() <= MAX_CANDIDATE_DIGITS
+            && digits.bytes().all(|byte| byte.is_ascii_digit());
+        well_formed.then(|| self.config_path.with_file_name(part))
+    }
+
+    /// Workflow #513 B1-1b (module documentation): the refusal of a dry run and of an apply on a
+    /// Runtime started from an installation's selection, naming its generation; `None` for a
+    /// Runtime of one root.
+    fn installed(&self) -> Option<InstanceChangeRefusal> {
+        self.config_generation.map(|generation| {
+            refusal(InstanceChangeProblem::UnsupportedChange).with_generation(generation)
+        })
+    }
+
+    /// The file at `path` read and assembled by the start's steps up to the comparison (module
+    /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
+    /// group that has members refused before the assembly ([`joins_group`], against `in_use`, the
+    /// canonical form in use), the start's assembly and adb requirement.
+    fn read_file(
+        &self,
+        path: &Path,
+        config_sha256: &str,
+        in_use: &Value,
+    ) -> Result<Candidate, InstanceChangeRefusal> {
+        let file =
+            config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
+                refusal(InstanceChangeProblem::CandidateUnreadable).caused_by(Outcome::new(code))
+            })?;
+        if file.config_sha256() != Some(config_sha256) {
+            return Err(refusal(InstanceChangeProblem::ConfigChanged));
+        }
+        let Some(canonical) = file.canonical().cloned() else {
+            return Err(refusal(InstanceChangeProblem::CandidateUnreadable));
+        };
+        duplicates(&canonical)?;
+        joins_group(in_use, &canonical)?;
+        leaves_group(in_use, &canonical)?;
+        let handsets = file.handset_systems();
+        let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
+        crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
+        Ok(Candidate {
+            canonical,
+            handsets,
+            assembly,
+        })
+    }
+}
+
+/// The comparison of `candidate` with the configuration in use (module documentation): the one
+/// instance's change, or the refusal of what is no change this reader makes.
+fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, InstanceChangeRefusal> {
+    let change = single_instance_change(&in_use.canonical, &candidate.canonical)?;
+    let instance = match &change.alias {
+        None => None,
+        Some(alias) => {
+            // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry only an
+            // Android handset added is made.
+            let made = match (in_use.handsets.get(alias), candidate.handsets.get(alias)) {
+                (None, None) => true,
+                (None, Some(DeviceSystem::Android)) => change.kind == InstanceChangeKind::Add,
+                _ => false,
+            };
+            if !made {
+                return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
+            }
+            if change
+                .changed_members
+                .iter()
+                .any(|member| member == INSTANCE_ID)
+            {
+                return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+                    .with_alias(alias)
+                    .with_keys(key_path(&entry_path(alias), INSTANCE_ID)));
+            }
+            // The id of an added instance is the candidate's; of any other, the file's in use.
+            let source = match change.kind {
+                InstanceChangeKind::Add => &candidate.canonical,
+                _ => &in_use.canonical,
+            };
+            Some((alias.clone(), entry_instance_id(source, alias)?))
+        }
+    };
+    let rebound = rows_differing(
+        in_use.device_bindings.as_ref(),
+        candidate.assembly.device_bindings.as_ref(),
+        change.alias.as_deref(),
+    );
+    if !rebound.is_empty() {
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_aliases(rebound));
+    }
+    let candidate_keys = candidate.assembly.device_groups.device_keys_by_alias();
+    let moved = in_use
+        .device_keys
+        .keys()
+        .chain(candidate_keys.keys())
+        .filter(|alias| change.alias.as_ref() != Some(*alias))
+        .filter(|alias| in_use.device_keys.get(*alias) != candidate_keys.get(*alias))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !moved.is_empty() {
+        let refused = refusal(InstanceChangeProblem::OtherInstancesAffected).with_aliases(moved);
+        return Err(match &change.alias {
+            Some(alias) => refused.with_alias(alias),
+            None => refused,
+        });
+    }
+    Ok(Judged { change, instance })
+}
+
+/// Workflow #437 AG-1 (module documentation; the coordinator's rulings of 12-05, 6a, 7 and 16):
+/// the first entry of `candidate`, in its order, of an alias `in_use` has no entry of, whose
+/// `device_group` another entry of `candidate` names too: `unsupported_change` naming it
+/// (`alias`), its entry's `device_group` (`keys`) and the group's other members (`aliases`).
+/// Judged by the entries' declarations alone, never by a binding, and (fix round 1, ruling 16)
+/// whatever else the two differ in; an entry without a group, and the first member of a group,
+/// alone in it, are left to the steps after it.
+fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
+    let known = entries(in_use)
+        .iter()
+        .filter_map(entry_alias)
+        .collect::<BTreeSet<_>>();
+    let listed = entries(candidate);
+    for entry in listed {
+        let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
+            continue;
+        };
+        if known.contains(alias) {
+            continue;
+        }
+        let members = listed
+            .iter()
+            .filter(|other| entry_alias(other) != Some(alias))
+            .filter(|other| entry_group(other) == Some(group))
+            .filter_map(entry_alias)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        if !members.is_empty() {
+            return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+                .with_alias(alias)
+                .with_keys(key_path(
+                    &entry_path(alias),
+                    actingcommand_runtime_config::DEVICE_GROUP,
+                ))
+                .with_aliases(members));
+        }
+    }
+    Ok(())
+}
+
+/// Workflow #513 B1-3a (module documentation; the coordinator's ruling 67): the first entry of
+/// `in_use`, in its order, of an alias `candidate` has no entry of, that names a `device_group`:
+/// `unsupported_change` naming it (`alias`), its entry's `device_group` (`keys`) and the group's
+/// other members in use (`aliases`, none when it was alone in its group). Judged by the entries'
+/// declarations alone, before the comparison, whatever else the two differ in, so a removed member
+/// takes the restart path rather than a refusal for the device key it leaves to another member.
+fn leaves_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
+    let kept = entries(candidate)
+        .iter()
+        .filter_map(entry_alias)
+        .collect::<BTreeSet<_>>();
+    let listed = entries(in_use);
+    for entry in listed {
+        let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
+            continue;
+        };
+        if kept.contains(alias) {
+            continue;
+        }
+        let members = listed
+            .iter()
+            .filter(|other| entry_alias(other) != Some(alias))
+            .filter(|other| entry_group(other) == Some(group))
+            .filter_map(entry_alias)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+            .with_alias(alias)
+            .with_keys(key_path(
+                &entry_path(alias),
+                actingcommand_runtime_config::DEVICE_GROUP,
+            ))
+            .with_aliases(members));
+    }
+    Ok(())
+}
+
+/// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose
+/// private binding rows the file's assembly bound (`candidate`) do not agree with those in use,
+/// none when all do: by alias, every row of another alias than `target` equal (`None`, a file not
+/// read, binds nothing); `target`'s row the same on both sides, or on the file's side alone. Fix
+/// round 1 (the coordinator's ruling 57): the refusal names them.
+fn rows_differing(
+    in_use: Option<&DeviceBindings>,
+    candidate: Option<&DeviceBindings>,
+    target: Option<&str>,
+) -> BTreeSet<String> {
+    let by_alias = |rows: Option<&DeviceBindings>| -> BTreeMap<String, DeviceBinding> {
+        rows.into_iter()
+            .flat_map(DeviceBindings::iter)
+            .map(|row| (row.alias.clone(), row.clone()))
+            .collect()
+    };
+    let (was, is) = (by_alias(in_use), by_alias(candidate));
+    was.keys()
+        .chain(is.keys())
+        .filter(|alias| {
+            let (was_row, is_row) = (was.get(*alias), is.get(*alias));
+            if target == Some(alias.as_str()) {
+                was_row.is_some() && was_row != is_row
+            } else {
+                was_row != is_row
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+/// The start's remaining steps of a judged file (module documentation): the admission of the one
+/// instance's resource package (`alias`; none for a change of no instance), then the recognition
+/// bindings, whose row joins the manifest, as a start takes them.
+fn finish(
+    assembly: config::RuntimeAssembly,
+    alias: Option<&str>,
+) -> Result<Finished, InstanceChangeRefusal> {
+    let config::RuntimeAssembly {
+        host,
+        provider,
+        manifest,
+        resource_packages,
+        recognition_packages,
+        emulator_autostart,
+        ..
+    } = assembly;
+    let configured = resource_packages
+        .into_iter()
+        .filter(|(configured, _)| Some(configured.as_str()) == alias)
+        .collect::<BTreeMap<_, _>>();
+    let admitted = crate::admit_resource_packages(&configured).map_err(|error| invalid(&error))?;
+    let host = host
+        .with_resource_packages(admitted)
+        .with_emulator_autostart(emulator_autostart);
+    let (kept, recognition) =
+        config::recognition_package::start_bindings(&recognition_packages, &host);
+    let host = host.with_recognition_packages(kept);
+    let mut manifest = manifest;
+    let host = match recognition {
+        Some(row) => {
+            manifest.subsystems.push(row.clone());
+            host.with_config_subsystem(row)
+        }
+        None => host,
+    };
+    Ok(Finished {
+        manifest,
+        host,
+        discovery_bound: provider.discovery_bound(),
+        provider,
+    })
+}
+
+impl InstanceReassembler for ConfigReassembler {
+    fn reassemble_candidate(
+        &self,
+        part: &str,
+        config_sha256: &str,
+    ) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
+        if let Some(refused) = self.installed() {
+            return Err(refused);
+        }
+        let path = self
+            .candidate_path(part)
+            .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
+        let in_use = held(&self.in_use);
+        let candidate = self.read_file(&path, config_sha256, &in_use.canonical)?;
+        let Judged { change, instance } = judge(&in_use, &candidate)?;
+        drop(in_use);
+        let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        Ok(ReassembledCandidate {
+            config_sha256: config_sha256.to_owned(),
+            kind: change.kind,
+            instance,
+            changed_members: change.changed_members,
+            manifest: finished.manifest,
+            discovery_bound: finished.discovery_bound,
+        })
+    }
+
+    fn reassemble_configuration(
+        &self,
+        config_sha256: &str,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        if let Some(refused) = self.installed() {
+            return Err(refused);
+        }
+        let in_use = held(&self.in_use);
+        let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use.canonical)?;
+        let Judged { change, instance } = judge(&in_use, &candidate)?;
+        drop(in_use);
+        let next = ConfigInUse {
+            device_keys: candidate.assembly.device_groups.device_keys_by_alias(),
+            device_bindings: candidate.assembly.device_bindings.take(),
+            canonical: candidate.canonical,
+            handsets: candidate.handsets,
+        };
+        let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let added = match (&change.kind, &change.alias) {
+            (InstanceChangeKind::Add, Some(alias)) => {
+                match finished.provider.into_added(alias, discovered) {
+                    Some(Ok(added)) => Some(added),
+                    Some(Err(cause)) => {
+                        return Err(refusal(InstanceChangeProblem::CandidateInvalid)
+                            .with_alias(alias)
+                            .caused_by(cause));
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        *held(&self.pending) = Some((config_sha256.to_owned(), next));
+        Ok(AppliedConfiguration {
+            candidate: ReassembledCandidate {
+                config_sha256: config_sha256.to_owned(),
+                kind: change.kind,
+                instance,
+                changed_members: change.changed_members,
+                manifest: finished.manifest,
+                discovery_bound: finished.discovery_bound,
+            },
+            host: finished.host,
+            added,
+        })
+    }
+
+    fn adopt(&self, config_sha256: &str) -> bool {
+        let mut pending = held(&self.pending);
+        match pending.take() {
+            Some((read, next)) if read == config_sha256 => {
+                *held(&self.in_use) = next;
+                true
+            }
+            other => {
+                *pending = other;
+                false
+            }
+        }
+    }
+}
+
+/// The instance id of `alias`'s entry in `canonical`, as the entry names it.
+fn entry_instance_id(canonical: &Value, alias: &str) -> Result<InstanceId, InstanceChangeRefusal> {
+    entries(canonical)
+        .iter()
+        .find(|entry| entry_alias(entry) == Some(alias))
+        .and_then(|entry| entry.get(INSTANCE_ID))
+        .and_then(|id| serde_json::from_value::<InstanceId>(id.clone()).ok())
+        .ok_or_else(|| refusal(InstanceChangeProblem::CandidateInvalid))
+}
+
+/// Two entries of one alias or of one instance id, which a start's registry refuses
+/// (`duplicate_instance_alias`, `duplicate_instance_id`): `candidate_invalid` caused by that code.
+fn duplicates(canonical: &Value) -> Result<(), InstanceChangeRefusal> {
+    let mut aliases = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for entry in entries(canonical) {
+        if let Some(alias) = entry_alias(entry)
+            && !aliases.insert(alias)
+        {
+            return Err(refusal(InstanceChangeProblem::CandidateInvalid)
+                .caused_by(Outcome::new(HostCode::DuplicateInstanceAlias)));
+        }
+        if let Some(id) = entry.get(INSTANCE_ID)
+            && !ids.insert(id.to_string())
+        {
+            return Err(refusal(InstanceChangeProblem::CandidateInvalid)
+                .caused_by(Outcome::new(HostCode::DuplicateInstanceId)));
+        }
+    }
+    Ok(())
+}
+
+/// The `instances[]` entries of a canonical form.
+fn entries(canonical: &Value) -> &[Value] {
+    canonical
+        .get(INSTANCES)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+/// The rows of `policy.facts.instances` of a canonical form.
+fn rows(canonical: &Value) -> &[Value] {
+    canonical
+        .pointer(POLICY_ROWS)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn entry_alias(entry: &Value) -> Option<&str> {
+    entry.get(ALIAS).and_then(Value::as_str)
+}
+
+fn row_alias(row: &Value) -> Option<&str> {
+    row.get(INSTANCE_ID).and_then(Value::as_str)
+}
+
+/// Workflow #437 AG-1: the `device_group` an entry names, if any.
+fn entry_group(entry: &Value) -> Option<&str> {
+    entry
+        .get(actingcommand_runtime_config::DEVICE_GROUP)
+        .and_then(Value::as_str)
+}
+
+/// One instance's part of a canonical form: its entries and its rows (one each in a file a
+/// start takes).
+#[derive(Default, PartialEq)]
+struct Part<'a> {
+    entries: Vec<&'a Value>,
+    rows: Vec<&'a Value>,
+}
+
+/// Every instance's part of a canonical form, by alias.
+fn parts(canonical: &Value) -> BTreeMap<&str, Part<'_>> {
+    let mut parts = BTreeMap::<&str, Part<'_>>::new();
+    for entry in entries(canonical) {
+        if let Some(alias) = entry_alias(entry) {
+            parts.entry(alias).or_default().entries.push(entry);
+        }
+    }
+    for row in rows(canonical) {
+        if let Some(alias) = row_alias(row) {
+            parts.entry(alias).or_default().rows.push(row);
+        }
+    }
+    parts
+}
+
+/// A canonical form without `alias`'s entries and rows; every other member as it is.
+fn without(canonical: &Value, alias: &str) -> Value {
+    let mut canonical = canonical.clone();
+    if let Some(Value::Array(entries)) = canonical.get_mut(INSTANCES) {
+        entries.retain(|entry| entry_alias(entry) != Some(alias));
+    }
+    if let Some(Value::Array(rows)) = canonical.pointer_mut(POLICY_ROWS) {
+        rows.retain(|row| row_alias(row) != Some(alias));
+    }
+    canonical
+}
+
+/// What [`single_instance_change`] found: the kind, the instance's alias (none for
+/// `unchanged`), and for `change` the members of its part that differ.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OneInstance {
+    pub(crate) kind: InstanceChangeKind,
+    pub(crate) alias: Option<String>,
+    pub(crate) changed_members: Vec<String>,
+}
+
+/// The comparison of the canonical forms (module documentation): `in_use` and `candidate` differ
+/// in one instance's part at most, or `not_single_instance` with the key paths that differ.
+pub(crate) fn single_instance_change(
+    in_use: &Value,
+    candidate: &Value,
+) -> Result<OneInstance, InstanceChangeRefusal> {
+    let before = parts(in_use);
+    let after = parts(candidate);
+    let differing = before
+        .keys()
+        .chain(after.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|alias| before.get(alias) != after.get(alias))
+        .collect::<Vec<_>>();
+    let not_single = |before: &Value, after: &Value| {
+        refusal(InstanceChangeProblem::NotSingleInstance).with_keys(differing_paths(before, after))
+    };
+    let alias = match differing.as_slice() {
+        [] if in_use == candidate => {
+            return Ok(OneInstance {
+                kind: InstanceChangeKind::Unchanged,
+                alias: None,
+                changed_members: Vec::new(),
+            });
+        }
+        [alias] => *alias,
+        _ => return Err(not_single(in_use, candidate)),
+    };
+    let (in_use_rest, candidate_rest) = (without(in_use, alias), without(candidate, alias));
+    if in_use_rest != candidate_rest {
+        return Err(not_single(&in_use_rest, &candidate_rest));
+    }
+    let empty = Part::default();
+    let was = before.get(alias).unwrap_or(&empty);
+    let is = after.get(alias).unwrap_or(&empty);
+    let kind = match (was.entries.as_slice(), is.entries.as_slice()) {
+        ([], [_]) => InstanceChangeKind::Add,
+        ([_], []) => InstanceChangeKind::Remove,
+        ([_], [_]) => InstanceChangeKind::Change,
+        // A row without an entry, or two entries of one alias: no instance's change.
+        _ => return Err(not_single(in_use, candidate)),
+    };
+    // Its place (module documentation): the entries' and the rows' lists named where it is not.
+    let mut misplaced = Vec::new();
+    if !in_place(entries(in_use), entries(candidate), entry_alias, alias) {
+        misplaced.push(INSTANCES.to_owned());
+    }
+    if !in_place(rows(in_use), rows(candidate), row_alias, alias) {
+        misplaced.push(POLICY_ROWS_PATH.to_owned());
+    }
+    if !misplaced.is_empty() {
+        return Err(refusal(InstanceChangeProblem::NotSingleInstance).with_keys(misplaced));
+    }
+    let mut changed_members = Vec::new();
+    if let ([Value::Object(was_entry)], [Value::Object(is_entry)]) =
+        (was.entries.as_slice(), is.entries.as_slice())
+    {
+        changed_members.extend(
+            was_entry
+                .keys()
+                .chain(is_entry.keys())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter(|member| was_entry.get(*member) != is_entry.get(*member))
+                .cloned(),
+        );
+    }
+    if kind == InstanceChangeKind::Change && was.rows != is.rows {
+        changed_members.push(POLICY_ROWS_PATH.to_owned());
+    }
+    Ok(OneInstance {
+        kind,
+        alias: Some(alias.to_owned()),
+        changed_members: if kind == InstanceChangeKind::Change {
+            changed_members
+        } else {
+            Vec::new()
+        },
+    })
+}
+
+/// The indexes of `alias`'s items in `items`, in order.
+fn places(items: &[Value], alias_of: AliasOf, alias: &str) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| alias_of(item) == Some(alias))
+        .map(|(place, _)| place)
+        .collect()
+}
+
+/// Whether `alias`'s items keep their place from `was` to `is` (module documentation): at the
+/// same indexes when both lists hold them, the last of `is` when only `is` does, anywhere in `was`
+/// when only `was` does.
+fn in_place(was: &[Value], is: &[Value], alias_of: AliasOf, alias: &str) -> bool {
+    let (before, after) = (places(was, alias_of, alias), places(is, alias_of, alias));
+    match (before.is_empty(), after.is_empty()) {
+        (false, false) => before == after,
+        (true, false) => {
+            let first = is.len() - after.len();
+            after.into_iter().eq(first..is.len())
+        }
+        _ => true,
+    }
+}
+
+/// `path` with the member `key`: `None` when the key holds a control character or the path
+/// would pass [`MAX_KEY_PATH_BYTES`] (the refusal then names `path`).
+fn key_path(path: &str, key: &str) -> Option<String> {
+    let joined = if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    };
+    (!key.chars().any(char::is_control) && joined.len() <= MAX_KEY_PATH_BYTES).then_some(joined)
+}
+
+/// The path of `alias`'s entry.
+fn entry_path(alias: &str) -> String {
+    format!("{INSTANCES}[{alias}]")
+}
+
+/// The key paths where `before` and `after` differ, in order, each once: an object by its
+/// members, an array of one length by its places, the entries and the policy's rows by alias
+/// (and the list itself when their order differs); any other difference at its own path.
+fn differing_paths(before: &Value, after: &Value) -> Vec<String> {
+    let mut paths = Paths::default();
+    paths.compare(Some(before), Some(after), "", 0);
+    paths.list
+}
+
+#[derive(Default)]
+struct Paths {
+    list: Vec<String>,
+    seen: BTreeSet<String>,
+}
+
+impl Paths {
+    fn push(&mut self, path: &str) {
+        if self.seen.insert(path.to_owned()) {
+            self.list.push(path.to_owned());
+        }
+    }
+
+    /// The child `path` of `at`, or `at` itself when the child's path cannot be named.
+    fn compare_child(
+        &mut self,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        at: &str,
+        child: Option<String>,
+        depth: usize,
+    ) {
+        match child {
+            Some(child) => self.compare(before, after, &child, depth + 1),
+            None => self.push(at),
+        }
+    }
+
+    fn compare(&mut self, before: Option<&Value>, after: Option<&Value>, at: &str, depth: usize) {
+        if before == after {
+            return;
+        }
+        if depth >= MAX_KEY_PATH_DEPTH {
+            self.push(at);
+            return;
+        }
+        match (before, after) {
+            (Some(Value::Object(before)), Some(Value::Object(after))) => {
+                let members = before.keys().chain(after.keys()).collect::<BTreeSet<_>>();
+                for member in members {
+                    self.compare_child(
+                        before.get(member),
+                        after.get(member),
+                        at,
+                        key_path(at, member),
+                        depth,
+                    );
+                }
+            }
+            (Some(Value::Array(before)), Some(Value::Array(after)))
+                if at == INSTANCES || at == POLICY_ROWS_PATH =>
+            {
+                let alias_of: AliasOf = if at == INSTANCES {
+                    entry_alias
+                } else {
+                    row_alias
+                };
+                self.compare_by_alias(before, after, at, alias_of, depth);
+            }
+            (Some(Value::Array(before)), Some(Value::Array(after)))
+                if before.len() == after.len() =>
+            {
+                for (place, (before, after)) in before.iter().zip(after).enumerate() {
+                    let child = format!("{at}[{place}]");
+                    let child = (child.len() <= MAX_KEY_PATH_BYTES).then_some(child);
+                    self.compare_child(Some(before), Some(after), at, child, depth);
+                }
+            }
+            _ => self.push(at),
+        }
+    }
+
+    /// The entries (or the rows) at `at`, matched by alias: each alias whose items differ, and
+    /// `at` itself when the aliases both lists hold are in another order.
+    fn compare_by_alias(
+        &mut self,
+        before: &[Value],
+        after: &[Value],
+        at: &str,
+        alias_of: AliasOf,
+        depth: usize,
+    ) {
+        let (was, is) = (by_alias(before, alias_of), by_alias(after, alias_of));
+        let aliases = was
+            .keys()
+            .chain(is.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for alias in aliases {
+            let (was_items, is_items) = (was.get(alias), is.get(alias));
+            if was_items == is_items {
+                continue;
+            }
+            let child = format!("{at}[{alias}]");
+            let child = (!alias.is_empty()
+                && !alias.chars().any(char::is_control)
+                && child.len() <= MAX_KEY_PATH_BYTES)
+                .then_some(child);
+            match (was_items.map(Vec::as_slice), is_items.map(Vec::as_slice)) {
+                (Some([was_item]), Some([is_item])) => {
+                    self.compare_child(Some(*was_item), Some(*is_item), at, child, depth);
+                }
+                _ => match child {
+                    Some(child) => self.push(&child),
+                    None => self.push(at),
+                },
+            }
+        }
+        if shared_order(before, alias_of, &was, &is) != shared_order(after, alias_of, &was, &is) {
+            self.push(at);
+        }
+    }
+}
+
+/// How an item of the entries or of the policy's rows names its instance's alias.
+type AliasOf = fn(&Value) -> Option<&str>;
+
+/// `items` by the alias each names (`""` for an item that names none), each alias's items in
+/// order.
+fn by_alias(items: &[Value], alias_of: AliasOf) -> BTreeMap<&str, Vec<&Value>> {
+    let mut grouped = BTreeMap::<&str, Vec<&Value>>::new();
+    for item in items {
+        grouped
+            .entry(alias_of(item).unwrap_or_default())
+            .or_default()
+            .push(item);
+    }
+    grouped
+}
+
+/// The aliases of `items` that both lists hold (`was`, `is`), in the order of `items`.
+fn shared_order<'a>(
+    items: &'a [Value],
+    alias_of: AliasOf,
+    was: &BTreeMap<&str, Vec<&Value>>,
+    is: &BTreeMap<&str, Vec<&Value>>,
+) -> Vec<&'a str> {
+    items
+        .iter()
+        .filter_map(alias_of)
+        .filter(|alias| was.contains_key(alias) && is.contains_key(alias))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(alias: &str, id: &str) -> Value {
+        json!({"alias": alias, "instance_id": id, "start_paused": true})
+    }
+
+    fn file(entries: Vec<Value>) -> Value {
+        json!({"schema_version": "v", "state_root": "s", "instances": entries})
+    }
+
+    // The comparison names the key paths of a top-level member and of the entries by alias, and
+    // the list itself when only the entries' order differs.
+    #[test]
+    fn b1_1a_unit_the_comparison_names_paths_by_alias_and_the_order() {
+        let in_use = file(vec![entry("a", "1"), entry("b", "2")]);
+        let mut top = in_use.clone();
+        top["state_root"] = json!("t");
+        assert_eq!(
+            single_instance_change(&in_use, &top)
+                .expect_err("a top-level change")
+                .keys(),
+            ["state_root".to_owned()]
+        );
+        let reordered = file(vec![entry("b", "2"), entry("a", "1")]);
+        let refused = single_instance_change(&in_use, &reordered).expect_err("the order");
+        assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
+        assert_eq!(refused.keys(), ["instances".to_owned()]);
+        let mut both = in_use.clone();
+        both["instances"][0]["start_paused"] = json!(false);
+        both["instances"][1]["start_paused"] = json!(false);
+        assert_eq!(
+            single_instance_change(&in_use, &both)
+                .expect_err("two instances")
+                .keys(),
+            [
+                "instances[a].start_paused".to_owned(),
+                "instances[b].start_paused".to_owned()
+            ]
+        );
+    }
+
+    /// `instances` with a `policy.facts.instances` row of each alias of `rows`, in that order.
+    fn with_rows(instances: Vec<Value>, rows: &[&str]) -> Value {
+        let mut value = file(instances);
+        value["policy"] = json!({
+            "facts": {
+                "instances": rows
+                    .iter()
+                    .map(|alias| json!({"instance_id": alias, "server_id": "s"}))
+                    .collect::<Vec<_>>()
+            }
+        });
+        value
+    }
+
+    // An instance's row of `policy.facts.instances` is its part: a change of the row alone is
+    // that instance's change, the row named among its members; the row keeps its index when the
+    // instance changes and an added instance's row is the last; a row moved and changed, and an
+    // added instance's row before another's, are no one instance's change, the rows' list named.
+    #[test]
+    fn b1_1a_unit_a_policy_row_is_the_instances_part_and_keeps_its_place() {
+        let in_use = with_rows(vec![entry("a", "1"), entry("b", "2")], &["a", "b"]);
+        let mut row_only = in_use.clone();
+        row_only["policy"]["facts"]["instances"][1]["server_id"] = json!("t");
+        let changed = single_instance_change(&in_use, &row_only).expect("the row alone");
+        assert_eq!(changed.kind, InstanceChangeKind::Change);
+        assert_eq!(changed.alias.as_deref(), Some("b"));
+        assert_eq!(changed.changed_members, [POLICY_ROWS_PATH.to_owned()]);
+
+        let mut moved = with_rows(vec![entry("a", "1"), entry("b", "2")], &["b", "a"]);
+        moved["policy"]["facts"]["instances"][0]["server_id"] = json!("t");
+        let refused = single_instance_change(&in_use, &moved).expect_err("a row moved and changed");
+        assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
+        assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+
+        let added = with_rows(
+            vec![entry("a", "1"), entry("b", "2"), entry("c", "3")],
+            &["a", "b", "c"],
+        );
+        let judged = single_instance_change(&in_use, &added).expect("an instance added last");
+        assert_eq!(judged.kind, InstanceChangeKind::Add);
+        let early = with_rows(
+            vec![entry("a", "1"), entry("b", "2"), entry("c", "3")],
+            &["a", "c", "b"],
+        );
+        let refused = single_instance_change(&in_use, &early).expect_err("a row added early");
+        assert_eq!(refused.problem(), InstanceChangeProblem::NotSingleInstance);
+        assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
+    }
+
+    // Workflow #513 B1-3a (the coordinator's ruling 67): an entry removed that names a
+    // `device_group` is `unsupported_change` naming it, its entry's `device_group` and the group's
+    // other members, whatever else the files differ in; the last member of its group removed names
+    // no other member; an entry removed that names no group passes.
+    #[test]
+    fn b1_3a_unit_a_removed_group_member_takes_the_restart_path() {
+        let grouped = |alias: &str, id: &str| {
+            let mut member = entry(alias, id);
+            member["device_group"] = json!("g");
+            member
+        };
+        let in_use = file(vec![entry("a", "1"), grouped("b", "2"), grouped("c", "3")]);
+        let without_b = file(vec![entry("a", "1"), grouped("c", "3")]);
+        let refused = leaves_group(&in_use, &without_b).expect_err("a member removed");
+        assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+        assert_eq!(refused.alias(), Some("b"));
+        assert_eq!(refused.keys(), ["instances[b].device_group".to_owned()]);
+        assert_eq!(refused.aliases(), ["c".to_owned()]);
+        let mut changed_too = without_b.clone();
+        changed_too["state_root"] = json!("t");
+        let refused = leaves_group(&in_use, &changed_too).expect_err("beside another difference");
+        assert_eq!(refused.alias(), Some("b"));
+        let alone = file(vec![entry("a", "1"), grouped("b", "2")]);
+        let refused = leaves_group(&alone, &file(vec![entry("a", "1")])).expect_err("the last one");
+        assert_eq!(refused.alias(), Some("b"));
+        assert!(refused.aliases().is_empty());
+        let without_a = file(vec![grouped("b", "2"), grouped("c", "3")]);
+        assert!(leaves_group(&in_use, &without_a).is_ok());
+    }
+
+    // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's
+    // selection refuses a dry run and an apply before anything is read (its file names no file
+    // there, so a read would answer `candidate_unreadable`): `unsupported_change`, the value
+    // `generation` naming the generation it runs from.
+    #[test]
+    fn b1_1b_unit_an_installed_runtime_refuses_a_dry_run_and_an_apply_naming_its_generation() {
+        let reader = ConfigReassembler {
+            config_path: PathBuf::from("b1-1b-unread.json"),
+            config_generation: Some(3),
+            in_use: Mutex::new(ConfigInUse {
+                canonical: file(vec![entry("a", "1")]),
+                handsets: BTreeMap::new(),
+                device_bindings: None,
+                device_keys: BTreeMap::new(),
+            }),
+            pending: Mutex::new(None),
+        };
+        let sha256 = format!("sha256:{}", "0".repeat(64));
+        let dry_run = reader
+            .reassemble_candidate("b1-1b-unread.json.new-1.part", &sha256)
+            .expect_err("an installed Runtime refuses a dry run");
+        let apply = match reader.reassemble_configuration(&sha256, &[]) {
+            Ok(_) => panic!("an installed Runtime refuses an apply"),
+            Err(refused) => refused,
+        };
+        for refused in [dry_run, apply] {
+            assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+            assert_eq!(refused.generation(), Some(3));
+        }
+        assert!(held(&reader.pending).is_none(), "nothing was read");
+    }
+}

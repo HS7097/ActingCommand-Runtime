@@ -2,7 +2,7 @@
 
 [workspace]
 members = [
-    "apps/actingcommand-entry",
+    "apps/acib",
     "apps/actingd",
     "apps/actinglab",
     "apps/actinglab-mcp",

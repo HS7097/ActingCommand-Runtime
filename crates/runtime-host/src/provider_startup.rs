@@ -10,6 +10,7 @@ use actingcommand_contract::{
 };
 use actingcommand_ledger::GlobalLedger;
 use actingcommand_runtime_config::StartupDiscoveryConfig;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A synchronous, startup-only view of the Host's existing ledger authority.
@@ -20,9 +21,12 @@ pub struct ProviderStartup<'a> {
     pub(crate) links: EventLinksDraft,
     pub(crate) preparation_boundary: &'a dyn Fn() -> RuntimeHostResult<()>,
     /// Workflow #390 DISC-1: the Runtime clock, whose waits a test clock counts instead.
-    pub(crate) clock: &'a dyn RuntimeClock,
+    pub(crate) clock: &'a Arc<dyn RuntimeClock>,
     /// Workflow #390 DISC-1: the `startup_discovery` section in effect.
     pub(crate) startup_discovery: StartupDiscoveryConfig,
+    /// Workflow #513 B1-1b: the backend table's registration of one instance while the Runtime
+    /// runs, which the provider offered ([`Self::offer_instance_registry`]).
+    pub(crate) instance_registry: Option<Arc<dyn crate::InstanceRegistry>>,
 }
 
 impl ProviderStartup<'_> {
@@ -39,6 +43,20 @@ impl ProviderStartup<'_> {
     pub fn pause(&mut self, duration: Duration) -> RuntimeHostResult<()> {
         self.clock.pause(duration);
         (self.preparation_boundary)()
+    }
+
+    /// #503 NEMU-VER: the Runtime clock itself, for a provider whose own waits run on it after
+    /// the start (the registry's, `ExecutionBackendRegistry::with_runtime_clock`).
+    pub fn runtime_clock(&self) -> Arc<dyn RuntimeClock> {
+        Arc::clone(self.clock)
+    }
+
+    /// Workflow #513 B1-1b (the coordinator's shape): offers the host the registration
+    /// of one instance while the Runtime runs (`InstanceRegistry`) of the backend table the
+    /// provider hands the kernel. A host whose provider offered none refuses every apply of a
+    /// change of an instance (`unsupported_change`).
+    pub fn offer_instance_registry(&mut self, registry: Arc<dyn crate::InstanceRegistry>) {
+        self.instance_registry = Some(registry);
     }
 
     pub fn record(

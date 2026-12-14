@@ -12,12 +12,13 @@ use super::retention::RetentionIndex;
 use super::storage::{DurableStorage, EventStore};
 use super::{GlobalLedgerResult, projection::EventIndexes};
 use crate::PersistedEvent;
+use crate::codes::LedgerLocation;
 use crate::fact::LedgerEventRead;
 use actingcommand_contract::{
     ArtifactId, ArtifactKind, CorrelationId, EventId, EventPayload, EventQuery, EventType, FrameId,
     InstanceId, LeaseId, LedgerView, PolicyPayload, RequestId, RunId, TerminalEvent,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// The default of `ledger_observer.history_page_rows`: the rows of one page of a history read.
@@ -106,6 +107,70 @@ impl LinkSet {
                     .projected_artifacts(false)
                     .iter()
                     .any(|artifact| self.artifacts.contains(&artifact.artifact_id))
+    }
+}
+
+/// Workflow #512: an event query's `policy_task_prefix` judged over one read, the judgment every
+/// reader of a view page shares (the in-memory indexes, the SQLite view pages of the Runtime, its
+/// reader pool and an offline snapshot, and the writer's history reads). A record is kept when
+/// its `run_id` link names a run whose policy task id, the `task_id` of the run's first
+/// `policy.dispatch_intent` at or before the read's snapshot (`through`), starts with the prefix,
+/// byte for byte, as the run list's `task_prefix` compares it. A record of no run, or of a run
+/// without a dispatch intent (one dispatched by hand), is not. Each run is looked up once per read
+/// and its judgment kept for the read's later records: at most one entry per run the read meets.
+pub(super) struct PolicyTaskRuns<'q> {
+    prefix: &'q str,
+    through: u64,
+    judged: BTreeMap<RunId, bool>,
+}
+
+impl<'q> PolicyTaskRuns<'q> {
+    /// The judgment of `query`'s prefix over a read at the snapshot `through`; `None` for a query
+    /// without one.
+    pub(super) fn of(query: &'q EventQuery, through: u64) -> Option<Self> {
+        query.policy_task_prefix.as_deref().map(|prefix| Self {
+            prefix,
+            through,
+            judged: BTreeMap::new(),
+        })
+    }
+
+    /// The query of `run`'s dispatch intents, read in ledger order through the run's link index;
+    /// a lookup reads its first.
+    pub(super) fn intent_query(run: RunId) -> EventQuery {
+        EventQuery {
+            run_id: Some(run),
+            event_type: Some(EventType::PolicyDispatchIntent),
+            ..EventQuery::default()
+        }
+    }
+
+    /// Whether `event` is a record the prefix keeps. A run met the first time is looked up with
+    /// `policy_task_id(run, through)`, the reader's read of the run's policy task id (`None`
+    /// without a dispatch intent); its failure is the read's, and judges nothing.
+    pub(super) fn admits<E: LedgerEventRead, X>(
+        &mut self,
+        event: &E,
+        policy_task_id: impl FnOnce(&RunId, u64) -> Result<Option<String>, X>,
+    ) -> Result<bool, X> {
+        let Some(run) = event.links().run_id() else {
+            return Ok(false);
+        };
+        if let Some(kept) = self.judged.get(run) {
+            return Ok(*kept);
+        }
+        let kept = policy_task_id(run, self.through)?
+            .is_some_and(|task_id| task_id.starts_with(self.prefix));
+        self.judged.insert(*run, kept);
+        Ok(kept)
+    }
+}
+
+/// Workflow #512: the policy task id a dispatch intent names (`None` for any other record).
+pub(super) fn dispatched_task_id<E: LedgerEventRead>(event: &E) -> Option<&str> {
+    match event.payload() {
+        EventPayload::Policy(PolicyPayload::DispatchIntent(payload)) => Some(payload.task_id()),
+        _ => None,
     }
 }
 
@@ -309,6 +374,9 @@ pub(super) struct WriterHistory<'a, B> {
     page_rows: usize,
     /// LN-8d (#422): the open's deadline, checked before each page a read of the open reads.
     deadline: Option<Instant>,
+    /// #463 S1-10, tests: counts the reads of every Lab relation (`lab_relations`).
+    #[cfg(test)]
+    lab_relations_reads: Option<&'a std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl<B: DurableStorage> WriterHistory<'_, B> {
@@ -404,11 +472,29 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
 
     /// The Lab relations of the committed and the staged records through `through`.
     pub(super) fn lab_relations(&self, through: u64) -> GlobalLedgerResult<LabRelations> {
+        #[cfg(test)]
+        if let Some(counter) = self.lab_relations_reads {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut staged = LabRelations::default();
         staged.add_anchors(self.staged, through);
         let mut relations = self.backend.lab_relations(through, &staged)?;
         relations.add_runs(self.staged, through);
         Ok(relations)
+    }
+
+    /// #463 S1-10: whether a staged or a committed Lab anchor through `through` names the request
+    /// or the correlation of `keys`: the first two relations of `LAB_RELATIONS`, which
+    /// `lab_relations` reads with every other. The staged anchors are those `lab_relations` seeds
+    /// its read with; the committed ones are looked up by the link indexes of that request and
+    /// that correlation (`DurableStorage::lab_anchor_names`).
+    fn lab_anchor_names(&self, keys: &LabKeys, through: u64) -> GlobalLedgerResult<bool> {
+        let mut staged = LabRelations::default();
+        staged.add_anchors(self.staged, through);
+        if staged.related(keys) {
+            return Ok(true);
+        }
+        self.backend.lab_anchor_names(keys, through)
     }
 }
 
@@ -419,7 +505,13 @@ impl<B: DurableStorage> RetentionHistory for WriterHistory<'_, B> {
         self.record_at(reference)
     }
 
+    /// #463 S1-10: an anchor that names the record's request or correlation relates it at once,
+    /// as the read of every relation would; only without one is that read made, which also
+    /// relates the record by its run. The answer is the read's in every case.
     fn lab_related(&self, keys: &LabKeys, through: u64) -> GlobalLedgerResult<bool> {
+        if self.lab_anchor_names(keys, through)? {
+            return Ok(true);
+        }
         Ok(self.lab_relations(through)?.related(keys))
     }
 }
@@ -440,6 +532,8 @@ impl<B: DurableStorage> EventStore<B> {
             retention: &self.retention,
             page_rows: self.history_page_rows,
             deadline,
+            #[cfg(test)]
+            lab_relations_reads: self.lab_relations_reads.as_ref(),
         }
     }
 
@@ -474,6 +568,8 @@ impl<B: DurableStorage> EventStore<B> {
             _ => None,
         };
         let selection = HistorySelection::of(query);
+        // Workflow #512: a policy task prefix judges each run as of the read's snapshot.
+        let mut runs = PolicyTaskRuns::of(query, lab_through.min(self.backend.head()));
         let mut cursor = after.max(query.from_sequence.map_or(0, |from| from.saturating_sub(1)));
         let through = through
             .min(query.to_sequence.unwrap_or(u64::MAX))
@@ -520,7 +616,12 @@ impl<B: DurableStorage> EventStore<B> {
                                 .is_some_and(|lab| lab.related(&LabKeys::of(event.links()))),
                     )
                 });
-                if selection.selects(&event) && viewed {
+                if selection.selects(&event)
+                    && viewed
+                    && runs.as_mut().map_or(Ok(true), |runs| {
+                        runs.admits(&event, |run, at| self.run_policy_task_id(run, at, work))
+                    })?
+                {
                     self.retention.annotate_event(&mut event);
                     events.push(event);
                     if limit == Some(events.len()) {
@@ -536,6 +637,53 @@ impl<B: DurableStorage> EventStore<B> {
             }
         }
         Ok(Some(events))
+    }
+
+    /// Workflow #512: the policy task id of `run` as of `through` (`PolicyTaskRuns`): the first
+    /// dispatch intent of the run, one row through the run's link index, within `work`'s budget;
+    /// `ledger_read_budget_exceeded` when the budget stopped the lookup.
+    fn run_policy_task_id(
+        &self,
+        run: &RunId,
+        through: u64,
+        work: &ReadWork,
+    ) -> GlobalLedgerResult<Option<String>> {
+        let query = PolicyTaskRuns::intent_query(*run);
+        let intents = self
+            .backend
+            .history_page_within(
+                &HistorySelection::of(&query),
+                (0, through),
+                1,
+                &self.retention,
+                work,
+            )?
+            .ok_or_else(|| ReadWork::exceeded(LedgerLocation::QueryEventPage.location()))?;
+        Ok(intents
+            .first()
+            .and_then(dispatched_task_id)
+            .map(str::to_owned))
+    }
+
+    /// Workflow #485 START-1 (`contracts/ledger-store.md`, "The runs of a range"): the runs with a
+    /// link row in the span of `history_scan_rows` sequences after `after` (through `through`, and
+    /// the store's head, at most), each with the sequence of its first row in the span, in that
+    /// order, and the sequence the span ends at; `after` when nothing is left to read. One
+    /// statement of the store reads the span's link rows; no record is read.
+    pub(super) fn run_starts(
+        &self,
+        after: u64,
+        through: u64,
+    ) -> GlobalLedgerResult<(Vec<super::LedgerRunStart>, u64)> {
+        let through = through.min(self.backend.head());
+        if after >= through {
+            return Ok((Vec::new(), after));
+        }
+        let span = u64::try_from(self.history_scan_rows)
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let end = after.saturating_add(span).min(through);
+        Ok((self.backend.run_starts((after, end))?, end))
     }
 
     /// #422 LN-7c C (`rd-1026/ln7c/final-query.md` §4): whether the store holds the capture frame

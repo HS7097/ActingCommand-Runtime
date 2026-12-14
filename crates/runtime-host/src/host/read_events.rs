@@ -422,7 +422,12 @@ impl HostShared {
         })
     }
 
-    pub(super) fn control_plane_status(&self) -> Result<OperationSuccess, RequestFailure> {
+    /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
+    /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]).
+    pub(super) fn control_plane_status(
+        &self,
+        channel: Option<actingcommand_contract::ChannelBinding>,
+    ) -> Result<OperationSuccess, RequestFailure> {
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
                 status: self.control_plane_status_projection()?,
@@ -433,15 +438,65 @@ impl HostShared {
                 HostLocation::RuntimeStateObservationKind,
             )));
         };
-        let status = status.with_source(source).map_err(|_| {
-            RequestFailure::poison_without_terminal(ledger_error(HostLocation::RuntimeStateSource))
-        })?;
+        let status = status
+            .with_source(source)
+            .map_err(|_| {
+                RequestFailure::poison_without_terminal(ledger_error(
+                    HostLocation::RuntimeStateSource,
+                ))
+            })?
+            .with_emulator_host(self.emulator_host_status(channel)?);
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
             result: RuntimeResult::Status { status },
             failure_outcome: None,
         })
+    }
+
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18;
+    /// `contracts/emulator-control.md`, "Where the emulator host runs"): one bounded, read-only
+    /// read of where the emulator host program runs, made for this answer alone, on the request's
+    /// own thread (no thread of its own, nothing kept between reads) and stamped with the
+    /// Runtime's clock when it ended. A connection bound to `ui`, or one that came `via` the UI,
+    /// is not read for: a console of `runtime-client` 17 or lower refuses a status that carries
+    /// the member, so it gets every answer as before. `None` there and where the provider has no
+    /// emulator host to read. HOSTDESK-2: beside the read, the `emulator_host` section in effect
+    /// (`next_start`, `background_desktop`) and why the read differs from it (`mismatch`). The
+    /// answer records nothing and holds nothing: a start decision reads for itself.
+    fn emulator_host_status(
+        &self,
+        channel: Option<actingcommand_contract::ChannelBinding>,
+    ) -> Result<Option<actingcommand_contract::EmulatorHostStatus>, RequestFailure> {
+        let answered = channel.is_some_and(|binding| {
+            binding.channel != actingcommand_contract::RuntimeChannel::Ui
+                && binding.via != Some(actingcommand_contract::ChannelVia::Ui)
+        });
+        if !answered {
+            return Ok(None);
+        }
+        let Some(placement) = self.execution()?.read_emulator_host() else {
+            return Ok(None);
+        };
+        let observed_at_unix_ms = self
+            .clock
+            .sample()
+            .map_err(RequestFailure::poison_without_terminal)?
+            .unix_ms;
+        let settings = self
+            .emulator_host_settings()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let mismatch = actingcommand_device::placement_mismatch(
+            &placement,
+            actingcommand_device::target_desktop(settings.next_start, &settings.background_desktop),
+        );
+        Ok(Some(actingcommand_contract::EmulatorHostStatus {
+            observed_at_unix_ms,
+            placement,
+            next_start: settings.next_start,
+            background_desktop: settings.background_desktop,
+            mismatch,
+        }))
     }
 
     /// Samples a status read from memory (Workflow #383 AO-4q). It appends no ledger record:
@@ -530,6 +585,11 @@ impl HostShared {
         let agent_wake = self
             .agent_wake_status()
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Slice #324-r1: the admitted resource packages, by alias; Workflow #513 B1-0: read from
+        // the instance table before the registry lock.
+        let resource_packages = self
+            .instance_resource_packages()
+            .map_err(RequestFailure::poison_without_terminal)?;
         // Resolve only metadata before taking the scheduler lock. Identity checks and the
         // registered instance set are shared with device-facing admission; they run under
         // the registry lock so an endpoint rebinding is never observed half-applied.
@@ -543,6 +603,23 @@ impl HostShared {
             Ok((instance.clone(), resolved))
         })
         .collect::<Result<Vec<_>, RequestFailure>>()?;
+        // Workflow #437 G1 fix round 1 (`contracts/device-group.md`, "A failure stays where it
+        // belongs"): the member each member's device is held for (its alias), read from the fences
+        // before the scheduler lock; an instance alone on its device has none.
+        let aliases = instances
+            .iter()
+            .map(|(instance, _)| (instance.instance_id(), instance.instance_alias.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut device_holds = BTreeMap::new();
+        for instance_id in aliases.keys() {
+            if let Some(alias) = self
+                .device_held_for(*instance_id)
+                .map_err(RequestFailure::poison_without_terminal)?
+                .and_then(|fenced| aliases.get(&fenced))
+            {
+                device_holds.insert(*instance_id, alias.clone());
+            }
+        }
         let scheduler = lock(&self.scheduler, HostLocation::ReadRuntimeStatusScheduler)?;
         let mut projected = Vec::with_capacity(instances.len());
         for (instance, resolved) in instances {
@@ -563,13 +640,19 @@ impl HostShared {
                 .bound_adb_endpoint()
                 .filter(|endpoint| !endpoint.serial_configured())
                 .map(ResolvedAdbEndpoint::port);
-            let resource_package = self
-                .resource_packages
-                .get(&instance.instance_alias)
-                .cloned();
+            let resource_package = resource_packages.get(&instance.instance_alias).cloned();
             let game_id = configured_games.get(&instance.instance_alias).cloned();
-            let pause = scheduling_pause.instance_state(&instance.instance_alias);
+            // #480 PG-2e (register §1.485): the instance's pause with its mode and, before stage
+            // `released`, what its own latest check noted in its way, from the copy of the pause
+            // table read above: no check runs here and no other lock is taken.
+            let pause = scheduling_pause.answered_instance_state(&instance.instance_alias);
             let resource_fence = resource_fences.get(&instance_id).cloned();
+            let device_held = device_holds.remove(&instance_id).map(|alias| {
+                actingcommand_contract::InstanceDeviceHeld {
+                    device_group_wait: actingcommand_contract::DeviceHeldWait::CloseUnconfirmed,
+                    alias,
+                }
+            });
             // Workflow #390 九处-1: the emulator as the Runtime last read it.
             let emulator_state = instance.emulator_state;
             let ladder_busy_hold = ladder_busy_holds.get(&instance_id).copied();
@@ -603,6 +686,7 @@ impl HostShared {
                 .map(|status| {
                     status
                         .with_resource_fence(resource_fence)
+                        .with_device_held(device_held)
                         .with_emulator_state(emulator_state)
                         .with_ladder_busy_hold(ladder_busy_hold)
                         .with_activity(activity)

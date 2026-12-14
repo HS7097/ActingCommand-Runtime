@@ -3,12 +3,14 @@
 //! Workflow #336 PKG-S3 (M-PKG §3.3, §3.4, D1, D18; `contracts/policy-suspension.md`,
 //! "Lifting"): the content hash of a task package, and the lift rule of a paused pair.
 //!
-//! The content hash has one use left (option 丙): the live settlement of a scheduled failure
-//! records the hash of each package its run went through in the failure identity, and a lift
-//! check measures those packages again; a pause lifts once a package's hash differs from the
-//! one recorded. Admission never computes it. A lift check measures one package at most once per
-//! `scheduling.suspension.lift_check_min_interval_ms` and reuses that measurement until then. A
-//! package that cannot be measured does not lift the pause: the check reports
+//! The content hash's use here (option 丙): the live settlement of a scheduled failure records
+//! the hash of each package its run went through in the failure identity, and a lift check
+//! measures those packages again; a pause lifts once a package's hash differs from the one
+//! recorded. The admission of a run's package computes the same hash once and records it in the
+//! run's `task.requested` (Workflow #463 CH-1); nothing here reads that record, and the
+//! suspension measures its packages itself as before. A lift check measures one package at most
+//! once per `scheduling.suspension.lift_check_min_interval_ms` and reuses that measurement until
+//! then. A package that cannot be measured does not lift the pause: the check reports
 //! `lift_check_hash_unmeasured` and measures it again at a later check (D18). Everything here is
 //! memory; a restart rebuilds the recorded hashes from the failure identities and checks again.
 
@@ -37,7 +39,8 @@ const MAPPING_CHANGED: &str = "?";
 
 /// The content hash of the package at `path` (M-PKG §3.3, D3), in lowercase hex, or why it
 /// could not be measured: the containment refusal's code when the refusal names one. Called
-/// only when a scheduled failure is settled and by a lift check.
+/// only when a scheduled failure is settled and by a lift check ([`LiftChecks::current`], which
+/// since Workflow #463 U1b a scheduled `linear_steps` run's preparation reads too).
 pub(crate) fn measure_package_hash(path: &str) -> Result<String, Option<Code>> {
     Containment::new()
         .measure_content_hash(Path::new(path), Instant::now() + MEASURE_BUDGET)
@@ -171,7 +174,8 @@ impl LiftChecks {
 
     /// The content hash of the package at `path` as of `time`: the latest measurement while it
     /// is younger than the interval, else a new one. Workflow #386 SR-3: a suspended task
-    /// package's lift check reads it too.
+    /// package's lift check reads it too. Workflow #463 U1b fix round 2: and a scheduled run's
+    /// preparation of a `linear_steps` package, for its pair's break-in.
     pub(crate) fn current(
         &self,
         path: &str,

@@ -22,8 +22,41 @@ hashed only when the model is first used.
 ## Invocation
 
 ```text
-actingd check-config --config <path> [--install-root <root>]
+actingd check-config --config <path> [--install-root <root>] [--device-bindings <file>]
+    [--instructions <file>]
 ```
+
+`--device-bindings <file>` (Workflow #479 INST-H, since 0.12.117): the handsets are bound by
+`<file>` in place of the state root's private binding file, read by the same rules
+([device-binding.md](device-binding.md), "The private binding file"); a file that is not there
+is `device_binding_file_invalid` `unreadable`, and every refusal of the file names `<file>`.
+Nothing else is judged differently, and without the option the check is what it was. The Lab
+passes the candidate binding file it staged beside its candidate configuration
+([install-cli.md](install-cli.md), "A handset"); a start has no such option. A build before
+0.12.117 refuses the option (`check_config_usage_invalid`, more than two option pairs), so a Lab
+newer than the live build ends such a command `config_refused_by_target` with that code as its
+cause.
+
+`--instructions <file>` (Workflow #479 INST-H fix round 1, since 0.12.117): `<file>` holds a
+running Runtime's run-time instructions, `{"schema":
+"actingcommand.actingd.check-config.instructions.v1", "rows": [...]}`, each row a
+`host.config_overrides` row whole, each field its fact scalar (`{"type", "value"}`). Once every
+other check passed, the rows are restored over the configuration as a start restores them: the
+file layer checked whole, then each row by the start's restore rules (dropped when its key no
+longer exists, is no longer settable or its value no longer fits; superseded when the file names
+or changed its key; a restored value that breaks its section's whole check drops every value
+restored into that section, every instance's for the `instance` section), with the start's check
+context. The report gains `instructions`, `{"rows": <count>, "not_restored": [{"config_key"}]}`,
+the key of each instruction a start would not restore as it was, and the outcome a `note` for each
+of them, `config_override_dropped` or `config_override_superseded` with its `config_key`, which
+says why (the report names no code);
+no value of the file is printed, and `instruction_values` leaves `not_checked`. The check still
+passes: the Lab decides. One thing a start knows that this check does not: which instances its
+discovery binds, so a `start_emulator` instruction on an instance no discovery binds (a handset)
+is never dropped here, as for the configuration itself (the Lab refuses that instruction by its
+key). A file that cannot be read, is not of that shape, or holds a row a start would refuse is
+`check_config_instructions_invalid` naming it. Without the option the check and its report are
+what they were.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of
@@ -39,9 +72,10 @@ relative path still resolve against the configuration file's directory, as at
 startup. The daemon start has no such option.
 
 Argument errors print the report with their outcome alone, without `stage` or
-`report` (see "Result"): `check_config_usage_invalid` (more than two option
-pairs), `check_config_option_invalid` (an option other than `--config` and
-`--install-root`, a repeated option, a dangling flag or an empty path),
+`report` (see "Result"): `check_config_usage_invalid` (more than four option
+pairs), `check_config_option_invalid` (an option other than `--config`,
+`--install-root`, `--device-bindings` and `--instructions`, a repeated option, a dangling flag
+or an empty path),
 `check_config_config_missing` (no `--config`) and
 `check_config_install_root_invalid`, each with its developer line
 `ERROR actingd: <code> <text>` on stderr and exit code 1.
@@ -99,53 +133,16 @@ active hash, that would apply can be written from it; Workflow #378 A6a).
 When present, the manifest carries `policy.catalog_transition.kind` and
 `policy.catalog_transition.expected_active_catalog_hash` (`explicit`).
 
-The optional `policy.monitor` (Workflow #397) sets the policy monitor's own connection to its
-Runtime: the subscription through which the daemon learns of new ledger events and wakes its
-policy driver.
-
-Since Workflow #383 AO-7 the policy monitor wakes the driver from the host's business
-notifications and sends no request to its Runtime. The keys below are still read, checked and
-reported as described, but nothing uses them until they are retired.
-
-```json
-{"policy":{"monitor":{"io_timeout_ms":15000,"retry_limit":5,"retry_backoff_ms":1000,"retry_backoff_max_ms":30000}}}
-```
-
-- `io_timeout_ms` (default `15000`, range `1000..=60000`): the I/O timeout of that connection
-  (connect, request, receipt). The subscription is answered at once, so the timeout only
-  matters while the host is slow to answer; the former 5 s did not cover a host at 100 % CPU.
-- `retry_limit` (default `5`, range `0..=100`): how many transient failures in a row the
-  monitor retries. A transient failure is a receipt header that did not arrive within
-  `io_timeout_ms` (`runtime_receipt_header_failed` with I/O kind `timed_out`, or
-  `would_block`) for a request sent to this Runtime. Each retry writes the warning
-  `policy_monitor_request_retried` (values `attempts`, `limit_count`, `io_kind`,
-  `operation`, `retry_after_ms`, `os_error` when the OS gave one) as a `WARN actingd:` line
-  and an `OUTCOME actingd:` line on stderr, waits, and sends the request again on a fresh
-  connection from the same cursor, so no event is missed. A request that succeeds starts the
-  count again. One failure more than `retry_limit` in a row writes
-  `policy_monitor_retries_exhausted` (error, the same values without `retry_after_ms`) and
-  stops the daemon with that request's failure, as before: `runtime.failed` at stage
-  `runtime_lifecycle_policy_monitor` and, as every stop since Workflow #378 A6a, the daemon
-  lines of `runtime_stopped` followed by the failure's as the last ones. `0` retries
-  nothing.
-- `retry_backoff_ms` (default `1000`, range `1..=600000`) and `retry_backoff_max_ms` (default
-  `30000`, range `retry_backoff_ms..=600000`; when absent, at least `retry_backoff_ms`): the
-  wait after the first failure in a row, doubled after each further one, at most
-  `retry_backoff_max_ms`. The daemon keeps checking for a fatal error, a shutdown, its driver
-  and an install drain while it waits.
-
-Every other failure of the monitor's request stops the daemon at once, as before, and so does
-a connection that reaches a Runtime other than the one the daemon hosts (another owner epoch
-or process id in the runtime info file): `policy_monitor_runtime_identity_changed`. Dropping
-the timed-out connection may make the Runtime record its own `runtime.failed` (stage
-`runtime_ipc_request_read`) when its late answer finds the connection closed. A value outside
-its range fails with `policy_monitor_config_invalid`, stage `config_assemble`; unknown fields are
-refused as everywhere else. With a `policy` section the manifest carries
-`policy.monitor.io_timeout_ms`, `policy.monitor.retry_limit`,
-`policy.monitor.retry_backoff_ms` and `policy.monitor.retry_backoff_max_ms`, each `explicit`
-when the file named it. `policy.monitor` is actingd-config revision 5
-(`contracts/component-interfaces.md`): an earlier Runtime refuses a file that names it, and a
-file without it keeps its revision.
+`policy.monitor` (Workflow #397: the I/O timeout and the retry of the policy monitor's own
+request to its Runtime) is retired (Workflow #513 A2, `actingd-config` revision 45): since
+Workflow #383 AO-7 the policy monitor wakes the driver from the host's business notifications
+and sends no request to its Runtime, so nothing used its four keys (`io_timeout_ms`,
+`retry_limit`, `retry_backoff_ms`, `retry_backoff_max_ms`). A file whose `policy` still names
+`monitor` is refused as an unknown member (`config_decode_failed`), so the section comes out of
+a configuration before it is deployed. The manifest carries no `policy.monitor.*` parameter,
+and the codes `policy_monitor_request_retried`, `policy_monitor_retries_exhausted`,
+`policy_monitor_runtime_identity_changed` and `policy_monitor_config_invalid` are retired in
+0.12.130.
 
 ## Result
 
@@ -169,25 +166,22 @@ prints.
 carries every key listed below):
 
 ```json
-{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}},{"name":"agent_dispatcher","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"governance","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"device_diagnostic_mode","value":{"type":"string","value":"shadow"},"source":"default","settable":false},{"key":"frame_retention_enabled","value":{"type":"boolean","value":true},"source":"default","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"allow_env_overrides","value":{"type":"boolean","value":false},"source":"default","settable":false},{"key":"governance.allowed_clients","value":{"type":"string","value":"any"},"source":"default","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
+{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"governance","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"allow_env_overrides","value":{"type":"boolean","value":false},"source":"default","settable":false},{"key":"governance.allowed_clients","value":{"type":"string","value":"any"},"source":"default","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
 ```
 
-`frame_retention_enabled` defaults to `true` in host construction and daemon
-configuration. Omission reports an enabled subsystem with the outcome
-`config_subsystem_flag_absent` and a `true` parameter from `default`. Explicit
-`false` reports a disabled subsystem with `config_subsystem_configured_off` and
-a `false` parameter from `explicit`. Explicit `true` reports
-`config_subsystem_configured`.
-When enabled, the frame cleaner (Workflow #375 R5d, `contracts/ledger-store.md`,
+The frame cleaner always runs (Workflow #513 A1, `actingd-config` revision 44,
+retired the switch `frame_retention_enabled` and, with it,
+`device_diagnostic_mode`, whose one value was `shadow`; a file that names either
+is refused as an unknown member, `config_decode_failed`). The `frame_retention`
+subsystem is reported `config_subsystem_always_on`, and neither key is a
+parameter. The frame cleaner (Workflow #375 R5d, `contracts/ledger-store.md`,
 "Frame cleaner") removes due frames and moves error and Lab frames into
 `<state root>\kept\` within 2 s of the start: its first sweep covers every
 historical frame that is due, and it does not wait for low disk capacity. It
 records nothing in the ledger, so the first removal or move makes the state root
-one-way: an earlier Runtime refuses to start on it. Explicit `false` runs no
-sweep, and actingd prints `actingd frame_retention disabled` once at start;
-startup still completes previously committed pending `EvictionIntent` records.
-The manifest reports effective configuration, not evidence that a sweep or
-deletion has occurred.
+one-way: an earlier Runtime refuses to start on it. Startup also completes
+previously committed pending `EvictionIntent` records. The manifest reports
+effective configuration, not evidence that a sweep or deletion has occurred.
 
 The failed-run keys `frame_retention_failed_run_successes` (K) and
 `frame_retention_failed_run_days` (T) are retired (Workflow #382 L-5b), with the
@@ -302,15 +296,16 @@ The members of `report`:
     - `config_subsystem_discovery_unbound`: no instance is bound that way.
 
     The subsystems, in this order:
-    - `frame_retention`: the `frame_retention_enabled` flag
-      (`config_subsystem_configured`, `config_subsystem_configured_off` or
-      `config_subsystem_flag_absent`).
-    - `agent_dispatcher`: its section (`config_subsystem_configured` or
-      `config_subsystem_section_absent`).
+    - `frame_retention`: always on (`config_subsystem_always_on`; Workflow
+      #513 A1 retired its flag `frame_retention_enabled`).
     - `agent_wake` (Workflow #432 AGT-1a): this row is there only with an
       `agent_wake` section. `config_subsystem_configured` or
       `config_subsystem_configured_off` by `agent_wake.enabled`, with a `note`
       link for what is wrong with the channel registry ("Agent wake" below).
+      Workflow #513 A3 (`actingd-config` revision 46) retired the row
+      `agent_dispatcher` that stood before it with its section: a file that
+      names `agent_dispatcher` is refused as an unknown member
+      (`config_decode_failed`).
     - `governance`: always on (`config_subsystem_always_on`). With a
       `governance` section the value `count` is the size of the effective
       allow-list; without one there is no `count` (any well-formed card is
@@ -319,9 +314,9 @@ The members of `report`:
       `vision` section): `config_subsystem_configured` or
       `config_subsystem_section_absent`.
     - `device_diagnostic` and `performance_monitor`: always on
-      (`config_subsystem_always_on`). The mode and the sample interval are the
-      parameters `device_diagnostic_mode` and
-      `performance.monitor.sample_interval_ms`.
+      (`config_subsystem_always_on`). The device diagnostic mode is always
+      `shadow` and is no parameter (Workflow #513 A1); the sample interval is
+      the parameter `performance.monitor.sample_interval_ms`.
     - `mumu_discovery` and `emulator_control`: on only when at least one
       instance is bound by `instance_index` or `instance_name`
       (`config_subsystem_discovery_bound` with `count`, else
@@ -378,6 +373,80 @@ The members of `report`:
       lines", "The trigger line"); a `schedule.json` whose pool writes it
       requires it beside `pool_lines`, so it is composed only by a Runtime that
       names this row.
+    - `pool_list_rows` (#455 P2, since 0.12.79, register §1.505): always on
+      (`config_subsystem_always_on`). The Runtime gives a pool whose
+      `observation` is of the kind `list_rows` its reading, computed from its
+      instance's list before each evaluation
+      ([scheduling/README.md](scheduling/README.md), "A pool read from rows of
+      a list"); a `schedule.json` whose pool writes the kind requires it, so it
+      is composed only by a Runtime that names this row.
+    - `pool_target_defaults` (#455 B3-P, since 0.12.82, register §1.522):
+      always on (`config_subsystem_always_on`). The Runtime reads a pool's
+      `target_defaults`, the step and the importance a goal on a pool without a
+      valuation takes when it carries none of its own
+      ([scheduling/README.md](scheduling/README.md), "A goal's step and
+      importance on a pool without a valuation"); a `schedule.json` whose pool
+      writes it requires it, so it is composed only by a Runtime that names
+      this row, and the installer's plan refuses a rollback below 0.12.82 while
+      an installed or kept schedule requires it.
+    - `pool_spend_line` (#455 SL1, since 0.12.97, register §1.540): always on
+      (`config_subsystem_always_on`). The Runtime reads a pool's `spend_line`,
+      which says a line governs the pool's spending, and judges a task that
+      consumes such a pool with that consumption costing nothing while no line
+      is set ([scheduling/README.md](scheduling/README.md), "A pool whose
+      spending a line governs"); a `schedule.json` whose pool writes it requires
+      it, so it is composed only by a Runtime that names this row, and the
+      installer's plan refuses a rollback below 0.12.97 while an installed or
+      kept schedule requires it.
+    - `pool_goal_tiers` (#455 RR3b, since 0.12.98, register §1.542): always on
+      (`config_subsystem_always_on`). The Runtime reads a pool's `goal_tiers`,
+      which weighs the part of a goal's gap the recorded characters need by its
+      own importance and caps the part a stored goal asks beyond it
+      ([scheduling/README.md](scheduling/README.md), "A goal's gap in two
+      parts"); a `schedule.json` whose pool writes it requires it, so it is
+      composed only by a Runtime that names this row, and the installer's plan
+      refuses a rollback below 0.12.98 while an installed or kept schedule
+      requires it.
+    - `fixed_value_any` (#503 FIXV, since 0.12.101, register §1.550): always on
+      (`config_subsystem_always_on`). The Runtime reads a task's fixed value of
+      either sign, 0 included, and beside a production of a pool whose
+      valuation is a block or the pending marker, the fixed value then the
+      task's base value alone and the productions feeding only its goal terms
+      ([scheduling/README.md](scheduling/README.md), "Fixed values written in
+      the pack"); a `schedule.json` whose rule writes a fixed value of 0 or
+      below, or a fixed value beside such a production, requires it beside
+      `benefit_fixed_value`, so it is composed only by a Runtime that names this
+      row, and the installer's plan refuses a rollback below 0.12.101 while an
+      installed or kept schedule requires it.
+    - `catalog_business` (#477 CV-2, since 0.12.80, register §1.508): always
+      on (`config_subsystem_always_on`). The composer takes a game root's
+      business part (each rule's effects, fixed value and marks) from its
+      version 2 `pack-catalog.json`
+      ([standard-pack-schedule.md](standard-pack-schedule.md), "`requires`");
+      a `schedule.json` whose rules write none of it requires it, so it is
+      composed only by a Runtime that names this row. check-config's preview
+      of the schedule composes such a root with its catalog, and names
+      `pack-catalog.json` in a refusal of a part taken from there.
+    - `rule_variables` (Workflow #500 SV-2, since 0.12.81, register §1.511):
+      always on (`config_subsystem_always_on`). A dispatch of a rule hands its
+      run the values the rule carries for its package's variables (its
+      `variables`, source `rule`), and a rule whose value is not the one set on
+      the application waits (`goal_value_excludes_rule`), as does one whose
+      value its package's declaration in force no longer takes
+      (`goal_value_rule_refused`)
+      ([standard-pack-schedule.md](standard-pack-schedule.md), "A rule's
+      variable values"); a `schedule.json` any of whose rules carries the member
+      requires it, so it is composed only by a Runtime that names this row. The
+      installer's plan reads the name as it reads every name `requires` lists
+      ([install-cli.md](install-cli.md), "Subsystems the schedules require").
+    - `clock_monthly` (#477 CK-1, since 0.12.83, register §1.510): always on
+      (`config_subsystem_always_on`). The Runtime reads a clock of the kind
+      `monthly`, minute M of day D (1 to 28) of every calendar month in its
+      source's local time ([scheduling/README.md](scheduling/README.md),
+      "Clock Sources"); a `schedule.json` whose rule's clock or timeline event
+      writes one requires it, so it is composed only by a Runtime that names
+      this row, and the installer's plan reads the name as it reads every
+      other.
     - `consumption_fact` (#428 SCHED-C1f1, since 0.12.54, register §1.303):
       always on (`config_subsystem_always_on`). The Runtime reads a `consumes`
       entry's `amount` written as a fact with a fallback, one run's amount read
@@ -434,8 +503,7 @@ The members of `report`:
     under `ignored_variables`, comma-separated in link order, so an ignored
     variable is never silent.
   - `parameters` (`key`, `value`, `source`): the effective values of
-    `bind_host`, `bind_port`, `device_diagnostic_mode`,
-    `frame_retention_enabled`, `frame_retention_dedup_error`,
+    `bind_host`, `bind_port`, `frame_retention_dedup_error`,
     `frame_retention_dedup_lab`, `secret_fingerprint_salt_bytes` (the byte
     length only; the salt itself is never printed), `allow_env_overrides`
     (boolean, default `false`), `governance.allowed_clients` (string: the
@@ -449,9 +517,7 @@ The members of `report`:
     `capacity_thresholds.*` bytes, every key of the `performance` section
     (Workflow #385 P-c, [runtime-config.md](runtime-config.md), "The performance
     section"; the pressure streaks are `performance.pressure_start_samples` /
-    `performance.pressure_end_samples`), with a `policy` section the
-    `policy.monitor.*` settings (Workflow #397, described above) and, when the section is
-    present, the `agent_dispatcher.*` budget; plus the values the daemon
+    `performance.pressure_end_samples`); plus the values the daemon
     applies without a file field: `scheduler.*`, `policy_cadence.*`,
     `io_timeout_ms`, `maximum_frame_bytes`, `performance_control.escalation_samples`,
     `.recovery_samples`, `.transition_cooldown_ms` and `mumu_manager.*`. Per
@@ -538,13 +604,24 @@ The members of `report`:
   "Standard packs").
 - `standard_pack_schedule` is present when the configuration has a `policy`
   section (ROUT-L RL-1b): `{ composer_mode, games, rules, pools, profiles,
-  events, unclassified, problems, left_out }`, the composition the scheduler
+  events, unclassified, problems, left_out, rules_digest }`, the composition the scheduler
   workbench would make for the configured instances from the game roots below
   `standard_packs.root`, in either mode; `composer_mode` is `true` when the
   `policy` section names no `catalog`. Each refused `schedule.json`
   (`standard_pack_root_invalid`) is in `problems` and is also a note of
   `check_config_passed`; a game in use whose game root is broken is in
-  `left_out` (its problem is `standard_packs`'s).
+  `left_out` (its problem is `standard_packs`'s). Workflow #453 S5b (since
+  0.12.73; register §1.474): `rules_digest`, the composition's rules digest
+  (`StandardPackComposition::rules_digest`, the digest the scheduler workbench
+  records as a generation's `rules_digest` and by which it decides whether a
+  check activates a new generation), `null` when the composition is refused.
+  The preview composes with catalog version 1 and the workbench with the
+  ledger's head plus one; the version enters the catalog's hash, not the
+  digest, which covers the compiled items and the procedure manifest. The
+  rescue module's check after a placement compares it with the running
+  Runtime's generation ([install-cli.md](install-cli.md), "The composition
+  after a placement"). The member is new in the report; its schema is
+  unchanged.
 - `state_root_installation` is always present (Workflow #453 S11, since 0.12.60,
   [state-root-installation.md](state-root-installation.md)): what the state root's record
   `installation.json` says for the installation the configuration belongs to, judged as the start
@@ -761,7 +838,13 @@ fail with (`catalog_activation_not_newer`,
 unreadable state root with the reader's own code, or
 `policy_state_ledger_incomplete`, `catalog_active_source_mismatch`,
 `catalog_legacy_pointer_pending` (a pre-migration active-pointer file that only
-startup migrates). Such a failure's outcome carries the refusal's own values and
+startup migrates). Since 0.12.145 (the coordinator's ruling of 12-08 on the Lab's
+gaps, second slice, fix round 1) a ledger and an active pointer that disagree
+are read again whole, at once, up to three reads within the ledger's deadline (an
+activation the running daemon commits between the two reads, in one transaction,
+is read as the new generation), and `phase_ms` `ledger` and `projection` sum the
+reads; only a root that disagrees at every read is `catalog_active_source_mismatch`.
+Such a failure's outcome carries the refusal's own values and
 links: a `catalog_activation_not_newer` names both generations
 (`active_catalog_id`, `_version`, `_hash` and `configured_catalog_id`,
 `_version`, `_hash`), from which the `replace` transition, expecting the active
@@ -1228,13 +1311,14 @@ Checked here, without discovery:
   - first, an entry whose `device_group` is not a name of 1 to 64 bytes under the alias rules
     (`name_invalid`, `aliases` the entry, `config_key` `device_group`);
   - a group of several whose members name the device by different keys or values, include a
-    handset or a fixture, share an `application_id`, lack a `startup_package`, or turn on a
-    device-level action the first slice refuses;
+    fixture (a handset is a member since Workflow #479 G1), share an `application_id`, lack a
+    `startup_package`, or turn on a device-level action the first slice refuses;
   - two entries outside one group that name the same `instance_index`, `instance_name`, `serial`,
     or `host` and `port` (`undeclared_shared_device`; `host` and `port` are compared only between
     entries that name no serial);
   - until the slice "order within one device", every group of several, after the rules above
-    (`several_members_unsupported`).
+    (`several_members_unsupported`), but one whose members are all handsets bound to one iOS
+    device, which is accepted (Workflow #479 G7, since 0.12.116).
 
   The report row of an entry that names `device_group` carries it (`"device_group": "<name>"`);
   the row of an entry without it is as before. Before MAPP-1 nothing here refused two entries on

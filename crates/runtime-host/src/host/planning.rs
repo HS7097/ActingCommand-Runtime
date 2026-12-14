@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::agent_control::append_agent_wake;
 use super::*;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
@@ -67,12 +66,25 @@ impl HostShared {
         &self,
         signal: PolicyPlanningSignalEventData,
     ) -> RuntimeHostResult<()> {
+        self.append_policy_planning_signal(signal)?;
+        Ok(())
+    }
+
+    /// Records `signal` as `record_policy_planning_signal` does, and answers whether this
+    /// call appended it: `false` when an equal record was there already. 0.12.145
+    /// (`contracts/remedies.md` section 5.5): a remedy stop is told where its record is new.
+    pub(super) fn append_policy_planning_signal(
+        &self,
+        signal: PolicyPlanningSignalEventData,
+    ) -> RuntimeHostResult<bool> {
         let mut committed_signal = None;
         let result: RuntimeHostResult<()> = (|| {
             let mut policy = lock(self.policy()?, HostLocation::RecordPolicyPlanningSignal)?;
             policy.validate_planning_signal(&signal)?;
             if let Some(existing) = policy.planning_signal(&signal.signal_id)? {
                 return if existing == signal {
+                    // #503 CYC-1 (register §1.526, ruling 2): the next detection preview knows it.
+                    policy.note_planning_signal_recorded(&existing);
                     Ok(())
                 } else {
                     Err(RuntimeHostError::fatal(
@@ -111,6 +123,9 @@ impl HostShared {
                 })?;
             committed_signal = Some((*persisted.event_id(), persisted.sequence()));
             policy.publish_planning_signal(staged_quota);
+            // #503 CYC-1 (register §1.526, ruling 2): recorded; the next detection preview knows
+            // it without asking the store.
+            policy.note_planning_signal_recorded(&signal);
             // Workflow #411 B15 R4 (model-b15 §7.8): a remedy stop, lift or expiry is part of
             // the remedy state from its record on.
             policy.observe_remedy_signal(
@@ -124,47 +139,8 @@ impl HostShared {
                 .observe_device_diagnostics_under_fact_gate(&persisted)
                 .and_then(|()| self.synchronize_fact_store_under_gate());
             drop(fact_gate);
-            observed.and_then(|()| self.observe_pipeline_event(&persisted))?;
-            let Some(config) = &self.agent_dispatcher_config else {
-                return Ok(());
-            };
-            let kind = match signal.kind {
-                actingcommand_contract::PolicyPlanningSignalKind::TimelineReached => {
-                    AgentWakeKind::TimelineReached
-                }
-                actingcommand_contract::PolicyPlanningSignalKind::DriftPredicted => {
-                    AgentWakeKind::DriftPredicted
-                }
-                _ => return Ok(()),
-            };
-            let instance_id = lock(
-                &self.registered_instances,
-                HostLocation::ResolveAgentWakeInstance,
-            )?
-            .values()
-            .find(|instance| instance.instance_alias == signal.instance_id)
-            .map(|instance| instance.instance_id)
-            .ok_or_else(|| {
-                RuntimeHostError::fatal(
-                    HostCode::AgentWakeInstanceUnknown,
-                    HostLocation::RecordPolicyPlanningSignal,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-            })?;
-            let _gate = lock(&self.agent_write_gate, HostLocation::RecordAgentWake)?;
-            let mut agent = lock(&self.agent_dispatcher, HostLocation::RecordAgentWake)?;
-            if !agent.has_wake_for_trigger(persisted.event_id()) {
-                append_agent_wake(
-                    &mut agent,
-                    &self.ledger,
-                    &self.events,
-                    config,
-                    &persisted,
-                    instance_id,
-                    kind,
-                )?;
-            }
-            Ok(())
+            // Workflow #513 A3: a timeline or drift signal wakes no agent dispatcher (retired).
+            observed.and_then(|()| self.observe_pipeline_event(&persisted))
         })()
         .map_err(|error| {
             if let Some((event_id, sequence)) = committed_signal {
@@ -190,7 +166,7 @@ impl HostShared {
                     .with_recording_from(error)
             })?;
         }
-        result
+        result.map(|()| committed_signal.is_some())
     }
 
     pub(super) fn prepare_strategic_report_ipc(
@@ -581,7 +557,7 @@ impl HostShared {
                 )
             })?;
             self.verify_strategic_evidence(report, evidence)?;
-            let (facts, resources) = {
+            let (facts, resources, _) = {
                 let _outcome_gate = lock(
                     &self.policy_outcome_gate,
                     HostLocation::SnapshotStrategicOutcomeState,

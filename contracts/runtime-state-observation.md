@@ -102,7 +102,13 @@ timed read stays incomplete.
 A stored terminal has priority. Without one, a maintenance-only run in the current
 epoch is `running`; a later `runtime.started` or `runtime.takeover` makes it
 `interrupted_unterminated`. An actual main admission retains its admitted/running
-states. The internal first-fact sequence drives interruption classification;
+states. RUN-LEASE-END: without a terminal, a release or an expiry of the run's lease (the
+lease terminal its status reads) makes any run `interrupted_unterminated` too, admitted or
+not; a run whose lease is still held keeps its state. Since 0.12.147 a scheduled run that ended
+with a failure no task step raised (the foreground gate's refusal, a handset's start gate) has its
+terminal ([policy-suspension.md](policy-suspension.md), "A failure without task evidence"), so
+it reads `failed` with its code where it read `interrupted_unterminated` before. The internal first-fact sequence
+drives interruption classification;
 `admitted_sequence` and `restarted_after_admission` describe only the actual main
 admission. Main package metadata remains absent until recorded, and maintenance
 packages belong only to `recovery_package_labels`. Workflow #336 PKG-S2 (option 丙): a run
@@ -122,6 +128,22 @@ this repository builds on the same contract crate. A run's status is the client'
 `QueryEvents` pages, not a wire answer, and `QueryRuns`, whose rows carry the same terminal, is
 answered by no Runtime yet ([global-ledger-query.md](global-ledger-query.md)), so no interface
 revision moves.
+
+Workflow #463 S3-3 (since 0.12.63): the terminal also names the business end the run finished on
+as `outcome_key`, the `outcome_key` of the package's `scheduling_outcome` mapping whose terminal
+page the run completed on: its target page, one of its ending pages
+([linear-steps.md](linear-steps.md), "Endings"), a select's `on_empty` page, or any other terminal
+page one of its mappings names (a page graph's terminal pages included). The host writes that key on the terminal fact
+(`scheduling_disposition`, beside the effect evidence the mapping was chosen by), and the fold
+takes the key from that fact, in Full and Brief alike, with no other read; the effect evidence is
+not projected. It is absent when the terminal carries no disposition: a failed or cancelled run,
+a completed run whose package declares no mappings, and a run whose keying the host refused (that
+run is committed failed). It is never an empty text and never derived from the final page. A
+completed run is therefore not read as the business having succeeded: the key says which end it
+was. `run show` and MCP `ac_get_run` answer the status as it is, and so does the overview's
+`run`; the diagnosis's `runs` lists failed and open runs only, which carry none; the run list's
+row (the Lab's `runs`, MCP `ac_runs`) builds its own members and does not carry it. As for
+`failure_values`, no interface revision moves.
 
 The run listing reads by run (Workflow #391 item 3): it first lists the runs of the
 window by their main admission (`task.requested`), their entry facts

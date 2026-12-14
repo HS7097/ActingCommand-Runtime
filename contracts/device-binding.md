@@ -32,11 +32,17 @@ An instance entry of the actingd configuration takes an optional member `device`
   `name` value (coordinator ruling 2026-10-13).
 - A fixture entry names no `device` (`fixture_device_fields_forbidden`).
 
+- Workflow #479 F-2 (since 0.12.74, `actingd-config` revision 34): `system` is a handset's member
+  only, `android` (also what an absent `system` means) or `ios` ("An iOS handset", below); an iOS
+  handset names no touch or capture backend and no member only a device reached through adb has
+  (`adb_path`, `command_timeout_ms`, a touch tool's member).
+
 A declaration that breaks one of these rules is refused at stage `assemble`, by check-config and
 by a start alike, with `device_config_invalid` and the value `device_config_problem`
 (`kind_unknown`, `transport_unsupported`, `endpoint_with_handset`, `serial_in_config`,
-`discovery_key_with_handset`, `backend_kind_unsupported`, `alias_too_long`). check-config
-prints `{alias, device_config_problem}` as `error.detail`.
+`discovery_key_with_handset`, `backend_kind_unsupported`, `alias_too_long`; since 0.12.74
+`system_unsupported`, `adb_member_with_ios`). check-config prints `{alias,
+device_config_problem}` as `error.detail`.
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an
@@ -97,6 +103,18 @@ built: Nemu touch without `nemu_app_index` passes check-config and a start.
 - **A handset never reads MuMuManager**: its kinds of backends have no Nemu, and the registry
   refuses a paired open on a handset before any read (`info_unavailable`).
 
+#503 NEMU-VER (since 0.12.123). The `MuMuManager version` the Nemu input requires (at least
+6.3.2.0) is the installation's: the registry reads it once per binding, right before the binding's
+first paired open, bounded by the instance's adb command timeout, and keeps the version beside the
+resolved index, in memory, until a rebinding (`rebind_discovered_endpoint`); a later paired open
+reads nothing. A read whose answer the input cannot use, neither past its bound nor below the
+floor, is read again: three reads in all, one second and then two seconds apart on the Runtime
+clock (constants of the build, not configuration). The last failure is
+`paired_backend_open_failed` as before (`capture_open_cause` `manager_version_failed`, past its
+bound `manager_version_timeout`), with `manager_version_problem` (`launch_failed`,
+`exit_nonzero` with `exit_code`, `output_invalid`, `json_invalid`, `version_missing`,
+`below_minimum`, `timeout`) and `attempts`; nothing is kept, so the next paired open reads again.
+
 #402 HS-2 ([v012-register.md](v012-register.md) §1.270; since 0.12.39). A switch replaces the
 registration's two backends under the registration's own checks (both explicit, one target, Nemu
 touch only beside Nemu capture) and recomputes its capability table from them, merged with the
@@ -150,13 +168,58 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
 ```
 
 - One binding per handset instance, by alias. An alias is bound once and a serial is bound once
-  (one device drives one instance). A serial is 1 to 64 bytes of printable ASCII without white
-  space; an alias is an instance alias of at most 248 bytes. `bound_via` is `cli`, `mcp`, `ui` or
-  `manual`. The file is at most 1 MiB.
+  (one device drives one instance), but for the members of one device group (Workflow #479 G1,
+  0.12.115, below). A serial is 1 to 64 bytes of printable ASCII without white space; an alias
+  is an instance alias of at most 248 bytes. `bound_via` is `cli`, `mcp`, `ui` or `manual`. The
+  file is at most 1 MiB.
+- Workflow #479 G1 (0.12.115): one device (one serial, or one iOS device key) may be bound to
+  several aliases when they are the members of one device group
+  ([device-group.md](device-group.md), "The configuration form"). The file's shape is unchanged
+  and so is its schema; a build before 0.12.115 refuses such a file as `duplicate_serial`. The
+  file's reader no longer refuses a device bound twice: only the two readers that know the
+  configuration can tell a group, and each holds the file to it. actingd's assembly refuses a
+  device bound to an alias no handset of the configuration has (`device_binding_file_invalid`
+  `duplicate_serial`, as before) and compares the handsets of one device by the group rules
+  (`undeclared_shared_device` outside one group, `device_mismatch` within one); the Lab's `devices
+  bind` checks the group in the configuration it binds against ("Choosing a device").
 - Writers: the Lab's `devices bind` and `devices unbind` (RD-1c; the UI calls the same rows) and a person.
-  The Runtime never writes it.
+  The Runtime never writes it. Workflow #479 INST-H (since 0.12.117): and the Lab's `instance add
+  --handset ios` and `instance device`, through the same module and the same rules: the file
+  they would write is staged beside it as a part, checked with their candidate configuration by
+  check-config's `--device-bindings <file>` ([actingd-check-config.md](actingd-check-config.md)),
+  and swapped in by their journalled operation ([install-cli.md](install-cli.md), "A handset").
+  Workflow #479 INST-HA (since 0.12.126): `--handset android` too, an Android handset's row
+  written by the same rules ([install-cli.md](install-cli.md), "An Android handset"). Workflow
+  #437 AG-2 (since 0.12.135): with `--device-group` as well, a second alias of one serial written
+  only when every alias the serial is bound to names that group ("Choosing a device").
+- Workflow #479 INST-H: an operation that stops between its two swaps leaves a handset the file
+  does not bind (the configuration is swapped first when a binding is added, the file first when
+  one is taken away), which a start registers unbound and goes on (the table below), never a row
+  of an alias no handset has. In a device group of several the other members are bound, so that
+  state is `device_group_config_invalid` `device_mismatch` at a start as well; the operation is
+  unfinished, so no start of the Lab or the watchdog runs before `op resume` or `undo`. Workflow
+  #513 B1-H2 (since 0.12.134; the coordinator's rulings of 12-05): the one exception is
+  `instance add --handset android` while a Runtime runs that applies it without a restart: that
+  path swaps the file first and the configuration after it ([install-cli.md](install-cli.md),
+  "An Android handset without a restart"), so a stop between the two leaves a row of an alias no
+  handset has yet, which a start notes (`device_binding_unused`) and binds nothing, and `op
+  resume` swaps the configuration in and asks the Runtime to apply both; never a handset a
+  running Runtime would hold unbound until its next start. The restart path of the same command
+  keeps the order above. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05):
+  so does every member added to a group of Android handsets that has one (the Runtime refuses its
+  dry run `unsupported_change`), and `instance device --handset android --device-group`: a stop
+  between their two swaps leaves the new member unbound beside bound members, the case of a
+  group of several above, until `op resume` or `undo`.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
-  the configuration has a handset. A change takes effect at the next start.
+  the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1
+  (since 0.12.134; the coordinator's rulings of 12-05): and each `ApplyInstanceChange` the
+  configuration it reads has a handset for, by the same assembly; an apply that adds an Android
+  handset the file binds takes that handset in without a restart, and its dry run reads the file as
+  it stands, without the row the Lab has not swapped in yet ([runtime-interface.md](runtime-interface.md),
+  "Changing one instance while the Runtime runs"). Known limitation: a `devices bind` or `devices
+  unbind` alone, binding the same device again included (its time changes), still takes effect at
+  the next start; until then every dry run of a change is refused `unsupported_change` and the next
+  `instance add` takes the restart.
 - It is not part of the actingd configuration: no configuration generation, configuration
   check, manifest parameter or defaults file carries it, and the evidence export, the ledger
   maintenance archive, the kept-frame folders, the forensic reads and the diagnostic paths never
@@ -164,12 +227,27 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   `crates/actingcommand-contract/src/device_binding.rs` and actingd's binding reader
   `apps/actingd/src/config/device_binding.rs`). A new state root needs its own binding.
 - Absent, the file binds nothing.
+- Workflow #479 F-2 (since 0.12.74): an iOS handset's row is `{alias, system: "ios", device_key,
+  bound_at_unix_ms, bound_via}`, its `device_key` the phone's key under the installation's own
+  secret (`sha256:` and 64 lowercase hexadecimal digits, `device_key_invalid` otherwise), never an
+  identifier of the phone. A file that holds one is `actingcommand.device-bindings.v2`; a file of
+  Android rows alone is written as `v1`, byte for byte as before, and a `v1` file loads as before.
+  A `v1` file with an iOS row, and a row of any other shape, is `malformed` (fix round 1: each
+  kind of row is read by its own members, so a `v1` file is read exactly as before this slice: an
+  Android row with a `system` member, `null` included, is `malformed`); two iOS rows of one key are
+  one device bound twice (Workflow #479 G1: held to a device group as two Android rows of one
+  serial are, above). A row of another device system than its handset's
+  configuration names (`system_mismatch`) binds nothing (fix round 1): a start registers that
+  handset unbound, writes one warning daemon line `device_binding_ignored` `{alias,
+  device_binding_problem}` (no identifier) and starts every other instance; check-config refuses
+  the file (`device_binding_file_invalid` `system_mismatch`).
 
 | Condition | Code | check-config | Start |
 |---|---|---|---|
-| The file cannot be read, is not JSON of its shape and schema, is too large, names an alias twice or a serial twice, or holds a serial of the wrong form | `device_binding_file_invalid` (`path`, `device_binding_problem`: `unreadable`, `malformed`, `duplicate_alias`, `duplicate_serial`, `serial_invalid`) | fails at `assemble`, `error.detail` `{path, device_binding_problem}` | refused |
+| The file cannot be read, is not JSON of its shape and schema, is too large, names an alias twice, binds a device to an alias no handset of the configuration has beside another alias (Workflow #479 G1; before it, any serial twice), or holds a serial of the wrong form | `device_binding_file_invalid` (`path`, `device_binding_problem`: `unreadable`, `malformed`, `duplicate_alias`, `duplicate_serial`, `serial_invalid`) | fails at `assemble`, `error.detail` `{path, device_binding_problem}` | refused |
 | A handset has no binding | `device_binding_missing` (`alias`) | fails at `assemble`, `error.detail` `{alias}` | goes on; the handset is registered unbound (below) |
 | The file binds an alias no handset of the configuration has | `device_binding_unused` (`alias`, info) | one warning `device_binding_unused:<alias>`, status stays `ok` | nothing |
+| Workflow #479 F-2 fix round 1: a handset's row is of another device system than its configuration names | `device_binding_file_invalid` (`path`, `system_mismatch`) at check-config; `device_binding_ignored` (`alias`, `device_binding_problem`, warning) at a start | fails at `assemble` | goes on; that handset alone is registered unbound, one warning daemon line |
 
 ## Unbound handset
 
@@ -191,16 +269,27 @@ availability"); the other instances run. Binding it and restarting makes it a bo
   one value; until the slice "order within one device" a group of several is refused at load. Two
   entries outside one group that name the same device are refused at assembly, and after the
   start's discovery when two keys resolve to one emulator (`device_group_config_invalid`,
-  `undeclared_shared_device`). Before MAPP-1 nothing refused them, and both drove the device. A
-  handset cannot be a member in the first slice: the private binding file binds one serial to one
-  alias (`duplicate_serial`, below).
+  `undeclared_shared_device`). Before MAPP-1 nothing refused them, and both drove the device.
+  Workflow #479 G1 (0.12.115): a handset is a member like any entry; its device is the one the
+  private binding file binds it to ("The private binding file", above), so the members of one
+  group are bound to one device, and two handsets outside one group bound to one device are
+  `undeclared_shared_device`. Until the slice "order within one device" such a group is refused at
+  load like any group of several (`several_members_unsupported`), but for one (Workflow #479 G7,
+  0.12.116): a group whose members are all iOS handsets bound to one device is accepted, its
+  members switching by "The application in front" (below). Workflow #437 AG-1 (since 0.12.135;
+  the coordinator's rulings of 12-05): so is a group whose members are all Android handsets bound
+  to one serial ([device-group.md](device-group.md), "Handsets of one Android device").
 - **Label** (`device_label`): what people, logs and records see. An emulator's is `HOST:PORT`, a
   handset's `handset:<alias>`. The device layer's `DeviceSerial` shows only the label in `Debug`
   and `Display`, has no `Serialize`, and hands the raw serial out for the adb command line only;
   adb output and error text name a bound serial only as `[device:<label>]`, with
-  `raw_text_redacted` (RD-1a, [adb-target-recovery.md](adb-target-recovery.md)).
+  `raw_text_redacted` (RD-1a, [adb-target-recovery.md](adb-target-recovery.md)). Workflow #437
+  AG-1: one serial bound to several members is redacted under the label of the member bound last
+  in the process; each record's own `device_label` stays its own member's.
 - **Fingerprint.** The ledger's salted SHA-256 (`secret_fingerprint_salt`) of the serial under
-  the field `device_serial`: `sha256:<64 hex>`, never equal to the serial.
+  the field `device_serial`: `sha256:<64 hex>`, never equal to the serial. #398 DB-2: a device
+  listing's `device_key` is this fingerprint, made by the same function under the caller's salt
+  or under the installation's own `secret_fingerprint_salt` ("Choosing a device", below).
 
 `runtime.instance_bound` ([provider-startup.md](provider-startup.md), "Instance binding"):
 
@@ -234,8 +323,8 @@ the Lab's MCP server:
 
 | CLI | MCP | Answer |
 |---|---|---|
-| `actinglab devices` | `ac_devices` | `{devices: [{handle?, transport, state, model?, bound_alias?, endpoint?}]}` |
-| `actinglab devices bind <alias> <handle>` | `ac_devices_bind {instance, handle}` | `{alias, handle, model?, restart_required: true}` |
+| `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
+| `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required}` |
 
 - They never run the Runtime and record nothing in the ledger; the next start records a binding
@@ -244,25 +333,170 @@ the Lab's MCP server:
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
   the install root found as the Lab's `packs` finds it (this process's install selection, else
-  the install root the executable runs from; `install_root_unresolved` without
-  one). It runs `adb devices -l` once per `list` and once per `bind`.
+  `--root`, else the install root the executable runs from; `install_root_unresolved` without
+  one; against a candidate configuration, and for a listing without a state root, without the
+  selection, below). It runs `adb devices -l` once per `list` and once per `bind`.
 - **A row** is one device of adb's list: `handle` `<transport>:<transport_id>` (the adb server's
   session number for the device, never a device value; it changes when the device is replugged
   or the server restarts), `transport` `usb` when the row has a `usb:` segment and `tcp`
   otherwise, `state` as adb reports it (`device`, `unauthorized`, `offline`, …), `model`, the
-  alias the private file binds the device to (`bound_alias`, compared locally) and, for a `tcp`
-  row whose address is a loopback address (an emulator), `endpoint`. A row without a
-  `transport_id` has no handle. **No row names a serial.**
+  aliases the private file binds the device to (`bound_aliases`, compared locally; Workflow #479
+  G1, 0.12.115: every one of them, in the file's order, where the member `bound_alias` named the
+  first alone) and, for a `tcp` row whose address is a loopback address (an emulator),
+  `endpoint`. A row without a `transport_id` has no handle. **No row names a serial.**
 - **`bind`** checks that the selected configuration has the alias as a handset (`instance_unknown`
   with `instance_selector` when it has no such instance, `device_kind_unsupported` with `alias`
   when the instance is not a handset; actingd reports a handset's broken fields as
   `device_config_invalid`), reads adb's list again (`device_handle_unknown` with `handle` when
   the handle is not in it), and writes the device's serial for the alias, with
-  `bound_at_unix_ms` and `bound_via` `cli` or `mcp`. The new file is checked by the file's own
-  rules before it is written, so a device bound to another alias already is refused
-  (`device_bindings_invalid`, `duplicate_serial`); a binding of the same alias is replaced. The
-  file is replaced whole through a temporary sibling (`device_bindings_write_failed` with its
-  `path` when that fails).
+  `bound_at_unix_ms` and `bound_via` `cli` or `mcp` (or `ui`, below). #398 DB-2: before anything
+  is written it refuses a row that cannot be the handset's device ("What a bind refuses", below).
+  The new file is checked by the file's own
+  rules before it is written, and a device bound to another alias already is refused
+  (`device_bindings_invalid`, `duplicate_serial`), unless (Workflow #479 G1, 0.12.115) every alias
+  it is bound to names, in the configuration the bind runs against (the selected one, or the
+  candidate below), the `device_group` the alias bound names. Nothing else of that configuration
+  is looked at: the group's other rules are check-config's. A binding of the same alias is
+  replaced. The file is replaced whole through a temporary sibling
+  (`device_bindings_write_failed` with its `path` when that fails).
+- **Against a candidate configuration** (#398 DB-1, 0.12.71; [v012-register.md](v012-register.md)
+  §1.460; the coordinator's ruling on board #398). An installer that binds a phone while it
+  installs creates the folders (the state root created empty), lays the programs, writes the
+  candidate configuration, binds, runs check-config on the candidate, adopts the root and starts
+  it for the first time. check-config refuses a handset without a binding
+  (`device_binding_missing`, above), and `bind` looked its alias up in the selected configuration,
+  which a new installation does not have yet: neither could come first. `devices bind <alias>
+  <handle> --config <file>` (the Lab's row `devices bind` with `config`; `actingctl devices bind`
+  took it too until Workflow #434 LAB-7, the command being one) binds against the candidate `file`
+  instead:
+  - the alias is checked in `file` by the same rules and codes (`instance_unknown`,
+    `device_kind_unsupported`); a file that cannot be read is `config_read_failed`, one that does
+    not decode `config_decode_failed`, each with its `path`;
+  - the binding goes into the private file of the state root `file` names, its `state_root`, which
+    must be absolute (else `install_state_root_unresolved` with `config_path`, the rule the Lab
+    locates a state root by): the file actingd's check-config of `file` reads, with or without
+    `--install-root`, and so the Lab's rescue row `check-config <file>`, which runs it;
+  - **no install selection is read**, of the process (one it inherited from another installation
+    included) or of a root, and no located state root: the Lab's line carries neither the
+    located `--state-root` nor the located `--root` then (`--state-root` beside `--config` is
+    `conflicting`). The install root gives its adb alone: the root `--root` names when it is
+    given (on the Lab's command line a further `--root`, the row's parameter `root` since #398
+    DB-2 fix round 1), else the root the program runs from by
+    its place (`locate::root_of_place`: a program in an A/B slot, `<root>\<A|B>\runtime\` or
+    `tools\`, beside the slot's `runtime\BUILD-MANIFEST.json` and the root's
+    `install\slot-<A|B>.lock`, belongs to `<root>`; a program in a kept build or in a
+    single-location root to that root), else `install_root_unresolved`. So a root whose files are
+    laid and whose configuration is not selected yet binds, from a slot too. check-config of a
+    candidate reads no selection either;
+  - before the bind the candidate and the install root's adb must exist; **the bind creates the
+    state root's folder and its `private` folder when they are missing**, and the private file,
+    nothing else of the state root. So an operation that requires an empty state root must come
+    before the bind. Of today's operations that is one: the rescue row `new` (`install new`), which
+    refuses a state root that exists and is not an empty folder (`install_command_refused`
+    `state_root_not_empty`, answered by `new` alone, `crates/lab-rescue/src/install/new.rs`). The
+    installer does not use `install new`: it creates the folders itself;
+  - **the first start accepts the state root the bind made**, which holds exactly
+    `private\device-bindings.json`: the start reads the state root's installation record before it
+    writes anything (no `installation.json`: `unclaimed`, and it goes on), claims the state root
+    under the owner lock, reading only `installation.json` and the installation's
+    `install\identity.json` (it mints the identity and places the record,
+    [state-root-installation.md](state-root-installation.md), "The claim"), and takes the storage
+    as new while none of `runtime-state.sqlite`, `runtime-state.key`, `ledger`, `release-blobs` and
+    `artifacts` is there. The code that decides it: `RuntimeHost::start_with_provider` in
+    `crates/runtime-host/src/host.rs` (`state_root_installation::check` and `::claim` in
+    `state_root_installation.rs`, then the storage's materials); check-config's catalog preview
+    judges the state root by the same five names (`policy_host/catalog_preview.rs`,
+    `STATE_MATERIALS`). Neither a start nor a check asks a state root to be empty;
+  - the answer is `bind`'s and `config`, the file as given.
+- **The channel `ui`** (#398 DB-1). `--bound-via ui` (the row's `bound_via`, not named `via`,
+  which is `actinglab`'s global option) writes `bound_via` `ui`, the installer's; another word is
+  `actingctl_usage_invalid` `not_recognised` (the table types it `enum:ui`, so a front refuses it
+  first). Without it a binding records `cli` on the Lab's command line, through `serve --stdio`
+  and through the Lab's MCP server (which serves the row with the command line's code), as `mcp`
+  did through `actingctl mcp-serve`'s `ac_device_bind` until Workflow #434 LAB-7. The Lab's MCP tool
+  `ac_devices_bind` does not offer it (its schema has `instance`, `handle` and `config`), and one
+  sent there is refused `arguments_invalid` `unknown`. The next start records `ui` as
+  `runtime.instance_bound`'s `device.bound_via`; nothing decides by it.
+- **Before an installation is selected** (#398 DB-2, 0.12.72; [v012-register.md](v012-register.md)
+  §1.467). An installer shows the attached phones on a page that comes before it installs, when
+  the root holds only its tools: no configuration, no state root. `devices` lists there:
+  - with neither `--state-root` nor `--config` (the Lab's row where its place locates no state
+    root: its line then carries neither the module's state root nor its root) it reads no binding,
+    takes its adb as a bind against a candidate does (the root `--root` names, else the root the
+    program runs from by its place, never an install selection; else `install_root_unresolved`),
+    and its answer says so: `bindings_unread` `{why, cause?}`, `why` `state_root_unknown`, so that
+    rows without `bound_aliases` never read as "nothing is bound". The place's own refusal is then
+    not the answer: a listing needs no state root; it is the member's `cause` (fix round 1: the
+    Lab's row hands it on, so that a selection that cannot be read, or a configuration that names
+    no state root, is not lost), as an outcome envelope; a listing that asked no place (the
+    command line's own `devices list` without a state root) has `why` alone;
+  - with `--config <file>` it reads the bindings of the state root the candidate names, its adb
+    found the same way, the line carrying neither the module's state root nor its root;
+  - with a state root (the located installation, as before) it reads that state root's bindings
+    and the adb as before. The Lab's row takes `root`, which stands for the located root.
+- **Device keys** (#398 DB-2). A handle lives only as long as the adb server's session; a row
+  also carries `device_key`, the same at every listing while its key is the same, which tells
+  nothing of the serial to whoever lacks the key: the fingerprint above (the contract's one
+  function, `sha256:` and 64 lowercase hexadecimal digits). Its key is, in this order: the
+  caller's salt, 16 to 1024 bytes of text, given as `--key-salt <text>` or read from the
+  environment variable `--key-salt-env <NAME>` names in the Lab's own process; else the
+  installation's own `secret_fingerprint_salt`, of the selected configuration (read as `bind`
+  reads it) or of the candidate `--config` names, when it is text of 16 to 1024 bytes; else the
+  row has no `device_key`. **A listing never refuses for want of a key** (fix round 1): a selected
+  configuration that cannot be read or decoded provides no secret, so its rows carry no
+  `device_key` and the answer says so, `device_keys_unmade` `{why, cause}`, `why`
+  `config_unreadable`, `cause` the reader's refusal (`config_read_failed` or
+  `config_decode_failed`, with its `path`) as an outcome envelope; the older `actingctl devices
+  list --state-root` and `ac_devices` of `actingctl mcp-serve` reached the same code and answered
+  the same until Workflow #434 LAB-7. A configuration without the secret, or with one outside its bounds, is no such
+  failure: no key and no member, as before. Under the installation's
+  secret the key is the fingerprint the ledger records for the device. A command line is visible
+  to the other processes of the same user (process listings, and the system's log where it records
+  command lines), so `--key-salt-env` is the form for a salt that must not be. The salt and the
+  variable's value are never printed, logged or written; a refusal names the flag only:
+  `--key-salt` outside its bounds `out_of_range` (`range_min` 16, `range_max` 1024);
+  `--key-salt-env` naming no possible variable (empty, or holding `=` or NUL) `not_recognised`,
+  an unset, empty or non-UTF-8 variable `unusable`, a value outside the bounds `out_of_range`;
+  both forms `--key-salt-env` `conflicting` (each `actingctl_usage_invalid`).
+- **Bind by key** (#398 DB-2). `devices bind <alias> --device-key <key>` names the device by its key
+  in place of its handle (neither: `handle` `required`; both: `--device-key` `conflicting`). The
+  bind lists the devices again and takes the row whose key, under the salt given with it, else
+  under the installation's own secret, is the key; neither salt nor secret is `--key-salt`
+  `required`, a salt without `--device-key` its flag `conflicting`. No such row is
+  `device_key_unknown` (nothing written). The binding written is the one a bind by the row's
+  handle writes; the answer names the `device_key` and the row's current `handle`. On an installed
+  root whose selected configuration cannot be read a bind, by key with a salt or without, is
+  refused `config_read_failed` (with its `path`) before any key is made: its alias is checked in
+  that configuration first, as a bind by handle's is.
+- **What a bind refuses** (#398 DB-2). By handle or by key, before anything is written: a row
+  adb reports in another state than `device`, the state of an authorized device online
+  (`unauthorized`, `offline`, no permissions, which `adb devices -l` prints as `no`,
+  `authorizing`, `recovery` and the rest), and a row whose transport is not the one the handset
+  declares (`device.transport`, `usb` when it names none: a handset on USB is not bound to a `tcp`
+  row, an emulator's loopback row among them). Each is `device_row_unbindable` with `alias`, the
+  row's `handle` when it has one and `device_row_problem` (`state_not_device`,
+  `transport_mismatch`); fix round 1: `state_not_device` with `device_link_state`, the row's state
+  as a word of that vocabulary (`unauthorized`, `offline`, `no_permissions` for adb's `no`,
+  `other`), never the row's text. This changes what `bind` accepted before 0.12.72, which bound
+  any row adb listed by its handle.
+- **What a client asks the Lab** (#398 DB-2). No interface name says what a Lab can do: a client
+  asks the Lab it carries for the rows of the operation table its build embeds,
+  `actinglab --json help devices` and `actinglab --json help devices bind` (`command.params`, each
+  parameter's `name`, `form`, `type`, `required`, `note` and `written`, how the command line
+  writes it, as `--root <dir>`), which reads nothing else and sends nothing. A Lab whose `devices`
+  declares `root`, `key_salt` and `key_salt_env` and whose `devices bind` declares `config`,
+  `device_key` and `root` lists before an installation and binds by key. Every option either row
+  takes is among its `params` (fix round 1: `devices bind`'s `--root`, a flag only the command
+  line handed on before, is the row's `root` now, written where it went before: beside a located
+  root it is `--root` `repeated`; `serve --stdio` takes it; its MCP tool leaves it out, the
+  server handing on the root it runs from).
+- **Through MCP** (#398 DB-2). The Lab's MCP tools take `config`, `root` (`ac_devices`) and
+  `device_key` as the table gives them, and neither `key_salt` nor `key_salt_env` (a tool call's
+  arguments stay in the client's transcript, and a variable of the server's process is no
+  caller's to name): there a device key is made with the installation's own secret alone.
+  `ac_devices_bind` takes no `root` (fix round 1). `actingctl mcp-serve`'s `ac_devices` carried
+  the keys of the installation's secret too, and `device_keys_unmade` where its configuration
+  could not be read, until Workflow #434 LAB-7; its tools took no new argument.
 - **`unbind`** removes the alias's binding; an alias without one answers `unbound: false` and
   writes nothing. A start then registers the handset unbound (above).
 - A private file that breaks its rules is refused before anything is listed or written
@@ -272,6 +506,496 @@ the Lab's MCP server:
   `[device:handset:<alias>]` and `raw_text_redacted`.
 - The subcommands take the flags of their row and nothing else (Workflow #382 A1-FLAG): an
   unknown or repeated flag or a stray word is `actingctl_usage_invalid` naming it.
+
+## An iOS handset (Workflow #479 F-2, since 0.12.74)
+
+[v012-register.md](v012-register.md) §1.482; the owner's rulings of 11-18 on board #479 (an
+iPhone is scheduled like any instance; the release may carry `acib`; the phone's frames may be kept
+in the state root); the rest are the coordinator's rulings in the work order. `acib`, the
+project's iOS device bridge (`apps/acib`), is a program of its own, as adb is the Android one.
+Since Workflow #479 F-3a (0.12.75, [v012-register.md](v012-register.md) §1.486) this build takes
+a bound iOS handset's frames through `acib` for the read-only observations ("The capture", below);
+it presses nothing on it. Since Workflow #479 IOS-APP (0.12.111) it also launches, stops and
+restarts the handset's application through `acib` ("The application commands", below). Since
+Workflow #479 IOS-RUN (0.12.116) it prepares, self-checks, gates, presses on and runs packs on a
+bound iOS handset like any instance ("Scheduled like any instance" and the items after it, below,
+which replace what the earlier items say of inertness, of the input and of a run's capture). Since
+Workflow #479 IOS-ENTRY (0.12.119) a run on it first brings its application to the front with its
+startup package when `acib front` does not answer it in front, alone on its device too ("The
+application in front"), a run's first frame of the other orientation ends the run as a screen the
+package does not know ("A portrait frame at the entry"), and a failed input open says why ("The
+preparation").
+
+- **The configuration.** `"device": {"kind": "handset", "system": "ios"}`. `system` is a closed
+  pair, `android` or `ios`; absent means `android`; beside another kind, or another word, it is
+  `device_config_invalid` `system_unsupported`. The manifest reports it as
+  `instance.<instance id>.device_system` only for an entry that names it (no default, read at
+  assembly, not settable). An iOS handset names no touch or capture backend
+  (`backend_kind_unsupported`) and uses no adb: fix round 1, a member only a device reached
+  through adb has (`adb_path`, `command_timeout_ms`, `maatouch_local_path`,
+  `minitouch_local_path`, `push_touch_tool`, `handshake_timeout_ms`, `shutdown_timeout_ms`,
+  `tap_hold_ms`) is refused, `adb_member_with_ios`, never ignored. The configuration names no path
+  of `acib` (fix round 1: the member that did, which nothing read, went): the Lab runs the install
+  root's `tools\acib.exe`, the one place one function names. Workflow #479 F-3a: the Runtime runs
+  the same one (the contract's `acib_path`, the Lab's and the Runtime's one function), and no
+  member is added (`actingd-config` stays 34). A configuration written before this slice loads
+  unchanged.
+- **The private row.** `{alias, system: "ios", device_key, bound_at_unix_ms, bound_via}` ("The
+  private binding file", above): the key `acib` makes of the phone's identifier under the
+  installation's own `secret_fingerprint_salt`, by the function the ledger fingerprints a handset's
+  serial with. No identifier of the phone (UDID, serial, name) is stored, answered, recorded or
+  logged by anything outside `acib`. Changing the secret orphans every iOS binding: each phone is
+  bound again.
+- **The Lab's `devices`.** After adb's rows come the phones `acib devices` lists, each
+  `{device_key?, system: "ios", transport, bound_aliases?}`: its key under the caller's salt
+  (`--key-salt`, `--key-salt-env`), else under the installation's secret, by the rule adb's rows
+  have; `transport` is `acib`'s connection (`usb`, `network`, `unknown`); `bound_aliases` are the
+  aliases of the iOS rows whose key is the phone's key under the secret, in the file's order
+  (Workflow #479 G1; `acib` is asked for both keys in one call). An adb row names no `system`: it
+  is Android, as an entry without `system` is. A salt reaches `acib` only as a variable of that
+  one child's environment, under the Lab's names
+  `ACTINGCOMMAND_ACIB_KEY_SALT` and `ACTINGCOMMAND_ACIB_BINDING_SALT` (never an argument, a log
+  line or an answer; the caller's own `--key-salt-env` variable is not inherited by it), and `acib`
+  is started as adb is: standard input from nowhere, pipes for its output and errors (register
+  §1.475). Fix round 1: the call carries `acib`'s own deadline, `--timeout-ms 10000`, well under
+  the installer's 30 s; the Lab waits for the child 12 s at most and reads at most 64 KiB of each
+  of its streams (its errors read and dropped), and ends the child (its own) past either. When
+  `acib` is not installed and the configuration the listing reads has no iOS handset, nothing is
+  asked and the answer is the one of before. Otherwise a listing `acib` did not give answers adb's
+  rows as before and one member, `ios_devices_unlisted` `{why}`, `why` a word of
+  `ios_list_problem`: `not_installed` (no file), `not_started`, `answer_unreadable`, fix round 1's
+  `no_answer_in_time` (not ended with its answer within the Lab's wait; ended), `answer_too_long`
+  (more than the cap on a stream; ended) and `not_ended` (the Lab asked it to end and ending it
+  failed: it may still run; fix round 2, that cause alone), fix round 2's `state_unreadable` (the
+  Lab could not read whether it had ended, so it ended it, and it did end: what it answered is not
+  known; a state that cannot be read and an end that then fails is `not_ended`), or
+  one of `acib`'s own words for `devices` (`usbmuxd_unreachable` when Apple's device service does
+  not answer, `usbmuxd_list_failed`, `deadline_passed`, `async_runtime_failed`,
+  `command_line_invalid`, `key_salt_unusable`, `binding_salt_unusable`); the listing is a success.
+- **`devices bind` and `unbind`.** For an alias whose configuration says `ios`, `bind` takes the
+  listing's `device_key` (with the salt it was listed under, else under the secret), has `acib`
+  list the phones under that salt and the secret, and writes the row with the phone's key under
+  the secret; the answer is `{alias, device_key, system: "ios", restart_required: true}` (and
+  `config` against a candidate). The refusals of an Android bind keep their words: an alias that is
+  no handset `device_kind_unsupported`, a key no phone has `device_key_unknown`, a phone bound to
+  another alias `device_bindings_invalid` `duplicate_serial` (Workflow #479 G1: to an alias
+  outside the device group of the alias bound, as for Android). A handle (adb's) or an Android
+  device's key for an iOS handset, and an iOS phone's key for an Android handset, are
+  `device_row_unbindable` `system_mismatch` (with the adb row's handle where there is one).
+  `acib` giving no list is `device_ios_list_failed` with `alias` and `ios_list_problem`; a
+  configuration without the secret is `device_binding_secret_missing`. Nothing is written by a
+  refusal; `unbind`, `restart_required` and the bind against a candidate are as for Android.
+- **The Runtime.** An iOS handset is bound when its private row is there; it is registered either
+  way. Its `runtime.instance_bound` records `device` `{kind: "handset", fingerprint,
+  bound_at_unix_ms, bound_via}` with the stored key as the fingerprint, as it is (it is one under
+  the installation's salt), and `{kind: "handset"}` while unbound: the record of an Android
+  handset's shape, so no `ledger` revision. Until the capture slice it is never available to
+  policy: `session.instance.available` `false` under `source_detector` `runtime.device-system` and
+  `source_snapshot_id` `device_system:ios`, bound or not, whatever its self-check says
+  (`availability_source` `device_system`). Fix round 1: the host refuses every input, capture and
+  application operation on it at the front of its admission (`HostShared::input`,
+  `control_application_of`, a read-only observe, a capture sequence, a Lab or recovery look, a
+  run's capture, a monitor's configuration), before any key table, foreground gate, ADB baseline
+  or backend of its stand-in registration is looked at, denied with the operation's own failure
+  code (`input_backend_open_failed`, `capture_backend_open_failed`,
+  `application_backend_operation_failed`) and the cause `device_system_backend_missing` (error,
+  ladder class `declaration_error`): this build has no backend for that operation on that device
+  system; nothing is recorded or changed. Behind it the registry refuses the same way (the stage
+  `device_system_unsupported`, the same codes and cause), the ADB baseline probe and the
+  foreground query included, before anything is opened or run. Only that instance's operation
+  fails. Fix round 2: the paths a person starts that would otherwise reach its stand-in
+  registration are refused at their entry the same way, denied, each with its own failure code
+  caused by `device_system_backend_missing`: a self-check (`SelfCheckInstance`), before its claim
+  and its preparation, `input_backend_open_failed` (the code a preparation ends with at its first
+  open, the input's); a drill of its recovery ladder (`DrillRecoveryLadder`, plan or device),
+  `recovery_ladder_drill_unsupported` (error, exit 1), after the command's `command.rejected` and
+  before any ladder is admitted, so neither a rung nor the readiness's baseline probe and
+  foreground query meets the stand-in. Its pause and its resume are never refused, since one
+  instance never keeps the others from being paused, held, resumed, placed or deployed (tools
+  pause and resume every instance at once). An instance pause of it, a person's (`stand`) or a
+  tool's hold (`quiet_or_lift`), is quiet at once: the gate closes and the stages move to
+  `released` with nothing drained, waited for (a lease, a queued entry, a run or the admission
+  guard: none can reach its device) or handed back and closed, so no stage fails and a hold over
+  several instances that includes it is quiet as it would be without it and never lifted because
+  of it. Its resume (`ResumeScheduling`), a person's or a tool's, succeeds: the pause's refusals
+  are those of every instance; the pause is lifted (or held again by a `start_paused` not yet
+  applied, as for every instance) and no reconnect is attempted, as the start's preparation
+  attempts none: no claim, no preparation, no open. The answer is `SchedulingResumed` with a
+  self-check of both sides `ok: false`, no values and no `failure_code`, the receipt's success
+  code caused by `scheduling_resume_without_backend` (info), and the ledger holds one
+  `device_state_observed` record of it under the pause's links (the instance's own, under fresh
+  system links, when no request set the pause: [scheduling-pause.md](scheduling-pause.md), "A
+  pause's life in the ledger"); nothing is answered or recorded as a failure. A fenced one
+  (Workflow #403) is resumed the same way, paused or not: the pause, if one holds, is lifted, the
+  answer and the record are the same, and the fence stays, because nothing can certify the
+  instance again (the reconnect's preparation and its passing self-check, which every other fenced
+  instance's resume runs) until this build has a backend for its device system; an inert handset
+  has no way to be fenced by a run, since nothing it runs opens a session or a backend whose close
+  could be left unconfirmed or whose command could fail. It is inert (fix round 1): the start's
+  preparation, the idle planner and every other party that acts on an instance without a person asking skip it, so
+  nothing is attempted, and no failure, ladder or stability count arises from it. What the ledger
+  says of it is the availability withdrawal above, information and no failure, and the program
+  facts `device.system` (`ios`) and `device.bound` (boolean), which the Lab's status shows on its
+  row as `device` `{kind: "handset", system, bound}` (nothing of these for an Android handset or an
+  emulator). Fix round 2, when they are written: on change, the rule every other availability
+  withdrawal follows (Workflow #398 RD-1b's unbound handset, `device_link:unbound`, is the
+  precedent; the device link's, the device state's and the backend self-check gate's at a start
+  follow it too). The start's preparation, and the self-check gate wherever it decides again,
+  writes the withdrawal of a policy instance (one the configuration's policy inputs seed; an
+  instance without a seed has no availability) only when the record in effect is not already that
+  withdrawal: the first start with the handset writes it once, and a restart over the same ledger
+  writes none, because the fact store reloads that record from the ledger and it stays in effect
+  (a person reading the ledger finds it there, written by the earlier start, and the scheduler's
+  explanation reads `availability_source` `device_system` from it). The program facts are written
+  when their value changes, as `device.link`'s are. The status says it at every read: its
+  capability table names no backend, every row unsupported and unavailable, its source
+  `device_system:ios`, its failure semantics why. No adb device-link watch or device-state read
+  concerns it.
+- **The capture** (Workflow #479 F-3a, since 0.12.75, `runtime-client` 13; the design
+  `rd-1119/design-479-f3.md` and the coordinator's disposition of 11-19; where it differs, this
+  replaces what is said above of a capture). A bound iOS handset's frame is taken from `acib` the
+  way an Android device's is taken from `adb exec-out screencap -p`: one child per frame.
+  - **What opens, what stays refused.** A read-only observe (`ObserveReadonly`: the Lab's frame,
+    the capture of `detect-page` and `current-page`), a capture sequence (`CaptureSequence`, the
+    Lab's frames) and the frames of an observation (`ObserveContainedPage`) open, and so does the
+    look of a Lab operation under a lease; their observations answer `capture_backend`
+    `acib_screen_capture`. An input, an application command (until IOS-APP, below), a self-check, a
+    drill, a run's capture and a monitor's configuration stay refused at the front of the host's
+    admission with their own
+    failure codes caused by `device_system_backend_missing`, whose one cause is still "this build
+    has no backend of that operation for that device system". The predicate is split: the
+    capture's (`DeviceOperation::has_backend_on`) and the input's, which keeps such a handset inert
+    (the start's preparation and the idle planner skip it, its policy availability stays withdrawn
+    under `device_system:ios`, nothing is ever scheduled on it, and its pause and resume answer as
+    above). An unbound iOS handset's capture answers what an unbound handset's does (the stage
+    `device_endpoint_unbound`). The status's capability table: the frame's row
+    (`EmulatorCapability::CaptureFrame`) is implemented by `acib_screen_capture`, not verified;
+    every other row is unsupported and unavailable from `device_system:ios`.
+  - **The child.** `<install root>\tools\acib.exe screenshot --device-key <the stored key>
+    --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --out - --via screen_capture --timeout-ms 8000`, the
+    salt (the installation's own `secret_fingerprint_salt`, under which the stored key was made) a
+    variable of that one child's environment, never an argument, a log line or a record; standard
+    input from nowhere, pipes for its output and errors, no console window. Its errors are read and
+    dropped unread; its output is read up to a line of 4 KiB and a picture of 64 MiB (the frame size
+    cap of the other backends), the line then exactly `bytes` bytes, as `apps/acib/README.md`
+    states. `acib`'s own deadline (8 s) is below the Runtime's wait (10 s), so a child left behind
+    ends by itself. Past the wait the child is ended and its end confirmed as the `adb` runner's (a
+    kill, then up to 500 ms for its exit); **a child whose end cannot be confirmed leaves the
+    capture's resources unconfirmed, which fences that instance and no other**, and only a restart
+    of the Runtime lifts that fence in this slice. The backend holds nothing between frames, so its
+    open takes no frame and every frame is an operation's (`capture_backend_operation_failed`).
+  - **The causes.** A capture that takes no frame is `capture_backend_operation_failed` (or
+    `capture_backend_open_failed` when the registration knows no `acib` at all) caused by
+    `capture_ios_failed`, with the existing failure records, its one cause the required
+    `ios_capture_problem` and, beside it, `acib`'s own word (`acib_problem`) and stage
+    (`acib_stage`) where it answered them: `ios_device_not_listed`,
+    `ios_device_service_unreachable`, `ios_not_paired`, `ios_tunnel_failed`,
+    `ios_screen_capture_failed`, `acib_deadline_passed`, `acib_call_refused` (words of `acib`'s),
+    `acib_no_answer_in_time`, `acib_answer_incomplete`, `acib_answer_unreadable`,
+    `acib_errors_unreadable`, `acib_answer_too_long`, `acib_state_unreadable`, `acib_not_ended`,
+    `ios_picture_unreadable`, `ios_picture_color_space_unsupported`, `acib_missing`,
+    `acib_not_started`, `acib_readers_not_started` (what the Runtime saw); never `acib`'s error
+    text, its standard error, a session number or the command line. `acib`'s words map to the
+    cause their step names (the vocabulary's texts in `contracts/outcome-codes/catalog.json` list
+    each cause's words): `device_key_unknown`, `device_not_listed` → `ios_device_not_listed`;
+    `usbmuxd_unreachable`, `usbmuxd_list_failed`, `pair_record_unreadable` →
+    `ios_device_service_unreachable`; `not_paired` → `ios_not_paired`; `lockdown_unreachable`,
+    `lockdown_read_failed`, `lockdown_value_unexpected`, `session_refused`, `service_refused`,
+    `tunnel_failed`, `rsd_unreachable`, `rsd_handshake_failed` → `ios_tunnel_failed`;
+    `service_not_listed`, `service_unreachable`, `service_handshake_failed`, `channel_refused`,
+    `screenshot_failed` → `ios_screen_capture_failed`, the screen capture service or its picture
+    request failed, or a service of the tunnel or the screen capture service could not be reached
+    (fix round 2: `acib` answers `service_unreachable` both for the screenshot's own service and
+    for a service the tunnel opens, and the Runtime cannot tell the two apart); `deadline_passed` →
+    `acib_deadline_passed`; `picture_header_truncated`, `picture_header_unknown` →
+    `ios_picture_unreadable`; `command_line_invalid`, `async_runtime_failed`, `key_salt_unusable`
+    → `acib_call_refused`. Of the Runtime's own (fix round 1): an output that cannot be read is
+    `acib_answer_unreadable`, standard error that cannot be read `acib_errors_unreadable` (the
+    answer is not taken), and readers the system did not start `acib_readers_not_started`, the
+    child ended at each.
+  - **A refused picture request is asked again** (Workflow #503 IOS-SHOT-RETRY, since 0.12.125).
+    A child that ends with its answer `screenshot_failed`, and only that word, is asked again by a
+    new child, three asks in one capture at most, 200 ms and then 400 ms apart (constants of the
+    build, not configuration), and not once the capture has used more than 3 s; each ask again is
+    one warning line of the daemon's log, `capture_ios_retried` with `attempts` (the ask it
+    starts) and `acib_problem`, naming no device. A capture that still takes no frame ends as
+    above with `attempts` beside its cause when it asked more than once (3 when every ask answered
+    `screenshot_failed`), and with none after one ask.
+  - **The frame.** The picture is decoded and becomes an **8-bit sRGB** frame (RGB, 3 bytes a pixel),
+    and no original is kept, so the store writes the 8-bit picture and the Lab and a run read the
+    same bytes. Its colour space is read from the picture, never guessed: a `cICP` chunk decides
+    when present (primaries 1 or 12, transfer 13, matrix 0, full range), else an `sRGB` chunk means
+    sRGB; neither, or other `cICP` numbers, is `ios_picture_color_space_unsupported`. `iCCP` is not
+    parsed and `eXIf` is not read. RGB of 8 or 16 bits only (else `ios_picture_unreadable`). sRGB of
+    8 bits passes as it is; of 16 bits each sample `v` becomes `(v·255 + 32767) / 65535`, which maps
+    every `257·k` to `k`. Primaries 12 (P3-D65): each sample to [0, 1], decoded by the sRGB curve to
+    linear light, multiplied by the matrix from P3-D65 to BT.709 derived from the chromaticities
+    ITU-T H.273 gives for code points 12 (R 0.680, 0.320; G 0.265, 0.690; B 0.150, 0.060; white
+    0.3127, 0.3290) and 1 (R 0.640, 0.330; G 0.300, 0.600; B 0.150, 0.060; the same white), each `M`
+    the RGB-to-XYZ matrix whose columns are the primaries' XYZ at luminance 1 scaled to make RGB
+    (1, 1, 1) the white: `M709⁻¹ · MP3` = [1.2249401763, −0.2249401763, 0; −0.0420569547,
+    1.0420569547, 0; −0.0196375546, −0.0786360456, 1.0982736001], each row summing to 1; each
+    channel clipped to [0, 1], encoded by the sRGB curve and rounded to 8 bits; a neutral sample is
+    the same grey in both and takes the 16-to-8 rounding exactly. No turn is made: the picture is
+    passed in the orientation it comes in, so a 750×1334 picture is a frame of 750 by 1334 whose
+    producer geometry is unknown (`producer_observation_absent`), as an Android screencap frame's.
+  - **The black picture** (the coordinator's ruling 3 on #479 F-3). A picture whose every byte is
+    zero once converted is never passed on as a frame: `capture_backend_operation_failed` caused by
+    `capture_frame_all_black`, with the capture's failure records. It **closes no session, fences
+    nothing and stores no picture**: the backend refuses the frame and stays open, the kernel keeps
+    the session, and the next capture uses the same backend. No lock state is ever read. Fix round
+    1: the kernel, the session's worker and the host's close keep the session only for a failure
+    that carries that mark (`FrameRefusal`) and leaves no resource unconfirmed
+    (`ExecutionKernelError::frame_refused_holding_nothing`); one that carries the mark beside an
+    unconfirmed resource is an unconfirmed resource: its session is closed and its instance fenced.
+    **In a run** (Workflow #479 IOS-BLACK, since 0.12.135): a wait for a page (the arrival or
+    confirmation after an effect or an input, a step plan's waits, a page wait, an entry wait, the
+    settled reading, a navigation hop's arrival) counts such a capture as a frame on which no
+    awaited page passed and goes on in its own window after its own pause; a window it spends ends
+    the wait with the wait's own code (a hop not confirmed, for a hop), and the run's failure names
+    the last such capture as its cause (`caused_by`). Only the observation's own first capture
+    counts so: a later sample of it, its frame after its samples and a reading's agreement frames
+    after its frame that see no picture end the run as every other failure does, their error and
+    class as the capture gave them. Each keeps its failure records as above; the backend opens such
+    a capture made are recorded but become no self-check fact and change no policy availability (a
+    preparation's own capture check is unchanged). Every other failure, and such a capture anywhere
+    else in a run (a single observation before an input, a recheck, an observation window, a scan,
+    a navigation's locate), ends the run as before. It takes none of the asks again of a refused
+    picture request.
+  - **Where `acib` is.** `<install root>\tools\acib.exe` under the install root the Runtime takes
+    its adb from, by the one function the Lab's listing and binding use (`acib_path`); no
+    configuration member. When the file is not there (or the Runtime runs from no install root),
+    that handset's captures answer `acib_missing`; a start is not refused, and check-config says it
+    as a note, `device_acib_missing` (`aliases`, `program`), never a refusal: a configuration that
+    names an iOS handset passes while the program is not there. No `version` command is asked.
+    Since 0.12.111 the Tools archive carries `acib.exe`, with its third-party notices
+    `acib-third-party-notices.md`, both in its manifest, so an installation has it at this place.
+  - **Nothing persisted changes.** No ledger record carries a capture backend's value on the
+    read-only path; the run's geometry record, which names a frame's backend, is not written for an
+    iOS handset, whose run capture stays refused, and (fix round 1) its check refuses
+    `acib_screen_capture` as its frame's, its producer's or its observation's backend, on the
+    write and on the read, until the slice that lets a run capture from such a handset, which
+    removes that refusal together with the ledger revision that admits the value. So `ledger`
+    stays [3, 9]; the receipts and the status carry `acib_screen_capture`, which a reader of
+    `runtime-client` 12 or lower refuses.
+- **The application commands** (Workflow #479 IOS-APP, since 0.12.111). A bound iOS handset's
+  application command (launch, stop, restart of the configured bundle) runs one `acib` child per
+  command, from the program, under the salt and through the launcher of "The capture": `acib
+  launch ... --bundle <bundle> --via appservice --timeout-ms 15000` (no `--relaunch`); `acib stop
+  ... --bundle <bundle> --via appservice --signal kill --timeout-ms 15000`; a restart a stop, then
+  a launch, no launch after a failed stop. Since Workflow #479 IOS-APPSVC-RT (0.12.131, the
+  coordinator's ruling) both take `acib`'s application service way in place of the instruments
+  server's process control, through which a launched application hung on a phone some minutes
+  later; the way and the signal are always named, and no setting brings the earlier way back. A
+  stop is done only when its answer says the application does not run (`acib`'s looks at the
+  instruments server's list after the signals); a launch's `service_*` words are the application
+  service's (`ios_application_service_failed`), a stop's the instruments server's
+  (`ios_instruments_server_failed`). A failure is `application_backend_operation_failed` caused by
+  `application_ios_failed` (required `ios_application_problem`; `acib`'s word and stage in
+  `acib_problem`, `acib_application_stage`), not fatal: that command alone fails and nothing is
+  fenced, but a child whose end cannot be confirmed (`acib_not_ended`) fences that instance alone,
+  as a capture's does. The capability table's three application rows are
+  `acib_application_lifecycle`, not verified. Its input still has no backend, so the handset stays
+  inert and unscheduled (availability withdrawn under `device_system:ios`). Since Workflow #479
+  IOS-RUN (0.12.116) a stop that succeeded and a launch that succeeded after it (a restart, or the
+  two commands) also settle a press not known to have ended ("The input", below).
+- **Scheduled like any instance** (Workflow #479 IOS-RUN, since 0.12.116, `ledger` 12; the
+  coordinator's work order `rd-1123/brief-479-ios-input.md`; where it differs, this replaces what is
+  said above). A handset is inert while its device system lacks any one of four things: an input, a
+  run's capture, a preparation (its self-check) and a foreground gate. An iOS handset has all four
+  now, so it is no longer inert: the start prepares it, its policy availability follows its
+  self-check as any instance's (an earlier build's `device_system:ios` withdrawal is lifted by the
+  first passing self-check, and replaced by the self-check's own when it fails), the idle planner
+  and the scheduler act on it, and its pause, resume and self-check are an ordinary instance's. Its
+  ADB baseline is none (a bound one has nothing to wait for), and it reports no Android foreground
+  (its assigned application beside none; Workflow #479 G3: beside its own application when `acib
+  front` answers `in_front` of it, "The application in front"). A key, a text
+  (`input_backend_open_failed`), a monitor's configuration (`capture_backend_open_failed`) and a
+  drill (`recovery_ladder_drill_unsupported`) stay refused at their entry with
+  `device_system_backend_missing`. A recovery ladder's readiness reads Android's foreground, so a
+  rung that waits for it ends not ready on an iOS handset (the emulator restart's, which a
+  handset's profile does not hold). The capability table names `acib_touch` for the tap, long tap,
+  swipe, segmented swipe and reset rows, not verified.
+- **The preparation.** Its input's open is one read-only `acib hid-probe --device-key <key>
+  --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --wait-ms 4000 --timeout-ms 10000` (the Runtime waits
+  12 s): it passes when the display service and the HID service answer and the HID service lists
+  the main touchscreen (Workflow #479 IOS-PROBE, 0.12.118: the line's `hid_surfaces.touchscreen`,
+  where `acib` writes it; 0.12.116 and 0.12.117 read `touchscreen` at the top of the line, which
+  `acib` never wrote, so the input of no real phone opened: `input_backend_open_failed`, the
+  instance unavailable by its self-check); its open report names `acib_touch` with its input
+  check passed. A probe that fails is the open's failure, `input_backend_open_failed` caused by
+  `input_ios_failed` with its one cause `ios_input_problem` and, beside it, `acib`'s own word
+  (`acib_problem`) where it answered one ("The input"); never `acib`'s error text, its command line
+  or the salt. Workflow #437 GROUP-PROBE (0.12.136; the coordinator's rulings of 12-05): when the
+  probe's line names no `problem` and one of its three parts (`media_support`, `stream_status`,
+  `hid_surfaces`, in that order) is not `answered`, the first such part rides beside the cause as
+  `acib_probe_part` in `acib`'s own words, `<part>:<outcome>` or `<part>:<outcome>:<error_kind>`
+  (`stream_status:no_answer`, `media_support:failed:device_refused`); a word `acib` does not answer
+  is not carried. It is a diagnosis only: the cause (`ios_touch_service_failed` for a tunnel built
+  and a service that did not answer), the open's verdict and everything after it are unchanged.
+  Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05): such a probe, and only
+  such a one (`ios_touch_service_failed` with no `acib_problem`), is asked again by a new child,
+  three asks in one open at most, 200 ms and then 400 ms apart, and not once the open has used more
+  than 3 s, so that the probe (at most 3.4 s and one more wait of 12 s) and the first frame (at most
+  13.4 s) stay within `CONNECTION_PREPARATION_WAIT_MS`; each ask again is one `input_ios_retried`
+  ("The input"). Every other failure of the probe ends the open at once; one that still fails ends
+  with the last ask's cause and part.
+  Workflow #479 IOS-ENTRY (0.12.119): a preparation (the start's, a resume's, a
+  self-check's) whose input open failed so writes that failure as its own `runtime.failed` record
+  (stage `connection_preparation`) beside its `instance_preparation_finished`, whose outcome stays
+  the bare code, as a preparation does for a paired open refused for want of an application index;
+  until 0.12.118 only the bare code was recorded, and what `acib` said could not be found. Its
+  capture's first frame is the capture check and, as its open reached nothing, its connection's
+  too: a first frame that passes its check passes the capture open report's `connection`, so the
+  capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
+- **The foreground gate.** Before every coordinate input (a tap, a long tap, a swipe, a drag) the
+  gate runs one read-only `acib front --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT
+  --bundle <bundle> --expect <shape> --timeout-ms 8000` (the Runtime waits 10 s), `<shape>` the
+  shape of the frame the input was decided on (`landscape` when it is wider than it is high).
+  `in_front` passes, and the interface orientation it read (`portrait`, `landscape_right`,
+  `landscape_left`) is that input's; `not_in_front` is `application_not_foreground` with what
+  disagreed in `ios_front_mismatch`; a read that tells nothing, a refusal of `acib` and every way
+  the child gives no answer are `application_foreground_unknown` with why in `ios_front_problem`
+  (and `acib_problem`); upside down is `ios_orientation_unsupported`. Each is the gate's denial,
+  `command.rejected`, no intent, nothing sent. A coordinate input that names no frame is denied
+  before the gate, `input_ios_frame_required`; actinglab captures one first on an instance whose
+  table names `acib_touch`, as on the emulator's own input.
+- **A remaining risk of the gate** (fix round 2; the coordinator's ruling: no code guards it, this
+  says it). `in_front` does not rule out that the application left the front within the last
+  second (`apps/acib/README.md`, "Is it in front": seen on a phone, the application just left still
+  says `Running` for about a second). It happens when another application comes to the front (the
+  game opened a link, a store page or another application, or the system brought one up) less than
+  a second before the gate's read, while the frame the input was decided on still showed the game.
+  The gate then passes, and **one tap may land on another application**; its result is the input's
+  as recorded, nothing tells it apart. What holds it down now: a package run on an iOS handset taps
+  no control that leaves the game (a link out, a store page, an advertisement); a frame that shows
+  another application matches none of the package's pages, so the run stops there and presses
+  nothing (`contained_task_page_unknown`); and the gate's next read, a second later, answers
+  `not_in_front` (`ios_suspended`).
+- **A portrait frame at the entry** (Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's
+  ruling on the work order `rd-1123/brief-479-ios-entry.md`). A run's first frame that the frame
+  gate refuses because it is of the other orientation than the run's package
+  (`display_map_unresolved` with `display_problem` `orientation_mismatch` at stage
+  `display_map_build`, [display-adapter.md](display-adapter.md) section 2.1), before the run's main
+  package started (no entry fact says it started, and no application entry's effect ran before
+  that frame, as a startup run's restart does), shows no page of the game: on a phone that is the application not in front in
+  its orientation (the home screen, another application, the game still starting in portrait), as
+  in the risk above. So on an iOS handset such a run ends with `contained_task_page_unknown`, the
+  gate's refusal kept whole as its cause (`caused_by`: `display_map_unresolved` with its
+  `display_problem`, `stage` and sizes), and is then what any run that met a screen its package
+  does not know is: at its entry (a prerequisite chain's or a page graph's entry check, a home
+  entry's preflight) a failure at the entry, which blocks the instance and climbs the block's
+  recovery, the handset's profile's return home and application restart
+  ([policy-suspension.md](policy-suspension.md), "A failure at the entry"); elsewhere (a fact
+  refresh's run, which checks no entry) the `pack_logic` trigger's ladder at its lease end. Until
+  0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
+  takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
+  first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
+  package started (a frame after an application entry's own start included, which the arrival
+  wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
+  [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,
+  their records unchanged; the frame's
+  geometry record (`task.geometry_observed`) is written as before and no recheck is added.
+- **The application in front** (Workflow #479 G3, 0.12.116; the coordinator's work order
+  `rd-1123/brief-479-ios-group-g3g7.md`). Wherever the Runtime asks which application is in front
+  of an iOS handset without a frame (the switch before a run of a device group's member and,
+  Workflow #479 IOS-ENTRY since 0.12.119, of an iOS handset alone on its device, the start
+  of a member's application and the ladder's application restart rung before it, the idle action's
+  check), it asks the gate's question of the configured bundle: one `acib front ... --expect
+  landscape`, and one more with `--expect portrait` only when the first answers `not_in_front`
+  with `orientation_differs`. `in_front` is the handset's own application in front; every other
+  answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
+  in front, so the switch stops every other member and runs the member's startup package, as when
+  an Android device reports no member's package in front ([device-group.md](device-group.md), "The
+  switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
+  does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
+  input: the gate before the first input after a switch asks again. The one-second window of "A
+  remaining risk of the gate" applies: a read in that second may take the member as in front and
+  skip the switch; the run then meets frames of another application, matches none of its pages and
+  presses nothing.
+- **The input.** One child per input, from the program, under the salt and through the launcher of
+  "The capture": `acib tap`, `long-tap`, `swipe` or `drag` with `--frame <W>x<H> --orientation
+  <o>` (the frame and the orientation the gate read for this very input, taken once: without that
+  reading nothing is sent, `ios_front_unread`) and the gesture's own flags (a segmented drag is one
+  `drag`: the vertical brake's and the pause and brake's points with their pause at the second
+  point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
+  32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
+  that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
+  `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
+  `input_ios_failed`, its one cause `ios_input_problem`. **A gesture whose child ended without an
+  answer saying it pressed nothing or lifted its press** (killed, crashed, ended past the wait,
+  unreadable, `release_failed`) has an unknown result (its effect indeterminate), and the phone
+  may still hold a finger down: every later coordinate input of the handset is denied at the gate,
+  `input_ios_press_unsettled`, nothing asked or sent, until its application was stopped and then
+  launched again through the Runtime; an `acib release` does not lift it (on a phone it stopped the
+  stream and left the press). Fix round 2: such a gesture is followed at once by one `acib release`
+  within its own deadline and wait, as the reset's, which stops the screen's stream a killed child
+  leaves on the phone; neither its success nor its failure changes the input's result or lifts the
+  unsettled press, and its failure is kept beside the input's as that cause's `cleanup` link
+  (`input_ios_failed` with the release's own `ios_input_problem`). None follows while the
+  gesture's child may still run (its end not confirmed, `acib_not_ended`). A child whose state no
+  look could read until the wait passed is ended then and is `acib_state_unreadable`. The unsettled
+  press is the Runtime's own state, in memory, and a restart of the Runtime forgets it. A child whose
+  end cannot be confirmed fences that instance alone. No
+  hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
+  sent: `acib` has no command for one.
+- **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, since 0.12.136; the
+  coordinator's rulings of 12-05). A gesture's ask pressed nothing when its answer names a word of a
+  step before the press and its line names no `gesture` or one whose `pressed` is false: the
+  causes `ios_device_not_listed`, `ios_device_service_unreachable`, `ios_not_paired`,
+  `ios_tunnel_failed`, `ios_touch_service_failed`, `ios_touchscreen_not_listed`,
+  `ios_stream_start_failed`, `ios_hid_surfaces_failed`, `ios_clearing_failed` (the clearing lifts
+  and presses nothing), `ios_no_time_left`, `acib_deadline_passed` (`apps/acib/README.md`,
+  "Deadlines": of a touch, only before the stream) and `acib_call_refused`; or when the system could
+  not start its child (`acib_not_started`). Such an ask is asked again by a new child of the same
+  command, on the frame and orientation the gate read for that input (taken once), three asks in
+  one input at most, 200 ms and then 400 ms apart (constants of the build, not configuration), and
+  not once the input has used more than the wait of a gesture of no length (11 s). Fix round 1 (the
+  coordinator's rulings of 12-05): that reading was the gate's for that input, so after the wait and
+  before each ask again the foreground is read once more as the gate reads it, one `acib front` of
+  the same bundle and the same frame's shape, which leaves no reading for another input; only
+  `in_front` in that reading's orientation asks again. Any other answer (`not_in_front`, another
+  orientation, a read that tells nothing) or any mishap of that read ends the input with the last
+  ask's failure, its code and cause unchanged, and nothing more is written; a read whose child's end
+  cannot be confirmed leaves its resources unconfirmed beside that failure, and the instance is
+  fenced as for the gate's own read. The 11 s is judged before that read, whose time is the
+  input's: a tap with its asks again ends within 32.45 s (the 11 s, the 400 ms wait, the read's
+  10 s and the last ask's 11.05 s), and the release after a last ask whose press is not known adds
+  its own wait (11 s) as before. The kernel and the host see one input and one result (one intent,
+  one completion, the frames after it newer than its last ask). Each ask again is one warning line of
+  the daemon's log, `input_ios_retried` with `attempts` (the ask it starts) and the failed ask's
+  `ios_input_problem` (with its `acib_problem`), naming no device; nothing is recorded in the
+  ledger. An ask again that is done makes the input done; an input whose last ask fails ends as
+  above with that ask's cause. An ask whose press is not known to have ended or was made
+  (`ios_gesture_cut`, `ios_release_failed`, `ios_stream_stop_failed`, and every other way the
+  Runtime saw of a child) is never asked again, and its handling is unchanged; a refusal before
+  any child, and a reset, are not asked again.
+- **A run's frames** (`ledger` 12). A run captures through `acib` as the observations do, and each
+  frame carries its geometry: the picture is its display, whole and untransformed, in the
+  orientation the interface shows (a landscape application in front gives a landscape picture,
+  never turned), its source `{kind: "acib_screenshot", shape}` and its rotation by its shape alone
+  (`picture_shape`: `r0` for a portrait picture, `r90` for a landscape one, whichever side the phone
+  was turned to). F-3a's refusal of `acib_screen_capture` in a geometry record is gone with this
+  revision; a reader of `ledger` 11 or lower refuses such a record.
+- **The safe area.** An iOS handset's configuration entry takes `display_safe_area.model` as any
+  instance's does ([display-adapter.md](display-adapter.md), section 9). A run whose game's display
+  declaration measures on the safe area needs one: without it a handset's frame has no insets and
+  the run ends `contained_task_geometry_unavailable` (`safe_area_unavailable`). A phone without a
+  notch declares a model whose forms give 0 on every side, one form for each display size and
+  rotation its pictures come in: its portrait picture at `r0` and its landscape picture at `r90`
+  (for a 750 x 1334 screen, `{"display": {"width": 750, "height": 1334}, "rotation": "r0"}` and
+  `{"display": {"width": 1334, "height": 750}, "rotation": "r90"}`). A phone with a notch can only
+  declare landscape insets that hold on both sides (the notch's width left and right), since its
+  pictures do not tell which side it is turned to.
+- **Its application in the game's table** (Workflow #479 APP-SYS, since 0.12.116). The bundle an
+  iOS handset's commands name is its configuration's `application_id`, as every instance's. A game
+  root's `applications.json` may declare a server's iOS identifier apart from its Android one
+  (`system_application_ids`, [resource-declarations.md](resource-declarations.md), "The
+  applications table"); where the Runtime compares an instance's application with the one its
+  game declares (the idle action's `close_app`), it takes the row of the instance's device system,
+  `ios` for an iOS handset, and the server's `application_id` when no such row is written.
 
 ## Later slices
 

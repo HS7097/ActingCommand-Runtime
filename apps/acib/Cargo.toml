@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Workflow #479 ACIB-0: `acib`, the ActingCommand iOS Bridge (in Chinese 「iOS 调试桥」), a program of
+# its own that the Runtime will speak to as a separate process, as it speaks to adb. It reads
+# the devices usbmuxd lists, a device's lockdown values, the remote services of the iOS 17.4
+# tunnel, what the image mounter answers about mounted images, whether a user application whose
+# bundle identifier holds a given text is installed, (ACIB-1) one picture of the screen and
+# (ACIB-2) the interface orientation; (ACIB-3) it tells whether one application runs, launches it
+# and stops it, (ACIB-3c) through the installation proxy and the instruments server's device
+# information and process control channels, under the `installation_proxy` and `dvt` features
+# already on (CoreDevice's application service, under `core_device`, only `probe` asks);
+# (ACIB-TOUCH) it reads the display and HID services, starts and stops the screen's media stream
+# and touches the screen. Nothing of the workspace depends on it, and it depends on no crate of
+# the workspace.
+
+[package]
+name = "actingcommand-ios-bridge"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "acib"
+path = "src/main.rs"
+
+[dependencies]
+# The MIT-licensed iOS library the owner allowed (board #479), pinned to one exact version, with
+# the fewest features this slice reads with: usbmuxd, the lockdown client (always built), the
+# CoreDeviceProxy tunnel with the library's own TCP stack (no network adapter), the RSD
+# handshake, the image mounter's queries and the installation proxy's application lookup; TLS
+# on rustls with the ring provider. ACIB-1: the two ways to take one picture of the screen inside
+# the tunnel, CoreDevice's screen capture service (`core_device`) and the instruments server's
+# screenshot channel (`dvt`). ACIB-2: the SpringBoard services client, whose one read of the
+# interface orientation `orientation` asks (`springboardservices`, a feature that brings in no
+# crate). ACIB-TOUCH: the display service's media stream and the HID service's touchscreen
+# (`display_stream`, which brings in `web-time`; `flate2` and `futures` were locked already).
+idevice = { version = "=0.1.68", default-features = false, features = [
+    "core_device",
+    "core_device_proxy",
+    "display_stream",
+    "dvt",
+    "installation_proxy",
+    "mobile_image_mounter",
+    "ring",
+    "rsd",
+    "springboardservices",
+    "tunnel_tcp_stack",
+    "usbmuxd",
+] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# ACIB-2: the SHA-256 of a device's key, the same `sha2` 0.10 the library already brings in (its
+# `mobile_image_mounter` feature) and the ledger's fingerprinter uses: no crate is added.
+sha2 = { workspace = true }
+# The async runtime lives in this crate only: one current-thread runtime per command.
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }

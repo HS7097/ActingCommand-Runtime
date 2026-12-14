@@ -208,8 +208,11 @@ impl IdentifierIssuer {
             })?;
         let nanos = elapsed.as_nanos();
         let folded_time = (nanos as u64) ^ ((nanos >> 64) as u64).rotate_left(17);
+        // REPLAY-BIND: never the namespace zero, which is the offline runs'
+        // ([`OfflineFrameIssuer`]).
         let namespace =
-            folded_time ^ u64::from(std::process::id()).rotate_left(29) ^ nonce.rotate_left(43);
+            (folded_time ^ u64::from(std::process::id()).rotate_left(29) ^ nonce.rotate_left(43))
+                .max(1);
         Ok(Self {
             namespace,
             next_sequence: AtomicU64::new(1),
@@ -235,6 +238,31 @@ impl IdentifierIssuer {
 impl fmt::Debug for IdentifierIssuer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("IdentifierIssuer(<opaque>)")
+    }
+}
+
+/// REPLAY-BIND (`contracts/selection-graph.md`, "Offline"): the frame identities of one offline
+/// run, which writes no ledger (the Lab's `package dry-run` and whole `replay`). Its namespace is
+/// zero, which no [`IdentifierIssuer`] mints in, so no Runtime ever issues one of its identities;
+/// its sequence counts the run's captures from 1. The `n`-th frame identity a run mints is
+/// `frame_`, sixteen zeros and `n` in sixteen hexadecimal digits, the same on every run of the
+/// same input. It mints the transport identity only, never an [`IssuedFrameId`]: such an identity
+/// names a frame in the offline run's own answer and links no ledger event.
+#[derive(Debug, Default)]
+pub struct OfflineFrameIssuer {
+    minted: u64,
+}
+
+impl OfflineFrameIssuer {
+    /// The identity of the run's next frame, the one after the `minted`-th.
+    pub fn mint_frame_id(&mut self) -> Result<FrameId, IdentifierIssuanceError> {
+        let sequence = self.minted.checked_add(1).ok_or_else(|| {
+            IdentifierIssuanceError::new(IdentifierIssuanceCode::IdentifierSequenceExhausted)
+        })?;
+        self.minted = sequence;
+        let mut bytes = [0_u8; 16];
+        bytes[8..].copy_from_slice(&sequence.to_be_bytes());
+        Ok(FrameId::from_issued_bytes(bytes))
     }
 }
 

@@ -305,6 +305,7 @@ fn refresh_inputs() -> FactRefreshInputs {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }],
         instance_facts_loaded_at_unix_ms: Some(NOW - DAY_MS),
         instance_holds: BTreeMap::new(),

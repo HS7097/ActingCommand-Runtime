@@ -31,6 +31,10 @@ const OPERATION: HostLocation = HostLocation::PreviewPolicyCatalog;
 /// `acsetup` gives `check-config`, so a slow read ends as the reader's own typed refusal
 /// (`ledger_read_budget_exceeded`) and not as the caller's kill.
 const PREVIEW_LEDGER_DEADLINE: Duration = Duration::from_secs(60);
+/// How many times at most [`read_state`] reads the ledger and the active pointer of a state root
+/// whose two disagree (fix round 1 of the coordinator's ruling of 12-08 on the Lab's gaps,
+/// second slice): the first read and two more, every one within [`PREVIEW_LEDGER_DEADLINE`].
+const PREVIEW_STATE_READS: u32 = 3;
 /// The materials whose absence makes a state root fresh, as at startup.
 const STATE_MATERIALS: [&str; 5] = [
     "runtime-state.sqlite",
@@ -66,10 +70,11 @@ pub struct CatalogPreviewPhases {
     /// Compiling the configured catalog in memory.
     pub compile_ms: u64,
     /// Reading and authenticating the ledger head, the contiguity of its sequences and the
-    /// records the plan uses (the catalog and approval records).
+    /// records the plan uses (the catalog and approval records); summed over the preview's reads
+    /// when it reads again (fix round 1 of the coordinator's ruling of 12-08 on the Lab's gaps).
     pub ledger_ms: u64,
     /// Opening the State documents, projecting the catalog lineage and loading the active
-    /// generation.
+    /// generation; summed over the preview's reads as `ledger_ms` is.
     pub projection_ms: u64,
     /// Projecting the approval decisions and deciding the plan and its approvals.
     pub approvals_ms: u64,
@@ -188,6 +193,15 @@ pub fn preview_policy_catalog_transition(
 
 /// Reads the active generation, the lineage and the approval projection of an existing state
 /// root; `None` for a root without any state material.
+///
+/// The coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1: the preview
+/// takes no lock of the daemon's, and reads the ledger before the State's active pointer, so an
+/// activation the running daemon commits between the two reads (the ledger's record and the
+/// pointer in one transaction of the state database, `GlobalLedger::append_transaction`) leaves
+/// the pointer a generation ahead of the projection. Such a read is read again whole (the ledger
+/// opened again, projected again, the pointer read again), at once, as the commit leaves no window
+/// to wait out, up to [`PREVIEW_STATE_READS`] reads in all, within the one ledger deadline;
+/// [`HostCode::CatalogActiveSourceMismatch`] is answered only when every read disagrees.
 fn read_state(
     state_root: &Path,
     phases: &mut CatalogPreviewPhases,
@@ -205,17 +219,34 @@ fn read_state(
     if fresh {
         return Ok(None);
     }
+    let deadline = Instant::now() + PREVIEW_LEDGER_DEADLINE;
+    let mut reads = 0;
+    loop {
+        reads += 1;
+        match read_state_once(state_root, deadline, phases) {
+            Err(error)
+                if reads < PREVIEW_STATE_READS
+                    && error.code() == HostCode::CatalogActiveSourceMismatch.as_str() => {}
+            read => return read.map(Some),
+        }
+    }
+}
+
+/// One read of [`read_state`]: the ledger opened within `deadline`, the catalog projected from
+/// it, the active pointer read and held to the projection, and the approvals projected. The time
+/// of each phase is added to `phases`, so a read again counts in them.
+fn read_state_once(
+    state_root: &Path,
+    deadline: Instant,
+    phases: &mut CatalogPreviewPhases,
+) -> RuntimeHostResult<StateSnapshot> {
     let reading = Instant::now();
-    let ledger = GlobalLedger::open_selected(
-        state_root,
-        &preview_event_types(),
-        Instant::now() + PREVIEW_LEDGER_DEADLINE,
-    )
-    .map_err(|error| catalog_ledger_error(&error))?;
+    let ledger = GlobalLedger::open_selected(state_root, &preview_event_types(), deadline)
+        .map_err(|error| catalog_ledger_error(&error))?;
     if !ledger.is_complete() {
         return Err(fatal(HostCode::PolicyStateLedgerIncomplete, OPERATION));
     }
-    phases.ledger_ms = elapsed_ms(reading);
+    phases.ledger_ms = phases.ledger_ms.saturating_add(elapsed_ms(reading));
     let projecting = Instant::now();
     let database =
         actingcommand_runtime_database::RuntimeDatabase::open_existing_unchecked(state_root)
@@ -261,11 +292,14 @@ fn read_state(
             Some(loaded.generation.clone())
         }
     };
+    // Tests: an activation the daemon commits between the projection and the pointer's read.
+    #[cfg(test)]
+    between_reads_for_test();
     let pointer = store.load_active()?.map(|catalog| catalog.generation);
     if pointer != projected {
         return Err(fatal(HostCode::CatalogActiveSourceMismatch, OPERATION));
     }
-    phases.projection_ms = elapsed_ms(projecting);
+    phases.projection_ms = phases.projection_ms.saturating_add(elapsed_ms(projecting));
     let approving = Instant::now();
     let mut approval_events = ledger
         .query(&EventQuery {
@@ -276,9 +310,33 @@ fn read_state(
     approval_events.sort_by_key(PersistedEvent::sequence);
     let approvals = ApprovalProjection::from_events(&approval_events, state)?;
     phases.approvals_ms = elapsed_ms(approving);
-    Ok(Some(StateSnapshot {
+    Ok(StateSnapshot {
         active: pointer,
         lineage,
         approvals,
-    }))
+    })
+}
+
+/// What a test runs once on its thread, at the next read of the preview's, between the
+/// projection of the ledger and the read of the active pointer.
+#[cfg(test)]
+type BetweenReads = Option<Box<dyn FnOnce()>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Fix round 1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice, test
+    /// builds only: set on this thread, taken and run once by the preview's next read, between
+    /// its projection of the ledger and its read of the active pointer (where a test commits an
+    /// activation, as a running daemon may).
+    pub(crate) static PREVIEW_BETWEEN_READS_FOR_TEST: std::cell::RefCell<BetweenReads> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs and clears what the thread set in [`PREVIEW_BETWEEN_READS_FOR_TEST`], if anything.
+#[cfg(test)]
+fn between_reads_for_test() {
+    let between = PREVIEW_BETWEEN_READS_FOR_TEST.with(|hook| hook.borrow_mut().take());
+    if let Some(between) = between {
+        between();
+    }
 }

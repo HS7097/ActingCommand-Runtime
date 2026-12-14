@@ -377,6 +377,17 @@ impl Adb {
         self.run_write(witness, &["-s", serial, "shell", "input", "tap", &x, &y])
     }
 
+    /// Workflow #463 KB-1: one key event (`key`, Android's name of it) through the same
+    /// `adb shell input` path a tap takes.
+    pub fn shell_input_keyevent(
+        &self,
+        witness: &FencedWrite,
+        serial: &str,
+        key: &str,
+    ) -> DeviceResult<CommandOutput> {
+        self.run_write(witness, &["-s", serial, "shell", "input", "keyevent", key])
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn shell_input_swipe(
         &self,
@@ -918,6 +929,10 @@ pub(crate) struct CommandProgram {
     /// Diagnostic stage attached to the bound-expiry error so a caller can tell an expired
     /// bound from a spawn or poll failure; `None` leaves that error untyped (the `adb` default).
     pub(crate) timeout_stage: Option<actingcommand_contract::outcome::Location>,
+    /// Workflow #503 NOISE-B: the child's standard input is the null device, as
+    /// `Command::output` gives it (the process listing, which waited through `output` before);
+    /// `false` leaves it inherited (the `adb` default).
+    pub(crate) null_stdin: bool,
 }
 
 pub(crate) const ADB_PROGRAM: CommandProgram = CommandProgram {
@@ -926,6 +941,7 @@ pub(crate) const ADB_PROGRAM: CommandProgram = CommandProgram {
     stderr_reader: "adb_stderr",
     windows_creation_flags: 0,
     timeout_stage: None,
+    null_stdin: false,
 };
 
 pub fn run_text_with_timeout(
@@ -1085,6 +1101,9 @@ fn run_raw_with_boundary(
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if program.null_stdin {
+        command.stdin(Stdio::null());
+    }
     #[cfg(windows)]
     if program.windows_creation_flags != 0 {
         command.creation_flags(program.windows_creation_flags);
@@ -1135,7 +1154,8 @@ fn run_raw_with_boundary(
                 let expired = DeviceError::fatal(format!(
                     "{name} {} timed out after {timeout:?}",
                     args.join(" ")
-                ));
+                ))
+                .with_wait_expired(crate::DeviceWaitExpired::Command);
                 return Err(match program.timeout_stage {
                     Some(stage) => {
                         expired.with_diagnostic(DeviceErrorCategory::BackendLaunch, stage)
@@ -1223,9 +1243,9 @@ fn run_raw_with_boundary(
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Workflow #191 E2: blocks until the child exits or `wait` elapses; the caller's loop
-/// re-reads the exit through `try_wait`.
+/// re-reads the exit through `try_wait`. Workflow #479 F-3a: `acib`'s runner waits the same way.
 #[cfg(windows)]
-fn wait_for_child_exit(child: &Child, wait: Duration) -> io::Result<()> {
+pub(crate) fn wait_for_child_exit(child: &Child, wait: Duration) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -1244,7 +1264,7 @@ fn wait_for_child_exit(child: &Child, wait: Duration) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn wait_for_child_exit(_child: &Child, wait: Duration) -> io::Result<()> {
+pub(crate) fn wait_for_child_exit(_child: &Child, wait: Duration) -> io::Result<()> {
     // Non-Windows keeps the 25 ms polling.
     thread::sleep(wait.min(COMMAND_POLL_INTERVAL));
     Ok(())

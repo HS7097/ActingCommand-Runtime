@@ -140,10 +140,32 @@ const RECORD_FORMS: &[(&str, Mode)] = &[
     ("reopen", UNSUPPORTED),
     ("status", Mode::NoEffect),
     ("candidates", Mode::NoEffect),
+    // #463 S2-1: it reads under no lock and writes nothing.
+    ("ready", Mode::NoEffect),
+    // #463 S2-13: it reads the step table only.
+    ("frames", Mode::NoEffect),
+    // #463 S2-2: its previews are files written; with `--no-preview` it writes nothing.
+    ("review", Mode::Mixed(REVIEW_FORMS)),
     ("build-task", Mode::Refused("resource_production_retired")),
     ("promote", Mode::Refused("resource_production_retired")),
     ("publish", Mode::Refused("resource_production_retired")),
 ];
+// #463 S2-2: `record review --no-preview` reads and writes nothing; without it the previews are
+// files written, so it is refused after the flags, before the recording is read.
+const REVIEW_FORMS: &[(&str, Mode)] = &[
+    ("--no-preview", Mode::NoEffect),
+    ("without --no-preview", UNSUPPORTED),
+];
+// Workflow #463 S3-11: `--plan` reads and writes nothing; the run sends one run and writes its
+// record, and `--collect` writes the record, so both are refused after the flags.
+const TRIAL_FORMS: &[(&str, Mode)] = &[
+    ("--plan", Mode::NoEffect),
+    ("without --plan (the run, --collect)", UNSUPPORTED),
+];
+// Workflow #477 PC-1: `--plan` reads the root and writes nothing; without it the line writes the
+// file.
+const CATALOG_FORMS: &[(&str, Mode)] =
+    &[("--plan", Mode::NoEffect), ("without --plan", UNSUPPORTED)];
 
 /// The declaration table of `commands[].dry_run_mode`. A capability entry not listed here is
 /// `no_effect` when its status is retired, reserved or unavailable, and `undeclared` otherwise.
@@ -168,6 +190,9 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("session stream", Mode::Preview("capture_dry_run")),
     // Workflow #390 TOOL-1: the edits are applied and admitted in memory; no file is written.
     ("package edit", DRY_RUN),
+    // #463 SEL-F: the conversion is made and the converted package admitted in memory; no file
+    // is written.
+    ("package fix-select", DRY_RUN),
     // Workflow #464 P1: every check runs, the check tree under the state directory included;
     // nothing is written in the repository and no copy is kept.
     ("standard-pack adopt", DRY_RUN),
@@ -226,6 +251,13 @@ const DECLARATIONS: &[(&str, Mode)] = &[
         "do --capture --record",
         Mode::Refused("record_flag_unsupported"),
     ),
+    // #463 S1-1: a press recorded by the command that makes it has no dry run.
+    ("tap --record", Mode::Refused("record_flag_unsupported")),
+    ("swipe --record", Mode::Refused("record_flag_unsupported")),
+    (
+        "long-tap --record",
+        Mode::Refused("record_flag_unsupported"),
+    ),
     ("session app", UNSUPPORTED),
     ("session app launch", UNSUPPORTED),
     ("session app stop", UNSUPPORTED),
@@ -239,6 +271,8 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     // #402 HS-L: a backend switch has no dry run; `session instance list` reads the backends.
     ("session backend", UNSUPPORTED),
     ("touch-probe", UNSUPPORTED),
+    // #517 LOOK-2: it releases its frames' pins and writes its image; `frame` reads only.
+    ("look", UNSUPPORTED),
     ("record start", UNSUPPORTED),
     ("record step", UNSUPPORTED),
     ("record amend", UNSUPPORTED),
@@ -273,6 +307,12 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     // Both forms only read: the whole package (SEL-L6a) and one select step's scan with
     // `--select <operation> --scan <file>` (Workflow #308 SEL-L6b).
     ("replay", Mode::Refused("offline_device_scope_forbidden")),
+    // Workflow #503 LIST-A3: it reads a package and saved frames only, and refuses actinglab's
+    // global Runtime and execution flags as `replay` does.
+    (
+        "package list-check",
+        Mode::Refused("offline_device_scope_forbidden"),
+    ),
     (
         "recognition-regression",
         Mode::Refused("offline_device_scope_forbidden"),
@@ -290,6 +330,13 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("session record", Mode::Mixed(RECORD_FORMS)),
     ("package fmt", Mode::Mixed(PACKAGE_FMT_FORMS)),
     ("package loading", Mode::Mixed(PACKAGE_LOADING_FORMS)),
+    // Workflow #463 S3-10: `--plan` reads only and sends nothing; Workflow #463 S3-11: the run
+    // and `--collect` are refused.
+    ("standard-pack trial", Mode::Mixed(TRIAL_FORMS)),
+    ("standard-pack catalog", Mode::Mixed(CATALOG_FORMS)),
+    // #463 S2-2: `--no-preview` writes nothing; without it the previews are files written.
+    ("record review", Mode::Mixed(REVIEW_FORMS)),
+    ("session record review", Mode::Mixed(REVIEW_FORMS)),
     // no_effect
     ("version", Mode::NoEffect),
     ("doctor", Mode::NoEffect),
@@ -302,9 +349,13 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("resource catalog", Mode::NoEffect),
     ("resource compile-maa", Mode::NoEffect),
     ("resource check-release", Mode::NoEffect),
+    // #463 RC-1: it reads the checkout only.
+    ("resource regression", Mode::NoEffect),
     ("standard-pack check", Mode::NoEffect),
     // Workflow #464 P3: it reads a game root only.
     ("standard-pack ready", Mode::NoEffect),
+    // Workflow #463 S3-14: it reads a game root, its packs and the trial records only.
+    ("standard-pack status", Mode::NoEffect),
     ("wait", Mode::NoEffect),
     ("package validate", Mode::NoEffect),
     ("package preflight", Mode::NoEffect),
@@ -335,11 +386,19 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("record candidates", Mode::NoEffect),
     ("session record status", Mode::NoEffect),
     ("session record candidates", Mode::NoEffect),
+    // #463 S2-1: what a recording still lacks; it writes nothing.
+    ("record ready", Mode::NoEffect),
+    ("session record ready", Mode::NoEffect),
     // Workflow #434 LAB-5G4c: it changes nothing (its row's `writes` is false).
     ("record draft", Mode::NoEffect),
+    // #463 S2-13: it reads the step table only.
+    ("record frames", Mode::NoEffect),
+    ("session record frames", Mode::NoEffect),
     ("current-page", Mode::NoEffect),
     ("is-visible", Mode::NoEffect),
     ("locate", Mode::NoEffect),
+    // Workflow #392 DA-L0: it reads a package and a saved frame and writes nothing.
+    ("layout probe", Mode::NoEffect),
     ("lab validate", Mode::NoEffect),
     ("lab status", Mode::NoEffect),
     ("lab receipt", Mode::NoEffect),

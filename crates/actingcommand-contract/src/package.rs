@@ -66,8 +66,10 @@ fn lower_hex(value: &str) -> bool {
 /// The single `content-directory.v1` digest: SHA-256 over the domain line followed by one
 /// `<hex sha256 of the bytes>  <path>\n` line per regular file, ordered by the UTF-8 bytes
 /// of the `/`-separated relative path. Callers supply distinct, already admitted paths.
-/// Workflow #336 PKG-S5 (M-PKG v1.1 §3.3): the content hash of the suspension rule. Its one
-/// caller is containment's `measure_content_hash`; no admission, tool or recording computes it.
+/// Workflow #336 PKG-S5 (M-PKG v1.1 §3.3): the content hash of the suspension rule. Containment
+/// computes it by one function, which `measure_content_hash` and (Workflow #463 CH-1) the
+/// admission of a run's package by its path call, the latter for the run's admission record
+/// only; the trial's content prefix computes it over the snapshot it reads.
 pub fn content_directory_digest<'a>(
     files: impl IntoIterator<Item = (&'a str, [u8; 32])>,
 ) -> String {
@@ -261,6 +263,16 @@ crate::outcome_vocabulary! {
         IntervalExceedsFreshness => "interval_exceeds_freshness",
         /// Workflow #384 D2-S2: the bound package cannot be read or admitted.
         PackageUnreadable => "package_unreadable",
+        /// Workflow #455 TK-1 (since 0.12.89): the bound package declares a variable only a rule
+        /// gives (`given_by: "rule"`); a fact refresh runs it with no rule, so the variable could
+        /// never be given a value and it has no default.
+        RuleGivenVariable => "rule_given_variable",
+        /// Workflow #506 S1 (since 0.12.106): the bound package's step plan declares a `loop`,
+        /// whose rounds a reader's run has no use for.
+        LinearLoop => "linear_loop",
+        /// LINEAR-AGAIN: the bound package's step plan declares `again`, whose rounds a reader's
+        /// run has no use for either.
+        LinearAgain => "linear_again",
     }
 }
 

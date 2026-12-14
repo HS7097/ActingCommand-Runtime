@@ -33,6 +33,9 @@ path = "src/test_child.rs"
 
 [dependencies]
 actingcommand-contract = { workspace = true }
+# #398 DB-3: `standard_handles::clear_all_own_inheritance`, this process's own stdin, stdout and
+# stderr made not inheritable at its start, so no long-lived descendant keeps its client's pipes.
+actingcommand-host-metrics = { workspace = true }
 # The operation table, the authoring option's place, the CLI line and the MCP codes of actingctl's
 # registry, which this server answers with as today's does.
 actingcommand-lab-ops = { workspace = true }
@@ -48,6 +51,9 @@ actingcommand-watchdog = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Workflow #434 LW-1 fix round 1: the walk of `gate_434_lw1` runs the parser of each handed command
+# line alone (`core_ops::handed_refusal`), which `lab-ops` builds for tests only.
+actingcommand-lab-ops = { workspace = true, features = ["test-hooks"] }
 # Workflow #434 LAB-5G2b: the scripted Runtime of the tests over pipes.
 actingcommand-runtime-client = { workspace = true, features = ["test-support"] }
 # Workflow #434 LAB-5G2b, second part: the made-up root whose Tools manifest lists the server's

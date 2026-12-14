@@ -263,7 +263,7 @@
       "since": "0.12.0",
       "description": "A panic boundary caught a panic; raw_text keeps the panic payload. It is a link under the interrupted operation's own failure code.",
       "common_causes": "A payload on an instance's worker thread panicked: a host claim (a startup package, a stuck-recovery ladder, a link restore, an emulator autostart, a fence recheck or an idle action) or a scheduled policy run. A panic is a defect in the Runtime's code.",
-      "handling": "The worker drops the payload without retrying it and takes the next one; a second panic before it finishes a payload ends the Runtime with runtime_restart_required. Report it as a Runtime defect with the record's raw_text, thread and boundary and the Runtime's log."
+      "handling": "The worker drops the payload without retrying it and takes the next one. Since 0.12.102 (#503 ISO-A) a panic that left a lock of the payload's instance poisoned fences that instance (instance_lock_poisoned), and a second panic before the worker finishes a payload fences the payload's instance, with this code as the fence's cause, instead of ending the Runtime; the other instances go on, and a passing self-check of the fenced instance lifts its fence. Report it as a Runtime defect with the record's raw_text, thread and boundary and the Runtime's log."
     },
     "panic_unrecovered": {
       "category": "fatal",
@@ -284,7 +284,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's restart budget ran out and every start in its window ended in runtime_restart_required (Workflow #378 A6a, model sections 2.4 and 7.5): neither the Runtime nor the person operating it recovered it. The last start's terminal outcome is the caused_by link, with its panic_caught links. Only the watchdog decides it; at_unix_ms is when the budget ran out and limit_count the budget.",
-      "common_causes": "Only the watchdog's run-once decides it: its restart budget ran out (3 starts within 30 minutes and since the last formal start) and the log of every start in that window ends in runtime_restart_required, which an instance worker gives when it panics again before it finishes a payload after an earlier panic.",
+      "common_causes": "Only the watchdog's run-once decides it: its restart budget ran out (3 starts within 30 minutes and since the last formal start) and the log of every start in that window ends in runtime_restart_required, which a unit rebuilt after a caught panic gives when it panics again before it finishes a unit of work (since 0.12.102 an instance worker no longer does: its second panic fences the payload's instance).",
       "handling": "The watchdog starts nothing more until a formal start. Report it as a Runtime defect with the start logs under <root>\\watchdog and the panic_caught records of those starts; start the Runtime formally (actinglab up) once the cause is known."
     },
     "runtime_restart_required": {
@@ -1138,7 +1138,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime's wire error code (receipt projection `code`): contained task paused. Workflow #429 R-7a: also the end of a run a player hold's drain stopped.",
+      "description": "The Runtime's wire error code (receipt projection `code`): contained task paused. A person's scheduling pause (pause_mode stand) asked the run to stop at its next checkpoint once its drain timeout passed; since HOLD-WAIT a tool's hold (quiet_or_lift) never does. Workflow #429 R-7a: also the end of a run a player hold's drain stopped.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -1218,9 +1218,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A device self-check failed: input backend open failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A device self-check failed: input backend open failed. Opening an instance's input backend failed: in a connection preparation (a start's, a resume's, a self-check's, a ladder's, a probe's), where it is also the failure_code of the instance's device.self_check record when the input open's status or connection failed, or at a contained task's input, where it ends that run (runtime_code backend_open_failed); the Runtime and the other instances go on. The host also denies with it, caused by device_system_backend_missing, an input of a kind the instance's device system has no backend for: a key or a text on an iOS handset (Workflow #479 IOS-RUN). On an iOS handset the open is one read-only acib hid-probe, and its failure is caused by input_ios_failed with its one cause ios_input_problem and, where acib answered one, acib_problem (contracts/device-binding.md \"An iOS handset\", \"The preparation\").",
+      "common_causes": "An Android instance: its touch backend (maatouch, minitouch or adb shell input, or the one auto chose) could not be opened over ADB: the emulator stopped, restarting or not ready, a handset whose link is down, or the touch tool did not start or answer. An iOS handset: its acib hid-probe failed (ios_input_problem says which): the phone not listed or not paired, its tunnel, display service or HID service failing, no main touchscreen listed, or acib missing, refused or without an answer. In 0.12.116 and 0.12.117 the input of every real iOS handset failed so, since the probe was read for a touchscreen where acib does not write it (Workflow #479 IOS-PROBE fixed it in 0.12.118). A key or a text on an iOS handset, which acib cannot send.",
+      "handling": "Read the failure's causes. On an iOS handset since 0.12.119 (Workflow #479 IOS-ENTRY) a preparation whose input open failed so writes that failure, with input_ios_failed, ios_input_problem and acib_problem, as its own runtime.failed record (stage connection_preparation) beside instance_preparation_finished, whose outcome stays the bare code; until 0.12.118 only the bare code was recorded. Fix what the cause names, then run a self-check (actinglab emu selfcheck). Until a preparation passes, the instance is unavailable by its self-check (availability_source self_check): the Runtime probes it again by itself, and a preparation's failure starts the recovery ladder by the default preparation_backend item. A fence of this cause lets a backend switch through (contracts/runtime-config.md, \"Switching an instance's backends\"). A key or a text stays refused on an iOS handset: its packages use coordinate inputs."
     },
     "capture_backend_open_failed": {
       "category": "error",
@@ -1259,12 +1259,16 @@
         "request_id": "optional",
         "capture_open_cause": "optional",
         "application_id": "optional",
-        "instance_index": "optional"
+        "instance_index": "optional",
+        "elapsed_ms": "optional",
+        "manager_version_problem": "optional",
+        "exit_code": "optional",
+        "attempts": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Opening an instance's paired capture and input session failed and its temporary resources were released. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on. #411 A50: the outcome says why with capture_open_cause, application_id and instance_index, as for capture_backend_open_failed. #402 HS-3 (since 0.12.39): when the configuration names no nemu_app_index and the Runtime resolved none from MuMuManager before the open, its caused_by is nemu_app_index_missing with nemu_app_index_problem. #402 HS-5 (since 0.12.40): an application that does not run is no cause any more: the paired session takes the main display while its package has none (capture_open_cause display_missing is no longer reported for it), and an open that fails after it connected releases the connection it made itself, so it fails with its resources confirmed.",
+      "description": "Opening an instance's paired capture and input session failed and its temporary resources were released. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on. #411 A50: the outcome says why with capture_open_cause, application_id and instance_index, as for capture_backend_open_failed. #402 HS-3 (since 0.12.39): when the configuration names no nemu_app_index and the Runtime resolved none from MuMuManager before the open, its caused_by is nemu_app_index_missing with nemu_app_index_problem. #402 HS-5 (since 0.12.40): an application that does not run is no cause any more: the paired session takes the main display while its package has none (capture_open_cause display_missing is no longer reported for it), and an open that fails after it connected releases the connection it made itself, so it fails with its resources confirmed. #503 (since 0.12.110): an open that fails before the session writes its own open report names the step that failed with capture_open_cause (port_check_failed, manager_version_failed, manager_version_timeout, vendor_stdio_busy, probe_failed, probe_timeout, or connection_failed) and how long that step took with elapsed_ms; other remains for a failure no step names. #503 NEMU-VER (since 0.12.123): the MuMuManager version read is made once per binding (kept until a rebinding), and a read whose answer the Nemu input cannot use, neither past its bound nor below the floor, is read again, three reads in all, one and two seconds apart; a version step that still fails says which way with manager_version_problem, the program's exit_code when it exited with an error, and attempts, and elapsed_ms covers all its reads.",
       "common_causes": "The emulator's renderer is closed, not ready or restarting while adb still answers; the binding names a display or instance number the paired session cannot reach.",
       "handling": "As for capture_backend_open_failed: the configured recovery ladder restarts the emulator; otherwise restart it and run a self-check."
     },
@@ -1905,9 +1909,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): capture summary count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run's count of captured or stored frames went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "capture_summary_frame_conflict": {
       "category": "error",
@@ -1925,9 +1929,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): capture summary frame conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run stored a frame under an index it had stored one under already (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "capture_summary_pin_conflict": {
       "category": "error",
@@ -1945,9 +1949,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): capture summary pin conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run pinned another picture under a pin it had made already (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
+      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
     },
     "client_action_invalid": {
       "category": "error",
@@ -2894,8 +2898,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A code several owners emit with one meaning (contract-owned, A2a D3): nemu input frame required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A tap, a long tap, a swipe, a segmented drag or (Workflow #463 KB-1, 0.12.69) the back key sent without a frame reference to an instance whose input is the emulator's own interface (touch_backend nemu_ipc), which presses only on a frame the Runtime captured and committed.",
+      "handling": "Nothing was sent. Send the press with the reference of a frame the Runtime captured: actinglab's tap, swipe and long-tap capture one first on such an instance since Workflow #434 LW-1 (0.12.67), and its key back since Workflow #463 KB-1 (0.12.69), as a recorded press and do with capture always did; a client of its own captures (ObserveReadonly) and names that frame."
     },
     "ocr_field_low_confidence": {
       "category": "error",
@@ -3638,7 +3642,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): runtime identifier issue failed.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): runtime identifier issue failed. RUN-SCOPE (0.12.149): an identifier of one run that has no text when the run's readings are joined or published is a breach of that run alone (contracts/runtime-outcomes.md, \"A breach of one run's own account\"): only that run ends, its failure terminal written, and one warning contained_task_breach_contained tells of it.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -6344,11 +6348,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Runtime contract validation refused a value: invalid agent session context.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the results AgentSessionOpened and AgentSessionObserved went with the results and their requests. Was: runtime contract validation refused a value: invalid agent session context.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "invalid_agent_session_status": {
       "category": "error",
@@ -6364,11 +6369,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Runtime contract validation refused a value: invalid agent session status.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the result AgentResponseRecorded went with the result and its request. Was: runtime contract validation refused a value: invalid agent session status.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "invalid_proposal_preview": {
       "category": "error",
@@ -8770,106 +8776,6 @@
       "common_causes": "A launcher that passes an empty or cut variable, or the variable set by hand.",
       "handling": "Start the program through the installation's launcher, or clear ACTINGCOMMAND_INSTALL_ROOT and ACTINGCOMMAND_INSTALL_SELECTION so that it reads install\\active.json."
     },
-    "install_selection_v2_invalid": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "contract",
-      "layer": "contract",
-      "uncertain": false,
-      "values": {
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "An install selection v2 parses but breaks a rule of its own: schema_version is not exactly actingcommand.install-selection.v2, selection_id is not sel- and 1 to 20 digits, generation is 0 or not the baseline's plus 1, or made_by is not op- and digits (Workflow #429 R-15b, contracts/install-cli.md, \"The A/B layout\").",
-      "common_causes": "A selection written by another build, or edited by hand.",
-      "handling": "Do not edit install\\active.json; the installer writes it."
-    },
-    "install_slot_document_mismatch": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "contract",
-      "layer": "contract",
-      "uncertain": false,
-      "values": {
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "An install selection v2's slot_document is not <slot>/SLOT.json of the slot it selects, or a slot document's slot or members differ from the selection's (Workflow #429 R-15b).",
-      "common_causes": "A selection or SLOT.json edited by hand, or put together from two roots.",
-      "handling": "Do not edit the slot or the selection; the installer prepares and commits them."
-    },
-    "install_member_identity_invalid": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "contract",
-      "layer": "contract",
-      "uncertain": false,
-      "values": {
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "A member identity of an install selection v2 or a slot document breaks its form: a repository that is not owner/name, a commit that is not 40 lowercase hex digits, a manifest_sha256 that is not 64, a tag over 128 visible characters, or a slot member's source, files or bytes out of form (Workflow #429 R-15b).",
-      "common_causes": "A selection or SLOT.json edited by hand.",
-      "handling": "Do not edit them; the installer writes them."
-    },
-    "install_member_pairing_mismatch": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "contract",
-      "layer": "contract",
-      "uncertain": false,
-      "values": {
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "An install selection v2's runtime and tools members name different repositories or commits: a Runtime is selected only with the Tools of its own build (Workflow #429 R-15b).",
-      "common_causes": "A selection edited by hand, or put together from two builds.",
-      "handling": "Do not edit install\\active.json; the installer pairs the members."
-    },
-    "install_slot_document_invalid": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "contract",
-      "layer": "contract",
-      "uncertain": false,
-      "values": {
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "A slot document (<slot>\\SLOT.json, actingcommand.install-slot.v1) is empty or larger than 64 KiB, does not parse, has an unknown, missing or mistyped member, or its schema_version or prepared_by breaks its form (Workflow #429 R-15b).",
-      "common_causes": "SLOT.json damaged or edited by hand.",
-      "handling": "Do not edit a slot; prepare it again with the installer."
-    },
     "install_previous_transition_mismatch": {
       "category": "error",
       "ladder_class": "none",
@@ -10553,6 +10459,26 @@
       "description": "Event or record sanitization refused a value: invalid event query fact key filter, a key that is neither an instance fact key nor a runtime fact key.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "invalid_event_query_policy_task_prefix_filter": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.130",
+      "description": "The result: an event query's policy_task_prefix (Workflow #512, the records of the scheduled runs whose policy task id starts with it) is refused: it is empty, longer than 256 bytes, or the query names no instance (neither instance_id nor a non-empty instance_ids). The operation: the query's validation (EventQuery::validate), before any record is read: the Runtime's view page, the offline view page, actinglab events, ac_events and the Lab's events refuse such a query and read nothing.",
+      "common_causes": "A task prefix given without the instance whose runs it reads, or an empty prefix.",
+      "handling": "Give the instance (instance_id, or the instances in instance_ids) beside a prefix of 1 to 256 bytes, and read again."
     },
     "fingerprinter_failed": {
       "category": "error",
@@ -16321,11 +16247,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): agent dispatcher config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, actingd-config revision 46): the section agent_dispatcher is retired, so no value of it is checked; a configuration that still names it is refused as an unknown member (config_decode_failed). Was: a code several owners emit with one meaning (contract-owned, A2a D3): agent dispatcher config invalid.",
+      "common_causes": "Before 0.12.137: an agent_dispatcher value outside its range.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted. Remove agent_dispatcher from the configuration before deploying 0.12.137 or later."
     },
     "execution_backend_registry_incomplete": {
       "category": "error",
@@ -17215,11 +17142,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a StartAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind StartAgentSession is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a StartAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_resume_agent_session_completed": {
       "category": "success",
@@ -17229,11 +17157,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a ResumeAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind ResumeAgentSession is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a ResumeAgentSession request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_agent_session_status_completed": {
       "category": "success",
@@ -17243,11 +17172,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a AgentSessionStatus request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind AgentSessionStatus is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a AgentSessionStatus request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_record_agent_response_completed": {
       "category": "success",
@@ -17257,11 +17187,12 @@
       "uncertain": false,
       "values": {},
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A completed receipt of a RecordAgentResponse request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind RecordAgentResponse is removed with the agent dispatcher, so no receipt carries it. Was: a completed receipt of a RecordAgentResponse request: the Runtime did what the request asked. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "request_prepare_strategic_report_completed": {
       "category": "success",
@@ -17407,7 +17338,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.13",
-      "description": "A package of a standard-pack game root's bundle is neither maintenance-role by the root files, named by a rule of the root's schedule.json, nor held (ROUT-L RL-1a, contracts/standard-pack-schedule.md). It is not scheduled; the rest of the game is. The policy composer finds it; check-config, the Runtime and actinglab standard-pack check report it once per game, package and schedule.json. Workflow #469 V0: although a warning, actinglab standard-pack adopt refuses an adoption whose package comes out with it (adopt_refused, adopt_problem rule_refused).",
+      "description": "A package of a standard-pack game root's bundle is neither maintenance-role by the root files, named by a rule of the root's schedule.json, nor held (ROUT-L RL-1a, contracts/standard-pack-schedule.md). It is not scheduled; the rest of the game is. The policy composer finds it; check-config, the Runtime and actinglab standard-pack check report it once per game, package and schedule.json. Workflow #469 V0: although a warning, actinglab standard-pack adopt refuses an adoption whose package comes out with it (adopt_refused, adopt_problem rule_refused). Workflow #482 P (since 0.12.110): a package another package of the root names in its control.json prerequisite_package_id is classified prerequisite instead, and is no such warning.",
       "common_causes": "A package was added to the bundle without a rule or a held entry, or its rule was removed.",
       "handling": "Add a rule that names the package, or a held entry with its reason, to the game root's schedule.json."
     },
@@ -17519,9 +17450,243 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.60",
-      "description": "The declaration of a package a standard-pack game root's bundle.json registers (package_id) could not be read when the root was composed, so whether its capabilities are irreversible is unknown, and with it every package's of the root (Workflow #455 G-R2s, register section 1.369; contracts/standard-pack-schedule.md \"The irreversible mark\"). On the safe side every composed task of the game carries the composer's mark irreversible_reach until the package reads: a resource goal weighs none of them, each weighed as on an instance without a target record. The policy composer finds it, once per unreadable package, after the composition's other warnings; the Runtime's workbench records it once while the package stays unreadable, with the reader's refusal as its cause when the reader refused it; check-config notes it with the same cause (its standard_pack_schedule preview's problems); actinglab standard-pack check and compose and package bundle --schedule list it with the same cause; actinglab packs reads the package's control.json itself and gives package_binding_unreadable instead.",
+      "description": "The declaration of a package a standard-pack game root's bundle.json registers (package_id) could not be read when the root was composed, so whether its capabilities are irreversible is unknown, and with it every package's of the root (Workflow #455 G-R2s, register section 1.369; contracts/standard-pack-schedule.md \"The irreversible mark\"). Until 0.12.76 every composed task of the game then carried the composer's mark irreversible_reach and no goal weighed it; since 0.12.77 (Workflow #455 G-R2x, register section 1.499, the withdrawal of that mark) the composition marks no task and the game's goals weigh its tasks as ever, and this warning is what tells a person that the declaration could not be read. Until 0.12.77 the goal check also counted every package of such a root as irreversible (goal_governs_irreversible) and the variables' judgement kept the root's variables from applying (package_unreadable); since 0.12.78 (Workflow #455 G-SLx, register section 1.501) neither does, the package that cannot be read declaring nothing either reads, and only a dispatch of that package itself hands its run no variable value (goal_value_package_unreadable). The policy composer finds it, once per unreadable package, after the composition's other warnings; the Runtime's workbench records it once while the package stays unreadable, with the reader's refusal as its cause when the reader refused it; check-config notes it with the same cause (its standard_pack_schedule preview's problems); actinglab standard-pack check and compose and package bundle --schedule list it with the same cause; actinglab packs reads the package's control.json itself and gives package_binding_unreadable instead.",
       "common_causes": "The package's directory is missing, unreadable or incomplete (a held package left half made, a package registered but not placed yet), its control.json or another file the package reader opens breaks its rules (a capability marked irreversible without its parameters), or one of its files was locked for a moment while it was replaced.",
-      "handling": "Fix or place the package again; the next workbench check that sees one of its declaration files change reads the root again and the marks follow the declarations."
+      "handling": "Fix or place the package again; the next workbench check that sees one of its declaration files change reads the root again and the package's declaration counts again."
+    },
+    "standard_pack_catalog_absent": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "A standard-pack game root holds no pack-catalog.json, the root's one declaration of what each package is to a person and what it consumes and produces (Workflow #477 PC-1, register section 1.438; contracts/pack-catalog.md). Not a defect: a root's declaration is written over time. actinglab standard-pack check gives it as its answer's catalog.note (path the file it looked for); the root is checked, composed, built and placed as without the file, and actinglab packs shows the root's packages by their ids.",
+      "common_causes": "The root was made before the file existed, or nobody has run actinglab standard-pack catalog on it yet.",
+      "handling": "Run actinglab standard-pack catalog --root <the resource repository's checkout> --plan, read the document it would write, then run it without --plan and commit the file it writes at the checkout's root."
+    },
+    "standard_pack_catalog_coverage": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "How many packages a standard-pack game root's bundle.json registers that its pack-catalog.json (path) lists no entry for (count, 0 when it lists every one; Workflow #477 PC-1, contracts/pack-catalog.md). actinglab standard-pack check gives it as its answer's catalog.note, beside catalog.unlisted, the packages without an entry in the registry's order. Not a defect: such a package runs as before and shows by its id.",
+      "common_causes": "Packages added to bundle.json after the file was last written.",
+      "handling": "Run actinglab standard-pack catalog --root <the resource repository's checkout>: it adds an entry for each package without one and keeps every entry already written."
+    },
+    "standard_pack_catalog_display_invalid": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "standard_pack_problem": "required",
+        "json_pointer": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "A defect of the display part of a standard-pack game root's pack-catalog.json (path), at its json_pointer: a group or package text missing (catalog_text_missing), a group a package names that the file does not declare (catalog_group_unknown), a group id, risk word or aspect ratio written twice (catalog_duplicate), a text, word, locale or list outside its limit (catalog_out_of_limits), or a display member of the wrong shape or (fix round 1) a member a group or display does not know (malformed) (Workflow #477 PC-1, contracts/pack-catalog.md). A warning only: the defective group, package display or game display is left out, so that package shows by its id; nothing is refused and every package runs as before. actinglab packs (and ac_packs), actinglab standard-pack check and standard-pack catalog report it, once per defect in the file's order.",
+      "common_causes": "A display member written by hand: a title or summary left out, a group renamed in one place only, a text over its limit, a member misspelt in a group or in display.",
+      "handling": "Correct the display part at the pointer; the business part and the scheduler are not affected meanwhile."
+    },
+    "standard_pack_catalog_left_out": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "standard_pack_problem": "required",
+        "json_pointer": "required",
+        "package_id": "required",
+        "pool_id": "optional",
+        "task_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "actinglab standard-pack catalog left out of the pack-catalog.json it writes (path) something the game root's existing file holds and the root no longer declares (Workflow #477 PC-1 fix round 1, contracts/pack-catalog.md \"Who writes it\"), by the reader's word: the entry of a package the root's bundle.json does not register (package_not_listed; package_id, json_pointer the entry's package_id in the existing file), or a pool of a kept entry the root's schedule.json does not declare (catalog_pool_undeclared; package_id, pool_id, json_pointer the pool's pool_id in the existing file). A warning: the line goes on and writes, or with --plan answers, the file without it; its answer lists the same in removed or dropped. Once per thing left out, in the existing file's order, after the display defects and before the differences from schedule.json. Workflow #477 CV-1 (since 0.12.79): of a version 2 file, also a per-rule business part whose rule_id no rule of schedule.json that runs the package has any more (catalog_rule_unknown; task_id the rule, json_pointer its rule_id), and a pool of a kept per-rule part (catalog_pool_undeclared, task_id its rule).",
+      "common_causes": "A package removed from the root's packs, or a pool removed or renamed in schedule.json, after the file was last written.",
+      "handling": "Nothing is needed when the package or the pool is gone on purpose. Otherwise restore it in the root (the package directory under packs, the pool in schedule.json) and run the line again; an entry or pool left out is not kept anywhere else."
+    },
+    "standard_pack_catalog_schedule_differs": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "pool_id": "optional",
+        "catalog_side": "optional",
+        "catalog_difference": "required",
+        "task_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "A pool a package of a standard-pack game root consumes or produces (catalog_side) that one of the root's two files lacks (catalog_difference): a rule of the package in schedule.json (task_id) names it on that side and the package's entry in pack-catalog.json does not list it (catalog_lacks), or the entry lists it and no rule of the package names it there (schedule_lacks) (Workflow #477 PC-1, contracts/pack-catalog.md). A consistency hint only: nothing reads the business part to schedule yet, the root is composed and runs as before. actinglab standard-pack check and standard-pack catalog report it, entry by entry in the file's order, consumes before produces: catalog_lacks once per rule and pool, then schedule_lacks once per pool; a package without an entry is not compared. Workflow #477 CV-1 (since 0.12.79; register section 1.507): an entry of a version 2 file is compared rule by rule (task_id the rule) with the business part that stands for the rule, its per-rule part where it has one, else its own part: on each side catalog_lacks, quantity_differs (the pool on both, with another quantity or other evidence) and schedule_lacks, then value_differs, limited_differs and realization_differs, which name no pool_id and no catalog_side (both are required of every other word). Still a hint only: no Runtime component reads the file in that release. Workflow #477 CV-2 (since 0.12.80; register section 1.508): a root whose schedule.json names catalog_business has its rules' business part in the file alone, so neither tool compares it and none is given; standard-pack catalog --cut lists each difference between a rule and the part that would stand for it once switched, held rules and packages without an entry included (an empty part), as one of these in the details of its refusal, beside order_differs (the same effects on that side in another order, the side named, no pool).",
+      "common_causes": "A rule changed after the entry was written, or an entry written by hand that names a pool its rules do not touch.",
+      "handling": "Bring the entry and the rules to agree: correct the entry's consumes or produces, or the rule; standard-pack catalog never overwrites an entry already written."
+    },
+    "standard_pack_catalog_root_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "path": "required",
+        "install_root": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "actinglab standard-pack catalog refuses the game root at path because it lies inside the installation at install_root (Workflow #477 PC-1, contracts/pack-catalog.md \"Who writes it\"): the writer writes a resource repository's checkout or (as before fix round 1) a built game root outside an installation only; an installed root takes pack-catalog.json through standard-pack build and the installer's place. The line is refused (an error, class usage_validation) before the root's files are read, and nothing is written.",
+      "common_causes": "--root names the installed standard-pack root instead of the repository's working copy.",
+      "handling": "Run the writer on the working copy of the root, build the bundle and place it."
+    },
+    "standard_pack_catalog_write_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "path": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "actinglab standard-pack catalog could not write pack-catalog.json at path (Workflow #477 PC-1): writing its .part beside it or renaming that over it failed, the operating system's error the cause (caused_by, with the .part's path). The file in place is as it was; a .part may be left beside it. The line is refused (an error); since fix round 1 its class is device_instance, as the Lab's other local write failures (exit status 4 on the command line), not usage_validation: the line was right, the machine could not carry it out. Workflow #477 CV-2 (since 0.12.80): the same of the root's schedule.json (path) that standard-pack catalog --cut writes, the file in place as it was.",
+      "common_causes": "The root's directory is read-only, the disk is full, or another program holds the file open.",
+      "handling": "Free the file or the disk and run the line again; it writes the same bytes."
+    },
+    "standard_pack_catalog_refresh_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "catalog_refresh_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.71",
+      "description": "actinglab standard-pack catalog refuses a package its refresh names (Workflow #477 PC-2, register section 1.462; contracts/pack-catalog.md \"Who writes it\"), by its word (catalog_refresh_problem): the game root's registry does not hold the package (package_not_listed, the word standard_pack_problem has for the same cause), or refresh names it more than once (package_repeated). The first such package in the order named is the answer. The line is refused (an error, class usage_validation: exit status 1 on actinglab's own line and through serve --stdio, 2 on a --via line) before anything is written, and nothing is written; a named package that has no entry yet is not refused: it gets its new entry in the same call. An id an answer's package_id cannot carry (over 256 bytes, or with a control character) is not this code: it is validation_failed before the root is read.",
+      "common_causes": "A package id misspelt or of another game, or the same id given twice.",
+      "handling": "Name each package of the root once, as its bundle.json (or the checkout's packs/) names it, and run the line again; --plan shows what it would write."
+    },
+    "standard_pack_catalog_display_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "standard_pack_problem": "required",
+        "json_pointer": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.71",
+      "description": "actinglab standard-pack catalog refuses the display file its line gives (displays, path) (Workflow #477 PC-2, register section 1.462; contracts/pack-catalog.md \"Who writes it\"), at its json_pointer in that file (cut to its entry's, /packs/<i> or /groups/<i>, when it would be longer than 512 bytes), by the catalog's own word (standard_pack_problem): the file larger than 1 MiB or packs over 1024 entries (catalog_out_of_limits), no JSON object (malformed), a schema_version other than actingcommand.pack-catalog-displays.v1 or none (malformed at /schema_version, before anything else of the file is read), a member repeated, a member it does not know (a business member included) or a package_id that is no string (malformed), a package the root's registry does not hold (package_not_listed), a package named twice (catalog_duplicate, at the later one), a group of its groups whose id the catalog's groups hold with another title (catalog_group_title_differs, at its title), more than 64 groups once its new ones join the catalog's (catalog_out_of_limits at /groups), or a defect of one of its groups by the catalog's group check or of an entry's display by the catalog's display checks: a group without title, or a title or summary missing beside a display member (catalog_text_missing), a group that is no group of the file the line writes nor of the display file (catalog_group_unknown), a group id or a risk word twice (catalog_duplicate), a text, locale or word outside its limit (catalog_out_of_limits), a member of the wrong shape (malformed). The first in the file's order is the answer, those of its shape, groups and packages before its defects of display. The line is refused (an error, class usage_validation: exit status 1 on actinglab's own line and through serve --stdio, 2 on a --via line) before anything is written, and nothing is written. A group of the display file the catalog does not hold is added (fix round 1, the coordinator's ruling); none is removed or renamed. Workflow #477 CV-1 (since 0.12.79; register section 1.507): the same refusal, path the file, of the values file --values gives (schema_version actingcommand.pack-catalog-values.v1), by the catalog's own words at its pointer: its size, JSON, schema_version, members and packs (over 5120 items catalog_out_of_limits) as the display file's, a package the registry does not hold (package_not_listed), a rule_id off the rule-id grammar or of no rule that runs the package (catalog_rule_unknown), a part named twice (catalog_duplicate), a value or a mark by the catalog's own checks (malformed, catalog_out_of_limits, catalog_value_conflict), and an item that names a part the catalog does not write (catalog_part_absent, at the item).",
+      "common_causes": "A display text over its limit, a group of the display file named in the catalog with another title, a display file without its schema_version, or a package id misspelt.",
+      "handling": "Correct the display file at the pointer and run the line again; a group the catalog holds is named with its title as written there (or by a new id)."
+    },
+    "standard_pack_ui_retired": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "A standard-pack game root still holds ui.json (path), which no program reads any more: pack-catalog.json replaced it, its display part holding what ui.json held (Workflow #477 PC-1, contracts/pack-catalog.md). actinglab packs (and ac_packs), actinglab standard-pack check, standard-pack catalog and standard-pack build report it once per root; build does not carry the file, and the installer's place sets an installed one aside like any root file a bundle no longer carries.",
+      "common_causes": "A root written before 0.12.68.",
+      "handling": "Run actinglab standard-pack catalog --root <the resource repository's checkout>, which takes each new entry's display from ui.json, check the result, then remove ui.json from the checkout in the same change."
     },
     "standard_pack_root_invalid": {
       "category": "error",
@@ -17549,7 +17714,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A standard-pack root file (bundle.json, pages.json, interrupts.json, navigation.json or, Workflow #392 DA-4, display-layout.json of one game root) breaks its shape, a limit or a reference (Workflow #373 NAV-6). The Runtime records it at startup and refuses, in preparation, a run that needs the root; check-config lists it; the resource tools share the same check. A broken root never stops the Runtime. Workflow #429 R-11 (since 0.12.36): a game root's optional ui.json, which only actinglab packs and ac_packs read, is checked by the same contract crate; each violation of a refused ui.json is one such warning there, at its json_pointer, and never breaks the root or changes a row. Workflow #407 LOAD-1 (since 0.12.37): a game's loading.json and a pack's loading copy are checked by the same contract crate; actinglab package loading, package bundle --loading and actinglab standard-pack check refuse with it, one issue per violation in details.issues, and with package_id when the issue is a pack's (a pack's coordinate space, a page or target id it declares itself, a stale copy). Workflow #407 LOAD-2 (since 0.12.37): no Runtime component reads loading.json; the pack loader compiles a pack's copy and refuses one that breaks a rule against its pack with this code, with game and package_id from the pack's control, path the file inside the pack (resources/loading.json, or a stray file below resources/loading/) and json_pointer in the copy; Lab and the contained-task admission carry it as the refusal's code. Workflow #444 NOTICES-1 (since 0.12.58): the rules of a bundle's notices directory are stated once by the contract crate (standard_pack_notices); a refusal by them is this code with path the member it names (notices/<path>, the directory notices for its count or its total, bundle.json with package_id for a pack named like it), json_pointer empty, standard_pack_problem one of the notice_ words and, where the rule has a bound, limit_count and count or limit_bytes and actual_bytes. No program checks the directory before NOTICES-2 (the installer's place) and NOTICES-3 (package bundle --notices, standard-pack check, resource verify).",
+      "description": "A standard-pack root file (bundle.json, pages.json, interrupts.json, navigation.json or, Workflow #392 DA-4, display-layout.json of one game root) breaks its shape, a limit or a reference (Workflow #373 NAV-6). The Runtime records it at startup and refuses, in preparation, a run that needs the root; check-config lists it; the resource tools share the same check. A broken root never stops the Runtime. Workflow #429 R-11 (since 0.12.36): a game root's optional ui.json, which only actinglab packs and ac_packs read, is checked by the same contract crate; each violation of a refused ui.json is one such warning there, at its json_pointer, and never breaks the root or changes a row. Workflow #477 PC-1 (since 0.12.68): pack-catalog.json replaced ui.json, and nothing reads ui.json any more (standard_pack_ui_retired); an error of the catalog's business part or of the file as a whole (malformed, game_mismatch, package_not_listed, catalog_duplicate, catalog_pool_undeclared, catalog_out_of_limits) is this code at its json_pointer: actinglab packs gives one warning per error and lists the root as without the file, actinglab standard-pack check and standard-pack catalog refuse with the first, standard-pack build fails its step with each, and the installer's place refuses the bundle (install_command_refused pack_invalid, this code its cause); a defect of the display part is standard_pack_catalog_display_invalid instead. Workflow #477 CV-1 (since 0.12.79): of a version 2 file, also an effect off its form or bounds (malformed, catalog_out_of_limits), a fixed value beside a second value of the run (catalog_value_conflict) and a per-rule part of no rule that runs the package (catalog_rule_unknown); standard-pack catalog refuses a rule whose business part it cannot write (an effect that is no V2 effect, a fixed_value_milli that is no whole number, a limited other than true) with path schedule.json, schedule_invalid at the member. PC-1 fix round 1: standard-pack catalog also refuses a rule of schedule.json that names a pool schedule.json does not declare, when its package is to get a new entry: path schedule.json, catalog_pool_undeclared at the rule's /rules/<i>/<side>/<j>/pool_id. Workflow #407 LOAD-1 (since 0.12.37): a game's loading.json and a pack's loading copy are checked by the same contract crate; actinglab package loading, package bundle --loading and actinglab standard-pack check refuse with it, one issue per violation in details.issues, and with package_id when the issue is a pack's (a pack's coordinate space, a page or target id it declares itself, a stale copy). Workflow #407 LOAD-2 (since 0.12.37): no Runtime component reads loading.json; the pack loader compiles a pack's copy and refuses one that breaks a rule against its pack with this code, with game and package_id from the pack's control, path the file inside the pack (resources/loading.json, or a stray file below resources/loading/) and json_pointer in the copy; Lab and the contained-task admission carry it as the refusal's code. Workflow #444 NOTICES-1 (since 0.12.58): the rules of a bundle's notices directory are stated once by the contract crate (standard_pack_notices); a refusal by them is this code with path the member it names (notices/<path>, the directory notices for its count or its total, bundle.json with package_id for a pack named like it), json_pointer empty, standard_pack_problem one of the notice_ words and, where the rule has a bound, limit_count and count or limit_bytes and actual_bytes. No program checks the directory before NOTICES-2 (the installer's place) and NOTICES-3 (package bundle --notices, standard-pack check, resource verify). Workflow #455 GOALS-PACK-1 (since 0.12.77): goals.json, the game's goal declaration (standard-pack-goals.md, since G-R1), is one of the root files it reports: each problem of a refused file is this code with path the file, a standard_pack_problem of that contract (malformed, game_mismatch or a goal_ word) and its json_pointer; standard-pack check warns with each and checks the root as without the file, package bundle --goals refuses with the first, the bundle step of resource verify and of standard-pack build fails with each, and the installer's place refuses a zip that carries the file and declares a package maximum below 14 with goal_undeclared at its interfaces.json. Workflow #477 CV-2 (since 0.12.80; register section 1.508): the composer, which the Runtime's scheduler workbench and check-config and the tools run alike, refuses a schedule.json whose requires names catalog_business when one of its rules writes a business member (catalog_business_member at it, path schedule.json), and when the root holds no pack-catalog.json (catalog_missing, json_pointer empty), one of version 1 (catalog_version_1 at /schema_version) or one its reader refuses (its first error), path pack-catalog.json; and a refusal at a member a rule took from the catalog, a compiler diagnostic included (schedule_invalid), names the catalog's entry and member (/packs/<e>/<member>, /packs/<e>/rules/<r>/<member>; value for fixed_value_milli), path pack-catalog.json. The workbench records each once per pair of the two files' sha256, and the game keeps its last good rules, the active generation's fragment with the catalog it was composed with. Workflow #463 V1 (since 0.12.61): each problem of the root check of the variables the packages declare (package-variables.md, \"Shared names and the root check\": variable_out_of_limits, variable_conflict, variable_cap_range) is this code with path the declaring package's control.json and its json_pointer; until 0.12.144 actinglab standard-pack check warned with each and checked the root. Since 0.12.145 (D1, the coordinator's ruling of 12-08 on the Lab's gaps) it refuses the root with them, the first as details.outcome and every one in details.issues, each with package_id the declaring package (its fix round 1), so standard-pack adopt, the bundle step of resource verify and of standard-pack build (their failure caused by the first), standard-pack ready (S7 check_refused on each declaring package, root_refused with blocking_package_id on every other), the post check of the installer's place and the rescue module's vision check (refused pack_invalid naming the root, every game's check with it) fail on them; and (D2) the plan of the installer's place refuses, before anything is held or written, a zip whose packs declare a name differently or more than 96 names (install_command_refused pack_invalid, this code its cause with path the pack's control.json below the zip and package_id).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -18052,6 +18217,26 @@
       "common_causes": "A Runtime defect, or a peer of another build.",
       "handling": "Report the defect with the status; the Runtime goes on."
     },
+    "invalid_goal_page_view": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.104",
+      "description": "Workflow #455 RR4b-1 (contracts/runtime-interface.md, \"Goal request kinds\"; runtime-client 15): a GoalPageView request of the wrong form, refused before anything is read: a part whose entry is no entry name or whose ladder names a key, class, column or sub that is empty, longer than 128 bytes or holds a control character; a limit of 0 or above 512; or a cursor that is not the next of a page of this part (its part_sha256 another part's, a records_version on a cursor of options or positions or none on one of records, a digest that is not sha256: and 64 lowercase hex digits; Workflow #455 RR4b-2, runtime-client 16: a set_sha256 on a cursor of records, options or positions or none on one of needs, items or lines), or (the Runtime's own check) whose after passes the rows the part holds. Result: Denied, nothing is answered and nothing is recorded.",
+      "common_causes": "A client defect: a cursor kept from another part, a hand-written cursor, or a limit outside 1 to 512.",
+      "handling": "Send the request again without a cursor (the part's first page) or with the next of the last page of the same part, and a limit of 1 to 512."
+    },
     "request_acquire_player_hold_completed": {
       "category": "success",
       "ladder_class": "none",
@@ -18160,9 +18345,183 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.61",
-      "description": "A completed receipt of an EditGoal request (Workflow #463 V3, runtime-client 9): one value of an application's goal page was set or cleared by its name and the application's session.resource_targets record published as one fact.published (or, replayed, the record already held it); the result names the record's version after the edit and that event. Workflow #378 A4: one success code per request kind.",
+      "description": "A completed receipt of an EditGoal request (Workflow #463 V3, runtime-client 9): one value of an application's goal page was set or cleared by its name and the application's session.resource_targets record published as one fact.published (or, replayed, the record already held it); the result names the record's version after the edit and that event. Workflow #455 RR2 (since 0.12.94): a records entry's records are its session.goal_records record instead, and the version the result names is the page's after the edit, the greater of the two records' sequences. Workflow #378 A4: one success code per request kind.",
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; send the result's version as the next edit's expected_version."
+    },
+    "request_goal_page_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.104",
+      "description": "A completed receipt of a GoalPageView request (Workflow #455 RR4b-1, runtime-client 15): one page of one part of an application's goal page, from the Runtime's memory and fact store: the records of its records entries with each lane's target, raised position, current position or why it is not known and the key's held state (records), a records entry's table with its columns, classes and keys (options), or one ladder's positions (positions); the goal page's version, what the workbench holds of goals.json and goal-tables.json, the rows after the cursor and, when rows remain, the next cursor. Nothing is recorded. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; for the rest of the part send the result's next as the cursor of the same part, and the result's version as the next EditGoal's expected_version."
+    },
+    "request_apply_instance_change_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.131",
+      "description": "A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as the start reads its configuration, differs from the configuration in use in at most one instance's part (its instances[] entry and its policy.facts.instances row), and the result says which instance and how (unchanged, add, remove, change, with the entry's members that differ). With dry_run nothing is recorded and nothing changes. Workflow #513 B1-1b: without it the configuration file itself was read and the one instance it adds is in the running Runtime, held by its first-start pause, its records written and command.validated the receipt's terminal. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
+    "request_display_rule_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.137",
+      "description": "A completed receipt of a DisplayRuleView request (Workflow #392, runtime-client 22): the display layout rule a frame of the instance is judged under, settled as a Lab request's is (the game root's display-layout.json, else the instance's rule, else none), and the frame gate's judgement of a frame of the size asked that shows itself, with the insets a Lab request's frame of the instance takes, for the base asked or else the one coordinate space of the game's packages the task package registry holds as admitted: the kind of its map (identity, scale, translate) or (the coordinator's rulings of 12-05, item 18) the gate's refusal itself, the outcome the gate gives as outcomes serialize (display_map_unresolved with its display_problem, its stage and the frame's and the base's sizes; when no base was asked, base_undeclared for a game with no admitted package and base_not_unique for one whose admitted packages have several coordinate spaces, at stage display_map_build with the frame's size and no base's; item 19: for an instance that declares a device model under a rule on the safe area, the insets its declaration gives the frame at the display's rotation the request states, as a run's frame takes them, or the declaration's refusal, and rotation_unknown at display_map_build with the frame's size when it states none, which does not say a run would be refused). Nothing is recorded and no device is touched. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
+    "request_pool_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.158",
+      "description": "A completed receipt of a PoolView request (POOL-VIEW, runtime-client 23): one row for each pool of the active catalog the application uses, read when the request is answered from the catalog in force, the fact store and the readings of the pools read from rows of a list: the pool's id as the game root's files write it, where its reading comes from (source fact, list_rows or outcome, and fact_key), the reading at the read (a ledger_fact pool's projected by its regeneration rule, a reading above its capacity as read) with observed_at_unix_ms and fresh_until_unix_ms, or why there is none (pending: missing, expired, low_confidence, invalid_value, or not_observable for a pool observed through an outcome), the capacity (capacity.source constant or fact, capacity.fact_key, capacity.value or capacity.pending), the regeneration rule of a pool that regenerates, and the names the game root's files give it, copied as written (valuation_name, valuation_unit, names). When a capacity read from a fact gives no number, a pool that does not regenerate keeps its reading, fresh as that reading alone, and a ledger_fact pool that regenerates has none, its pending the capacity fact's word, as capacity.pending says. The rows are cut past their byte bound and pools_total counts every row. The request itself records and stores nothing (the projection's fact-store synchronization is that of every policy read); the answer alone carries the numbers. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
+    "invalid_contained_task_variable_count": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "Runtime contract validation refused a value (Workflow #463 S3-8, runtime-client 11): a contained task request's variables holds more values than a package can declare variables (16). A client does not build such a request; the Runtime refuses one it receives before reading its package, and nothing runs.",
+      "common_causes": "A request written by hand with more than 16 values; actinglab run start answers more than 16 --variable as --variable not_recognised before anything is sent.",
+      "handling": "Give at most one value per variable the package declares (actinglab package variables --package <dir> lists them)."
+    },
+    "invalid_contained_task_variable_name": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.68",
+      "description": "Runtime contract validation refused a value (Workflow #463 S3-8, runtime-client 11): a contained task request's variables gives a value under a name outside a variable's form (1 to 64 bytes of [a-z][a-z0-9_]*), which no package can declare. A client does not build such a request; the Runtime refuses one it receives before reading its package, and nothing runs.",
+      "common_causes": "A request written by hand with such a name; actinglab run start answers such a --variable as --variable not_recognised before anything is sent.",
+      "handling": "Give each value under the name the package's control.json declares (actinglab package variables --package <dir> lists them)."
+    },
+    "standard_pack_rule_outcome_undeclared": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "outcome_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.106",
+      "description": "A member of a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, and that rule's package package_id does not declare it: its entry task's scheduling_outcome lists no mapping of that key (#503 SPC-1, register section 1.567; contracts/standard-pack-schedule.md \"Outcome keys a rule names\"). The members that name an outcome key are a rule's trigger and feedback_stop (an outcome predicate, through all, any and not), a pool's observation and an activity profile goal's metric (of the kind outcome); every rule is judged, held or not. Every dispatch of such a rule would be refused before it reached the device (policy_run_outcome_declaration_mismatch), by the same comparison. Result: actinglab standard-pack check fails (an error, class usage_validation) with the first such member in rule order and names nothing else; so does package bundle --schedule, which writes no --out, and standard-pack adopt, after the adopted rule's own keys, naming the checkout's schedule.json and writing nothing; the installer's place refuses the bundle in its plan, install_command_refused pack_invalid with this code its cause, before anything is held or written; the Runtime's scheduler workbench records it once per rule when it composes the game (a warning: the generation is activated as before, and the rule's dispatches stay refused) and again only after the rule has been composed without it.",
+      "common_causes": "A package replaced by a newer one that no longer declares one of its outcomes while a rule's stop condition still names it, or a rule written with a key its package never declared.",
+      "handling": "Declare the outcome in the package (a scheduling_outcome mapping of that key in its entry task) or take the key out of the rule's member at json_pointer, then check and place the bundle again."
+    },
+    "standard_pack_rule_maximum_not_opted_in": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "pack_operation_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.108",
+      "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer the rule), held or not, can never run under the scheduler: it does not opt in to the schedule values of its dispatch (its dispatch_parameters is not true), so the evaluation never tells its dispatch spend_bounded, and its package package_id presses a dialog's maximum (its entry task's step pack_operation_id, presses {\"maximum\": true}), which a run presses only where it was told spend_bounded false or has no dispatch; every scheduled run of the rule is refused before it touches the device with contained_task_spend_unbounded_refused (Workflow #506 S4, register section 1.572; contracts/standard-pack-schedule.md \"A maximum press and the opt-in\"). The operation: the comparison of each rule with its package's declaration, one finding per rule. A warning, not a refusal: actinglab standard-pack check lists it among its warnings and checks the root; the Runtime's scheduler workbench records it once per rule when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The package may be meant for direct runs, which press the maximum.",
+      "common_causes": "A take-all purchase package placed under a rule that was written before the rule's opt-in, or a package whose quantity step was changed to the maximum while its rule stayed as it was.",
+      "handling": "If the package is meant to run under the scheduler, write dispatch_parameters true in the rule (and keep anything that bounds the task's spending off it, or the run is refused for that reason); if it is meant for direct runs only, nothing is needed; if a bound applies, record the quantity as presses that read run_cap instead of the maximum."
+    },
+    "standard_pack_rule_stop_uncertain": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "outcome_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.112",
+      "description": "The result: a rule's feedback_stop in a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, held or not, and that rule's package package_id declares the key an uncertain end: its entry task's scheduling_outcome maps it by a mapping with \"uncertain\": true, the end of a select step that passed over names out of its dictionary and found none it wants, so whether a wanted one was there is not known (Workflow #482 K1-C; contracts/standard-pack-schedule.md \"Outcome keys a rule names\"). A rule that stopped on it would stop for the day on a run that does not know; a trigger, a pool's observation and a goal's metric may name the key. The operation: the policy crate's one comparison of the stops with the package's uncertain keys (uncertain_stop_outcome_keys), after the comparison with the declared keys, through all, any and not alike. actinglab standard-pack check fails (an error, class usage_validation) with the first such stop in rule order and names nothing else; so does package bundle --schedule, which writes no --out; standard-pack adopt refuses the adopted rule's own first (path and json_pointer the decision's overrides.feedback_stop where the decision gave it, the checkout's schedule.json as it would be written otherwise), then the first of the tree, naming the checkout's schedule.json, and writes nothing; the installer's place refuses the bundle in its plan, install_command_refused pack_invalid with this code its cause, before anything is held or written. The Runtime's workbench and dispatch do not judge it.",
+      "common_causes": "A rule written to stop for the day on every end of its package, the uncertain end among them, or a package whose mapping was marked uncertain while a rule's stop condition still names its key.",
+      "handling": "Take the key out of the rule's feedback_stop at json_pointer (a later run, which may read the list whole, decides the day), or, if the end is not uncertain, drop \"uncertain\" from the package's mapping; then check and place the bundle again."
     }
   },
   "locations": {
@@ -18450,9 +18809,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record agent response."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind RecordAgentResponse. Was: an operation several owners name with one meaning (contract-owned, A2a D3): record agent response."
     },
     "record_approval_decision": {
       "owner": "contract",
@@ -18538,9 +18898,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): resume agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind ResumeAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): resume agent session."
     },
     "resume_scheduling": {
       "owner": "contract",
@@ -18578,9 +18939,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): start agent session."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind StartAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): start agent session."
     },
     "subscribe_runtime_events": {
       "owner": "contract",

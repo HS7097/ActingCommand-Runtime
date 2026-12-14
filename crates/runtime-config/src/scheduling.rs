@@ -63,6 +63,19 @@
 //! `1800000`), the longest time a task of a member of a device group of several waits in its
 //! device's queue when its task declares no `max_queue_wait_ms`; read by the host at every policy
 //! cycle of a host with a device of several. No per-instance form.
+//! Workflow #463 U1b (`contracts/policy-suspension.md`, "A failure that pauses at its first
+//! occurrence"; `actingd-config` revision 33): `suspension.break_in_runs` (`1..=4294967295`,
+//! default `20`) and `suspension.break_in_ms` (default `604800000`), how long a pair's break-in of
+//! one package content lasts at least; read by the host before each scheduled run executes. No
+//! per-instance form.
+//! Workflow #489 AVAIL-1 (`contracts/scheduling/README.md`, "An unavailable instance is probed
+//! again"; `actingd-config` revision 35): `unavailable_probe.first_interval_ms`
+//! (`10000..=86400000`, default `60000`), `unavailable_probe.factor` (`1..=16`, default `2`),
+//! `unavailable_probe.max_interval_ms` (`10000..=86400000`, default `1800000`) and
+//! `unavailable_probe.attention_after_ms` (`60000..=604800000`, default `3600000`): when an
+//! instance its device self-check made unavailable is probed again, at growing intervals up to the
+//! cap, and after how long its unavailability is brought to a person's attention; read by the host
+//! at every lease sweep tick while such an instance exists. No per-instance form.
 //! BX-1 (Workflow #429, register §1.273, since 0.12.39): a blackout entry's parser and shape as a
 //! client surface ([`BlackoutListKey`], [`BlackoutEntry::parse`], [`BlackoutEntry::parse_list`],
 //! [`BlackoutEntry::to_json`], [`BlackoutEntry::list_json`]): the console builds and checks the
@@ -180,6 +193,13 @@ pub const FACT_REFRESH_OVERDUE_MS: &str = "scheduling.fact_refresh.overdue_ms";
 /// package's content hash by the suspension lift checks.
 pub const SUSPENSION_LIFT_CHECK_MIN_INTERVAL_MS: &str =
     "scheduling.suspension.lift_check_min_interval_ms";
+/// Workflow #463 U1b (`actingd-config` revision 33; `contracts/policy-suspension.md`, "A failure
+/// that pauses at its first occurrence"): the settled runs of one package content a pair's
+/// break-in lasts at least.
+pub const SUSPENSION_BREAK_IN_RUNS: &str = "scheduling.suspension.break_in_runs";
+/// Workflow #463 U1b: how long, in milliseconds since the first of those runs settled, a pair's
+/// break-in lasts at least.
+pub const SUSPENSION_BREAK_IN_MS: &str = "scheduling.suspension.break_in_ms";
 
 /// Workflow #386 SR-3 (§2.4 item 2): whether `check-config` admits every package of
 /// `policy.procedure_manifest` with this Runtime's kernel.
@@ -237,6 +257,20 @@ pub const DEVICE_GROUP_SWITCH_FAILURE_COOLDOWN_MS: &str =
 /// several waits in its device's queue when its task declares no `max_queue_wait_ms`. It names no
 /// application and has no per-instance form.
 pub const DEVICE_GROUP_MAX_QUEUE_WAIT_MS: &str = "scheduling.device_group.max_queue_wait_ms";
+/// Workflow #489 AVAIL-1 (`actingd-config` revision 35; `contracts/scheduling/README.md`, "An
+/// unavailable instance is probed again"): how long, in milliseconds, after an instance its device
+/// self-check made unavailable the Runtime probes it the first time (its device self-check only).
+pub const UNAVAILABLE_PROBE_FIRST_INTERVAL_MS: &str =
+    "scheduling.unavailable_probe.first_interval_ms";
+/// Workflow #489 AVAIL-1: what each interval between two probes is multiplied by for the next one
+/// (`1`: every interval is the first).
+pub const UNAVAILABLE_PROBE_FACTOR: &str = "scheduling.unavailable_probe.factor";
+/// Workflow #489 AVAIL-1: the longest interval between two probes, in milliseconds.
+pub const UNAVAILABLE_PROBE_MAX_INTERVAL_MS: &str = "scheduling.unavailable_probe.max_interval_ms";
+/// Workflow #489 AVAIL-1: how long, in milliseconds, an instance stays unavailable by its device
+/// self-check before the Runtime brings it to a person's attention, once.
+pub const UNAVAILABLE_PROBE_ATTENTION_AFTER_MS: &str =
+    "scheduling.unavailable_probe.attention_after_ms";
 /// #428 SCHED-C1e (register §1.299 SC1-12; `actingd-config` revision 28;
 /// `contracts/scheduling/README.md`, "Lines for one instance"): the member of an instance's own
 /// pool lines (`instance.<instance id>.scheduling.pool_lines`; in the file the
@@ -390,6 +424,11 @@ pub struct SchedulingFile {
     // denies unknown fields; a file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_group: Option<DeviceGroupFile>,
+    // Interface anchor `actingd-config` revision 35 (contracts/component-interfaces.md; Workflow
+    // #489 AVAIL-1): a Runtime before AVAIL-1 refuses a file that names it, because the section
+    // denies unknown fields; a file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unavailable_probe: Option<UnavailableProbeFile>,
 }
 
 /// Workflow #405: the `scheduling` member of an `instances[]` entry, which holds that instance's
@@ -480,9 +519,14 @@ file_struct!(
     }
 );
 file_struct!(
-    /// Workflow #336 PKG-S3: the suspension lift checks.
+    /// Workflow #336 PKG-S3: the suspension lift checks. Workflow #463 U1b: and the break-in of a
+    /// pair's package content.
     SuspensionFile {
-        lift_check_min_interval_ms
+        lift_check_min_interval_ms,
+        // Interface anchor `actingd-config` revision 33 (contracts/component-interfaces.md;
+        // Workflow #463 U1b).
+        break_in_runs,
+        break_in_ms,
     }
 );
 file_struct!(
@@ -555,6 +599,16 @@ file_struct!(
         // Workflow #437 ORD-1c): a Runtime before ORD-1c refuses a file that names it, because the
         // member denies unknown fields; a file that does not name it keeps its revision.
         max_queue_wait_ms,
+    }
+);
+file_struct!(
+    /// Workflow #489 AVAIL-1: the probes of an instance its device self-check made unavailable,
+    /// and when that is brought to a person's attention.
+    UnavailableProbeFile {
+        first_interval_ms,
+        factor,
+        max_interval_ms,
+        attention_after_ms,
     }
 );
 
@@ -641,6 +695,35 @@ pub(crate) const MAX_QUEUE_WAIT_RANGE: KeyRange = KeyRange::Integer {
     min: 60_000,
     max: 86_400_000,
 };
+/// Workflow #463 U1b: the settled runs a break-in lasts at least, one or more: the first settled
+/// run of a content starts it. A range, not a threshold.
+pub(crate) const BREAK_IN_RUNS_RANGE: KeyRange = KeyRange::Integer {
+    min: 1,
+    max: MAX_COUNT,
+};
+/// Workflow #489 AVAIL-1: an interval between two probes of an unavailable instance, ten seconds
+/// to a day: never so short that probing keeps the instance's key busy. A range, not a threshold.
+pub(crate) const UNAVAILABLE_PROBE_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 10_000,
+    max: 86_400_000,
+};
+/// Workflow #489 AVAIL-1: what each interval is multiplied by, `1..=16`. A range, not a threshold.
+pub(crate) const UNAVAILABLE_PROBE_FACTOR_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 16 };
+/// Workflow #489 AVAIL-1: how long an instance stays unavailable before a person is told, one
+/// minute to one week. A range, not a threshold.
+pub(crate) const UNAVAILABLE_PROBE_ATTENTION_RANGE: KeyRange = KeyRange::Integer {
+    min: 60_000,
+    max: 604_800_000,
+};
+
+/// Workflow #489 AVAIL-1: a key of the probes of an unavailable instance, read by the host from the
+/// release that joins `actingd-config` revision 35.
+const fn avail1_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        since: "0.12.76",
+        ..row(name, value_type, range, "AVAIL-1")
+    }
+}
 
 /// Workflow #438 HELD-1: a key of the held records, read by the host from the release that joins
 /// `actingd-config` revision 29.
@@ -918,6 +1001,50 @@ pub(crate) static ROWS: &[KeyRow] = &[
             "ORD-1c",
         )
     },
+    // Workflow #463 U1b (`contracts/policy-suspension.md`, "A failure that pauses at its first
+    // occurrence"): read by the host before each scheduled run executes, so an instruction counts
+    // from the next run.
+    KeyRow {
+        since: "0.12.63",
+        ..row(
+            SUSPENSION_BREAK_IN_RUNS,
+            ValueType::Integer,
+            BREAK_IN_RUNS_RANGE,
+            "U1b",
+        )
+    },
+    KeyRow {
+        since: "0.12.63",
+        ..row(
+            SUSPENSION_BREAK_IN_MS,
+            ValueType::DurationMs,
+            KeyRange::Any,
+            "U1b",
+        )
+    },
+    // Workflow #489 AVAIL-1 (`contracts/scheduling/README.md`, "An unavailable instance is probed
+    // again"): read by the host at every lease sweep tick while an instance is unavailable by its
+    // device self-check, so an instruction applies from the next tick.
+    avail1_row(
+        UNAVAILABLE_PROBE_FIRST_INTERVAL_MS,
+        ValueType::DurationMs,
+        UNAVAILABLE_PROBE_INTERVAL_RANGE,
+    ),
+    avail1_row(
+        UNAVAILABLE_PROBE_FACTOR,
+        ValueType::Integer,
+        UNAVAILABLE_PROBE_FACTOR_RANGE,
+    ),
+    avail1_row(
+        UNAVAILABLE_PROBE_MAX_INTERVAL_MS,
+        ValueType::DurationMs,
+        UNAVAILABLE_PROBE_INTERVAL_RANGE,
+    ),
+    avail1_row(
+        UNAVAILABLE_PROBE_ATTENTION_AFTER_MS,
+        ValueType::DurationMs,
+        UNAVAILABLE_PROBE_ATTENTION_RANGE,
+    ),
 ];
 
 /// A pacing stage a stage key names (the vocabulary `pacing_stage`).
@@ -1113,6 +1240,42 @@ pub struct TaskHeldConfig {
     pub after_ms: u64,
 }
 
+/// Workflow #489 AVAIL-1 (`contracts/scheduling/README.md`, "An unavailable instance is probed
+/// again"): the probes of an instance its device self-check made unavailable, in milliseconds but
+/// the factor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnavailableProbeConfig {
+    /// The wait before the first probe: `10000..=86400000`.
+    pub first_interval_ms: u64,
+    /// What each interval is multiplied by for the next one: `1..=16`.
+    pub factor: u32,
+    /// The longest interval: `10000..=86400000`.
+    pub max_interval_ms: u64,
+    /// How long the instance stays unavailable before a person is told: `60000..=604800000`.
+    pub attention_after_ms: u64,
+}
+
+impl UnavailableProbeConfig {
+    /// The wait before probe number `probe` (the first is 1), counted from when the instance
+    /// became unavailable or the probe before ended: `first_interval_ms`, then each multiplied by
+    /// `factor`, never above `max_interval_ms` (a first interval above the cap is the cap).
+    pub fn interval_ms(&self, probe: u32) -> u64 {
+        let mut interval = self.first_interval_ms.min(self.max_interval_ms);
+        if self.factor <= 1 {
+            return interval;
+        }
+        for _ in 1..probe {
+            if interval >= self.max_interval_ms {
+                break;
+            }
+            interval = interval
+                .saturating_mul(u64::from(self.factor))
+                .min(self.max_interval_ms);
+        }
+        interval
+    }
+}
+
 /// The `scheduling` section in effect, read and checked whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulingConfig {
@@ -1145,6 +1308,8 @@ pub struct SchedulingConfig {
     /// Workflow #437 ORD-1c: the longest time a task of a member of a device group of several waits
     /// in its device's queue when its task declares none, in milliseconds (`60000..=86400000`).
     pub max_queue_wait_ms: u64,
+    /// Workflow #489 AVAIL-1: the probes of an instance its device self-check made unavailable.
+    pub unavailable_probe: UnavailableProbeConfig,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -1731,6 +1896,12 @@ impl SchedulingConfig {
             },
             switch_failure_cooldown_ms: reader.duration(DEVICE_GROUP_SWITCH_FAILURE_COOLDOWN_MS)?,
             max_queue_wait_ms: reader.duration(DEVICE_GROUP_MAX_QUEUE_WAIT_MS)?,
+            unavailable_probe: UnavailableProbeConfig {
+                first_interval_ms: reader.duration(UNAVAILABLE_PROBE_FIRST_INTERVAL_MS)?,
+                factor: reader.count(UNAVAILABLE_PROBE_FACTOR)?,
+                max_interval_ms: reader.duration(UNAVAILABLE_PROBE_MAX_INTERVAL_MS)?,
+                attention_after_ms: reader.duration(UNAVAILABLE_PROBE_ATTENTION_AFTER_MS)?,
+            },
         })
     }
 }
@@ -2294,4 +2465,17 @@ pub(crate) fn lift_check_min_interval_ms(
     value: &dyn Fn(&str) -> Option<FactScalar>,
 ) -> Result<u64, ConfigFailure> {
     Reader { value }.duration(SUSPENSION_LIFT_CHECK_MIN_INTERVAL_MS)
+}
+
+/// Workflow #463 U1b: `scheduling.suspension.break_in_runs` and
+/// `scheduling.suspension.break_in_ms` in effect, read alone (the host reads them before each
+/// scheduled run executes).
+pub(crate) fn break_in(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<(u32, u64), ConfigFailure> {
+    let reader = Reader { value };
+    Ok((
+        reader.count(SUSPENSION_BREAK_IN_RUNS)?,
+        reader.duration(SUSPENSION_BREAK_IN_MS)?,
+    ))
 }

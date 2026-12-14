@@ -7,7 +7,8 @@
 
 #![forbid(unsafe_code)]
 
-mod agent_dispatcher;
+// Workflow #513 A3 (0.12.137): the agent dispatcher (`agent_dispatcher.rs`) is retired; the
+// ledger's `agent.*` records it wrote stay readable as history.
 // Workflow #432 AGT-1a: the message to a registered channel and its body, pure; AGT-2 adds the
 // rules and the guards of the automatic wakes.
 #[allow(
@@ -25,6 +26,8 @@ mod control_gates;
 // Workflow #392 DA-4b-D (Alice's ruling 69): the declared safe areas, read from their directory.
 mod display_safe_area;
 mod emulator_control;
+// Workflow #490 ENTRY-A: the scheduling gate of an instance a run's entry failure blocked.
+mod entry_block;
 mod error;
 mod events;
 mod fact_refresh;
@@ -32,6 +35,18 @@ mod fact_refresh;
 mod fact_refresh_transitions;
 mod fact_store;
 mod failure_identity;
+// #503 PACE: a pair whose scheduled runs keep failing waits between its dispatches.
+mod failure_pacing;
+// Workflow #455 RR3: what an instance's stored records still need, computed before each
+// evaluation, pure.
+mod goal_needs;
+// Workflow #455 RR4b-1: the goal page in pages, its rows and its cut, pure.
+mod goal_page;
+// Workflow #455 RR4b-2 with RR4b-L: the goal page's parts `needs`, `items` and `lines`, pure.
+mod goal_page_needs;
+// Workflow #455 RR2: the instance fact `session.goal_records`, a records entry's stored records,
+// read and composed, pure.
+mod goal_records;
 // Workflow #463 V3: what the goal page's two requests decide, pure.
 mod goals;
 mod host;
@@ -39,6 +54,8 @@ mod host;
 mod idle_action;
 mod ipc;
 mod ledger_maintenance;
+// MAINT-HOLD: the instance fact `health.application.maintenance` and the deferral it gives.
+mod maintenance;
 mod monitor;
 pub use ledger_maintenance::{
     LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceReceipt,
@@ -54,9 +71,13 @@ pub use pack_admission::pack_admission_notes;
 mod pack_schedule;
 mod performance;
 mod performance_control;
+// #479 PERSON: the instance fact `health.application.person_required` and the hold it gives.
+mod person_required;
 mod planning;
 mod policy_control;
 mod policy_host;
+// #455 P2: the reading of a pool read from rows of a list, computed before each evaluation.
+mod pool_list_rows;
 mod procedure_manifest;
 mod project_interface;
 mod proposal;
@@ -112,7 +133,6 @@ pub use actingcommand_scheduler::SchedulerConfig;
 // Workflow #383 AO-1: actingd's side of the ledger's write path (`contracts/ledger-observer.md`
 // §9.2 step 4).
 pub use actingcommand_ledger::LedgerFailureSink;
-pub use agent_dispatcher::AgentDispatcherConfig;
 pub use catalog_plan::{
     CatalogApprovalPlan, CatalogTransitionPlan, CatalogTransitionPlanKind, CatalogTransitionRequest,
 };
@@ -132,10 +152,11 @@ pub use planning::MaintenanceLedgerQuery;
 pub use policy_control::PolicyExecutionInput;
 pub use policy_host::{
     CatalogGeneration, CatalogPreview, CatalogPreviewPhases, CatalogPreviewRequest,
-    PolicyAdmissionContext, PolicyCadence, PolicyCycle, PolicyDispatchAdmission,
-    PolicyEvaluationCost, PolicyEvaluationExecution, PolicyEvaluationMeasurement,
-    PolicyRecomputeDirective, PolicyRecomputeKind, PolicyRecomputeReason, PolicyRunContext,
-    PolicyTrigger, preview_policy_catalog_transition,
+    ClockSlotPreviewCost, PolicyAdmissionContext, PolicyCadence, PolicyCycle, PolicyCycleStretches,
+    PolicyDispatchAdmission, PolicyEvaluationCost, PolicyEvaluationExecution,
+    PolicyEvaluationMeasurement, PolicyRecomputeDirective, PolicyRecomputeKind,
+    PolicyRecomputeReason, PolicyRunContext, PolicyTrigger, SetupCall, SetupCallTimes,
+    preview_policy_catalog_transition,
 };
 pub use procedure_manifest::{ProcedureBinding, ProcedureManifest};
 pub use provider::*;

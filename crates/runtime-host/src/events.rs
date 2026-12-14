@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::{HostCode, HostLocation};
+use crate::error::spelled;
 use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult};
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::codes::{SanitizationCode, SharedCode};
+use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
     ActionId, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft,
     EventSeverity, EventSource, IdentifierIssuer, InstanceId, LeaseId, LeaseToken, OriginModule,
@@ -145,9 +147,18 @@ impl RuntimeEvents {
         payload: impl Into<EventPayloadDraft>,
     ) -> RuntimeHostResult<EventDraft> {
         let event_id = self.issuer.mint_event_id().map_err(|_| id_error())?;
+        let timestamp_unix_ms = self.timestamp_unix_ms()?;
+        // REC-CONTENT (the coordinator's revision of 12-10, W7), tests only: the one draft a test
+        // armed on this thread takes the time 0, as a clock that gave 0 would give it.
+        #[cfg(test)]
+        let timestamp_unix_ms = if ZERO_NEXT_DRAFT_TIME_FOR_TEST.with(|zero| zero.replace(false)) {
+            0
+        } else {
+            timestamp_unix_ms
+        };
         Ok(EventDraft::new(
             event_id,
-            self.timestamp_unix_ms()?,
+            timestamp_unix_ms,
             severity,
             EventOrigin::new(source, module, actor),
             links,
@@ -173,12 +184,82 @@ impl RuntimeEvents {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// REC-CONTENT (the coordinator's revision of 12-10, W7), tests only: the next draft made on
+    /// this thread takes the time 0. Only that one draft, and only on the thread that armed it, so
+    /// no other thread's draft (the sweep's, a sampler's) meets the zero.
+    static ZERO_NEXT_DRAFT_TIME_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// REC-CONTENT (revision W7), tests only: the next draft made on the calling thread takes the time
+/// 0 ([`RuntimeEvents::draft`]).
+#[cfg(test)]
+pub(crate) fn zero_next_draft_time_on_this_thread_for_test() {
+    ZERO_NEXT_DRAFT_TIME_FOR_TEST.with(|zero| zero.set(true));
+}
+
 /// The operation every `RuntimeEvents::sanitize` failure carries.
 pub(crate) const SANITIZE_RUNTIME_EVENT: HostLocation = HostLocation::SanitizeRuntimeEvent;
 
 /// True when `error` is a draft rejected by contract sanitization.
 pub(crate) fn is_sanitization_failure(error: &RuntimeHostError) -> bool {
     error.operation() == SANITIZE_RUNTIME_EVENT.as_str()
+}
+
+/// REC-CONTENT (the coordinator's ruling of 12-10, C2; `contracts/runtime-outcomes.md`, "A breach
+/// of one run's own account"): the codes of the ledger's content check (`SanitizationError`) that
+/// say something other than what the refused record itself holds. A record a run appends whose
+/// draft the check refuses with one of them stays the Runtime's failure; every other refusal of the
+/// check is the record's own content ([`record_content_refusal`]). The judgement goes by this
+/// table, not by a list of the codes a record was seen refused with: a code missing here ends a run
+/// where a Runtime failure was meant, and a Runtime that can no longer write still stops on the
+/// run's breach warning. Each, and why:
+/// - `fingerprinter_failed`: the fingerprinter failed (the input path uses it for a lock it could
+///   not take too), not a value of the record;
+/// - `invalid_fingerprint`: the fingerprinter's product, or a fingerprint made before and kept,
+///   not a value the record's writer gave;
+/// - `artifact_id_issuance_failed`: the identifier issuer of the artifact store;
+/// - `artifact_verification_failed`: stored bytes that do not match their reference (the store);
+/// - `invalid_artifact_byte_count`: the artifact store's issue of an artifact's bytes, never a
+///   record's draft;
+/// - `invalid_event_query_instance_filter`, `invalid_event_query_event_type_filter`,
+///   `invalid_event_query_fact_key_filter`, `invalid_event_query_policy_task_prefix_filter`: a
+///   query of the ledger, not a record;
+/// - `policy_runtime_budget_exceeded`: no refusal at all, the failure code a policy records for a
+///   run over its runtime budget;
+/// - `invalid_timestamp` (the shared family, which the check also answers with): the clock gave
+///   the draft 0.
+///
+/// The check answers with codes of two families besides its own (revision W8): the shared one (the
+/// capture summary's checks among them) and the runtime contract's (an event query's bounds among
+/// them). Each of them but `invalid_timestamp` is taken for the record's content; the table's
+/// tripwire (`rec_content_9`) pins `SanitizationCode` alone, as no list of those other answers is
+/// at hand here.
+pub(crate) const NOT_RECORD_CONTENT: [Code; 11] = [
+    SanitizationCode::FingerprinterFailed.code(),
+    SanitizationCode::InvalidFingerprint.code(),
+    SanitizationCode::ArtifactIdIssuanceFailed.code(),
+    SanitizationCode::ArtifactVerificationFailed.code(),
+    SanitizationCode::InvalidArtifactByteCount.code(),
+    SanitizationCode::InvalidEventQueryInstanceFilter.code(),
+    SanitizationCode::InvalidEventQueryEventTypeFilter.code(),
+    SanitizationCode::InvalidEventQueryFactKeyFilter.code(),
+    SanitizationCode::InvalidEventQueryPolicyTaskPrefixFilter.code(),
+    SanitizationCode::PolicyRuntimeBudgetExceeded.code(),
+    SharedCode::InvalidTimestamp.code(),
+];
+
+/// REC-CONTENT (C1, C2): the check's own code when `error` is a draft the ledger's content check
+/// refused for what the record itself holds ([`is_sanitization_failure`], its code not in
+/// [`NOT_RECORD_CONTENT`]); `None` for every other failure: a draft not made (an identifier, the
+/// clock), refused for what is not its content, or anything after the draft.
+pub(crate) fn record_content_refusal(error: &RuntimeHostError) -> Option<Code> {
+    if !is_sanitization_failure(error) || spelled(error.code(), &NOT_RECORD_CONTENT) {
+        return None;
+    }
+    Code::relayed(error.code())
 }
 
 fn id_error() -> RuntimeHostError {

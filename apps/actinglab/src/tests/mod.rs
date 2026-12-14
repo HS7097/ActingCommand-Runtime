@@ -78,6 +78,18 @@ mod gate_386_rlt;
 // game root's display declaration.
 #[path = "gate_392_da4.rs"]
 mod gate_392_da4;
+// Workflow #392 DA-5cd: offline recognition takes a scene that is a pure scale of its package; a
+// recording is refused on a display that is not the base size.
+#[path = "gate_392_da5cd.rs"]
+mod gate_392_da5cd;
+// Workflow #392 DA-L0: `layout probe` says where each template mark of a page went on a saved frame
+// of the base's ratio or wider; its CLI and MCP faces answer alike.
+#[path = "gate_392_dal0.rs"]
+mod gate_392_dal0;
+// #463 SEL-F, Addendum 1: `package fix-select` is a row beside `package edit`, offline, on the
+// command line and the MCP face, and a refused conversion writes nothing.
+#[path = "gate_463_self.rs"]
+mod gate_463_self;
 // Workflow #407 LOAD-2: `package check` answers a pack's loading set, and `resource validate`
 // reads `loading.json` and a pack's loading copy.
 #[path = "gate_load2.rs"]
@@ -182,6 +194,48 @@ mod gate_449_rec_arch;
 // `--record`.
 #[path = "gate_463_l1.rs"]
 mod gate_463_l1;
+// #463 S1-1: `tap`, `swipe` and `long-tap --record` refuse a dry run, and `--after-ms` needs
+// `--record`.
+#[path = "gate_463_s11.rs"]
+mod gate_463_s11;
+// #463 S1-2: the flags of the captures after a recorded press need `--record`.
+#[path = "gate_463_s12.rs"]
+mod gate_463_s12;
+// #463 S1-3: an application operation in the middle of a business is the open step's effect with
+// the screens before and after it; the entry launch is as before.
+#[path = "gate_463_s13.rs"]
+mod gate_463_s13;
+// #463 S1-7: a recording holds its instance: `record start` pauses its scheduling with a reason of
+// its own, and the end of the recording resumes only that pause.
+#[path = "gate_463_s17.rs"]
+mod gate_463_s17;
+// #480 PG-2c: the Lab's `pause` row sends a person's pause (`stand`) and answers the receipt's cause;
+// a recording's hold sends `quiet_or_lift`.
+#[path = "gate_480_pg2c.rs"]
+mod gate_480_pg2c;
+// #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
+#[path = "gate_480_pg2d.rs"]
+mod gate_480_pg2d;
+// #463 S1-8: without the variable, an installed actinglab reaches its installation's state root,
+// and `record start` holds its instance there.
+#[path = "gate_463_s18.rs"]
+mod gate_463_s18;
+// #463 S2-13: `record frames` refuses on its command line a number it cannot read, and makes no
+// session directory.
+#[path = "gate_463_s213.rs"]
+mod gate_463_s213;
+// #463 PRIV-3 fix round 1: the command line refuses a destination that is neither `local` nor
+// `public`.
+#[path = "gate_463_priv3_cli.rs"]
+mod gate_463_priv3_cli;
+// #463 S2-1b: `record ready` takes the package's game, server and locale as `record stop` takes
+// them and, in an installation, the instance's game and server from its configuration.
+#[path = "gate_463_s21b.rs"]
+mod gate_463_s21b;
+// #463 S2-2 fix round 1: `record review` refuses a dry run that would write its previews before
+// the recording is read, and reads the package's game, server and locale as `record ready` does.
+#[path = "gate_463_s22.rs"]
+mod gate_463_s22;
 // Workflow #464 P2: `standard-pack build` builds a game's standard pack from one commit on the
 // steps of `resource verify`, whose report is as before.
 #[path = "gate_464_p2.rs"]
@@ -190,6 +244,221 @@ mod gate_464_p2;
 // those words is gone.
 #[path = "gate_467_rpt1.rs"]
 mod gate_467_rpt1;
+// Workflow #463 S3-4: `standard-pack adopt` refuses a held decision's flags beside `--decide`, and
+// its reference without its reason, before anything is read.
+#[path = "gate_463_s34.rs"]
+mod gate_463_s34;
+// #463 S3-7: `standard-pack build` answers the readiness of the installed root it kept and the
+// command line of the placement's plan; `build.json` does not change.
+#[path = "gate_463_s37.rs"]
+mod gate_463_s37;
+// Workflow #463 S3-10: `standard-pack trial` answers only with `--plan`, the plan of a trial, and
+// sends nothing.
+#[path = "gate_463_s310.rs"]
+mod gate_463_s310;
+// Workflow #463 S3-11: without `--plan`, `standard-pack trial` sends its one run, reads its
+// business end and records it; `--collect` reads an end later.
+#[path = "gate_463_s311.rs"]
+mod gate_463_s311;
+// Workflow #463 S3-9: `run start --variable <name>=<json>`, read by the one parser of
+// `--variable`, sends the values in the run's request.
+#[path = "gate_463_s38.rs"]
+mod gate_463_s38;
+// Workflow #482 T: `run start --prerequisite <package_id>=<path>` sends each path, resolved as the
+// package's, in the run's request.
+#[path = "gate_482_t.rs"]
+mod gate_482_t;
+// Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`, on
+// the command line and through `serve --stdio`.
+#[path = "gate_477_pc1.rs"]
+mod gate_477_pc1;
+// Workflow #477 PC-2 fix round 1: `standard-pack catalog --refresh` given twice on the command line
+// and as a list through `serve --stdio --front mcp`, the same id twice refused on both.
+#[path = "gate_477_pc2.rs"]
+mod gate_477_pc2;
+// Workflow #463 KP-1 fix round 1: `package check` and `package bundle` take a pack directory whose
+// `linear_steps` task has a key step.
+#[path = "gate_463_kp1.rs"]
+mod gate_463_kp1;
+// #463 RC-1: the regression case as a Runtime contract: its reader, its offline runner on the
+// kernel's recognition, and `resource regression` over a checkout's cases.
+#[path = "gate_463_rc1.rs"]
+mod gate_463_rc1;
+// #463 RC-2: the case reader reads past the notes of a scene's construction, each named with its
+// place; the expectations stay closed.
+#[path = "gate_463_rc2.rs"]
+mod gate_463_rc2;
+// Workflow #463 S3-15a: `standard-pack status --installation` answers the authorization each pack
+// was enabled under and each pair's suspension and break-in (the rescue module, Windows only).
+#[cfg(windows)]
+#[path = "gate_463_s315.rs"]
+mod gate_463_s315;
+// #463 AC-1: `standard-pack adopt --record-id` takes the recording's regression cases into the
+// checkout, each run first by the one runner, and judges the recording by `record ready`'s one
+// function (S3-17).
+#[path = "gate_463_ac1.rs"]
+mod gate_463_ac1;
+// #463 AD-1: `standard-pack adopt --record-id` reads its recording from `--session-state-dir`, only
+// reading it, and its answer counts the warnings of the root's other packages by code.
+#[path = "gate_463_ad1.rs"]
+mod gate_463_ad1;
+// #398 DB-2: `help <row> --json` answers the parameters of `devices` and `devices bind` as the
+// operation table this build embeds holds them, the call a client makes to learn what this Lab
+// can do (register §1.467).
+#[path = "gate_398_db2.rs"]
+mod gate_398_db2;
+// Workflow #455 GOALS-PACK-1: `resource verify` checks a repository's `goals.json` with the one goal
+// check, carries an accepted one in its zip and declares the revision it needs.
+#[path = "gate_455_goals_pack.rs"]
+mod gate_455_goals_pack;
+// Workflow #455 G-SLx: the revision table counts a pack's variables beside a capability its own
+// `provides` marks irreversible as `package` 23, and nothing else so.
+#[path = "gate_455_gslx.rs"]
+mod gate_455_gslx;
+// Workflow #477 CV-1: the revision table counts a version 2 `pack-catalog.json` as `package` 24 and
+// a version 1 file as 16, and an installer of the earlier range refuses the former at its edge.
+#[path = "gate_477_cv1.rs"]
+mod gate_477_cv1;
+// Workflow #477 LR-1: the revision table counts a `linear_steps` press step's count as `package`
+// 25, and nothing else so.
+#[path = "gate_477_lr1.rs"]
+mod gate_477_lr1;
+// Workflow #455 TK-1: the revision table counts a variable's `given_by` as `package` 26, and an
+// installer of the earlier range refuses such a zip at its edge.
+#[path = "gate_455_tk1.rs"]
+mod gate_455_tk1;
+// Workflow #503 LIST-A: the revision table counts a list reading's `others` as `package` 27, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_503_list_a.rs"]
+mod gate_503_list_a;
+// Workflow #503 LIST-A3: `package list-check` checks a list reading over saved frames, offline,
+// and answers every position it read as JSON and as text, writing nothing.
+#[path = "gate_503_list_a3.rs"]
+mod gate_503_list_a3;
+
+// Workflow #455 RR1: `resource verify` checks, carries and declares a repository's
+// `goal-tables.json` with the one check, `standard-pack check` names a refused one with its
+// pointer, and the revision table counts both goal files as `package` 28.
+#[path = "gate_455_rr1.rs"]
+mod gate_455_rr1;
+// Workflow #503 LIST-B: the revision table counts a layout's picture pool as `package` 29, and
+// `package list-check` answers the mapping's evidence of each kind of position read from pictures.
+#[path = "gate_503_list_b.rs"]
+mod gate_503_list_b;
+// Workflow #503 LIST-C: the revision table counts a scan's `end.require_stationary` as `package`
+// 30, in a select step's scan and a list reading's, in a pack of either mode, and nothing else so.
+#[path = "gate_503_list_c.rs"]
+mod gate_503_list_c;
+// Workflow #503 LIST-D: the revision table counts a candidate layout's `provider_evaluations` as
+// `package` 31, on a layout of either kind, in a pack of either mode, and nothing else so.
+#[path = "gate_503_list_d.rs"]
+mod gate_503_list_d;
+// Workflow #503 NOISE-B: `resource validate` reads a repository root's `goals.json`,
+// `goal-tables.json` and `pack-catalog.json` by their readers, a removal of each is accepted, and
+// `resource verify`'s declarations step takes a diff that changes `goals.json`.
+#[path = "gate_503_noise_b.rs"]
+mod gate_503_noise_b;
+// Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
+// one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
+// that changed between its pages is answered with its warning.
+#[path = "gate_503_factp.rs"]
+mod gate_503_factp;
+// Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
+// nothing else so.
+#[path = "gate_506_s1.rs"]
+mod gate_506_s1;
+// #506 T1: `record reopen --record-id` also takes a stopped recording whose session header a later
+// recording replaced; its header is written `stopped`, never `active`.
+#[path = "gate_506_t1.rs"]
+mod gate_506_t1;
+// Workflow #506 S2: the revision table counts a loop's `reads` in a `linear_steps` pack as
+// `package` 34, and nothing else so.
+#[path = "gate_506_s2.rs"]
+mod gate_506_s2;
+// Workflow #506 S4: the revision table counts a press step's `maximum` in a `linear_steps` pack as
+// `package` 36, and nothing else so.
+#[path = "gate_506_s4.rs"]
+mod gate_506_s4;
+// Workflow #506 S5: the revision table counts a dictionary's `words`, a feature's
+// `integer.dictionary` and `when_seen` of a mark and of a feature's `integer` as `package` 35, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_506_s5.rs"]
+mod gate_506_s5;
+// Workflow #500 SEEK: the revision table counts a scan's `page_order.seek` as `package` 37, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_500_seek.rs"]
+mod gate_500_seek;
+// #517 LOOK: a press and the screen after it, with a small JPEG: its flags, a press that was not
+// sent, the pins of a look that failed, the image's halving and the look folder's bound.
+#[path = "gate_517_look.rs"]
+mod gate_517_look;
+// The drag within a sought page: the revision table counts a seek's `within_page` as `package` 42,
+// in a pack of either mode, and nothing else so.
+#[path = "gate_seek_within.rs"]
+mod gate_seek_within;
+// Workflow #482 K1-S1: the revision table counts a select step's `others` as `package` 38, in a
+// pack of either mode, and nothing else so.
+#[path = "gate_482_k1s.rs"]
+mod gate_482_k1s;
+// Workflow #482 K1-L and 6b: the revision table counts a list reading's `passed_over_fact_key` and
+// `on_unresolved` as `package` 39, in a pack of either mode, and nothing else so.
+#[path = "gate_482_k1l.rs"]
+mod gate_482_k1l;
+// Workflow #482 LOOP-EMPTY: the revision table counts a loop whose select `first` declares
+// `on_empty` as `package` 40, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_482_loop_empty.rs"]
+mod gate_482_loop_empty;
+// Workflow #479 APP-SYS: `resource validate` holds a server's `system_application_ids` to the one
+// check of the member, and the revision table counts a table that writes it as `package` 41.
+#[path = "gate_479_app_sys.rs"]
+mod gate_479_app_sys;
+// #479 TPL-OFFLINE: every offline reading of a saved frame takes an instance's template allowance
+// within its range, judges by it as a run does and names it in its answer; without it every answer
+// is as before.
+#[path = "gate_479_tpl_offline.rs"]
+mod gate_479_tpl_offline;
+// Workflow #392 V5b: every offline reading of a saved frame takes an instance's template variants,
+// reads each template from the first of them that holds its image as a run does and names them in
+// its answer; `package check` says how far a package's variants cover its templates.
+#[path = "gate_392_v5b.rs"]
+mod gate_392_v5b;
+// #479 TPL-LIVE: the forms that judge templates on the Runtime's frames themselves judge under the
+// instance's template allowance in effect, read from the Runtime, and name it above 0.
+#[path = "gate_479_tpl_live.rs"]
+mod gate_479_tpl_live;
+// Workflow #392 DA-2b-C1b: on a translation `observe --capture` hands out its frame at the scale
+// frame's size and names that space; the client forms that evaluate the Runtime's frames
+// themselves are refused under the instance's rule and answer as before without it.
+#[path = "gate_392_da2b_c1b.rs"]
+mod gate_392_da2b_c1b;
+// Workflow #392: the forms that judge the Runtime's frames themselves read each template for the
+// instance's template variants in effect, read from the Runtime with its template allowance.
+#[path = "gate_392_lab_live_v.rs"]
+mod gate_392_lab_live_v;
+// Workflow #392: of a Runtime that declares `runtime-client` 22 those forms judge each frame set
+// by the Runtime's answer (`DisplayRuleView`); of one that declares less as before.
+#[path = "gate_392_lab_live_rule.rs"]
+mod gate_392_lab_live_rule;
+// The coordinator's rulings of 12-08, B: a regression case's `template_variants`, read for by the
+// runner as a run of such an instance reads, a name the package holds no image under refused.
+#[path = "gate_lab_gaps_b.rs"]
+mod gate_lab_gaps_b;
+// OCR-BAND: the revision table counts a shared read's `lines.band_height` as `package` 42, in a
+// pack of either mode, and lines without it as row 21's.
+#[path = "gate_ocr_band.rs"]
+mod gate_ocr_band;
+// LINEAR-IDENTITY: the revision table counts a select step's own `expect_identity` as `package`
+// 43, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_linear_identity.rs"]
+mod gate_linear_identity;
+// LINEAR-AGAIN: the revision table counts a task's `again` as `package` 45, in a `linear_steps`
+// pack, and nothing else so.
+#[path = "gate_linear_again.rs"]
+mod gate_linear_again;
+// READ-LOUD: the revision table counts a list reading's `on_unresolved: warn` and a field list's
+// `on_unresolved` as `package` 46, in a pack of either mode, and nothing else so.
+#[path = "gate_read_loud.rs"]
+mod gate_read_loud;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

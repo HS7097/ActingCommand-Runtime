@@ -417,6 +417,19 @@ pub struct TaskDiagnosticTemplateData {
     /// brightness and contrast of a target that declares `luma_floor`; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub luma: Option<TaskDiagnosticLumaData>,
+    /// Ledger revision 12 (#479 TPL-ALLOW): the allowance the comparison used and how the score
+    /// stood (`threshold`, `allowance`, `neither`), for a target evaluated on the frame of an
+    /// instance whose template allowance is above 0; absent otherwise. `threshold` stays the
+    /// declared one, so a mark that passed only by the allowance (a required mark seen, a
+    /// forbidden mark counted present) tells itself from one that reached its threshold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<crate::TemplateAllowanceEvidence>,
+    /// Ledger revision 13 (Workflow #392 RM-1): how the match was found when it reached its bar
+    /// only on the template's second comparison on a resampled frame, both sides smoothed (σ, the
+    /// factor, and how far the box lies outside its search region); absent otherwise, so a row of
+    /// a comparison that reached its bar the first time, or neither time, keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoothed: Option<crate::TemplateSmoothingEvidence>,
 }
 
 /// Ledger revision 4 (register §1.153 LR-2): the window's mean and its standard deviation over

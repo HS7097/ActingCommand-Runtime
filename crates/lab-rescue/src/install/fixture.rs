@@ -6,20 +6,22 @@
 use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
-    Closed, ConfigSeen, Drained, InstanceSeen, PauseSeen, PlanSeen, Resumed, RuntimeLink,
-    RuntimeSeen,
+    ChangeFailed, Closed, ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen,
+    ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
 use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
-use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
+use actingcommand_runtime_client::ClientCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
@@ -318,6 +320,10 @@ pub(super) struct FakeHost {
     pub(super) crash_after: Cell<Option<usize>>,
     pub(super) crash_between_renames: Cell<Option<usize>>,
     pub(super) crash_before_retire: Cell<bool>,
+    /// Workflow #463 S3-18 fix round 1: stops an `install undo` after it records the step it
+    /// names undone, once (none by default). Workflow #513 B1-H2 fix round 1: or a refused apply
+    /// after it records the swap it names put back.
+    pub(super) crash_after_undone: Cell<Option<usize>>,
     pub(super) stopped: RefCell<Vec<(String, usize)>>,
     pub(super) processes: RefCell<Vec<RunningImage>>,
     /// Workflow #434 LAB-3 fix 1: the process id the host answers as its own (none by default).
@@ -330,7 +336,31 @@ pub(super) struct FakeHost {
     pub(super) on_step: RefCell<Option<Box<dyn Fn(usize)>>>,
     /// Every program run and every step, in order.
     pub(super) log: RefCell<Vec<String>>,
+    /// Workflow #479 INST-H: the line every `acib` run answers (none: it does not start), and the
+    /// arguments of each run, in order.
+    pub(super) acib_line: RefCell<Option<Value>>,
+    pub(super) acib_calls: RefCell<Vec<Vec<String>>>,
+    /// Workflow #479 INST-H fix round 1: the variables each `acib` run was given, by name and value,
+    /// and those it was given without, in order.
+    pub(super) acib_environments: RefCell<AcibEnvironments>,
+    /// Workflow #479 INST-HA: what every `adb devices -l` prints (none: the header alone, no
+    /// device).
+    pub(super) adb_listing: RefCell<Option<String>>,
+    /// Workflow #513 B1-2 fix round 1: taken once just before an operation's `current.json` is
+    /// retired (none by default).
+    pub(super) on_retire: RefCell<Option<OnceHook>>,
+    /// #503 INST-DISK: the bytes free that every read of the state disk answers (`None`: the read
+    /// fails), 1 TiB by default, above any soft line; and the path of each read, in order.
+    pub(super) disk_free: Cell<Option<u64>>,
+    pub(super) disk_reads: RefCell<Vec<PathBuf>>,
+    /// #503 INST-KEEP: while set, every process probe fails as the real one does when its query
+    /// does not answer (`process_probe_failed`); shared, so that a test's step hook can set it
+    /// (unset by default).
+    pub(super) probe_fails: Rc<Cell<bool>>,
 }
+
+/// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
+pub(super) type AcibEnvironments = Vec<(Vec<(String, String)>, Vec<String>)>;
 
 /// How the fake programs answer.
 pub(super) struct Programs {
@@ -350,6 +380,16 @@ pub(super) struct Programs {
     /// replacing the default's member of its name (`standard_packs`, `standard_pack_schedule`;
     /// none by default).
     pub(super) check_config_report: RefCell<BTreeMap<&'static str, Value>>,
+    /// Workflow #429 RB-1: by build (`live`, or a commit), an object whose members replace the
+    /// members of their names in the `report` of that build's check-config when it passes, after
+    /// `check_config_report`'s (none by default).
+    pub(super) check_config_report_of: RefCell<BTreeMap<String, Value>>,
+    /// Workflow #479 INST-H fix round 1: by instruction key, the code a check-config given
+    /// `--instructions <file>` answers for that key's row when the file holds one, as the real one
+    /// answers an instruction a start would not restore (none by default); and each file it was
+    /// given, by path with its content.
+    pub(super) instruction_drops: RefCell<BTreeMap<String, String>>,
+    pub(super) instruction_files: RefCell<Vec<(String, Value)>>,
     /// The ledger head the head read and `events` read.
     pub(super) ledger_head: Cell<u64>,
     /// A build whose reader refuses a read that reaches this sequence (every read also reads
@@ -385,6 +425,9 @@ pub(super) struct Programs {
     /// Workflow #453 S12: the exit code and the line every check-config prints instead of the
     /// default's, when a test sets one (none by default).
     pub(super) check_config_line: RefCell<Option<(i32, Value)>>,
+    /// Workflow #513 B1-2 fix round 1: taken once when a check-config runs, before it answers
+    /// (none by default).
+    pub(super) on_check_config: RefCell<Option<OnceHook>>,
 }
 
 /// The process id of a fake program left running at its deadline.
@@ -406,6 +449,7 @@ impl FakeHost {
             crash_after: Cell::new(None),
             crash_between_renames: Cell::new(None),
             crash_before_retire: Cell::new(false),
+            crash_after_undone: Cell::new(None),
             stopped: RefCell::new(Vec::new()),
             processes: RefCell::new(Vec::new()),
             own_pid: Cell::new(None),
@@ -416,6 +460,9 @@ impl FakeHost {
                 check_config_notes: RefCell::new(Vec::new()),
                 check_config_causes_total: Cell::new(None),
                 check_config_report: RefCell::new(BTreeMap::new()),
+                check_config_report_of: RefCell::new(BTreeMap::new()),
+                instruction_drops: RefCell::new(BTreeMap::new()),
+                instruction_files: RefCell::new(Vec::new()),
                 ledger_head: Cell::new(100),
                 unreadable: RefCell::new(None),
                 verify_exit: Cell::new(0),
@@ -428,10 +475,25 @@ impl FakeHost {
                 run_ms: Cell::new(0),
                 claim: RefCell::new((0, Value::Null)),
                 check_config_line: RefCell::new(None),
+                on_check_config: RefCell::new(None),
             },
             on_step: RefCell::new(None),
             log: RefCell::new(Vec::new()),
+            acib_line: RefCell::new(None),
+            acib_calls: RefCell::new(Vec::new()),
+            acib_environments: RefCell::new(Vec::new()),
+            adb_listing: RefCell::new(None),
+            on_retire: RefCell::new(None),
+            disk_free: Cell::new(Some(1_u64 << 40)),
+            disk_reads: RefCell::new(Vec::new()),
+            probe_fails: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// #503 INST-KEEP fix round 1: sets the clock to `ms`, as a wall clock set back or forward
+    /// does; it moves 1 ms per call from there.
+    pub(super) fn set_clock(&self, ms: u64) {
+        self.clock.set(ms);
     }
 }
 
@@ -507,6 +569,9 @@ impl Host for FakeHost {
     }
 
     fn processes_under(&self, root: &Path) -> Result<Vec<RunningImage>, Outcome> {
+        if self.probe_fails.get() {
+            return Err(Outcome::new(ActingctlCode::ProcessProbeFailed));
+        }
         let mut images = self.processes.borrow().clone();
         // Workflow #421 INST-2: a running fake Runtime is an actingd under the root.
         if self.runtime.running.get() {
@@ -553,6 +618,15 @@ impl Host for FakeHost {
             .deadlines
             .borrow_mut()
             .push((doing.clone(), timeout_ms));
+        // Workflow #513 B1-2 fix round 1: the test's action while a check-config runs.
+        let hook = if name == "actingcommand-actingd.exe" && doing == "check-config" {
+            self.programs.on_check_config.borrow_mut().take()
+        } else {
+            None
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
         if self
             .programs
             .stall
@@ -619,6 +693,56 @@ impl Host for FakeHost {
                         "standard_packs": {"games": []}});
                     for (name, member) in self.programs.check_config_report.borrow().iter() {
                         report[*name] = member.clone();
+                    }
+                    if let Some(Value::Object(members)) =
+                        self.programs.check_config_report_of.borrow().get(&build)
+                    {
+                        for (name, member) in members {
+                            report[name.as_str()] = member.clone();
+                        }
+                    }
+                    // Workflow #479 INST-H fix round 1: `--instructions <file>`: the rows the file
+                    // holds whose key the test drops, by their keys in the report member and,
+                    // with the code why, as note links.
+                    if let Some(at) = words.iter().position(|word| word == "--instructions") {
+                        let file = words.get(at + 1).cloned().unwrap_or_default();
+                        let read = fs::read(&file)
+                            .ok()
+                            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                            .unwrap_or(Value::Null);
+                        let drops = self.programs.instruction_drops.borrow();
+                        let rows = read["rows"].as_array().cloned().unwrap_or_default();
+                        let dropped = rows
+                            .iter()
+                            .filter_map(|row| {
+                                let key = row["config_key"]["value"].as_str()?;
+                                drops.get(key).map(|code| (json!(key), json!(code)))
+                            })
+                            .collect::<Vec<_>>();
+                        let links = dropped
+                            .iter()
+                            .map(|(key, code)| {
+                                json!({"code": code, "category": "warning",
+                                    "relation": "note",
+                                    "values": {"config_key": key}})
+                            })
+                            .collect::<Vec<_>>();
+                        let not_restored = dropped
+                            .iter()
+                            .map(|(key, _)| json!({"config_key": key}))
+                            .collect::<Vec<_>>();
+                        if !links.is_empty() {
+                            let mut causes =
+                                outcome["causes"].as_array().cloned().unwrap_or_default();
+                            causes.extend(links);
+                            outcome["causes"] = Value::Array(causes);
+                        }
+                        report["instructions"] =
+                            json!({"rows": rows.len(), "not_restored": not_restored});
+                        self.programs
+                            .instruction_files
+                            .borrow_mut()
+                            .push((file, read));
                     }
                     ran(
                         0,
@@ -795,8 +919,24 @@ impl Host for FakeHost {
     }
 
     fn before_retire(&self, operation_id: &str) -> Result<(), Outcome> {
+        // Workflow #513 B1-2 fix round 1: the test's action before the retire.
+        let hook = self.on_retire.borrow_mut().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         if self.crash_before_retire.replace(false) {
             self.stopped.borrow_mut().push((operation_id.to_owned(), 0));
+            return Err(crash());
+        }
+        Ok(())
+    }
+
+    fn after_undone(&self, operation_id: &str, step: usize) -> Result<(), Outcome> {
+        if self.crash_after_undone.get() == Some(step) {
+            self.crash_after_undone.set(None);
+            self.stopped
+                .borrow_mut()
+                .push((operation_id.to_owned(), step));
             return Err(crash());
         }
         Ok(())
@@ -825,6 +965,19 @@ impl Host for FakeHost {
 
     fn runtime_working_set_mb(&self, _root: &Path) -> Option<u64> {
         self.working_set_mb.get()
+    }
+
+    /// #503 INST-DISK: [`FakeHost::disk_free`], the path kept in `disk_reads`; a read that fails is
+    /// the OS's "path not found" there.
+    fn state_disk_free(&self, path: &Path) -> Result<u64, Outcome> {
+        self.disk_reads.borrow_mut().push(path.to_path_buf());
+        self.disk_free.get().ok_or_else(|| {
+            Outcome::from_io_error(
+                &std::io::Error::from_raw_os_error(3),
+                actingcommand_contract::outcome::IoOp::Metadata,
+            )
+            .path(path)
+        })
     }
 
     fn detach(&self, arguments: &[String], _directory: &Path, _log: &Path) -> Result<u32, Outcome> {
@@ -894,6 +1047,32 @@ impl Host for FakeHost {
         self.detached.borrow_mut().push(line);
         Ok(9_999)
     }
+
+    /// Workflow #479 INST-H: `acib` answers the line the test set, or does not start.
+    fn run_acib(&self, _program: &Path, call: &AcibCall) -> AcibRun {
+        self.acib_calls.borrow_mut().push(call.arguments.clone());
+        self.acib_environments.borrow_mut().push((
+            call.environment
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+            call.removed.clone(),
+        ));
+        match self.acib_line.borrow().as_ref() {
+            Some(line) => AcibRun::Answered(serde_json::to_vec(line).expect("JSON")),
+            None => AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        }
+    }
+
+    /// Workflow #479 INST-H: adb lists no device; Workflow #479 INST-HA: or what the test set.
+    fn run_adb(&self, _program: &Path) -> AdbRun {
+        AdbRun::Printed(
+            self.adb_listing
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| "List of devices attached\n".to_owned()),
+        )
+    }
 }
 
 /// Workflow #421 INST-2: how one fake start behaves.
@@ -943,12 +1122,34 @@ pub(super) struct FakeRuntime {
     pub(super) unsupported: RefCell<Vec<String>>,
     /// The close does not complete (its wait passes; nothing is killed).
     pub(super) refuse_shutdown: Cell<bool>,
+    /// Workflow #503 SD-1: the refusals the next `request-shutdown`s meet, one per request, in
+    /// order, as the Runtime's receipts carry them (a settling answer, another refusal); none by
+    /// default, so every request is accepted.
+    pub(super) shutdown_refusals: RefCell<VecDeque<Outcome>>,
+    /// Workflow #503 SD-1 fix round 1: the wait each `request-shutdown` was given for the stop
+    /// after it, in order.
+    pub(super) shutdown_waits: RefCell<Vec<u64>>,
     /// INST-2 fix round 1: by alias, the fake time until which the instance has a queued
     /// request (its status shows one, and its pause is refused); every batch of pauses asked
     /// at once; the next pauses that fail as the Runtime refusing them (by alias).
     pub(super) queued_until: RefCell<BTreeMap<String, u64>>,
     pub(super) batches: RefCell<Vec<Vec<String>>>,
     pub(super) refuse_pause: RefCell<Vec<String>>,
+    /// #480 PG-2c fix round 2 (item 2): the aliases whose next pause the Runtime answers Completed
+    /// before the instance is quiet (`scheduling_pause_standing`, `paused`, `lease`), as it answers
+    /// a person's pause: the instance is paused with the reason and stays paused, and the module's
+    /// client takes it as `quiet_hold` does (`scheduling_hold_not_quiet`).
+    pub(super) unquiet_pause: RefCell<Vec<String>>,
+    /// HOLD-WAIT: by alias, the runs still in flight on the instance at the end of a tool's hold's
+    /// time (none by default): every pause of that instance fails as the Runtime fails such a hold
+    /// (`scheduling_pause_drain_incomplete`, `count` these runs), the Runtime having lifted it, so
+    /// the instance shows no pause after it; the runs go on, which nothing here models. Fix round 1
+    /// (X1): such a pause answers when the Runtime does, at the end of the drain it asked for and
+    /// the grace (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`), the fake clock moved on by both.
+    pub(super) incomplete_pause: RefCell<BTreeMap<String, u32>>,
+    /// HOLD-WAIT fix round 1 (X1): every instance pause asked, in order: its alias, the fake time it
+    /// was asked at and the drain it asked for.
+    pub(super) pause_drains: RefCell<Vec<(String, u64, u64)>>,
     /// The Runtime goes away right after it answered readiness (its process died).
     pub(super) dies_after_ready: Cell<bool>,
     /// The `StartReport` read fails (not as an older build's: the connection failed).
@@ -985,6 +1186,110 @@ pub(super) struct FakeRuntime {
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
     pub(super) holds_at_release: RefCell<Vec<String>>,
+    /// Workflow #513 B1-2: the root whose files `ApplyInstanceChange` reads (none by default: every
+    /// one is refused `unsupported_change`, as by a Runtime that applies no change), how the next
+    /// ones are answered, one per request in order (none left: [`FakeChange::Judged`] with nothing
+    /// skipped), and the `config_sha256` of the `config.selection` the configuration facts carry
+    /// (none by default: no such fact).
+    pub(super) change_root: RefCell<Option<PathBuf>>,
+    pub(super) changes: RefCell<VecDeque<FakeChange>>,
+    pub(super) selection: RefCell<Option<String>>,
+    /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
+    /// id (none by default), and whether an apply that registers its instance records its link
+    /// `unwatched` (a handset whose watch could not start; unset by default).
+    pub(super) links: RefCell<BTreeMap<String, String>>,
+    pub(super) unwatches_added: Cell<bool>,
+    /// Workflow #513 B1-3b: the instance id of each alias, which a removal's answer names (none by
+    /// default: the answer names no id), and the aliases whose pause row the fact snapshot's held
+    /// pauses keep though no registered instance shows it (a removal that left its row; none by
+    /// default).
+    pub(super) instance_ids: RefCell<BTreeMap<String, String>>,
+    pub(super) kept_pause_rows: RefCell<Vec<String>>,
+    /// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): by alias, how long (fake ms) a run
+    /// holds the instance's lease from the first resume asked of it (a run that took the instance
+    /// between a placement's checks and its release; none by default), and by alias the fake time
+    /// until which a lease is held. While one is, the status shows `lease_active`, and a resume is
+    /// refused `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed
+    /// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS` on the fake clock), as the Runtime refuses it.
+    pub(super) leased_at_resume: RefCell<BTreeMap<String, u64>>,
+    pub(super) leased_until: RefCell<BTreeMap<String, u64>>,
+    /// C3 fix round 1 (the review's S1, the shape of 12-08): by alias, how long (fake ms) from the
+    /// first resume asked of it the device the instance shares is held by another instance's run
+    /// (none by default), and by alias the fake time until which it is. Every resume of it is
+    /// refused `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed, as for
+    /// a lease. INSTALL-BUSY (the coordinator's HR4 of 12-14): while the device is held the
+    /// instance's status shows the lease, as the real Runtime's does (it reads the active lease by
+    /// the device's key, so every member of a device group shows it); a status read before the
+    /// first resume shows none (the run took the device between that read and the resume).
+    pub(super) device_held_at_resume: RefCell<BTreeMap<String, u64>>,
+    pub(super) device_held_until: RefCell<BTreeMap<String, u64>>,
+    /// C3 fix round 1 (the review's S3): the Runtime goes away (its process died) right after it
+    /// refused this many resumes in all (none by default).
+    pub(super) gone_after_refused: Cell<Option<usize>>,
+    /// INSTALL-BUSY: the aliases whose next resume a running Runtime refuses otherwise than for a
+    /// busy device (Denied `scheduling_pause_revision_mismatch`: another hand changed the pause
+    /// between the release's status read and its resume; none by default), and those whose next
+    /// resume gets no receipt back (the connection lost before it; the Runtime runs on), each once.
+    pub(super) refuse_resume: RefCell<Vec<String>>,
+    pub(super) unanswered_resume: RefCell<Vec<String>>,
+}
+
+/// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
+/// after it. Workflow #513 B1-3b: of a removal, `Registration` leaves the instance registered (and
+/// held), `Hold` takes it out but leaves its pause row in the held pauses' fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Skip {
+    Nothing,
+    /// The instance is not registered.
+    Registration,
+    /// The instance is registered and not held.
+    Hold,
+    /// `config.selection` keeps the file before.
+    Selection,
+}
+
+/// Workflow #513 B1-2: how the fake Runtime answers one `ApplyInstanceChange`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FakeChange {
+    /// As the Runtime judges it: the file the request names (a dry run's part, else the root's
+    /// configuration file) must hold the request's hash (else Denied `config_changed`); its last
+    /// entry of `instances` is the instance added (one registered already: `unsupported_change`).
+    /// An apply registers it, holds it with `instance.added` and records the file as
+    /// `config.selection`, but what the [`Skip`] names.
+    Judged(Skip),
+    /// Denied `instance_change_refused` with this `instance_change_problem`.
+    Refused(&'static str),
+    /// The apply takes effect as judged, then the answer is Denied with this problem (a Runtime that
+    /// came up on the new file answers an apply of no change so).
+    AppliedThenRefused(&'static str),
+    /// No answer settles the request (the connection fails after it was sent); with `applied` the
+    /// apply took effect first.
+    Lost { applied: bool },
+    /// Fix round 1: a Runtime that does not know the request (the client's
+    /// `runtime_operation_unsupported`: the connection dropped before the receipt, the same owner
+    /// answering again).
+    Unsupported,
+    /// Fix round 1: Denied with this problem, and the Runtime is gone right after it (it stopped).
+    RefusedThenGone(&'static str),
+    /// Fix round 1: another hand rewrites the root's configuration file (one more line end), then
+    /// the answer is Denied with this problem.
+    ReplacedThenRefused(&'static str),
+}
+
+/// Fix round 1: a test's action, taken once where the fake calls it.
+pub(super) type OnceHook = Box<dyn Fn()>;
+
+/// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
+/// as the module's client receives it.
+fn change_refused(problem: &str) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "instance_change_refused",
+        "category": "error",
+        "values": {"instance_change_problem": problem},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
 }
 
 impl FakeRuntime {
@@ -1009,9 +1314,14 @@ impl FakeRuntime {
             report_patch: RefCell::new(BTreeMap::new()),
             unsupported: RefCell::new(Vec::new()),
             refuse_shutdown: Cell::new(false),
+            shutdown_refusals: RefCell::new(VecDeque::new()),
+            shutdown_waits: RefCell::new(Vec::new()),
             queued_until: RefCell::new(BTreeMap::new()),
             batches: RefCell::new(Vec::new()),
             refuse_pause: RefCell::new(Vec::new()),
+            unquiet_pause: RefCell::new(Vec::new()),
+            incomplete_pause: RefCell::new(BTreeMap::new()),
+            pause_drains: RefCell::new(Vec::new()),
             dies_after_ready: Cell::new(false),
             report_fails: Cell::new(false),
             calls: RefCell::new(Vec::new()),
@@ -1026,6 +1336,20 @@ impl FakeRuntime {
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
             holds_at_release: RefCell::new(Vec::new()),
+            change_root: RefCell::new(None),
+            changes: RefCell::new(VecDeque::new()),
+            selection: RefCell::new(None),
+            links: RefCell::new(BTreeMap::new()),
+            unwatches_added: Cell::new(false),
+            instance_ids: RefCell::new(BTreeMap::new()),
+            kept_pause_rows: RefCell::new(Vec::new()),
+            leased_at_resume: RefCell::new(BTreeMap::new()),
+            leased_until: RefCell::new(BTreeMap::new()),
+            device_held_at_resume: RefCell::new(BTreeMap::new()),
+            device_held_until: RefCell::new(BTreeMap::new()),
+            gone_after_refused: Cell::new(None),
+            refuse_resume: RefCell::new(Vec::new()),
+            unanswered_resume: RefCell::new(Vec::new()),
         }
     }
 
@@ -1116,6 +1440,44 @@ impl FakeRuntime {
         }
     }
 
+    /// Workflow #513 B1-3b: `alias` removed by an `ApplyInstanceChange` of the file whose hash is
+    /// `config_sha256`, as the Runtime judges it: a dry run changes nothing; an apply takes the
+    /// instance out (its pause with it) and records the file as `config.selection`, but what `skip`
+    /// names ([`Skip`]). The answer names the instance's id when `instance_ids` holds it.
+    fn removal(
+        &self,
+        alias: &str,
+        config_sha256: &str,
+        dry_run: bool,
+        skip: Skip,
+    ) -> InstanceChange {
+        if !dry_run {
+            if skip != Skip::Registration {
+                self.instances
+                    .borrow_mut()
+                    .retain(|instance| instance.alias != alias);
+                if skip == Skip::Hold {
+                    self.kept_pause_rows.borrow_mut().push(alias.to_owned());
+                }
+            }
+            if skip != Skip::Selection {
+                *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+            }
+        }
+        InstanceChange {
+            dry_run,
+            config_sha256: config_sha256.to_owned(),
+            kind: InstanceChangeKind::Remove,
+            instance_alias: Some(alias.to_owned()),
+            instance_id: self
+                .instance_ids
+                .borrow()
+                .get(alias)
+                .and_then(|id| serde_json::from_value(json!(id)).ok()),
+            changed_members: Vec::new(),
+        }
+    }
+
     /// The pause reason of `alias`, if paused.
     pub(super) fn pause_of(&self, alias: &str) -> Option<String> {
         self.instances
@@ -1129,6 +1491,23 @@ impl FakeRuntime {
     /// Whether `alias` has a queued request now, on the fake clock.
     fn queued(&self, alias: &str) -> bool {
         self.queued_until
+            .borrow()
+            .get(alias)
+            .is_some_and(|until| self.clock.get() < *until)
+    }
+
+    /// C3: whether a run holds the lease of `alias` now, on the fake clock.
+    fn leased(&self, alias: &str) -> bool {
+        self.leased_until
+            .borrow()
+            .get(alias)
+            .is_some_and(|until| self.clock.get() < *until)
+    }
+
+    /// C3 fix round 1: whether another instance's run holds the device `alias` shares now, on the
+    /// fake clock (its own status shows nothing of it).
+    fn device_held(&self, alias: &str) -> bool {
+        self.device_held_until
             .borrow()
             .get(alias)
             .is_some_and(|until| self.clock.get() < *until)
@@ -1189,6 +1568,67 @@ fn refused() -> Outcome {
         .timeout_ms(std::time::Duration::from_millis(60_000))
 }
 
+/// HOLD-WAIT: the Runtime's failure of a tool's hold whose drain still had `in_flight` runs at the
+/// end of its caller's time, as the module's client receives it (the failed receipt's outcome).
+fn drain_incomplete(in_flight: u32) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "scheduling_pause_drain_incomplete",
+        "category": "error",
+        "values": {"count": in_flight},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
+/// INSTALL-BUSY: the Runtime's refusal of a resume whose expected pause is no longer the one it
+/// shows, as the module's client receives it (the denied receipt's outcome).
+fn revision_mismatch() -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "scheduling_pause_revision_mismatch",
+        "category": "error",
+        "values": {},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
+/// C3: the Runtime's refusal of a resume whose reconnect did not get the instance's lease within
+/// its wait, as the module's client receives it.
+fn lease_queue_expired() -> Outcome {
+    Outcome::new(actingcommand_contract::codes::SharedCode::LeaseQueueExpired).timeout_ms(
+        std::time::Duration::from_millis(
+            actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
+        ),
+    )
+}
+
+/// #480 PG-2c fix round 2 (item 2): the failure the module's own client takes from a pause of
+/// `alias` that a Runtime answered Completed before the instance was quiet, as it answers a
+/// person's pause (the result of a paused instance and `scheduling_pause_standing`, `paused`,
+/// `lease`, under the success code): what `quiet_hold` makes of that answer.
+fn answered_unquiet(alias: &str) -> Outcome {
+    let answer = actingcommand_runtime_client::SchedulingPauseAnswer {
+        result: actingcommand_contract::RuntimeResult::SchedulingPaused {
+            scope: actingcommand_contract::SchedulingPauseScope::Instance {
+                instance_alias: alias.to_owned(),
+            },
+            revision: 1,
+            drained: Some(actingcommand_contract::SchedulingDrainSummary {
+                finished: 0,
+                cancelled: 0,
+            }),
+        },
+        outcome: Outcome::relayed("request_pause_scheduling_completed").caused_by(
+            Outcome::relayed("scheduling_pause_standing")
+                .pause_stage(actingcommand_contract::InstancePauseStage::Paused)
+                .in_the_way([actingcommand_contract::PauseObstacle::Lease]),
+        ),
+    };
+    super::runtime::quiet_hold(answer).expect_err("a pause answered before it was quiet")
+}
+
 impl RuntimeLink for FakeRuntime {
     fn status(&self, _state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome> {
         if !self.running.get() {
@@ -1199,6 +1639,10 @@ impl RuntimeLink for FakeRuntime {
         for instance in &mut instances {
             if self.queued(&instance.alias) {
                 instance.queued_requests = 1;
+            }
+            // INSTALL-BUSY (HR4): a device another instance's run holds shows its lease too.
+            if self.leased(&instance.alias) || self.device_held(&instance.alias) {
+                instance.lease_active = true;
             }
         }
         let global = self
@@ -1235,10 +1679,36 @@ impl RuntimeLink for FakeRuntime {
                 }
                 row
             });
+        // Workflow #479 INST-H fix round 1: each instruction's row, its key and its value as fact
+        // scalars (the fake check-config reads the key alone).
+        let instruction_rows = self
+            .instructions
+            .borrow()
+            .iter()
+            .map(|(key, value)| {
+                json!({
+                    "config_key": {"type": "string", "value": key},
+                    "value_json": {"type": "string", "value": value},
+                })
+            })
+            .collect();
+        // Workflow #513 B1-3b: the held pauses' rows, each paused instance's and each one kept.
+        let mut paused = self
+            .instances
+            .borrow()
+            .iter()
+            .filter(|instance| instance.pause.is_some())
+            .map(|instance| instance.alias.clone())
+            .collect::<BTreeSet<_>>();
+        paused.extend(self.kept_pause_rows.borrow().iter().cloned());
         Ok(ConfigSeen {
             instructions: self.instructions.borrow().clone(),
             sources: self.sources.borrow().clone(),
             start,
+            instruction_rows,
+            selection: self.selection.borrow().clone(),
+            links: self.links.borrow().clone(),
+            paused: Some(paused),
         })
     }
 
@@ -1254,17 +1724,20 @@ impl RuntimeLink for FakeRuntime {
         _state_root: &Path,
         alias: &str,
         reason: &SchedulingPauseReason,
-        _drain_timeout_ms: u64,
-    ) -> Result<Drained, Outcome> {
+        drain_timeout_ms: u64,
+    ) -> Result<Drained, PauseFailed> {
+        self.pause_drains
+            .borrow_mut()
+            .push((alias.to_owned(), self.clock.get(), drain_timeout_ms));
         if !self.running.get() {
-            return Err(refused());
+            return Err(PauseFailed::Failed(refused()));
         }
         // A queued request fails the pause at once, as the Runtime's `TransferNotSafe` does.
         if self.queued(alias) {
             self.calls
                 .borrow_mut()
                 .push(format!("pause {alias} {reason} refused"));
-            return Err(refused());
+            return Err(PauseFailed::Failed(refused()));
         }
         let mut refuse = self.refuse_pause.borrow_mut();
         if let Some(index) = refuse.iter().position(|known| known == alias) {
@@ -1272,9 +1745,36 @@ impl RuntimeLink for FakeRuntime {
             self.calls
                 .borrow_mut()
                 .push(format!("pause {alias} {reason} refused"));
-            return Err(refused());
+            return Err(PauseFailed::Failed(refused()));
         }
         drop(refuse);
+        // HOLD-WAIT: runs still in flight at the end of the hold's time: the pause fails and the
+        // Runtime lifts it, so nothing is paused.
+        let in_flight = self.incomplete_pause.borrow().get(alias).copied();
+        if let Some(in_flight) = in_flight {
+            self.calls
+                .borrow_mut()
+                .push(format!("pause {alias} {reason} incomplete"));
+            // Fix round 1 (X1): the Runtime answers at the end of the drain and the grace.
+            self.clock.set(
+                self.clock.get()
+                    + drain_timeout_ms
+                    + actingcommand_contract::SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS,
+            );
+            return Err(PauseFailed::Failed(drain_incomplete(in_flight)));
+        }
+        // #480 PG-2c fix round 2 (item 2): answered before the instance was quiet; it stands.
+        let mut unquiet = self.unquiet_pause.borrow_mut();
+        if let Some(index) = unquiet.iter().position(|known| known == alias) {
+            unquiet.remove(index);
+            drop(unquiet);
+            self.calls
+                .borrow_mut()
+                .push(format!("pause {alias} {reason} not quiet"));
+            self.pause_as(alias, reason.as_str());
+            return Err(PauseFailed::Stands(answered_unquiet(alias)));
+        }
+        drop(unquiet);
         self.calls
             .borrow_mut()
             .push(format!("pause {alias} {reason}"));
@@ -1288,17 +1788,22 @@ impl RuntimeLink for FakeRuntime {
         aliases: &[String],
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Vec<(String, Result<Drained, Outcome>)> {
+    ) -> Vec<(String, Result<Drained, PauseFailed>)> {
         self.batches.borrow_mut().push(aliases.to_vec());
-        aliases
-            .iter()
-            .map(|alias| {
-                (
-                    alias.clone(),
-                    self.pause(state_root, alias, reason, drain_timeout_ms),
-                )
-            })
-            .collect()
+        // HOLD-WAIT fix round 1 (X1): the pauses asked at once run side by side, as the machine's
+        // Runtime runs them: each is asked at the batch's start, and the batch answers when the
+        // last of them did (the fake clock at the latest end, not at the sum of them).
+        let start = self.clock.get();
+        let mut end = start;
+        let mut answers = Vec::new();
+        for alias in aliases {
+            self.clock.set(start);
+            let answer = self.pause(state_root, alias, reason, drain_timeout_ms);
+            end = end.max(self.clock.get());
+            answers.push((alias.clone(), answer));
+        }
+        self.clock.set(end);
+        answers
     }
 
     fn resume(
@@ -1307,18 +1812,74 @@ impl RuntimeLink for FakeRuntime {
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome> {
-        if !self.running.get() || self.owner.borrow().epoch != owner_epoch {
-            return Err(refused());
+    ) -> Result<Resumed, ResumeFailed> {
+        // INSTALL-BUSY: no Runtime answers a stopped one, nor a resume whose receipt was lost.
+        if !self.running.get() {
+            return Err(ResumeFailed::Unanswered(refused()));
+        }
+        let mut unanswered = self.unanswered_resume.borrow_mut();
+        if let Some(index) = unanswered.iter().position(|known| known == alias) {
+            unanswered.remove(index);
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} unanswered"));
+            return Err(ResumeFailed::Unanswered(refused()));
+        }
+        drop(unanswered);
+        if self.owner.borrow().epoch != owner_epoch {
+            return Err(ResumeFailed::Refused(refused()));
+        }
+        // INSTALL-BUSY: another refusal of an answering Runtime.
+        let mut refuse = self.refuse_resume.borrow_mut();
+        if let Some(index) = refuse.iter().position(|known| known == alias) {
+            refuse.remove(index);
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} mismatched"));
+            return Err(ResumeFailed::Refused(revision_mismatch()));
+        }
+        drop(refuse);
+        // C3: a run takes the instance's lease at the first resume asked of it; while a lease is
+        // held the reconnect's turn does not come within the Runtime's wait.
+        if let Some(lease_ms) = self.leased_at_resume.borrow_mut().remove(alias) {
+            self.leased_until
+                .borrow_mut()
+                .insert(alias.to_owned(), self.clock.get() + lease_ms);
+        }
+        // C3 fix round 1: likewise another instance's run on the device the instance shares
+        // (INSTALL-BUSY, HR4: which its status shows from then on, as the lease of the device).
+        if let Some(held_ms) = self.device_held_at_resume.borrow_mut().remove(alias) {
+            self.device_held_until
+                .borrow_mut()
+                .insert(alias.to_owned(), self.clock.get() + held_ms);
+        }
+        if self.leased(alias) || self.device_held(alias) {
+            self.clock.set(
+                self.clock.get() + actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
+            );
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} refused"));
+            // C3 fix round 1: the Runtime that goes away after so many refusals.
+            let refusals = self
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| call.starts_with("resume ") && call.ends_with(" refused"))
+                .count();
+            if self.gone_after_refused.get() == Some(refusals) {
+                self.running.set(false);
+            }
+            return Err(ResumeFailed::Refused(lease_queue_expired()));
         }
         self.calls.borrow_mut().push(format!("resume {alias}"));
         let mut instances = self.instances.borrow_mut();
         let instance = instances
             .iter_mut()
             .find(|instance| instance.alias == alias)
-            .ok_or_else(refused)?;
+            .ok_or_else(|| ResumeFailed::Refused(refused()))?;
         if instance.pause.as_ref().map(|pause| pause.revision) != Some(revision) {
-            return Err(refused());
+            return Err(ResumeFailed::Refused(refused()));
         }
         // Workflow #453 S3: the release of an entry the start left unapplied: the old pause lifted
         // and `instance.added` set at the next revision, which the answer carries.
@@ -1363,21 +1924,29 @@ impl RuntimeLink for FakeRuntime {
         _state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome> {
-        if !self.running.get() || self.owner.borrow().epoch != owner_epoch {
-            return Err(refused());
+    ) -> Result<(), ResumeFailed> {
+        if !self.running.get() {
+            return Err(ResumeFailed::Unanswered(refused()));
+        }
+        if self.owner.borrow().epoch != owner_epoch {
+            return Err(ResumeFailed::Refused(refused()));
         }
         self.calls.borrow_mut().push("global resume".to_owned());
         let mut global = self.global_pause.borrow_mut();
         if global.as_ref().map(|pause| pause.revision) != Some(revision) {
-            return Err(refused());
+            return Err(ResumeFailed::Refused(refused()));
         }
         *global = None;
         Ok(())
     }
 
-    fn shutdown(&self, _root: &Path, _state_root: &Path, _wait_ms: u64) -> Result<Closed, Outcome> {
+    fn shutdown(&self, _root: &Path, _state_root: &Path, wait_ms: u64) -> Result<Closed, Outcome> {
         self.calls.borrow_mut().push("shutdown".to_owned());
+        self.shutdown_waits.borrow_mut().push(wait_ms);
+        let refusal = self.shutdown_refusals.borrow_mut().pop_front();
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
         if self.refuse_shutdown.get() {
             return Err(refused());
         }
@@ -1471,6 +2040,139 @@ impl RuntimeLink for FakeRuntime {
         }
         Ok(self.catalog.borrow().clone())
     }
+
+    /// Workflow #513 B1-2: listed in `calls` as `dry run <hash>` or `apply <hash>`, answered as
+    /// the next of `changes` says.
+    fn apply_instance_change(
+        &self,
+        _state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        if !self.running.get() {
+            return Err(ChangeFailed::Unknown(refused()));
+        }
+        let word = if dry_run { "dry run" } else { "apply" };
+        self.calls
+            .borrow_mut()
+            .push(format!("{word} {config_sha256}"));
+        let root = self.change_root.borrow().clone();
+        let next = self.changes.borrow_mut().pop_front();
+        let answer = match (next, &root) {
+            (Some(answer), _) => answer,
+            (None, Some(_)) => FakeChange::Judged(Skip::Nothing),
+            (None, None) => FakeChange::Refused("unsupported_change"),
+        };
+        let judged = |skip: Skip| -> Result<InstanceChange, ChangeFailed> {
+            let Some(root) = root.as_ref() else {
+                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+            };
+            let bytes = fs::read(root.join(part.unwrap_or("actingd.config.json")))
+                .expect("the file the request names");
+            if format!("sha256:{}", sha256_hex(&bytes)) != config_sha256 {
+                return Err(ChangeFailed::Refused(change_refused("config_changed")));
+            }
+            let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+            let entry = config["instances"]
+                .as_array()
+                .and_then(|entries| entries.last())
+                .cloned()
+                .unwrap_or(Value::Null);
+            let alias = entry["alias"].as_str().unwrap_or_default().to_owned();
+            if self
+                .instances
+                .borrow()
+                .iter()
+                .any(|instance| instance.alias == alias)
+            {
+                // Workflow #513 B1-3b: the one registered instance the file has no entry of is the
+                // instance removed; none, or more than one, is no change it applies.
+                let named = config["instances"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry["alias"].as_str())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                let gone = self
+                    .instances
+                    .borrow()
+                    .iter()
+                    .map(|instance| instance.alias.clone())
+                    .filter(|registered| !named.contains(registered))
+                    .collect::<Vec<_>>();
+                let [gone] = gone.as_slice() else {
+                    return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+                };
+                return Ok(self.removal(gone, config_sha256, dry_run, skip));
+            }
+            if !dry_run {
+                if skip != Skip::Registration {
+                    self.register(&alias);
+                    // Workflow #513 B1-H2: a handset whose watch could not start.
+                    if self.unwatches_added.get()
+                        && let Some(id) = entry["instance_id"].as_str()
+                    {
+                        self.links.borrow_mut().insert(
+                            id.to_owned(),
+                            actingcommand_contract::DeviceLinkState::Unwatched
+                                .as_str()
+                                .to_owned(),
+                        );
+                    }
+                }
+                if skip != Skip::Hold {
+                    self.pause_as(&alias, actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON);
+                }
+                if skip != Skip::Selection {
+                    *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+                }
+            }
+            Ok(InstanceChange {
+                dry_run,
+                config_sha256: config_sha256.to_owned(),
+                kind: InstanceChangeKind::Add,
+                instance_alias: Some(alias),
+                instance_id: serde_json::from_value(entry["instance_id"].clone()).ok(),
+                changed_members: Vec::new(),
+            })
+        };
+        // Fix round 1 (ruling 38): each failure taken as the module's own link takes it.
+        let denied = |problem: &str| ChangeFailed::of(true, change_refused(problem), dry_run);
+        match answer {
+            FakeChange::Judged(skip) => judged(skip),
+            FakeChange::Refused(problem) => Err(denied(problem)),
+            FakeChange::AppliedThenRefused(problem) => {
+                judged(Skip::Nothing)?;
+                Err(denied(problem))
+            }
+            FakeChange::Lost { applied } => {
+                if applied {
+                    judged(Skip::Nothing)?;
+                }
+                Err(ChangeFailed::of(false, refused(), dry_run))
+            }
+            FakeChange::Unsupported => Err(ChangeFailed::of(
+                false,
+                Outcome::new(ClientCode::RuntimeOperationUnsupported),
+                dry_run,
+            )),
+            FakeChange::RefusedThenGone(problem) => {
+                self.running.set(false);
+                Err(denied(problem))
+            }
+            FakeChange::ReplacedThenRefused(problem) => {
+                if let Some(root) = root.as_ref() {
+                    let config = root.join("actingd.config.json");
+                    let mut bytes = fs::read(&config).expect("the configuration");
+                    bytes.extend_from_slice(b"\n");
+                    fs::write(config, bytes).expect("rewrite the configuration");
+                }
+                Err(denied(problem))
+            }
+        }
+    }
 }
 
 /// Runs the installer's command `<words>` on `host` with the face of an operation whose journal
@@ -1487,4 +2189,67 @@ pub(super) fn word(path: &Path) -> &str {
 /// The answer's outcome code.
 pub(super) fn code(answer: &Answer) -> &str {
     answer.outcome.code().as_str()
+}
+
+/// Workflow #463 S3-2: the reference the placements of the gates before it name.
+pub(super) const AUTHORIZATION: &str = "neutral-authorization-reference";
+
+/// Workflow #463 S3-2: the parameters `params` of a `place` of the bundle `zip` on `root` that the
+/// gates before it give, with the authorization a placement that changes something names:
+/// [`AUTHORIZATION`] and, when the plan `place` computes for that bundle and root lists packages
+/// that enter scheduling, those as `enables`, so that such a placement goes on as it did. A plan
+/// that refuses, or that answers no `enters` (the zip's side unread), adds no `enables`: the
+/// placement refuses in that same plan. The plan is the module's own (`place::plan`): it reads
+/// files only, asks the fake Runtime nothing and reads no clock.
+pub(super) fn authorized(host: &dyn Host, root: &Path, zip: &Path, mut params: Value) -> Value {
+    params["authorization"] = json!(AUTHORIZATION);
+    let enters = super::state::Paths::resolve(root)
+        .ok()
+        .and_then(|paths| {
+            let loaded = super::plan::load(&paths, super::place::PLACE).ok()?;
+            super::place::plan(host, &paths, &loaded, zip, None).ok()
+        })
+        .and_then(|placement| placement.scheduling.enters)
+        .unwrap_or_default();
+    if !enters.is_empty() {
+        params["enables"] = json!(enters);
+    }
+    params
+}
+
+/// Workflow #453 S5b: writes below the state root `state_root` the composition record of the
+/// Runtime's composed generation `catalog_hash` (`sha256:` and 64 hex digits) with the rules
+/// digest `rules_digest`, where the Runtime's catalog store keeps it
+/// (`policy\catalogs\generations\<hex>\standard-packs.json`, the schema the workbench writes; fix
+/// round 1: by the contract crate's constants of that layout, which the runtime host's catalog
+/// store and the row read by).
+pub(super) fn write_composed_generation(state_root: &Path, catalog_hash: &str, rules_digest: &str) {
+    let hex = catalog_hash
+        .strip_prefix("sha256:")
+        .expect("a catalog hash");
+    let directory = actingcommand_contract::CATALOG_STORE_PATH
+        .iter()
+        .fold(state_root.to_path_buf(), |path, part| path.join(part))
+        .join(actingcommand_contract::CATALOG_GENERATIONS_DIRECTORY)
+        .join(hex);
+    fs::create_dir_all(&directory).expect("the generation directory");
+    write_json(
+        &directory.join(actingcommand_contract::STANDARD_PACK_COMPOSITION_RECORD_FILE),
+        &json!({
+            "schema_version": actingcommand_contract::STANDARD_PACK_COMPOSITION_RECORD_SCHEMA,
+            "rules_digest": rules_digest,
+            "games": {},
+            "procedures": [],
+            "pools": [],
+        }),
+    );
+}
+
+/// Workflow #453 S5b: every check-config that passes previews the composition with the rules
+/// digest `rules_digest` (its report's member `standard_pack_schedule`, no problem).
+pub(super) fn preview_rules_digest(host: &FakeHost, rules_digest: &str) {
+    host.programs.check_config_report.borrow_mut().insert(
+        "standard_pack_schedule",
+        json!({"composer_mode": true, "problems": [], "rules_digest": rules_digest}),
+    );
 }

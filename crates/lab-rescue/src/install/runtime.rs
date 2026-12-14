@@ -14,19 +14,68 @@ use crate::watchdog::observe;
 use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
 use actingcommand_contract::outcome::{Category, IoOp, Outcome};
 use actingcommand_contract::{
-    CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY,
-    ControlGateCode, FactScalar, FactValue, OwnerEpoch, RuntimeResult,
-    ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseReason,
-    SchedulingPauseScope,
+    CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
+    CONFIG_START_FACT_KEY, ControlGateCode, DEVICE_LINK_FACT_KEY, FactScalar, FactValue,
+    InstanceChange, OwnerEpoch, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState,
+    RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
-use actingcommand_runtime_client::RuntimeClient;
+use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::Duration;
+
+/// #480 PG-2c (register §1.472; `contracts/scheduling-pause.md`, "Two modes"): the mode of every
+/// pause the rescue module's hold sends (the instance pauses of a deploy, a rollback, a `down`, a
+/// placement and an instance's addition, and the global pause of the addition): a tool's hold,
+/// quiet or nothing within its drain and the grace (a pause that meets anything still in the way
+/// past them fails and is lifted, and a shutdown lifts it), set in code and never a parameter.
+/// HOLD-WAIT: such a hold asks no run to stop; a run still in flight past its drain and the grace
+/// fails it (`scheduling_pause_drain_incomplete`, `count` the runs) and goes on, so every operation
+/// that pauses with it ends refused at its pause step, before anything changed, its hold handed
+/// back. The pause of the instance an `instance add` added (`pause_added`) is sent with it too.
+pub(crate) const HOLD_PAUSE_MODE: SchedulingPauseMode = SchedulingPauseMode::QuietOrLift;
+
+/// #480 PG-2c fix round 1 (item 9): the result of a hold's pause, read with its receipt's outcome. A
+/// pause answered Completed whose outcome has a cause (`scheduling_pause_standing`,
+/// `scheduling_pause_kept_at_shutdown`, `scheduling_pause_lifted_by_resume`:
+/// `actingcommand_lab_ops::scheduling::answered_unquiet`) did not get its instance quiet. That
+/// cannot happen with `quiet_or_lift`, which a Runtime answers all or nothing, and is refused loudly
+/// if it does. Fix round 2 (item 3, one code, one cause): `scheduling_hold_not_quiet`, its values
+/// what the receipt said (`actingcommand_lab_ops::scheduling::hold_not_quiet`), the failure of the
+/// hold's pause (the step's `runtime_stop_failed`); the pause it answered stands.
+pub(crate) fn quiet_hold(answer: SchedulingPauseAnswer) -> Result<RuntimeResult, Outcome> {
+    match actingcommand_lab_ops::scheduling::hold_not_quiet(&answer) {
+        Some(failure) => Err(failure),
+        None => Ok(answer.result),
+    }
+}
+
+/// #480 PG-2c fix round 2 (item 2): why an instance pause of the hold did not leave its instance
+/// paused and quiet, as the pause step must tell them apart: a pause sent again after `Stands`
+/// would meet `scheduling_already_paused`, which would replace the true cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PauseFailed {
+    /// The pause was refused, failed in a stage, or got no answer: the client's or the Runtime's
+    /// own outcome. A quiet-or-lift pause that failed was lifted (a poisoned lift aside).
+    Failed(Outcome),
+    /// The Runtime answered the pause before its instance was quiet ([`quiet_hold`]:
+    /// `scheduling_hold_not_quiet`): the pause it answered stands.
+    Stands(Outcome),
+}
+
+impl PauseFailed {
+    /// The failure's outcome, whichever it is.
+    pub(crate) fn into_outcome(self) -> Outcome {
+        match self {
+            Self::Failed(outcome) | Self::Stands(outcome) => outcome,
+        }
+    }
+}
 
 /// One scheduling pause as a status read shows it: its reason (a pause reason name, never a
 /// code) and its revision.
@@ -74,12 +123,156 @@ impl RuntimeSeen {
 /// value_json)` in key order, and where each parameter's value comes from (`explicit`,
 /// `default`, `discovered`, `instruction`), by key. Workflow #454 (register §1.348): and what its
 /// own start found, the `config.start` fact's row `{owner_epoch, first_start, tagged_state}`
-/// (`start_row`); `None` when the Runtime records none (a build before 0.12.59).
+/// (`start_row`); `None` when the Runtime records none (a build before 0.12.59). Workflow #479
+/// INST-H fix round 1: and the rows of `host.config_overrides` whole, each field as its fact scalar
+/// (`{type, value}`), as a start restores them (`instruction_rows`), which the Lab hands to
+/// check-config's `--instructions` and never prints. Workflow #513 B1-2: and the configuration file
+/// the Runtime uses, the `config_sha256` (`sha256:<hex>`) of its `config.selection` fact's row
+/// (`selection`; `None` when it records none). Workflow #513 B1-H2: and, from the same snapshot,
+/// each bound handset's link (`links`: the `device.link` instance fact's state by instance id,
+/// `contracts/runtime-fact-store.md`; an instance with none is not listed). Fix round 1: read from
+/// the snapshot's records by [`config_seen`], the key the contract's, which the runtime host writes
+/// by. Workflow #513 B1-3b (the coordinator's ruling 93): and the aliases the held pauses' fact
+/// (`host.scheduling_pause`, [`SCHEDULING_PAUSE_FACT_KEY`]) has an instance row of (`paused`), the
+/// pause table a removal's checks find no row of its alias in; fix round 1 (ruling 102): `None`
+/// when the snapshot holds no such fact or one whose shape does not read ([`pause_rows`]), which
+/// fails that check as unread.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
     pub(crate) sources: BTreeMap<String, String>,
     pub(crate) start: Option<Value>,
+    pub(crate) instruction_rows: Vec<Value>,
+    pub(crate) selection: Option<String>,
+    pub(crate) links: BTreeMap<String, String>,
+    pub(crate) paused: Option<BTreeSet<String>>,
+}
+
+/// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
+/// "Persistence, no expiry"; scope Runtime, a record list, one row per held pause, an instance's
+/// row naming it by `instance_alias`), as the runtime host writes it.
+pub(crate) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
+/// The members of a pause row that say its scope (`instance` or `global`) and name its instance
+/// (absent on the global pause's row).
+const PAUSE_ROW_SCOPE: &str = "scope";
+const PAUSE_ROW_ALIAS: &str = "instance_alias";
+
+/// Workflow #513 B1-3b fix round 1 (the coordinator's ruling 102): the aliases the held pauses'
+/// fact's value `value` has an instance row of; `None` when its shape does not read: a value that
+/// is no record list, a row whose `scope` is neither `instance` nor `global`, an instance row
+/// without its alias as text.
+pub(crate) fn pause_rows(value: &FactValue) -> Option<BTreeSet<String>> {
+    let FactValue::RecordList(rows) = value else {
+        return None;
+    };
+    let mut paused = BTreeSet::new();
+    for row in rows {
+        match scalar_text(row.get(PAUSE_ROW_SCOPE)).as_deref() {
+            Some("instance") => {
+                paused.insert(scalar_text(row.get(PAUSE_ROW_ALIAS))?);
+            }
+            Some("global") => {}
+            _ => return None,
+        }
+    }
+    Some(paused)
+}
+
+/// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 64 of 12-05): what the records of a
+/// runtime fact snapshot say of the configuration ([`ConfigSeen`]), with nothing else read: each
+/// record of a key it knows read as above, every other one passed over. A row of
+/// `host.config_overrides` that cannot be written as JSON is the failure.
+pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, Outcome> {
+    let mut seen = ConfigSeen::default();
+    for record in records {
+        // Workflow #513 B1-H2: a bound handset's link, by its instance id.
+        if record.key == DEVICE_LINK_FACT_KEY
+            && let RuntimeFactScope::Instance { instance_id } = &record.scope
+            && let FactValue::String(state) = &record.value
+            && let Ok(Value::String(id)) = serde_json::to_value(instance_id)
+        {
+            seen.links.insert(id, state.clone());
+            continue;
+        }
+        // Workflow #513 B1-3b fix round 1 (ruling 102): the held pauses, read whole or not at all.
+        if record.key == SCHEDULING_PAUSE_FACT_KEY {
+            seen.paused = pause_rows(&record.value);
+            continue;
+        }
+        let FactValue::RecordList(rows) = &record.value else {
+            continue;
+        };
+        if record.key == CONFIG_OVERRIDES_FACT_KEY {
+            for row in rows {
+                if let (Some(key), Some(value)) = (
+                    scalar_text(row.get("config_key")),
+                    scalar_text(row.get("value_json")),
+                ) {
+                    seen.instructions.push((key, value));
+                }
+                // Workflow #479 INST-H fix round 1: the row whole, as a start restores it.
+                seen.instruction_rows.push(
+                    serde_json::to_value(row)
+                        .map_err(|error| super::files::json_failure(&error))?,
+                );
+            }
+        } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
+            for row in rows {
+                if let (Some(key), Some(source)) =
+                    (scalar_text(row.get("key")), scalar_text(row.get("source")))
+                {
+                    seen.sources.insert(key, source);
+                }
+            }
+        } else if record.key == CONFIG_START_FACT_KEY
+            && let Some(row) = rows.first()
+        {
+            seen.start = Some(start_row(row));
+        } else if record.key == CONFIG_SELECTION_FACT_KEY
+            && let Some(row) = rows.first()
+        {
+            // Workflow #513 B1-2: the file the Runtime uses.
+            seen.selection = scalar_text(row.get("config_sha256"));
+        }
+    }
+    seen.instructions.sort();
+    Ok(seen)
+}
+
+/// Workflow #513 B1-2 (`contracts/runtime-interface.md`, "Changing one instance while the Runtime
+/// runs"): why an `ApplyInstanceChange` gave no change.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ChangeFailed {
+    /// The Runtime refused it (a Denied receipt: `instance_change_refused` with its
+    /// `instance_change_problem`, or another refusal at its door): it wrote nothing. The Runtime's
+    /// outcome.
+    Refused(Outcome),
+    /// Fix round 1 (the coordinator's rulings 34 and 38): a dry run the Runtime does not know (the
+    /// client's `runtime_operation_unsupported`: the connection dropped before the receipt and the
+    /// same owner answers again), a Runtime older than the request. The client's outcome.
+    Unsupported(Outcome),
+    /// No answer settles it (the connection or the receipt failed, the Runtime stopped, an answer
+    /// that does not hold together; fix round 1: an apply's dropped connection too): the effect of
+    /// an apply is not known. The client's outcome.
+    Unknown(Outcome),
+}
+
+impl ChangeFailed {
+    /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 38): how an `ApplyInstanceChange`
+    /// (a dry run when `dry_run`) that gave no change is taken, from whether its receipt was Denied
+    /// (`denied`) and the failure's outcome: Denied is [`Self::Refused`]; the client's
+    /// `runtime_operation_unsupported` is [`Self::Unsupported`] for a dry run and, for an apply,
+    /// [`Self::Unknown`] (a Runtime that serves the request may have dropped the connection while
+    /// it applied); every other failure is [`Self::Unknown`].
+    pub(crate) fn of(denied: bool, outcome: Outcome, dry_run: bool) -> Self {
+        if denied {
+            Self::Refused(outcome)
+        } else if dry_run && outcome.is(ClientCode::RuntimeOperationUnsupported) {
+            Self::Unsupported(outcome)
+        } else {
+            Self::Unknown(outcome)
+        }
+    }
 }
 
 /// One instance of the latest policy evaluation: its earliest wake, its selected decision and
@@ -117,6 +310,43 @@ pub(crate) enum Resumed {
     HeldAgain { revision: u64 },
 }
 
+/// INSTALL-BUSY (the coordinator's HR2 of 12-14): why a resume, an instance's or the global one,
+/// lifted nothing, told apart as a recording's pause is (the Lab's `failed_pause`), by whether the
+/// Runtime's receipt of it came back. A release names the two apart: only a resume no Runtime
+/// answered is `runtime_not_running`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ResumeFailed {
+    /// A Runtime answered and refused it (its receipt Denied or Failed: `lease_queue_expired` when
+    /// the reconnect's turn in the device's queue did not come within the Runtime's own wait, or
+    /// another refusal): the Runtime's outcome. The pause stays.
+    Refused(Outcome),
+    /// No receipt of the Runtime's came back (no connection, the wait for the receipt ended, a
+    /// receipt that did not match the request): the client's own outcome.
+    Unanswered(Outcome),
+}
+
+impl ResumeFailed {
+    /// The failure `error` of a resume, by the receipt it carries.
+    fn of(error: &actingcommand_runtime_client::RuntimeClientError) -> Self {
+        match actingcommand_lab_ops::scheduling::failed_pause(error) {
+            actingcommand_lab_ops::scheduling::FailedPause::Unanswered => {
+                Self::Unanswered(error.outcome())
+            }
+            actingcommand_lab_ops::scheduling::FailedPause::Refused
+            | actingcommand_lab_ops::scheduling::FailedPause::Failed => {
+                Self::Refused(error.outcome())
+            }
+        }
+    }
+
+    /// The failure's outcome, whichever it is.
+    pub(crate) fn into_outcome(self) -> Outcome {
+        match self {
+            Self::Refused(outcome) | Self::Unanswered(outcome) => outcome,
+        }
+    }
+}
+
 /// Workflow #453 S3: an instance resume's answer as [`Resumed`] reads it.
 fn resumed_of(answered: &RuntimeResult) -> Resumed {
     match answered {
@@ -136,7 +366,8 @@ fn resumed_of(answered: &RuntimeResult) -> Resumed {
 }
 
 /// The runs an instance pause drained: `finished` ended on their own, `cancelled` were asked to
-/// stop at their next checkpoint after the drain timeout.
+/// stop at their next checkpoint after the drain timeout (HOLD-WAIT: never by the hold's
+/// `quiet_or_lift` pause, so 0 from a Runtime that has it).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Drained {
     pub(crate) finished: u32,
@@ -162,15 +393,18 @@ pub(crate) trait RuntimeLink {
     fn config(&self, state_root: &Path) -> Result<ConfigSeen, Outcome>;
     /// The latest policy evaluation's plan, with its due tasks.
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome>;
-    /// Pauses the instance `alias` with `reason`, its in-flight runs drained within
-    /// `drain_timeout_ms` (then asked to stop at their next checkpoint, never killed).
+    /// Pauses the instance `alias` with `reason`, its in-flight runs waited for within
+    /// `drain_timeout_ms` and the Runtime's grace (HOLD-WAIT: never asked to stop; a run still in
+    /// flight then fails the pause, which the Runtime lifts). The client waits for the receipt the
+    /// drain, the grace and its IO timeout, with no shorter bound. #480 PG-2c fix round 2: a pause
+    /// answered before its instance was quiet is told apart ([`PauseFailed::Stands`]).
     fn pause(
         &self,
         state_root: &Path,
         alias: &str,
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Result<Drained, Outcome>;
+    ) -> Result<Drained, PauseFailed>;
     /// INST-2 fix round 1 (review S2 M3): pauses every instance of `aliases` with `reason` at
     /// once, so no instance keeps dispatching while another drains; each answer by alias, in the
     /// order given. The default pauses one after the other (the fake Runtime overrides it to
@@ -181,7 +415,7 @@ pub(crate) trait RuntimeLink {
         aliases: &[String],
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Vec<(String, Result<Drained, Outcome>)> {
+    ) -> Vec<(String, Result<Drained, PauseFailed>)> {
         aliases
             .iter()
             .map(|alias| {
@@ -193,14 +427,15 @@ pub(crate) trait RuntimeLink {
             .collect()
     }
     /// Lifts exactly the pause of `alias` the caller saw: in `owner_epoch` at `revision`; what the
-    /// Runtime did (Workflow #453 S3: it may hold the instance again, [`Resumed`]).
+    /// Runtime did (Workflow #453 S3: it may hold the instance again, [`Resumed`]). INSTALL-BUSY: a
+    /// failure says whether a Runtime answered it ([`ResumeFailed`]).
     fn resume(
         &self,
         state_root: &Path,
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome>;
+    ) -> Result<Resumed, ResumeFailed>;
     /// Workflow #421 INST-5b: sets the global pause with `reason` (`drain_timeout_ms` is checked
     /// as for every pause; a global pause drains nothing); the revision it answers.
     fn pause_global(
@@ -210,16 +445,19 @@ pub(crate) trait RuntimeLink {
         drain_timeout_ms: u64,
     ) -> Result<u64, Outcome>;
     /// Workflow #421 INST-5b: lifts exactly the global pause the caller saw: in `owner_epoch` at
-    /// `revision`.
+    /// `revision`. INSTALL-BUSY: a failure as [`Self::resume`]'s.
     fn resume_global(
         &self,
         state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome>;
-    /// The formal close (`request-shutdown`), then the wait until the owner record closed and
-    /// the process exited, at most `wait_ms`; nothing is killed. The terminal outcome is read
-    /// from the logs of `root`.
+    ) -> Result<(), ResumeFailed>;
+    /// The formal close (`request-shutdown`), asked once, then the wait until the owner record
+    /// closed and the process exited, at most `wait_ms`; nothing is killed. The terminal outcome
+    /// is read from the logs of `root`. A refused request is the Runtime's refusal as its receipt's
+    /// outcome; Workflow #503 SD-1: one that carries `retry_after_ms` (`runtime_shutdown_settling`)
+    /// is asked again by the close step ([`super::hold::run_close`]), never here, each ask with
+    /// the whole `wait_ms` for the stop after it.
     fn shutdown(&self, root: &Path, state_root: &Path, wait_ms: u64) -> Result<Closed, Outcome>;
     /// The Runtime's report of its own start; `None` from a build that does not know the read.
     fn start_report(&self, state_root: &Path) -> Result<Option<Value>, Outcome>;
@@ -231,6 +469,17 @@ pub(crate) trait RuntimeLink {
     /// (`ScheduleExplanation`'s `catalog_hash`); `None` before its first evaluated cycle. The
     /// rescue module's `place` waits for a new composition by it.
     fn catalog_hash(&self, state_root: &Path) -> Result<Option<String>, Outcome>;
+    /// Workflow #513 B1-2: `ApplyInstanceChange` (`runtime-client` 21): with `dry_run` the
+    /// candidate `part` (a file name beside the configuration file) whose hash is `config_sha256`
+    /// (`sha256:<hex>`), judged and nothing changed; without it the configuration file itself,
+    /// applied. The change the Runtime answered, or why it gave none ([`ChangeFailed`]).
+    fn apply_instance_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed>;
 }
 
 /// The machine's Runtime. Workflow #434 LAB-6S2-B1: every connection it makes declares the word
@@ -289,17 +538,20 @@ fn start_row(row: &BTreeMap<String, FactScalar>) -> Value {
 }
 
 /// Lifts exactly the pause of `scope` the caller saw: in `owner_epoch` at `revision`, on a
-/// connection that declares `initiator`; the Runtime's answer.
+/// connection that declares `initiator`; the Runtime's answer. INSTALL-BUSY: a failure says whether
+/// a Runtime answered ([`ResumeFailed::of`]); an epoch that does not read, and a connection not
+/// made, sent nothing, so no Runtime answered.
 fn resume_seen(
     state_root: &Path,
     initiator: Option<Initiator>,
     scope: SchedulingPauseScope,
     owner_epoch: &str,
     revision: u64,
-) -> Result<RuntimeResult, Outcome> {
-    let owner_epoch = serde_json::from_value::<OwnerEpoch>(Value::String(owner_epoch.to_owned()))
-        .map_err(|error| super::files::json_failure(&error))?;
-    let client = connect(state_root, initiator)?;
+) -> Result<RuntimeResult, ResumeFailed> {
+    let owner_epoch =
+        serde_json::from_value::<OwnerEpoch>(Value::String(owner_epoch.to_owned()))
+            .map_err(|error| ResumeFailed::Unanswered(super::files::json_failure(&error)))?;
+    let client = connect(state_root, initiator).map_err(ResumeFailed::Unanswered)?;
     client
         .resume_scheduling_expected(
             scope,
@@ -308,7 +560,7 @@ fn resume_seen(
                 revision,
             },
         )
-        .map_err(|error| error.outcome())
+        .map_err(|error| ResumeFailed::of(&error))
 }
 
 impl RuntimeLink for SystemRuntime {
@@ -358,36 +610,7 @@ impl RuntimeLink for SystemRuntime {
         let snapshot = client
             .runtime_fact_snapshot()
             .map_err(|error| error.outcome())?;
-        let mut seen = ConfigSeen::default();
-        for record in &snapshot.records {
-            let FactValue::RecordList(rows) = &record.value else {
-                continue;
-            };
-            if record.key == CONFIG_OVERRIDES_FACT_KEY {
-                for row in rows {
-                    if let (Some(key), Some(value)) = (
-                        scalar_text(row.get("config_key")),
-                        scalar_text(row.get("value_json")),
-                    ) {
-                        seen.instructions.push((key, value));
-                    }
-                }
-            } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
-                for row in rows {
-                    if let (Some(key), Some(source)) =
-                        (scalar_text(row.get("key")), scalar_text(row.get("source")))
-                    {
-                        seen.sources.insert(key, source);
-                    }
-                }
-            } else if record.key == CONFIG_START_FACT_KEY
-                && let Some(row) = rows.first()
-            {
-                seen.start = Some(start_row(row));
-            }
-        }
-        seen.instructions.sort();
-        Ok(seen)
+        config_seen(&snapshot.records)
     }
 
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome> {
@@ -429,7 +652,7 @@ impl RuntimeLink for SystemRuntime {
         aliases: &[String],
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Vec<(String, Result<Drained, Outcome>)> {
+    ) -> Vec<(String, Result<Drained, PauseFailed>)> {
         // One connection and one pause per instance, all at once: each gate closes at once and
         // the drains run side by side. A panic in one is the installer's own defect and is
         // raised again (loud), never turned into a result.
@@ -458,18 +681,19 @@ impl RuntimeLink for SystemRuntime {
         alias: &str,
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Result<Drained, Outcome> {
-        let client = connect(state_root, self.initiator)?;
-        match client
-            .pause_scheduling(
+    ) -> Result<Drained, PauseFailed> {
+        let client = connect(state_root, self.initiator).map_err(PauseFailed::Failed)?;
+        let answer = client
+            .pause_scheduling_as(
                 SchedulingPauseScope::Instance {
                     instance_alias: alias.to_owned(),
                 },
                 reason.clone(),
                 drain_timeout_ms,
+                HOLD_PAUSE_MODE,
             )
-            .map_err(|error| error.outcome())?
-        {
+            .map_err(|error| PauseFailed::Failed(error.outcome()))?;
+        match quiet_hold(answer).map_err(PauseFailed::Stands)? {
             RuntimeResult::SchedulingPaused { drained, .. } => {
                 Ok(drained.map_or_else(Drained::default, |summary| Drained {
                     finished: summary.finished,
@@ -486,7 +710,7 @@ impl RuntimeLink for SystemRuntime {
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome> {
+    ) -> Result<Resumed, ResumeFailed> {
         resume_seen(
             state_root,
             self.initiator,
@@ -506,13 +730,16 @@ impl RuntimeLink for SystemRuntime {
         drain_timeout_ms: u64,
     ) -> Result<u64, Outcome> {
         let client = connect(state_root, self.initiator)?;
-        let paused = client
-            .pause_scheduling(
-                SchedulingPauseScope::Global,
-                reason.clone(),
-                drain_timeout_ms,
-            )
-            .map_err(|error| error.outcome())?;
+        let paused = quiet_hold(
+            client
+                .pause_scheduling_as(
+                    SchedulingPauseScope::Global,
+                    reason.clone(),
+                    drain_timeout_ms,
+                    HOLD_PAUSE_MODE,
+                )
+                .map_err(|error| error.outcome())?,
+        )?;
         // The client answers only the `SchedulingPaused` of the scope it asked for.
         let RuntimeResult::SchedulingPaused { revision, .. } = paused else {
             return Err(Outcome::new(
@@ -527,7 +754,7 @@ impl RuntimeLink for SystemRuntime {
         state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome> {
+    ) -> Result<(), ResumeFailed> {
         resume_seen(
             state_root,
             self.initiator,
@@ -610,5 +837,24 @@ impl RuntimeLink for SystemRuntime {
 
     fn answering_owner(&self, state_root: &Path) -> Option<LiveOwner> {
         start::system_as(self.initiator).answering_owner(state_root)
+    }
+
+    fn apply_instance_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
+        client
+            .apply_instance_change(config_sha256, part, dry_run)
+            .map_err(|error| {
+                // Fix round 1 (ruling 38): taken by `ChangeFailed::of`.
+                let denied = error
+                    .received_receipt()
+                    .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
+                ChangeFailed::of(denied, error.outcome(), dry_run)
+            })
     }
 }

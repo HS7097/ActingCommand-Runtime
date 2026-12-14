@@ -15,7 +15,10 @@
 //! package declares as `session.dispatch.parameter.<name>` with its kind's type: a policy run the
 //! value its dispatch carries (`variable_values`), any other run the declared default
 //! ([`PreparedContainedTask::default_run_values`]), the Lab's scan replay a given value
-//! ([`PreparedContainedTask::given_variable_values`]).
+//! ([`PreparedContainedTask::given_variable_values`]). Workflow #455 TK-1 (register §1.532): a
+//! variable only a rule gives has no default, so a run reads it only when it is handed a value,
+//! and a run that holds none for it is refused before any input
+//! ([`PreparedContainedTask::refuse_missing_variable`], `contained_task_variable_value_missing`).
 
 use super::*;
 use actingcommand_contract::{
@@ -174,8 +177,27 @@ pub struct RemedyDeclarations {
     pub variables: Vec<PackageVariable>,
     /// Workflow #463 V1: the fact keys its designated effects read their caps from
     /// (`scheduling_outcome.designated_effects[].max_repeats.fact_key`), in declaration order,
-    /// which the root check holds a variable read as a cap to.
+    /// which the root check holds a variable read as a cap to. Workflow #477 LR-1: then the keys
+    /// its press steps read their counts from (`operations[].presses.fact_key`), in operation
+    /// order, which a count reads as a cap is read.
     pub cap_fact_keys: Vec<String>,
+    /// #503 SPC-1 (register §1.567): the outcome keys its `scheduling_outcome` mappings declare,
+    /// in mapping order (`SchedulingOutcomeDeclaration::outcome_keys`); empty without the member.
+    /// `standard-pack check` and the scheduler workbench hold the keys a rule names to them.
+    pub outcome_keys: Vec<String>,
+    /// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): the
+    /// keys among them of a mapping that declares `"uncertain": true`, in mapping order; empty
+    /// without one. `standard-pack check` refuses a rule whose `feedback_stop` names one.
+    pub uncertain_outcome_keys: Vec<String>,
+    /// Workflow #506 S4 (register §1.572): the id of the first operation of its entry task whose
+    /// press step presses the dialog's maximum (`"presses": {"maximum": true}`); `None` without
+    /// one. `standard-pack check` and the scheduler workbench warn of a rule of such a package
+    /// that does not opt in to its dispatch's values, whose every scheduled run is refused.
+    pub maximum_press: Option<String>,
+    /// Workflow #482 P (`contracts/standard-pack-schedule.md`, "Classification"): the package its
+    /// control declaration names in `prerequisite_package_id`, `None` when it names none. The
+    /// standard-pack composer's classification reads it ([`DeclaredCapabilities::prerequisite`]).
+    pub prerequisite_package_id: Option<String>,
 }
 
 impl RemedyDeclarations {
@@ -183,7 +205,10 @@ impl RemedyDeclarations {
     /// mark"): what the rule of irreversibility judges of this package ([`DeclaredCapabilities`]):
     /// each capability it provides, `true` when an entry marks it `irreversible`, and every
     /// capability a remedy of its mappings lists, the default or not. The one reading the
-    /// Runtime's workbench, check-config and the resource tools give the rule.
+    /// Runtime's workbench, check-config and the resource tools give the rule. Workflow #500 SV-2
+    /// (register §1.511): with the variables it declares, which the standard-pack composer holds a
+    /// rule's values to. Workflow #482 P: and the package it names as its prerequisite, which the
+    /// composer's classification reads.
     pub fn declared_capabilities(&self) -> DeclaredCapabilities {
         let mut provides = BTreeMap::new();
         for provided in &self.provides {
@@ -199,8 +224,63 @@ impl RemedyDeclarations {
                 .flat_map(|(_, remedy)| remedy.capabilities())
                 .cloned()
                 .collect(),
+            variables: Some(self.variables.clone()),
+            prerequisite: self.prerequisite_package_id.clone(),
         }
     }
+}
+
+/// Workflow #463 V2 (contracts/package-variables.md, "The run"): the value of `variable` a policy
+/// run reads from its dispatch's `dispatched` values: the dispatched value when the package's own
+/// declaration lets it through ([`PackageVariable::judge`], as the run reads it), `None` when the
+/// dispatch names none for it or the declaration no longer takes it. Workflow #463 CH-1: the one
+/// rule of both [`PreparedContainedTask::dispatched_variable_values`] and
+/// [`PreparedContainedTask::dispatched_variables_read`].
+fn dispatched_value(
+    variable: &PackageVariable,
+    dispatched: &[(String, serde_json::Value)],
+) -> Option<serde_json::Value> {
+    dispatched
+        .iter()
+        .find(|(name, _)| *name == variable.name)
+        .and_then(|(_, value)| variable.judge(value).ok())
+}
+
+/// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): the fact keys the
+/// press steps of the task document `task` read their counts from (`operations[].presses`, the
+/// kernel's own reader of the member, [`super::linear::TaskPresses`]), in operation order. A member
+/// that does not read refuses the package, as the task's own reader refuses it at admission
+/// (`contained_task_program_invalid`). Workflow #506 S4: with the id of the first operation whose
+/// press step presses the dialog's maximum (`TaskPresses::asks_maximum`), `None` without one.
+fn press_fact_keys(
+    task: &serde_json::Value,
+) -> Result<(Vec<String>, Option<String>), ContainedTaskError> {
+    let mut keys = Vec::new();
+    let mut maximum = None;
+    let operations = task
+        .get("operations")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten();
+    for (operation, declared) in operations.filter_map(|operation| {
+        operation
+            .get(super::linear::PRESSES_MEMBER)
+            .filter(|value| !value.is_null())
+            .map(|declared| (operation, declared))
+    }) {
+        let presses: super::linear::TaskPresses = serde_json::from_value(declared.clone())
+            .map_err(|_| {
+                ContainedTaskError::new(ExecutionKernelCode::ContainedTaskProgramInvalid.code())
+            })?;
+        keys.extend(presses.fact_key().map(str::to_owned));
+        if maximum.is_none() && presses.asks_maximum() {
+            maximum = operation
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+        }
+    }
+    Ok((keys, maximum))
 }
 
 impl PreparedContainedTask {
@@ -236,6 +316,30 @@ impl PreparedContainedTask {
             }
         };
         validate_own_remedies(&control, scheduling.as_ref())?;
+        let mut cap_fact_keys = scheduling
+            .iter()
+            .filter_map(SchedulingOutcomeDeclaration::designated_effects)
+            .flatten()
+            .filter_map(|effect| effect.cap_fact_key())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        // Workflow #477 LR-1: a press count read from a dispatch parameter is read as a cap is.
+        // Workflow #506 S4: and the step that presses the dialog's maximum, if any.
+        let (press_keys, maximum_press) = press_fact_keys(bundle.operation())?;
+        cap_fact_keys.extend(press_keys);
+        // #503 SPC-1: the keys a catalogue may name of the outcome of the package's runs.
+        let outcome_keys = scheduling
+            .iter()
+            .flat_map(|declaration| declaration.outcome_keys())
+            .map(str::to_owned)
+            .collect();
+        // Workflow #482 K1-C: and those of an uncertain end, which no rule may stop on.
+        let uncertain_outcome_keys = scheduling
+            .iter()
+            .flat_map(SchedulingOutcomeDeclaration::mappings)
+            .filter(|mapping| mapping.uncertain())
+            .map(|mapping| mapping.outcome_key().to_owned())
+            .collect();
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -250,13 +354,11 @@ impl PreparedContainedTask {
                 .collect(),
             provides: control.provides,
             variables: control.variables,
-            cap_fact_keys: scheduling
-                .iter()
-                .filter_map(SchedulingOutcomeDeclaration::designated_effects)
-                .flatten()
-                .filter_map(|effect| effect.cap_fact_key())
-                .map(str::to_owned)
-                .collect(),
+            cap_fact_keys,
+            outcome_keys,
+            uncertain_outcome_keys,
+            maximum_press,
+            prerequisite_package_id: control.prerequisite_package_id,
         })
     }
 
@@ -302,18 +404,60 @@ impl PreparedContainedTask {
             .with_variables(self.default_variable_values())
     }
 
+    /// Workflow #463 S3-8: the variables the package declares, in declaration order; empty when it
+    /// declares none. The host judges a direct run's given values against them before the run's
+    /// admission.
+    pub fn declared_variables(&self) -> &[PackageVariable] {
+        &self.control.variables
+    }
+
     /// Workflow #463 V2: every variable the package declares, `(name, default)` with its kind's
     /// type ([`PackageVariable::fact_value`]), in declaration order; empty when it declares none.
+    /// Workflow #455 TK-1: a variable only a rule gives has no default and is not among them; a
+    /// run that reads these values alone is refused ([`Self::refuse_missing_variable`]).
     pub fn default_variable_values(&self) -> Vec<(String, FactValue)> {
         self.control
             .variables
             .iter()
             .filter_map(|variable| {
                 variable
-                    .fact_value(&variable.default_value())
+                    .fact_value(&variable.default_value()?)
                     .map(|value| (variable.name.clone(), value))
             })
             .collect()
+    }
+
+    /// Workflow #455 TK-1 (`contracts/package-variables.md`, "A variable a rule gives"): the run
+    /// of this package that reads `parameters` is refused, before any input, when they hold no
+    /// value of a variable the package declares only a rule gives (`given_by`): it has no default
+    /// to read. `contained_task_variable_value_missing` with the package and the first such
+    /// variable in declaration order (its values, and the detail `variable_name=<name>`, which an
+    /// offline run's refusal shows); `Ok` for every other run, a package without such a variable
+    /// included. Every way this kernel is run calls it before the run's first capture: the host's
+    /// runs (a policy run, a direct run, a run the host starts itself), the offline simulation
+    /// and the offline replays.
+    pub fn refuse_missing_variable(
+        &self,
+        parameters: &RunParameters,
+    ) -> Result<(), ContainedTaskError> {
+        let Some(missing) = self.control.variables.iter().find(|variable| {
+            variable.rule_given()
+                && !parameters
+                    .variables
+                    .iter()
+                    .any(|(name, _)| *name == variable.name)
+        }) else {
+            return Ok(());
+        };
+        let code = ExecutionKernelCode::ContainedTaskVariableValueMissing.code();
+        Err(
+            ContainedTaskError::with_detail(code, format!("variable_name={}", missing.name))
+                .with_values(
+                    Outcome::new(code)
+                        .package_id(self.control.package_id.as_str())
+                        .variable_name(missing.name.as_str()),
+                ),
+        )
     }
 
     /// Workflow #463 V2 (contracts/package-variables.md, "The run"): every variable the package
@@ -323,6 +467,8 @@ impl PreparedContainedTask {
     /// dispatch was resolved by, so a package changed since its dispatch is judged as it is
     /// now), else the declared default. A variable the reason does not name (its default too
     /// long for a reason) reads its default; a name the package does not declare is not read.
+    /// Workflow #455 TK-1: a variable only a rule gives reads the dispatched value or nothing (it
+    /// has no default); a run without it is refused ([`Self::refuse_missing_variable`]).
     pub fn dispatched_variable_values(
         &self,
         dispatched: &[(String, serde_json::Value)],
@@ -331,14 +477,33 @@ impl PreparedContainedTask {
             .variables
             .iter()
             .filter_map(|variable| {
-                let value = dispatched
-                    .iter()
-                    .find(|(name, _)| *name == variable.name)
-                    .and_then(|(_, value)| variable.judge(value).ok())
-                    .unwrap_or_else(|| variable.default_value());
+                let value =
+                    dispatched_value(variable, dispatched).or_else(|| variable.default_value())?;
                 variable
                     .fact_value(&value)
                     .map(|value| (variable.name.clone(), value))
+            })
+            .collect()
+    }
+
+    /// Workflow #463 CH-1 (contracts/package-variables.md, "The run's admission record"): the
+    /// values of `dispatched` a policy run of this package reads, `(name, value)` each as the run
+    /// reads it, in declaration order: those [`Self::dispatched_variable_values`] takes from the
+    /// dispatch by the same rule, without the defaults it reads in their place (a variable the
+    /// dispatch does not name, or whose value this package's declaration no longer takes). The
+    /// run's admission record carries them.
+    pub fn dispatched_variables_read(
+        &self,
+        dispatched: &[(String, serde_json::Value)],
+    ) -> Vec<(String, serde_json::Value)> {
+        self.control
+            .variables
+            .iter()
+            .filter_map(|variable| {
+                let value = dispatched_value(variable, dispatched)?;
+                // The run reads no overlay of a value its kind cannot type, as above.
+                variable.fact_value(&value)?;
+                Some((variable.name.clone(), value))
             })
             .collect()
     }
@@ -348,7 +513,11 @@ impl PreparedContainedTask {
     /// each `(name, value)` of `given` replacing it as a dispatched value does. A name the package
     /// does not declare (a package that declares none declares no name), a value its declaration
     /// does not take exactly as given ([`PackageVariable::judge`] refuses it or would leave keys
-    /// out of it), and a name given twice are refused, never ignored.
+    /// out of it), and a name given twice are refused, never ignored. Workflow #455 TK-1: the one
+    /// way every offline run of the Lab (the scan replay, the whole replay, the dry run) is given
+    /// a value; the value is judged by the contract crate's one check of a value taken whole
+    /// ([`PackageVariable::takes_whole`]), and a variable only a rule gives reads the given value
+    /// or nothing (it has no default), its run then refused ([`Self::refuse_missing_variable`]).
     pub fn given_variable_values(
         &self,
         given: &[(String, serde_json::Value)],
@@ -370,22 +539,22 @@ impl PreparedContainedTask {
                 .find(|variable| variable.name == *name)
                 .ok_or_else(|| refused(GivenVariableProblem::Undeclared))?;
             let taken = variable
-                .judge(value)
+                .takes_whole(value)
                 .ok()
-                .filter(|judged| judged == value)
                 .and_then(|judged| variable.fact_value(&judged))
                 .ok_or_else(|| refused(GivenVariableProblem::Unfit))?;
             values.push((name.as_str(), taken));
         }
         Ok(self
-            .default_variable_values()
-            .into_iter()
-            .map(|(name, default)| {
-                let value = values
-                    .iter()
-                    .find(|(given, _)| *given == name)
-                    .map_or(default, |(_, value)| value.clone());
-                (name, value)
+            .control
+            .variables
+            .iter()
+            .filter_map(|variable| {
+                let value = match values.iter().find(|(given, _)| *given == variable.name) {
+                    Some((_, value)) => value.clone(),
+                    None => variable.fact_value(&variable.default_value()?)?,
+                };
+                Some((variable.name.clone(), value))
             })
             .collect())
     }
@@ -531,8 +700,10 @@ pub(super) fn parse_control_provides(
 /// Workflow #463 V1 (contracts/package-variables.md): the `variables` member of a control
 /// declaration whose `provides` is `provides`, read by the contract crate's one reader
 /// ([`parse_package_variables`]); a refusal is `contained_task_control_invalid` with the rule as
-/// its `reason` (`variables_invalid`, `variable_name_taken`, `variables_on_irreversible`) and the
-/// pointer of what breaks it in `control.json` as its `json_pointer`.
+/// its `reason` (`variables_invalid`, `variable_name_taken`; Workflow #455 G-SLx, register
+/// §1.501: no longer `variables_on_irreversible`, a package with an irreversible capability
+/// declaring variables as any other) and the pointer of what breaks it in `control.json` as its
+/// `json_pointer`.
 pub(super) fn parse_control_variables(
     value: &serde_json::Value,
     provides: &[ProvidedCapability],

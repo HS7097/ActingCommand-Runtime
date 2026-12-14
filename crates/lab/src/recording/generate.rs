@@ -5,21 +5,33 @@
 //! task, control and resources documents, the guard of every click, and the timeouts with
 //! their clamp warnings. Everything here is computed in memory; nothing is written.
 
-use super::ending::{ending_page_id, refuse_ending_rules};
+use super::crosscheck::public_self_test;
+use super::ending::{ending_page_id, ending_rule_refusals};
+use super::fold::scan_not_selected;
 use super::follow::{follow_invalid, located_page_problem};
-use super::marks::{value_test_declaration, value_test_side_ocr};
+use super::inserted::insert_before_invalid;
+use super::key::key_invalid;
+use super::looped::{LoopPlaces, loop_holds};
+use super::marks::{reading_declaration, value_test_declaration, value_test_side_ocr};
 use super::model::{
-    ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordRect, RecordSize, RecordedFrame,
-    RecordedMark, RecordingDefaults, RecordingEnding, RecordingStep, SelectConfirmSpec, SelectSpec,
-    SelfTest, SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepSelect, StepTransition,
+    ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordDestination, RecordRect,
+    RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingDefaults, RecordingEnding,
+    RecordingLoop, RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec, SelectSpec,
+    SelfTest, SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses, StepSelect,
+    StepTransition,
 };
-use super::select::{on_empty_key, select_invalid};
+use super::select::{empty_end_key, on_empty_key, select_invalid};
+use super::steps::path_order;
 use super::store::{blocked, invalid, with_details};
-use crate::codes::{ClickFollowProblem, SelectProblem};
+use crate::codes::{
+    ClickFollowProblem, InsertBeforeProblem, KeyProblem, ReadyMissing, SelectProblem,
+};
 use actingcommand_contract::{
-    LabError, LabResult, SEGMENTED_SWIPE_BRAKE_DISTANCE_PX, SEGMENTED_SWIPE_BRAKE_DURATION_MS,
+    LabError, LabResult, MAX_FACT_TTL_MS, MAX_GOAL_ORDERED_COUNT, MAX_PACK_CATALOG_TITLE_BYTES,
+    ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ResourceReadingDeclaration,
+    SEGMENTED_SWIPE_BRAKE_DISTANCE_PX, SEGMENTED_SWIPE_BRAKE_DURATION_MS,
     SEGMENTED_SWIPE_CORNER_HOLD_MS, SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS, TaskSchema,
-    package_id_names_one_path_segment,
+    VARIABLE_FACT_KEY_PREFIX, package_id_names_one_path_segment,
 };
 use actingcommand_execution_kernel::{linear_main_interface, prerequisite_package_id_valid};
 use serde_json::{Map, Value, json};
@@ -81,8 +93,15 @@ impl PlanStep {
         self.step.is_application_entry()
     }
 
+    /// #506 T2: a press step a stopped recording inserted before a step: it presses on that step's
+    /// page (its `page`, `required` and `forbidden` are that page's) and stays there.
+    pub(crate) fn is_press(&self) -> bool {
+        self.step.inserted_before.is_some()
+    }
+
+    /// A click, an application operation or (#463 KR-1) a key.
     pub(crate) fn has_effect(&self) -> bool {
-        self.step.click.is_some() || self.step.application.is_some()
+        self.step.has_effect()
     }
 
     /// The live (not superseded) frames of the step: its primary frame and samples.
@@ -212,6 +231,15 @@ impl PlanEnding {
     }
 }
 
+/// #506 T3: the recording's loop as the package declares it: where it lies among the plan's steps
+/// (the indexes of its first and last steps and of the step that takes the loop page) and the loop
+/// as the recording declared it.
+#[derive(Debug, Clone)]
+pub(crate) struct PlanLoop {
+    pub(crate) places: LoopPlaces,
+    pub(crate) declared: RecordingLoop,
+}
+
 /// The package a recording generates, before it is encoded.
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
@@ -242,13 +270,43 @@ pub(crate) struct Plan {
     pub(crate) timeout_ms: u64,
     /// Warnings known before the self-checks: clamps, the requires prefix, stop targets.
     pub(crate) warnings: Vec<Value>,
-    /// Steps with a click or application operation marked `needs_review`.
+    /// Steps with a click or application operation marked `needs_review`; #463 KR-1 fix round 1: a
+    /// key step whose replaced press is marked so.
     pub(crate) needs_review: Vec<Value>,
     /// #463 R2: the recording's endings, in the order it took them.
     pub(crate) endings: Vec<PlanEnding>,
+    /// #463 PRIV-3: the recording's destination: a local package's entry task marks it
+    /// (`provenance.destination: "local"`), and a public recording's regression cases hold no pixel
+    /// of a value reading (`cases::scene_regions`).
+    pub(crate) destination: RecordDestination,
+    /// #506 T3: the recording's loop, generated as the entry task's `loop`; `None` without one.
+    pub(crate) step_loop: Option<PlanLoop>,
 }
 
 impl Plan {
+    /// #506 T3: whether the step at `index` is the step after the loop's last, which takes the loop
+    /// page (its page, required and forbidden marks are the loop's first step's, whose rule that
+    /// step writes).
+    pub(crate) fn takes_loop_page(&self, index: usize) -> bool {
+        self.step_loop
+            .as_ref()
+            .is_some_and(|looped| looped.places.returning == index)
+    }
+
+    /// #482 L1: whether `step` is the loop's first step, which opens each round, and its select's
+    /// empty decision ends the loop, not the run, so that it declares no `on_empty`
+    /// ([`super::select::ends_run_empty`]). LAB-SELECT-B: not where the loop declares
+    /// `empty_ends_run`: that select's empty decision ends the run with its `on_empty` key.
+    pub(crate) fn empty_ends_loop(&self, step: &PlanStep) -> bool {
+        self.step_loop.as_ref().is_some_and(|looped| {
+            !looped.declared.empty_ends_run()
+                && self
+                    .steps
+                    .get(looped.places.first)
+                    .is_some_and(|first| first.number == step.number)
+        })
+    }
+
     pub(crate) fn numbered(&self, number: u32) -> String {
         format!("{number:0width$}", width = self.width)
     }
@@ -256,13 +314,28 @@ impl Plan {
     pub(crate) fn operation_id(&self, step: &PlanStep) -> String {
         let kind = if step.step.application.is_some() {
             "app"
+        } else if step.step.key.is_some() {
+            // #463 KR-1: a key step's operation.
+            "key"
         } else if step.step.select.is_some() {
             // #463 R1: a select step's operation.
             "select"
+        } else if step.is_press() {
+            // #506 T2: a press step inserted before a step.
+            "press"
         } else {
             "click"
         };
         format!("step_{}_{kind}", self.numbered(step.number))
+    }
+
+    /// #506 T2: the step on whose page the press step at `index` presses: the next step that is no
+    /// press step.
+    pub(crate) fn pressed_page_step(&self, index: usize) -> Option<&PlanStep> {
+        self.steps
+            .get(index + 1..)?
+            .iter()
+            .find(|step| !step.is_press())
     }
 
     /// #463 R1: the candidate layout of the select of `step`, `layout/step_ii`.
@@ -280,6 +353,19 @@ impl Plan {
     /// below the task directory.
     pub(crate) fn select_policy_path(&self, step: &PlanStep) -> String {
         format!("policies/{}.json", self.operation_id(step))
+    }
+
+    /// LINEAR-IDENTITY: the mark that reads the choice of the select step `step` back, on the step
+    /// after it (`identity_of`, its serial number); `None` for a step without a select or one whose
+    /// choice no mark reads back. The pre-checks keep at most one, on the next step. Only the
+    /// steps' own marks are looked at, as `record status` and the pre-checks look at them: a mark of
+    /// a page transition or of an ending never reads a choice back.
+    pub(crate) fn identity_mark_of(&self, step: &PlanStep) -> Option<&RecordedMark> {
+        step.step.select.as_ref()?;
+        self.steps
+            .iter()
+            .flat_map(|other| other.step.marks.iter())
+            .find(|mark| mark.identity_of == Some(step.step.index))
     }
 
     /// #463 R1: the select steps of the package, in path order, with their selects.
@@ -442,35 +528,112 @@ impl Plan {
     }
 }
 
-/// The effective steps (neither dropped nor converted), by serial number.
+/// The effective steps (neither dropped nor converted), by serial number; #463 R4: each step a
+/// stopped recording inserted after the step it runs after (`path_order`).
 pub(crate) fn effective_steps(recording: &LabRecording) -> Vec<&RecordingStep> {
-    let mut steps = recording
-        .steps
-        .iter()
+    path_order(recording)
+        .into_iter()
         .filter(|step| step.is_effective())
-        .collect::<Vec<_>>();
-    steps.sort_by_key(|step| step.index);
-    steps
+        .collect()
 }
 
 fn stop_blocked(code: &str, message: String, details: Value) -> LabError {
     with_details(blocked(code, message), details)
 }
 
+/// #463 S2-1: where `record stop` points its refusal of a recording that fails a pre-check.
+const READY_HINT: &str = "record ready";
+
+/// #463 S2-1 (`contracts/lab-recording.md`, "What a recording still lacks: `record ready`"): one
+/// pre-check of `record stop` that the recording fails: its word, the step it names (its serial
+/// number and its number in the package; `None` for an item of the whole recording) and the refusal
+/// `record stop` answers for it. Fix round 2: `outcome_key`, the ending a failed pre-check of an
+/// ending is about where its refusal does not name it (`ending_mark_missing`).
+#[derive(Debug, Clone)]
+pub(crate) struct Lack {
+    pub(crate) what: ReadyMissing,
+    pub(crate) step: Option<(u32, u32)>,
+    pub(crate) error: LabError,
+    pub(crate) outcome_key: Option<String>,
+}
+
+/// #463 S2-1: what the pre-checks found: the plan when the recording passes every one, otherwise
+/// every pre-check it fails, in the order the generator checks them (never none).
+pub(crate) enum Survey {
+    Planned(Box<Plan>),
+    Lacking(Vec<Lack>),
+}
+
+/// #463 S2-1: the pre-checks the recording fails, as the generator meets them.
+#[derive(Default)]
+struct Lacks(Vec<Lack>);
+
+impl Lacks {
+    fn push(&mut self, what: ReadyMissing, step: Option<(u32, u32)>, error: LabError) {
+        self.0.push(Lack {
+            what,
+            step,
+            error,
+            outcome_key: None,
+        });
+    }
+
+    /// Fix round 2: a failed pre-check of the ending `outcome_key` whose refusal does not name it.
+    fn push_ending(&mut self, what: ReadyMissing, outcome_key: &str, error: LabError) {
+        self.0.push(Lack {
+            what,
+            step: None,
+            error,
+            outcome_key: Some(outcome_key.to_string()),
+        });
+    }
+
+    /// A refusal that is no pre-check of the recording (an option of `record stop` out of its
+    /// form): the answer when the recording failed no pre-check before it, which is where the
+    /// generator meets it; otherwise the failed pre-checks are the answer, the first of them the
+    /// refusal the generator met first. Fix round 2: in that case the option is passed over and
+    /// the generator goes on, so that every pre-check the recording fails is collected
+    /// (`missing_total` counted only those before the option).
+    fn or_refusal(&self, error: LabError) -> LabResult<()> {
+        if self.0.is_empty() {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// #463 S2-1: the serial number of the effective step `step` at `position` (from 0) and its number
+/// in the package.
+fn numbered_step(position: usize, step: &RecordingStep) -> Option<(u32, u32)> {
+    Some((step.index, u32::try_from(position + 1).unwrap_or(u32::MAX)))
+}
+
+/// #463 S2-1: the serial number of the package step `step` and its number in the package.
+fn plan_step_number(step: &PlanStep) -> Option<(u32, u32)> {
+    Some((step.step.index, step.number))
+}
+
 /// Workflow #339 section 2.5: where an optional step cannot be. Step 1 is the only page the
 /// entry gate checks, every run ends on the last step, an optional application step would be a
 /// conditional restart, and a launch or restart is complete only on the main interface (R25),
-/// which every run must therefore reach.
-fn refuse_optional_positions(steps: &[PlanStep], game: &str) -> LabResult<()> {
-    let refused = |code: &str, step: &PlanStep, message: String| {
-        stop_blocked(
-            code,
-            message,
-            json!({"step": step.step.index, "artifact_step": step.number}),
-        )
+/// which every run must therefore reach. #463 S2-1: every step in such a place is a failed
+/// pre-check, in that order; the last rule needs the game, and without it waits for it.
+fn optional_positions(steps: &[PlanStep], game: Option<&str>, lacks: &mut Lacks) {
+    let mut refused = |what: ReadyMissing, code: &str, step: &PlanStep, message: String| {
+        lacks.push(
+            what,
+            plan_step_number(step),
+            stop_blocked(
+                code,
+                message,
+                json!({"step": step.step.index, "artifact_step": step.number}),
+            ),
+        );
     };
     if let Some(first) = steps.first().filter(|step| step.settle_ms().is_some()) {
-        return Err(refused(
+        refused(
+            ReadyMissing::OptionalFirstStep,
             "record_optional_first_step",
             first,
             format!(
@@ -479,10 +642,11 @@ fn refuse_optional_positions(steps: &[PlanStep], game: &str) -> LabResult<()> {
                  with `record mark --step {} --not-optional` or record from one screen earlier",
                 first.step.index, first.step.index
             ),
-        ));
+        );
     }
     if let Some(last) = steps.last().filter(|step| step.settle_ms().is_some()) {
-        return Err(refused(
+        refused(
+            ReadyMissing::OptionalFinalStep,
             "record_optional_final_step",
             last,
             format!(
@@ -490,13 +654,14 @@ fn refuse_optional_positions(steps: &[PlanStep], game: &str) -> LabResult<()> {
                  reach; clear it with `record mark --step {} --not-optional`",
                 last.step.index, last.step.index
             ),
-        ));
+        );
     }
-    if let Some(step) = steps
+    for step in steps
         .iter()
-        .find(|step| step.settle_ms().is_some() && step.step.application.is_some())
+        .filter(|step| step.settle_ms().is_some() && step.step.application.is_some())
     {
-        return Err(refused(
+        refused(
+            ReadyMissing::OptionalApplication,
             "record_optional_application",
             step,
             format!(
@@ -505,20 +670,23 @@ fn refuse_optional_positions(steps: &[PlanStep], game: &str) -> LabResult<()> {
                  mark --step {} --not-optional`",
                 step.step.index, step.step.index
             ),
-        ));
+        );
     }
-    if let Some(start) = steps.iter().rposition(|step| {
-        step.step
-            .application
-            .as_ref()
-            .is_some_and(|application| matches!(application.action.as_str(), "launch" | "restart"))
-    }) && let Some(home) = steps[start + 1..].iter().find(|step| {
-        step.page
-            .as_deref()
-            .is_some_and(|page| linear_main_interface(game, page))
-    }) && home.settle_ms().is_some()
+    if let Some(game) = game
+        && let Some(start) = steps.iter().rposition(|step| {
+            step.step.application.as_ref().is_some_and(|application| {
+                matches!(application.action.as_str(), "launch" | "restart")
+            })
+        })
+        && let Some(home) = steps[start + 1..].iter().find(|step| {
+            step.page
+                .as_deref()
+                .is_some_and(|page| linear_main_interface(game, page))
+        })
+        && home.settle_ms().is_some()
     {
-        return Err(refused(
+        refused(
+            ReadyMissing::OptionalRestartHome,
             "record_optional_restart_segment_end",
             home,
             format!(
@@ -530,77 +698,200 @@ fn refuse_optional_positions(steps: &[PlanStep], game: &str) -> LabResult<()> {
                 home.page.as_deref().unwrap_or_default(),
                 home.step.index
             ),
-        ));
+        );
     }
-    Ok(())
 }
 
 /// #463 R1: the rules every select step of the package keeps, as `record mark` checks them: it is
 /// not optional and its click declares no retry, gesture or follow; its `on_empty` key is neither
 /// the usual ending's nor another select step's, and its wanted value's name is its own. Each is
-/// `record_select_invalid` with its word.
-fn refuse_select_rules(steps: &[PlanStep], task_id: &str) -> LabResult<()> {
+/// `record_select_invalid` with its word. #463 S2-1: every rule a select step breaks is a failed
+/// pre-check, by step and in that order. #482 L1: the select of the step at `opening`, which opens
+/// each round of the loop and whose empty decision ends it (LAB-SELECT-B: none where the loop
+/// declares `empty_ends_run`), declares no `on_empty`, so its key keeps none of these rules.
+fn select_rules(steps: &[PlanStep], task_id: &str, opening: Option<usize>, lacks: &mut Lacks) {
     let done = done_key(task_id);
     let mut keys = BTreeMap::new();
     let mut wanted = BTreeMap::new();
-    for step in steps {
+    for (position, step) in steps.iter().enumerate() {
         let Some(select) = &step.step.select else {
             continue;
         };
         let index = step.step.index;
-        let refuse =
-            |problem: SelectProblem, message: String| select_invalid(Some(index), problem, message);
+        let at = plan_step_number(step);
+        let mut refuse = |what: ReadyMissing, problem: SelectProblem, message: String| {
+            lacks.push(what, at, select_invalid(Some(index), problem, message));
+        };
         if step.step.optional.is_some() {
-            return Err(refuse(
+            refuse(
+                ReadyMissing::SelectOptional,
                 SelectProblem::OnOptionalStep,
                 format!(
                     "step {index} selects in a list and is optional; a select step's page is its \
                      list"
                 ),
-            ));
+            );
         }
         if let Some(click) = &step.step.click {
             if click.retry.is_some() {
-                return Err(refuse(
+                refuse(
+                    ReadyMissing::SelectRetry,
                     SelectProblem::WithRetry,
                     format!("step {index} selects in a list and its click declares a retry"),
-                ));
+                );
             }
             if click.gesture.is_some() {
-                return Err(refuse(
+                refuse(
+                    ReadyMissing::SelectGesture,
                     SelectProblem::WithGesture,
                     format!("step {index} selects in a list and its click declares a gesture"),
-                ));
+                );
             }
             if click.follow.is_some() {
-                return Err(refuse(
+                refuse(
+                    ReadyMissing::SelectFollow,
                     SelectProblem::WithFollow,
                     format!("step {index} selects in a list and its click follows a mark"),
-                ));
+                );
             }
         }
-        let key = on_empty_key(task_id, &select.declaration);
-        if key == done {
-            return Err(refuse(
-                SelectProblem::OnEmptyKeyReserved,
-                format!("the on_empty key '{key}' of step {index} is the usual ending's key"),
-            ));
-        }
-        if let Some(other) = keys.insert(key.clone(), index) {
-            return Err(refuse(
-                SelectProblem::OnEmptyKeyTaken,
-                format!("the on_empty key '{key}' of step {index} is also step {other}'s"),
-            ));
+        // #463 S2-9b: a select that declares no `on_empty` has no key to keep these rules.
+        if let Some(key) = empty_end_key(task_id, &select.declaration, opening == Some(position)) {
+            if key == done {
+                refuse(
+                    ReadyMissing::SelectKeyReserved,
+                    SelectProblem::OnEmptyKeyReserved,
+                    format!("the on_empty key '{key}' of step {index} is the usual ending's key"),
+                );
+            } else if let Some(other) = keys.insert(key.clone(), index) {
+                refuse(
+                    ReadyMissing::SelectKeyTaken,
+                    SelectProblem::OnEmptyKeyTaken,
+                    format!("the on_empty key '{key}' of step {index} is also step {other}'s"),
+                );
+            }
         }
         let name = select.declaration.wanted.name.clone();
         if let Some(other) = wanted.insert(name.clone(), index) {
-            return Err(refuse(
+            refuse(
+                ReadyMissing::SelectWantedTaken,
                 SelectProblem::WantedNameTaken,
                 format!("the wanted name '{name}' of step {index} is also step {other}'s"),
-            ));
+            );
         }
     }
-    Ok(())
+}
+
+/// #463 S2-6 (`contracts/lab-recording.md`, "Marking a choice first"): every step of the package
+/// marked as holding a choice that no select refines yet is a failed pre-check
+/// (`select_unrefined`; `record_select_invalid` with `choice_not_refined`), by step: a marked choice
+/// knows no names yet, and a package never presses by position where a name can be read.
+fn unrefined_choices(steps: &[PlanStep], lacks: &mut Lacks) {
+    for step in steps
+        .iter()
+        .filter(|step| step.step.choice.is_some() && step.step.select.is_none())
+    {
+        let index = step.step.index;
+        lacks.push(
+            ReadyMissing::SelectUnrefined,
+            plan_step_number(step),
+            select_invalid(
+                Some(index),
+                SelectProblem::ChoiceNotRefined,
+                format!(
+                    "step {index} is marked as holding a choice and no select refines it yet: a \
+                     marked choice knows no names, and a package never presses by position; \
+                     refine it with `record mark --step {index}` and its select (slots, read, \
+                     names, match, wanted), or take the mark off with choice false; nothing was \
+                     written"
+                ),
+            ),
+        );
+    }
+}
+
+/// #463 S2-8' (`contracts/lab-recording.md`, "Folding swipes into a scrolling search"): every step
+/// of the package whose recorded swipes are folded into its scrolling search is a failed pre-check
+/// (`scan_without_select`; `record_scan_invalid` with `scan_not_selected`), by step: the fold
+/// stands for a scrolling select, which this build does not declare, so no package is made of a
+/// recording with a fold yet. The folded swipes are no effective steps and have no page here.
+fn unselected_scans(steps: &[PlanStep], lacks: &mut Lacks) {
+    for step in steps {
+        // #463 S2-9a: a fold that a scrolling select reads is generated.
+        if let Some(fold) = &step.step.scan_fold
+            && !super::scan::scrolls(&step.step)
+        {
+            lacks.push(
+                ReadyMissing::ScanWithoutSelect,
+                plan_step_number(step),
+                scan_not_selected(step.step.index, fold),
+            );
+        }
+    }
+}
+
+/// #463 S2-9a (`contracts/lab-recording.md`, "A scrolling choice: reading the list to its end"):
+/// every scrolling select of the package that reads its list to its end and declares no end mark
+/// is a failed pre-check (`scan_end_not_recorded`; `record_scan_invalid` with
+/// `end_not_recorded`), by step: the demonstration never reached the list's end, and the scan
+/// would have no end to stop at.
+fn unrecorded_scan_ends(steps: &[PlanStep], lacks: &mut Lacks) {
+    for step in steps {
+        if let Some(refusal) = super::scan::end_not_recorded(&step.step) {
+            lacks.push(
+                ReadyMissing::ScanEndNotRecorded,
+                plan_step_number(step),
+                refusal,
+            );
+        }
+    }
+}
+
+/// #463 KR-1 (`contracts/lab-recording.md`, "Key steps"): every step of the package that presses a
+/// key and gets no guard is a failed pre-check (`key_guard_missing`; `record_key_invalid` with
+/// `guard_missing`), by step. Fix round 1 (the coordinator's ruling on the review's answer 1): a
+/// key step is guarded by the rule a click step is ([`page_guard`], the one [`guard_target`]
+/// writes for a step whose click follows no mark): the guard it names, else its page's first
+/// template, colour or colour digest, or check mark. A click step whose page gives none is pressed
+/// as a trusted coordinate; a key has no coordinate to trust, so only then is a key step listed
+/// here. The judgement reads what the generator will write, so that a named guard it passes over
+/// (no mark the page requires, a member of an `any_of` check) is never met first at admission. A
+/// mark the page names that no effective step has is a failed pre-check of its own
+/// (`reused_mark_missing`); the guard is looked for among the others.
+fn key_guards(steps: &[PlanStep], marks: &BTreeMap<String, RecordedMark>, lacks: &mut Lacks) {
+    for step in steps.iter().filter(|step| step.step.key.is_some()) {
+        let required = step
+            .required
+            .iter()
+            .filter_map(|id| marks.get(id))
+            .collect::<Vec<_>>();
+        if page_guard(&required, &step.step).is_none() {
+            lacks.push(
+                ReadyMissing::KeyGuardMissing,
+                plan_step_number(step),
+                key_guard_missing(step),
+            );
+        }
+    }
+}
+
+/// #463 KR-1: `record_key_invalid` with `guard_missing` for the key step `step`, whose page gives
+/// it no guard ([`key_guards`]).
+fn key_guard_missing(step: &PlanStep) -> LabError {
+    let index = step.step.index;
+    key_invalid(
+        KeyProblem::GuardMissing,
+        Some(index),
+        format!(
+            "step {index} presses a key and gets no guard: a key step is guarded by the click \
+             guard it names, else by the first template, color, color digest or check mark its \
+             page requires, and its page requires none of these (only text or value-test marks) \
+             and it names none the page requires; a key has no coordinate to trust: add such a \
+             mark to its page (`record mark --step {index} --template <id>=x,y,w,h`), or name a \
+             value-test mark of its page with --click-guard; nothing was written"
+        ),
+        json!({"artifact_step": step.number}),
+    )
 }
 
 /// The key of the usual ending, `<task_id>_done`.
@@ -657,6 +948,8 @@ pub(crate) fn required_ids(
 /// without (#463 L2 fix 1) the located-text mark its click follows, which is the click's guard
 /// and target and no mark of the page. `marks` holds every mark the page names. #463 R1 fix 1:
 /// the mark-time check that no other step's page passes on a select's frames reads it too.
+/// LINEAR-IDENTITY: nor a mark of the step that reads a select's choice back, which the select's
+/// operation reads after its arrival (`expect_identity`).
 pub(crate) fn page_required(
     step: &RecordingStep,
     marks: &BTreeMap<String, RecordedMark>,
@@ -667,205 +960,338 @@ pub(crate) fn page_required(
         .and_then(|click| click.follow.as_ref())
         .map(|follow| follow.mark_id.as_str())
         .filter(|id| marks.get(*id).is_some_and(RecordedMark::locates_text));
+    let reads_back = |id: &str| {
+        step.marks
+            .iter()
+            .any(|mark| mark.id == id && mark.reads_choice_back())
+    };
     required_ids(&step.marks, &step.reused, marks)
         .into_iter()
-        .filter(|id| Some(id.as_str()) != followed_text)
+        .filter(|id| Some(id.as_str()) != followed_text && !reads_back(id.as_str()))
         .collect()
 }
 
 /// Section 4.1 pre-checks (with the R24 and R25 rules), section 4.2 pages and the timeouts of
-/// section 4.3. Any refusal leaves the recording unchanged.
+/// section 4.3. Any refusal leaves the recording unchanged. #463 S2-1: a recording that fails a
+/// pre-check is refused with the first one the generator meets, as before, its details adding how
+/// many it fails (`missing_total`) and where they are all listed (`hint`, `record ready`).
 pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResult<Plan> {
+    match survey(recording, settings)? {
+        Survey::Planned(plan) => Ok(*plan),
+        Survey::Lacking(lacks) => Err(first_lack(lacks)),
+    }
+}
+
+/// #463 S2-1: the refusal `record stop` answers for the failed pre-checks `lacks`: the first the
+/// generator met, with `details.missing_total` and `details.hint`.
+fn first_lack(lacks: Vec<Lack>) -> LabError {
+    let total = lacks.len();
+    let Some(first) = lacks.into_iter().next() else {
+        return invalid("validation_failed", "no failed pre-check was given");
+    };
+    let mut details = match first.error.details.clone() {
+        Some(Value::Object(details)) => details,
+        Some(other) => {
+            let mut details = Map::new();
+            details.insert("cause".to_string(), other);
+            details
+        }
+        None => Map::new(),
+    };
+    details.insert("missing_total".to_string(), json!(total));
+    details.insert("hint".to_string(), json!(READY_HINT));
+    first.error.with_details(Value::Object(details))
+}
+
+/// #463 S2-1: the pre-checks of [`plan`], each collected where it fails, so that the generator
+/// goes on to the next: the plan when the recording passes all of them, otherwise every one it
+/// fails. A check that needs what a failed one did not give waits for it: the package's id and the
+/// main-interface rules need the game (and the id the server), and nothing after the pre-checks
+/// runs once one failed. A refusal that is no pre-check of the recording (a `record stop` option
+/// out of its form) ends the survey where the generator meets it when no pre-check failed before
+/// it, and is passed over when one did (`Lacks::or_refusal`, fix round 2).
+pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabResult<Survey> {
     validate_timeout_option("--timeout-ms", settings.timeout_ms)?;
     let effective = effective_steps(recording);
     let n = effective.len();
+    let mut lacks = Lacks::default();
     if n < 2 {
-        return Err(stop_blocked(
-            "record_no_steps",
-            format!(
-                "the recording has {n} effective step(s); a package needs at least two: a \
-                 screen with its effect and the screen it arrives at"
+        lacks.push(
+            ReadyMissing::TooFewSteps,
+            None,
+            stop_blocked(
+                "record_no_steps",
+                format!(
+                    "the recording has {n} effective step(s); a package needs at least two: a \
+                     screen with its effect and the screen it arrives at"
+                ),
+                json!({"effective_steps": n}),
             ),
-            json!({"effective_steps": n}),
-        ));
+        );
     }
     for (position, step) in effective.iter().enumerate() {
         if position > 0 && step.is_application_entry() {
-            return Err(stop_blocked(
-                "record_application_entry_not_first",
-                format!(
-                    "step {} is an application entry step (no frame) but not the first \
-                     effective step",
-                    step.index
+            lacks.push(
+                ReadyMissing::ApplicationEntryNotFirst,
+                numbered_step(position, step),
+                stop_blocked(
+                    "record_application_entry_not_first",
+                    format!(
+                        "step {} is an application entry step (no frame) but not the first \
+                         effective step",
+                        step.index
+                    ),
+                    json!({"step": step.index}),
                 ),
-                json!({"step": step.index}),
-            ));
+            );
         }
     }
     for (position, step) in effective.iter().enumerate() {
-        let effect = step.click.is_some() || step.application.is_some();
+        // #463 KR-1: a key is an effect too.
+        let effect = step.has_effect();
         let number = position + 1;
         if number < n && !effect {
-            return Err(stop_blocked(
-                "record_step_click_missing",
-                format!(
-                    "step {} (package step {number}) has no effect: every step before the last \
-                     needs a click or an application operation; if it shows a loading screen, \
-                     turn it into a transition with `record mark --to-transition {}`",
-                    step.index, step.index
+            lacks.push(
+                ReadyMissing::EffectMissing,
+                numbered_step(position, step),
+                stop_blocked(
+                    "record_step_click_missing",
+                    format!(
+                        "step {} (package step {number}) has no effect: every step before the \
+                         last needs a click or an application operation; if it shows a loading \
+                         screen, turn it into a transition with `record mark --to-transition {}`",
+                        step.index, step.index
+                    ),
+                    json!({"step": step.index, "artifact_step": number}),
                 ),
-                json!({"step": step.index, "artifact_step": number}),
-            ));
+            );
         }
         if number == n && effect {
-            return Err(stop_blocked(
-                "record_final_step_has_click",
-                format!(
-                    "the last step {} has an effect; the last step only recognizes the screen \
-                     the package arrives at: capture and mark the screen after its effect",
-                    step.index
+            lacks.push(
+                ReadyMissing::FinalHasEffect,
+                numbered_step(position, step),
+                stop_blocked(
+                    "record_final_step_has_click",
+                    format!(
+                        "the last step {} has an effect; the last step only recognizes the screen \
+                         the package arrives at: capture and mark the screen after its effect",
+                        step.index
+                    ),
+                    json!({"step": step.index, "artifact_step": number}),
                 ),
-                json!({"step": step.index, "artifact_step": number}),
-            ));
+            );
         }
     }
-    for step in &effective {
-        if !step.is_application_entry() && step.marks.is_empty() && step.reused.is_empty() {
-            return Err(stop_blocked(
-                "record_step_without_recognition",
-                format!("step {} has no recognition mark", step.index),
-                json!({"step": step.index}),
-            ));
+    for (position, step) in effective.iter().enumerate() {
+        // LINEAR-IDENTITY: a mark that reads a select's choice back recognizes no page.
+        if !step.is_application_entry()
+            && step.marks.iter().all(RecordedMark::reads_choice_back)
+            && step.reused.is_empty()
+        {
+            lacks.push(
+                ReadyMissing::PageRecognition,
+                numbered_step(position, step),
+                stop_blocked(
+                    "record_step_without_recognition",
+                    format!("step {} has no recognition mark", step.index),
+                    json!({"step": step.index}),
+                ),
+            );
         }
         if let Some(StepTransition::Page { marks, reused, .. }) = &step.transition
             && marks.is_empty()
             && reused.is_empty()
         {
-            return Err(stop_blocked(
-                "record_step_without_recognition",
-                format!(
-                    "the page transition of step {} has no recognition mark",
-                    step.index
+            lacks.push(
+                ReadyMissing::TransitionRecognition,
+                numbered_step(position, step),
+                stop_blocked(
+                    "record_step_without_recognition",
+                    format!(
+                        "the page transition of step {} has no recognition mark",
+                        step.index
+                    ),
+                    json!({"step": step.index, "transition": "page"}),
                 ),
-                json!({"step": step.index, "transition": "page"}),
-            ));
+            );
         }
     }
-    let effect_steps = n - 1;
+    let effect_steps = n.saturating_sub(1);
     if effect_steps > MAX_EFFECT_STEPS {
-        return Err(stop_blocked(
-            "record_too_many_steps",
-            format!(
-                "the recording has {effect_steps} steps with an effect; a package has at most \
-                 {MAX_EFFECT_STEPS}"
+        lacks.push(
+            ReadyMissing::TooManyEffects,
+            None,
+            stop_blocked(
+                "record_too_many_steps",
+                format!(
+                    "the recording has {effect_steps} steps with an effect; a package has at most \
+                     {MAX_EFFECT_STEPS}"
+                ),
+                json!({"effect_steps": effect_steps, "max": MAX_EFFECT_STEPS}),
             ),
-            json!({"effect_steps": effect_steps, "max": MAX_EFFECT_STEPS}),
-        ));
+        );
     }
-    let missing = [
-        ("game", settings.game.is_none()),
-        ("server", settings.server.is_none()),
-        ("locale", settings.locale.is_none()),
+    // One refusal names every part that is missing; each part is a failed pre-check of its own.
+    let absent = [
+        (ReadyMissing::Game, "game", settings.game.is_none()),
+        (ReadyMissing::Server, "server", settings.server.is_none()),
+        (ReadyMissing::Locale, "locale", settings.locale.is_none()),
     ]
     .into_iter()
-    .filter(|(_, missing)| *missing)
-    .map(|(name, _)| name)
+    .filter(|(_, _, absent)| *absent)
+    .map(|(what, name, _)| (what, name))
     .collect::<Vec<_>>();
-    let (Some(game), Some(server), Some(locale)) = (
-        settings.game.clone(),
-        settings.server.clone(),
-        settings.locale.clone(),
-    ) else {
-        return Err(with_details(
+    if !absent.is_empty() {
+        let missing = absent.iter().map(|(_, name)| *name).collect::<Vec<_>>();
+        let refusal = with_details(
             invalid(
                 "record_locale_missing",
                 format!(
                     "the package needs its game, server and locale; missing: {}; give them on \
-                     record start or record stop (--game, --server, --locale)",
+                     record start or record stop (--game, --server, --locale) to build with \
+                     them, or to record ready to check with them (it writes them nowhere)",
                     missing.join(", ")
                 ),
             ),
             json!({"missing": missing}),
-        ));
-    };
-    let package_id = settings
-        .package_id
-        .clone()
-        .unwrap_or_else(|| format!("{game}.{server}.{}", recording.task_id));
-    // Workflow #336 PKG-S5 (D9): the package is written as `<package_id>.<ext>`, so its id is
-    // one path segment.
-    if !prerequisite_package_id_valid(&package_id)
-        || !package_id_names_one_path_segment(&package_id)
-    {
-        return Err(with_details(
-            invalid(
-                "validation_failed",
-                "--package-id must be non-empty, at most 256 bytes, without control characters \
-                 and usable as a file name (one path segment)",
-            ),
-            json!({"package_id": package_id}),
-        ));
+        );
+        for (what, _) in &absent {
+            lacks.push(*what, None, refusal.clone());
+        }
     }
+    let game = settings.game.as_deref();
+    let package_id = match (game, settings.server.as_deref()) {
+        (Some(game), Some(server)) => {
+            let package_id = settings
+                .package_id
+                .clone()
+                .unwrap_or_else(|| format!("{game}.{server}.{}", recording.task_id));
+            // Workflow #336 PKG-S5 (D9): the package is written as `<package_id>.<ext>`, so its id
+            // is one path segment.
+            if !prerequisite_package_id_valid(&package_id)
+                || !package_id_names_one_path_segment(&package_id)
+            {
+                lacks.or_refusal(with_details(
+                    invalid(
+                        "validation_failed",
+                        "--package-id must be non-empty, at most 256 bytes, without control \
+                         characters and usable as a file name (one path segment)",
+                    ),
+                    json!({"package_id": package_id}),
+                ))?;
+            }
+            Some(package_id)
+        }
+        _ => None,
+    };
     let mut warnings = Vec::new();
     if let Some(requires) = &settings.requires {
         if !prerequisite_package_id_valid(requires) {
-            return Err(requires_invalid(
+            lacks.or_refusal(requires_invalid(
                 requires,
                 "prerequisite_id_invalid",
                 "--requires must be non-empty, at most 256 bytes and without control characters"
                     .to_string(),
-            ));
+            ))?;
         }
-        if *requires == package_id {
-            return Err(requires_invalid(
+        if let Some(package_id) = &package_id
+            && requires == package_id
+        {
+            lacks.or_refusal(requires_invalid(
                 requires,
                 "prerequisite_self",
                 format!("--requires names this package itself ({package_id})"),
-            ));
+            ))?;
         }
-        if effective[0].is_application_entry() {
-            return Err(requires_invalid(
+        if effective
+            .first()
+            .is_some_and(|step| step.is_application_entry())
+        {
+            lacks.or_refusal(requires_invalid(
                 requires,
                 "application_entry",
                 "the first step is an application entry step: it recognizes nothing before its \
                  operation, so there is no first step a prerequisite package could lead to"
                     .to_string(),
-            ));
+            ))?;
         }
-        let prefix = format!("{game}.{server}.");
-        if !requires.starts_with(&prefix) {
-            warnings.push(json!({
-                "code": "requires_prefix_mismatch",
-                "requires": requires,
-                "expected_prefix": prefix,
-                "message": format!(
-                    "--requires {requires} does not start with {prefix}: a prerequisite package \
-                     runs on the same game and server"
-                )
-            }));
+        if let (Some(game), Some(server)) = (game, settings.server.as_deref()) {
+            let prefix = format!("{game}.{server}.");
+            if !requires.starts_with(&prefix) {
+                warnings.push(json!({
+                    "code": "requires_prefix_mismatch",
+                    "requires": requires,
+                    "expected_prefix": prefix,
+                    "message": format!(
+                        "--requires {requires} does not start with {prefix}: a prerequisite \
+                         package runs on the same game and server"
+                    )
+                }));
+            }
         }
     }
-    for pair in effective.windows(2) {
+    // #506 T2: a press step presses on the page of the step it was inserted before, which must be
+    // the next step on the path that is no press step; one whose step is no longer there generates
+    // no package.
+    for (position, step) in effective.iter().enumerate() {
+        let Some(before) = step.inserted_before else {
+            continue;
+        };
+        let next = effective[position + 1..]
+            .iter()
+            .find(|other| other.inserted_before.is_none());
+        if next.map(|other| other.index) != Some(before) {
+            lacks.or_refusal(insert_before_invalid(
+                InsertBeforeProblem::StepUnknown,
+                Some(before),
+                format!(
+                    "the press step {} was inserted before step {before}, which is no longer the \
+                     next step on the path; give it up with record mark --remove-inserted {}; \
+                     nothing was written",
+                    step.index, step.index
+                ),
+                json!({"press_step": step.index}),
+            ))?;
+        }
+    }
+    // #506 T3: the recording's loop holds on its path as it stands (the rules of the kernel's loop
+    // admission the recording decides, and no own mark of the step that takes the loop page named
+    // elsewhere); one that no longer holds generates no package.
+    let mut looped = None;
+    if let Some(declared) = &recording.step_loop {
+        match loop_holds(recording, &effective, declared) {
+            Ok(places) => looped = Some(places),
+            Err(error) => lacks.or_refusal(error)?,
+        }
+    }
+    let returning_index = looped.map(|places| effective[places.returning].index);
+    for (position, pair) in effective.windows(2).enumerate() {
         let after_stop = pair[0]
             .application
             .as_ref()
             .is_some_and(|application| application.action == "stop");
+        // #463 KR-1: a key is an input, refused after a stop as a click is.
         let next_invalid = pair[1].click.is_some()
+            || pair[1].key.is_some()
             || pair[1]
                 .application
                 .as_ref()
                 .is_some_and(|application| application.action == "stop");
         if after_stop && next_invalid {
-            return Err(stop_blocked(
-                "record_step_after_stop_invalid",
-                format!(
-                    "step {} stops the application, so the effect of step {} can only be a \
-                     launch or a restart: the foreground gate refuses every pointer input while \
-                     the assigned application is not in the foreground",
-                    pair[0].index, pair[1].index
+            lacks.push(
+                ReadyMissing::EffectAfterStop,
+                numbered_step(position, pair[0]),
+                stop_blocked(
+                    "record_step_after_stop_invalid",
+                    format!(
+                        "step {} stops the application, so the effect of step {} can only be a \
+                         launch or a restart: the foreground gate refuses every pointer input \
+                         while the assigned application is not in the foreground",
+                        pair[0].index, pair[1].index
+                    ),
+                    json!({"step": pair[0].index, "next_step": pair[1].index}),
                 ),
-                json!({"step": pair[0].index, "next_step": pair[1].index}),
-            ));
+            );
         }
     }
 
@@ -874,7 +1300,11 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
     let numbered = |number: usize| format!("{number:0width$}");
     let mut marks = BTreeMap::new();
     let mut emitted = Vec::new();
-    for step in &effective {
+    // #506 T3: the step that takes the loop page generates none of its own marks.
+    for step in effective
+        .iter()
+        .filter(|step| Some(step.index) != returning_index)
+    {
         for mark in &step.marks {
             emitted.push(mark.id.clone());
             marks.insert(mark.id.clone(), mark.clone());
@@ -901,12 +1331,30 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
         emitted.push(mark.id.clone());
         marks.insert(mark.id.clone(), mark.clone());
     }
-    let mut steps = Vec::with_capacity(n);
+    let mut steps: Vec<PlanStep> = Vec::with_capacity(n);
     for (position, step) in effective.iter().enumerate() {
         let number = position + 1;
-        let page = (!step.is_application_entry()).then(|| match &step.page {
-            Some(name) => format!("step_{}_{name}", numbered(number)),
-            None => format!("step_{}", numbered(number)),
+        let at = numbered_step(position, step);
+        // #506 T3: the step after the loop's last takes the loop page, as a press step takes the
+        // page it presses on: the name, the marks it requires and those it forbids of the loop's
+        // first step, which comes before it and whose own marks were checked there. Its own marks,
+        // the marks it reuses or forbids and its anchor name no page of the package.
+        let loop_page = looped
+            .filter(|places| places.returning == position)
+            .and_then(|places| steps.get(places.first))
+            .map(|first| {
+                (
+                    first.page.clone(),
+                    first.required.clone(),
+                    first.forbidden.clone(),
+                )
+            });
+        // #506 T2: a press step has no page of its own; it takes the next step's below.
+        let page = (!step.is_application_entry() && step.inserted_before.is_none()).then(|| {
+            match &step.page {
+                Some(name) => format!("step_{}_{name}", numbered(number)),
+                None => format!("step_{}", numbered(number)),
+            }
         });
         // #463 L2 fix 1: the located-text mark a click follows is the click's guard and target,
         // and no mark of the step's page, which its other marks recognize.
@@ -922,63 +1370,115 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
             ),
             _ => (None, Vec::new()),
         };
-        for id in required.iter().chain(&transition_required) {
+        let own_required: &[String] = if loop_page.is_some() { &[] } else { &required };
+        let own_forbidden: &[String] = if loop_page.is_some() {
+            &[]
+        } else {
+            &step.forbidden
+        };
+        for id in own_required.iter().chain(&transition_required) {
             if !marks.contains_key(id) {
-                return Err(with_details(
-                    blocked(
-                        "record_mark_rejected",
-                        format!(
-                            "step {} names mark '{id}', which is not a mark of an effective step",
-                            step.index
+                lacks.push(
+                    ReadyMissing::ReusedMarkMissing,
+                    at,
+                    with_details(
+                        blocked(
+                            "record_mark_rejected",
+                            format!(
+                                "step {} names mark '{id}', which is not a mark of an effective \
+                                 step",
+                                step.index
+                            ),
                         ),
+                        json!({"marks": [{"id": id, "reason": "reuse_source_missing"}]}),
                     ),
-                    json!({"marks": [{"id": id, "reason": "reuse_source_missing"}]}),
-                ));
+                );
             }
         }
         // Workflow #390 LAB-2: the forbidden marks are marks of other effective steps, and the
         // anchor is an own template mark of the step.
-        for id in &step.forbidden {
+        for id in own_forbidden {
             if !marks.contains_key(id) {
-                return Err(with_details(
-                    blocked(
-                        "record_mark_rejected",
-                        format!(
-                            "step {} forbids mark '{id}', which is not a mark of an effective step",
-                            step.index
+                lacks.push(
+                    ReadyMissing::ForbiddenMarkMissing,
+                    at,
+                    with_details(
+                        blocked(
+                            "record_mark_rejected",
+                            format!(
+                                "step {} forbids mark '{id}', which is not a mark of an effective \
+                                 step",
+                                step.index
+                            ),
                         ),
+                        json!({"marks": [{"id": id, "reason": "forbidden_source_missing"}]}),
                     ),
-                    json!({"marks": [{"id": id, "reason": "forbidden_source_missing"}]}),
-                ));
+                );
             }
         }
-        if let Some(id) = &step.anchor
+        if let Some(id) = step.anchor.as_ref().filter(|_| loop_page.is_none())
             && !step
                 .marks
                 .iter()
                 .any(|mark| &mark.id == id && mark.family == MarkFamily::Template)
         {
-            return Err(with_details(
-                blocked(
-                    "record_mark_rejected",
-                    format!(
-                        "step {} is anchored by '{id}', which is not an own template mark of it",
-                        step.index
+            lacks.push(
+                ReadyMissing::AnchorNotOwnTemplate,
+                at,
+                with_details(
+                    blocked(
+                        "record_mark_rejected",
+                        format!(
+                            "step {} is anchored by '{id}', which is not an own template mark of it",
+                            step.index
+                        ),
                     ),
+                    json!({"marks": [{"id": id, "reason": "anchor_invalid", "problem": "not_own_template"}]}),
                 ),
-                json!({"marks": [{"id": id, "reason": "anchor_invalid", "problem": "not_own_template"}]}),
-            ));
+            );
         }
+        let mut planned = (*step).clone();
+        let (page, required, forbidden, anchor) = match loop_page {
+            Some((page, required, forbidden)) => {
+                planned.marks.clear();
+                planned.reused.clear();
+                planned.forbidden.clear();
+                planned.anchor = None;
+                (page, required, forbidden, None)
+            }
+            None => (page, required, step.forbidden.clone(), step.anchor.clone()),
+        };
         steps.push(PlanStep {
             number: u32::try_from(number).unwrap_or(u32::MAX),
-            step: (*step).clone(),
+            step: planned,
             page,
             required,
-            forbidden: step.forbidden.clone(),
-            anchor: step.anchor.clone(),
+            forbidden,
+            anchor,
             transition_page,
             transition_required,
         });
+    }
+    // #506 T2: a press step presses on the page of the step after it (another press step before
+    // the same step takes it from that one): that page's name, the marks it requires and those it
+    // forbids, which are the next step's to declare.
+    for position in (0..steps.len()).rev() {
+        if !steps[position].is_press() {
+            continue;
+        }
+        let Some((page, required, forbidden)) = steps.get(position + 1).map(|next| {
+            (
+                next.page.clone(),
+                next.required.clone(),
+                next.forbidden.clone(),
+            )
+        }) else {
+            continue;
+        };
+        let press = &mut steps[position];
+        press.page = page;
+        press.required = required;
+        press.forbidden = forbidden;
     }
     let anchor_pages = steps
         .iter()
@@ -986,57 +1486,101 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
         .collect::<BTreeMap<_, _>>();
 
     // R25: a launch or restart is complete only on the main interface; one such page must
-    // follow the last of them (the kernel predicate `linear_main_interface`).
-    if let Some(start) = steps.iter().rposition(|step| {
-        step.step
-            .application
-            .as_ref()
-            .is_some_and(|application| matches!(application.action.as_str(), "launch" | "restart"))
-    }) {
+    // follow the last of them (the kernel predicate `linear_main_interface`, which needs the game).
+    if let Some(game) = game
+        && let Some(start) = steps.iter().rposition(|step| {
+            step.step.application.as_ref().is_some_and(|application| {
+                matches!(application.action.as_str(), "launch" | "restart")
+            })
+        })
+    {
         let later = steps[start + 1..]
             .iter()
             .filter_map(|step| step.page.clone())
             .collect::<Vec<_>>();
-        if !later.iter().any(|page| linear_main_interface(&game, page)) {
+        if !later.iter().any(|page| linear_main_interface(game, page)) {
             let step = &steps[start];
-            return Err(stop_blocked(
-                "record_application_without_home",
-                format!(
-                    "step {} ({}) launches or restarts the application, but no later step is the \
-                     main interface: a launch or restart is complete only on the main interface; \
-                     mark that step with `record mark --step <k> --page home` (its page \
-                     step_<nn>_home is the main interface)",
-                    step.step.index,
-                    step.step
-                        .application
-                        .as_ref()
-                        .map_or("application", |application| application.action.as_str())
+            lacks.push(
+                ReadyMissing::ApplicationWithoutHome,
+                plan_step_number(step),
+                stop_blocked(
+                    "record_application_without_home",
+                    format!(
+                        "step {} ({}) launches or restarts the application, but no later step is \
+                         the main interface: a launch or restart is complete only on the main \
+                         interface; mark that step with `record mark --step <k> --page home` (its \
+                         page step_<nn>_home is the main interface)",
+                        step.step.index,
+                        step.step
+                            .application
+                            .as_ref()
+                            .map_or("application", |application| application.action.as_str())
+                    ),
+                    json!({"step": step.step.index, "artifact_step": step.number, "later_pages": later}),
                 ),
-                json!({"step": step.step.index, "artifact_step": step.number, "later_pages": later}),
-            ));
+            );
         }
     }
-    refuse_optional_positions(&steps, &game)?;
+    optional_positions(&steps, game, &mut lacks);
+    // #463 S2-6: a step marked as holding a choice and not refined by a select generates no
+    // package.
+    unrefined_choices(&steps, &mut lacks);
     // #463 R1: the rules a select step keeps from its marking on, checked again where the package
     // is generated.
-    refuse_select_rules(&steps, &recording.task_id)?;
+    select_rules(
+        &steps,
+        &recording.task_id,
+        looped
+            .filter(|_| {
+                !recording
+                    .step_loop
+                    .as_ref()
+                    .is_some_and(RecordingLoop::empty_ends_run)
+            })
+            .map(|places| places.first),
+        &mut lacks,
+    );
+    // LINEAR-IDENTITY: a mark that reads a select's choice back still stands where the kernel
+    // admits the reading; a later change that moved it out of place generates no package.
+    for (holder, refusal) in super::identity::stop_refusals(recording) {
+        let at = effective
+            .iter()
+            .position(|step| step.index == holder)
+            .and_then(|position| numbered_step(position, effective[position]));
+        lacks.push(ReadyMissing::IdentityOfInvalid, at, refusal);
+    }
+    // #463 S2-8': a press step whose swipes are folded into it and which declares no scrolling
+    // select generates no package.
+    unselected_scans(&steps, &mut lacks);
+    // #463 S2-9a: nor does a scrolling select whose demonstration never reached the list's end.
+    unrecorded_scan_ends(&steps, &mut lacks);
+    // #463 KR-1: a key step is generated only with a guard (fix round 1: the one the generator
+    // writes, by a click step's rule).
+    key_guards(&steps, &marks, &mut lacks);
     // #463 R2: so are an ending's, a select declared after it among them; then each ending's page
     // `ending_kk` (or `ending_kk_<page>`), numbered to the width of the steps' pages.
-    refuse_ending_rules(recording)?;
+    for (what, refusal) in ending_rule_refusals(recording) {
+        lacks.push(what, None, refusal);
+    }
     let mut endings = Vec::with_capacity(recording.endings.len());
     for (position, ending) in recording.endings.iter().enumerate() {
         let required = required_ids(&ending.marks, &ending.reused, &marks);
         if let Some(id) = required.iter().find(|id| !marks.contains_key(*id)) {
-            return Err(with_details(
-                blocked(
-                    "record_mark_rejected",
-                    format!(
-                        "the ending '{}' names mark '{id}', which is not a mark of an effective step",
-                        ending.outcome_key
+            lacks.push_ending(
+                ReadyMissing::EndingMarkMissing,
+                &ending.outcome_key,
+                with_details(
+                    blocked(
+                        "record_mark_rejected",
+                        format!(
+                            "the ending '{}' names mark '{id}', which is not a mark of an \
+                             effective step",
+                            ending.outcome_key
+                        ),
                     ),
+                    json!({"marks": [{"id": id, "reason": "reuse_source_missing"}]}),
                 ),
-                json!({"marks": [{"id": id, "reason": "reuse_source_missing"}]}),
-            ));
+            );
         }
         endings.push(PlanEnding {
             number: u32::try_from(position + 1).unwrap_or(u32::MAX),
@@ -1045,6 +1589,21 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
             ending: ending.clone(),
         });
     }
+    // Every pre-check has run: the generation goes on only with a recording that passes them all.
+    if !lacks.0.is_empty() {
+        return Ok(Survey::Lacking(lacks.0));
+    }
+    let (Some(game), Some(server), Some(locale), Some(package_id)) = (
+        settings.game.clone(),
+        settings.server.clone(),
+        settings.locale.clone(),
+        package_id,
+    ) else {
+        return Err(invalid(
+            "validation_failed",
+            "the package's game, server, locale and id were checked by the pre-checks",
+        ));
+    };
     let runs = optional_runs(&steps)?;
 
     let size = recording.coordinate_space.ok_or_else(|| {
@@ -1075,11 +1634,21 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
             )
         }));
     }
+    // #506 T3: the recording's loop as the package declares it.
+    let step_loop = looped
+        .zip(recording.step_loop.clone())
+        .map(|(places, declared)| PlanLoop { places, declared });
     let timeout_ms = match settings.timeout_ms {
         Some(timeout) => timeout,
         None => {
+            // #506 T3: and the loop's rounds after the first, each the time it declares.
+            let rounds_after_first = step_loop.as_ref().map_or(0, |looped| {
+                u64::from(looped.declared.rounds_at_most.saturating_sub(1))
+                    .saturating_mul(looped.declared.round_ms)
+            });
             let computed =
-                default_timeout(&steps, &runs, step_timeout, arrival, application_arrival);
+                default_timeout(&steps, &runs, step_timeout, arrival, application_arrival)
+                    .saturating_add(rounds_after_first);
             if computed > MAX_TIMEOUT_MS {
                 warnings.push(json!({
                     "code": "task_timeout_clamped",
@@ -1109,23 +1678,26 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
                         was recorded on"
         }));
     }
+    // #463 KR-1 fix round 1 (the coordinator's ruling on the review's answer 5): a key step by the
+    // press it replaced, whose frames the steps after it come from. #506 T2: and every press step
+    // inserted before a step, whose screens after its presses were never recorded.
     let needs_review = steps
         .iter()
         .filter(|step| {
             step.step
-                .click
-                .as_ref()
+                .recorded_click()
                 .is_some_and(|click| click.needs_review)
                 || step
                     .step
                     .application
                     .as_ref()
                     .is_some_and(|application| application.needs_review)
+                || step.is_press()
         })
         .map(|step| json!({"step": step.number, "record_index": step.step.index}))
         .collect();
 
-    Ok(Plan {
+    Ok(Survey::Planned(Box::new(Plan {
         record_id: recording.record_id.clone(),
         task_id: recording.task_id.clone(),
         game,
@@ -1149,14 +1721,18 @@ pub(crate) fn plan(recording: &LabRecording, settings: &StopSettings) -> LabResu
         warnings,
         needs_review,
         endings,
-    })
+        destination: recording.destination,
+        step_loop,
+    })))
 }
 
 /// The default task timeout (R24 section 4.3 with Workflow #339 section 2.5):
 /// `S·[step 1 is no application entry] + Σ a·(g + w + (b − w)⁺ + p + T) + Σ_app E +
 /// Σ (a − 1)·(r + S) + Σ_runs max(settle) + 10000`, where `g` is the duration of a drag or a
 /// long press (Workflow #390 LAB-2) and 0 for a tap; #463 R1: plus `S` for each select step, its
-/// confirmation on a fresh frame.
+/// confirmation on a fresh frame; #506 T2: a press step's attempt once per press (once for the
+/// maximum); LINEAR-IDENTITY: plus `T` for each select step whose choice a mark of the next step
+/// reads back, which it reads for up to its arrival's bound after the arrival.
 ///
 /// The sums before the settles take every optional step as shown, the longest path; a run
 /// settles only when it is skipped, at most once, so it adds its largest settle.
@@ -1172,6 +1748,12 @@ fn default_timeout(
     } else {
         step_timeout
     };
+    // LINEAR-IDENTITY: the select steps whose choice a mark reads back, by their serial numbers.
+    let read_back = steps
+        .iter()
+        .flat_map(|step| step.step.marks.iter())
+        .filter_map(|mark| mark.identity_of)
+        .collect::<BTreeSet<_>>();
     for step in steps.iter().filter(|step| step.has_effect()) {
         let application = step.step.application.is_some();
         let (attempts, retry_interval) = match step
@@ -1209,13 +1791,28 @@ fn default_timeout(
             .saturating_add(upper.saturating_sub(wait))
             .saturating_add(page_timeout)
             .saturating_add(arrival_k);
-        total = total.saturating_add(attempts.saturating_mul(attempt));
+        // #506 T2: a press step makes its attempt once per press.
+        let presses = u64::from(step.step.presses.map_or(1, StepPresses::most));
+        total = total.saturating_add(attempts.saturating_mul(attempt).saturating_mul(presses));
         if application {
             total = total.saturating_add(APPLICATION_MARGIN_MS);
         }
         // #463 R1: a single-frame select confirms its choice on one fresh frame of its page.
         if step.step.select.is_some() {
             total = total.saturating_add(step_timeout);
+            // LINEAR-IDENTITY: and reads its choice back after the arrival, up to its bound.
+            if read_back.contains(&step.step.index) {
+                total = total.saturating_add(arrival_k);
+            }
+        }
+        // #463 S2-9a: a scrolling select observes within its scan's time.
+        if let Some(scan) = step
+            .step
+            .select
+            .as_ref()
+            .and_then(|select| select.scan.as_ref())
+        {
+            total = total.saturating_add(scan.number(ScanNumber::MaxMs));
         }
         total = total.saturating_add(
             attempts
@@ -1248,34 +1845,17 @@ fn mark_region(mark: &RecordedMark) -> LabResult<RecordRect> {
 
 /// The bounding box of `rects`, which hold at least one rectangle.
 fn bounding_box(rects: &[RecordRect], mark: &RecordedMark) -> LabResult<RecordRect> {
-    let mut bounds: Option<(i64, i64, i64, i64)> = None;
-    for rect in rects {
-        let (left, top) = (i64::from(rect.x), i64::from(rect.y));
-        let (right, bottom) = (left + i64::from(rect.width), top + i64::from(rect.height));
-        bounds = Some(match bounds {
-            None => (left, top, right, bottom),
-            Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
-        });
-    }
-    let (left, top, right, bottom) = bounds.ok_or_else(|| {
-        invalid(
+    if rects.is_empty() {
+        return Err(invalid(
             "validation_failed",
             format!("{} '{}' has no members", mark.family.as_str(), mark.id),
+        ));
+    }
+    bounding_rect(rects.iter().copied()).ok_or_else(|| {
+        invalid(
+            "validation_failed",
+            format!("{} bounding box overflow", mark.family.as_str()),
         )
-    })?;
-    let field = |value: i64| {
-        i32::try_from(value).map_err(|_| {
-            invalid(
-                "validation_failed",
-                format!("{} bounding box overflow", mark.family.as_str()),
-            )
-        })
-    };
-    Ok(RecordRect {
-        x: field(left)?,
-        y: field(top)?,
-        width: field(right - left)?,
-        height: field(bottom - top)?,
     })
 }
 
@@ -1332,20 +1912,32 @@ pub(crate) fn follows_located_text(plan: &Plan, step: &PlanStep) -> LabResult<bo
     }
 }
 
-/// The guard target of a click step (section 4.3), only from the page's required marks:
+/// The marks the guard of `step` is chosen from: its page's required marks; #506 T2: a press
+/// step's own marks (own and reused, as a page names them), the control it presses, which the page
+/// it presses on (the next step's) does not require.
+pub(crate) fn guard_marks(plan: &Plan, step: &PlanStep) -> Vec<String> {
+    if step.is_press() {
+        page_required(&step.step, &plan.marks)
+    } else {
+        step.required.clone()
+    }
+}
+
+/// The guard target of a click step (section 4.3), only from the page's required marks (#506 T2:
+/// a press step's from its own marks, [`guard_marks`]):
 /// the declared click guard, the click source (not OCR), the first template, the first color
 /// or color digest, the first check. `None` when the page has only OCR marks: the click is
 /// then a trusted coordinate. Workflow #396 REC-4: a click that follows a template is guarded
 /// by that template, which the kernel requires of a `target` or `offset` click; #463 L2: one that
 /// follows a located-text mark by that mark (`verify_text`), which (fix 1) is a mark of the step
 /// but none of its page: the page stands on the step's other marks (`page_needs_followed_text`
-/// otherwise).
+/// otherwise). #463 KR-1 fix round 1 (the coordinator's ruling): a key step, which has no click and
+/// so follows no mark, by [`page_guard`], as a click step that follows none.
 pub(crate) fn guard_target<'p>(
     plan: &'p Plan,
     step: &PlanStep,
 ) -> LabResult<Option<&'p RecordedMark>> {
-    let required = step
-        .required
+    let required = guard_marks(plan, step)
         .iter()
         .map(|id| plan.mark(id))
         .collect::<LabResult<Vec<_>>>()?;
@@ -1413,36 +2005,38 @@ pub(crate) fn guard_target<'p>(
             )),
         };
     }
-    let guardable = |mark: &&RecordedMark| mark.family != MarkFamily::Ocr;
+    Ok(page_guard(&required, &step.step))
+}
+
+/// The guard of `step`, a step whose click follows no mark (section 4.3), from `required`, the
+/// marks its page requires: the click guard it names, then its click's source mark, each only when
+/// it is one of them and no OCR mark; then the first template, the first color or color digest,
+/// the first check. `None` when none is (a page of OCR and value-test marks alone, none named): a
+/// click is then a trusted coordinate. #463 KR-1 fix round 1 (the coordinator's ruling on the
+/// review's answer 1): a key step's by this one rule; it has no click, so no source mark.
+fn page_guard<'m>(required: &[&'m RecordedMark], step: &RecordingStep) -> Option<&'m RecordedMark> {
     let named = |id: Option<&String>| {
         id.and_then(|id| required.iter().copied().find(|mark| &mark.id == id))
-            .filter(guardable)
+            .filter(|mark| mark.family != MarkFamily::Ocr)
     };
-    if let Some(mark) = named(step.step.click_guard.as_ref()) {
-        return Ok(Some(mark));
+    if let Some(mark) = named(step.click_guard.as_ref()) {
+        return Some(mark);
     }
-    if let Some(mark) = named(
-        step.step
-            .click
-            .as_ref()
-            .and_then(|click| click.from.as_ref()),
-    ) {
-        return Ok(Some(mark));
+    if let Some(mark) = named(step.click.as_ref().and_then(|click| click.from.as_ref())) {
+        return Some(mark);
     }
-    for families in [
+    [
         &[MarkFamily::Template][..],
         &[MarkFamily::Color, MarkFamily::ColorDigest][..],
         &[MarkFamily::Check][..],
-    ] {
-        if let Some(mark) = required
+    ]
+    .into_iter()
+    .find_map(|families| {
+        required
             .iter()
             .copied()
             .find(|mark| families.contains(&mark.family))
-        {
-            return Ok(Some(mark));
-        }
-    }
-    Ok(None)
+    })
 }
 
 fn guard_json(plan: &Plan, step: &PlanStep, page: &str) -> LabResult<Option<Value>> {
@@ -1568,6 +2162,27 @@ pub(crate) fn application_steps_summary(plan: &Plan) -> Vec<Value> {
         .collect()
 }
 
+/// #463 KR-1: the `key_steps` summary of the output: every key step with its operation, its key,
+/// the guard (fix round 1: the mark the generator guards it by, [`guard_target`], named or by the
+/// page's rule) and whether it replaced a recorded click.
+pub(crate) fn key_steps_summary(plan: &Plan) -> LabResult<Vec<Value>> {
+    let mut summary = Vec::new();
+    for step in &plan.steps {
+        let Some(key) = &step.step.key else {
+            continue;
+        };
+        let guard = guard_target(plan, step)?.map(|mark| mark.id.clone());
+        summary.push(json!({
+            "step": step.number,
+            "op": plan.operation_id(step),
+            "key": key.key,
+            "guard": guard,
+            "replaced_click": key.replaced.is_some()
+        }));
+    }
+    Ok(summary)
+}
+
 fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
     let mut entry = Map::new();
     entry.insert("step".into(), json!(step.number));
@@ -1605,7 +2220,9 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
                 "effect": execution.effect
             })),
             "attempts": click.attempts.len(),
-            "needs_review": click.needs_review
+            // #506 T2: a press step inserted before a step needs review: its screens after its
+            // presses were never recorded (adoption reads this member).
+            "needs_review": click.needs_review || step.is_press()
         });
         // Workflow #396 REC-4: only a click that follows a template records it.
         if let (Some(follow), Some(object)) = (&click.follow, provenance.as_object_mut()) {
@@ -1618,17 +2235,43 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
         }
         entry.insert("click".into(), provenance);
     }
+    // #463 KR-1: only a key step records its key and whether it replaced a recorded click; fix
+    // round 1: and whether that press needs review, which adoption reads as a click's.
+    if let Some(key) = &step.step.key {
+        entry.insert(
+            "key".into(),
+            json!({
+                "key": key.key,
+                "replaced_click": key.replaced.is_some(),
+                "needs_review": key.replaced.as_ref().is_some_and(|click| click.needs_review)
+            }),
+        );
+    }
     // #463 R1: only a select step records its select: the declaration, the name its demonstration
-    // pressed, its `on_empty` key and the decisions of its mark-time self-test.
+    // pressed, its `on_empty` key (#463 S2-9b: `null` for a select that declares none, #482 L1: the
+    // one whose empty decision ends the loop it opens among them) and the decisions of its
+    // mark-time self-test. #463 PRIV-SCAN fix round 1 (`contracts/lab-recording.md`, "What a public
+    // recording records of a select"): a public recording records the self-test of named members
+    // only, each decision by its kind without the row it chose ([`public_self_test`]); a local one
+    // as before.
     if let Some(select) = &step.step.select {
+        let self_test = if plan.destination == RecordDestination::Public {
+            public_self_test(&select.self_test)
+        } else {
+            json!(select.self_test)
+        };
         entry.insert(
             "select".into(),
             json!({
                 "declaration": select.declaration,
                 "pressed": select.declaration.pressed_name(),
-                "on_empty_key": on_empty_key(&plan.task_id, &select.declaration),
+                "on_empty_key": empty_end_key(
+                    &plan.task_id,
+                    &select.declaration,
+                    plan.empty_ends_loop(step)
+                ),
                 "marked_at_unix_ms": select.marked_at_unix_ms,
-                "self_test": select.self_test
+                "self_test": self_test
             }),
         );
     }
@@ -1652,6 +2295,17 @@ fn step_provenance(plan: &Plan, step: &PlanStep) -> LabResult<Value> {
     }
     if let Some(optional) = &step.step.optional {
         entry.insert("optional".into(), optional_provenance(optional));
+    }
+    // #463 R4: only a step a stopped recording inserted records the recorded step it runs after.
+    if let Some(after) = step.step.inserted_after {
+        entry.insert("inserted_after".into(), json!(after));
+    }
+    // #506 T2: only a press step records the recorded step it was inserted before and its presses.
+    if let Some(before) = step.step.inserted_before {
+        entry.insert("inserted_before".into(), json!(before));
+    }
+    if let Some(presses) = step.step.presses {
+        entry.insert("presses".into(), json!(presses));
     }
     match &step.step.transition {
         None => {}
@@ -1930,6 +2584,27 @@ fn target_families(plan: &Plan) -> LabResult<Map<String, Value>> {
     for (step, select) in plan.select_steps() {
         ocr.extend(select_slot_targets(plan, step, &select.declaration));
     }
+    // #463 S2-9a: a scrolling select's name target, which no page rule names, and its templates:
+    // the row's anchor, the start mark and the end mark.
+    for (step, select) in plan.select_steps() {
+        if let Some(state) = &select.scan {
+            ocr.push(super::scan::name_target(plan, step, &select.declaration)?);
+            templates.extend(super::scan::template_targets(
+                plan,
+                step,
+                &select.declaration,
+                state,
+            )?);
+        }
+    }
+    // #482 S1: the targets of every select's checks, which no page rule names: each slot's, or
+    // the row's that the layout moves to each row's anchor.
+    for (step, select) in plan.select_steps() {
+        let checked = super::checks::check_targets(plan, step, select)?;
+        templates.extend(checked.templates);
+        probes.extend(checked.probes);
+        ocr.extend(checked.ocr);
+    }
     let mut families = Map::new();
     for (name, targets) in [
         ("anchors", anchors),
@@ -2001,40 +2676,196 @@ fn select_layout_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> LabR
         .iter()
         .enumerate()
         .map(|(slot, declared)| {
+            let mut targets = Map::new();
+            targets.insert(
+                SELECT_FEATURE.into(),
+                json!(plan.select_slot_target_id(step, slot)),
+            );
+            // #482 S1: each check's feature read by the slot's own target, after the name's.
+            for (feature, target) in super::checks::slot_check_targets(plan, step, select, slot) {
+                targets.insert(feature, json!(target));
+            }
             json!({
                 "rect": rect_json(declared.rect),
                 "click": rect_json(declared.click_rect()),
-                "targets": {SELECT_FEATURE: plan.select_slot_target_id(step, slot)}
+                "targets": targets
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({
+    let mut features = vec![json!({
+        "name": SELECT_FEATURE,
+        "value": "identity",
+        "identity": {
+            "entries": entries,
+            "recognition": {
+                "kind": "ocr_aliases",
+                "max_distance": select.matching.max_distance,
+                "minimum_margin": select.matching.minimum_margin,
+                "minimum_confidence_milli": select.read.minimum_confidence_milli
+            }
+        }
+    })];
+    // #482 S1: a `passed` feature per check, after the name.
+    features.extend(super::checks::slot_features(select));
+    let mut layout = json!({
         "id": plan.select_layout_id(step),
         "page_id": page,
         "kind": "fixed_slots",
-        "features": [{
-            "name": SELECT_FEATURE,
-            "value": "identity",
-            "identity": {
-                "entries": entries,
-                "recognition": {
-                    "kind": "ocr_aliases",
-                    "max_distance": select.matching.max_distance,
-                    "minimum_margin": select.matching.minimum_margin,
-                    "minimum_confidence_milli": select.read.minimum_confidence_milli
-                }
-            }
-        }],
+        "features": features,
         "slots": slots
-    }))
+    });
+    // #463 SEL-2L-a: present only when the select's read declares `blocks`.
+    let region = || bounding_rect(select.slots.iter().map(|slot| slot.name));
+    let names = select_slot_targets(plan, step, select);
+    let shared = select_shared_read(step, select, region, &names)?;
+    // #482 S1: the OCR evaluations of one projection, as the kernel counts them: one per OCR
+    // target the slots read that the shared read does not serve, and one for the shared read.
+    let served = |target: &Value| {
+        shared.as_ref().is_some_and(|shared| {
+            bounding_rect(select.slots.iter().map(|slot| slot.name))
+                .is_some_and(|region| shared_read_serves(shared, region, target))
+        })
+    };
+    let count = names
+        .iter()
+        .chain(&super::checks::ocr_check_targets(plan, step, select))
+        .filter(|&target| !served(target))
+        .count()
+        + usize::from(shared.is_some());
+    if let Some(shared) = shared {
+        layout["shared_ocr"] = shared;
+    }
+    // #482 S1: last of all, the evaluations one projection needs where its checks read text and
+    // it needs more than 16.
+    if let Some(evaluations) =
+        super::checks::provider_evaluations(select, u64::try_from(count).unwrap_or(u64::MAX))
+    {
+        layout["provider_evaluations"] = json!(evaluations);
+    }
+    Ok(layout)
+}
+
+/// #463 SEL-2L-a (`contracts/lab-recording.md`, "Reading names by detecting blocks"): the one
+/// shared read (`shared_ocr`) of a select whose `read` declares `blocks` and `line_merge`, `None`
+/// for one that declares neither. Its region is `region`'s and its members are the read's
+/// (`languages`, `timeout_ms`, `model_ref`, `model_sha256`, `blocks`, `line_merge`; no
+/// `preprocess`), the ones the select's name targets `targets` are made of, so the kernel gives
+/// each of them its text from the read: the detected blocks whose centre lies in the target's
+/// region where it is read, in `(y, x)` order joined by line feeds, at the lowest of their
+/// confidences, from one provider call per frame. A target the read would not serve (it would read
+/// its name box alone, as a single block) refuses the generation instead of being generated so.
+/// Of a select of fixed slots, the region is the bounding rectangle of the slots' name boxes and
+/// the targets are the slots' ([`select_slot_targets`]); #463 SEL-2L-rows, of a scrolling select,
+/// the region is the list, the layout's readable band, and the target is the row's name
+/// (`scan::layout_json`).
+pub(crate) fn select_shared_read(
+    step: &PlanStep,
+    select: &SelectSpec,
+    region: impl FnOnce() -> Option<RecordRect>,
+    targets: &[Value],
+) -> LabResult<Option<Value>> {
+    let (blocks, line_merge) = match (select.read.blocks, select.read.line_merge) {
+        (None, None) => return Ok(None),
+        (Some(blocks), Some(line_merge)) => (blocks, line_merge),
+        _ => {
+            return Err(invalid(
+                "validation_failed",
+                format!(
+                    "the select of step {} declares one of read.blocks and read.line_merge: give \
+                     both or neither",
+                    step.step.index
+                ),
+            ));
+        }
+    };
+    let region = region().ok_or_else(|| {
+        invalid(
+            "validation_failed",
+            format!(
+                "the select of step {} has no name box a shared read could hold",
+                step.step.index
+            ),
+        )
+    })?;
+    let mut shared = json!({
+        "region": region_json(region),
+        "languages": select.read.languages,
+        "timeout_ms": select.read.timeout_ms,
+        "model_ref": select.read.model_ref,
+        "model_sha256": select.read.model_sha256,
+        "blocks": blocks,
+        "line_merge": line_merge
+    });
+    // #463 SEL-GRID G2: the lines of the name boxes, after `line_merge`, as the read declares
+    // them; a read without them generates what it generated.
+    if let Some(lines) = select.read.lines {
+        shared["lines"] = json!(lines);
+    }
+    for target in targets {
+        if !shared_read_serves(&shared, region, target) {
+            return Err(invalid(
+                "validation_failed",
+                format!(
+                    "the name target '{}' of the select of step {} would not take its name from \
+                     the select's shared read and would read its name box alone; nothing was \
+                     written",
+                    target["id"].as_str().unwrap_or_default(),
+                    step.step.index
+                ),
+            ));
+        }
+    }
+    Ok(Some(shared))
+}
+
+/// The smallest rectangle that holds every one of `rects`; `None` without one, or when it does not
+/// fit the coordinates of a rectangle. A check's bounding box ([`bounding_box`]) and #463
+/// SEL-2L-a's shared read of a select's name boxes are this one rectangle.
+fn bounding_rect(rects: impl IntoIterator<Item = RecordRect>) -> Option<RecordRect> {
+    let mut bounds: Option<(i64, i64, i64, i64)> = None;
+    for rect in rects {
+        let (left, top) = (i64::from(rect.x), i64::from(rect.y));
+        let (right, bottom) = (left + i64::from(rect.width), top + i64::from(rect.height));
+        bounds = Some(match bounds {
+            None => (left, top, right, bottom),
+            Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+        });
+    }
+    let (left, top, right, bottom) = bounds?;
+    Some(RecordRect {
+        x: i32::try_from(left).ok()?,
+        y: i32::try_from(top).ok()?,
+        width: i32::try_from(right - left).ok()?,
+        height: i32::try_from(bottom - top).ok()?,
+    })
+}
+
+/// #463 SEL-2L-a: whether the shared read `shared` over `region` gives the OCR target `target` its
+/// text, as the kernel decides it (the recognition pack's `CandidateSharedOcr::reads_text_of` and
+/// its count of the calls a shared read serves): a target without `locate` whose `languages`,
+/// `model_ref`, `model_sha256` and `preprocess` are the read's, whose region is a rectangle that
+/// lies inside the read's. #463 SEL-2L-rows: on a `repeated_anchor` layout the kernel's test is the
+/// members alone (its read covers the readable band, and only a row inside the band is read, its
+/// name region inside the row); a scrolling select's name target, at the name region of the
+/// list's first screen, lies inside the list too, so the one test holds for both kinds.
+pub(crate) fn shared_read_serves(shared: &Value, region: RecordRect, target: &Value) -> bool {
+    let inside = target["region"]["mode"] == "rect"
+        && serde_json::from_value::<RecordRect>(target["region"]["rect"].clone())
+            .is_ok_and(|rect| super::frames::rect_contains(region, rect));
+    inside
+        && target.get("locate").is_none()
+        && ["languages", "model_ref", "model_sha256", "preprocess"]
+            .into_iter()
+            .all(|member| target.get(member) == shared.get(member))
 }
 
 /// #463 R1: the policy document of a select with `allowed` as its one gate's values: the
-/// `enum_string` field `name` over the names, the gate `wanted.<name>` keeping `allowed` (the
-/// wanted value's default; a constant of the package until a later slice reads it as a variable)
-/// and dropping an unknown name, `none_allowed` with one required candidate, the lowest candidate
-/// id first, and the `on_empty` key as the `empty` outcome key. The mark-time self-test evaluates
-/// the pressed name with the same document and the pressed name as `allowed`.
+/// `enum_string` field `name` over the names, the gate `wanted.<name>` keeping `allowed` and
+/// dropping an unknown name, `none_allowed` with one required candidate, the lowest candidate id
+/// first, and the `on_empty` key as the `empty` outcome key. #463 S2-6 fix round 1: the package's
+/// document is [`choice_policy_document`], which reads the wanted value from the package's
+/// variable and is built on this one; this one with the pressed name as `allowed` is what the
+/// mark-time self-test and self-check item 8 decide the pressed name with.
 pub(crate) fn select_policy_document(
     plan: &Plan,
     step: &PlanStep,
@@ -2042,6 +2873,25 @@ pub(crate) fn select_policy_document(
     allowed: &str,
 ) -> Value {
     let base = format!("{}_step_{}", plan.task_id, plan.numbered(step.number));
+    let mut fields = vec![json!({
+        "name": SELECT_FEATURE,
+        "value_type": {
+            "type": "enum_string",
+            "allowed": select.names.iter().map(|name| name.id.as_str()).collect::<Vec<_>>()
+        }
+    })];
+    let mut gates = vec![json!({
+        "gate_id": format!("wanted.{}", select.wanted.name),
+        "predicate": {
+            "kind": "string_in",
+            "value": {"source": "field", "field": SELECT_FEATURE},
+            "allowed": [allowed]
+        },
+        "on_unknown": {"kind": "drop_candidate"}
+    })];
+    // #482 S1: a boolean field and a gate per check, after the name's.
+    fields.extend(super::checks::check_fields(select));
+    gates.extend(super::checks::check_gates(select));
     json!({
         "schema_version": "actingcommand.selection-policy.v1",
         "policy_id": plan.operation_id(step),
@@ -2055,31 +2905,276 @@ pub(crate) fn select_policy_document(
                 "unknown": format!("{base}_unknown")
             }
         },
-        "fields": [{
-            "name": SELECT_FEATURE,
-            "value_type": {
-                "type": "enum_string",
-                "allowed": select.names.iter().map(|name| name.id.as_str()).collect::<Vec<_>>()
-            }
-        }],
+        "fields": fields,
         "facts": [],
-        "gates": [{
-            "gate_id": format!("wanted.{}", select.wanted.name),
-            "predicate": {
-                "kind": "string_in",
-                "value": {"source": "field", "field": SELECT_FEATURE},
-                "allowed": [allowed]
-            },
-            "on_unknown": {"kind": "drop_candidate"}
-        }],
+        "gates": gates,
         "scoring": [],
         "selection": {"mode": "none_allowed", "required_count": 1},
         "tie_break": [{"kind": "candidate_id", "direction": "lowest_first"}]
     })
 }
 
+/// #463 S2-6 (`contracts/lab-recording.md`, "Marking a choice first"; fix round 1: of every
+/// select step, marked as a choice or not): the policy document of a select step's package: R1's
+/// document ([`select_policy_document`]) whose wanted value is the package's variable of its name,
+/// as a run is handed it: the record list `session.dispatch.parameter.<name>` of rows
+/// `{key, rank}` (rank from 1). The one gate `wanted.<name>` keeps a name the list holds
+/// (`keyed_fact` rank at least 1, absent 0; `abort_evaluation`, as a gate that reads a record list
+/// declares) and the term `rank.<name>` (weight −1000) puts the first of the order first. With the
+/// variable's default `[default]` it keeps what R1's gate kept.
+fn choice_policy_document(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
+    let mut document = select_policy_document(plan, step, select, select.wanted.first());
+    for (member, value) in variable_policy_members(&select.wanted.name) {
+        document[member] = value;
+    }
+    with_check_gates(document, select)
+}
+
+/// #482 S1: `document`, whose `gates` the wanted value's members gave, with the gates of the
+/// select's checks after them; a select without checks keeps the document as it is.
+fn with_check_gates(mut document: Value, select: &SelectSpec) -> Value {
+    if let Some(gates) = document.get_mut("gates").and_then(Value::as_array_mut) {
+        gates.extend(super::checks::check_gates(select));
+    }
+    document
+}
+
+/// #463 SEL-F: the three members of a select's policy document that its wanted value decides, in
+/// the order the document holds them; the rest of the document is R1's
+/// ([`select_policy_document`]) in both forms.
+pub(crate) const WANTED_POLICY_MEMBERS: [&str; 3] = ["facts", "gates", "scoring"];
+
+/// #463 S2-6 fix round 1, the members [`choice_policy_document`] writes for the variable `wanted`
+/// (#463 SEL-F: one function, which the package route, `select_fix`, compares a package's
+/// document with): `facts`, the record list `session.dispatch.parameter.<wanted>` of rows
+/// `{key, rank}`; `gates`, `wanted.<wanted>` keeping a name the list holds (`keyed_fact` rank at
+/// least 1, absent 0; `abort_evaluation`, as a gate that reads a record list declares); `scoring`,
+/// the term `rank.<wanted>` (weight −1000) that puts the first of the order first.
+pub(crate) fn variable_policy_members(wanted: &str) -> [(&'static str, Value); 3] {
+    let fact_key = format!("{VARIABLE_FACT_KEY_PREFIX}{wanted}");
+    let rank = json!({
+        "source": "keyed_fact",
+        "fact_key": fact_key,
+        "key_field": SELECT_FEATURE,
+        "value_column": ORDERED_VARIABLE_RANK_COLUMN,
+        "absent": {"type": "integer", "value": 0}
+    });
+    [
+        (
+            WANTED_POLICY_MEMBERS[0],
+            json!([{
+                "fact_key": fact_key,
+                "max_age_ms": MAX_FACT_TTL_MS,
+                "minimum_confidence_milli": 1000,
+                "value_type": {
+                    "type": "record_list",
+                    "key_column": ORDERED_VARIABLE_KEY_COLUMN,
+                    "columns": {ORDERED_VARIABLE_RANK_COLUMN: {"type": "integer"}}
+                }
+            }]),
+        ),
+        (
+            WANTED_POLICY_MEMBERS[1],
+            json!([{
+                "gate_id": format!("wanted.{wanted}"),
+                "predicate": {"kind": "integer_at_least", "value": rank, "threshold": 1},
+                "on_unknown": {"kind": "abort_evaluation"}
+            }]),
+        ),
+        (
+            WANTED_POLICY_MEMBERS[2],
+            json!([{
+                "term_id": format!("rank.{wanted}"),
+                "value": rank,
+                "transform": {"kind": "identity"},
+                "weight_milli": -1000,
+                "on_unknown": {"kind": "abort_evaluation"}
+            }]),
+        ),
+    ]
+}
+
+/// #463 SEL-F, the members [`fixed_policy_document`] writes for the wanted value `wanted` fixed to
+/// `fixed` (one function, which the package route, `select_fix`, writes a converted package's
+/// document with): no fact; the gate `wanted.<wanted>` keeping the fixed names (`string_in` over
+/// the field `name`, the literals; an unknown name dropped, as R1's); the term `rank.<wanted>`
+/// (weight −1000) that scores each by its place in the order through a `lookup` of those literals,
+/// 1 for the first, so that the first the screen shows is chosen.
+pub(crate) fn fixed_policy_members(wanted: &str, fixed: &[&str]) -> [(&'static str, Value); 3] {
+    let entries = fixed
+        .iter()
+        .zip(1_i64..)
+        .map(|(name, rank)| json!({"key": {"type": "string", "value": name}, "value_milli": rank}))
+        .collect::<Vec<_>>();
+    [
+        (WANTED_POLICY_MEMBERS[0], json!([])),
+        (
+            WANTED_POLICY_MEMBERS[1],
+            json!([{
+                "gate_id": format!("wanted.{wanted}"),
+                "predicate": {
+                    "kind": "string_in",
+                    "value": {"source": "field", "field": SELECT_FEATURE},
+                    "allowed": fixed
+                },
+                "on_unknown": {"kind": "drop_candidate"}
+            }]),
+        ),
+        (
+            WANTED_POLICY_MEMBERS[2],
+            json!([{
+                "term_id": format!("rank.{wanted}"),
+                "value": {"source": "field", "field": SELECT_FEATURE},
+                "transform": {"kind": "lookup", "entries": entries},
+                "weight_milli": -1000,
+                "on_unknown": {"kind": "drop_candidate"}
+            }]),
+        ),
+    ]
+}
+
+/// #463 S2-6: the package variable of the wanted value of a select step (fix round 1: of every
+/// one, marked as a choice or not; `contracts/package-variables.md`, "The declaration"): `ordered`,
+/// its name `wanted.name`, its options the names in their order (each its id, titled by its first
+/// alias that fits a title, else its id), one to `min(32, names)` of them in an order of
+/// preference, its default the one name `wanted.default`; its texts are under the package's locale
+/// and made of what the recording holds.
+fn choice_variable_json(plan: &Plan, select: &SelectSpec) -> Value {
+    // #500 SEEK-REC: a paged choice's variable is one key a rule gives.
+    if super::scan::seeks_page(select) {
+        return rule_variable_declaration(&plan.locale, &select.names, &select.wanted.name, 1);
+    }
+    // LAB-SELECT-B: a variable a rule gives as the select's wanted says, its count as a default's.
+    if select.wanted.rule_given() {
+        return rule_variable_declaration(
+            &plan.locale,
+            &select.names,
+            &select.wanted.name,
+            most_names(&select.names),
+        );
+    }
+    variable_declaration(
+        &plan.locale,
+        &select.names,
+        &select.wanted.name,
+        select.wanted.first(),
+    )
+}
+
+/// The most names a value of a select's variable holds: `min(32, names)`.
+fn most_names(names: &[SelectNameSpec]) -> u64 {
+    u64::try_from(names.len())
+        .unwrap_or(MAX_GOAL_ORDERED_COUNT)
+        .min(MAX_GOAL_ORDERED_COUNT)
+}
+
+/// #500 SEEK-REC (`contracts/lab-recording.md`, "A paged choice: straight to the wanted page"):
+/// the variable of a paged choice: `ordered` as [`variable_declaration`] writes one (its name, its
+/// title, its options the names), but one key at a time (`min_count` and `max_count` 1, the one key
+/// its scan seeks the page of) and given by a rule (`given_by: "rule"`), so with no default.
+/// LAB-SELECT-B (`contracts/lab-recording.md`, "A variable a rule gives"): one function, which
+/// writes the variable of a select whose wanted says a rule gives it too, `max_count` then the
+/// count a variable with a default holds, `min(32, names)`.
+fn rule_variable_declaration(
+    locale: &str,
+    names: &[SelectNameSpec],
+    wanted: &str,
+    max_count: u64,
+) -> Value {
+    let text = |value: &str| {
+        let mut text = Map::new();
+        text.insert(locale.to_owned(), json!(value));
+        Value::Object(text)
+    };
+    let options = names
+        .iter()
+        .map(|name| {
+            let title = name
+                .aliases
+                .iter()
+                .find(|alias| (1..=MAX_PACK_CATALOG_TITLE_BYTES).contains(&alias.len()))
+                .map_or(name.id.as_str(), String::as_str);
+            json!({"value": name.id, "title": text(title)})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "name": wanted,
+        "type": "ordered",
+        "title": text(wanted),
+        "options": options,
+        "min_count": 1,
+        "max_count": max_count,
+        "given_by": "rule"
+    })
+}
+
+/// #463 SEL-F: the declaration [`choice_variable_json`] writes, from what it is made of: the
+/// package's `locale`, the select's `names` (each its id and aliases), the variable's name
+/// `wanted` and its one default name `default`. One function, which the package route
+/// (`select_fix`) compares a package's declaration with.
+pub(crate) fn variable_declaration(
+    locale: &str,
+    names: &[SelectNameSpec],
+    wanted: &str,
+    default: &str,
+) -> Value {
+    let text = |value: &str| {
+        let mut text = Map::new();
+        text.insert(locale.to_owned(), json!(value));
+        Value::Object(text)
+    };
+    let options = names
+        .iter()
+        .map(|name| {
+            let title = name
+                .aliases
+                .iter()
+                .find(|alias| (1..=MAX_PACK_CATALOG_TITLE_BYTES).contains(&alias.len()))
+                .map_or(name.id.as_str(), String::as_str);
+            json!({"value": name.id, "title": text(title)})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "name": wanted,
+        "type": "ordered",
+        "title": text(wanted),
+        "options": options,
+        "min_count": 1,
+        "max_count": most_names(names),
+        "default": [default]
+    })
+}
+
+/// #463 SEL-F (`contracts/lab-recording.md`, "A select the package fixes"): the policy document of
+/// a select step whose wanted item the package fixes (`wanted.fixed`): R1's document
+/// ([`select_policy_document`]) with the members [`fixed_policy_members`] writes. It declares no
+/// fact: the package declares no variable for the step. With one fixed name it keeps what the
+/// variable form keeps with that default and no value handed.
+fn fixed_policy_document(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
+    let mut document = select_policy_document(plan, step, select, select.wanted.first());
+    for (member, value) in fixed_policy_members(&select.wanted.name, &select.wanted.looked_for()) {
+        document[member] = value;
+    }
+    with_check_gates(document, select)
+}
+
+/// #463 SEL-F: the policy document of a select step's package: [`fixed_policy_document`] for a
+/// select whose wanted item the package fixes, else the variable form, [`choice_policy_document`]
+/// (#463 S2-6 fix round 1).
+fn package_policy_document(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
+    if select.wanted.is_fixed() {
+        fixed_policy_document(plan, step, select)
+    } else {
+        choice_policy_document(plan, step, select)
+    }
+}
+
 /// #463 R1: the `select` of a select step's operation: its layout, its policy document, its
-/// `on_empty` key and, when declared, its confirmation.
+/// `on_empty` key (#463 S2-9b: none for a scrolling select straight to the wanted item without an
+/// end mark, beside whose scan the kernel refuses it; #482 L1: none for the select that opens each
+/// round of the loop, whose empty decision is the loop's exit; LAB-SELECT-B: but one of a loop that
+/// declares `empty_ends_run`, whose empty decision ends the run, the kernel's LOOP-EMPTY, `package`
+/// 40) and, when declared, its confirmation.
 fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
     let mut declaration = Map::new();
     declaration.insert("layout_id".into(), json!(plan.select_layout_id(step)));
@@ -2087,10 +3182,9 @@ fn select_json(plan: &Plan, step: &PlanStep, select: &SelectSpec) -> Value {
         "policy".into(),
         json!({"path": plan.select_policy_path(step)}),
     );
-    declaration.insert(
-        "on_empty".into(),
-        json!({"outcome_key": on_empty_key(&plan.task_id, select)}),
-    );
+    if let Some(key) = empty_end_key(&plan.task_id, select, plan.empty_ends_loop(step)) {
+        declaration.insert("on_empty".into(), json!({"outcome_key": key}));
+    }
     if let Some(confirm) = select.confirm {
         declaration.insert(
             "confirm".into(),
@@ -2162,6 +3256,8 @@ pub(crate) fn select_probe_plan(
         mask: None,
         unique: None,
         value_test: None,
+        reading: None,
+        identity_of: None,
         self_test: SelfTest {
             status: SelfTestStatus::NotEvaluated,
             reason: None,
@@ -2180,6 +3276,24 @@ pub(crate) fn select_probe_plan(
         created_at_unix_ms: 0,
         initiator: String::new(),
     });
+    // LINEAR-IDENTITY: the mark of the next step that reads the select's choice back, whose target
+    // the select's operation names (`expect_identity`) as `record stop` generates it; it is no mark
+    // of the step's page. It stands on the probe's destination step, as on the package's next
+    // step, where `Plan::identity_mark_of` finds it.
+    let reader = if probe.select.is_some() {
+        effective_steps(recording)
+            .into_iter()
+            .flat_map(|other| other.marks.iter())
+            .find(|mark| mark.identity_of == Some(probe.index))
+            .cloned()
+    } else {
+        None
+    };
+    if let Some(reader) = &reader {
+        by_id
+            .entry(reader.id.clone())
+            .or_insert_with(|| reader.clone());
+    }
     let mut emitted = probe
         .marks
         .iter()
@@ -2221,7 +3335,7 @@ pub(crate) fn select_probe_plan(
         dropped: false,
         converted_to_transition: false,
         frames: Vec::new(),
-        marks: Vec::new(),
+        marks: reader.into_iter().collect(),
         reused: Vec::new(),
         click: None,
         click_guard: None,
@@ -2230,6 +3344,13 @@ pub(crate) fn select_probe_plan(
         forbidden: Vec::new(),
         anchor: None,
         select: None,
+        choice: None,
+        inserted_after: None,
+        inserted_before: None,
+        presses: None,
+        folded_into: None,
+        scan_fold: None,
+        key: None,
         transition: None,
         closed: true,
         closed_by: None,
@@ -2269,6 +3390,9 @@ pub(crate) fn select_probe_plan(
         warnings: Vec::new(),
         needs_review: Vec::new(),
         endings: Vec::new(),
+        // #463 PRIV-3: a probe package is written nowhere and made no case of.
+        destination: RecordDestination::Public,
+        step_loop: None,
     })
 }
 
@@ -2325,6 +3449,8 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
                 "request_id": application.executed.as_ref().map(|executed| executed.request_id.clone())
             }),
         );
+    } else if let Some(key) = &step.step.key {
+        key_operation(plan, step, key, next_page, &mut operation, &mut provenance)?;
     } else if let Some(select) = &step.step.select {
         // #463 R1: a select step chooses in its list of fixed slots by the names read there and
         // taps the chosen slot once; it has no click of its own, declares no retry and needs a
@@ -2336,10 +3462,12 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
         );
         operation.insert("from".into(), json!(page));
         operation.insert("to".into(), json!(next_page));
-        operation.insert(
-            "select".into(),
-            select_json(plan, step, &select.declaration),
-        );
+        let mut declared = select_json(plan, step, &select.declaration);
+        // #463 S2-9a: a scrolling select declares its scan.
+        if let Some(scan) = &select.scan {
+            super::scan::add_scan_member(&mut declared, plan, step, &select.declaration, scan)?;
+        }
+        operation.insert("select".into(), declared);
         let guard = guard_json(plan, step, &page)?.ok_or_else(|| {
             select_invalid(
                 Some(step.step.index),
@@ -2354,14 +3482,21 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
             )
         })?;
         operation.insert("guard".into(), guard);
-        operation.insert(
-            "expect_after".into(),
-            json!({
-                "page_id": next_page,
-                "timeout_ms": plan.arrival_timeout_ms,
-                "interval_ms": ARRIVAL_INTERVAL_MS
-            }),
-        );
+        let mut expect_after = json!({
+            "page_id": next_page,
+            "timeout_ms": plan.arrival_timeout_ms,
+            "interval_ms": ARRIVAL_INTERVAL_MS
+        });
+        // LINEAR-IDENTITY (`contracts/linear-steps.md`, "Reading the choice back"): the mark of
+        // the next step that reads this select's choice back is read after the arrival, on the
+        // destination page, and compared with what this step's own tap chose.
+        if let Some(reader) = plan.identity_mark_of(step) {
+            expect_after["expect_identity"] = json!({
+                "choice_of": id,
+                "target_id": plan.target_id(&reader.id)
+            });
+        }
+        operation.insert("expect_after".into(), expect_after);
         operation.insert("post_delay_ms".into(), json!(CLICK_POST_DELAY_MS));
         provenance.insert(
             "select".into(),
@@ -2383,10 +3518,16 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
                 format!("step {} has a click but no page", step.step.index),
             )
         })?;
-        operation.insert(
-            "purpose".into(),
-            json!(format!("Lab recording step {}", step.number)),
-        );
+        // #506 T2: a press step stays on its page (its `next_page` is its page, the step after it
+        // being the step it presses before) and says how often it presses.
+        let purpose = match step.step.inserted_before {
+            Some(before) => format!(
+                "Lab recording step {} (press before recorded step {before})",
+                step.number
+            ),
+            None => format!("Lab recording step {}", step.number),
+        };
+        operation.insert("purpose".into(), json!(purpose));
         operation.insert("from".into(), json!(page));
         operation.insert("to".into(), json!(next_page));
         operation.insert("click".into(), click_json(plan, click)?);
@@ -2418,6 +3559,9 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
             operation.insert("max_attempts".into(), json!(retry.max_attempts));
             operation.insert("retry_interval_ms".into(), json!(retry.interval_ms));
         }
+        if let Some(presses) = step.step.presses {
+            operation.insert("presses".into(), json!(presses));
+        }
     }
     // Workflow #339: the step's page may not appear; the operation is then skipped.
     if let Some(optional) = &step.step.optional {
@@ -2429,6 +3573,49 @@ fn operation_json(plan: &Plan, index: usize) -> LabResult<Value> {
     }
     operation.insert("provenance".into(), Value::Object(provenance));
     Ok(Value::Object(operation))
+}
+
+/// #463 KR-1 (`contracts/lab-recording.md`, "Key steps"; `contracts/linear-steps.md`, "Key steps"):
+/// the members of the operation of the key step `step`, whose effect is `key`: from its page to
+/// `next_page`, the key, its guard (fix round 1: by a click step's rule, [`guard_target`]; a key
+/// step without one never comes here, [`key_guards`] lists it, and should one come the refusal is
+/// that pre-check's), the arrival at the next page and the post-input wait of a click; no click,
+/// no retry, no input recheck. Its provenance says whether the key replaced a recorded click.
+fn key_operation(
+    plan: &Plan,
+    step: &PlanStep,
+    key: &RecordedKey,
+    next_page: &str,
+    operation: &mut Map<String, Value>,
+    provenance: &mut Map<String, Value>,
+) -> LabResult<()> {
+    let page = step.page_id()?.to_string();
+    operation.insert(
+        "purpose".into(),
+        json!(format!(
+            "Lab recording step {} (key {})",
+            step.number, key.key
+        )),
+    );
+    operation.insert("from".into(), json!(page));
+    operation.insert("to".into(), json!(next_page));
+    operation.insert("key".into(), json!({"key": key.key}));
+    let guard = guard_json(plan, step, &page)?.ok_or_else(|| key_guard_missing(step))?;
+    operation.insert("guard".into(), guard);
+    operation.insert(
+        "expect_after".into(),
+        json!({
+            "page_id": next_page,
+            "timeout_ms": plan.arrival_timeout_ms,
+            "interval_ms": ARRIVAL_INTERVAL_MS
+        }),
+    );
+    operation.insert("post_delay_ms".into(), json!(CLICK_POST_DELAY_MS));
+    provenance.insert(
+        "key".into(),
+        json!({"key": key.key, "replaced_click": key.replaced.is_some()}),
+    );
+    Ok(())
 }
 
 /// The click of a click step: the recorded rectangle, or (Workflow #396 REC-4) the box of the
@@ -2519,6 +3706,85 @@ fn click_json(plan: &Plan, click: &StepClick) -> LabResult<Value> {
     }
 }
 
+/// #506 T3 (`contracts/linear-steps.md`, "A bounded loop"): the entry task's `loop` of the
+/// recording's loop: the operations of its first and last steps, its rounds at most, the time of a
+/// round and, where it declares one, `continue` present on the target of its mark. #482 R2: and,
+/// where it declares them, its `reads`, the ids of the readings as the recording names them, which
+/// are the ids of the task's `resource_readings` entries ([`resource_readings`]).
+fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
+    let mut member = Map::new();
+    member.insert(
+        "first".into(),
+        json!(plan.operation_id(&plan.steps[looped.places.first])),
+    );
+    member.insert(
+        "last".into(),
+        json!(plan.operation_id(&plan.steps[looped.places.last])),
+    );
+    member.insert(
+        "rounds".into(),
+        json!({"at_most": looped.declared.rounds_at_most}),
+    );
+    member.insert("round_ms".into(), json!(looped.declared.round_ms));
+    if let Some(mark) = &looped.declared.continue_mark {
+        member.insert("continue".into(), json!({"present": plan.target_id(mark)}));
+    }
+    if let Some(reads) = &looped.declared.reads {
+        member.insert("reads".into(), json!(reads));
+    }
+    Value::Object(member)
+}
+
+/// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the entry task's
+/// `resource_readings`, one per generated mark that declares a reading, in package order (the
+/// steps' own marks, then the endings'): its target the mark's OCR target, its page the one the
+/// mark recognizes (its step's, which a press step takes from the step it presses before; its
+/// ending's). The step that takes the loop page generates none of its own marks, so none of their
+/// readings. A run only passes through a page transition and reads no mark there, so a mark of one
+/// declares none (`record mark` refuses it): one that does is `validation_failed`, never left
+/// unread. The kernel's admission judges the entries as a task's.
+fn resource_readings(plan: &Plan) -> LabResult<Vec<ResourceReadingDeclaration>> {
+    let mut readings = Vec::new();
+    for step in &plan.steps {
+        for mark in &step.step.marks {
+            if let Some(reading) = &mark.reading {
+                readings.push(reading_declaration(
+                    &plan.target_id(&mark.id),
+                    step.page_id()?,
+                    reading,
+                ));
+            }
+        }
+        if let Some(StepTransition::Page { marks, .. }) = &step.step.transition
+            && let Some(mark) = marks.iter().find(|mark| mark.reading.is_some())
+        {
+            return Err(with_details(
+                invalid(
+                    "validation_failed",
+                    format!(
+                        "mark '{}' of the page transition of step {} declares a reading, which a \
+                         run never reads there",
+                        mark.id, step.step.index
+                    ),
+                ),
+                json!({"mark": mark.id, "reason": "on_transition"}),
+            ));
+        }
+    }
+    for ending in &plan.endings {
+        for mark in &ending.ending.marks {
+            if let Some(reading) = &mark.reading {
+                readings.push(reading_declaration(
+                    &plan.target_id(&mark.id),
+                    &ending.page,
+                    reading,
+                ));
+            }
+        }
+    }
+    Ok(readings)
+}
+
 /// Each page's rule: its required marks and (Workflow #390 LAB-2) the marks it forbids, named by
 /// their targets. A page's own anchor is not listed: the anchor declares the page and the page
 /// requires its target `page/<page>` without a rule; a page whose rule would be empty has none.
@@ -2530,8 +3796,16 @@ fn page_rules(plan: &Plan) -> Map<String, Value> {
             .collect::<Vec<_>>()
     };
     let mut rules = Map::new();
-    for step in &plan.steps {
-        if let Some(page) = &step.page {
+    // #506 T2: a press step's page is the next step's, whose rule that step writes. #506 T3: the
+    // page the step after the loop's last takes is the loop's first step's, whose rule that step
+    // writes; its page transition's rule is its own.
+    for (index, step) in plan
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| !step.is_press())
+    {
+        if let Some(page) = step.page.as_ref().filter(|_| !plan.takes_loop_page(index)) {
             let required = targets(step.required.as_slice(), step.anchor.as_ref());
             let forbidden = targets(step.forbidden.as_slice(), None);
             let mut rule = Map::new();
@@ -2562,7 +3836,9 @@ fn page_rules(plan: &Plan) -> Map<String, Value> {
     rules
 }
 
-fn pretty(value: &Value) -> LabResult<Vec<u8>> {
+/// The bytes of one package document as `record stop` writes it: pretty JSON and a final line feed
+/// (#463 SEL-F: the package route, `select_fix`, writes the documents it changes so too).
+pub(crate) fn pretty(value: &Value) -> LabResult<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(|error| {
         invalid(
             "validation_failed",
@@ -2599,7 +3875,13 @@ pub(crate) fn render(
         .iter()
         .filter(|step| step.step.application.is_some())
         .count();
-    let click_steps = effect_steps - application_steps;
+    // #463 KR-1: a key step is no click step.
+    let key_steps = plan
+        .steps
+        .iter()
+        .filter(|step| step.step.key.is_some())
+        .count();
+    let click_steps = effect_steps - application_steps - key_steps;
 
     let mut control = Map::new();
     control.insert("schema_version".into(), json!(CONTROL_SCHEMA));
@@ -2618,6 +3900,19 @@ pub(crate) fn render(
     control.insert("timeout_ms".into(), json!(plan.timeout_ms));
     control.insert("step_timeout_ms".into(), json!(plan.step_timeout_ms));
     control.insert("max_steps".into(), json!(effect_steps));
+    // #463 S2-6 fix round 1: one variable per select step, its wanted value, in path order, marked
+    // as a choice or not; the member is present only when the package has a select step. #463
+    // SEL-F: none for a select whose wanted item the package fixes, so a package whose every
+    // select is fixed declares no `variables`.
+    let variables = plan
+        .select_steps()
+        .into_iter()
+        .filter(|(_, select)| !select.declaration.wanted.is_fixed())
+        .map(|(_, select)| choice_variable_json(plan, &select.declaration))
+        .collect::<Vec<_>>();
+    if !variables.is_empty() {
+        control.insert("variables".into(), Value::Array(variables));
+    }
 
     let resources = json!({"schema_version": "1.0", "resources": [], "resource_count": 0});
 
@@ -2659,6 +3954,12 @@ pub(crate) fn render(
             provenance.insert(key.clone(), value.clone());
         }
     }
+    // #463 PRIV-3 (`contracts/lab-recording.md`, "A recording's destination"): a local recording's
+    // package says so; a public one's carries no mark, and no mark means public. Admission asks of
+    // `provenance` only that it is an object or null.
+    if plan.destination == RecordDestination::Local {
+        provenance.insert("destination".into(), json!(RecordDestination::Local.word()));
+    }
 
     let mut task = Map::new();
     task.insert("schema_version".into(), json!(TASK_SCHEMA.as_str()));
@@ -2666,15 +3967,21 @@ pub(crate) fn render(
     task.insert("game".into(), json!(plan.game));
     task.insert("server_scope".into(), json!([plan.server]));
     task.insert("locale".into(), json!(plan.locale));
+    // #463 KR-1: the key steps are named only when the package has one.
+    let keys = if key_steps == 0 {
+        String::new()
+    } else {
+        format!(", {key_steps} key step(s)")
+    };
     let goal = if application_steps == 0 {
         format!(
-            "Lab recording {}: {click_steps} click step(s)",
+            "Lab recording {}: {click_steps} click step(s){keys}",
             plan.record_id
         )
     } else {
         format!(
             "Lab recording {}: {click_steps} click step(s), {application_steps} application \
-             step(s)",
+             step(s){keys}",
             plan.record_id
         )
     };
@@ -2700,7 +4007,11 @@ pub(crate) fn render(
     );
     task.insert("target_page".into(), json!(target));
     // #463 R1: after the usual ending, one mapping per select step: its `on_empty` key on its
-    // page, where an empty decision ends the run.
+    // page, where an empty decision ends the run. #463 S2-9b: none for a select that declares no
+    // `on_empty`: no run ends normally there, and its page mapped beside no `on_empty` would be a
+    // terminal page on the path, which the kernel's admission refuses. #482 L1: so for the select
+    // that opens each round of the loop, whose empty decision ends the loop, not the run.
+    // LAB-SELECT-B: a loop that declares `empty_ends_run` maps its page, the loop page, to the key.
     let mut mappings = vec![json!({
         "outcome_key": done_key(&plan.task_id),
         "effect": "no_designated_effect",
@@ -2709,20 +4020,28 @@ pub(crate) fn render(
     let mut layouts = Vec::new();
     let mut policies = Vec::new();
     for (step, select) in plan.select_steps() {
-        mappings.push(json!({
-            "outcome_key": on_empty_key(&plan.task_id, &select.declaration),
-            "effect": "no_designated_effect",
-            "terminal_pages": [step.page_id()?]
-        }));
-        layouts.push(select_layout_json(plan, step, &select.declaration)?);
+        if let Some(key) = empty_end_key(
+            &plan.task_id,
+            &select.declaration,
+            plan.empty_ends_loop(step),
+        ) {
+            mappings.push(json!({
+                "outcome_key": key,
+                "effect": "no_designated_effect",
+                "terminal_pages": [step.page_id()?]
+            }));
+        }
+        // #463 S2-9a: a scrolling select's layout is the repeated anchor of its rows.
+        layouts.push(match &select.scan {
+            Some(scan) => super::scan::layout_json(plan, step, &select.declaration, scan)?,
+            None => select_layout_json(plan, step, &select.declaration)?,
+        });
+        // #463 S2-6 fix round 1: every select step reads its wanted value from the package's
+        // variable, one policy form whether the step is marked as a choice or not. #463 SEL-F: a
+        // select whose wanted item the package fixes compares the name with the fixed literals.
         policies.push((
             plan.select_policy_path(step),
-            select_policy_document(
-                plan,
-                step,
-                &select.declaration,
-                &select.declaration.wanted.default,
-            ),
+            package_policy_document(plan, step, &select.declaration),
         ));
     }
     // #463 R2: after the select steps' mappings, one per ending: its key on its page.
@@ -2749,6 +4068,21 @@ pub(crate) fn render(
         }
     }
     task.insert("operations".into(), Value::Array(operations));
+    // #506 T3: the recording's loop, from its first step's operation to its last's.
+    if let Some(looped) = &plan.step_loop {
+        task.insert("loop".into(), loop_json(plan, looped));
+    }
+    // #482 R1: the readings of the package's marks, present only when a mark declares one.
+    let readings = resource_readings(plan)?;
+    if !readings.is_empty() {
+        let readings = serde_json::to_value(&readings).map_err(|error| {
+            invalid(
+                "validation_failed",
+                format!("failed to encode the package's readings: {error}"),
+            )
+        })?;
+        task.insert("resource_readings".into(), readings);
+    }
 
     let task_dir = plan.task_dir();
     let mut entries = BTreeMap::new();
@@ -2770,6 +4104,26 @@ pub(crate) fn render(
             invalid(
                 "validation_failed",
                 format!("the crop of template '{id}' was not loaded"),
+            )
+        })?;
+        entries.insert(format!("{task_dir}/{asset}"), bytes.clone());
+    }
+    // #463 S2-9a: the templates of every scrolling select, cut from its screens by the caller.
+    for (id, asset) in super::scan::template_assets(plan) {
+        let bytes = crops.get(&id).ok_or_else(|| {
+            invalid(
+                "validation_failed",
+                format!("the crop of the scrolling select's template '{id}' was not cut"),
+            )
+        })?;
+        entries.insert(format!("{task_dir}/{asset}"), bytes.clone());
+    }
+    // #482 S1: the picture of every template check, cut from its step's own frame by the caller.
+    for (key, asset) in super::checks::template_assets(plan) {
+        let bytes = crops.get(&key).ok_or_else(|| {
+            invalid(
+                "validation_failed",
+                format!("the picture of the template check '{key}' was not cut"),
             )
         })?;
         entries.insert(format!("{task_dir}/{asset}"), bytes.clone());

@@ -926,37 +926,57 @@ struct ResolvedParameter {
 struct ParameterProblem {
     source: RemedySource,
     capability: String,
+    /// #503 PLACE-R fix round 1 (register §1.569): the parameter a stored value (the target
+    /// record's or a configuration row) names no declared option of: a value outside the
+    /// parameter's options, or a row of a parameter the capability does not declare. `None` for
+    /// the other problems: an unreadable source, two values in one source, a declared default
+    /// outside the options.
+    unresolved: Option<String>,
 }
 
 /// Every declared parameter of a package's `provides`, each by the first source that sets it:
 /// the target record, the configuration, the declared default. A row of either source naming a
 /// parameter the capability does not declare, two values in one source, an unreadable source or
-/// a value outside the options refuses the provider.
+/// a value outside the options refuses the provider. #503 PLACE-R fix round 1 (register §1.569):
+/// the one judgement of "this stored value does not resolve", which a round's requests
+/// (`InstanceContext::requestable`) and the provider's own dispatch
+/// (`InstanceContext::plan_run_parameters`) both read.
 fn resolve_parameters(
     provides: &[RemedyTableCapability],
     choices: &InstanceChoices<'_>,
 ) -> Result<Vec<ResolvedParameter>, ParameterProblem> {
     let mut resolved = Vec::new();
     for provided in provides {
-        let problem = |source| ParameterProblem {
+        let problem = |source, unresolved: Option<String>| ParameterProblem {
             source,
             capability: provided.capability.clone(),
+            unresolved,
         };
         for (source, rows) in choices.sources() {
             match rows {
                 ChoiceRows::Absent => {}
                 ChoiceRows::Unreadable if !provided.parameters.is_empty() => {
-                    return Err(problem(source));
+                    return Err(problem(source, None));
                 }
                 ChoiceRows::Unreadable => {}
                 ChoiceRows::Rows(rows) => {
-                    let undeclared = rows.iter().any(|row| {
-                        matches!(row, RemedyChoiceRow::Parameter { capability, parameter, .. }
-                            if *capability == provided.capability
-                                && !provided.parameters.iter().any(|declared| declared.name == *parameter))
+                    let undeclared = rows.iter().find_map(|row| match row {
+                        RemedyChoiceRow::Parameter {
+                            capability,
+                            parameter,
+                            ..
+                        } if *capability == provided.capability
+                            && !provided
+                                .parameters
+                                .iter()
+                                .any(|declared| declared.name == *parameter) =>
+                        {
+                            Some(parameter.clone())
+                        }
+                        _ => None,
                     });
-                    if undeclared {
-                        return Err(problem(source));
+                    if let Some(parameter) = undeclared {
+                        return Err(problem(source, Some(parameter)));
                     }
                 }
             }
@@ -971,13 +991,17 @@ fn resolve_parameters(
                         chosen = Some(((*value).to_owned(), source));
                         break;
                     }
-                    _ => return Err(problem(source)),
+                    _ => return Err(problem(source, None)),
                 }
             }
             let (value, source) =
                 chosen.unwrap_or_else(|| (parameter.default.clone(), RemedySource::Package));
             if !parameter.options.contains(&value) {
-                return Err(problem(source));
+                // A stored value names no declared option; a declared default outside the options
+                // is the package's own fault, which no person's value is passed over by.
+                let stored = matches!(source, RemedySource::Target | RemedySource::Configuration)
+                    .then(|| parameter.name.clone());
+                return Err(problem(source, stored));
             }
             resolved.push(ResolvedParameter {
                 name: parameter.name.clone(),
@@ -1834,7 +1858,12 @@ impl<'a> InstanceContext<'a> {
 
     /// `policy_dispatch_parameters` for every pair whose package declares parameters, when each
     /// value resolves to one of its options (model §6): a pair that does not resolve carries
-    /// none, and is not requestable either.
+    /// none, and is not requestable either. #503 PLACE-R fix round 1 (register §1.569): a pair
+    /// whose stored value names no option its package declares (`resolve_parameters`, the
+    /// judgement the round's requests read) is not dispatched by its own rule either: it is
+    /// deferred at position 8a with `policy_remedy_parameter_invalid`, no wake, unless a round
+    /// already holds it or stopped it. The plan of each evaluation finds it again while the value
+    /// does not resolve; the first that resolves it plans no deferral.
     fn plan_run_parameters(&self, plan: &mut RemedyPlan) {
         for task in self.tasks() {
             let Some(provides) = self.table.provides.get(task.id.as_str()) else {
@@ -1846,8 +1875,24 @@ impl<'a> InstanceContext<'a> {
             {
                 continue;
             }
-            let Ok(parameters) = resolve_parameters(provides, self.choices) else {
-                continue;
+            let parameters = match resolve_parameters(provides, self.choices) {
+                Ok(parameters) => parameters,
+                Err(problem) => {
+                    if let Some(parameter) = problem.unresolved {
+                        let withheld = Outcome::new(PolicyCode::PolicyRemedyParameterInvalid)
+                            .task_id(task.id.as_str())
+                            .remedy_source(problem.source)
+                            .capability(problem.capability)
+                            .parameter_name(parameter);
+                        plan.deferrals
+                            .entry((task.id.clone(), self.instance_id().to_owned()))
+                            .or_insert_with(|| RemedyDeferral {
+                                reason: outcome_reason(withheld),
+                                next_wake_unix_ms: None,
+                            });
+                    }
+                    continue;
+                }
             };
             let records = parameters.iter().map(|parameter| {
                 Record::new()

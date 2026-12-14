@@ -39,12 +39,16 @@ and `operation explain` keep their existing behavior.
 | `maintenance.json` (repository root only) | Shared `Vec<BundleMaintenance>` decoding and `validate_bundle_maintenance_declarations`; reported with family `maintenance` |
 | `pages.json` (repository root only) | The standard-pack page list (`actingcommand.pages.v1`, Workflow #373 NAV-6): the contract crate's `parse_standard_pack_pages`, the Runtime reader's own check; reported with family `standard_pack_pages` |
 | `declaration-exclusions.json` (repository root only) | Resource tooling's `DeclarationExclusions::parse` (`actingcommand.declaration-exclusions.v1`, Workflow #396 TOOL-2); reported with family `declaration_exclusions` |
+| `privacy-zones.json` (repository root only) | Resource tooling's `PrivacyDeclaration::parse` (`actingcommand.privacy-zones.v1`, #463 PRIV-1, [privacy-zones.md](privacy-zones.md)): a refusal is `resource_declaration_invalid` with the declaration's issue (`declaration_file`, its JSON pointer and reason); its removal needs no other document; reported with family `privacy_zones` |
 | `interrupts.json` (repository root only) | The shared interrupt pages (`actingcommand.interrupts.v1`, Workflow #373 NAV-6): `parse_standard_pack_interrupts` against the repository root's `pages.json` (its `game`, its page ids); reported with family `standard_pack_interrupts` |
 | `navigation.json` (repository root only) | The edges and the recovery chain (`actingcommand.navigation.v1`, Workflow #373 NAV-5): `parse_standard_pack_navigation` against the repository root's `pages.json` (its `game`, its page ids); reported with family `standard_pack_navigation` |
 | `schedule.json` (repository root only) | The schedule rules (`actingcommand.schedule.v1`, ROUT-L RL-1a, RL-T): `parse_standard_pack_schedule`, the reader every composer runs ([standard-pack-schedule.md](standard-pack-schedule.md), "The file"); a refusal is `resource_declaration_invalid` whose details name `standard_pack_problem` and `json_pointer`; the packages its rules and `held` name, and the composition, are checked by `package bundle --schedule`; reported with family `standard_pack_schedule` |
 | `tables/<table_id>.json` (repository root's `tables/` only) | A shared table (`actingcommand.table.v1`, Workflow #357 DB-1, M-357a v1.1 §2): `parse_standard_pack_table`, the Runtime reader's own check (the table names its game itself), and `table_too_large` for the directory's 65th file or later by file name; reported with family `standard_pack_tables`. The binding and coverage checks of the family come with DB-2 |
 | `loading.json` (repository root only) | A game's loading pages (`actingcommand.loading.v1`, Workflow #407 LOAD-1, LOAD-2 since 0.12.37; section [Loading pages](#loading-pages)): `parse_standard_pack_loading`, then every template it declares as `package loading` reads them; a refusal is `resource_declaration_invalid` whose details name `standard_pack_problem` and `json_pointer`; reported with family `standard_pack_loading` |
 | `<pack>/resources/loading.json` | A pack's loading copy (`actingcommand.pack-loading.v1`, LOAD-2): `parse_pack_loading`, then, with the repository root's `loading.json`, the copy that file makes for the pack (`<pack>` read as `package loading` reads it, its templates byte for byte), else no copy at all; a stale copy is `resource_declaration_invalid` naming the copy, `standard_pack_problem` `loading_pack_stale`, `json_pointer`, the pack's `package_id` and every issue; reported with family `pack_loading`. Its templates (`.png`) are no declaration document |
+| `goals.json` (repository root only) | The game's goal declaration (`actingcommand.goals.v3`, [standard-pack-goals.md](standard-pack-goals.md); Workflow #503 NOISE-B, since 0.12.102): `parse_standard_pack_goals`, the one reader every tool runs, for the `game` of the repository root's `pages.json` (a root without that file, or with one its reader refuses, is refused naming `pages.json`, as for `interrupts.json`); a refusal is `resource_declaration_invalid` whose details name `standard_pack_problem` and `json_pointer` of the first issue, every issue in the message; what it names of the root (pools, packages, rules, tables, variables) is held by `resource verify`'s `bundle` step and `standard-pack build` ([resource-verify.md](resource-verify.md)), not here; its removal needs no other document; reported with family `standard_pack_goals` |
+| `goal-tables.json` (repository root only) | The game's tables of goals (`actingcommand.goal-tables.v1`, [standard-pack-goal-tables.md](standard-pack-goal-tables.md); NOISE-B, since 0.12.102): `parse_standard_pack_goal_tables`, the file alone, for the `game` of the repository root's `pages.json` as for `goals.json`; a refusal as for `goals.json`; its removal needs no other document; reported with family `standard_pack_goal_tables` |
+| `pack-catalog.json` (repository root only) | The game root's package declaration of either version (`actingcommand.pack-catalog.v1` or `.v2`, [pack-catalog.md](pack-catalog.md); NOISE-B, since 0.12.102): the contract crate's `parse_standard_pack_catalog_alone`, for the `game` of the repository root's `pages.json` as for `goals.json`: every error its readers find in the file alone, and none that needs another file of the root (`package_not_listed` needs the bundle's registry; `catalog_pool_undeclared`, `catalog_rule_unknown` and the `catalog_value_conflict` of a value beside a production of a valued pool need `schedule.json`), which `resource verify`'s `bundle` step and `standard-pack build` keep; its display defects, warnings of those readers, are not reported here; a refusal as for `goals.json`; its removal needs no other document; reported with family `standard_pack_catalog` |
 | Parser semantic-mapping and task-facts declarations | The parser's existing declaration-pair rules |
 
 A task of schema `0.8` or `0.9` may declare the top-level family `resource_readings`
@@ -71,7 +75,8 @@ Each `servers.<server>` entry of the applications table carries `application_id`
 non-empty string of at most 128 bytes matching `^[a-z0-9]+(\.[a-z0-9_]+)+$`; when
 absent the server declares no default package. The validator does not check it against
 sealed packs; the resource repository's bundle generator does and fails when the named
-package is not sealed.
+package is not sealed. Since 0.12.116 an entry may also carry `system_application_ids`, the
+server's application per device system ([The applications table](#the-applications-table)).
 
 The source maintenance array uses exactly `package_id`, `server` and `uses`, with the
 shared bundle field types and identifier bounds. An empty array is valid. The contract
@@ -209,6 +214,25 @@ click and a `target_center` click press their point, as before. A runtime withou
 configuration (a kernel test runtime; the Lab when no root configuration names the keys, "The
 Lab's draw" below) draws each box uniformly with `xorshift64_uniform_rect_v1`, or presses its
 center without a seed, as before.
+
+**One seed per step.** The Runtime derives a step's action seed from the run's seed and the action
+the step's start is recorded under, and hands each seed out once per run. Each start of a step asks
+for it once: a draw made again in that start, after the observation before its input ran past its
+sampling deadline and was made again, takes the first draw, which was never sent; a press step's
+later presses draw from it with their numbers mixed in ([linear-steps.md](linear-steps.md),
+"Pressing on one page", "One seed per step"), a scan's drags with their indexes. A package's retry
+of a step and a page graph's new attempt record a new start, whose seed is asked for afresh. A run
+that asks again for a seed it was handed ends there, before the input the seed was asked for is
+sent: `contained_task_sampling_seed_reused` (operation `derive_contained_task_action_seed`), not
+severe, the run's failure terminal written and its lease ended as for any failure of a run in its
+course; the Runtime, its other instances and later runs go on. One exception: where the second
+ask comes from the handler of a shared interrupt page whose entry ends the run with a `result`
+(`application_update_required`, `person_required`; [package-reference.md](package-reference.md),
+"Shared interrupt pages"), the run ends with that result's code, as for any failure of such a
+handler short of fatal, and this failure is its `related` link. A run whose own seed is missing
+(`contained_task_sampling_seed_missing`) ends alike, that run alone (since Runtime 0.12.149, a
+breach of the run's own account; [runtime-outcomes.md](runtime-outcomes.md), "A breach of one run's
+own account").
 
 **The Lab's draw** (Workflow #406 T4; plan-405-406 Q20, Q14; Alice 2026-10-19 「Lab的资源制作应当包含所有可用后端的识别以及触控」;
 [v012-register.md](v012-register.md) §1.138). The Lab draws the points of the boxes it presses
@@ -494,6 +518,19 @@ lazily (section Task schema `0.9` value tests); the match is the one a full eval
 | Located text | `ocr_targets[]` with `locate` (task schema `0.9`) | one block read in the region matches one `expected` value under `match_mode` after the identity normalization, with confidence at least `minimum_confidence`, and lies in a declared cell when `cells` is declared (`ocr-fields.md`, section Located text); with `unique`, no other matching block lies within its margin |
 | Check | `checks[]` | `all_of`: every member passes; `any_of`: at least one member passes. Every member is evaluated with its own threshold (`selection-graph.md`, section Checks) |
 | Value test | `checks[]` with `value_test` (task schema `0.9`) | both sides read, and the left value compared with the right one holds; `parses` needs only the left side to read (section Task schema `0.9` value tests) |
+
+Workflow #392 RM-1 (0.12.141): on a frame the display adapter resampled to the package's base (a
+device larger than the base), a template or template-with-color target of a package whose
+`defaults.match_metric` is `ccoeff_normed`, none of whose candidates reaches its threshold in gray,
+is compared once more with the frame's region and the template both smoothed, at the same
+threshold, and passes when that comparison reaches it; a `forbidden` target found so counts as
+present, and a color condition is still read on the frame's own pixels; a candidate that reached
+the threshold in gray and failed its color, floor or `unique` is not compared again
+([display-adapter.md](display-adapter.md), section 8, "A second comparison on a resampled frame").
+A package that compares by `ccorr_normed`, the default when it declares no metric, is judged as
+before on every frame. A `repeated_anchor` anchor's instances and a candidate layout's features
+read at an offset and its pool are compared once, as before. Nothing in a package declares it, and
+a frame of the base's size is judged as before.
 
 ### Pack schema `0.7` declarations
 
@@ -981,6 +1018,25 @@ that needs two chains is declared as two targets. Readings, fields, value tests,
 member belongs to package interface revision 6, declared at the end of the 0.12.x B train; until
 then it is admitted by code.
 
+### Task schema `0.9` lines of a shared read's name boxes
+
+Workflow #463 SEL-GRID G2 (since 0.12.76, register §1.491). A layout's `shared_ocr`, of either kind,
+accepts `"lines": {"max": m, "line_height": h}` ([selection-graph.md](selection-graph.md), "The
+lines of a name box"). It passes to the derived recognition pack as declared, the shared read's
+last member; a source without it derives every document byte for byte as before. The declaration
+gate (source and pack alike) refuses with `resource_declaration_invalid` at:
+
+| Pointer | Refused when | Reason |
+|---|---|---|
+| `/candidate_layouts/<i>/shared_ocr/lines` | not an object | `InvalidType` |
+| `/candidate_layouts/<i>/shared_ocr/lines/<member>` | a member other than `max` and `line_height` | `UnknownField` |
+| `/candidate_layouts/<i>/shared_ocr/lines/max`, `…/line_height` | missing; not an unsigned integer | `MissingField`; `InvalidType` |
+
+Their values are the recognition pack's rules: `max` 1 to 3, `line_height` at least 8, and no OCR
+target the read gives text to with a `template_relative` region. The member belongs to package
+interface revision 21; a Runtime before it refuses it with `UnknownField` at
+`/candidate_layouts/<i>/shared_ocr/lines`.
+
 ### Task schema `0.9` observation windows and input rechecks
 
 Workflow #390 EXEC-2 (forced-compromises mapping, rows E-05 and E-06). An operation of a
@@ -1170,7 +1226,7 @@ equality only; it never pairs a need with a capability or orders capabilities.
 | `parameters[].name` | a token `^[a-z][a-z0-9_]{0,63}$`, unique across the package's whole `provides` | `reason=provides_parameters_invalid` |
 | `parameters[].options` | 1 to 16 unique tokens | `reason=provides_parameters_invalid` |
 | `parameters[].default` | one of `options` (required) | `reason=provides_parameters_invalid` |
-| `variables` | optional, 1 to 16 entries ([package-variables.md](package-variables.md)); none when the package provides an irreversible capability | `reason=variables_invalid`, `reason=variables_on_irreversible` |
+| `variables` | optional, 1 to 16 entries ([package-variables.md](package-variables.md)); beside an irreversible capability too since Workflow #455 G-SLx (Runtime 0.12.78, `package` 23; until 0.12.77 none when the package provided one, `reason=variables_on_irreversible`) | `reason=variables_invalid`, `reason=variable_name_taken` |
 | `variables[].name` | a token `^[a-z][a-z0-9_]{0,63}$`, unique across the package's `variables` and every `provides[].parameters[].name` | `reason=variable_name_taken` |
 
 Workflow #463 V1: kernel admission's refusal of `variables` also carries the JSON pointer of what
@@ -1779,3 +1835,56 @@ transition frame of a stretch; `page_id` the page it suppresses), `left` (the fi
 `page_id` the page on it, `loading_exit_gap_ms` the time since the stretch's last transition frame)
 or `limit_reached` (once per allowance), with `loading_page_id` (the stretch's first loading page),
 `loading_ms`, `loading_limit_ms` and `pack_operation_id` (none for a page wait).
+
+### The applications table
+
+Workflow #479 APP-SYS (since 0.12.116; `package` revision 41,
+[component-interfaces.md](component-interfaces.md)). One server's application may be known by
+another identifier on another device system: an Android package name, an iOS bundle identifier. A
+`servers.<server>` entry of `applications.json` may therefore write, beside its
+`application_id`, the member `system_application_ids`, a list of rows:
+
+```json
+"servers": {"test": {
+  "application_id": "com.example.neutral", "label": "Test",
+  "system_application_ids": [{"system": "ios", "application_id": "com.example.Neutral-Phone"}]
+}}
+```
+
+- **Its rules.** A list of 1 to 2 rows; each row an object of exactly `system` and
+  `application_id`; `system` a word of the closed pair of device systems, `android` or `ios`
+  (the words of an instance's `device.system`, [device-binding.md](device-binding.md)), each
+  system once at most; `application_id` a dotted identifier of at most 255 bytes of its system's
+  form: Android's as the entry's own `application_id` (each segment a letter followed by letters,
+  digits or `_`), iOS's each segment one or more letters, digits or `-`. `null` is no list.
+- **What it means.** The application of a server on a device system is the `application_id` of
+  that system's row, and the entry's `application_id` for a system without a row; a table without
+  the member is read as before, byte for byte, by every reader. One function says it, the contract
+  crate's `server_application_id`, and every reader takes it: the Runtime's idle action
+  `close_app`, which takes the application of the instance's device system (its registration's:
+  a handset's own system, an emulator's Android) and checks, as before, that it is the instance's
+  configured `application_id` (`invalid_application_identity` otherwise, naming the declared one;
+  [runtime-config.md](runtime-config.md), the idle action), and the Lab's `instance add`, which
+  writes the one on Android for the emulator it adds ([install-cli.md](install-cli.md)). Every
+  other place where the Runtime needs an instance's application (its application commands, the
+  foreground gate, a handset's start gate, a device group's switch) takes the instance's own
+  configured `application_id`, as before: that identifier is already its own device's.
+- **Who checks it.** One check, the contract crate's `check_system_application_ids`, in each tool,
+  each refusal the tool's existing one with its place: `resource validate`
+  (`resource_declaration_invalid`, its message naming
+  `servers.<server>.system_application_ids[<row>].<member>`), `package bundle`
+  (`package_bundle_applications_invalid`, the same place) and `standard-pack check` of a root
+  that holds the table (`standard_pack_root_invalid`, `standard_pack_problem` `malformed`,
+  `json_pointer` `/servers/<server>/system_application_ids/<row>/<member>`; a table that does not
+  read as JSON there is refused at the document's pointer). A word that is neither `android` nor
+  `ios` is refused at the row's `system`, and a system written twice at the second row's `system`.
+  The Runtime's reader runs the same check: a member that breaks its rules refuses `close_app`
+  (`invalid_application_identity`, its place in the detail), whatever system was asked for.
+- **An earlier build.** A Runtime of 0.12.115 or before reads the table as if the member were not
+  there: its `close_app` compares the instance's application with `application_id` alone, so an
+  instance whose system's row differs from it has its close refused (that instance's action alone;
+  its application is left running), and an iOS handset is never acted on by its idle action (it
+  is inert there). Its Lab refuses the table in `resource validate` (an unknown member), lays it
+  byte for byte in `package bundle`, and writes `application_id` in `instance add`. A bundle whose
+  table writes the member declares `package` [41, 41], which the installer's `place` of an earlier
+  build refuses at its `package` edge.

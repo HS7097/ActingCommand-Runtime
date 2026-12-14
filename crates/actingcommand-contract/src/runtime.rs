@@ -15,8 +15,7 @@
 use crate::codes::{ReceiptCode, RuntimeContractCode, SharedCode};
 use crate::outcome::{Category, Code, Detail, Location, Outcome, OutcomeEnvelope};
 use crate::{
-    ActionId, AgentSessionContext, AgentSessionId, AgentSessionResponse, AgentSessionStatus,
-    AgentWakeId, ArtifactKind, ArtifactLinksDraft, ArtifactMediaType, ArtifactRedactionState,
+    ActionId, ArtifactKind, ArtifactLinksDraft, ArtifactMediaType, ArtifactRedactionState,
     CatalogProposal, CausationId, ClientActionRecord, CorrelationId, EffectDisposition, EventActor,
     EventId, EventLinksDraft, EventQuery, EventSource, EventType, EvidenceCompleteness, FactRecord,
     FactScope, FrameId, HolderId, IdentifierIssuanceError, IdentifierIssuer, InstanceId,
@@ -82,6 +81,21 @@ pub use schedule_history::*;
 // two requests that read and set one application's goals by name.
 mod goals;
 pub use goals::*;
+// Workflow #511 HOSTDESK-1 (since 0.12.114; `runtime-client` 18): where the emulator host program
+// runs, the status member `emulator_host`.
+mod emulator_host;
+pub use emulator_host::*;
+// Workflow #513 B1-1a (since 0.12.131; `runtime-client` 21): a change of one instance's entry while
+// the Runtime runs, the answer of `ApplyInstanceChange`.
+mod instance_change;
+pub use instance_change::*;
+// Workflow #392 (since 0.12.137; `runtime-client` 22): how the Runtime's own frame gate judges a
+// frame of a size on an instance, the answer of `DisplayRuleView`.
+mod display_rule;
+pub use display_rule::*;
+// POOL-VIEW (`runtime-client` 23): one application's pools read now, the answer of `PoolView`.
+mod pool_view;
+pub use pool_view::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -96,7 +110,54 @@ pub use goals::*;
 // member, raises `min` to 4. Revision 8 (Workflow #434 LAB-6S1a, since 0.12.58): the optional
 // `initiator` of `BindChannel`, `ChannelBound` and the receipt, declared [3, 8]. Revision 9
 // (Workflow #463 V3, since 0.12.61): the request kinds `GoalView` and `EditGoal` with their results
-// (`goals.rs`), declared [3, 9].
+// (`goals.rs`), declared [3, 9]. Revision 10 (Workflow #437 G1 fix round 2, since 0.12.67): the
+// status member `RuntimeInstanceStatus.device_held` (`InstanceDeviceHeld`), declared [3, 10].
+// Revision 11 (Workflow #463 S3-8, since 0.12.68): the request member
+// `ContainedTaskRequest.variables`, declared [3, 11]. Revision 12 (#480 PG-2c, since 0.12.73): the
+// request member `PauseScheduling.pause_mode` (`SchedulingPauseMode`) and the status members
+// `InstancePauseState.pause_mode` and `.in_the_way` (`PauseObstacle`), which no Runtime of 0.12.73
+// answers, declared [3, 12]. #480 PG-2e (since 0.12.75): the Runtime answers both status members,
+// which a reader below 12 refuses, so `min` is 12: declared [12, 12]. Revision 13 (since 0.12.75;
+// opened by #479 F-3b, a projection frame reduced from a display within a pixel of its base's
+// shape, joined by Workflow #479 F-3a): the value `acib_screen_capture` of
+// `RuntimeCaptureBackend`, which only a configured iOS handset's observation carries and a reader
+// of 12 or lower refuses; `min` stays 12, declared [12, 13]. Revision 15 (Workflow #455 RR4b-1,
+// since 0.12.104): the request kind `GoalPageView` with its result (`goals.rs`), which no client of
+// 14 sends; every earlier request is answered as before, `GoalView` byte for byte, declared
+// [12, 15]. Revision 16 (since 0.12.105; two slices share it): Workflow #455 RR4b-2 with RR4b-L,
+// the parts `needs`, `items` and `lines` of `GoalPageView` with their rows, the cursor's
+// `set_sha256` and the page's `evaluated_at_unix_ms` and `kept_state`, which no client of 15
+// sends or is answered; and Workflow #503 FACT-P, the request member `InstanceFactSnapshot.page`
+// (`InstanceFactPage`) and the answer member `page` (`InstanceFactPageAnswer`), which only a
+// request with the member gets. Every part and every request of 15 is answered byte for byte as
+// before, declared [12, 16]. Revision 17 (Workflow #482 T, since 0.12.110): the request member
+// `ContainedTaskRequest.prerequisite_paths` (`ContainedTaskPrerequisitePath`), which only a direct
+// run given paths sends; a request without it is byte for byte that of 16, declared [12, 17].
+// Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.114): the status member `emulator_host`
+// (`emulator_host.rs`), which a reader of 17 or lower refuses; the Runtime answers it on no
+// connection bound to `ui` (nor one that came `via` the UI), so the console gets every answer as
+// before, and `min` stays 12: declared [12, 18]. HOSTDESK-2 (the same release, before the
+// revision was first released) changes the member's shape in place: `placement` is where the
+// host program runs, each desktop's emulators, a service running twice and the Runtime's own
+// desktop, beside the setting `next_start`, `background_desktop` and `mismatch`. Revision 19 (#479
+// PERSON fix round 1, since 0.12.116): the request member `ResumeScheduling.person_dealt_with`, a
+// person's word that ends an instance's wait for a person, which only a resume with the word
+// sends; a request without it is byte for byte that of 18, declared [12, 19]. Revision 20
+// (Workflow #512, since 0.12.130): the query member `EventQuery.policy_task_prefix`, which only a
+// read by a task prefix sends; a query without it is byte for byte that of 19, declared [12, 20].
+// Revision 21 (Workflow #513 B1-1a, since 0.12.131): the request kind `ApplyInstanceChange` with
+// its result `InstanceChangeApplied` (`instance_change.rs`), which no client of 20 sends; every
+// earlier request is answered as before, declared [12, 21]. Revision 22 (since 0.12.137): Workflow
+// #513 A3 removes the agent dispatcher's request kinds `StartAgentSession`, `ResumeAgentSession`,
+// `AgentSessionStatus` and `RecordAgentResponse` with their results `AgentSessionOpened`,
+// `AgentSessionObserved` and `AgentResponseRecorded`, which no client sends; Workflow #392 adds
+// the page request member `RuntimeEventQueryPageRequest.with_sampling`, which only a page that
+// asks for its effect intents' sampling evidence sends (a page without it is byte for byte that
+// of 21, its answer too), and the request kind `DisplayRuleView` with its result
+// `DisplayRuleViewed` (`display_rule.rs`), which no client of 21 sends; every other request is
+// answered as before, declared [12, 22]. Revision 23 (POOL-VIEW): the request kind `PoolView` with
+// its result `PoolViewed` (`pool_view.rs`), which no client of 22 sends; every earlier request is
+// answered as before, declared [12, 23].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -128,13 +189,18 @@ pub const MAX_RUNTIME_EVENT_QUERY_EVENTS: u16 = 256;
 pub const MAX_RUNTIME_EVENT_QUERY_RESPONSE_BYTES: usize = 768 * 1024;
 pub const MAX_GOVERNANCE_CLIENT_BYTES: usize = 64;
 pub const MAX_GOVERNANCE_CLIENT_VERSION_BYTES: usize = 32;
-/// Closed bounds of `PauseScheduling.drain_timeout_ms` (Workflow #191 ps1).
+/// Closed bounds of `PauseScheduling.drain_timeout_ms` (Workflow #191 ps1). HOLD-WAIT
+/// (`runtime-client` 24; contracts/component-interfaces.md): the upper bound is the one the
+/// configuration key `install.stop.drain_timeout_ms` allows, so every drain a tool's hold is
+/// configured with is one the Runtime takes.
 pub const MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 600_000;
+pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 3_600_000;
 /// Bound of a scheduling pause reason `pause_reason` (`[a-z0-9_.-]`).
 pub const MAX_SCHEDULING_PAUSE_REASON_BYTES: usize = 64;
-/// How long an instance pause waits, once its drain timeout expired, for the runs it asked to
-/// stop to reach their next checkpoint; past it the pause fails and its gate is lifted.
+/// How long an instance pause's request waits past its drain timeout: a person's pause for the
+/// runs it asked to stop to reach their next checkpoint, a tool's hold (HOLD-WAIT: it asks no run
+/// to stop) for the runs still in flight to end on their own. Past it a tool's hold fails and its
+/// gate is lifted; a person's pause answers and stands.
 pub const SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS: u64 = 30_000;
 /// The bound of a device reconnect's backend opens (the touch handshake, 8 s by default, and the
 /// capture prime): a client waits this long plus its IO timeout for the receipt of an instance
@@ -1312,6 +1378,10 @@ pub enum RuntimeCaptureBackend {
     NemuIpc,
     /// #402 RD-3: the scrcpy continuous stream (real devices only).
     Scrcpy,
+    /// Workflow #479 F-3a (`runtime-client` 13): an iOS handset's frame, one `acib screenshot`
+    /// child per frame. Only a configured iOS handset's observation carries it; a reader whose
+    /// `runtime-client` revision is below 13 refuses a receipt or a status that carries it.
+    AcibScreenCapture,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1650,6 +1720,11 @@ pub struct RuntimeInstanceStatus {
     /// self-check proves the close.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resource_fence: Option<InstanceResourceFence>,
+    /// Workflow #437 G1 fix rounds 1 and 2 (register §1.433, `runtime-client` 10): the instance
+    /// is a member of a device group of several whose device is held for another member's
+    /// unconfirmed close; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_held: Option<InstanceDeviceHeld>,
     /// Workflow #390 九处-1: the emulator's running state as the Runtime last read it; always
     /// answered, `{"state": "unknown"}` without a reading.
     #[serde(default)]
@@ -1676,6 +1751,13 @@ pub struct RuntimeInstanceStatus {
     /// no control gate. No method sets it. R-7b's host is the first to derive it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     control: Option<InstanceControl>,
+    /// Workflow #489 AVAIL-1 (`runtime-client` 14): the instance is unavailable by its device
+    /// self-check, and how it is probed again; absent otherwise. A reader whose `max` is below 14
+    /// refuses a status that carries it, so Runtime 0.12.76 fills it for no instance (fix round 1,
+    /// the coordinator's ruling): every reader built from 0.12.76 on decodes it, and the release
+    /// whose Runtime first answers it raises `runtime-client`'s `min` to 14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unavailable: Option<InstanceUnavailable>,
 }
 
 /// Workflow #403: why and since when an instance is fenced, and whether it waits for a person.
@@ -1715,6 +1797,37 @@ pub struct InstanceFencePersonWait {
     pub next_recheck_unix_ms: Option<u64>,
 }
 
+/// Workflow #489 AVAIL-1 (`contracts/scheduling/README.md`, "An unavailable instance is probed
+/// again"; `runtime-client` revision 14): an instance its device self-check made unavailable to
+/// the scheduler (a self-check that did not pass, or one not made again since its facts were
+/// dropped), while no fence, device link or device state holds it: since when, why, and how the
+/// Runtime probes it again (its device self-check only, at growing intervals). Memory only: a
+/// restart starts it again from the instance's next entry. Absent for every available instance.
+/// Declared, not answered: Runtime 0.12.76 sends it for no instance (fix round 1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceUnavailable {
+    /// When the instance entered the probes' set (UNAVAIL-SINCE: its first failing step, not an
+    /// earlier withdrawal of the gate).
+    pub since_unix_ms: u64,
+    /// The code of the failed self-check that made it unavailable, when one named a code
+    /// (`paired_backend_open_failed`, …); absent for a self-check not made yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<crate::outcome::CodeStr>,
+    /// The probes started since it became unavailable, a running one included.
+    pub probes: u32,
+    /// When the latest probe ended; absent before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_probe_unix_ms: Option<u64>,
+    /// When the next probe is due: the next interval's end, or the end of the cool-down that
+    /// holds a recovery back when that comes first; absent while a probe is queued or runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_probe_unix_ms: Option<u64>,
+    /// The unavailability lasted `scheduling.unavailable_probe.attention_after_ms`: it was brought
+    /// to a person's attention (`instance_unavailable_awaiting_person`).
+    pub awaiting_person: bool,
+}
+
 /// #411 A35-S5 (design `a35-design.md` §5.1 S5, Q7): a recovery ladder of the instance that
 /// holds instead of climbing, while its hold waits: what it waits for, how long it has held and
 /// its limit. Memory only: the ladder's own state, read at the status read.
@@ -1738,6 +1851,29 @@ pub struct InstanceLadderBusyHold {
 pub enum LadderBusyHoldKind {
     BusyOutcome,
     ScreenChanging,
+}
+
+/// Workflow #437 G1 fix round 1 (register §1.433; `contracts/device-group.md`, "A failure stays
+/// where it belongs"): why a member of a device group of several is given no device while another
+/// member's fence holds it. `device_group_wait` is the word the member's dispatch waits with
+/// (`device_group_waiting`), `alias` the member the device is held for. Memory only: read from the
+/// fences at the status read. Interface anchor `runtime-client` revision 10
+/// (contracts/component-interfaces.md): a reader of 9 or lower refuses a status that carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceDeviceHeld {
+    pub device_group_wait: DeviceHeldWait,
+    pub alias: String,
+}
+
+/// The cause of an [`InstanceDeviceHeld`], spelled as the word of the vocabulary
+/// `device_group_wait` that the dispatch gives for it. `close_unconfirmed`: the other member's
+/// fence met an unconfirmed close of its own resources, and the device is held for it until that
+/// fence is lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceHeldWait {
+    CloseUnconfirmed,
 }
 
 impl RuntimeInstanceStatus {
@@ -1765,12 +1901,14 @@ impl RuntimeInstanceStatus {
             game_id: None,
             pause: None,
             resource_fence: None,
+            device_held: None,
             emulator_state: EmulatorRunningState::Unknown,
             ladder_busy_hold: None,
             activity: None,
             player_hold: None,
             player_hold_operation: None,
             control: None,
+            unavailable: None,
         };
         status.validate()?;
         Ok(status)
@@ -1905,6 +2043,16 @@ impl RuntimeInstanceStatus {
         self.resource_fence.as_ref()
     }
 
+    /// Workflow #437 G1 fix round 1: this status with the member its device is held for.
+    pub fn with_device_held(mut self, device_held: Option<InstanceDeviceHeld>) -> Self {
+        self.device_held = device_held;
+        self
+    }
+
+    pub const fn device_held(&self) -> Option<&InstanceDeviceHeld> {
+        self.device_held.as_ref()
+    }
+
     /// Workflow #390 九处-1: this status with the emulator's running state as the Runtime last
     /// read it.
     pub const fn with_emulator_state(mut self, emulator_state: EmulatorRunningState) -> Self {
@@ -1938,6 +2086,17 @@ impl RuntimeInstanceStatus {
     pub const fn activity(&self) -> Option<&InstanceActivity> {
         self.activity.as_ref()
     }
+
+    /// Workflow #489 AVAIL-1: this status with the instance's unavailability by its device
+    /// self-check.
+    pub fn with_unavailable(mut self, unavailable: Option<InstanceUnavailable>) -> Self {
+        self.unavailable = unavailable;
+        self
+    }
+
+    pub const fn unavailable(&self) -> Option<&InstanceUnavailable> {
+        self.unavailable.as_ref()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1956,6 +2115,14 @@ pub struct RuntimeControlPlaneStatus {
     /// Runtime's messages, from memory; absent with no `agent_wake` section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_wake: Option<AgentWakeStatus>,
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18): where the emulator host
+    /// program runs, one bounded read made for this answer; absent where the provider has no
+    /// emulator host to read and on a connection bound to `ui` (or `via` the UI). Boxed (HOSTDESK-2):
+    /// the member grew with the read's sides and the setting, and inline it would make this status,
+    /// and so the observed-state fact that carries it, far larger than that fact's other variants;
+    /// the wire is the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emulator_host: Option<Box<EmulatorHostStatus>>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -1971,6 +2138,7 @@ impl PartialEq for RuntimeControlPlaneStatus {
             && self.source == other.source
             && self.scheduling_pause == other.scheduling_pause
             && self.agent_wake == other.agent_wake
+            && self.emulator_host == other.emulator_host
     }
 }
 
@@ -1999,6 +2167,7 @@ impl RuntimeControlPlaneStatus {
             source: None,
             scheduling_pause: None,
             agent_wake: None,
+            emulator_host: None,
             control_derived: false,
         };
         status.validate()?;
@@ -2014,6 +2183,17 @@ impl RuntimeControlPlaneStatus {
 
     pub const fn agent_wake(&self) -> Option<&AgentWakeStatus> {
         self.agent_wake.as_ref()
+    }
+
+    /// Workflow #511 HOSTDESK-1: where the emulator host program runs, as one read found it.
+    #[must_use]
+    pub fn with_emulator_host(mut self, emulator_host: Option<EmulatorHostStatus>) -> Self {
+        self.emulator_host = emulator_host.map(Box::new);
+        self
+    }
+
+    pub fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
+        self.emulator_host.as_deref()
     }
 
     /// Workflow #429 R-7a (§2.6 O-7 2): a status whose `control` was derived derives it again,
@@ -2119,7 +2299,8 @@ impl SchedulingPauseExpectation {
 }
 
 /// The in-flight contained runs an instance pause drained: `finished` ended on their own,
-/// `cancelled` were asked to stop after the drain timeout (`contained_task_paused`).
+/// `cancelled` were asked to stop after the drain timeout (`contained_task_paused`). HOLD-WAIT: only
+/// a person's pause (`stand`) asks a run to stop, so a tool's hold's `cancelled` is always 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulingDrainSummary {
@@ -2138,6 +2319,11 @@ pub struct SchedulingDrainSummary {
 /// Workflow #317 sc3 the reconnect is the host's preparation phase, which also answers
 /// `SelfCheckInstance` with this shape; a preparation that could not take its lease reports
 /// the scheduler code (for example `lease_transfer_not_safe`) with both sides `ok: false`.
+/// #480 PG-2c: a person's resume of a pause in `draining` or `paused` runs no reconnect (the
+/// session was never closed) and reports both sides `ok: false` with no values (no report of a
+/// reconnect) and no `failure_code`, which names only a reconnect that failed; that no reconnect
+/// ran is said by the receipt's outcome (`scheduling_resume_without_reconnect` as the success
+/// code's cause), not by this shape alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulingResumeSelfCheck {
@@ -2218,6 +2404,115 @@ pub enum InstancePauseStage {
     Released,
 }
 
+/// #480 PG-2c (register §1.472): the stage is also the vocabulary `instance_pause_stage`, the
+/// value `pause_stage` of `scheduling_pause_standing`, `scheduling_pause_kept_at_shutdown` and
+/// `scheduling_pause_lifted_by_resume`.
+impl crate::outcome::VocabularyToken for InstancePauseStage {
+    const VOCABULARY: &'static str = "instance_pause_stage";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Draining => "draining",
+            Self::Paused => "paused",
+            Self::Released => "released",
+        }
+    }
+}
+
+/// #480 PG-2c (register §1.472; `runtime-client` 12; `contracts/scheduling-pause.md`, "Two
+/// modes"): what an instance pause does when something is still in the way at the end of its
+/// caller's time. A person's pause stands: it is never lifted by the Runtime, its request answers
+/// at the end of the caller's time with what is in the way, and the host carries the rest of its
+/// stages on by itself. A tool's hold (the rescue module's, the recording's) is quiet or nothing: as
+/// before 0.12.72, anything still in the way past the grace fails it and lifts it, and a shutdown
+/// lifts it. HOLD-WAIT (`runtime-client` 24): a tool's hold asks no run to stop; it waits for the
+/// runs in flight to end on their own, and one still in flight at the end of its caller's time fails
+/// it (`scheduling_pause_drain_incomplete`) and lifts it, the run going on. The two words are those
+/// of revision 12. Absent from a request, the member is `stand`. A global pause has no stages, so
+/// the mode changes nothing for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulingPauseMode {
+    /// A person's or an agent's pause (the console, the Lab's `pause` and MCP).
+    #[default]
+    Stand,
+    /// A tool's hold: the rescue module's holds and the recording's hold.
+    QuietOrLift,
+}
+
+impl SchedulingPauseMode {
+    /// The mode's spelling on the wire.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stand => "stand",
+            Self::QuietOrLift => "quiet_or_lift",
+        }
+    }
+}
+
+/// #480 PG-2c (register §1.472; `runtime-client` 12): what is still in the way of an instance
+/// pause's stages, a closed list (vocabulary `pause_obstacle`, the value `in_the_way` of
+/// `scheduling_pause_standing`; the status member `InstancePauseState::in_the_way`). One word per
+/// thing a reader can tell apart; each is read from the host's own state at that moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseObstacle {
+    /// A contained run of the instance is still in flight (a client's, a policy dispatch's or a
+    /// package the host started itself); past the drain a person's pause asked it to stop at its
+    /// next checkpoint (HOLD-WAIT: a tool's hold asks it nothing and waits for its end).
+    ContainedRun,
+    /// A policy run the instance's worker still holds, from its hand-off to its settlement.
+    PolicyRun,
+    /// A lease of another party holds the instance (a client's lease, a direct run, an operator's
+    /// control, a Lab operation, a self-check).
+    Lease,
+    /// The Runtime's own automatic emulator start: its claim holds the instance's key, or its Start
+    /// was committed before the pause was recorded.
+    AutomaticStart,
+    /// The Runtime's own stuck-recovery ladder holds the instance's key.
+    RecoveryLadder,
+    /// An entry queued for the instance that the pause does not hold back (a client's or an
+    /// operator's claim).
+    QueuedEntry,
+    /// A client owes the instance its reset after a run of its ended cancelled.
+    ClientReset,
+    /// Outside the multi-Nemu gate, the dedicated lease of the session close was refused (another
+    /// member's entry ahead, a takeover cooldown, a holder); the close is tried again.
+    CloseRefused,
+    /// Outside the multi-Nemu gate, the session close could not be confirmed and fenced the
+    /// instance; it is not tried again: a person's resume reconnects the instance.
+    CloseUnconfirmed,
+    /// #480 PG-2c fix round 1: the last check of the pause's stages failed with a failure that is
+    /// not fatal; it is tried again.
+    CheckFailed,
+}
+
+impl PauseObstacle {
+    /// The word's spelling on the wire.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ContainedRun => "contained_run",
+            Self::PolicyRun => "policy_run",
+            Self::Lease => "lease",
+            Self::AutomaticStart => "automatic_start",
+            Self::RecoveryLadder => "recovery_ladder",
+            Self::QueuedEntry => "queued_entry",
+            Self::ClientReset => "client_reset",
+            Self::CloseRefused => "close_refused",
+            Self::CloseUnconfirmed => "close_unconfirmed",
+            Self::CheckFailed => "check_failed",
+        }
+    }
+}
+
+impl crate::outcome::VocabularyToken for PauseObstacle {
+    const VOCABULARY: &'static str = "pause_obstacle";
+
+    fn token(self) -> &'static str {
+        self.as_str()
+    }
+}
+
 /// The global scheduling pause as `Status` reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2240,6 +2535,16 @@ impl SchedulingPauseState {
 }
 
 /// One instance's scheduling pause as `Status` reports it.
+///
+/// #480 PG-2c (register §1.472; `runtime-client` 12; `contracts/scheduling-pause.md`, "Status"):
+/// `pause_mode` and `in_the_way` are declared with revision 12, absent when unset or empty. A
+/// reader of revision 11 or lower refuses a status that carries either (this type denies unknown
+/// members), and the Runtime cannot tell a client's revision, so, as Workflow #437 G1 did for
+/// `device_held` (register §1.433), no Runtime of 0.12.73 answers them: they are filled from the
+/// release that raises `runtime-client`'s `min` to 12, which the console must have pinned before.
+/// #480 PG-2e (register §1.485): that release is 0.12.75, which answers `pause_mode` for every
+/// instance pause and `in_the_way` before stage `released`, and declares `min` 12 ([12, 13] with
+/// revision 13 of the same release).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstancePauseState {
@@ -2247,12 +2552,29 @@ pub struct InstancePauseState {
     pub pause_reason: SchedulingPauseReason,
     pub since_unix_ms: u64,
     pub stage: InstancePauseStage,
+    /// The mode the pause was asked with; absent when not answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_mode: Option<SchedulingPauseMode>,
+    /// What is still in the way of the pause's stages, each word once; absent when nothing is (and
+    /// always in stage `released`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_the_way: Vec<PauseObstacle>,
 }
 
 impl InstancePauseState {
     pub fn validate(&self) -> RuntimeContractResult<()> {
         validate_scheduling_pause_reason(self.pause_reason.as_str())?;
         if self.revision == 0 || self.since_unix_ms == 0 {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidSchedulingPauseState,
+            ));
+        }
+        // #480 PG-2c: each word once, and nothing in the way of a pause that has handed its device
+        // back.
+        let words = self.in_the_way.iter().collect::<BTreeSet<_>>();
+        if words.len() != self.in_the_way.len()
+            || (self.stage == InstancePauseStage::Released && !self.in_the_way.is_empty())
+        {
             return Err(RuntimeContractError::new(
                 RuntimeContractCode::InvalidSchedulingPauseState,
             ));
@@ -2782,6 +3104,76 @@ pub struct ContainedTaskRequest {
     recovery: Option<ContainedTaskRecoveryBinding>,
     #[serde(default = "default_contained_task_response_deadline_ms")]
     response_deadline_ms: u64,
+    /// Workflow #463 S3-8 (register §1.444, since 0.12.68; `runtime-client` 11;
+    /// `contracts/runtime-interface.md`, "The variable values of a contained run"): the values a
+    /// direct run reads for variables its package declares, by name (`{name: json}`), each judged
+    /// by the host before the run's admission as a dispatch judges a value; a variable not named
+    /// reads its default. Absent when empty, so a request without values serializes, and is
+    /// answered, as before.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    variables: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Workflow #482 T (since 0.12.110; `runtime-client` 17; `contracts/runtime-interface.md`, "The
+    /// prerequisite paths of a contained run"): where a direct run reads a prerequisite package its
+    /// chain declares, by that package's id, in place of the standard-pack registry's entry; the
+    /// host's scheduled path never reads it. Absent when empty, so a request without paths
+    /// serializes, and is answered, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prerequisite_paths: Vec<ContainedTaskPrerequisitePath>,
+}
+
+/// Workflow #482 T (since 0.12.110; `runtime-client` 17): one prerequisite package of a direct run
+/// by its id and the path it is read at. The path is held to a contained task's package path
+/// (`invalid_contained_task_path`); whether a layer of the run's chain takes the id is the host's
+/// to judge.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainedTaskPrerequisitePath {
+    package_id: String,
+    package_path: String,
+}
+
+impl ContainedTaskPrerequisitePath {
+    pub fn new(
+        package_id: impl Into<String>,
+        package_path: impl Into<String>,
+    ) -> RuntimeContractResult<Self> {
+        let path = Self {
+            package_id: package_id.into(),
+            package_path: package_path.into(),
+        };
+        path.validate()?;
+        Ok(path)
+    }
+
+    pub fn validate(&self) -> RuntimeContractResult<()> {
+        if self.package_path.trim().is_empty()
+            || self.package_path.len() > MAX_CONTAINED_TASK_PATH_BYTES
+            || self.package_path.contains('\0')
+        {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidContainedTaskPath,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn package_id(&self) -> &str {
+        &self.package_id
+    }
+
+    pub fn package_path(&self) -> &str {
+        &self.package_path
+    }
+}
+
+impl fmt::Debug for ContainedTaskPrerequisitePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContainedTaskPrerequisitePath")
+            .field("package_id", &self.package_id)
+            .field("package_path", &"<redacted-path>")
+            .finish()
+    }
 }
 
 const fn default_contained_task_response_deadline_ms() -> u64 {
@@ -2797,6 +3189,8 @@ impl ContainedTaskRequest {
             package_path: package_path.into(),
             recovery: None,
             response_deadline_ms: Self::DEFAULT_RESPONSE_DEADLINE_MS,
+            variables: std::collections::BTreeMap::new(),
+            prerequisite_paths: Vec::new(),
         };
         request.validate()?;
         Ok(request)
@@ -2818,6 +3212,26 @@ impl ContainedTaskRequest {
             return Err(RuntimeContractError::new(
                 RuntimeContractCode::InvalidContainedTaskResponseDeadline,
             ));
+        }
+        // Workflow #463 S3-8: at most as many values as a package can declare variables, each
+        // under a name of a variable's form (1 to 64 bytes of `[a-z][a-z0-9_]*`); the host judges
+        // the rest against the package.
+        if self.variables.len() > crate::MAX_PACKAGE_VARIABLES {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidContainedTaskVariableCount,
+            ));
+        }
+        if !self
+            .variables
+            .keys()
+            .all(|name| crate::remedy_token_valid(name))
+        {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidContainedTaskVariableName,
+            ));
+        }
+        for path in &self.prerequisite_paths {
+            path.validate()?;
         }
         Ok(())
     }
@@ -2851,6 +3265,41 @@ impl ContainedTaskRequest {
         self.validate()?;
         Ok(self)
     }
+
+    /// Workflow #463 S3-8: the values the run is to read for variables of its package, by name;
+    /// empty for a run that reads every default.
+    pub const fn variables(&self) -> &std::collections::BTreeMap<String, serde_json::Value> {
+        &self.variables
+    }
+
+    /// Workflow #463 S3-8: this request with the values `variables`, by name; more than
+    /// [`crate::MAX_PACKAGE_VARIABLES`] of them are `invalid_contained_task_variable_count`, a
+    /// name outside a variable's form `invalid_contained_task_variable_name`.
+    pub fn with_variables(
+        mut self,
+        variables: std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> RuntimeContractResult<Self> {
+        self.variables = variables;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Workflow #482 T: the prerequisite packages the run is to read at the paths given, by id;
+    /// empty for a run whose every layer is the registry's.
+    pub fn prerequisite_paths(&self) -> &[ContainedTaskPrerequisitePath] {
+        &self.prerequisite_paths
+    }
+
+    /// Workflow #482 T: this request with the prerequisite paths `paths`, each checked by
+    /// [`ContainedTaskPrerequisitePath::validate`].
+    pub fn with_prerequisite_paths(
+        mut self,
+        paths: Vec<ContainedTaskPrerequisitePath>,
+    ) -> RuntimeContractResult<Self> {
+        self.prerequisite_paths = paths;
+        self.validate()?;
+        Ok(self)
+    }
 }
 
 impl fmt::Debug for ContainedTaskRequest {
@@ -2860,6 +3309,8 @@ impl fmt::Debug for ContainedTaskRequest {
             .field("package_path", &"<redacted-path>")
             .field("recovery", &self.recovery)
             .field("response_deadline_ms", &self.response_deadline_ms)
+            .field("variables", &self.variables)
+            .field("prerequisite_paths", &self.prerequisite_paths)
             .finish()
     }
 }
@@ -3213,6 +3664,13 @@ impl RuntimeSubscriptionRequest {
     }
 
     pub fn validate(&self) -> RuntimeContractResult<()> {
+        // Workflow #512: a subscription matches each record alone, so it takes no policy task
+        // prefix, which reads the record's run (a view page evaluates it).
+        if self.query.policy_task_prefix.is_some() {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidRuntimeSubscriptionRequest,
+            ));
+        }
         self.query
             .validate()
             .map_err(|_| RuntimeContractError::new(RuntimeContractCode::InvalidEventQueryBounds))?;
@@ -3332,6 +3790,14 @@ pub struct RuntimeEventQueryPageRequest {
     /// the newer client. No compatibility code (test phase, Alice 10-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     without_run_recovery: bool,
+    /// Workflow #392 (since 0.12.137; `runtime-client` 22): each effect intent's public payload on
+    /// the page carries the input sampling evidence its record keeps (`PublicPayload::sampling`,
+    /// as recorded); a full payload carries it already and no other record has any. Absent
+    /// (false), the request serializes, and the page answers, byte for byte as before. A Runtime
+    /// of 21 or lower cannot decode a request that names it: a client sends it only to a Runtime
+    /// whose manifest declares `runtime-client` 22 or later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    with_sampling: bool,
 }
 
 impl RuntimeEventQueryPageRequest {
@@ -3341,6 +3807,7 @@ impl RuntimeEventQueryPageRequest {
             cursor,
             snapshot_position: None,
             without_run_recovery: false,
+            with_sampling: false,
         };
         request.validate()?;
         Ok(request)
@@ -3397,6 +3864,20 @@ impl RuntimeEventQueryPageRequest {
     pub const fn derives_run_recovery(&self) -> bool {
         !self.without_run_recovery
     }
+
+    /// Workflow #392 (`runtime-client` 22): the same page with each effect intent's public payload
+    /// carrying the input sampling evidence its record keeps.
+    #[must_use]
+    pub fn with_sampling(mut self) -> Self {
+        self.with_sampling = true;
+        self
+    }
+
+    /// Workflow #392: whether the page's public payloads carry their effect intents' sampling
+    /// evidence (not by default).
+    pub const fn carries_sampling(&self) -> bool {
+        self.with_sampling
+    }
 }
 
 impl Default for RuntimeEventQueryPageRequest {
@@ -3406,6 +3887,7 @@ impl Default for RuntimeEventQueryPageRequest {
             cursor: None,
             snapshot_position: None,
             without_run_recovery: false,
+            with_sampling: false,
         }
     }
 }
@@ -3814,6 +4296,13 @@ pub enum RuntimeOperation {
         /// Absent, the request serializes and is answered as before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key_prefix: Option<String>,
+        /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16;
+        /// `contracts/instance-fact-store.md`, "The frame bound with long lists"): one page of the
+        /// view, the records after `page.after` in the view's order, cut by bytes, and the answer's
+        /// `page`. Absent, the request serializes and is answered as before, its refusal past the
+        /// frame included; a Runtime before 0.12.105 cannot decode it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<crate::InstanceFactPage>,
     },
     /// Reads the shadow measurement's state (Workflow #385 P-m, PERF §4.6; register §1.61 W15):
     /// a general read from memory that reads and records nothing in the ledger. The answer is
@@ -3913,21 +4402,36 @@ pub enum RuntimeOperation {
     /// or Cli+Cli request could issue it; since then any client envelope may, the Lab's
     /// included. `Global` closes the dispatch gate for every instance; `Instance` closes it
     /// for one physical instance and then drains that instance's in-flight contained runs:
-    /// they finish on their own within `drain_timeout_ms` (`1_000..=600_000`, validated for
-    /// both scopes, used only by `Instance`) or are asked to stop at their next checkpoint.
+    /// they finish on their own within `drain_timeout_ms` (`1_000..=3_600_000` since HOLD-WAIT,
+    /// `runtime-client` 24, before it `1_000..=600_000`; validated for both scopes, used only by
+    /// `Instance`) or, under a person's pause, are asked to stop at their next checkpoint; a tool's
+    /// hold asks none and fails when one is still in flight at the end of its caller's time.
+    /// #480 PG-2c (register §1.472, `runtime-client` 12): `pause_mode` says what an instance pause
+    /// does when something is still in the way at the end of its caller's time
+    /// ([`SchedulingPauseMode`]); absent, it is `stand`. A Runtime of revision 11 or lower cannot
+    /// decode a request that carries it (the operation denies unknown members).
     PauseScheduling {
         scope: SchedulingPauseScope,
         pause_reason: SchedulingPauseReason,
         drain_timeout_ms: u64,
+        #[serde(default)]
+        pause_mode: SchedulingPauseMode,
     },
     /// Lifts the matching scheduling pause; any client envelope may send it, as
     /// `PauseScheduling` (Workflow #434 LAB-6S1b deleted their origin gate). With
     /// `expected` (Workflow #338 R4) only the pause of that owner epoch and scope revision is
-    /// lifted; without it the resume is unconditional, as before.
+    /// lifted; without it the resume is unconditional, as before. #479 PERSON fix round 1
+    /// (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"): `person_dealt_with`, a
+    /// person's word that the page the named instance waits on (`health.application.person_required`)
+    /// is dealt with: the resume also ends that wait. Absent when `false`, so a request without it
+    /// serializes, and is answered, as revision 18's; a Runtime of revision 18 or lower cannot
+    /// decode a request that carries it (the operation denies unknown members).
     ResumeScheduling {
         scope: SchedulingPauseScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected: Option<SchedulingPauseExpectation>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        person_dealt_with: bool,
     },
     /// Reconnects one physical instance and self-checks it now (Workflow #317 sc3): the
     /// host's controlled preparation phase, under a dedicated preparation lease, closes a
@@ -4018,18 +4522,9 @@ pub enum RuntimeOperation {
     RecordClientAction {
         action: ClientActionRecord,
     },
-    StartAgentSession {
-        wake_id: AgentWakeId,
-    },
-    ResumeAgentSession {
-        session_id: AgentSessionId,
-    },
-    AgentSessionStatus {
-        session_id: AgentSessionId,
-    },
-    RecordAgentResponse {
-        response: AgentSessionResponse,
-    },
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `StartAgentSession`,
+    // `ResumeAgentSession`, `AgentSessionStatus` and `RecordAgentResponse` are retired with the
+    // agent dispatcher.
     PrepareStrategicReport {
         request: Box<RuntimeStrategicReportRequest>,
     },
@@ -4206,6 +4701,71 @@ pub enum RuntimeOperation {
         expected_version: Option<u64>,
         op: GoalEdit,
     },
+    // Workflow #455 RR4b-1 (register §1.557, since 0.12.104; `runtime-client` 15; `goals.rs`): the
+    // goal page in pages, a read no client of revision 14 sends.
+    /// Reads one page of one part of an application's goal page (`GoalPageView`): its records with
+    /// their positions, a table's options or one ladder's positions, after `cursor` (the page
+    /// before's `next`), at most `limit` rows (1 to 512; without it the part's default). A general
+    /// read that records nothing.
+    GoalPageView {
+        instance_alias: String,
+        part: GoalPagePart,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<GoalPageCursor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    // Workflow #513 B1-1a (since 0.12.131; `runtime-client` 21; `instance_change.rs`): a change of
+    // one instance's entry while the Runtime runs, a request no client of revision 20 sends.
+    /// Compares a configuration file with the configuration in use and answers the one instance
+    /// whose entry differs (`ApplyInstanceChange`): with `dry_run` the file is the candidate
+    /// `part` names (a file name beside the configuration file, of the form the Lab writes its
+    /// candidates in; never a path), whose sha256 must be `config_sha256` (`sha256:` and 64
+    /// lowercase hexadecimal digits); nothing is recorded and nothing changes. Without `dry_run`
+    /// the change is applied, which a Runtime that applies no change refuses.
+    ApplyInstanceChange {
+        config_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        dry_run: bool,
+    },
+    // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
+    // size is judged under on an instance, a read no client of revision 21 sends.
+    /// Answers how the Runtime's own frame gate judges a frame of `frame_width` x
+    /// `frame_height` device pixels on the instance `instance_alias` for a package of `game` whose
+    /// base is `base_width` x `base_height` (`DisplayRuleView`): the display layout rule a Lab
+    /// request of such a package takes there (the game root's declaration, else the instance's
+    /// rule, else none), and the kind of the frame's map or the gate's refusal. The frame shows
+    /// itself, with the insets a Lab request's frame of the instance takes. The caller names the
+    /// game and, when it knows it, the base of the package it asks about (both sides or neither);
+    /// without a base the Runtime takes the one coordinate space of the game's packages it holds
+    /// as admitted. The coordinator's rulings of 12-05 (item 19): `rotation` is the display's
+    /// rotation as a frame's capture geometry records it (`CaptureGeometry::rotation`), which
+    /// only an instance that declares a device model needs under a rule on the safe area, to
+    /// find the insets its declaration gives such a frame; absent, or
+    /// `not_provided_by_source`, it is unknown. A general read that records nothing and touches
+    /// no device.
+    DisplayRuleView {
+        instance_alias: String,
+        game: String,
+        frame_width: u32,
+        frame_height: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_width: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_height: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<crate::CaptureRotationObservation>,
+    },
+    // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): one application's pools read now, a read no
+    // client of revision 22 sends.
+    /// Reads the pools of the application `instance_alias` uses (`PoolView`): for each pool of the
+    /// active catalog that covers it, its reading as it stands now, where it comes from, its
+    /// capacity, its regeneration rule and the names the game root's files give it. A general read
+    /// that records nothing and stores nothing.
+    PoolView {
+        instance_alias: String,
+    },
 }
 
 impl RuntimeOperation {
@@ -4323,12 +4883,6 @@ impl RuntimeOperation {
             Self::PublishFacts { observation } => observation
                 .validate()
                 .map_err(|error| RuntimeContractError::new(error.code())),
-            Self::StartAgentSession { .. }
-            | Self::ResumeAgentSession { .. }
-            | Self::AgentSessionStatus { .. } => Ok(()),
-            Self::RecordAgentResponse { response } => response
-                .validate()
-                .map_err(|_| RuntimeContractError::new(RuntimeContractCode::InvalidAgentResponse)),
             Self::PrepareStrategicReport { request } => request.validate(),
             Self::ProjectPolicyForward { request } => request.validate(),
             Self::AssessPredictiveMaintenance { query } => query.validate(),
@@ -4401,17 +4955,46 @@ impl RuntimeOperation {
             // Workflow #463 V3: the alias; the Runtime judges the name and the value
             // (`goal_value_invalid`).
             | Self::GoalView { instance_alias }
-            | Self::EditGoal { instance_alias, .. } => validate_instance_alias(instance_alias),
+            | Self::EditGoal { instance_alias, .. }
+            // POOL-VIEW: the alias alone.
+            | Self::PoolView { instance_alias } => validate_instance_alias(instance_alias),
+            // Workflow #455 RR4b-1: the alias, then the part's names, the limit and the cursor's
+            // form and part; what only the Runtime knows (a moved source, a name the root does
+            // not have) is the host's.
+            Self::GoalPageView {
+                instance_alias,
+                part,
+                cursor,
+                limit,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if goals::goal_page_view_well_formed(part, cursor.as_ref(), *limit) {
+                    Ok(())
+                } else {
+                    Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidGoalPageView,
+                    ))
+                }
+            }
             // Workflow #428 S168-LB1a: a key prefix is a non-empty start of an instance fact key.
+            // Workflow #503 FACT-P: a page's cursor names a record's place, a key and a scope.
             Self::InstanceFactSnapshot {
                 instance,
                 key_prefix,
+                page,
             } => {
                 validate_instance_alias(instance)?;
                 key_prefix.as_deref().map_or(Ok(()), |prefix| {
                     crate::fact::validate_fact_key_prefix(prefix)
                         .map_err(|error| RuntimeContractError::new(error.code()))
-                })
+                })?;
+                page.as_ref()
+                    .and_then(|page| page.after.as_ref())
+                    .map_or(Ok(()), |after| {
+                        after
+                            .validate()
+                            .map_err(|error| RuntimeContractError::new(error.code()))
+                    })
             }
             Self::ScheduleExplanation { instance, .. } => {
                 instance.as_deref().map_or(Ok(()), validate_instance_alias)
@@ -4437,6 +5020,7 @@ impl RuntimeOperation {
                 scope,
                 pause_reason,
                 drain_timeout_ms,
+                ..
             } => {
                 scope.validate()?;
                 validate_scheduling_pause_reason(pause_reason.as_str())?;
@@ -4449,7 +5033,9 @@ impl RuntimeOperation {
                 }
                 Ok(())
             }
-            Self::ResumeScheduling { scope, expected } => {
+            Self::ResumeScheduling {
+                scope, expected, ..
+            } => {
                 scope.validate()?;
                 if let Some(expected) = expected {
                     expected.validate()?;
@@ -4529,6 +5115,39 @@ impl RuntimeOperation {
             // Workflow #389 U-1: the package entries' checks come with U-3's `pack_registry_`
             // codes.
             Self::LoadPack { .. } | Self::UnloadPack { .. } => Ok(()),
+            // Workflow #513 B1-1a: the part's name and the file's sha256 are judged against the
+            // configuration file the Runtime reads, which only the Runtime knows
+            // (`instance_change_refused`).
+            Self::ApplyInstanceChange { .. } => Ok(()),
+            // Workflow #392: the alias, a game a root's directory may be named (one path segment),
+            // a frame of at least one pixel a side and a base of both sides, each at least one
+            // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
+            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal).
+            Self::DisplayRuleView {
+                instance_alias,
+                game,
+                frame_width,
+                frame_height,
+                base_width,
+                base_height,
+                rotation: _,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if !crate::package::bundle_identifier(game) {
+                    return Err(RuntimeContractError::new(SharedCode::InvalidArguments));
+                }
+                let base_well_formed = match (base_width, base_height) {
+                    (Some(width), Some(height)) => *width > 0 && *height > 0,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if *frame_width == 0 || *frame_height == 0 || !base_well_formed {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidFrameDimensions,
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -4655,16 +5274,6 @@ impl fmt::Debug for RuntimeOperation {
             Self::RecordClientAction { .. } => {
                 "RuntimeOperation::RecordClientAction(<typed-redacted-action>)"
             }
-            Self::StartAgentSession { .. } => "RuntimeOperation::StartAgentSession(<opaque-wake>)",
-            Self::ResumeAgentSession { .. } => {
-                "RuntimeOperation::ResumeAgentSession(<opaque-session>)"
-            }
-            Self::AgentSessionStatus { .. } => {
-                "RuntimeOperation::AgentSessionStatus(<opaque-session>)"
-            }
-            Self::RecordAgentResponse { .. } => {
-                "RuntimeOperation::RecordAgentResponse(<typed-response>)"
-            }
             Self::PrepareStrategicReport { .. } => {
                 "RuntimeOperation::PrepareStrategicReport(<typed-planning-document>)"
             }
@@ -4694,6 +5303,10 @@ impl fmt::Debug for RuntimeOperation {
             Self::ReleasePlayerHold { .. } => "RuntimeOperation::ReleasePlayerHold(<redacted>)",
             Self::GoalView { .. } => "RuntimeOperation::GoalView(<redacted>)",
             Self::EditGoal { .. } => "RuntimeOperation::EditGoal(<redacted>)",
+            Self::GoalPageView { .. } => "RuntimeOperation::GoalPageView(<redacted>)",
+            Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
+            Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
+            Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
         })
     }
 }
@@ -5370,6 +5983,10 @@ pub enum RuntimeResult {
         /// before the request's `key_prefix` kept some of them; absent for a request without one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         records_total: Option<u32>,
+        /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16): the page's view count and
+        /// next cursor; present exactly when the request asked for a page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<Box<crate::InstanceFactPageAnswer>>,
     },
     /// `PerformanceStatus` (Workflow #385 P-m, register §1.61 W15): the shadow measurement's
     /// host row and one row per registered instance, from memory.
@@ -5473,7 +6090,11 @@ pub enum RuntimeResult {
         drained: Option<SchedulingDrainSummary>,
     },
     /// The scheduling pause is lifted (`ResumeScheduling`); an instance resume reconnects the
-    /// device at once and carries its self-check.
+    /// device at once and carries its self-check. #480 PG-2c: an instance resume that runs no
+    /// reconnect (a person's pause lifted in `draining` or `paused` on an instance that is not
+    /// fenced) carries one too, both sides `ok: false` with no values and no `failure_code`, and
+    /// its receipt's outcome says why (`scheduling_resume_without_reconnect`, informing, the
+    /// success code's cause: [`RuntimeReceipt::scheduling_resumed`]).
     SchedulingResumed {
         scope: SchedulingPauseScope,
         revision: u64,
@@ -5563,15 +6184,8 @@ pub enum RuntimeResult {
         release: Box<crate::LabPinReleaseResult>,
     },
     ClientActionRecorded,
-    AgentSessionOpened {
-        context: Box<AgentSessionContext>,
-    },
-    AgentSessionObserved {
-        context: Box<AgentSessionContext>,
-    },
-    AgentResponseRecorded {
-        status: AgentSessionStatus,
-    },
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `AgentSessionOpened`,
+    // `AgentSessionObserved` and `AgentResponseRecorded` are retired with their requests.
     StrategicPlanPrepared {
         plan: Box<RuntimeStrategicPlanResult>,
     },
@@ -5666,6 +6280,25 @@ pub enum RuntimeResult {
     /// `EditGoal`: the goal record's version after the edit and the event that holds it.
     GoalEdited {
         edited: GoalEdited,
+    },
+    /// Workflow #455 RR4b-1 (`runtime-client` 15): `GoalPageView`: one page of one part of an
+    /// application's goal page.
+    GoalPageViewed {
+        page: Box<GoalPageView>,
+    },
+    /// Workflow #513 B1-1a (`runtime-client` 21): `ApplyInstanceChange`: the one instance whose
+    /// entry the named configuration changes, and how.
+    InstanceChangeApplied {
+        change: InstanceChange,
+    },
+    /// Workflow #392 (`runtime-client` 22): `DisplayRuleView`: where the rule the frame is judged
+    /// under comes from, and the kind of the frame's map or the gate's refusal.
+    DisplayRuleViewed {
+        view: DisplayRuleView,
+    },
+    /// POOL-VIEW (`runtime-client` 23): `PoolView`: the application's pools read now.
+    PoolViewed {
+        view: Box<PoolView>,
     },
 }
 
@@ -5896,6 +6529,59 @@ impl RuntimeReceipt {
         if let Some(failure) = reset_failure {
             let outcome =
                 receipt_state_outcome(request, RuntimeReceiptState::Completed)?.caused_by(failure);
+            receipt.outcome = receipt_envelope(&outcome, receipt.outcome.detail());
+            receipt.validate()?;
+        }
+        Ok(receipt)
+    }
+
+    /// #480 PG-2c (register §1.472): a completed `PauseScheduling` receipt. Its outcome is the
+    /// kind's success code; an instance pause that answers before its instance is quiet, or whose
+    /// stages a shutdown or a person's resume ended, carries why as that code's cause (`caused_by`:
+    /// `scheduling_pause_standing`, `scheduling_pause_kept_at_shutdown`,
+    /// `scheduling_pause_lifted_by_resume`, each informing), so the caller reads it from the
+    /// receipt alone, as [`Self::instance_run_stopped`] carries a failed reset.
+    pub fn scheduling_paused(
+        request: &RuntimeRequest,
+        result: RuntimeResult,
+        cause: Option<Outcome>,
+    ) -> RuntimeContractResult<Self> {
+        if !matches!(result, RuntimeResult::SchedulingPaused { .. }) {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidReceiptOutcome,
+            ));
+        }
+        let mut receipt = Self::success(request, RuntimeReceiptState::Completed, None, result)?;
+        if let Some(cause) = cause {
+            let outcome =
+                receipt_state_outcome(request, RuntimeReceiptState::Completed)?.caused_by(cause);
+            receipt.outcome = receipt_envelope(&outcome, receipt.outcome.detail());
+            receipt.validate()?;
+        }
+        Ok(receipt)
+    }
+
+    /// #480 PG-2c fix round 3 (register §1.472): a completed `ResumeScheduling` receipt. Its
+    /// outcome is the kind's success code; an instance resume that ran no reconnect carries one
+    /// informing cause of two as that code's cause, as [`Self::scheduling_paused`] carries its
+    /// causes, while its self-check has both sides `ok: false` with no values and no
+    /// `failure_code`: `scheduling_resume_without_reconnect`, a person's pause lifted in `draining`
+    /// or `paused`; or (Workflow #479 F-2) `scheduling_resume_without_backend`, an instance whose
+    /// device system has no backend in this build (an iOS handset).
+    pub fn scheduling_resumed(
+        request: &RuntimeRequest,
+        result: RuntimeResult,
+        cause: Option<Outcome>,
+    ) -> RuntimeContractResult<Self> {
+        if !matches!(result, RuntimeResult::SchedulingResumed { .. }) {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidReceiptOutcome,
+            ));
+        }
+        let mut receipt = Self::success(request, RuntimeReceiptState::Completed, None, result)?;
+        if let Some(cause) = cause {
+            let outcome =
+                receipt_state_outcome(request, RuntimeReceiptState::Completed)?.caused_by(cause);
             receipt.outcome = receipt_envelope(&outcome, receipt.outcome.detail());
             receipt.validate()?;
         }
@@ -6264,6 +6950,7 @@ impl RuntimeReceipt {
                 snapshot,
                 source,
                 records_total,
+                page,
             }) => {
                 snapshot
                     .validate()
@@ -6278,6 +6965,26 @@ impl RuntimeReceipt {
                     return Err(RuntimeContractError::new(
                         crate::codes::SanitizationCode::InvalidFactSnapshot,
                     ));
+                }
+                // Workflow #503 FACT-P: a page's view holds the records it answers and no more
+                // than the records before the prefix, and its next page starts after its last
+                // record.
+                if let Some(page) = page {
+                    let answered = snapshot.records.len();
+                    let next_after_last = page.next.as_ref().is_none_or(|next| {
+                        snapshot
+                            .records
+                            .last()
+                            .is_some_and(|last| next == &crate::InstanceFactCursor::of(last))
+                    });
+                    if usize::try_from(page.view_records).is_ok_and(|view| view < answered)
+                        || records_total.is_some_and(|total| total < page.view_records)
+                        || !next_after_last
+                    {
+                        return Err(RuntimeContractError::new(
+                            crate::codes::SanitizationCode::InvalidFactSnapshot,
+                        ));
+                    }
                 }
             }
             Some(RuntimeResult::PerformanceStatus { status }) => {
@@ -6406,17 +7113,6 @@ impl RuntimeReceipt {
                         RuntimeContractCode::InvalidLabPinReleaseReceipt,
                     ));
                 }
-            }
-            Some(
-                RuntimeResult::AgentSessionOpened { context }
-                | RuntimeResult::AgentSessionObserved { context },
-            ) => context.validate().map_err(|_| {
-                RuntimeContractError::new(RuntimeContractCode::InvalidAgentSessionContext)
-            })?,
-            Some(RuntimeResult::AgentResponseRecorded { status }) => {
-                status.validate().map_err(|_| {
-                    RuntimeContractError::new(RuntimeContractCode::InvalidAgentSessionStatus)
-                })?
             }
             Some(RuntimeResult::StrategicPlanPrepared { plan }) => plan.validate()?,
             Some(RuntimeResult::PolicyForwardProjected { projection }) => {
@@ -6794,3 +7490,26 @@ mod gate_434_lab6s1a;
 // Workflow #434 LAB-6S1b: `validate()` judges no request by its origin.
 #[cfg(test)]
 mod gate_434_lab6s1b;
+
+// Workflow #392 DA-5ab fix round 1: the check of an observation's projection frame.
+#[cfg(test)]
+mod gate_392_da5ab;
+
+// Workflow #463 S3-8: the request member `ContainedTaskRequest.variables` (`runtime-client` 11).
+#[cfg(test)]
+mod gate_463_s38;
+
+// Workflow #482 T: the request member `ContainedTaskRequest.prerequisite_paths` (`runtime-client`
+// 17).
+#[cfg(test)]
+mod gate_482_t;
+
+// #479 PERSON fix round 1: the request member `ResumeScheduling.person_dealt_with`
+// (`runtime-client` 19).
+#[cfg(test)]
+mod gate_479_person;
+
+// POOL-VIEW: the request `PoolView`, its answer's shape and the cut of its rows (`runtime-client`
+// 23).
+#[cfg(test)]
+mod gate_pool_view;

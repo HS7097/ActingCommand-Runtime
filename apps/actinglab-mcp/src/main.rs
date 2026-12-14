@@ -20,7 +20,8 @@
 //!   by the module, with the initiator `Lab-MCP` (LAB-5G2b's second part), and since Workflow
 //!   #434 LAB-6S0 `deploy` and `rollback` too, always detached, their detached run carrying
 //!   `Lab-MCP` (a row this build does not serve would be refused with `mcp_operation_unsupported`,
-//!   [`codes`]; no offered row is one);
+//!   [`codes`]; no offered row is one); [`rescue_export`] (Workflow #434 PP-1): a rescue row's
+//!   success line over the budget written whole to the export directory and answered its header;
 //! - [`children`] (Workflow #434 LAB-5G4b): every other offered row is served through a child
 //!   `actinglab.exe serve --stdio --front mcp`, one request per child at a time; [`after_child`]
 //!   (its second part): the client action after a capture and the Lab overflow rule, as today's
@@ -41,10 +42,11 @@
 //! 1024, today's 64) how many are kept. Workflow #434 LAB-5G4b ([`children`]; ruling 20):
 //! `--children <n>` (1 to 64, default 8) is how many `serve` children live at once and
 //! `--child-idle <seconds>` (0 to 600, default 10) how long one may stay idle before its input is
-//! closed. `--list-tools`
+//! closed. #517 LOOK ([`look`]): `--look-image-max-bytes <bytes>` (16384 to 16777216, default
+//! 204800) is the most a look's image attached to an answer may take. `--list-tools`
 //! prints the `tools/list` result and exits, and takes no `--workers`, `--jobs`, `--kept-jobs`,
-//! `--children` or `--child-idle` (a `--call-budget` beside it sets the waits the list
-//! describes). `--tier`, today's server's
+//! `--children`, `--child-idle` or `--look-image-max-bytes` (a `--call-budget` beside it sets the
+//! waits the list describes). `--tier`, today's server's
 //! option, is refused: this server has no tiers. Nothing else is taken. stdout is the protocol, or the printed list; a start that
 //! fails writes its developer line on stderr and exits by its outcome's category, as
 //! `actingctl mcp-serve` does.
@@ -55,7 +57,10 @@ mod calls;
 mod children;
 mod codes;
 mod jobs;
+// #517 LOOK: a look's image, attached to the answer beside its line.
+mod look;
 mod protocol;
+mod rescue_export;
 mod runtime;
 mod server;
 mod tools;
@@ -78,6 +83,51 @@ mod gate_434_lab5g3;
 // (`mcp_manual_names_only_offered_tools`, `mcp_manual_exception_is_the_refused_rows`).
 #[cfg(test)]
 mod gate_434_lab5g7;
+// Test-only: #463 S1-1, the tools of `tap`, `swipe` and `long-tap` take `record` and `after_ms`
+// (`s11_ac_tap_takes_record_and_after_ms`).
+#[cfg(test)]
+mod gate_463_s11;
+// Test-only: Workflow #434 LW-1, the slice's named tests (`tap-target` and `navigate` only plan, a
+// finished run's answer fits, every schema property reaches its operation).
+#[cfg(test)]
+mod gate_434_lw1;
+// Test-only: #398 DB-1, `ac_devices_bind` takes the candidate configuration and leaves the channel
+// out (`db1_t5_the_mcp_tool_takes_config_and_leaves_bound_via_out`).
+#[cfg(test)]
+mod gate_398_db1;
+// Test-only: Workflow #434 PP-1, a rescue row's success over the budget written whole and answered
+// its header, and `ac_run_show` of its job.
+#[cfg(test)]
+mod gate_434_pp1;
+// Test-only: #480 PG-2d, `ac_resume` takes the parameters it took
+// (`pg2d_ac_resume_takes_the_parameters_it_took`).
+#[cfg(test)]
+mod gate_480_pg2d;
+// Test-only: #480 PG-2e, `ac_status` and `ac_pause` take the parameters they took
+// (`pg2e_ac_status_and_ac_pause_take_the_parameters_they_took`).
+#[cfg(test)]
+mod gate_480_pg2e;
+// Test-only: Workflow #392 DA-L0, the layout probe's row is offered as `ac_layout_probe`, served by a
+// `serve` child (`dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe`).
+#[cfg(test)]
+mod gate_392_dal0;
+// Test-only: #463 SEL-F, Addendum 1, the package route's row is offered as `ac_package_fix_select`
+// where `package edit`'s is (`self_t11_package_fix_select_is_offered_where_package_edit_is`).
+#[cfg(test)]
+mod gate_463_self;
+// Test-only: #517 LOOK, a look's image attached beside the line and never in it, its bound and
+// its start option.
+#[cfg(test)]
+mod gate_517_look;
+// Test-only: Workflow #503 LIST-A3, the offline list check's row is offered as
+// `ac_package_list_check`, served by a `serve` child
+// (`list_a3_the_list_check_is_offered_as_ac_package_list_check`).
+#[cfg(test)]
+mod gate_503_list_a3;
+// Test-only: POOL-VIEW fix round 1 (X6), `pools` is served in this process and its line is never
+// written to a file, even past the budget.
+#[cfg(test)]
+mod gate_pool_view;
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
@@ -93,9 +143,9 @@ use tools::{Catalog, Listing};
 
 /// The program's name in its developer lines and its `serverInfo`.
 const PROGRAM: &str = "actinglab-mcp";
-const USAGE: &str = "usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]; <module>: core, debugging, authoring, rescue; --workers 1 to 64, default 8; --call-budget 1 to 300, default 25; --jobs 1 to 64, default 8; --kept-jobs 1 to 1024, default 64; --children 1 to 64, default 8; --child-idle 0 to 600, default 10";
+const USAGE: &str = "usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] [--look-image-max-bytes <bytes>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]; <module>: core, debugging, authoring, rescue; --workers 1 to 64, default 8; --call-budget 1 to 300, default 25; --jobs 1 to 64, default 8; --kept-jobs 1 to 1024, default 64; --children 1 to 64, default 8; --child-idle 0 to 600, default 10; --look-image-max-bytes 16384 to 16777216, default 204800";
 /// The developer text of a refused `--tier`.
-const NO_TIERS: &str = "actinglab-mcp has no tiers: tools/list lists every tool of the modules --list names, by default every installed module; usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]";
+const NO_TIERS: &str = "actinglab-mcp has no tiers: tools/list lists every tool of the modules --list names, by default every installed module; usage: actinglab-mcp [--list <module>[,<module>...]] [--workers <n>] [--call-budget <seconds>] [--jobs <n>] [--kept-jobs <n>] [--children <n>] [--child-idle <seconds>] [--look-image-max-bytes <bytes>] | actinglab-mcp --list-tools [--list <module>[,<module>...]] [--call-budget <seconds>]";
 const LIST: &str = "--list";
 const LIST_TOOLS: &str = "--list-tools";
 const WORKERS: &str = "--workers";
@@ -127,6 +177,9 @@ const DEFAULT_CHILDREN: usize = 8;
 const CHILDREN_RANGE: (u64, u64) = (1, 64);
 const DEFAULT_CHILD_IDLE_S: u64 = 10;
 const CHILD_IDLE_RANGE: (u64, u64) = (0, 600);
+/// #517 LOOK (the ruling: the image's bound is a start option with a default): the most bytes a
+/// look's image attached to an answer may take ([`look`]), 16 KiB to 16 MiB, default 200 KiB.
+const LOOK_IMAGE_MAX_BYTES: &str = "--look-image-max-bytes";
 
 /// Why the program ended without serving (Workflow #378 A5, model v2.2 §7.3): one outcome, and
 /// the developer text of its line (the usage line of a usage error). Nothing is printed on
@@ -167,6 +220,21 @@ struct JobOptions {
 }
 
 fn main() -> ExitCode {
+    // #398 DB-3 (register §1.475): first, before any child or thread is started, this process's
+    // own stdin (its client's requests), stdout (the protocol) and stderr are made not
+    // inheritable, so that no long-lived descendant of a `serve` child, an adb or a PowerShell it
+    // starts keeps its client's pipes open. A refusal is one developer line on stderr and the
+    // server goes on, as actingd's start goes on.
+    for refusal in actingcommand_host_metrics::standard_handles::clear_all_own_inheritance() {
+        eprintln!(
+            "{}",
+            cli_line::developer_text(
+                PROGRAM,
+                &refusal,
+                Some(actingcommand_host_metrics::standard_handles::NOT_CLEARED_TEXT),
+            )
+        );
+    }
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     run(&arguments).unwrap_or_else(|ended| {
         eprintln!(
@@ -257,6 +325,7 @@ fn parse_every(
     let mut kept: Option<u64> = None;
     let mut child_count: Option<u64> = None;
     let mut child_idle: Option<u64> = None;
+    let mut look_image_max_bytes: Option<u64> = None;
     let mut index = 0;
     while index < arguments.len() {
         let word = arguments[index]
@@ -310,8 +379,16 @@ fn parse_every(
                     CHILD_IDLE_RANGE,
                 )?);
             }
+            LOOK_IMAGE_MAX_BYTES if look_image_max_bytes.is_none() => {
+                index += 1;
+                look_image_max_bytes = Some(whole_number(
+                    option_value(arguments, index, word)?,
+                    LOOK_IMAGE_MAX_BYTES,
+                    look::IMAGE_MAX_BYTES_RANGE,
+                )?);
+            }
             LIST | LIST_TOOLS | WORKERS | CALL_BUDGET | JOBS | KEPT_JOBS | CHILDREN
-            | CHILD_IDLE => {
+            | CHILD_IDLE | LOOK_IMAGE_MAX_BYTES => {
                 return Err(usage(ArgumentProblem::Repeated, Some(word)));
             }
             // Today's server's tiers: this one has none, and says so.
@@ -343,6 +420,13 @@ fn parse_every(
     if list_tools && child_idle.is_some() {
         return Err(usage(ArgumentProblem::Conflicting, Some(CHILD_IDLE)));
     }
+    // #517 LOOK: nor would the image's bound.
+    if list_tools && look_image_max_bytes.is_some() {
+        return Err(usage(
+            ArgumentProblem::Conflicting,
+            Some(LOOK_IMAGE_MAX_BYTES),
+        ));
+    }
     let limits = jobs::Limits {
         running: count(running, DEFAULT_JOBS, JOBS, JOBS_RANGE)?,
         kept: count(kept, DEFAULT_KEPT_JOBS, KEPT_JOBS, KEPT_JOBS_RANGE)?,
@@ -354,6 +438,7 @@ fn parse_every(
     let child_options = children::Options {
         children: count(child_count, DEFAULT_CHILDREN, CHILDREN, CHILDREN_RANGE)?,
         idle: Duration::from_secs(child_idle.unwrap_or(DEFAULT_CHILD_IDLE_S)),
+        look_image_max_bytes: look_image_max_bytes.unwrap_or(look::DEFAULT_IMAGE_MAX_BYTES),
     };
     let invocation = Invocation {
         list,

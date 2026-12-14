@@ -21,23 +21,26 @@ use std::path::Path;
 /// How many finished operations `status` lists, the newest first.
 const LAST_OPERATIONS: usize = 5;
 /// The markers of the names the installer keeps (`contracts/install-cli.md`, "Layout"); a deploy
-/// kit's `.old-<stamp>` and `.rolledback-<stamp>` files carry the same markers.
-const KEPT_MARKERS: [&str; 6] = [
+/// kit's `.old-<stamp>` and `.rolledback-<stamp>` files carry the same markers. #503 INST-KEEP fix
+/// round 1: and a build folder an update's `prune` set aside and has not removed yet.
+const KEPT_MARKERS: [&str; 7] = [
     ".old-",
     ".rolledback-",
     ".abandoned-",
     ".prev-",
     ".finished-",
     ".part",
+    super::keep::SET_ASIDE,
 ];
 /// The markers whose `<ms>` names the operation that kept the item.
-const OPERATION_MARKERS: [&str; 6] = [
+const OPERATION_MARKERS: [&str; 7] = [
     ".old-",
     ".rolledback-",
     ".abandoned-",
     ".prev-",
     ".finished-",
     ".new-",
+    super::keep::SET_ASIDE,
 ];
 
 /// One kept file or folder.
@@ -154,6 +157,21 @@ fn leftovers_of(paths: &Paths) -> Result<Vec<std::path::PathBuf>, Outcome> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if kept(&name) && !(directory == paths.root && (name == "runtime" || name == "tools")) {
+                found.push(entry.path());
+            }
+        }
+    }
+    // Workflow #479 INST-H fix round 1: the private folder of the configuration's state root, where
+    // `instance add --handset` and `instance device` keep the binding file's parts, the copies
+    // their swaps keep (`.prev-<ms>`) and those their undo sets aside; a state root the
+    // configuration does not name lists nothing there.
+    if let Ok(state_root) = actingcommand_lab_ops::locate::configured_state_root(&paths.config())
+        && let Ok(entries) =
+            fs::read_dir(actingcommand_lab_ops::devices::private_folder(&state_root))
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kept(&name) {
                 found.push(entry.path());
             }
         }

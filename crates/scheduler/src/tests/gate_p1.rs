@@ -440,6 +440,7 @@ fn gate_p1_g3_scheduler_error_fatality_table() {
             position: 1,
         },
         SchedulerError::GateHeld,
+        SchedulerError::DeviceRetired,
     ];
     for error in samples {
         let fatal = match &error {
@@ -461,6 +462,9 @@ fn gate_p1_g3_scheduler_error_fatality_table() {
             | SchedulerError::LeaseExpired
             | SchedulerError::LeaseNotExpired
             | SchedulerError::LeaseMissing => Some(false),
+            // Workflow #513 B1-3a: a request of a retired device is refused as one naming an
+            // instance the Runtime does not hold.
+            SchedulerError::DeviceRetired => Some(false),
             // D2 (answered "assert"): each refuses one request made under or for a lease; fatal
             // only when the Runtime as a whole cannot continue (model-378.md:103-105).
             SchedulerError::StaleOwnerEpoch

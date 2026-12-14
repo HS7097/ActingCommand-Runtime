@@ -643,7 +643,7 @@ fn missing_monitor_evidence_never_stops_the_runtime() {
     // never stops it. Periodic retention stays off: an absent frame at eviction admission is
     // the cleaner's own case (R5d), not this one.
     let restarted = RuntimeHost::start(
-        config(&root).with_frame_retention_enabled(false),
+        config(&root).with_frame_cleaner_held_for_test(),
         Arc::new(FakeProvider::one("node.a", instance_id, state)),
     )
     .expect("the restart reads no frame");
@@ -773,7 +773,7 @@ fn moved_monitor_evidence_reads_verified() {
         .expect("move the frame as the cleaner does");
 
     let restarted = RuntimeHost::start(
-        config(&root).with_frame_retention_enabled(false),
+        config(&root).with_frame_cleaner_held_for_test(),
         Arc::new(FakeProvider::one("node.a", instance_id, state)),
     )
     .expect("restart");

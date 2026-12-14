@@ -179,6 +179,7 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
                 },
                 pause_reason: SchedulingPauseReason::new("lab_check").expect("pause reason"),
                 drain_timeout_ms: 1_000,
+                pause_mode: crate::SchedulingPauseMode::Stand,
             },
         ),
         (
@@ -186,6 +187,7 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
             RuntimeOperation::ResumeScheduling {
                 scope: SchedulingPauseScope::Global,
                 expected: None,
+                person_dealt_with: false,
             },
         ),
         (
@@ -207,12 +209,6 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
             "invalid_agent_dispatcher_origin (instance information)",
             RuntimeOperation::PublishFact {
                 record: information_record(),
-            },
-        ),
-        (
-            "invalid_agent_dispatcher_origin",
-            RuntimeOperation::StartAgentSession {
-                wake_id: *ids.mint_agent_wake_id().expect("wake id").transport(),
             },
         ),
         (

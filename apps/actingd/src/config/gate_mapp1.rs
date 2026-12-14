@@ -294,8 +294,10 @@ fn mapp1_each_group_rule_is_refused_with_its_problem_and_a_valid_group_of_severa
             "instance_name",
             DeviceGroupProblem::DeviceMismatch,
         ),
+        // Workflow #479 G1: a handset is a member like any entry; beside an emulator it names
+        // another device (`device`).
         (
-            "a handset",
+            "an emulator and a handset",
             vec![
                 first(),
                 changed(&|entry| {
@@ -306,9 +308,9 @@ fn mapp1_each_group_rule_is_refused_with_its_problem_and_a_valid_group_of_severa
                     fields.insert("device".to_owned(), json!({"kind": "handset"}));
                 }),
             ],
-            vec![SECOND],
+            vec![FIRST, SECOND],
             "device",
-            DeviceGroupProblem::HandsetMember,
+            DeviceGroupProblem::DeviceMismatch,
         ),
         (
             "fixtures",
@@ -593,7 +595,7 @@ fn discovery_start(instances: Vec<Value>) -> (RuntimeHostResult<()>, Vec<Persist
         ..
     } = assembly.provider;
     let host = RuntimeHostConfig::new(&state_root, b"0123456789abcdef")
-        .with_frame_retention_enabled(false)
+        .with_frame_cleaner_held_for_test()
         .with_config_manifest(assembly.manifest);
     let mut daemon_log = Vec::new();
     let started = RuntimeHost::start_with_provider(host, |startup| {

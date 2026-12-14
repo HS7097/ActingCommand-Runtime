@@ -845,9 +845,122 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.9",
-      "description": "Workflow #411 A36a: a vendor library call (the Nemu capture library's load, connect, capture, input or disconnect) waited for the process's stdio redirect longer than its bounded wait (3 s) while another call held it. At most one vendor stdio redirect is active in the process; this call redirects nothing and is not made, except the release calls (disconnect, finger up), which are made anyway and report this failure. Until B5 types the device layer, the device error carries the spelling as its message.",
+      "description": "Workflow #411 A36a: a vendor library call (the Nemu capture library's load, connect, capture, input or disconnect) waited at the process's vendor gate longer than its bounded wait (3 s) while another call or load held it. One vendor call or library load is in progress in the process at a time (FOREIGN-WRITE: the gate keeps each call's text in the vendor sink its own; no call redirects the standard streams); this call is not made, except the release calls (disconnect, finger up, key up), which are made anyway and report this failure. Until B5 types the device layer, the device error carries the spelling as its message.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "capture_ios_retried": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "attempts": "required",
+        "acib_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.125",
+      "description": "Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md \"An iOS handset\"): an acib screenshot child of an iOS handset's capture ended with its answer screenshot_failed (the phone's picture request failed), and the capture asks a new child, after 200 ms before its second ask and 400 ms before its third, three asks in all; attempts is the number of the ask it starts (2 or 3), acib_problem the word. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. A capture that has used more than 3 s asks no more. When an ask again gives the picture the frame is returned as usual; when the capture still takes no frame it ends with capture_ios_failed as before, its attempts beside the cause.",
+      "common_causes": "The phone's screen capture service refused one picture request now and then while it otherwise answers.",
+      "handling": "None for a line now and then. If capture_ios_failed with ios_screen_capture_failed and attempts 3 follows often, unplug and plug the phone in again, or restart it."
+    },
+    "input_ios_retried": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "attempts": "required",
+        "ios_input_problem": "required",
+        "acib_problem": "optional",
+        "acib_probe_part": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.136",
+      "description": "Workflow #479 IOS-INPUT (contracts/device-binding.md \"An iOS handset\", \"The input\" and \"The preparation\"; the coordinator's rulings of 12-05): an ask of an iOS handset's input failed before anything was pressed and the input asks a new acib child of the same command, on the same reading of its frame, after 200 ms before its second ask and 400 ms before its third, three asks in all. Before each ask again of an input the foreground is read once more as the gate reads it (fix round 1): only an application still in front in the orientation first read is asked again, else the input ends with its last ask's failure and no line. An ask pressed nothing when its answer names a word of a step before the press (the device, the tunnel, the display or HID service, the stream's start, the list of surfaces, the clearing, the time left, acib's deadline before the stream, a refused call) and no gesture or one whose pressed is false, or when the system could not start its child; of the open's acib hid-probe, only a tunnel built with a service in it not answering (ios_touch_service_failed with no acib_problem). attempts is the number of the ask it starts (2 or 3); ios_input_problem, acib_problem and acib_probe_part are the failed ask's. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. An input that has used more than 11 s (a probe: 3 s) asks no more. When an ask again is done the input is done; when the last ask still fails the input ends with input_ios_failed and that ask's cause, as before. A press not known to have ended is never asked again.",
+      "common_causes": "The phone was still busy right after an application was brought up, so the screen's stream did not start in time (ios_no_time_left, ios_stream_start_failed), or a service in the tunnel did not answer once.",
+      "handling": "None for a line now and then. If input_ios_failed with the same cause follows often, look at the phone and plug it in again, or restart it."
+    },
+    "vendor_output_cut_refused": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "count": "required",
+        "os_error": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.159",
+      "description": "FOREIGN-WRITE fix round 1 (X1; contracts/nemu-owned-resource-close.md \"Vendor output\"): when a vendor call or a library load ended with the vendor sink (vendor-output.log) past its bound of 1 MiB, cutting it back to empty failed: its length could not be read, or the system refused the cut (os_error, such as 1224 while another process maps the file). The bound is soft: the call or the load ends as it would without the cut, nothing failed, and the next end of a call or a load tries again. count is the refusals since the last such warning; the process gives at most one in 10 minutes. The host writes it as its daemon lines and a Warning runtime.failed record.",
+      "common_causes": "A viewer, a search tool or a virus scanner keeps the vendor output file open or mapped while the Runtime runs.",
+      "handling": "Close whatever holds vendor-output.log in the state root. Nothing is needed for a line now and then; the file grows past 1 MiB only while the cut is refused."
+    },
+    "vendor_library_changed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.159",
+      "description": "FOREIGN-WRITE fix round 1 (X3; contracts/nemu-owned-resource-close.md \"Vendor output\"): a vendor capture library the process loaded stays loaded until the Runtime restarts. When a worker takes it again for its path, the file at that path is no longer the one it loaded: its file identity, its length or its last write time differs, or it can no longer be read. The worker goes on with the copy the process loaded; nothing failed. Given once for each state of the file. The host writes it as its daemon lines and a Warning runtime.failed record.",
+      "common_causes": "The emulator was updated in place while the Runtime ran.",
+      "handling": "Restart the Runtime, so the emulator's new library is loaded. Restart the Runtime before and after updating the emulator."
+    },
+    "vendor_output_sink_in_temp": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "os_error": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.159",
+      "description": "FOREIGN-WRITE fix round 1 (X4; contracts/nemu-owned-resource-close.md \"Vendor output\"): the daemon's start could not open its vendor sink, vendor-output.log in the state root (os_error when the system gave one; the start's stdout line actingd vendor_output says sink=unavailable with the reason). A vendor library loaded later opens one in the system's temporary directory instead, deleted when the process ends. The process opens its sink once: when that one does not open either, every later vendor library load fails until the Runtime restarts. The host writes it as its daemon lines and a Warning runtime.failed record.",
+      "common_causes": "The state root is not writable, or another program holds vendor-output.log open without sharing it.",
+      "handling": "Make vendor-output.log in the state root writable and restart the Runtime."
+    },
+    "vendor_output_sink_moved": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.159",
+      "description": "FOREIGN-WRITE fix round 1 (X5; contracts/nemu-owned-resource-close.md \"The session's facts\"): a vendor stdio session's close found the handle a vendor library's load put into the standard slots no longer the vendor sink: its check failed, the handle no longer answers, or its number or file identity differs from the load's. The session's vendor_stdio_close record is a Warning too; the close does not fail. Given once per process. The host writes it as its daemon lines and a Warning runtime.failed record.",
+      "common_causes": "Something in the Runtime's process closed or replaced the vendor sink's write handle, so the vendor library's text may land in another file again.",
+      "handling": "Restart the Runtime and report the record; the vendor library's text may go to another file of the process until the restart."
     }
   },
   "locations": {

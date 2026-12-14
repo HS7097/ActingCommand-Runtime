@@ -943,7 +943,7 @@ tests = [
 ]
 incident = ["#429 RG-STOP"]
 
-# Workflow #392 DA-3 fix 1 (work order point 2; contracts/display-adapter.md section 10, "The task evidence"): the task evidence pairs an input with its effect intent in one coordinate system, through the display adapter's admit_input and device_input on the map of the run's geometry record's base and the effect intent's frame_extent: a scaled tap, swipe and path drag at 2, 3 and 3/2 pair; the base input sent unconverted, one device pixel off, another kind, or any input under 5/4 pairs with nothing; without a recorded map the comparison is byte for byte, as before
+# Workflow #392 DA-3 fix 1 (work order point 2; contracts/display-adapter.md section 10, "The task evidence"): the task evidence pairs an input with its effect intent in one coordinate system, through the display adapter's admit_input and device_input on the map of the run's geometry record's base and the effect intent's frame_extent: a scaled tap, swipe and path drag at 2, 3 and 3/2 pair; the base input sent unconverted, one device pixel off or another kind pairs with nothing; Workflow #392 DA-NEAREST (0.12.111), where any input under 5/4 paired with nothing: at 5/4 the tap (1, 1) drawn in (1, 1, 2, 2) pairs with (2, 2), where the input side moves it into its device box, and with nothing at (1, 1); without a recorded map the comparison is byte for byte, as before
 [[gate]]
 coverage = "Y"
 tests = [
@@ -951,7 +951,25 @@ tests = [
     "actingcommand-ledger-forensics::lib::input_pairing::tests::da3_fix1_a_mismatched_input_under_a_scale_is_still_reported",
     "actingcommand-ledger-forensics::lib::input_pairing::tests::da3_fix1_under_the_identity_the_pairing_compares_byte_for_byte",
 ]
-incident = ["#392 DA-3"]
+incident = ["#392 DA-3", "#392 DA-NEAREST"]
+
+# Workflow #392 DA-2b-B (0.12.123; contracts/display-adapter.md section 10, "The task evidence"): a translated run pairs under the rule its geometry record names: on the record of 1560x720 for a 1280x720 package by height on the screen, declared, the tap (421, 310) drawn in (420, 300, 40, 40), its centre in the middle third, pairs with (561, 310) and with nothing at (421, 310) or (560, 310), the swipe (101, 101) to (1201, 601) with (101, 101) to (1481, 601); the same record without its rule builds no map for the frame and pairs nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_b_a_translated_input_pairs_under_its_recorded_rule",
+]
+incident = ["#392 DA-2b-B"]
+
+# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_gives_the_inputs_recorded_on_1334x750",
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_moves_each_point_with_its_box_on_1560x720",
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::da2b_r_input_as_sent_is_as_asked_on_the_base_and_refused_where_nothing_is_sent",
+]
+incident = ["#392 DA-2b-R"]
 
 # Workflow #392 DA-3 fix 2 (the review's one point; contracts/display-adapter.md section 10, "The task evidence"): the task evidence finds the run's geometry record in the whole snapshot, backwards from the effect intent, not only in the page read: on a page that starts after a scaled run's geometry record (a pure scale of 2), the tap sent at its device point relates linked to its effect intent and the tap sent one device pixel off is still source_mismatch
 [[gate]]
@@ -978,3 +996,94 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_429_rg_stop::d4a_t2_an_application_update_s_records_are_no_failure_of_their_run",
 ]
 incident = ["#469 D4a"]
+
+# Workflow #463 S1-10 (0.12.66; register §1.430; brief rd-1116/brief-463-s110-lab-pin-point-lookup.md): before the writer admits a pin whose reason is lab it asks whether the trigger record is related to the Lab; it looks first whether a Lab anchor, stored (the link indexes of the request and the correlation) or staged in the batch, names the trigger's request or correlation, and reads every Lab relation only when none does, with the same answer. On the SQLite store and on the in-memory store: a Lab pin whose trigger's request an anchor names is admitted and every Lab relation is not read (T1, counted through the test-only GlobalLedgerConfig::with_lab_relations_reads); a Lab pin whose trigger is related only through its run is admitted by one read of every Lab relation (T2); a Lab pin whose trigger nothing relates is refused artifact_pin_reason_conflict, fatal, after one such read, as before (T3). On the SQLite store an anchor staged in one batch with the trigger and the pin, neither stored when the pin is checked, admits it without that read (T4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t1_sqlite_a_lab_pin_whose_trigger_request_an_anchor_names_reads_no_full_relations",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t1_memory_a_lab_pin_whose_trigger_request_an_anchor_names_reads_no_full_relations",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t2_sqlite_a_lab_pin_related_only_through_its_run_is_admitted_by_the_full_read",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t2_memory_a_lab_pin_related_only_through_its_run_is_admitted_by_the_full_read",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t3_sqlite_a_lab_pin_whose_trigger_nothing_relates_is_refused_as_before",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t3_memory_a_lab_pin_whose_trigger_nothing_relates_is_refused_as_before",
+    "actingcommand-ledger::lib::global::tests::gate_463_s110::s110_t4_an_anchor_staged_with_its_trigger_and_the_pin_admits_it_without_the_full_read",
+]
+incident = ["#463 S1-10"]
+
+# Workflow #479 ACIB-2 (0.12.74; apps/acib, its README; brief rd-1118/brief-479-acib2-keys-stdout-orientation.md): the iOS bridge acib makes a phone's key with this fingerprinter's function for a handset's serial and depends on no crate of the Runtime, so one test vector holds the two together: Sha256SecretFingerprinter under the salt acib-and-ledger-shared-test-salt fingerprints the device serial TESTSERIAL0001 as exactly the string acib's own test asserts (apps.toml, ACIB-2 row, key::tests::the_key_function_gives_the_test_vector_the_ledger_gives). A test only: no code of the ledger changes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::acib2_the_device_key_test_vector_is_the_device_serial_fingerprint",
+]
+incident = ["#479 ACIB-2"]
+
+# Workflow #485 START-1 fix round 1 (0.12.75; register §1.489; brief rd-1119/brief-485-start1-fix1.md, after the review of pull request #1846): GlobalLedger::run_starts_between, which the start's settlement of the earlier epochs reads, on a SQLite writer whose statements span two sequences (with_history_scan_rows(2)), on twelve records of three runs and of none (AB-A--CB-AC-). The whole history is read in at least one writer command per span and answers each run once, with its first record, in the order of those records; the range after the third record answers the two runs whose first records lie before it with their first records in it, ordered by those (L1). The range is the old settlement read's (from_sequence previous + 1, to_sequence current - 1): the record at the lower bound is outside, the one at the upper bound inside, and for every range of the history and past its head the answer is the runs of the records that read's query returns, each with its first one, in their order (L2). Records without a run link answer no run, an empty range answers nothing, and a range whose upper bound lies past the ledger's head answers the runs through the head and does not fail (L3). By the crate's plan check (plan_check::check_plan) RUN_STARTS breaks no rule and reads ledger_links by a range of its row id, with no scan of the table and no index, the run link's ledger_links_run among them (L4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_485_start1::start1_l1_a_run_across_several_spans_is_answered_once_with_its_first_record_in_the_range",
+    "actingcommand-ledger::lib::global::sqlite::gate_485_start1::start1_l2_the_lower_bound_is_outside_and_the_upper_bound_inside_as_the_old_read_took_them",
+    "actingcommand-ledger::lib::global::sqlite::gate_485_start1::start1_l3_records_without_a_run_and_an_empty_range_answer_nothing_past_the_head_no_failure",
+    "actingcommand-ledger::lib::global::sqlite::gate_485_start1::start1_l4_the_statement_reads_the_link_rows_by_their_row_id_and_breaks_no_plan_rule",
+]
+incident = ["#485", "START-1"]
+
+# FR-1 (#503; register §1.527; brief rd-1123/brief-503-fr1.md), the ledger's half of the frame retention's cost, on a real formal root with the case fixture of gate_ln7.rs: a run of an owner epoch that ended holds none of its frames, which are settled at the epoch's end; an open run of the current epoch holds its own frames and the frames of its instance captured after it, and statement W names it with its instance and first frame time and names no run of the ended epoch; statement L answers each frame's own links (frame, instance, run, lease). Statement C answers only what was recorded after its head (the runs a terminal or a capture summary names, the frames whose capture completed, the frames and runs a read confirmation names, a start), nothing after the latest head, and its steps after a head do not grow when the history before the head does; by the crate's plan check it breaks no rule and reads only ranges above its head or keys
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_503_fr1::fr1_a_run_open_at_its_epochs_end_holds_nothing_an_open_run_of_this_epoch_holds",
+    "actingcommand-ledger::lib::global::tests::gate_503_fr1::fr1_statement_c_answers_only_what_was_recorded_after_its_head",
+    "actingcommand-ledger::lib::global::sqlite::frame_query::tests::fr1_t_plan_statement_c_passes_the_rule_and_reads_only_ranges_above_its_head",
+]
+incident = ["#503 FR-1"]
+
+# #503 SEAL-KEEP (0.12.123; contracts/README.md, "Rust mainline boundary"; contracts/outcome-codes, artifact_hash_mismatch and artifact_quarantine_failed): a stream's seal that reads back other bytes than the stream wrote keeps the staging file in the store's seal-quarantine folder instead of removing it, at most 8 there, the oldest leaving first, and the failure carries its size and SHA-256, never its bytes; the result is unchanged. On a real store with the fixture's capacity owner, nothing sleeping: bytes written through the stream's own handle past its count make the seal fail artifact_hash_mismatch at seal_artifact_stream, not fatal, nothing published or recorded, the staging path empty and the one quarantined file, named as quarantined after the staging file, holding every byte, its size and digest the failure's staged bytes and digest (1); the ninth such seal removes the first kept file and keeps the other eight (2); a seal that matches publishes as before and leaves no quarantine folder (3). Adapted: the store's a36b_a_stream_whose_staging_file_changed_fails_its_seal_without_stopping_the_runtime (the kept file the only one left, the compared bytes read member by member), and gate_411_a36b's host run (its quarantined file's size and SHA-256 those of the terminal's actual_bytes and actual_sha256)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_a_staging_file_grown_through_its_handle_is_kept_with_its_size_and_digest",
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_the_ninth_kept_file_pushes_out_the_first",
+    "actingcommand-artifact-store::lib::store::tests::seal_keep_a_seal_that_matches_keeps_nothing",
+]
+incident = ["#503 SEAL-KEEP"]
+
+# Workflow #512 (0.12.130; the coordinator's shape; contracts/global-ledger-query.md, the paragraph of EventQuery.policy_task_prefix): a query's policy task prefix keeps the records of the scheduled runs whose policy task id (the task_id of the run's first policy.dispatch_intent at the read's snapshot) starts with it, judged in the one selection the Runtime's view page and the offline one share. On a formal root whose writer appended, on two instances interleaved, the runs of a daily and a weekly task, a run dispatched by hand and a record of no run on each instance, with pages of two records read on from each cursor to the end: the daily prefix with both instances answers exactly the daily runs' eleven records (their dispatch intents among them) in ledger order, without a gap or a repeat; it is AND with an error severity bound and with an event type (each keeping some of them, not all); with the first instance alone only that instance's daily runs; a prefix no task id starts with answers nothing; a query with the prefix and no instance condition is refused invalid_event_query_policy_task_prefix_filter before any read; the Runtime's pages (GlobalLedger::project_view_page) and the offline ones (query_view_page on the snapshot GlobalLedger::open_metadata opens) answer alike (1). On a smaller fixture, the in-memory indexes (the segment store's view pages) and the writer's history read (GlobalLedger::query and query_page, on the segment store and on a formal root) answer exactly the daily runs' records too (2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_512::t512_a_task_prefix_reads_its_runs_alike_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_512::t512_the_in_memory_indexes_and_the_history_read_judge_a_task_prefix_alike",
+]
+incident = ["#512"]
+
+# Workflow #392 (0.12.137; the coordinator's rulings of 12-05; runtime-client 22; contracts/global-ledger-query.md, the paragraph of with_sampling): a view page asked with_sampling gives each effect intent's public payload the input sampling evidence its record keeps, as recorded, and a page asked without it is the page as before. One run's records (a command received, an effect intent sampled uniformly in its box, one recorded without evidence, one sampled around its box's centre, a command rejected), on the Runtime's view page of a formal root and on the offline one (query_view_page on an opened snapshot), and on the segment store, whose rows the in-memory indexes select: a request without the member serializes without it and reads back as before; without it every ui row's public payload is its record's public_projection and none carries sampling; with it every row is that row but the sampled intents', whose public payload is their record's public_projection_with_sampling carrying the record's evidence exactly, the page's snapshot, count, cursor and read scope the same; the lab profile's page is the same with the member or without (its rows carry the whole payload, the evidence in it); the offline rows are the online rows.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_392_rev22::rev22_a_page_with_sampling_carries_each_effect_intents_evidence_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_392_rev22::rev22_the_in_memory_indexes_page_carries_an_effect_intents_sampling_when_asked",
+]
+incident = ["#392"]
+
+# FRAME-PNG (the coordinator's ruling of 12-08, P; contracts/capacity-admission.md, the paragraph of the codec workspace): a frame the store encodes itself is written with real deflate, the codec's fast level with the `Up` filter, instead of stored blocks; its pixels and its readers are unchanged. Through the frame store, a frame of raw RGBA pixels published to its artifact file as the Tier2 flush does: that file, read back verified and decoded as a PNG frame is decoded, gives the frame's size and every pixel, on a ramp frame that compresses, so its rows are filtered (t1); a 1280 x 720 frame of two flat halves is written in under a tenth of its rows' raw bytes (t2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t1_a_written_frame_reads_back_pixel_for_pixel",
+    "actingcommand-artifact-store::lib::frame_store::tests::frame_png_t2_a_frame_of_two_flat_halves_is_written_under_a_tenth_of_its_raw_size",
+]
+incident = ["FRAME-PNG"]
+
+# RUN-LEASE-END (O1; contracts/ledger-store.md, "Frame classes", Settled, and "Frame cleaner", Running): a run of the current owner epoch without a terminal whose lease ended is no open run: the lease of its first and of its last record that link one each has a lease.released or lease.expired in the epoch, whatever its effect; the run-to-lease link is the run's own link rows (ledger_links by run). On a real formal root with the case fixture of gate_ln7.rs, one instance: a run whose lease was granted, with one frame and no capture summary or terminal, then three run-less frames of the instance captured after it as a similar burst, read two days later. Its lease released by a record of the run's own links (t1) or expired by one that links the lease and not the run (t2): statement W names no open run, the first and last later frames are Default and removed at their 1-day age and the middle one is an interior Duplicate removed at once. Its lease still held (t3): W names the run with its instance and first frame time and the later frames are running. Its terminal committed with its lease held (t4): W names no open run and the later frames settle as in t1, as before. In every case the full view (the reference of ledger-maintenance verify --frame-query) gives each later frame the query's class and action.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t1_a_run_whose_lease_was_released_without_a_terminal_holds_no_later_frame",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t2_a_run_whose_lease_expired_without_a_terminal_holds_no_later_frame",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t3_a_run_whose_lease_is_still_held_holds_its_instances_later_frames",
+    "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t4_a_run_with_its_terminal_and_its_lease_held_holds_nothing_as_before",
+]
+incident = ["RUN-LEASE-END"]

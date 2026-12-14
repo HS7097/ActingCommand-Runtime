@@ -22,6 +22,31 @@ pub(super) enum ApplicationKey {
     Ladder,
 }
 
+/// The refusal of an input the instance's input does not perform, nothing sent
+/// (`nemu_input_capability_unsupported`): HS-4's for the Nemu input before any intent, and
+/// (Workflow #463 KB-1 fix round 1, the coordinator's ruling R2 of 11-16) for the Nemu input's own
+/// refusal made before it sent anything (a library without the key calls).
+fn input_capability_refusal() -> RuntimeHostError {
+    RuntimeHostError::request(
+        HostCode::NemuInputCapabilityUnsupported,
+        HostLocation::ExecuteInput,
+        RuntimeErrorCode::InvalidRequest,
+    )
+}
+
+/// Workflow #463, the key train (register §1.447, "Train"; KB-1 fix round 1's ruling R3, whose
+/// code the coordinator corrected): the refusal of a key the instance's input backend does not
+/// send, on an input other than the Nemu input that sends the key vocabulary alone
+/// (`adb_shell_input`), before anything is sent and before an intent is written
+/// (`input_key_unsupported`). The Nemu input keeps its own refusal ([`input_capability_refusal`]).
+fn input_key_refusal() -> RuntimeHostError {
+    RuntimeHostError::request(
+        HostCode::InputKeyUnsupported,
+        HostLocation::ExecuteInput,
+        RuntimeErrorCode::InvalidRequest,
+    )
+}
+
 /// Workflow #437 MAPP-2a: whose application an application command drives.
 #[derive(Clone, Copy)]
 enum ApplicationOf<'a> {
@@ -87,6 +112,44 @@ impl HostShared {
                 ),
             )?);
         }
+        // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
+        // instance whose device system has no backend in this build is refused here, before the
+        // Nemu input's check, the key table, the frame, the foreground gate, the ADB baseline or
+        // any backend of its stand-in registration is looked at: `input_backend_open_failed`
+        // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
+        // Workflow #479 IOS-RUN: an iOS handset's coordinate inputs and reset pass, its key and
+        // text are refused here as before (`acib` sends neither).
+        if let Some(refused) = super::lease::device_system_refusal(
+            &resolved,
+            super::lease::DeviceOperation::of_input(action),
+            HostLocation::ExecuteInput,
+        ) {
+            return Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
+        // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
+        // iOS handset's touch presses only on the frame the input was decided on, whose size and
+        // orientation it sends: a coordinate input that names none is denied here, before its
+        // foreground gate and its intent (`input_ios_frame_required`); nothing is sent.
+        if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
+            && super::foreground_gate::coordinate_input(action)
+            && input_frame.is_none()
+        {
+            let mut refused = RuntimeHostError::request(
+                HostCode::InputIosFrameRequired,
+                HostLocation::ExecuteInput,
+                RuntimeErrorCode::InvalidRequest,
+            );
+            refused.lifecycle.instance_id = Some(resolved.instance_id());
+            return Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
         // ISO-2b (#419 R1, ISO-M row E08): the run whose stop a stopped input reports.
         let stop_control = input_control.clone();
         let input_check = self
@@ -101,17 +164,32 @@ impl HostShared {
         // Workflow #308 SEL-L3b: the drag with a pause and a brake is a segmented plan too, which
         // the Nemu input performs as it performs the vertical-brake drag; Workflow #406 T3: and
         // the path drag. HS-4 (#402, design §4.4): and the long tap and the swipe, on their
-        // step's frame as the tap; the reset needs no frame. `key` and `text` stay refused.
+        // step's frame as the tap; the reset needs no frame. Workflow #463 KB-1: and the back key,
+        // on its step's frame as the tap; every other key and `text` stay refused.
         let nemu_support = input_check
             .as_ref()
             .map(|_| actingcommand_device::NemuInputSupport::of(action));
-        if nemu_support == Some(actingcommand_device::NemuInputSupport::Unsupported) {
+        // Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): an input that
+        // sends the keys of the key vocabulary alone (`DeviceKey::sent_alone_by`: the Nemu input
+        // and `adb_shell_input`) refuses every other key here, before anything is sent and before
+        // an intent is written. The key train: the Nemu input with its own refusal, which covers
+        // that key there; `adb_shell_input` with `input_key_unsupported`.
+        let key_outside_vocabulary = match action {
+            InputAction::Key { key } if actingcommand_device::DeviceKey::named(key).is_none() => {
+                self.sends_key_vocabulary_alone(&resolved.instance_alias)?
+            }
+            _ => false,
+        };
+        let refusal = if nemu_support == Some(actingcommand_device::NemuInputSupport::Unsupported) {
+            Some(input_capability_refusal())
+        } else if key_outside_vocabulary {
+            Some(input_key_refusal())
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
             return Err(RequestFailure::request(
-                RuntimeHostError::request(
-                    HostCode::NemuInputCapabilityUnsupported,
-                    HostLocation::ExecuteInput,
-                    RuntimeErrorCode::InvalidRequest,
-                ),
+                refusal,
                 RuntimeReceiptState::Denied,
                 None,
             ));
@@ -155,6 +233,7 @@ impl HostShared {
             action,
             run_links,
             &foreground,
+            input_frame,
         )?;
         let before_frame_id = input_frame.map(|frame| frame.frame_id).or(before_frame_id);
         // Workflow #387 D1c-F: every producer refused an invalid action before this point (a
@@ -235,6 +314,9 @@ impl HostShared {
         let failure_links = links;
         let action_for_worker = prepared_action;
         let mut destructive_step = None;
+        // Workflow #463 KB-1 fix round 1 (R2): the backend refused the input as its capability's
+        // refusal, before it sent anything; the input is then denied.
+        let mut capability_refused = false;
         // The outcome and its fact invalidations precede the next admission's intent freeze.
         // Acquire only after the device action: its lifecycle writes take this gate too.
         let outcome_fact_gate = RefCell::new(None);
@@ -371,6 +453,32 @@ impl HostShared {
                                 close_links,
                             ) {
                                 Ok(error) => {
+                                    // Workflow #463 KB-1 fix round 1 (the coordinator's ruling R2
+                                    // of 11-16): an input its backend refused before it sent
+                                    // anything, because it does not perform it (the Nemu input's
+                                    // key on an emulator library without the key calls), its
+                                    // resources not left unconfirmed and nothing merged into it,
+                                    // is the input capability's refusal, as the host's own before
+                                    // an intent: denied, its effect not performed, the lease kept.
+                                    if error.failure_context().input_unsupported()
+                                        && error.resource_quiescence()
+                                            != Some(ResourceQuiescence::Unconfirmed)
+                                        && error.secondary_code().is_none()
+                                        && error.lifecycle_causes().is_empty()
+                                        && error.cleanup_cause().is_none()
+                                    {
+                                        capability_refused = true;
+                                        return CriticalActionReport::Failed {
+                                            error: ActionFailure {
+                                                diagnostic: DiagnosticCode::CommandRejected,
+                                                effect: EffectDisposition::NotPerformed,
+                                                release_after: false,
+                                                destructive_started: false,
+                                                ..ActionFailure::backend(input_capability_refusal())
+                                            },
+                                            effect: EffectDisposition::NotPerformed,
+                                        };
+                                    }
                                     // ISO-2b (#419 R1, ISO-M row E08): an input that its
                                     // operation check stopped, its resources not left
                                     // unconfirmed, fails only its operation with the run's or
@@ -532,7 +640,12 @@ impl HostShared {
                 }
                 let release_after = error.release_after;
                 let failure = RequestFailure {
-                    state: RuntimeReceiptState::Failed,
+                    // Workflow #463 KB-1 fix round 1 (R2): a capability's refusal is a denial.
+                    state: if capability_refused {
+                        RuntimeReceiptState::Denied
+                    } else {
+                        RuntimeReceiptState::Failed
+                    },
                     terminal: Some(terminal(&outcome)),
                     error: Box::new(error.error),
                     poison_runtime: error.poison_runtime,
@@ -551,6 +664,24 @@ impl HostShared {
                 critical_execution_error(&error),
             )),
         }
+    }
+
+    /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): whether the touch
+    /// backend the instance `alias` is configured with sends the keys of the key vocabulary alone
+    /// (`DeviceKey::sent_alone_by`); `false` for an instance whose configuration names none.
+    fn sends_key_vocabulary_alone(&self, alias: &str) -> Result<bool, RequestFailure> {
+        let resolved = self.execution()?.resolve(alias).map_err(|error| {
+            RequestFailure::poison_without_terminal(RuntimeHostError::execution(
+                HostLocation::ExecuteInput,
+                &error,
+            ))
+        })?;
+        Ok(resolved
+            .configuration()
+            .and_then(|configuration| {
+                actingcommand_device::TouchBackendChoice::parse(&configuration.input_backend).ok()
+            })
+            .is_some_and(actingcommand_device::DeviceKey::sent_alone_by))
     }
 
     /// Drives the assigned application under an existing lease. `run_links` carries the task
@@ -651,6 +782,23 @@ impl HostShared {
                 ),
             )?);
         }
+        // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
+        // application command on an instance whose device system has no backend in this build is
+        // refused here, before its admission is recorded, its resources are prepared or any
+        // backend of its stand-in registration is looked at: `application_backend_operation_failed`
+        // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
+        // Workflow #479 IOS-APP: an iOS handset's passes; its registry runs it through `acib`.
+        if let Some(refused) = super::lease::device_system_refusal(
+            &resolved,
+            super::lease::DeviceOperation::Application,
+            HostLocation::ControlApplication,
+        ) {
+            return Err(RequestFailure::request(
+                refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
         self.append_scheduler_admitted_for(
             request,
             target,
@@ -717,7 +865,7 @@ impl HostShared {
                     token,
                     target,
                     connection_id,
-                    preparation_links,
+                    preparation_links.clone(),
                     &admission,
                 ) {
                     Ok(Ok(())) => {}
@@ -730,6 +878,43 @@ impl HostShared {
                         return CriticalActionReport::Failed {
                             error: failure,
                             effect: EffectDisposition::Indeterminate,
+                        };
+                    }
+                    // Workflow #475 (`contracts/read-session-resource-close.md`): the key lapsed
+                    // between its validation and this close, and the lapsed lease refused the
+                    // close before it began (`expiry_close_refused`). Nothing was closed and no
+                    // command was sent. As at the lease's expiry (#458) the refusal is recorded
+                    // once, fences the instance whose session it is only and is owed under the
+                    // key (`fence_expired_close_of`), still under the admission guard; the key's
+                    // end (the command's own clean-up, the run's or the ladder's, or the expiry)
+                    // makes the close once the lease has ended. The command answers the refusal
+                    // as its own failure, before its step, as a lapsed key at its step does. A
+                    // failure of the Runtime itself in the fence (its record) stays fatal.
+                    // Fix round 1: the refusal the close met was made fatal where the close path
+                    // built it (`retire_instance_resources`), so the command answers with a
+                    // refusal of its own that is not: the scheduler's `lease_expired` naming the
+                    // key's lease, built as its step builds one (below), at this preparation.
+                    Err(refused) if self.expiry_close_refused(&refused.error) => {
+                        if let Err(error) = self.fence_expired_close_of(
+                            token,
+                            target,
+                            *refused.error,
+                            preparation_links,
+                        ) {
+                            return CriticalActionReport::Failed {
+                                error: ActionFailure::poison(error),
+                                effect: EffectDisposition::Indeterminate,
+                            };
+                        }
+                        return CriticalActionReport::Failed {
+                            error: ActionFailure::scheduler(
+                                RuntimeHostError::scheduler(
+                                    HostLocation::PrepareApplicationResources,
+                                    &SchedulerError::LeaseExpired,
+                                )
+                                .naming_lease(token.lease_id()),
+                            ),
+                            effect: EffectDisposition::NotPerformed,
                         };
                     }
                     Err(failure) => {

@@ -2,7 +2,7 @@
 
 //! Runtime-owned failure, activity-window, and loop-budget state.
 
-use crate::codes::{HostCode, HostLocation, PauseCause};
+use crate::codes::{ApplicationSwitchStep, HostCode, HostLocation, MaintenanceCode, PauseCause};
 use crate::error::spelled;
 use crate::failure_identity::FailureIdentity;
 use crate::suspension_lift::{PausedPackages, SuspensionLiftView};
@@ -11,16 +11,18 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, CodeStr, Location, Outcome};
 use actingcommand_contract::{
     MAX_POLICY_CONTROL_STATE_DAYS, PerformanceContext, PolicyActivitySample,
-    PolicyActivityStateRecord, PolicyAdmissionRecord, PolicyBudgetDenial, PolicyBudgetDimension,
-    PolicyBudgetReceipt, PolicyConditionReruns, PolicyConditionSettlement,
+    PolicyActivityStateRecord, PolicyAdmissionRecord, PolicyBreakInRecord, PolicyBudgetDenial,
+    PolicyBudgetDimension, PolicyBudgetReceipt, PolicyConditionReruns, PolicyConditionSettlement,
     PolicyControlStateRecord, PolicyDailyCount, PolicyDispatchClockRecord,
     PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureClass, PolicyFailureDisposition,
     PolicyFailureRecord, PolicyFailureStreakRecord, PolicyJournalDispatchRecord,
-    PolicyRetryRoundRecord, RuntimeErrorCode, scheduled_failure_code_str,
+    PolicyPlanningSignalEventData, PolicyPlanningSignalKind, PolicyRetryRoundRecord,
+    RuntimeErrorCode, scheduled_failure_code_str,
 };
 use actingcommand_policy::{
-    ActivityProfile, CompiledCatalog, DispatchIntent, DispatchTerms, EvaluationFacts,
-    FailureAction, TaskSpec, activity_window_at, evaluated_dispatch_terms,
+    ActivityProfile, ActivityWindowOccurrence, CompiledCatalog, DispatchIntent, DispatchTerms,
+    EvaluationFacts, FACT_REFRESH_TASK_ID, FailureAction, TaskSpec, activity_window_at,
+    evaluated_dispatch_terms,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +33,12 @@ const MILLIS_PER_DAY: i128 = 24 * 60 * MILLIS_PER_MINUTE;
 /// (Workflow #463 U1), which pauses its pair at the first failure.
 const LINEAR_UNRECORDED_SCREEN: Code =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.code();
+/// LINEAR-AGAIN (`contracts/policy-suspension.md`, "Immediate rerun (R22)"): the kernel's code of
+/// a step plan whose every round of `again` came back to its block's page. Its pair is never rerun
+/// at once: the run has just tried its rounds, so the pair waits for its own trigger and cooldown
+/// (its retry backoff and the pacing of its failures as for any failure).
+const AGAIN_ROUNDS_EXHAUSTED: Code =
+    actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskAgainRoundsExhausted.code();
 
 /// Workflow #361 M6, review P5: whether a paused failure is the first interrupted settlement
 /// of its pair in a row (`policy_settlement_interrupted`, recorded by the startup
@@ -75,6 +83,165 @@ pub(crate) fn pause_cause(failure: &PolicyFailureRecord) -> Option<PauseCause> {
         PauseCause::RetriesExhausted
     };
     Some(cause)
+}
+
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the `signal_id` prefix of a
+/// pair's pause, `signal:task_pause:held:<hex>`.
+pub(crate) const PAUSE_HELD_SIGNAL_PREFIX: &str = "signal:task_pause:held:";
+
+/// PAUSE-LOUD: the `signal_id` of the pause of the pair (`task_id`, `instance_id`) by its dispatch
+/// `decision_id`: [`PAUSE_HELD_SIGNAL_PREFIX`] and the lowercase SHA-256 of the UTF-8 bytes
+/// `task \0 instance \0 decision_id`, as a remedy round's `<hex>` is
+/// (`contracts/remedies.md` section 5.5).
+pub(crate) fn pause_held_signal_id(task_id: &str, instance_id: &str, decision_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(task_id.as_bytes());
+    hasher.update([0_u8]);
+    hasher.update(instance_id.as_bytes());
+    hasher.update([0_u8]);
+    hasher.update(decision_id.as_bytes());
+    format!("{PAUSE_HELD_SIGNAL_PREFIX}{:x}", hasher.finalize())
+}
+
+/// PAUSE-LOUD: whether a failure of the pair's task `task_id` settled with `disposition`, its code
+/// `failure_code` `count` times in a row, holds the pair: a pause (`paused_task`) of a pair that
+/// is not the fact refresh's, which no pause holds, and that is not the first interrupted
+/// settlement in a row, which the restart that recorded it lifts ("Lifting (R19)"). The lift check
+/// is not read: a pause is held from its settlement until a lift lets its pair run.
+fn pause_holds(
+    task_id: &str,
+    disposition: PolicyFailureDisposition,
+    failure_code: &CodeStr,
+    count: u16,
+) -> bool {
+    disposition == PolicyFailureDisposition::PausedTask
+        && task_id != FACT_REFRESH_TASK_ID
+        && !interruption_lifted_by_restart(failure_code, count)
+}
+
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the `goal_missed` planning
+/// signal that tells the pause the execution record `data` wrote, or `None` when the record holds
+/// no pair ([`pause_holds`]; a success, a stop, a condition end and a failure that did not pause
+/// its pair hold none). Its id is [`pause_held_signal_id`] of the record's pair and dispatch, its
+/// `instance_id` the alias and its `task_id` the task; its outcome is `policy_task_pause_held`
+/// with `task_id`, `instance_id`, `decision_id`, the `pause_cause` of the record
+/// ([`pause_cause`]), the failure's code as `failure_code` (a registered code; a relayed spelling
+/// the catalog does not register is left out) and the failure's `artifact_id` when it names one;
+/// it is observed at the record's own time. Read from the record alone, so the live settlement, a
+/// reconciliation and a start build the same signal from the same record.
+pub(crate) fn pause_held_signal(
+    data: &PolicyExecutionEventData,
+) -> Option<PolicyPlanningSignalEventData> {
+    let PolicyExecutionOutcome::Failed { failure } = &data.outcome else {
+        return None;
+    };
+    let failure_code = scheduled_failure_code_str(&failure.outcome);
+    if failure.condition.is_some()
+        || !pause_holds(
+            &data.task_id,
+            failure.disposition,
+            &failure_code,
+            failure.consecutive_same_error,
+        )
+    {
+        return None;
+    }
+    let mut outcome = Outcome::new(HostCode::PolicyTaskPauseHeld)
+        .task_id(data.task_id.as_str())
+        .instance_id(data.instance_id.as_str())
+        .decision_id(data.decision_id.as_str())
+        .pause_cause(pause_cause(failure)?);
+    if let Some(code) = failure_code.registered() {
+        outcome = outcome.failure_code(code);
+    }
+    if let Some(artifact_id) = failure
+        .outcome
+        .value("artifact_id")
+        .and_then(serde_json::Value::as_str)
+    {
+        outcome = outcome.artifact_id(artifact_id);
+    }
+    Some(PolicyPlanningSignalEventData {
+        signal_id: pause_held_signal_id(&data.task_id, &data.instance_id, &data.decision_id),
+        instance_id: data.instance_id.clone(),
+        task_id: Some(data.task_id.clone()),
+        kind: PolicyPlanningSignalKind::GoalMissed,
+        outcome,
+        observed_at_unix_ms: data.observed_at_unix_ms,
+        detection_budget: None,
+    })
+}
+
+/// Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"): whether the
+/// settlement that wrote `failure` settled it as a failure at its run's entry, a condition of the
+/// run's instance: a condition whose failure identity's `F` is an entry failure's (`i…`). Read from
+/// the record's own members, so a replay reads what the live settlement wrote; such a record owes
+/// no rerun, and the live settlement blocks the run's instance.
+pub(crate) fn entry_blocked(failure: &PolicyFailureRecord) -> bool {
+    failure.condition.is_some()
+        && failure
+            .failure_identity
+            .as_deref()
+            .and_then(FailureIdentity::parse)
+            .is_some_and(|identity| identity.at_entry())
+}
+
+/// MAINT-HOLD (H7; `contracts/policy-suspension.md`, "A game closed for maintenance"): whether a
+/// failed run's `outcome` says a maintenance page ended it: its code is `contained_task_maintenance`,
+/// or (H7 point 3) the run's switch before it failed at `startup_package` with that code as the
+/// step's own (`application_switch_failed`, `application_switch_step` `startup_package`,
+/// `failure_code`). Read from the outcome alone, so a replay reads what the live settlement read.
+pub(crate) fn maintenance_end(outcome: &Outcome) -> bool {
+    let code = MaintenanceCode::RunEnded.as_str();
+    let failure = scheduled_failure_code_str(outcome);
+    if failure.as_str() == code {
+        return true;
+    }
+    maintenance_switch(outcome)
+}
+
+/// MAINT-HOLD (H7 point 3): whether `outcome` is the failed switch before a run whose startup
+/// package met a maintenance page (`application_switch_failed` at `startup_package`, its step's own
+/// code `contained_task_maintenance`): the run executed no step of its own.
+fn maintenance_switch(outcome: &Outcome) -> bool {
+    scheduled_failure_code_str(outcome).as_str() == HostCode::ApplicationSwitchFailed.as_str()
+        && outcome
+            .value("application_switch_step")
+            .and_then(serde_json::Value::as_str)
+            == Some(ApplicationSwitchStep::StartupPackage.as_str())
+        && outcome
+            .value("failure_code")
+            .and_then(serde_json::Value::as_str)
+            == Some(MaintenanceCode::RunEnded.as_str())
+}
+
+/// MAINT-HOLD (H7 point 2): whether an owed rerun was owed by a maintenance end alone (its
+/// `failure_code` is `contained_task_maintenance`): it stands for no condition termination of the
+/// pair, so the next one counts from 1 beside it.
+fn owed_by_maintenance(owed: &PolicyConditionReruns) -> bool {
+    owed.failure_code.as_str() == MaintenanceCode::RunEnded.as_str()
+}
+
+/// MAINT-HOLD (H7 point 6): whether `input` is a failure a maintenance page ended
+/// ([`maintenance_end`]).
+fn input_maintenance_end(input: &PolicyExecutionInput) -> bool {
+    matches!(
+        input,
+        PolicyExecutionInput::Failed { outcome, .. } if maintenance_end(outcome)
+    )
+}
+
+/// Workflow #490 ENTRY-A fix round 5 (ruling 1): whether `input` is a failure whose identity's `F`
+/// is an entry failure's (`i…`): with a condition, a failure at the entry, which settles as any
+/// task's, a sensitive task's too.
+fn input_at_entry(input: &PolicyExecutionInput) -> bool {
+    matches!(
+        input,
+        PolicyExecutionInput::Failed {
+            failure_identity: Some(identity),
+            ..
+        } if FailureIdentity::parse(identity).is_some_and(|identity| identity.at_entry())
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,6 +486,35 @@ pub(crate) struct PolicyControlState {
     /// from the execution record's `condition`, so a replay rebuilds it; any other settlement of
     /// the pair removes it. At most one per pair.
     condition_reruns: BTreeMap<(String, String), PolicyConditionReruns>,
+    /// Workflow #463 U1b (register §1.389): per (task, instance), the pair's break-in for the
+    /// content of its `linear_steps` package: that content, its runs settled as a success or a
+    /// failure, and when the first of them settled. Set only by a live settlement that knows the
+    /// content its run was prepared with ([`Self::note_break_in_run`]); kept in the pair's value
+    /// record, so a loading start loads it and a replay of dispatch events keeps it as loaded. No
+    /// dispatch record holds it (a success does not name the content it ran), so a replay that
+    /// rebuilds the decision memory from the dispatch records alone (a seeding start) takes it
+    /// from the pairs' latest value records ([`Self::restore_break_ins`]).
+    break_ins: BTreeMap<(String, String), PolicyBreakInRecord>,
+}
+
+/// Workflow #463 U1b: whether a pair whose break-in is `break_in` and whose present run was
+/// prepared with `content` (`None`: not measured) is past its break-in at `now_unix_ms`: the same
+/// content, at least `runs` runs of it settled and at least `ms` passed since the first of them.
+/// Anything else (no break-in yet, another content, an unmeasured content) is inside.
+pub(crate) fn break_in_over(
+    break_in: Option<&PolicyBreakInRecord>,
+    content: Option<&str>,
+    (runs, ms): (u32, u64),
+    now_unix_ms: u64,
+) -> bool {
+    match (break_in, content) {
+        (Some(break_in), Some(content)) => {
+            break_in.content_hash == content
+                && break_in.runs >= runs
+                && now_unix_ms.saturating_sub(break_in.first_settled_at_unix_ms) >= ms
+        }
+        _ => false,
+    }
 }
 
 /// Workflow #422 LN-3: one value record of the decision memory, with its key's complete state
@@ -398,6 +594,11 @@ impl PolicyControlState {
             .chain(dispatches.keys().map(|(task, instance)| (task, instance)))
             .chain(
                 self.condition_reruns
+                    .keys()
+                    .map(|(task, instance)| (task, instance)),
+            )
+            .chain(
+                self.break_ins
                     .keys()
                     .map(|(task, instance)| (task, instance)),
             )
@@ -501,7 +702,60 @@ impl PolicyControlState {
             condition_reruns: self.condition_reruns.get(&pair).cloned(),
             failure_settled: self.failure_settled.get(&pair).copied(),
             dispatches: Vec::new(),
+            break_in: self.break_ins.get(&pair).cloned(),
         }
+    }
+
+    /// Workflow #463 U1b: the pair's break-in, if one of its runs of a measured `linear_steps`
+    /// package has settled.
+    pub(crate) fn break_in(
+        &self,
+        task_id: &str,
+        instance_id: &str,
+    ) -> Option<&PolicyBreakInRecord> {
+        self.break_ins
+            .get(&(task_id.to_owned(), instance_id.to_owned()))
+    }
+
+    /// Workflow #463 U1b (`contracts/policy-suspension.md`, "A failure that pauses at its first
+    /// occurrence"): a run of the pair prepared with the package content `content` settled, as a
+    /// success or a failure (never a stop or a condition end; the caller decides), at
+    /// `settled_at_unix_ms`. The same content counts one more run; another content starts a new
+    /// break-in with this run as its first.
+    pub(crate) fn note_break_in_run(
+        &mut self,
+        task_id: &str,
+        instance_id: &str,
+        content: &str,
+        settled_at_unix_ms: u64,
+    ) {
+        let pair = (task_id.to_owned(), instance_id.to_owned());
+        match self.break_ins.get_mut(&pair) {
+            Some(break_in) if break_in.content_hash == content => {
+                break_in.runs = break_in.runs.saturating_add(1);
+            }
+            _ => {
+                self.break_ins.insert(
+                    pair,
+                    PolicyBreakInRecord {
+                        content_hash: content.to_owned(),
+                        runs: 1,
+                        first_settled_at_unix_ms: settled_at_unix_ms,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Workflow #463 U1b fix round 2 (`contracts/ledger-observer.md` §11.5, "Without the
+    /// marker"): the pairs' break-ins as their latest value records hold them (`recorded`, by
+    /// (task, instance)), for a decision memory rebuilt from the dispatch records alone, which
+    /// hold none. Nothing else of the state changes.
+    pub(crate) fn restore_break_ins(
+        &mut self,
+        recorded: BTreeMap<(String, String), PolicyBreakInRecord>,
+    ) {
+        self.break_ins = recorded;
     }
 
     /// Workflow #422 LN-3 (register L7, L14): applies one value record; the record replaces its
@@ -587,6 +841,15 @@ impl PolicyControlState {
                     }
                     None => {
                         self.condition_reruns.remove(&pair);
+                    }
+                }
+                // Workflow #463 U1b: the pair's break-in as its latest settlement wrote it.
+                match &state.break_in {
+                    Some(break_in) => {
+                        self.break_ins.insert(pair.clone(), break_in.clone());
+                    }
+                    None => {
+                        self.break_ins.remove(&pair);
                     }
                 }
                 match &state.retry_round {
@@ -684,6 +947,29 @@ impl PolicyControlState {
         }
     }
 
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): each pair the decision
+    /// memory holds paused ([`pause_holds`] of its streak), as (task, instance, the decision id of
+    /// the dispatch whose settlement paused it), in key order. What a start tells when the pause's
+    /// record is missing.
+    pub(crate) fn held_pauses(&self) -> Vec<(String, String, String)> {
+        let mut held = Vec::new();
+        for ((task_id, instance_id), streak) in &self.failure_streaks {
+            if pause_holds(
+                task_id,
+                streak.disposition,
+                &streak.failure_code,
+                streak.count,
+            ) {
+                held.push((
+                    task_id.clone(),
+                    instance_id.clone(),
+                    streak.decision_id.clone(),
+                ));
+            }
+        }
+        held
+    }
+
     #[cfg(test)]
     pub(crate) fn preview_admission(
         &self,
@@ -724,12 +1010,18 @@ impl PolicyControlState {
     /// (`policy_settlement_interrupted`) is no failure of the task, so its suspension does not
     /// outlive the restart that recorded it. Review P5: only the first such interruption in a
     /// row; a second one in a row (a task that may itself end the daemon) keeps the pair paused
-    /// until its package changes, as before.
+    /// until its package changes, as before. Workflow #490 FR-1 (`contracts/policy-suspension.md`,
+    /// "Lifting (R19)"): a pair of the fact refresh is never held by a pause, whatever its
+    /// settlement recorded: its rest is the fact refresh's own gate. The settlement is unchanged,
+    /// so a ledger that holds such a pause replays as before and admits the pair at once.
     fn suspension_lifted(
         failure: &FailureStreak,
         intent: &DispatchIntent,
         lift: Option<&SuspensionLiftView<'_>>,
     ) -> RuntimeHostResult<(bool, Vec<Outcome>)> {
+        if intent.task_id == FACT_REFRESH_TASK_ID {
+            return Ok((true, Vec::new()));
+        }
         if interruption_lifted_by_restart(&failure.failure_code, failure.count) {
             return Ok((true, Vec::new()));
         }
@@ -842,7 +1134,19 @@ impl PolicyControlState {
         now_unix_ms: u64,
     ) -> RuntimeHostResult<PolicyAdmissionRecord> {
         let (task, profile) = task_and_profile(catalog, intent)?;
-        let (local_day, window_id) = active_activity_window(profile, now_unix_ms)?;
+        // #503 CYC-3 (register §1.529, ruling 1): one resolution of the window gives its day, its
+        // id and its end, which the record carries beside them.
+        let ActivityWindowOccurrence {
+            local_day,
+            window_id,
+            until_unix_ms: window_until_unix_ms,
+            ..
+        } = active_activity_occurrence(profile, now_unix_ms)?;
+        #[cfg(test)]
+        let window_until_unix_ms = (!ADMIT_WITHOUT_WINDOW_END_FOR_TEST.with(std::cell::Cell::get))
+            .then_some(window_until_unix_ms);
+        #[cfg(not(test))]
+        let window_until_unix_ms = Some(window_until_unix_ms);
         let cadence_key = (intent.instance_id.clone(), profile.id.clone());
         if self
             .next_activity_eligible
@@ -988,6 +1292,7 @@ impl PolicyControlState {
                 profile_id: profile.id.clone(),
                 local_day,
                 window_id,
+                window_until_unix_ms,
                 admitted_at_unix_ms: now_unix_ms,
                 seed,
                 interval_ms,
@@ -1062,8 +1367,14 @@ impl PolicyControlState {
     ) -> RuntimeHostResult<()> {
         // Replaying an accepted admission validates its original budget receipt.
         // Live failure disposition is checked by preview_admission under the owner lock.
-        let expected =
+        let mut expected =
             self.preview_admission_at(catalog, intent, admission.activity.admitted_at_unix_ms)?;
+        // #503 CYC-3 (register §1.529, ruling 4): an admission recorded before 0.12.86 carries no
+        // window end and is compared on every other member, as it was; one that carries it is
+        // compared with it too.
+        if admission.activity.window_until_unix_ms.is_none() {
+            expected.activity.window_until_unix_ms = None;
+        }
         if &expected != admission {
             return Err(fatal(
                 HostCode::PolicyBudgetReceiptMismatch,
@@ -1329,10 +1640,20 @@ impl PolicyControlState {
         } = timing;
         let compared_ms = budget_elapsed_ms.unwrap_or(runtime_ms);
         let (task, _) = task_and_profile(catalog, intent)?;
+        // Workflow #490 ENTRY-A fix round 5 (ruling 1): a failure at the entry (its condition and
+        // its identity's `F` an entry failure's, as the record keeps them) settles as any task's,
+        // a sensitive task's too: its main package executed no step, so the sensitive rule (pause
+        // at the first failure) does not apply and the record says so (`sensitive` false), as the
+        // record of any other task's failure at the entry does.
+        // MAINT-HOLD (H7 point 6): so does a run a maintenance page ended that settles by its
+        // condition, which a sensitive task's does only when it executed no step of its own
+        // ([`Self::maintenance_condition`]).
+        let sensitive = task.sensitive
+            && !(condition.is_some() && (input_at_entry(input) || input_maintenance_end(input)));
         // Only a recoverable failure of a task that is not sensitive settles by a condition: its
         // record continues, and a sensitive or severe failure pauses (register S1).
         if condition.is_some()
-            && (task.sensitive
+            && (sensitive
                 || !matches!(
                     input,
                     PolicyExecutionInput::Failed {
@@ -1394,13 +1715,13 @@ impl PolicyControlState {
                         escalation_streak: previous
                             .map_or(0, |previous| previous.escalation_streak),
                         performance_tax_exempt: class == PolicyFailureClass::Recoverable
-                            && !task.sensitive
+                            && !sensitive
                             && perf_context.pressure_observed(),
                         retry_attempt: 0,
                         disposition: PolicyFailureDisposition::Continue,
                         retry_at_unix_ms: None,
                         runtime_ms,
-                        sensitive: task.sensitive,
+                        sensitive,
                         perf_context: Box::new(perf_context.clone()),
                         condition,
                     },
@@ -1559,24 +1880,12 @@ impl PolicyControlState {
         {
             return Ok(ConditionDecision::Ordinary);
         }
-        // The admission was committed inside this window (`commit_admission`), under the same
-        // catalog generation, so it is found again.
-        let window = activity_window_at(profile, admission.activity.admitted_at_unix_ms)
-            .map_err(|_| {
-                fatal(
-                    HostCode::PolicyActivityDayOverflow,
-                    HostLocation::ClassifyPolicyOutcome,
-                )
-            })?
-            .ok_or_else(|| {
-                fatal(
-                    HostCode::PolicyActivityWindowClosed,
-                    HostLocation::ClassifyPolicyOutcome,
-                )
-            })?;
+        let window_end = condition_window_end(profile, admission)?;
         let pair = (intent.task_id.clone(), intent.instance_id.clone());
+        // MAINT-HOLD (H7 point 2): a rerun owed by maintenance ends alone counts none of the
+        // pair's condition terminations.
         let count = match self.condition_reruns.get(&pair) {
-            Some(owed) if owed.expires_at_unix_ms == window.until_unix_ms => {
+            Some(owed) if owed.expires_at_unix_ms == window_end && !owed_by_maintenance(owed) => {
                 owed.count.checked_add(1).ok_or_else(|| {
                     fatal(
                         HostCode::PolicyFailureCountOverflow,
@@ -1590,14 +1899,108 @@ impl PolicyControlState {
             return Ok(ConditionDecision::Exhausted {
                 count,
                 limit: rule.max_per_occurrence,
-                window_end_unix_ms: window.until_unix_ms,
+                window_end_unix_ms: window_end,
             });
         }
         Ok(ConditionDecision::Condition(PolicyConditionSettlement {
             refunded: rule.refund_counts,
             count,
-            expires_at_unix_ms: window.until_unix_ms,
+            expires_at_unix_ms: window_end,
         }))
+    }
+
+    /// Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"): the
+    /// condition the first settlement of `intent`'s run settles by when the run failed at its entry:
+    /// its counts given back whatever `scheduling.rerun.refund_counts` says, `count` 1 (it adds to
+    /// no series of the pair's condition terminations: it owes no rerun) and the end of the activity
+    /// window the run was admitted in. `None` for a success, a stop and a severe failure, which
+    /// settle as before. Fix round 5 (ruling 1): a sensitive task's too: its main package did not
+    /// start, so nothing sensitive was begun. The record keeps it, so a replay never calls this.
+    pub(crate) fn entry_condition(
+        &self,
+        catalog: &CompiledCatalog,
+        intent: &DispatchIntent,
+        admission: &PolicyAdmissionRecord,
+        input: &PolicyExecutionInput,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        let PolicyExecutionInput::Failed {
+            class: PolicyFailureClass::Recoverable,
+            ..
+        } = input
+        else {
+            return Ok(None);
+        };
+        let (_, profile) = task_and_profile(catalog, intent)?;
+        Ok(Some(PolicyConditionSettlement {
+            refunded: true,
+            count: 1,
+            expires_at_unix_ms: condition_window_end(profile, admission)?,
+        }))
+    }
+
+    /// MAINT-HOLD (H7; `contracts/policy-suspension.md`, "A game closed for maintenance"): the
+    /// condition the first settlement of `intent`'s run settles by when a maintenance page ended it
+    /// ([`maintenance_end`]) and `rule` lists `contained_task_maintenance`: its counts given back
+    /// whatever `scheduling.rerun.refund_counts` says, and `count` the pair's condition
+    /// terminations in this occurrence as they stood before it (1 when none): a maintenance end
+    /// adds none, so no `max_per_occurrence` counts it and it is never exhausted. Point 6: a
+    /// sensitive task's run is settled so only when it executed no step of its own (`main_started`
+    /// false: a failure at its entry; or its switch failed), else `None` and it settles as before.
+    /// `None` too for a success, a stop, a severe failure and any other failure. The record keeps
+    /// it, so a replay never calls this; [`Self::commit_paced_execution`] leaves an owed rerun of
+    /// the same occurrence as it was beside it.
+    pub(crate) fn maintenance_condition(
+        &self,
+        catalog: &CompiledCatalog,
+        intent: &DispatchIntent,
+        admission: &PolicyAdmissionRecord,
+        input: &PolicyExecutionInput,
+        rule: &ConditionRule,
+        main_started: bool,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        let PolicyExecutionInput::Failed {
+            outcome,
+            class: PolicyFailureClass::Recoverable,
+            ..
+        } = input
+        else {
+            return Ok(None);
+        };
+        if !maintenance_end(outcome)
+            || !rule
+                .condition_codes
+                .contains(MaintenanceCode::RunEnded.as_str())
+        {
+            return Ok(None);
+        }
+        let (task, profile) = task_and_profile(catalog, intent)?;
+        if task.sensitive && main_started && !maintenance_switch(outcome) {
+            return Ok(None);
+        }
+        let window_end = condition_window_end(profile, admission)?;
+        let pair = (intent.task_id.clone(), intent.instance_id.clone());
+        let count = match self.condition_reruns.get(&pair) {
+            Some(owed) if owed.expires_at_unix_ms == window_end => owed.count,
+            _ => 1,
+        };
+        Ok(Some(PolicyConditionSettlement {
+            refunded: true,
+            count,
+            expires_at_unix_ms: window_end,
+        }))
+    }
+
+    /// Workflow #490 ENTRY-A2 fix round 2 (ruling 4a): the end of the activity window of `intent`'s
+    /// profile its admission `admission` was committed in: the `expires_at_unix_ms` a condition of
+    /// its run carries, which a pair's conditions in a row at the entry do not outlive.
+    pub(crate) fn admission_window_end(
+        &self,
+        catalog: &CompiledCatalog,
+        intent: &DispatchIntent,
+        admission: &PolicyAdmissionRecord,
+    ) -> RuntimeHostResult<u64> {
+        let (_, profile) = task_and_profile(catalog, intent)?;
+        condition_window_end(profile, admission)
     }
 
     /// Test builds: [`Self::commit_paced_execution`] of a record settled on its wall time.
@@ -1766,6 +2169,13 @@ impl PolicyControlState {
         // pair (a success, or an ordinary failure, the exhausted one included) ends the pair's
         // condition terminations and owes none. Workflow #429 R-6b: so does a stopped run, whose
         // dispatch served the rerun owed before it.
+        // Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"): a run
+        // that failed at its entry owes no rerun and leaves the pair's owed rerun as it was: the
+        // task is a candidate again by its own trigger once its instance is no longer blocked.
+        let at_entry = matches!(
+            &data.outcome,
+            PolicyExecutionOutcome::Failed { failure } if entry_blocked(failure)
+        );
         let owed = match &data.outcome {
             PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
                 None
@@ -1778,12 +2188,42 @@ impl PolicyControlState {
                 })
             }
         };
-        match owed {
-            Some(owed) => {
-                self.condition_reruns.insert(key.clone(), owed);
+        // MAINT-HOLD (H7 point 2): a run a maintenance page ended, settled by a condition, leaves
+        // the pair's owed rerun of the same occurrence as it was, so its count of condition
+        // terminations moves by none; with none owed there it owes one, as any condition does,
+        // marked by its code as owed by maintenance alone.
+        let maintenance = match &data.outcome {
+            PolicyExecutionOutcome::Failed { failure } => {
+                failure.condition.is_some() && maintenance_end(&failure.outcome)
             }
-            None => {
-                self.condition_reruns.remove(&key);
+            PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
+                false
+            }
+        };
+        if maintenance {
+            if let Some(owed) = owed {
+                let kept = self
+                    .condition_reruns
+                    .get(&key)
+                    .is_some_and(|held| held.expires_at_unix_ms == owed.expires_at_unix_ms);
+                if !kept {
+                    self.condition_reruns.insert(
+                        key.clone(),
+                        PolicyConditionReruns {
+                            failure_code: MaintenanceCode::RunEnded.code().into(),
+                            ..owed
+                        },
+                    );
+                }
+            }
+        } else if !at_entry {
+            match owed {
+                Some(owed) => {
+                    self.condition_reruns.insert(key.clone(), owed);
+                }
+                None => {
+                    self.condition_reruns.remove(&key);
+                }
             }
         }
         match &data.outcome {
@@ -1921,6 +2361,8 @@ impl PolicyControlState {
 
     /// R22 eligibility is bounded by the original normal admission, including after replay.
     /// Backoff and all remaining admission gates are checked by the ordinary predicate.
+    /// LINEAR-AGAIN: a pair whose latest failure is `contained_task_again_rounds_exhausted` is
+    /// none, whatever its record schedules; the record and its replay are unchanged.
     pub(crate) fn immediate_retry_pairs(
         &self,
         catalog: &CompiledCatalog,
@@ -1929,6 +2371,7 @@ impl PolicyControlState {
         let mut pairs = BTreeSet::new();
         for (pair, failure) in &self.failure_streaks {
             if failure.disposition != PolicyFailureDisposition::RetryScheduled
+                || failure.failure_code == AGAIN_ROUNDS_EXHAUSTED
                 || failure
                     .failure_identity
                     .as_deref()
@@ -2304,10 +2747,46 @@ fn task_and_profile<'a>(
     Ok((task, profile))
 }
 
+/// Workflow #386 SR-2b-1, #490 ENTRY-A: the end of the activity window of `profile` the admission
+/// `admission` was committed in (the pair's bookkeeping window), a condition's
+/// `expires_at_unix_ms`. The admission was committed inside this window (`commit_admission`), under
+/// the same catalog generation, so it is found again.
+fn condition_window_end(
+    profile: &ActivityProfile,
+    admission: &PolicyAdmissionRecord,
+) -> RuntimeHostResult<u64> {
+    Ok(
+        activity_window_at(profile, admission.activity.admitted_at_unix_ms)
+            .map_err(|_| {
+                fatal(
+                    HostCode::PolicyActivityDayOverflow,
+                    HostLocation::ClassifyPolicyOutcome,
+                )
+            })?
+            .ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyActivityWindowClosed,
+                    HostLocation::ClassifyPolicyOutcome,
+                )
+            })?
+            .until_unix_ms,
+    )
+}
+
 pub(crate) fn active_activity_window(
     profile: &ActivityProfile,
     now_unix_ms: u64,
 ) -> RuntimeHostResult<(i64, String)> {
+    active_activity_occurrence(profile, now_unix_ms)
+        .map(|window| (window.local_day, window.window_id))
+}
+
+/// #503 CYC-3 (register §1.529, ruling 1): the window of `profile` open at `now_unix_ms`, whole:
+/// its day, its id and its end; [`active_activity_window`]'s refusals.
+fn active_activity_occurrence(
+    profile: &ActivityProfile,
+    now_unix_ms: u64,
+) -> RuntimeHostResult<ActivityWindowOccurrence> {
     activity_window_at(profile, now_unix_ms)
         .map_err(|_| {
             fatal(
@@ -2315,13 +2794,27 @@ pub(crate) fn active_activity_window(
                 HostLocation::ResolveActivityWindow,
             )
         })?
-        .map(|window| (window.local_day, window.window_id))
         .ok_or_else(|| {
             request(
                 HostCode::PolicyActivityWindowClosed,
                 HostLocation::ReservePolicyBudget,
             )
         })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #503 CYC-3, tests: whether the admissions previewed on this thread leave out the end of
+    /// their window, as every admission before 0.12.86 was recorded.
+    static ADMIT_WITHOUT_WINDOW_END_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// #503 CYC-3, tests: the admissions previewed on this thread from now on leave out the end of
+/// their window (`without`), or carry it again.
+#[cfg(test)]
+pub(crate) fn admit_without_window_end_for_test(without: bool) {
+    ADMIT_WITHOUT_WINDOW_END_FOR_TEST.with(|flag| flag.set(without));
 }
 
 fn activity_seed(decision_id: &str, profile_id: &str, window_id: &str) -> u64 {

@@ -357,7 +357,7 @@ fn watch_p_2_a_paused_running_instance_is_not_recognized_until_the_resume() {
         .expect("the first poll after the resume");
     await_reports(&host, |lines| {
         lines.iter().any(|line| {
-            line.code().as_str() == "emulator_autostart_skipped"
+            line.code().as_str() == "emulator_autostart_recognized"
                 && line.value("watch_kind") == Some(&serde_json::json!("recognize"))
                 && line.value("skip_reason").is_none()
         })

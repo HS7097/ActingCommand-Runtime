@@ -73,7 +73,8 @@ pub enum Part {
     /// [`ROOT_FLAG`] and the install root, when the program runs from one.
     Root,
     /// The members the row does not declare that the command line hands on, each under the flag
-    /// of its name ([`EXCEPTIONS`]: `devices bind`'s `root`).
+    /// of its name (actinglab's `words::KEPT_FLAGS` and global options; #398 DB-2 fix round 1:
+    /// `devices bind`'s `root`, its one before, is declared now).
     Further,
 }
 
@@ -112,21 +113,15 @@ pub struct Exception {
     pub why: &'static str,
 }
 
-/// The exceptions, each with its reason.
-pub const EXCEPTIONS: [Exception; 3] = [
+/// The exceptions, each with its reason. #398 DB-2 fix round 1: `devices bind`'s `root`, one
+/// before, is a parameter of its row now, so that `help devices bind` names it.
+pub const EXCEPTIONS: [Exception; 2] = [
     Exception {
         rows: &[],
         name: MORE_WORDS,
         why: "no row declares it: the further words of a row that handed them on before Workflow \
               #434 LAB-5B4; `core_ops::answer` reads it on every row it serves in this process, to \
               refuse it by name",
-    },
-    Exception {
-        rows: &["devices bind"],
-        name: "root",
-        why: "`devices`' own flag, which the row does not declare and its command line hands on \
-              (actinglab's `words::KEPT_FLAGS`); written by `Part::Further` after the module's own \
-              `--root`, which `devices` takes only when the module located none",
     },
     Exception {
         rows: &["codes", "events"],
@@ -141,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 35] = [
+pub static READ_HERE: [Reads; 36] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -154,7 +149,7 @@ pub static READ_HERE: [Reads; 35] = [
     reads("frames", &["instance", "count", "interval"]),
     reads("discover", &[]),
     reads("pause", &["instance", "reason", "drain"]),
-    reads("resume", &["instance", "expect"]),
+    reads("resume", &["instance", "expect", "dealt_with"]),
     reads("config", &[]),
     reads("config set", &["changes", "expected_version"]),
     reads("config clear", &["keys", "expected_version"]),
@@ -179,7 +174,15 @@ pub static READ_HERE: [Reads; 35] = [
     ),
     reads(
         "run start",
-        &["instance", "package", "recovery", "deadline", "wait"],
+        &[
+            "instance",
+            "package",
+            "recovery",
+            "deadline",
+            "wait",
+            "variable",
+            "prerequisite",
+        ],
     ),
     reads("run stop", &["id", "cancel_only"]),
     reads("reset", &["instance"]),
@@ -192,6 +195,8 @@ pub static READ_HERE: [Reads; 35] = [
         &["instance", "name", "value", "expected_version"],
     ),
     reads("goals clear", &["instance", "name", "expected_version"]),
+    // POOL-VIEW: one application's pools read now.
+    reads("pools", &["instance"]),
     // Workflow #467 RPT-1: the problem report of the errors view.
     reads(
         "report export",
@@ -286,6 +291,8 @@ pub static HANDED: [Handed; 16] = [
             flag("origin_module", "--origin-module"),
             flag("task_id", "--task-id"),
             flag("correlation_id", "--correlation-id"),
+            // Workflow #512: the query's policy task prefix, named as `runs` names its own.
+            flag("task_prefix", "--task-prefix"),
             flag("detail", "--detail"),
             flag("wait_s", "--wait-s"),
             Part::Param(
@@ -384,7 +391,19 @@ pub static HANDED: [Handed; 16] = [
     handed(
         "devices",
         &[devices::COMMAND, devices::LIST],
-        &[Part::StateRoot, Part::Root, Part::Further],
+        &[
+            // #398 DB-2: the candidate configuration, whose line carries no module's state root and
+            // no module's root (`core_ops::candidate_words`); the module's own state root and root
+            // where it locates them (else neither, `core_ops::unlocated_words`); a root the call
+            // names, which stands for the module's (`core_ops::handed_words`); the caller's salt.
+            flag("config", devices::CONFIG_FLAG),
+            Part::StateRoot,
+            Part::Root,
+            flag("root", ROOT_FLAG),
+            flag("key_salt", devices::KEY_SALT_FLAG),
+            flag("key_salt_env", devices::KEY_SALT_ENV_FLAG),
+            Part::Further,
+        ],
     ),
     handed(
         "devices bind",
@@ -392,8 +411,20 @@ pub static HANDED: [Handed; 16] = [
         &[
             word("instance"),
             word("handle"),
+            // #398 DB-1: the candidate configuration, whose line carries no module's state root
+            // and (fix round 1) no module's root (`core_ops::candidate_words`), and the channel.
+            flag("config", devices::CONFIG_FLAG),
+            flag("bound_via", devices::BOUND_VIA_FLAG),
+            // #398 DB-2: the device key in place of the handle, and the caller's salt.
+            flag("device_key", devices::DEVICE_KEY_FLAG),
+            flag("key_salt", devices::KEY_SALT_FLAG),
+            flag("key_salt_env", devices::KEY_SALT_ENV_FLAG),
             Part::StateRoot,
             Part::Root,
+            // #398 DB-2 fix round 1: the command line's `--root`, declared now, written where
+            // `Part::Further` wrote it before (after the module's own root, which `devices` takes
+            // only when the module located none: beside a located root it is `repeated`).
+            flag("root", ROOT_FLAG),
             Part::Further,
         ],
     ),

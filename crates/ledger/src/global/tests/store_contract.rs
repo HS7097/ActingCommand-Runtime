@@ -380,6 +380,7 @@ pub(super) fn query_filters_by_sequence_and_all_typed_correlation_ids(
         frame_id: links.frame_id().copied(),
         action_id: links.action_id().copied(),
         recognition_id: links.recognition_id().copied(),
+        policy_task_prefix: None,
     };
     assert_eq!(
         ledger.query(combined.clone()).unwrap(),

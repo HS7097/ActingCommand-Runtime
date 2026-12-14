@@ -212,7 +212,19 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
 2. **Parameter values**, per parameter of the provider's capability, independently: the target
    record's `parameter` row, else the configuration's, else the provider's declared `default`. A
    value that is not one of the provider's options is `parameter_invalid`: that provider is not
-   requestable; with no requestable provider left, the pair stops.
+   requestable; with no requestable provider left, the pair stops. #503 PLACE-R fix round 1 (since
+   0.12.107, [v012-register.md](v012-register.md) §1.569): where that value is a stored one (the
+   target record's or a configuration row's; the option is not declared, or the capability does
+   not declare the parameter of the row), the provider is not dispatched by its own rule either:
+   it is deferred at position 8a with `policy_remedy_parameter_invalid` (`task_id`,
+   `remedy_source`, `capability`, `parameter_name`), with no wake, unless a round already holds
+   or stopped it. The one judgement of "this stored value does not resolve" is the one the
+   round's requests read. Nothing is recorded: the reason stands on the instance's not-running
+   row (`ac_overview`, `ac_schedule`) for as long as the value does not resolve, and it ends by
+   itself at the first evaluation where the value resolves (chosen again, cleared, or the option
+   declared again). A provider with no stored value reads its declared default and runs as
+   before; the other parameter problems (an unreadable source, two values in one source) are not
+   this code's and change nothing for the provider's own dispatch.
 3. **Several allowed capabilities, or several providers of one:** all are requested; the existing
    ranking orders them (section 6). No fixed preference exists anywhere.
 
@@ -278,6 +290,7 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
   | `last_in_window` | boolean | "the last round of the window": no such clock occurs again before `window_end_unix_ms`; absent when either is unknown |
   | `daily_remaining` | integer | "how many runs remain today": the runs the task's daily budget (`loop_budget.daily_limit`, its accounting group) and its activity profile's `daily_budget` still allow in the activity day after this dispatch, the fewer of the two, as the Runtime's admission preview counts them; SS-3 (since 0.12.30): only the written ones count, and with neither written it is absent |
   | `last_daily_slot` | boolean | "the last of today's budget": `daily_remaining` is 0; absent when `daily_remaining` is |
+  | `spend_bounded` | boolean | #506 S3 (since 0.12.106; register §1.565): "does anything of the evaluation bound what this dispatch may spend". True when the dispatch carries spend values by the condition of "Spend values" below (a pool it consumes that it reserves, a pool it consumes whose lines take part, a pool it produces whose goal's gap is known), when a pool it consumes on net writes `spend_line` and has a line in effect on its instance, judged or not ([scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs"), and in doubt: a reserve on a pool it does not consume, a reserve any task of the catalog declares on a pool it consumes, a pool it consumes that declares a valuation or its pending marker whose lines do not take part (the default lines, a candidate the lines do not constrain), a goal in force on a pool it consumes whatever the goal covers (under v1, a target whose pool it consumes), a goal in force that covers a pool it produces whose gap is not known, a goal record of the instance that cannot be read, and goals of the candidate left out because its game's root cannot be composed. False only when none of these holds. Always present: one function of the evaluation answers it and whether the dispatch carries spend values, so a dispatch that carries a spend value is never told false; what only `spend_bounded` reads is read for a task that opts in alone. Run counts, windows, cooldowns, budgets and the no-progress guard bound how often a run starts, not what one run spends, and do not make it true. #506 S4 (since 0.12.108; register §1.572): a press of a dialog's maximum is pressed in a dispatch's run only where this is `false` and no `run_cap` is carried, and refused before the run touches the device otherwise ([linear-steps.md](linear-steps.md), "The maximum") |
 
   The host overlays each as the record `session.dispatch.schedule.<key>` with its type
   (`timestamp_ms`, `boolean` or `integer`; instance scope; confidence 1000; observed at the
@@ -291,7 +304,9 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
   106 (do the highest-weight consuming task; until time joins the model the reserve line is the
   backstop). The Runtime knows how much may be spent and how much is still missing; the package
   reads the unit price and the dialog's cap on its screen. So every selected policy dispatch of a
-  V2 task that reserves a pool it consumes, or that produces a pool an active resource goal
+  V2 task that reserves a pool it consumes, that (#477 LF-1, since 0.12.80; register §1.509), as a
+  judged candidate, consumes a pool with a declared valuation whose lines in effect on its
+  instance are written, or that produces a pool an active resource goal
   covers, carries these values on the same `policy_dispatch_parameters` reason, **with no
   opt-in** (`dispatch_parameters` is not needed; a reason of these values alone when the dispatch
   carries nothing else, which leaves the package's parameters at their declared defaults), each
@@ -299,15 +314,16 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
 
   | Key the run reads | Recorded as | Value |
   |---|---|---|
-  | `spend_allowance.<i>` | `spend_allowances` records `{effect_index: i, spend_allowance}` | for the entry `i` (from 0) of the task's own `consumes` whose pool the task also lists in `reserves`: the reserve gate's own available amount less that reserve's `at_least`, at least 0. The available amount is the pool's projected amount at the evaluation less the declared consumption of every other task of the instance whose latest dispatch the pool's latest reading does not show yet (the gate's step 3, [scheduling/README.md](scheduling/README.md), "Task Reserves"), read from the same entries at the same evaluation instant: the package is never told it may spend below the reserve line. So the gate holds every candidate whose allowance is below its declared consumption of the pool, 0 included, and a dispatched candidate's allowance always pays for at least one run. Absent for a consumed pool without a reserve, for a reserve on a pool the task does not consume, and while the projection is unknown (the gate holds the candidate then). A task without `reserves` has none. |
-  | `gap_remaining.<j>` | `gaps_remaining` records `{effect_index: j, gap_remaining}` | for the entry `j` (from 0) of the task's own `produces`: the gap of the active resource goal on its pool that covers the task, in the pool's real units ([resource-targets.md](resource-targets.md): under a v2 policy the target on the pool that covers the task as its shortfall weight does; under v1 the target that names the task, on its pool); 0 when the goal is met. Absent without an active goal (no record, a withdrawn, expired or unreadable one) and while the goal's gap is unknown (its inventory pending, its weight unresolved): absent means unknown. |
-  | `run_cap` | `run_cap` | the runs the allowances pay for, the spend term: over the pools of the task's `consumes` that it also reserves, the least ⌊allowance / the task's declared consumption of the pool per run⌋ (the sum of its `consumes` `amount`s for the pool, as the gate reads it). Then the goal term, only when no pool of the task's `produces` carries a base weight (every produced pool is goal-driven: no `valuation`, or a `base_weight_milli` of 0): the **largest**, over its produced pools whose `gap_remaining` is above 0, of ⌈gap / the task's declared production of the pool per run⌉ (the sum of its `produces` `amount`s for the pool), so the task stays useful until its largest remaining need is met; `run_cap` is the smaller of the two terms. A produced pool with a base weight removes the goal term; a pool whose gap is 0 (a met goal) or unknown adds nothing, and when nothing is left (every goal met) there is no goal term: ruling 102, a met goal only stops adding score. Finally `run_cap` is at most 1,000, the ceiling of a `max_repeats` fact cap ([resource-declarations.md](resource-declarations.md), "Fact caps"; `MAX_DESIGNATED_EFFECT_REPEATS`): a computed cap above it is written as 1000, so a package that reads it as `max_repeats` never ends on that cap's range check. Absent when the task reserves none of the pools it consumes, when one such pool's projection is unknown, and when a declaration it needs is incomplete: a goal-driven produced pool with an open gap that some `produces` entry declares by `expected_amount_milli` instead of an integer `amount`, or (SS-2g, since 0.12.34, register §1.232) a reserved pool that some `consumes` entry declares by `expected_amount_milli`: one run may spend more than the expectation, so the package stops on `spend_allowance` alone. |
+  | `spend_allowance.<i>` | `spend_allowances` records `{effect_index: i, spend_allowance}` | for the entry `i` (from 0) of the task's own `consumes` whose pool the task also lists in `reserves`: the reserve gate's own available amount less that reserve's `at_least`, at least 0. The available amount is the pool's projected amount at the evaluation less the declared consumption of every other task of the instance whose latest dispatch the pool's latest reading does not show yet (the gate's step 3, [scheduling/README.md](scheduling/README.md), "Task Reserves"), read from the same entries at the same evaluation instant: the package is never told it may spend below the reserve line. So the gate holds every candidate whose allowance is below its declared consumption of the pool, 0 included, and a dispatched candidate's allowance always pays for at least one run. Absent for a consumed pool without a reserve, for a reserve on a pool the task does not consume, and while the projection is unknown (the gate holds the candidate then). A task without `reserves` has none. #477 LF-1 (since 0.12.80; register §1.509): also for the entry `i` whose pool's lines take part (a judged candidate; the pool has a declared valuation and its lines in effect on the instance are written, the instance's own set or the catalog's, [scheduling/README.md](scheduling/README.md), "Pool lines"), whether or not the task reserves it: the same available amount less the pool's hard line, or less the larger of the hard line and `at_least` where the task reserves it, at least 0; the lines' gate holds a candidate whose run would cross the hard line, so a dispatched one's allowance pays for at least one run. Absent while the pool's reading or one of its lines gives no value (the lines' gate holds the candidate then). A pool without lines, or without a valuation, and a candidate that is not judged (a manual request, a chain rider, an unmarked task) are as above. #477 LF-1, after the two reviews of #1872 (since 0.12.80; register §1.509): for a pool whose lines take part the available amount is the lines' gate's own reading `r` (every task's consumption its reading does not show yet taken off, the task's own included), so the allowance and that gate read one number; a reserved pool without lines is as above. After a run that was handed a `run_cap`, every pool its task consumes reads unknown until it is read after that run's end ([scheduling/README.md](scheduling/README.md), "Pool lines", "At each evaluation"), so no allowance is computed from a reading the run's turns made stale (the gates hold the candidate then). #455 SL3 (since 0.12.104; register §1.559, as the fix round after its review rules): a line gives no entry of its own; the entry `i` of a pool the task reserves that writes `spend_line`, has a line `L` in effect on the instance and is consumed on net (a judged candidate; [scheduling/README.md](scheduling/README.md), "A pool whose spending a line governs", "The turns"), when `run_cap` has a term (below; without one, nothing of the line), is the less of the reserve's allowance and `max(r − L, c)`, `r` the pool's amount as its lines read it and `c` the task's net consumption of it for one run in whole units: what the pool holds above the line, or the one run the benefit gate judged and pressed when that is less. A pool the task does not reserve has no entry, line or not. |
+  | `gap_remaining.<j>` | `gaps_remaining` records `{effect_index: j, gap_remaining}` | for the entry `j` (from 0) of the task's own `produces`: the gap of the active resource goal on its pool that covers the task, in the pool's real units ([resource-targets.md](resource-targets.md): under a v2 policy the target on the pool that covers the task as its shortfall weight does; under v1 the target that names the task, on its pool); 0 when the goal is met. #455 RR3b (since 0.12.98, register §1.542): on a pool that writes `goal_tiers` ([scheduling/README.md](scheduling/README.md), "A goal's gap in two parts"), the part of the gap the recorded characters need while it is above 0, else the part a stored goal asks beyond it, the number the goal term of `run_cap` below divides too. Absent without an active goal (no record, a withdrawn, expired or unreadable one) and while the goal's gap is unknown (its inventory pending, its weight unresolved): absent means unknown. #455 RR3c (since 0.12.98, register §1.543): what follows a dispatch handed a `gap_remaining` it could close, its `run_cap` (1 without one) times the task's production of the pool per run in thousandths (as the goal term of `run_cap` below reads it) at least the gap times 1000: the pool is unknown (`fact_stale`) until a reading observed at or after that run's end ([scheduling/README.md](scheduling/README.md), "Pool lines", "At each evaluation"), and the goal's gap with it, so a later dispatch is handed no `gap_remaining` and no goal term of `run_cap` from the reading that run made stale. #455 RR3d (since 0.12.101, register §1.548): the turns told add up over the dispatches since the pool's reading, of any task, in the order of their admission, each compared with the gap it was itself told, so dispatches told fewer turns than their gap needs leave the pool read only while their sum stays below it; a later dispatch that carries no `gap_remaining` for the pool takes nothing away, and a run that failed at its entry counts for nothing. |
+  | `run_cap` | `run_cap` | the runs the allowances pay for, the spend term: over the pools of the task's `consumes` that it also reserves, the least ⌊allowance / the task's declared consumption of the pool per run⌋ (the sum of its `consumes` `amount`s for the pool, as the gate reads it). #477 LF-1 (since 0.12.80; register §1.509): over the pools whose lines take part as well (the row above), each by its allowance the same way; and on the head of a pool's capped episode (a candidate of its block) that pool pays for at most ⌈(the available amount − `s`) / the consumption per run⌉, enough runs to bring the pool to where the episode is spent (`r ≤ S` and `r < T`; `s` the stop line, or one below the trigger line when the stop line is the trigger line), never below its floor ([scheduling/README.md](scheduling/README.md), "Capped spending order", "What the head's run is handed"); `r` is the lines' gate's own reading. Then the goal term, only when no pool of the task's `produces` carries a base weight (every produced pool is goal-driven: no `valuation`, or a `base_weight_milli` of 0): the **largest**, over its produced pools whose `gap_remaining` is above 0, of ⌈gap / the task's declared production of the pool per run⌉ (the sum of its `produces` `amount`s for the pool; #455 B1 ruling 10, since 0.12.82, register §1.518: for a pool some `produces` entry declares by `expected_amount_milli`, ⌈gap·1000 / the expected yield per run in thousandths⌉, at least 1, and a pool that yields nothing per run, its amount pending, adds nothing), so the task stays useful until its largest remaining need is met; `run_cap` is the smaller of the two terms. A produced pool with a base weight removes the goal term; a pool whose gap is 0 (a met goal) or unknown adds nothing, and when nothing is left (every goal met) there is no goal term: ruling 102, a met goal only stops adding score. Finally `run_cap` is at most 1,000, the ceiling of a `max_repeats` fact cap ([resource-declarations.md](resource-declarations.md), "Fact caps"; `MAX_DESIGNATED_EFFECT_REPEATS`): a computed cap above it is written as 1000, so a package that reads it as `max_repeats` never ends on that cap's range check. Absent when the task reserves none of the pools it consumes and none of their lines take part, when one such pool's projection (LF-1: or one of its lines) is unknown (LF-1: as every pool of the task's `consumes` is after a run handed a `run_cap`, until it is read after that run's end), and when a declaration it needs is incomplete: (SS-2g, since 0.12.34, register §1.232) a reserved pool (LF-1: or one whose lines take part) that some `consumes` entry declares by `expected_amount_milli`: one run may spend more than the expectation, so the package stops on `spend_allowance` alone. #455 SL3 (since 0.12.104; register §1.559, as corrected on 11-29 and by the fix round after its review): the line adds a term and nothing else, only among other terms. Where the spend term above has at least one term, each pool whose spending a line in effect governs and that the task consumes on net adds one more, the line's turns ⌊`max(r − L, c)` / `c`⌋: `⌊(r − L) ÷ c⌋` when that is at least 1, so the last turn told still leaves the pool at or above the line, else 1, the one turn the benefit gate judged with its pressing; the least is taken, then the goal term and the ceiling as above. Such a pool that some `consumes` entry declares by `expected_amount_milli` takes `run_cap` away, as a reserved pool declared so does (SS-2g above). Where the spend term has none (no pool takes part, or one gives none), the line adds nothing: no `run_cap`, no `spend_allowance`; such a dispatch runs once, and its one consumption is counted by the amount's reading. Without a line in effect, or with a net of 0, nothing of this. |
 
-  Workflow #455 G-R2s (since 0.12.60): for a task that carries the irreversible mark
-  `gap_remaining` and the goal term of `run_cap` take the values of an instance without a target
-  record (absent, no goal term), whatever goal covers its pools
-  ([resource-targets.md](resource-targets.md), "A task that can do something irreversible");
-  without a goal term its `run_cap` can be larger, the cap of an instance without a goal.
+  Workflow #455 G-R2s (0.12.60 to 0.12.76) gave a task that carried the irreversible mark the
+  `gap_remaining` and `run_cap` of an instance without a target record; Workflow #455 G-R2x
+  (0.12.77, register §1.499) withdrew it: such a task takes the values above as every task does
+  ([resource-targets.md](resource-targets.md), "A task that can do something irreversible"). A
+  candidate of a game whose root cannot be composed still takes the values of an instance without
+  a record ([resource-targets.md](resource-targets.md), "A game whose root cannot be composed").
   Integer arithmetic only, saturating, never a panic: an allowance or a gap above the key table's
   integer range is recorded as `i64::MAX`, and `run_cap` never exceeds 1000. The values come from the pools' state and the task's own
   declarations alone (one-way: the resource layer reads no task enablement, override, priority,
@@ -417,6 +433,12 @@ A round stops with one of three codes, each with `remedy_problem`:
   `task_id` the root task, and its outcome the stop code with its values, among them
   `remedy_inputs_digest`. It is checked against the planning-signal projection before it is
   written (the clock-slot rule), so it is written once per round, across restarts too.
+- Since 0.12.145 the stop is also **told** where that record is new, so once per round as well:
+  its outcome (the code with its values) goes to the daemon's log and into one `runtime.failed`
+  record under the instance's links, as the host tells its other waits for a person
+  (`instance_entry_blocked_awaiting_person`, `instance_unavailable_awaiting_person`). The record
+  is asked at warning severity and stored, as every record, at its code's category, so
+  `policy_remedy_unavailable` is an error record. A lift and an expiry are not told.
 - It is visible in `actingd suspended` (the list `remedies`,
   [policy-suspension.md](policy-suspension.md)), in MCP `ac_diagnose` (the instance's `remedies`
   rows), in the not-running row of `ac_overview` and `ac_schedule` (MCP-19; the instance status
@@ -459,7 +481,12 @@ The host derives every round from records the ledger already holds, live and at 
   `scheduling_disposition.outcome_key` (one terminal read per settlement, the read the settlement
   already makes for referenced keys, now made whatever the catalog references);
 - the dispatches after it whose chains carry `policy_remedy_requested` or `policy_remedy_retry`
-  naming the round (`task_id`, `decision_id`), their admissions and their settlements;
+  naming the round (`task_id`, `decision_id`), their admissions and their settlements; each
+  admission carries the end of the activity window its run was admitted in (since 0.12.86,
+  `window_until_unix_ms` of its activity sample; #503 CYC-3, [v012-register.md](v012-register.md)
+  §1.529), which is the end the journal gives the run and the expiry of 5.7 reads, so no catalog
+  generation is read for it, at start or after; a run admitted before carries none, and its end is
+  read once from its own catalog generation and kept in memory (#503 CYC-2, §1.528);
 - the round's stop, lift and expiry signals (`signal:remedy:`).
 
 The open rounds are held in memory only, per pair at most 64 runs since the pair's latest root
@@ -495,7 +522,30 @@ Built at start and when a catalog is activated; rebuilt at once when the procedu
 place is not the one the table was built from (the table keeps that manifest's digest, or that
 there was none); rebuilt at most once per `scheduling.suspension.lift_check_min_interval_ms` while
 a round is open or a stop is recorded, so a package fixed in place is seen without a restart; and,
-once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. In composer mode the
+once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. #503 PLACE-R (since
+0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode also at the first
+evaluation after a check of the scheduler workbench that found the files of a game in use's
+packages changed, the check that releases that game's entry pairs
+([policy-suspension.md](policy-suspension.md), "A failure at the entry"; [standard-pack-schedule.md](standard-pack-schedule.md), "The workbench
+reads the declarations again"), whether or not that check activates a catalog. So a
+placement that changes a package's declaration (a parameter's options, its default, a remedy,
+`provides`, `store_update`) and not the catalog's hash is read after the workbench's next check,
+not at the next start: the check runs once per `standard_packs.check_interval_ms`, and the table
+is built again in the first evaluation after it that is not deferred. Until that
+evaluation the table in effect is still the one the runs in flight were admitted with, and their
+settlements read it; the goal page takes it for no table in force (`not_checked_yet`), and the
+pack schedule's view reads the packages itself. A run in flight keeps the parameters its dispatch
+carries. A value a person stored for a parameter (`session.remedy.choices`, or a configuration
+row) is never rewritten: when the new declaration no longer has the option it names, the provider
+resolves no parameters, so a round that needs it stops for a person, `policy_remedy_unchosen`
+with `remedy_problem` `parameter_invalid`, `remedy_source` where the value is stored and the
+`capability` (section 5.5), and the goal page lists the parameter's new options and default with
+no value in effect; fix round 1: the provider is not dispatched by its own rule either, and its
+decision says `policy_remedy_parameter_invalid` until the value resolves (section 3.3 item 2), so
+no run of it reads the package's default in place of the stored value. A package the new table
+cannot read contributes nothing and is named, as at any build
+(below); the workbench's read of the same root records it, `standard_pack_package_unreadable`. In
+configured mode (no workbench) nothing compares the files, as before. In composer mode the
 procedure manifest is the active composed generation's: the start puts its bindings in place
 before it builds the table, as the scheduler workbench's first check would, and that check does
 not adopt the generation again; a start without a composed generation builds from a manifest
@@ -536,7 +586,8 @@ The pure policy crate plans remedies from the table, the pairs' recent runs (sec
 recorded stops and the signal ids already written, the configuration rows per instance,
 `scheduling.remedy.enabled` and `max_per_round`, and reads the target record from the
 evaluation's facts. The plan gives, per pair, a trigger override (a request or a retry, with its
-reasons and promotion) or a deferral (a hold or a stop, for position 8a), the run parameters per
+reasons and promotion) or a deferral (a hold or a stop, for position 8a; since 0.12.107 also a
+provider withheld by a stored value that does not resolve, section 3.3), the run parameters per
 pair, and the stop, lift and expiry signals. The evaluation's output keeps its shape; the host
 appends the signals (deduplicated by `signal_id`) and places the deferrals in its eligibility
 callback at position 8a. With the switch off or an empty table the plan is empty and every
@@ -616,7 +667,8 @@ the expected one is the key's remedy declaration. No third effect value is neede
 | `policy_remedy_exhausted` | policy | warning | as `policy_remedy_unchosen`, and `count`, `limit_count`, `remedy_depth` | R2, R4 |
 | `policy_remedy_lifted` | policy | info | `task_id`, `instance_id`, `decision_id`, `remedy_inputs_digest` | R2, R4 |
 | `policy_remedy_expired` | policy | warning | `task_id`, `instance_id`, `decision_id`, `outcome_key`, `need`, `window_end_unix_ms` (`gate_code`) | R2, R4 |
-| `policy_dispatch_parameters` | policy | info | (`run_parameters`, and Workflow #411 B8's `next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`, and SS-6's `spend_allowances`, `gaps_remaining`, `run_cap`) | R2, B8, SS-6 |
+| `policy_dispatch_parameters` | policy | info | (`run_parameters`, and Workflow #411 B8's `next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`, `last_daily_slot`, `daily_remaining`, and SS-6's `spend_allowances`, `gaps_remaining`, `run_cap`, and #506 S3's `spend_bounded`) | R2, B8, SS-6, #506 S3 |
+| `policy_remedy_parameter_invalid` | policy | warning | `task_id`, `remedy_source`, `capability`, `parameter_name` | #503 PLACE-R fix round 1 (section 3.3 item 2) |
 | `policy_remedy_round_closed` | runtime-host | info | `task_id`, `instance_id`, `decision_id` | R4 |
 | `policy_remedy_declaration_unusable` | runtime-host | warning | `remedy_problem` (`task_id`, `outcome_key`, `need`, `capability`, `instance_id`, `package_id`: a finding on a blocked mapping names all of `task_id`, `outcome_key` and `need`; a configuration row with an unknown need names `need` only of the three; a `parameter` row names none of them, and the developer detail names the row) | R7 |
 | `session_remedy_choices_invalid` | runtime-host | error | `fact_key`, `field` (`instance_id`) | R6 |
@@ -641,3 +693,7 @@ SS-6 (since 0.12.31) adds the keys `run_cap`, `effect_index`, `spend_allowance`,
 (integers), `spend_allowances` (records of `effect_index`, `spend_allowance`) and
 `gaps_remaining` (records of `effect_index`, `gap_remaining`), the last two and `run_cap` as
 optional values of the pending entry `policy_dispatch_parameters`; no new code.
+
+#506 S3 (since 0.12.106; register §1.565) adds the key `spend_bounded` (boolean), an optional value
+of `policy_dispatch_parameters` that every selected dispatch of a task opted in to
+`dispatch_parameters` carries; no new code.

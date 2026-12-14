@@ -113,6 +113,8 @@ pub(super) fn help_data() -> Value {
         "command_options": {
             "resource validate": crate::resource_runtime_support::resource_declarations::options(),
             "resource verify": crate::resource_verify::options(),
+            // #463 RC-1.
+            "resource regression": crate::resource_verify::regression_options(),
             "resource catalog": ["--repo <repository root>", "--catalog <static catalog JSON>", "--catalog-server <server>", "--field <identity feature name>"],
             "package preflight": ["--package <directory | .zip | .json container>", "--zip <published .zip package>"],
             "package check": ["--package <directory | .zip | .json container>"],
@@ -121,7 +123,8 @@ pub(super) fn help_data() -> Value {
                 "--fixture <recorded.png> (repeatable, one per frame)",
                 "--out <the result file>",
                 "--seed <unsigned 64-bit integer: the run's draws, 0 without it>",
-                "--standard-pack-root <the root of the game directories: the shared tables a select step reads>"
+                "--standard-pack-root <the root of the game directories: the shared tables a select step reads>",
+                "--variable <name>=<json> (repeatable, once per variable the package declares; replaces that variable's default, and gives a variable only a rule gives, which has none: without it such a run is refused)"
             ],
             "operation validate": ["--repo <repository root>", "--operation-dir <repository-relative operation directory>"],
             "lab watch": crate::runtime_debug::watch_options(),
@@ -150,6 +153,7 @@ pub(super) fn help_data() -> Value {
                 "--select <operation id of a select step: replays its scan over the frames, with --scan>",
                 "--scan <the step's scan declaration, a JSON file, with --select>",
                 "--parameter <name>=<value> (with --select; repeatable, once per parameter the package declares; replaces that parameter's declared default)",
+                "--variable <name>=<json> (with or without --select; repeatable, once per variable the package declares; replaces that variable's default, and gives a variable only a rule gives, which has none: without it such a run is refused)",
                 "--standard-pack-root <the root of the game directories: the shared tables a select step reads>"
             ],
             "package bundle": [
@@ -162,7 +166,8 @@ pub(super) fn help_data() -> Value {
                 "--display-layout <display-layout.json> (the display declaration: checked as the Runtime reads it, laid beside bundle.json)",
                 "--loading <loading.json> (the game's loading pages: every pack's loading copy checked as package loading --check checks it, laid beside bundle.json with its loading/ templates; without it a pack that carries a copy is refused)",
                 "--notices <directory> (the package author's notice texts: every file held to the notices rules before anything is written, laid byte for byte into notices/ beside bundle.json; not listed in bundle.json)",
-                "--goals <goals.json> (the goal entries the game offers: read after the composition and held to the bundle's pools, rules and packages, laid beside bundle.json; a refused file refuses the bundle)"
+                "--goals <goals.json> (the goal entries the game offers: read after the composition and held to the bundle's pools, rules and packages, laid beside bundle.json; a refused file refuses the bundle)",
+                "--goal-tables <goal-tables.json> (the game's rules for raising, whose tables a records entry names: read after the composition and held to the bundle's pools, laid beside bundle.json; a refused file refuses the bundle)"
             ],
             "package loading": [
                 "--root-file <loading.json> (the game's loading pages; their templates in the loading/ directory beside it)",
@@ -183,6 +188,12 @@ pub(super) fn help_data() -> Value {
             "standard-pack adopt": crate::standard_pack_cli::adopt_options(),
             // Workflow #464 P3.
             "standard-pack ready": crate::standard_pack_cli::ready_options(),
+            // Workflow #463 S3-10.
+            "standard-pack trial": crate::standard_pack_cli::trial_options(),
+            // Workflow #463 S3-14.
+            "standard-pack status": crate::standard_pack_cli::status_options(),
+            // Workflow #477 PC-1.
+            "standard-pack catalog": crate::standard_pack_cli::catalog_options(),
             // Workflow #463 V3.
             "package variables": crate::package_cli::variables_options(),
             "package fmt": [
@@ -193,6 +204,18 @@ pub(super) fn help_data() -> Value {
                 "--package <content directory>",
                 "--patch <JSON array of {file, op: add|replace, path: JSON pointer, value}>",
                 "--file <path in the package> with --add <JSON pointer> or --replace <JSON pointer> and --value <JSON>: one edit instead of --patch"
+            ],
+            // #463 SEL-F.
+            "package fix-select": [
+                "--package <content directory>",
+                "--variable <name> (the variable one select step of the package reads)",
+                "--fixed <name,name,...> (the names to fix the select to, in an order of preference; absent: the variable's default)"
+            ],
+            // Workflow #503 LIST-A3.
+            "package list-check": [
+                "--package <directory | .zip | .json container>",
+                "--frames <directory of PNG frames in file-name order: the step's dispatched frame, then every capture of its scan>",
+                "--step <operation id of one read_list step; absent: every read_list step of the task>"
             ]
         },
         "compatibility_notes": {
@@ -203,14 +226,44 @@ pub(super) fn help_data() -> Value {
     // #411 Lab B-2: the read-only verbs take an offline frame set.
     let scene = "--scene <png> (repeatable: 1 to 5 frames of one screen, oldest first, the last the current frame)";
     let package = "--package <directory | .zip | .json container> | --zip <published .zip package>";
-    help["command_options"]["recognize"] = json!(["--target <id>", scene, package]);
+    // #479 TPL-ALLOW: the template allowance an offline reading judges under; #479 TPL-OFFLINE:
+    // within an instance's range, and named in the answer when given.
+    let (least, most) = actingcommand_lab::template_allowance_bounds();
+    let allowance = format!(
+        "--template-allowance-milli <n> (the template allowance of the instance whose frame it is, in thousandths, {least} to {most}; default 0; the answer names it as template_allowance_milli when given)"
+    );
+    // Workflow #392 V5b: the template variants an offline reading reads its package for, named in
+    // the answer when given.
+    let variants = format!(
+        "--template-variants <name>[,<name>...] (the template variants of the instance whose frame it is, 1 to {} in order; each template is read from the first that holds its image, else its own; the answer names them as template_variants when given)",
+        actingcommand_contract::MAX_INSTANCE_TEMPLATE_VARIANTS
+    );
+    help["command_options"]["recognize"] =
+        json!(["--target <id>", scene, package, allowance, variants]);
     help["command_options"]["detect-page"] = json!([
         scene,
         package,
-        "--check-pages (checks the page set and evaluates nothing)"
+        "--check-pages (checks the page set and evaluates nothing)",
+        allowance,
+        variants
     ]);
-    help["command_options"]["current-page"] = json!([scene, package]);
-    help["command_options"]["is-visible"] = json!(["<target> | --target <id>", scene, package]);
+    help["command_options"]["current-page"] = json!([scene, package, allowance, variants]);
+    help["command_options"]["is-visible"] = json!([
+        "<target> | --target <id>",
+        scene,
+        package,
+        allowance,
+        variants
+    ]);
+    // Workflow #392 DA-L0: one saved frame of the base's ratio or wider, read offline.
+    help["command_options"]["layout probe"] = json!([
+        "--scene <png> (one saved frame of the base's orientation, at least its height, of its ratio or wider)",
+        package,
+        "--page <id> (one page of the package; without it every page)",
+        "--tolerance-px <n> (how far a mark may lie from a place and still be at it; default 4)",
+        allowance,
+        variants
+    ]);
     help
 }
 

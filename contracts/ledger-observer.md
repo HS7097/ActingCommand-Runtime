@@ -13,9 +13,27 @@ the same PR that changes the code.
 
 **Later rulings applied** (they override the frozen model where the two differ):
 
-1. *No package digests* (Alice 10-11, option 丙, Workflow #336). No shape, key, code or contract
-   text below computes, pins or compares a task-package content digest. The ledger event hash
-   chain, download SHA-256 checks of release assets and the screenshot self-check stay.
+1. *No package digests* (the owner, 10-11, option 丙, Workflow #336), relaxed in one respect by
+   her ruling of 11-16 (board #463, option A of question 220; Workflow #463 CH-1, Runtime
+   0.12.71, [v0.12.0 register](v012-register.md) §1.455): the admission of a run's package by its
+   path computes the package's content hash once, on the bytes it already read, with the measure
+   of [policy-suspension.md](policy-suspension.md) ("Content hash"), and records it in the run's
+   admission record `task.requested` (`content_hash`, ledger revision 9), beside the values handed
+   to the run (`variables`). It is only computed and recorded: no admission compares it or
+   refuses for it, nothing pins it, the public projection does not carry it, and the failure
+   identity, the break-in and the lift of a suspension measure the content themselves as before.
+   Where the hash and the values travel (CH-1 fix round 1): the public tiers of the projection
+   (`ui` and `normal`, which carry the public projection; `cli` and `concise` carry no payload)
+   carry neither; the Lab's and the forensic tiers (`lab`, `verbose`, `forensic`) carry the full
+   record, so the Lab's `events`, the ledger tool's exports (`actingledger`) and an exported
+   evidence package (`export evidence`, its `evidence/events.jsonl`) carry the hash and the
+   values: a person who hands such a package to someone else hands them too. `QueryRuns`,
+   `run show` and `report export` do not carry the record. Its size, about 20 KB at most, and
+   why nothing refuses, cuts or fails on it: [package-variables.md](package-variables.md),
+   "The admission record's size".
+   Beyond that, no shape, key, code or contract text below computes, pins or compares a
+   task-package content digest. The ledger event hash chain, download SHA-256 checks of release
+   assets and the screenshot self-check stay.
 2. *No old-version compatibility* (Alice 10-11). The v0.12.0 ledger is a new ledger (revision 3).
    Nothing here reads a ledger, a state root or a configuration written before v0.12.0. What
    must hold is that a build reads back exactly what it writes itself, and, within the 0.12
@@ -40,7 +58,13 @@ shape, every removal, every configuration key and its slice) and the capacity le
 - **Two memory stores hold the live state** (LEDG §3.1):
   - the *instance fact store* (`InstanceFactStore`): observations of the application under
     automation and the instructions a person or an agent sets (`session.*`); at most 256 active
-    facts for the whole host, shared by every instance, refused (never evicted) when full;
+    facts for the whole host, shared by every instance, refused (never evicted) when full (since
+    Workflow #498, 0.12.76: a bound per scope, 224 an instance's own facts and 16 a server's or a
+    game's, [instance-fact-store.md](instance-fact-store.md) "Capacity ledger"; since #503 FACT-R,
+    0.12.103, a scope at its bound reclaims for a publication's new keys only facts that have been
+    expired for more than seven days, each by its own `fact.invalidated`, and refuses as before
+    when they do not cover what it needs, [instance-fact-store.md](instance-fact-store.md)
+    "Expiry reclamations");
   - the *scheduler workbench*: the runtime fact store (`RuntimeFactStore`, at most 16 384 records)
     plus the scheduler's decision memory: the dispatch clock, the per-dispatch-pair
     `PolicyControlState` (daily and window counts, window runtime, failure streaks and pauses,
@@ -657,9 +681,15 @@ CREATE TABLE ledger_index (
 | `lifecycle` | `last_start`, `last_close`, `last_fatal` | overwritten; read by X2 |
 
 - Only `state` rows load into business memory; the other roles serve the exception reads.
-- Rows are bounded: instance store ≤ 256 active facts plus tombstones; workbench ≤ 16 384 and only
-  whitelisted keys; decision memory one per dispatch pair and one per (instance, activity
-  profile); requests bounded by configuration.
+- Rows are bounded, but not the instance store's: its active facts are bounded per scope (since
+  Workflow #498, 0.12.76: 224 an instance's own, 16 a server's, 16 a game's) and its tombstones in
+  memory to 256 a scope, but its `state` rows (one per key whose latest record is a publication or
+  an invalidation) and the `latest_observed` the load derives from them (§11.3) are bounded by
+  nothing but the number of different keys ever written: an invalidated key keeps its row and its
+  time, and the store's check counts active facts, no longer every key ever written (before Workflow
+  #498 that count was held to 256 for the host). Workbench ≤ 16 384 and only whitelisted keys;
+  decision memory one per dispatch pair and one per (instance, activity profile); requests bounded
+  by configuration.
 - The index is internal; outside readers read records and views. A mirror of the table lives in
   the ledger's memory (§14.1).
 - **As built by AO-2** (register §1.38 OB1):
@@ -733,8 +763,13 @@ CREATE TABLE ledger_index (
   window they count in (the `window_id` of the task's activity profile), failure streak
   (split as the execution record's failure is since Workflow #378 A2-P: `failure_code` and
   `failure_identity` = the failure identity, format v2, Workflow #336 / M-PKG §3.4, and
-  `paused_on` rebuilt from it — no package digest is stored), retry round, dispatch clock, and
-  `condition_reruns` `{failure_code, count, expires_at_unix_ms}`.
+  `paused_on` rebuilt from it — no package digest is stored), retry round, dispatch clock,
+  `condition_reruns` `{failure_code, count, expires_at_unix_ms}`, and (Workflow #463 U1b, since
+  0.12.63, register §1.389) `break_in` `{content_hash, runs, first_settled_at_unix_ms}`, the
+  pair's break-in of its `linear_steps` package's content ([policy-suspension.md](policy-suspension.md),
+  "Only during a package's break-in"), absent until a run that counts in it settles. It is the
+  one member no dispatch record holds (a success does not name the content it ran), so a replay
+  of the dispatch records takes it from the pair's latest record (§11.5, "Without the marker").
 - Every change of an (instance, activity profile)'s activity state emits one
   `policy.activity_state_recorded` through G5 with its complete state: the daily count with its
   day key, the window count and the window's runtime with their `window_id`, and
@@ -769,8 +804,9 @@ CREATE TABLE ledger_index (
   or continued task therefore reads after a restart the failure state and the round it read
   before.
 - Derived on load for the instance store: `latest_observed` = the latest record's observation
-  time; tombstones = keys whose latest record is an invalidation (≤ key limit; after a tombstone
-  rolls out, a resend of the same identity is still refused by `latest_observed` as
+  time; tombstones = keys whose latest record is an invalidation (in memory at most 256 a scope,
+  the oldest written dropped first; after a tombstone rolls out, a resend of the same identity is
+  still refused by `latest_observed` as
   `fact_observation_not_newer`, no longer `fact_source_snapshot_invalidated`); the input
   boundaries = the instance's latest `input.committed` and latest `input.failed` timestamps.
 - AO-0 checked the payloads (LEDG §8.3): `fact.published` carries the record with its
@@ -850,16 +886,37 @@ time L that D2 needs (D2 A-7) is the end of step 7.
       the remedy journal its latest runs. Each is read by point reads of its intent, admission and
       completion, and its execution among the executions between its admission and its
       completion (an open one's: through the records' position). They are applied in ledger
-      order with recovery's checks. Then only the dispatch records after the records' position
-      are read;
+      order with recovery's checks. Each admission (since 0.12.86, #503 CYC-3,
+      [v0.12.0 register](v012-register.md) §1.529, `ledger` revision 10) carries beside its
+      activity sample's `window_id` the end of that window, `window_until_unix_ms`, which is
+      the end the remedy journal gives its run: it is loaded with the record, so the start reads
+      no catalog generation for it. An admission written before carries none; the remedy journal
+      reads that run's end from the run's own generation once, the first time it holds the run,
+      and keeps it in memory. The public tiers of the projection (`ui`, `normal`) carry the
+      admission without the member, the full-record tiers (`lab`, `verbose`, `forensic`) with
+      it. Then only the dispatch records after the records' position are read;
     - **monitor registry**: the `monitor_import` record, then each `monitor/<alias>` change;
       the revision is the largest the records carry, and the journal file is compared with the
-      import as before;
-    - **agent dispatcher**: the `wake/` rows give the obligations. A completed one is not
-      loaded. A session escalated to a person is loaded with its status and its wake. For the
-      live ones the Agent records are read from the earliest live wake's own record on, and only
-      the records of live wakes are folded. With no live obligation, only the rows and the
-      escalated wakes' records are read.
+      import as before. Workflow #513 B1-3a (since 0.12.137; the coordinator's rulings of
+      12-05): a change of an alias the start's configuration does not register, and an
+      imported status of one, is dropped (its revision still counted, and its configuration
+      version kept for the alias registered again); the replay of a start without the marker
+      drops them alike. Fix round 2 (the coordinator's ruling 84 of 12-06): when what is dropped
+      leaves the alias a monitor (its latest applied change, or its imported status, configures
+      one), the start says it once, `monitor_record_dropped` (info, `alias`) as a daemon line
+      after the pauses', as a pause of such an alias is dropped (`scheduling_pause_dropped`),
+      and records an applied clear of that monitor (the record `monitor clear` writes, as the
+      Runtime's own command), so the next start drops nothing of it and the alias registered
+      again has no monitor; a cleared alias drops nothing and records nothing, so a start
+      without the marker starts as before. The journal file is compared with a recorded import
+      without the configured aliases' check, which a new import still makes (an alias it names
+      that is not registered makes the file invalid). An instance removed while the Runtime runs
+      records an applied clear of its monitor when it has one, then leaves the registry with its
+      alias;
+    - **agent dispatcher**: retired by Workflow #513 A3 (0.12.137). No start reads the `wake/`
+      rows or the `agent.*` records any more; they stay in the ledger as history, readable as
+      they came. Until then the `wake/` rows gave the obligations, and the live ones' Agent
+      records were folded.
   - A re-alignment of the dispatch journal after an append error (`refresh_dispatches`) no
     longer reads the whole history. It rebuilds the decision memory from the latest value
     records, then applies the dispatch records after the records' position. Every dispatch
@@ -882,15 +939,22 @@ time L that D2 needs (D2 A-7) is the end of step 7.
   - Without the marker, the start replays once, as today:
     - the decision memory counts nothing as recorded, so the start's reconciliation writes one
       `policy.control_state_recorded` and one `policy.activity_state_recorded` per key;
+    - Workflow #463 U1b fix round 2 (since 0.12.63): the replay of the dispatch records rebuilds
+      no pair's `break_in` (§11.3), so each pair's is taken from the latest
+      `policy.control_state_recorded` the `decision_memory/` rows name (one index read, as the
+      load's), and the records the seeding writes carry it; a re-alignment before the seeding
+      (`refresh_dispatches` of a start that loaded nothing) does the same;
     - the monitor registry records its import again when no `monitor_import` row names it (a
       replay of the same import changes nothing), then one applied change of every alias whose
       state moved since the import;
-    - each live wake without a `wake/` row gets its `agent.wake_obligation_recorded`;
+    - each live wake without a `wake/` row got its `agent.wake_obligation_recorded` until
+      Workflow #513 A3 (0.12.137) retired the agent dispatcher; a seeding writes none now;
     - then the marker, whose report is `ledger_tagged_state_seeded` with `count`, the keys
       seeded. A root's first start (the ledger holds no `runtime.started` or
       `runtime.takeover` before it) has no earlier epoch to seed and writes no marker; the
       root's next start seeds what that epoch recorded.
-  - The agent dispatcher keeps no ended session (§11.2). At a session's end its request records
+  - Until Workflow #513 A3 (0.12.137) retired it, the agent dispatcher kept no ended session
+    (§11.2). At a session's end its request records
     leave memory. A completed session's wake, trigger and session leave too. A session escalated
     to a person keeps its status and its wake for the person who reads them. A resent response
     of an ended session is answered from the ledger's record of the request. A planning signal without its wake is looked for

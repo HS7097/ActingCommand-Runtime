@@ -11,7 +11,9 @@ use std::path::Path;
 const MAX_FACT_KEY_BYTES: usize = 192;
 const MAX_FACT_TEXT_BYTES: usize = 1_024;
 /// The records of one observation, of an `InstanceFactSnapshot` and of an `InstanceFactView`.
-const MAX_FACT_RECORDS: usize = 256;
+/// Workflow #498 FACT-CAP: the instance fact store's per-scope bounds add up to it, so that no
+/// instance's facts, its own with its server's and its game's, outgrow one snapshot.
+pub const MAX_FACT_RECORDS: usize = 256;
 /// Workflow #428 S168-LB1a (since 0.12.55; `contracts/instance-fact-store.md`, "List reading
 /// facts", "Row bound"): the rows of one `record_list` fact, a bound of its own apart from
 /// `MAX_FACT_RECORDS`, checked by every reader of a record (`FactValue::validate`). It is the
@@ -31,6 +33,12 @@ pub const PRIORITY_OFFSET_KEY_SUFFIX: &str = ".priority_offset";
 /// record-list fact under this key, written only by `ApplyResourceTargets`; an ordinary fact
 /// publication or a configured or caller-supplied fact of this key is refused.
 pub const RESOURCE_TARGETS_FACT_KEY: &str = "session.resource_targets";
+/// Workflow #455 RR2 (`contracts/instance-fact-store.md`, "Goal records facts"): an instance's
+/// stored records of the `records` entries of its game root's `goals.json`, one instance-scoped
+/// inline record-list fact, written only by the goal edit (`EditGoal`); an ordinary fact
+/// publication or a configured or caller-supplied fact of this key is refused, as one of
+/// [`RESOURCE_TARGETS_FACT_KEY`] is.
+pub const GOAL_RECORDS_FACT_KEY: &str = "session.goal_records";
 /// Workflow #411 B15 R6: the instance's remedy choices (`contracts/instance-fact-store.md`,
 /// "Remedy choice facts"), one inline record-list fact per scope (instance or game; never
 /// server, whose id is not game-qualified), written by a person or an agent and checked by the
@@ -43,6 +51,10 @@ pub const REMEDY_CHOICES_SNAPSHOT_PREFIX: &str = "remedy-choices:";
 /// rows say during which periods a task package may be scheduled; written by a person, an agent or
 /// the operator and checked by the Runtime's row rule.
 pub const PACK_SCHEDULE_FACT_KEY: &str = "session.pack.schedule";
+/// Workflow #392 DA-A (`contracts/instance-fact-store.md`, "Display facts"): an instance's device
+/// frame as the Runtime records it, one `record_list` row `{width, height}`. Workflow #392 DA-5cd:
+/// the Lab's `record start` reads it to learn the instance's display.
+pub const DISPLAY_FRAME_EXTENT_FACT_KEY: &str = "display.frame_extent";
 
 /// The `<task_id>` of a `session.task.<task_id>.priority_offset` key; `None` for any other key.
 /// The task identifier's own charset is checked by the Runtime when the offset is published.
@@ -152,6 +164,18 @@ pub fn list_reading_snapshot_id(run: &str, frame: &str, operation_id: &str) -> S
     resource_reading_snapshot_id(run, frame, operation_id)
 }
 
+/// Workflow #482 K1-L (`contracts/resource-readings.md`, "List readings", "How many were passed
+/// over"): the `source_snapshot_id` of the count a list reading writes beside its list,
+/// `run:<run>/frame:<frame>/<operation id>/passed_over`, the list's own frame. The count and the
+/// list are two observations, as a mark's value and its capacity are
+/// ([`resource_reading_capacity_snapshot_id`]), so each needs a snapshot id of its own.
+pub fn list_reading_passed_over_snapshot_id(run: &str, frame: &str, operation_id: &str) -> String {
+    format!(
+        "{}/passed_over",
+        list_reading_snapshot_id(run, frame, operation_id)
+    )
+}
+
 /// Workflow #375 R5c: the `source_snapshot_id` of a resource reading taken on a run's terminal
 /// frame, `run:<run>/frame:<frame>/<reading id>`, where `run` and `frame` are the identifiers'
 /// canonical text. The frame retention view reads it back with
@@ -212,6 +236,30 @@ pub fn is_adjustment_invalidation(data: &FactInvalidationEventData) -> bool {
     data.invalidated_by_event_type == EventType::TaskStepFinished
         && matches!(data.scope, FactScope::Instance { .. })
         && (data.key.starts_with("resource.") || data.key.starts_with("inventory."))
+}
+
+// Interface anchor `ledger` revision 11 (contracts/component-interfaces.md): the expiry
+// reclamation's form and margin; a change of either moves the revision.
+/// Workflow #503 FACT-R (`contracts/instance-fact-store.md`, "Expiry reclamations"): how long a
+/// record must have been expired before a publication that needs its room may reclaim it, seven
+/// days. It is the format's, not a configuration key, as [`MAX_FACT_RECORD_LIST_ROWS`] is: the
+/// State projection checks every reclamation against it, so a configured value would let one build
+/// write a reclamation that another refuses.
+pub const FACT_RECLAIM_AFTER_EXPIRY_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// Workflow #503 FACT-R (`contracts/instance-fact-store.md`, "Expiry reclamations"): whether `data`
+/// drops `record` because the record expired long ago and a publication needed its room. Its
+/// trigger is the reclamation's Warning `runtime.failed`, which the record does not list in
+/// `invalidate_on`; the record has an expiry, and the invalidation's time is that expiry, so the
+/// key's "not newer" floor is computed from the record alone. That the expiry lay more than
+/// [`FACT_RECLAIM_AFTER_EXPIRY_MS`] before the trigger is checked where the trigger is at hand.
+pub fn is_expiry_reclamation(data: &FactInvalidationEventData, record: &FactRecord) -> bool {
+    data.invalidated_by_event_type == EventType::RuntimeFailed
+        && record.scope == data.scope
+        && record.key == data.key
+        && record.source_snapshot_id == data.source_snapshot_id
+        && !record.invalidate_on.contains(&EventType::RuntimeFailed)
+        && record.expires_at_unix_ms == Some(data.invalidated_at_unix_ms)
 }
 
 impl FactRecord {
@@ -810,6 +858,77 @@ impl InstanceFactView {
     }
 }
 
+/// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16; `contracts/instance-fact-store.md`,
+/// "The frame bound with long lists"): the serialized bytes of the records one page of the instance
+/// fact read holds at most, the bound of an event page; a page holds at least one record however
+/// large (a record is at most an observation's 512 KiB). The host takes three quarters of its frame
+/// when that is less (never on a frame of 1 MiB).
+pub const MAX_INSTANCE_FACT_PAGE_BYTES: usize = 768 * 1024;
+
+/// Workflow #503 FACT-P fix round 1 (ruling 2): the order of the instance fact store's views, a
+/// record's `(key, scope)` against another's: by key, then by scope (instance, server, game). The
+/// one comparison the store sorts an [`InstanceFactView`] and an instance's snapshot by, and
+/// [`InstanceFactCursor::precedes`] cuts and checks a page by.
+pub fn fact_view_order(left: (&str, &FactScope), right: (&str, &FactScope)) -> std::cmp::Ordering {
+    left.0.cmp(right.0).then_with(|| left.1.cmp(right.1))
+}
+
+/// Workflow #503 FACT-P: a record's place in the order of an [`InstanceFactView`], by key, then by
+/// scope (instance, server, game): the cursor of the instance fact read in pages. A page answers
+/// the records after it; the next page's cursor is the page's last record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactCursor {
+    pub key: String,
+    pub scope: FactScope,
+}
+
+impl InstanceFactCursor {
+    /// The place of `record`.
+    pub fn of(record: &FactRecord) -> Self {
+        Self {
+            key: record.key.clone(),
+            scope: record.scope.clone(),
+        }
+    }
+
+    /// Whether `record` comes after this place in a view's order ([`fact_view_order`]): its key,
+    /// or at the same key its scope, is greater. Every page is cut and checked by it.
+    pub fn precedes(&self, record: &FactRecord) -> bool {
+        fact_view_order(
+            (self.key.as_str(), &self.scope),
+            (record.key.as_str(), &record.scope),
+        )
+        .is_lt()
+    }
+
+    /// Validates the place: an instance fact key and a scope.
+    pub fn validate(&self) -> Result<(), SanitizationError> {
+        self.scope.validate()?;
+        validate_fact_key(&self.key)
+    }
+}
+
+/// Workflow #503 FACT-P: the request member of `InstanceFactSnapshot` that asks for one page: the
+/// records after `after` (absent: from the first record).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<InstanceFactCursor>,
+}
+
+/// Workflow #503 FACT-P: what one page answers beside its records, only to a request that asked for
+/// a page: how many records the view held when the page was read (after the key prefix, before
+/// the page), and where the next page starts, absent on the last page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceFactPageAnswer {
+    pub view_records: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<InstanceFactCursor>,
+}
+
 pub(crate) fn validate_fact_invalidation(
     data: &FactInvalidationEventData,
 ) -> Result<(), SanitizationError> {
@@ -910,6 +1029,11 @@ fn path_safe_string(value: &str) -> bool {
 #[cfg(test)]
 #[path = "fact/gate_428_s168_lb1a.rs"]
 mod gate_428_s168_lb1a;
+
+// Workflow #503 FACT-P (register §1.563): the instance fact read in pages, its members' shapes.
+#[cfg(test)]
+#[path = "fact/gate_503_factp.rs"]
+mod gate_503_factp;
 
 #[cfg(test)]
 mod tests {

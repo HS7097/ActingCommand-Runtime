@@ -519,9 +519,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: the material is larger than an export may be.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "ac_material: the material is larger than an export may be. A whole read of a committed material refuses a material above its bound before reading it: ac_material's export (the MCP server), the Lab's material read whole into a file and the frame the Lab's frame row exports (until Workflow #434 LAB-7 also actingctl observe --export's and the first MCP server's ac_observe's), each bounded at 32 MiB (the export bound); report export's diagnostic stream (8 MiB) and frames (32 MiB each), where it is the cause of report_part_missing with report_part_reason too_large (contracts/problem-report.md); and the unresolved readings of run show and of a standard-pack trial (a diagnostic stream above 8 MiB), answered in unresolved_readings_unread and passed_over_unread. actual_bytes is the material's size and limit_bytes the bound it passed. Nothing is read or written, and the material stays in the ledger.",
+      "common_causes": "A long run whose task diagnostic stream grew past 8 MiB; a frame or another material past 32 MiB.",
+      "handling": "Nothing in the Runtime is wrong. A JSON or text material can still be read in ranges: ac_material's text mode (the Lab's material with an offset) reads at most 8192 bytes from offset and names next_offset. A report export goes on without that part; a run's end and records are unchanged by readings left unread."
     },
     "material_export_failed": {
       "category": "error",
@@ -1806,7 +1806,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration that is not a handset (device.kind handset); only a handset is bound to a device. actingd reports the same condition of a configuration as device_config_invalid (Workflow #398 RD-1c).",
+      "description": "actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration, or of the candidate configuration --config names (#398 DB-1), that is not a handset (device.kind handset); only a handset is bound to a device. actingd reports the same condition of a configuration as device_config_invalid (Workflow #398 RD-1c).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -1823,7 +1823,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias. Nothing was written (Workflow #398 RD-1c).",
+      "description": "actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias (since Workflow #479 G1, 0.12.115, to an alias that does not name, in the selected or candidate configuration, the device group of the alias bound). Nothing was written (Workflow #398 RD-1c).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -1840,6 +1840,72 @@
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices bind or unbind could not write the state root's private binding file (path); the failure is linked (Workflow #398 RD-1c).",
+      "common_causes": "TBD",
+      "handling": "TBD"
+    },
+    "device_key_unknown": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.72",
+      "description": "devices bind --device-key (the Lab's row devices bind with device_key): no device adb lists now carries this device key under the salt given (--key-salt or --key-salt-env) or, without one, under the installation's own secret; nothing was written (#398 DB-2).",
+      "common_causes": "TBD",
+      "handling": "TBD"
+    },
+    "device_ios_list_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "ios_list_problem": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.74",
+      "description": "devices bind of an iOS handset alias (device.system ios): acib, the install root's tools\\acib.exe, gave no list of iOS phones, as ios_list_problem says: not installed, not started, an answer the Lab does not read, (fix round 1) no answer within the Lab's wait or more output than its cap (the child ended) or a child that could not be ended, (fix round 2) a state of the child that could not be read (the child ended), or one of acib's own words for devices (usbmuxd_unreachable when Apple's device service does not answer). Nothing was written (Workflow #479 F-2, contracts/device-binding.md \"An iOS handset\").",
+      "common_causes": "TBD",
+      "handling": "TBD"
+    },
+    "device_binding_secret_missing": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.74",
+      "description": "devices bind of an iOS handset alias: the configuration provides no installation secret (secret_fingerprint_salt of 16 to 1024 bytes), so no key of the phone under it can be written; the private file's iOS row holds that key and no identifier of the phone. Nothing was written (Workflow #479 F-2).",
+      "common_causes": "TBD",
+      "handling": "TBD"
+    },
+    "device_row_unbindable": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "device_row_problem": "required",
+        "handle": "optional",
+        "device_link_state": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.72",
+      "description": "devices bind (by handle or by device key): the device row named cannot be the device of the handset alias, as device_row_problem says: adb reports it in another state than device, or its transport is not the one the handset declares; handle is the row's when it has one; with state_not_device, device_link_state is the row's state as its word (unauthorized, offline, no_permissions, other), never the row's text. Nothing was written (#398 DB-2, fix round 1).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2311,9 +2377,23 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab facts: one instance's facts (InstanceFactSnapshot) were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4).",
+      "description": "actinglab facts: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view (InstanceFactView: instance_alias, server_id and game_id when the configuration binds them, records), which carries no snapshot id and no ledger position.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "instance_facts_view_changed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.105",
+      "description": "Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, \"Pages\"): the facts of an instance were answered from the pages of the instance fact read, because the read without pages was refused past one frame, and the instance's view changed while the pages were read (a page's view count or records_total differs from the first page's, or a record was observed after the first page was read). Result: the answer holds once every record that stayed in the store throughout, but it mixes the store of more than one instant: a record added at a place already read is missing, and a record changed meanwhile is given as its page read it. Nothing was changed.",
+      "common_causes": "Facts published, replaced, invalidated or expired while the facts of an instance larger than one frame were read page by page.",
+      "handling": "For the view of one instant, read without pages: narrow the read with key_prefix until its answer fits one frame, which is then answered in one read; or read again when the instance's facts are not changing."
     },
     "runtime_diagnosis_reported": {
       "category": "success",
@@ -3053,12 +3133,13 @@
         "config_key": "optional",
         "path": "optional",
         "install_guards": "optional",
-        "hold_reason": "optional"
+        "hold_reason": "optional",
+        "names": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.12",
-      "description": "An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation names the command. As a note link under install_command_done it qualifies a success: mcp_clients_on_previous_build (count) after an update or rollback, pack_declaration_unknown (game) in a plan, restart_required after a configuration commit while the Runtime runs, post_check_mismatch (count) after a start, config_overridden_by_instruction (config_key), pack_restart_needed (package_id), pack_full_check_skipped (path), open_time_from_other_build (commit_sha, path) when the rollback gate judged another build's ledger open, check_config_without_install_root (commit_sha, path) when the target build's check-config ran without --install-root, and (Workflow #434 LAB-3, since 0.12.48) guard_failed (install_guards) when the Lab's rescue module went on past guards that failed or were not evaluated, and (Workflow #434 LAB-3 fix 3) hold_ownership_unconfirmed (operation install_release_hold, hold_reason when the reason parses, the read failure as its cause) when the rescue module left a release-hold out of next because it could not read whether the hold is its own. As the top it is the command's own result and carries install_command_done's values: release verify without a release-facts file (release_unconfirmed, commit_sha), and (Workflow #453 S7, since 0.12.60) the rescue module's vision check of a vision root that does not hold what it must (vision_incomplete, count the manifest files that are not ok and the models of the manifest and of the installed packs, each pair of model_ref and model_sha256 once, whose folder is missing or of another identity). Exit 0.",
+      "description": "An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation names the command. As a note link under install_command_done it qualifies a success: mcp_clients_on_previous_build (count) after an update or rollback, pack_declaration_unknown (game) in a plan, restart_required after a configuration commit while the Runtime runs, post_check_mismatch (count) after a start, config_overridden_by_instruction (config_key), pack_restart_needed (package_id), pack_full_check_skipped (path), open_time_from_other_build (commit_sha, path) when the rollback gate judged another build's ledger open, check_config_without_install_root (commit_sha, path) when the target build's check-config ran without --install-root, and (Workflow #434 LAB-3, since 0.12.48) guard_failed (install_guards) when the Lab's rescue module went on past guards that failed or were not evaluated, and (Workflow #434 LAB-3 fix 3) hold_ownership_unconfirmed (operation install_release_hold, hold_reason when the reason parses, the read failure as its cause) when the rescue module left a release-hold out of next because it could not read whether the hold is its own, and (Workflow #463 S3-18, since 0.12.69) undo_enters_scheduling (game, names the packages) when the rescue module's undo of a pack_place operation, done or planned, lets packages enter scheduling again, and undo_scheduling_unknown (game, the failure as its cause) when what it changes of scheduling cannot be known, and (#503 INST-KEEP, since 0.12.133) after the step prune that ends an update that succeeded build_folder_missing (count, names the commits) for entries of the listing of kept builds whose folder is gone, dropped, prune_item_held (path, commit_sha of a build) for an item a running process holds, prune_item_failed (path, the OS failure as its cause) for one whose removal or a read it needed failed, prune_build_linked (path, commit_sha of a build) for a build folder that is or holds a reparse point, or install\\, install\\builds\\ or a program folder that is one, and prune_unprobed (count, the probe's failure as its cause) when nothing was removed because the running processes could not be read, and (C2 fix round 1, since 0.12.145) check_not_evaluated (game, count, names the rows) when the rescue module's place --check found rows of its checks not_evaluated, done or post_check_failed. As the top it is the command's own result and carries install_command_done's values: release verify without a release-facts file (release_unconfirmed, commit_sha), and (Workflow #453 S7, since 0.12.60) the rescue module's vision check of a vision root that does not hold what it must (vision_incomplete, count the manifest files that are not ok and the models of the manifest and of the installed packs, each pair of model_ref and model_sha256 once, whose folder is missing or of another identity). Exit 0.",
       "common_causes": "MCP servers running during an update; an adopted root whose packs declare no interfaces; a release folder checked without its facts; a configuration committed while the Runtime runs; a post-check after a start that did not match.",
       "handling": "Act on install_caveat when it matters: reconnect the MCP clients, check the release against its published facts, restart the Runtime when the person chooses, or read the post-check. The command itself needs nothing more."
     },
@@ -3103,16 +3184,17 @@
         "aliases": "optional",
         "alias": "optional",
         "config_key": "optional",
-        "attempt_phase": "optional",
         "hold_reason": "optional",
         "server": "optional",
         "instance_index": "optional",
-        "timeout_ms": "optional"
+        "timeout_ms": "optional",
+        "free_bytes": "optional",
+        "limit_bytes": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.12",
-      "description": "An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says why, with that reason's values: release_checks (release_check_failed: every failed check; the result's failures name each with its file and digests), rollback_gate_parts and ledger_sequence (rollback_gate_failed: the failed parts, and the first sequence the target's reader refused, as precisely as the reader allows), install_guards (guard_failed), plan_id (plan_changed), install_operation_id (operation_unfinished), count and files (live_build_modified), path and pid (running_image_blocks; path also for foreign_part, layout_ab_unsupported and the file a reason concerns), commit_sha (a build), game, package_id, alias, aliases and config_key (the configuration, pack and instance reasons), and (Workflow #434 LAB-3 fix 1, since 0.12.48) hold_reason with count and aliases (hold_not_owned, which only the Lab's rescue module answers), and (Workflow #421 INST-5, since 0.12.52) server and instance_index (instance_invalid of the rescue module's instance add: a server no pack of the game's bundle names, an emulator index an instance of the configuration binds). The cause is the caused_by link: check-config's outcome, the start path's code, a child process's failure, an OS error. A child still running at its install.child.* deadline is left running and is no cause: pid names it and config_key the key (check_config_unanswered, ledger_head_unreadable, rollback_gate_failed, ledger_verify_failed). The one child ended at its bound instead (Workflow #453 S10 fix 1, since 0.12.59) is the read-only actingd discover of the rescue module's emulators: emulator_discovery_failed with timeout_ms the bound and no cause. So are (Workflow #453 S7, since 0.12.60) the read-only children of the rescue module's vision manifest and vision check: actingd vision (vision_report_unanswered with timeout_ms the bound) and each game root's Tools standard-pack check (pack_invalid with game, path the game root and timeout_ms); vision check also has a limit in all (fix 1: 160 s plus 300 s per game root, at most 900 s), and a child it ends or does not start because that ran out has timeout_ms 900000. So is (Workflow #453 S9, since 0.12.60) the actingd vision check the rescue module's vision place runs before anything is written (vision_report_unanswered with timeout_ms 160000); its vision_source_invalid names the file with path. Nothing was changed but what the reason says: instances_not_idle keeps the instances paused, and runtime_start_failed after a timeout leaves the process running. A journalled operation whose own checks refuse (a staged release's extracted files, an adopt's copy) is finished with this refusal and keeps its part folder as .abandoned-<ms>. Exit 1.",
+      "description": "An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says why, with that reason's values: release_checks (release_check_failed: every failed check; the result's failures name each with its file and digests), rollback_gate_parts and ledger_sequence (rollback_gate_failed: the failed parts, and the first sequence the target's reader refused, as precisely as the reader allows), install_guards (guard_failed), plan_id (plan_changed), install_operation_id (operation_unfinished), count and files (live_build_modified), path and pid (running_image_blocks; path also for foreign_part, layout_ab_unsupported and the file a reason concerns), commit_sha (a build), game, package_id, alias, aliases and config_key (the configuration, pack and instance reasons), and (Workflow #434 LAB-3 fix 1, since 0.12.48) hold_reason with count and aliases (hold_not_owned, which only the Lab's rescue module answers), and (Workflow #421 INST-5, since 0.12.52) server and instance_index (instance_invalid of the rescue module's instance add: a server no pack of the game's bundle names, an emulator index an instance of the configuration binds), and (#503 INST-DISK, since 0.12.132) free_bytes and limit_bytes (state_disk_low: the bytes free on the state root's volume and the configuration's soft line; state_disk_unreadable has limit_bytes, the read's failure as its cause; path the state root), and (INSTALL-BUSY) of a release of a hold, alias (hold_release_refused, and runtime_not_running of a resume no Runtime answered) and hold_reason with count and aliases (instances_not_idle), every other pause not handed back a related link. The cause is the caused_by link: check-config's outcome, the start path's code, a child process's failure, an OS error. A child still running at its install.child.* deadline is left running and is no cause: pid names it and config_key the key (check_config_unanswered, ledger_head_unreadable, rollback_gate_failed, ledger_verify_failed). The one child ended at its bound instead (Workflow #453 S10 fix 1, since 0.12.59) is the read-only actingd discover of the rescue module's emulators: emulator_discovery_failed with timeout_ms the bound and no cause. So are (Workflow #453 S7, since 0.12.60) the read-only children of the rescue module's vision manifest and vision check: actingd vision (vision_report_unanswered with timeout_ms the bound) and each game root's Tools standard-pack check (pack_invalid with game, path the game root and timeout_ms); vision check also has a limit in all (fix 1: 160 s plus 300 s per game root, at most 900 s), and a child it ends or does not start because that ran out has timeout_ms 900000. So is (Workflow #453 S9, since 0.12.60) the actingd vision check the rescue module's vision place runs before anything is written (vision_report_unanswered with timeout_ms 160000); its vision_source_invalid names the file with path. Nothing was changed but what the reason says: instances_not_idle keeps the instances paused, and runtime_start_failed after a timeout leaves the process running. A journalled operation whose own checks refuse (a staged release's extracted files, an adopt's copy) is finished with this refusal and keeps its part folder as .abandoned-<ms>. Exit 1.",
       "common_causes": "A release folder that does not verify; a root that is not adopted, not single-location or an A/B installation; another installer operation unfinished; a running Runtime or image; a changed live file; a configuration the target build refuses; a failed rollback gate or guard; a plan that changed since it was made.",
       "handling": "Read install_refusal and its values, fix the cause and run the command again. For operation_unfinished run actinglab op resume <id> or actinglab undo <id> first; after rollback_gate_failed only a forward fix remains."
     },
@@ -3238,6 +3320,24 @@
       "description": "Workflow #467 RPT-1: the problem report's size bound limit_bytes, measured on the archive's packed bytes, left count parts out, in order: frames of the older runs, then the newest run's, then stream excerpts, then errors view files; the summary, the manifest, the versions and the runs' statuses, steps, scores and geometry are never left out. report_fit says whether the archive fits the bound after that (fits) or is still over it with everything left out that may be (still_over; count may then be 0). The manifest's left_out names each part, and the manifest, the summary and the answer say whether the archive is within its bound.",
       "common_causes": "Many large frames; still over: very many long runs, or a bound that is too small.",
       "handling": "Raise max_mib, or name fewer runs, and export again when the parts left out are needed."
+    },
+    "scheduling_hold_not_quiet": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "receipt_cause": "optional",
+        "pause_stage": "optional",
+        "in_the_way": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.73",
+      "description": "#480 PG-2c fix round 2 (contracts/scheduling-pause.md, \"Two modes\"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's hold) had its instance pause answered Completed with a cause under the success code, which a Runtime gives only a person's pause that did not end quiet (scheduling_pause_standing, scheduling_pause_kept_at_shutdown, scheduling_pause_lifted_by_resume): the hold did not get a quiet instance, and the pause the Runtime answered may still stand. A Runtime answers a quiet_or_lift pause all or nothing, so this cannot happen with it; met, it is refused loudly. Its values are what the receipt said, as the receipt's cause carried them: receipt_cause that cause's code, pause_stage the stage the pause had reached, in_the_way what was still in the way; nothing else. The connection stays usable. In the rescue module it is the cause of the hold's step refusal (install_command_refused, install_refusal runtime_stop_failed), and the step does not send the pause again (a second pause of a paused instance answers scheduling_already_paused); in the Lab's record start it fails the start as the hold's other failures do (exit 5).",
+      "common_causes": "None in a build of the Runtime that knows pause_mode (one that does not cannot decode the request and answers nothing); a defect of the Runtime.",
+      "handling": "Read the instance's pause in the status; the hold's own release (release-hold, record stop) lifts a pause with the hold's reason."
     }
   },
   "locations": {
@@ -3521,46 +3621,6 @@
       "since": "0.12.12",
       "description": "The operation of the Lab's rescue module's new (Workflow #453 S4, since 0.12.60; contracts/install-cli.md, Fresh root), a fresh installation root built from a verified release or kept build with its first configuration."
     },
-    "install_prepare": {
-      "owner": "actingctl",
-      "layer": "process",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "The operation of the installer's command install prepare (Workflow #429 R-15b frozen, R-15c builds it; contracts/install-cli.md)."
-    },
-    "install_convert_plan": {
-      "owner": "actingctl",
-      "layer": "process",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "The operation of the installer's command install convert plan (Workflow #429 R-15b frozen, R-15e builds it; contracts/install-cli.md)."
-    },
-    "install_convert_apply": {
-      "owner": "actingctl",
-      "layer": "process",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "The operation of the installer's command install convert apply (Workflow #429 R-15b frozen, R-15e builds it; contracts/install-cli.md)."
-    },
-    "install_clean": {
-      "owner": "actingctl",
-      "layer": "process",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "The operation of the installer's command install clean (Workflow #429 R-15b frozen, R-15d builds it; contracts/install-cli.md)."
-    },
-    "install_restart": {
-      "owner": "actingctl",
-      "layer": "process",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.35",
-      "description": "The operation of the installer's command install restart (Workflow #429 R-15b frozen, R-15d builds it; contracts/install-cli.md)."
-    },
     "install_deploy": {
       "owner": "actingctl",
       "layer": "process",
@@ -3656,6 +3716,14 @@
       "status": "active",
       "since": "0.12.60",
       "description": "The operation of the Lab's rescue module's state-root claim: while the Runtime is stopped (the update path's stopped rule), the live build's actingd claim-state-root of the root's configuration with the initiator as --actor, which hands the state root over to this installation and keeps every file it replaces (Workflow #453 S12; contracts/state-root-installation.md, Handing a state root over)."
+    },
+    "install_instance_device": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.117",
+      "description": "The operation of the Lab's rescue module's instance device: the device an instance of the root's configuration is driven by, changed between an emulator and an iOS handset with its private binding row, committed with the Runtime restarted under a hold (Workflow #479 INST-H; contracts/install-cli.md, What device drives an instance)."
     }
   }
 }

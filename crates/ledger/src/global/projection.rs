@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::GlobalLedgerError;
+use super::history::{PolicyTaskRuns, dispatched_task_id};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::{PersistedEvent, fact::LedgerEventRead};
 use actingcommand_contract::codes::SharedCode;
@@ -12,6 +13,7 @@ use actingcommand_contract::{
     TaskId, TaskOutcome, TaskPayload, TaskSemanticFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 mod views;
 pub(super) use views::{PageContext, page_bounds, project_selected};
@@ -225,9 +227,10 @@ impl EventIndexes {
             events: Vec::new(),
             stopped_at: None,
         };
+        let mut runs = PolicyTaskRuns::of(query, snapshot);
         for event in self.candidates_from(events, query, start) {
             let going_on = observe_candidate();
-            if self.matches(query, event, snapshot) {
+            if self.matches(events, query, event, snapshot, &mut runs) {
                 scan.events.push(event.clone());
             }
             if !going_on {
@@ -282,12 +285,15 @@ impl EventIndexes {
         if page_events == 0 {
             return scan;
         }
+        let mut runs = PolicyTaskRuns::of(query, through_sequence);
         for event in self.candidates_from(events, query, start) {
             if event.sequence() > through_sequence {
                 break;
             }
             let going_on = observe_candidate();
-            if event.sequence() > after_sequence && self.matches(query, event, through_sequence) {
+            if event.sequence() > after_sequence
+                && self.matches(events, query, event, through_sequence, &mut runs)
+            {
                 scan.events.push(event.clone());
                 if scan.events.len() == page_events {
                     break;
@@ -386,7 +392,17 @@ impl EventIndexes {
         }
     }
 
-    fn matches<E: LedgerEventRead>(&self, query: &EventQuery, event: &E, snapshot: u64) -> bool {
+    /// Whether `event`, one of `events`, meets `query` at `snapshot`. Workflow #512: `runs`, the
+    /// query's policy task prefix judged over the read (`PolicyTaskRuns::of`), looks a run up in
+    /// the run index, once per read.
+    fn matches<E: LedgerEventRead>(
+        &self,
+        events: &[E],
+        query: &EventQuery,
+        event: &E,
+        snapshot: u64,
+        runs: &mut Option<PolicyTaskRuns<'_>>,
+    ) -> bool {
         query_matches_fields(query, event)
             && query.view.is_none_or(|view| {
                 view.contains(
@@ -398,6 +414,31 @@ impl EventIndexes {
                         && self.lab_related(&LabKeys::of(event.links()), snapshot),
                 )
             })
+            && runs.as_mut().is_none_or(|runs| {
+                let Ok(kept) = runs.admits(event, |run, through| {
+                    Ok::<_, Infallible>(self.run_policy_task_id(events, run, through))
+                });
+                kept
+            })
+    }
+
+    /// Workflow #512: the policy task id of `run` as of `through`: the `task_id` of its first
+    /// dispatch intent among `events`, read along the run's positions in the run index; `None`
+    /// for a run without one.
+    fn run_policy_task_id<E: LedgerEventRead>(
+        &self,
+        events: &[E],
+        run: &RunId,
+        through: u64,
+    ) -> Option<String> {
+        self.run_ids
+            .get(run)?
+            .iter()
+            .map(|position| &events[*position])
+            .take_while(|event| event.sequence() <= through)
+            .find(|event| event.event_type() == EventType::PolicyDispatchIntent)
+            .and_then(dispatched_task_id)
+            .map(str::to_owned)
     }
 
     /// Whether a Lab anchor at or before `snapshot` relates to a record with `keys` through

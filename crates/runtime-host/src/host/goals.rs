@@ -26,27 +26,40 @@
 //!   record, compares its version with `expected_version` (absent compares nothing; the version is
 //!   the sequence of the `fact.published` that holds the record, `0` without one; another is
 //!   `fact_observation_version_conflict` with `current_version`), then checks the name and the
-//!   value against the record it is about to change (`crate::goals::check_edit`,
+//!   value against the record it is about to change (`crate::goals::check_goal_edit`,
 //!   `goal_value_invalid`), replaces or removes the one row (`edit_goal_record`), and publishes the
 //!   whole record as one `fact.published` keeping the request's origin. So a request of another
 //!   version is a version conflict whatever its value. The row it writes names the Runtime's clock
 //!   at the request, the request's channel and, for a request from the Lab, the initiator its
-//!   connection declared.
+//!   connection declared. #503 GOAL-1 (0.12.88): a target names its pool as the game root's files
+//!   write it, the id the targetable list names it by; a composed record the v3 reader does not
+//!   read back is a refusal of the request (`resource_targets_record_invalid`), nothing appended
+//!   and nothing latched: no value of a request stops the Runtime.
+//! - Workflow #455 RR2 (register §1.537; `contracts/instance-fact-store.md`, "Goal records
+//!   facts"): a `records` entry the root in force applies (its table one of the root's accepted
+//!   `goal-tables.json`, which the page reads from the workbench's memory) takes its records, and
+//!   the edit writes the instance's `session.goal_records` record (`crate::goal_records`), its
+//!   only writer, through the same gate and with the request's origin; a `clear` removes the
+//!   records stored under its name, declared or not. The page keeps one version over both
+//!   records: the greater of their sequences, which `GoalView` answers and every edit's
+//!   `expected_version` is compared with, so an edit of either refuses a stale edit of the other;
+//!   the answer's `version` is that version after the edit. Nothing is computed from a record.
 
 use super::facts::{FactPublication, FactPublicationPurpose};
 use super::planning::planning_request_failure;
 use super::resource_targets::policy_record;
 use super::*;
 use crate::codes::{GoalValueCode, HostCode, HostLocation};
+use crate::goal_records::{ComposedGoalRecords, StoredGoalRecords, compose};
 use crate::goals::{
-    BoundPackage, BoundParameter, EditRequest, GoalPage, GoalRefusal, ViewEntries, check_edit,
-    page_variables, view_entries,
+    BoundPackage, BoundParameter, EditRequest, GoalChange, GoalPage, GoalRefusal, ViewEntries,
+    check_goal_edit, page_variables, view_entries,
 };
 use crate::remedy::{BuiltTable, covers};
 use actingcommand_contract::{
-    FactObservation, GoalDeclarationRead, GoalDeclarationState, GoalEdit, GoalEdited, GoalProblem,
-    GoalRemedyParameter, GoalView, RESOURCE_TARGETS_FACT_KEY, ResourceTargetView,
-    StandardPackGoals,
+    FactObservation, GOAL_RECORDS_FACT_KEY, GoalDeclarationRead, GoalDeclarationState, GoalEdit,
+    GoalEdited, GoalProblem, GoalRemedyParameter, GoalView, RESOURCE_TARGETS_FACT_KEY,
+    ResourceTargetView, StandardPackGoalTables, StandardPackGoals,
 };
 use actingcommand_policy::{
     TargetSetter, VariableSetBy, VariableTable, edit_goal_record, plan_variable_values,
@@ -56,19 +69,23 @@ use serde_json::Value;
 
 const VIEW_OPERATION: HostLocation = HostLocation::GoalView;
 const EDIT_OPERATION: HostLocation = HostLocation::EditGoal;
+/// Workflow #455 RR2: the `source_detector` and the `schema_version` of a goal records record.
+const GOAL_RECORDS_DETECTOR: &str = "runtime.goal-records";
+const GOAL_RECORDS_FACT_SCHEMA: &str = "fact.v1";
 
-/// The instance's stored `session.resource_targets` record: its rows (empty for content that is no
-/// record list), its expiry and its version (`0` without a record).
-struct StoredRecord {
-    rows: Option<Vec<BTreeMap<String, FactScalar>>>,
-    expires_at_unix_ms: Option<u64>,
-    version: u64,
+/// The instance's stored `session.resource_targets` record or (Workflow #455 RR2) its
+/// `session.goal_records` record: its rows (empty for content that is no record list), its expiry
+/// and its version (`0` without a record).
+pub(super) struct StoredRecord {
+    pub(super) rows: Option<Vec<BTreeMap<String, FactScalar>>>,
+    pub(super) expires_at_unix_ms: Option<u64>,
+    pub(super) version: u64,
 }
 
 impl StoredRecord {
-    /// `scope`'s record as the fact store holds it now.
-    fn of(store: &InstanceFactStore, scope: &FactScope) -> Self {
-        match store.active_revision(scope, RESOURCE_TARGETS_FACT_KEY) {
+    /// `scope`'s record of `key` as the fact store holds it now.
+    pub(super) fn of(store: &InstanceFactStore, scope: &FactScope, key: &str) -> Self {
+        match store.active_revision(scope, key) {
             Some((record, sequence, _)) => Self {
                 rows: Some(match &record.content {
                     FactContent::Inline {
@@ -88,17 +105,92 @@ impl StoredRecord {
     }
 }
 
+/// Workflow #455 RR2 (ruling 5): the page's one version over its two records, the greater of
+/// their sequences (`0` without either), with the key of the record that holds it
+/// (`session.resource_targets` when neither is the later): what `GoalView` answers and every
+/// `EditGoal`'s `expected_version` is compared with. Workflow #455 RR4b-1: and `GoalPageView`.
+pub(super) fn page_version(record: &StoredRecord, records: &StoredRecord) -> (&'static str, u64) {
+    if records.version > record.version {
+        (GOAL_RECORDS_FACT_KEY, records.version)
+    } else {
+        (RESOURCE_TARGETS_FACT_KEY, record.version)
+    }
+}
+
 /// What the page is judged by, once it is in memory: the active catalog and the variable table a
 /// dispatch reads.
-struct PageSources {
-    catalog: LoadedCatalog,
+pub(super) struct PageSources {
+    pub(super) catalog: LoadedCatalog,
     variables: Arc<VariableTable>,
+}
+
+/// Workflow #455 RR4b-1: the remedy table the last evaluation built, `table`, when it is the one
+/// the next evaluation keeps: built for the active catalog `catalog` from the procedure manifest in
+/// place (`manifest_digest`). `GoalView` and `GoalPageView` judge it alike.
+pub(super) fn kept_remedy_table(
+    table: Option<BuiltTable>,
+    catalog: Option<&LoadedCatalog>,
+    manifest_digest: Option<&str>,
+) -> Option<BuiltTable> {
+    table.filter(|table| remedy_table_kept(table, catalog, manifest_digest))
+}
+
+/// Workflow #455 RR4b-2 fix round 1 (register §1.562): whether `table` is the remedy table the
+/// next evaluation keeps, the judgement [`kept_remedy_table`] filters by; the parts `needs`,
+/// `items` and `lines` make it on the table where the policy keeps it, without a copy. #503
+/// PLACE-R (register §1.569): a table whose packages' files the workbench's check found changed
+/// since it was built is not kept (Workflow #513 B1-1b: nor one an instance was added since): the
+/// next evaluation builds it again, and the page is not checked yet until then.
+pub(super) fn remedy_table_kept(
+    table: &BuiltTable,
+    catalog: Option<&LoadedCatalog>,
+    manifest_digest: Option<&str>,
+) -> bool {
+    catalog.is_some_and(|catalog| {
+        table.catalog_hash() == catalog.compiled().catalog_hash()
+            && table.manifest_digest() == manifest_digest
+            && !table.changed_since_built()
+    })
+}
+
+/// Workflow #455 RR4b-2 fix round 1 (register §1.562): whether the page is in memory, given an
+/// active catalog and whether the remedy table is kept (`table_kept`, [`remedy_table_kept`]): with
+/// the workbench's goal roots (`goal_roots`), once its check read the game root (`root_read`);
+/// without them, by the table alone. [`page_sources`] and the parts `needs`, `items` and `lines`
+/// judge it here.
+pub(super) fn page_in_memory(
+    table_kept: bool,
+    goal_roots: Option<&StandardPackGoalRoots>,
+    root_read: bool,
+) -> bool {
+    table_kept && (goal_roots.is_none() || root_read)
+}
+
+/// Workflow #455 RR4b-1: what the page is judged by, when it is in memory (fix round 1 of #463
+/// V3): the active catalog `catalog` and the variable table a dispatch reads, the workbench's
+/// (`goal_roots`) with a composed standard pack once its check read the game root (`root_read`),
+/// else the remedy table's (`table`, the one [`kept_remedy_table`] keeps). `None` until all of
+/// them are in memory ([`page_in_memory`]). `GoalView` and `GoalPageView` judge it alike.
+pub(super) fn page_sources(
+    catalog: Option<LoadedCatalog>,
+    table: Option<&BuiltTable>,
+    goal_roots: Option<&StandardPackGoalRoots>,
+    root_read: bool,
+) -> Option<PageSources> {
+    let catalog = catalog.filter(|_| page_in_memory(table.is_some(), goal_roots, root_read))?;
+    let variables = match goal_roots {
+        Some(roots) => Arc::clone(&roots.table),
+        None => Arc::new(table?.variables().clone()),
+    };
+    Some(PageSources { catalog, variables })
 }
 
 /// What a request read of the page: the page itself, what the workbench holds of the game's
 /// `goals.json`, the projection, what the page is judged by (`None` until it is in memory), the
 /// resource target view, the remedy parameters the last evaluation resolved by task, and the
-/// record.
+/// record. Workflow #455 RR2: and the instance's goal records record, and the root's accepted
+/// `goal-tables.json` as the workbench keeps it for the generation in force (`None` for a root
+/// without an accepted file, and for a page not in memory yet).
 struct PageRead {
     page: GoalPage,
     declaration: GoalDeclarationState,
@@ -107,6 +199,8 @@ struct PageRead {
     target_view: ResourceTargetView,
     resolved_parameters: BTreeMap<String, DecisionReason>,
     record: StoredRecord,
+    records: StoredRecord,
+    tables: Option<Arc<StandardPackGoalTables>>,
 }
 
 impl HostShared {
@@ -145,15 +239,21 @@ impl HostShared {
                     instance_alias,
                 );
                 // The values the next dispatch of each bound package hands its run: the run's own
-                // resolution, over the same projection and the table a dispatch reads.
+                // resolution, over the same projection and the table a dispatch reads. Workflow
+                // #500 SV-2: of the value set on the application and the default alone, beside
+                // which variables a bound task's rule carries a value for.
                 let plan = plan_variable_values(
                     sources.catalog.compiled(),
                     &read.facts,
                     &sources.variables,
                 );
-                let variables = page_variables(&read.page, &|task_id: &str| {
-                    plan.values(task_id, instance_alias)
+                let mut variables = page_variables(&read.page, &|task_id: &str| {
+                    plan.resolutions(task_id, instance_alias)
                 });
+                let carried_names = plan.carried(instance_alias);
+                for row in &mut variables {
+                    row.carried = carried_names.contains(row.variable.name.as_str());
+                }
                 let conditions = read
                     .target_view
                     .active
@@ -167,7 +267,8 @@ impl HostShared {
         Ok(GoalView {
             instance_alias: instance_alias.to_owned(),
             game_id: read.page.game_id.clone(),
-            version: read.record.version,
+            // Workflow #455 RR2 (ruling 5): the greater of the two records' sequences.
+            version: page_version(&read.record, &read.records).1,
             declaration: read.declaration.clone(),
             entries: listed.entries,
             orphans: listed.orphans,
@@ -246,18 +347,22 @@ impl HostShared {
         let scope = FactScope::Instance {
             instance_id: instance_alias.to_owned(),
         };
-        let written: RuntimeHostResult<(FactPublication, Option<String>)> = (|| {
+        let written: RuntimeHostResult<(FactPublication, Option<String>, u64)> = (|| {
             let _gate = lock(&self.fact_write_gate, EDIT_OPERATION)?;
             self.synchronize_fact_store_under_gate()?;
             // Fix round 2: the store's lock only for the read; the publication below takes it.
-            let record = {
+            let (record, records) = {
                 let store = lock(&self.facts, EDIT_OPERATION)?;
-                StoredRecord::of(&store, &scope)
+                (
+                    StoredRecord::of(&store, &scope, RESOURCE_TARGETS_FACT_KEY),
+                    StoredRecord::of(&store, &scope, GOAL_RECORDS_FACT_KEY),
+                )
             };
+            // Workflow #455 RR2 (ruling 5): the page's one version over both records.
+            let (version_key, current_version) = page_version(&record, &records);
             if let Some(expected) = expected_version
-                && expected != record.version
+                && expected != current_version
             {
-                let current_version = record.version;
                 return Err(RuntimeHostError::request(
                     HostCode::FactObservationVersionConflict,
                     EDIT_OPERATION,
@@ -265,46 +370,75 @@ impl HostShared {
                 )
                 .with_outcome_values(|outcome| {
                     outcome
-                        .fact_key(RESOURCE_TARGETS_FACT_KEY)
+                        .fact_key(version_key)
                         .current_version(current_version)
                 }));
             }
-            // The checks read the record they are about to change, so they run here, under the
+            // The checks read the records they are about to change, so they run here, under the
             // gate, after the version comparison.
             let stored = stored_goal_record(
                 record.rows.as_deref(),
                 record.expires_at_unix_ms,
                 instance_alias,
             );
-            let change = check_edit(&read.page, &stored, request, set_by)
-                .map_err(|refusal| goal_value_invalid(op.name(), &refusal))?;
-            let edited = edit_goal_record(
-                record.rows.as_deref(),
-                record.expires_at_unix_ms,
-                instance_alias,
-                &change,
-                setter,
+            let stored_records = StoredGoalRecords::read(records.rows.as_deref(), instance_alias);
+            let change = check_goal_edit(
+                &read.page,
+                read.tables.as_deref(),
+                &stored,
+                &stored_records,
+                request,
+                set_by,
             )
-            .map_err(|refusal| match GoalRefusal::of_record(refusal) {
-                Some(refusal) => goal_value_invalid(op.name(), &refusal),
-                None => RuntimeHostError::fatal(
-                    HostCode::ResourceTargetsRecordInvalid,
-                    EDIT_OPERATION,
-                    RuntimeErrorCode::RuntimeHalted,
-                ),
-            })?;
-            let fact = policy_record(&scope, &edited.composed, sample.unix_ms)?;
+            .map_err(|refusal| goal_value_invalid(op.name(), &refusal))?;
+            let (fact, purpose, replaced_target_id) = match change {
+                GoalChange::Record(change) => {
+                    #[cfg(test)]
+                    let change = self.unreadable_edit_for_test(change, instance_alias);
+                    let edited = edit_goal_record(
+                        record.rows.as_deref(),
+                        record.expires_at_unix_ms,
+                        instance_alias,
+                        &change,
+                        setter,
+                    )
+                    .map_err(|refusal| {
+                        match GoalRefusal::of_record(refusal) {
+                            Some(refusal) => goal_value_invalid(op.name(), &refusal),
+                            None => self.record_not_read_back(),
+                        }
+                    })?;
+                    (
+                        policy_record(&scope, &edited.composed, sample.unix_ms)?,
+                        FactPublicationPurpose::ResourceTargets {
+                            expected_version: None,
+                        },
+                        edited.replaced_target_id,
+                    )
+                }
+                // Workflow #455 RR2: the goal records record, the key's one writer.
+                GoalChange::Records(change) => {
+                    let composed = compose(&stored_records, instance_alias, &change, setter)
+                        .map_err(|refusal| match GoalRefusal::of_records(refusal) {
+                            Some(refusal) => goal_value_invalid(op.name(), &refusal),
+                            None => self.records_not_read_back(),
+                        })?;
+                    (
+                        goal_records_fact(&scope, &composed, sample.unix_ms)?,
+                        FactPublicationPurpose::GoalRecords,
+                        None,
+                    )
+                }
+            };
             let publication = self.publish_facts_under_gate(
                 FactObservation {
                     records: vec![fact],
                 },
                 Some(validated),
-                FactPublicationPurpose::ResourceTargets {
-                    expected_version: None,
-                },
+                purpose,
                 (validated.source(), validated.actor()),
             )?;
-            Ok((publication, edited.replaced_target_id))
+            Ok((publication, replaced_target_id, current_version))
         })();
         if let Err(error) = &written
             && error.is_fatal()
@@ -319,13 +453,17 @@ impl HostShared {
                 ..
             },
             replaced_target_id,
+            current_version,
         ) = written?;
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: Some(TerminalEvent { sequence, event_id }),
             result: RuntimeResult::GoalEdited {
                 edited: GoalEdited {
-                    version: sequence,
+                    // Workflow #455 RR2 (ruling 5): the page's version after the edit: a new
+                    // record's sequence is the latest; a replay leaves the page's version as it
+                    // was.
+                    version: sequence.max(current_version),
                     event_id,
                     replayed,
                     replaced_target_id,
@@ -356,21 +494,7 @@ impl HostShared {
         time: EvaluationTime,
         operation: HostLocation,
     ) -> RuntimeHostResult<PageRead> {
-        let instances = lock(&self.policy_inputs, operation)?
-            .as_ref()
-            .map(|inputs| inputs.facts().instances.clone())
-            .unwrap_or_default();
-        let game_id = instances
-            .iter()
-            .find(|instance| instance.instance_id == instance_alias)
-            .map(|instance| instance.game_id.clone())
-            .ok_or_else(|| {
-                RuntimeHostError::request(
-                    HostCode::ResourceTargetViewInstanceUnconfigured,
-                    operation,
-                    RuntimeErrorCode::InstanceUnknown,
-                )
-            })?;
+        let game_id = self.page_game(instance_alias, operation)?;
         let goal_roots = self.standard_pack_goal_roots()?;
         let manifest_digest = lock(&self.procedure_manifest, operation)?
             .as_ref()
@@ -378,28 +502,34 @@ impl HostShared {
         let scope = FactScope::Instance {
             instance_id: instance_alias.to_owned(),
         };
-        let (facts, catalog, table, target_view, resolved_parameters, record) = {
+        let (facts, catalog, table, target_view, resolved_parameters, (record, records)) = {
             let _outcome_gate = lock(&self.policy_outcome_gate, operation)?;
             let mut policy = lock(self.policy()?, operation)?;
             let outcome_keys = policy.outcome_key_snapshot()?;
             let _fact_gate = lock(&self.fact_write_gate, operation)?;
-            let (facts, _) = self.project_authoritative_policy_inputs_under_gate(
+            let (facts, _, readings) = self.project_authoritative_policy_inputs_under_gate(
                 &mut policy,
                 operation,
                 &outcome_keys,
                 None,
             )?;
+            // #455 P2 (register §1.505, ruling 7): a resource entry's current reads a pool read
+            // from rows of a list from its reading, through the resource target view.
             let target_view = self.resource_target_view_of(
                 &policy,
                 &facts,
+                &readings,
                 instance_alias,
                 time,
                 operation.into(),
             )?;
-            // Fix round 2: the store's lock only for the read.
-            let record = {
+            // Fix round 2: the store's lock only for the read. Workflow #455 RR2: both records.
+            let stored = {
                 let store = lock(&self.facts, operation)?;
-                StoredRecord::of(&store, &scope)
+                (
+                    StoredRecord::of(&store, &scope, RESOURCE_TARGETS_FACT_KEY),
+                    StoredRecord::of(&store, &scope, GOAL_RECORDS_FACT_KEY),
+                )
             };
             (
                 facts,
@@ -407,7 +537,7 @@ impl HostShared {
                 policy.built_table(),
                 target_view,
                 policy.resolved_parameters(instance_alias),
-                record,
+                stored,
             )
         };
         let instance = facts
@@ -424,28 +554,14 @@ impl HostShared {
             })?;
         // The remedy table the last evaluation built, when it is the one the next evaluation keeps:
         // built for the active catalog from the procedure manifest in place.
-        let table = table.filter(|table| {
-            catalog.as_ref().is_some_and(|catalog| {
-                table.catalog_hash() == catalog.compiled().catalog_hash()
-                    && table.manifest_digest() == manifest_digest.as_deref()
-            })
-        });
+        // Workflow #455 RR4b-1: the one judgement `GoalPageView` reads too.
+        let table = kept_remedy_table(table, catalog.as_ref(), manifest_digest.as_deref());
         let root = goal_roots
             .as_ref()
             .and_then(|roots| roots.roots.get(&game_id));
         // The variable table a dispatch reads: the workbench's with a composed standard pack, else
         // the remedy table's.
-        let sources = match (catalog, &table, &goal_roots) {
-            (Some(catalog), Some(_), Some(roots)) if root.is_some() => Some(PageSources {
-                catalog,
-                variables: Arc::clone(&roots.table),
-            }),
-            (Some(catalog), Some(table), None) => Some(PageSources {
-                catalog,
-                variables: Arc::new(table.variables().clone()),
-            }),
-            _ => None,
-        };
+        let sources = page_sources(catalog, table.as_ref(), goal_roots.as_ref(), root.is_some());
         // Fix round 2: one word per cause of a page that lists nothing. A root the workbench's
         // last check keeps nothing of answers why (asking again would not change it); else what
         // the page is judged by is not in memory yet.
@@ -462,6 +578,8 @@ impl HostShared {
                 target_view,
                 resolved_parameters,
                 record,
+                records,
+                tables: None,
             });
         };
         let (declaration, accepted) = goal_declaration(root.map(|root| &root.goals));
@@ -513,6 +631,8 @@ impl HostShared {
             not_applying,
             root: verdicts,
         };
+        // Workflow #455 RR2: the root's accepted tables, which a records entry's table names.
+        let tables = root.and_then(|root| root.goal_tables.accepted().cloned());
         Ok(PageRead {
             page,
             declaration,
@@ -521,8 +641,148 @@ impl HostShared {
             target_view,
             resolved_parameters,
             record,
+            records,
+            tables,
         })
     }
+
+    /// The game of `instance_alias` as the policy inputs configure it, a refusal naming
+    /// `operation`: an instance they do not configure is
+    /// `resource_target_view_instance_unconfigured`, as the resource target view refuses it.
+    /// Workflow #455 RR4b-1: `GoalPageView` reads it too.
+    pub(super) fn page_game(
+        &self,
+        instance_alias: &str,
+        operation: HostLocation,
+    ) -> RuntimeHostResult<String> {
+        let instances = lock(&self.policy_inputs, operation)?
+            .as_ref()
+            .map(|inputs| inputs.facts().instances.clone())
+            .unwrap_or_default();
+        instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_alias)
+            .map(|instance| instance.game_id.clone())
+            .ok_or_else(|| {
+                RuntimeHostError::request(
+                    HostCode::ResourceTargetViewInstanceUnconfigured,
+                    operation,
+                    RuntimeErrorCode::InstanceUnknown,
+                )
+            })
+    }
+
+    /// #503 GOAL-1 (ruling 4; `contracts/runtime-interface.md`, "Goal request kinds"): the answer
+    /// to an edit whose composed record the v3 reader does not read back. Nothing is appended and
+    /// the stored record is as it was, so it is a refusal of this request alone,
+    /// `resource_targets_record_invalid` (an error, Denied): its daemon lines are written as the
+    /// latched condition's were until 0.12.87, and nothing is latched, so the Runtime goes on.
+    fn record_not_read_back(&self) -> RuntimeHostError {
+        let refusal = RuntimeHostError::request(
+            HostCode::ResourceTargetsRecordInvalid,
+            EDIT_OPERATION,
+            RuntimeErrorCode::InvalidRequest,
+        );
+        self.fatal.report_warning(&refusal.daemon_outcome());
+        refusal
+    }
+
+    /// Workflow #455 RR2: the answer to an edit whose composed goal records record the reader does
+    /// not read back, as [`Self::record_not_read_back`] answers one of the other record: a refusal
+    /// of this request alone, `goal_records_record_invalid` (an error, Denied, its daemon line
+    /// written), nothing appended and nothing latched.
+    fn records_not_read_back(&self) -> RuntimeHostError {
+        let refusal = RuntimeHostError::request(
+            HostCode::GoalRecordsRecordInvalid,
+            EDIT_OPERATION,
+            RuntimeErrorCode::InvalidRequest,
+        );
+        self.fatal.report_warning(&refusal.daemon_outcome());
+        refusal
+    }
+
+    /// #503 GOAL-1, test only: while `RuntimeHost::unreadable_goal_edit_for_test` is on, the target
+    /// an edit sets names its pool by the instance's copy id `<pool>@<instance alias>`, as the
+    /// checks of 0.12.87 took it from the targetable list, so the record composed of it is one the
+    /// v3 reader does not read back; any other edit is as it is.
+    #[cfg(test)]
+    fn unreadable_edit_for_test(
+        &self,
+        change: actingcommand_policy::GoalRecordEdit,
+        instance_alias: &str,
+    ) -> actingcommand_policy::GoalRecordEdit {
+        match change {
+            actingcommand_policy::GoalRecordEdit::SetTarget {
+                id,
+                resource,
+                at_least,
+            } if self.unreadable_goal_edit_for_test.load(Ordering::Acquire) => {
+                actingcommand_policy::GoalRecordEdit::SetTarget {
+                    id,
+                    resource: format!("{resource}@{instance_alias}"),
+                    at_least,
+                }
+            }
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// #503 GOAL-1, test only: while `on`, the record an `EditGoal` that sets a target composes
+    /// does not read back (`HostShared::unreadable_edit_for_test`).
+    pub(crate) fn unreadable_goal_edit_for_test(&self, on: bool) -> RuntimeHostResult<()> {
+        self.shared_ref(EDIT_OPERATION)?
+            .unreadable_goal_edit_for_test
+            .store(on, Ordering::Release);
+        Ok(())
+    }
+}
+
+/// Workflow #455 RR2 (`contracts/instance-fact-store.md`, "Goal records facts"): the instance fact
+/// that holds `composed`, observed at `observed_at_unix_ms`, the clock of the request, as the
+/// resource target policy's is built (`policy_record`): its rows, no expiry, its identity
+/// (`resource_bundle_hash` the records' own, by which an equal record is a replay) and a snapshot
+/// id of the scope, the key, that identity and the time. A record the Runtime cannot encode or
+/// that fails the fact's own check is the Runtime's fault: fatal `goal_records_record_invalid`.
+fn goal_records_fact(
+    scope: &FactScope,
+    composed: &ComposedGoalRecords,
+    observed_at_unix_ms: u64,
+) -> RuntimeHostResult<FactRecord> {
+    let invalid = || {
+        RuntimeHostError::fatal(
+            HostCode::GoalRecordsRecordInvalid,
+            EDIT_OPERATION,
+            RuntimeErrorCode::RuntimeHalted,
+        )
+    };
+    let identity = serde_json::to_vec(&(
+        scope,
+        GOAL_RECORDS_FACT_KEY,
+        &composed.identity,
+        observed_at_unix_ms,
+    ))
+    .map_err(|_| invalid())?;
+    let record = FactRecord {
+        scope: scope.clone(),
+        key: GOAL_RECORDS_FACT_KEY.to_owned(),
+        content: FactContent::Inline {
+            value: ContractFactValue::RecordList(composed.rows.clone()),
+        },
+        observed_at_unix_ms,
+        expires_at_unix_ms: None,
+        ttl_policy: None,
+        confidence_milli: 1_000,
+        source_detector: GOAL_RECORDS_DETECTOR.to_owned(),
+        source_snapshot_id: format!("snapshot:goal-records:{:x}", Sha256::digest(identity)),
+        schema_version: GOAL_RECORDS_FACT_SCHEMA.to_owned(),
+        resource_bundle_hash: composed.identity.clone(),
+        invalidate_on: Vec::new(),
+    };
+    record.validate().map_err(|_| invalid())?;
+    Ok(record)
 }
 
 /// A declaration state of `state` with nothing else.
@@ -543,7 +803,7 @@ fn declaration_state(state: GoalDeclarationRead) -> GoalDeclarationState {
 /// the start read, with why as the check recorded it (the file, and the reader's first problem
 /// with its pointer or the operating system's failure kind); `no_schedule` for a game without a
 /// standard pack root with `schedule.json`; else `not_checked_yet`.
-fn unchecked_state(unread: Option<&RootUnread>) -> (GoalProblem, GoalDeclarationState) {
+pub(super) fn unchecked_state(unread: Option<&RootUnread>) -> (GoalProblem, GoalDeclarationState) {
     match unread {
         Some(RootUnread::Failing(failure)) => {
             let text = |outcome: &actingcommand_contract::outcome::Outcome, key: &str| {
@@ -580,7 +840,7 @@ fn unchecked_state(unread: Option<&RootUnread>) -> (GoalProblem, GoalDeclaration
 /// (`goals`; `None` without a composed standard pack, where no workbench reads a game root,
 /// `not_read`): its state and the accepted file. A refused file names its sha256 and its first
 /// problem with its pointer; it, an unreadable file and an absent one list no entry.
-fn goal_declaration(
+pub(super) fn goal_declaration(
     goals: Option<&RootGoals>,
 ) -> (GoalDeclarationState, Option<StandardPackGoals>) {
     match goals {

@@ -1465,6 +1465,7 @@ fn snapshot(task_id: &str, at: u64, terminal: TaskTerminalState) -> TaskRuntimeS
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -2028,6 +2029,7 @@ fn compose(
             root: &root,
             maintenance: &maintenance,
             irreversible: &irreversible,
+            catalog: None,
         },
     )]);
     let instances = BTreeMap::from([(

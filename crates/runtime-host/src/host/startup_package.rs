@@ -39,6 +39,11 @@
 //! next start queues it again behind the restored pause (`idle`), so it runs once after the
 //! resume.
 //!
+//! SWITCH-LONE (0.12.146; the coordinator's ruling of 12-08; `contracts/device-group.md`, "An
+//! instance alone that declares a startup package"): the switch before a run also runs it, on the
+//! run's own key, for an instance alone on its device that declares one and whose application is
+//! not in front (`HostShared::switches_before_run`), as it does for a member and an iOS handset.
+//!
 //! The stuck-recovery ladder (`recovery_ladder`) runs its rung packages through the same
 //! runner on its own key.
 //!
@@ -50,6 +55,14 @@
 //! finds no candidate and the claim waits queued, the key released. The wait is bounded: the
 //! lease sweep's pump grants it at the first tick after the blackout's end, before a policy
 //! dispatch could take the instance (an eligible waiting claim holds it).
+//!
+//! #503 UPD-START (`contracts/instance-fact-store.md`, "Application update facts"): a successful
+//! run of an instance's startup package, however it started (a direct run, a scheduled one, the
+//! switch before a run, a ladder rung, an emulator start), records the instance's
+//! `health.application.update_required` false before its terminal while it is true, as a store
+//! update package's own run does (`application_update`). The run is the startup package's when its
+//! package and the one the configuration registers for its instance are one location
+//! (`HostShared::runs_own_startup_package`).
 
 use super::contained_task::BusyEnd;
 use super::failure_scope::Contained;
@@ -174,6 +187,27 @@ fn startup_package_not_configured() -> RuntimeHostError {
         HostLocation::SwitchApplication,
         RuntimeErrorCode::PackageInvalid,
     )
+}
+
+/// #503 UPD-START: whether the package paths `configured` and `run` name one location. The host
+/// reads a package by its path alone (`prepare_contained_task`), so the location the path opens
+/// is the identity it loads both by: each path is resolved by the file system
+/// (`std::fs::canonicalize`: absolute, its links followed, in the form the file system keeps), and
+/// the two resolved paths are compared. Two spellings of one location are one (a client resolves
+/// its package path before it sends it, while the configuration joins its own to the file's
+/// directory); a path that does not resolve (nothing there any more) names no location. Two equal
+/// paths are one location without asking the file system.
+fn same_package_location(configured: &str, run: &str) -> bool {
+    if configured == run {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(configured),
+        std::fs::canonicalize(run),
+    ) {
+        (Ok(configured), Ok(run)) => configured == run,
+        _ => false,
+    }
 }
 
 /// The host's synthesized connection of startup claims.
@@ -364,7 +398,17 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let ran = self
             .forget_startup_package(pending.instance_id)
-            .and_then(|()| self.run_package_on_key(pending, &mut key, None).map(|_| ()));
+            .and_then(|()| self.run_package_on_key(pending, &mut key, None))
+            .and_then(|run| {
+                // #486 ASLEEP-2 (register §1.506, ruling 3): a startup package that ran to its end
+                // started the instance's application, so a wake after `close_app` that queued it
+                // binds the next close until a scheduled run admitted on the instance answers it.
+                if run.is_ok() {
+                    lock(&self.idle, HostLocation::RunStartupPackage)?
+                        .wake_started_application(&pending.instance_alias);
+                }
+                Ok(())
+            });
         let released = self.release_host_key(&key);
         ran.and(released)
     }
@@ -465,7 +509,10 @@ impl HostShared {
     /// ended, and a queued claim on the device stays queued. A failure of the startup run is
     /// recorded as any startup package's (`runtime.failed` under the member and the causation
     /// id) and returned; a Runtime-level one is the error. Afterwards the key must still
-    /// validate: a key the startup run lost is the run's failure.
+    /// validate: a key the startup run lost is the run's failure. Workflow #479 IOS-ENTRY
+    /// (0.12.119): an iOS handset alone on its device runs its startup package so too, and
+    /// (SWITCH-LONE, 0.12.146) any instance alone that declares one
+    /// (`HostShared::switches_before_run`); every other instance alone is refused.
     pub(super) fn run_startup_package_on_borrowed_key(
         &self,
         token: &LeaseToken,
@@ -476,7 +523,7 @@ impl HostShared {
         need: super::switch::RunNeed,
     ) -> RuntimeHostResult<Result<OperationSuccess, RuntimeHostError>> {
         let member = token.instance_id();
-        if !self.in_group_of_several(member) {
+        if !self.switches_before_run(member)? {
             return Ok(Err(super::switch::member_mismatch()));
         }
         let resolved = lock(
@@ -543,14 +590,16 @@ impl HostShared {
     /// the reserve) lies after now. `Ok(Err(refusal))` otherwise: the scheduler's own refusal of
     /// the key, `startup_package_missing` for a member with no startup package, or
     /// `contained_task_deadline_unavailable` for a key with too little time left. An instance
-    /// alone on its device is refused first (`instance_mismatch`).
+    /// alone on its device is refused first (`instance_mismatch`), but an iOS handset (Workflow
+    /// #479 IOS-ENTRY, `HostShared::switches_before_run`) and an instance alone that declares a
+    /// startup package (SWITCH-LONE).
     pub(super) fn borrowed_key_admits(
         &self,
         token: &LeaseToken,
         connection_id: ConnectionId,
         need: super::switch::RunNeed,
     ) -> RuntimeHostResult<Result<(), RuntimeHostError>> {
-        if !self.in_group_of_several(token.instance_id()) {
+        if !self.switches_before_run(token.instance_id())? {
             return Ok(Err(super::switch::member_mismatch()));
         }
         let now = self.monotonic_ms()?;
@@ -563,7 +612,7 @@ impl HostShared {
             )
             .naming_lease(token.lease_id())));
         }
-        let Some(request) = self.startup_packages()?.get(&token.instance_id()).cloned() else {
+        let Some(request) = self.startup_package(token.instance_id())? else {
             return Ok(Err(startup_package_not_configured()));
         };
         let needed_ms = match need {
@@ -593,6 +642,19 @@ impl HostShared {
         Ok(Ok(()))
     }
 
+    /// #503 UPD-START: whether `task_request`'s package is the startup package the configuration
+    /// registers for `instance_id` ([`same_package_location`]). An instance without one has none,
+    /// and a copy of the package at another location is not it.
+    pub(super) fn runs_own_startup_package(
+        &self,
+        instance_id: InstanceId,
+        task_request: &ContainedTaskRequest,
+    ) -> RuntimeHostResult<bool> {
+        Ok(self.startup_package(instance_id)?.is_some_and(|startup| {
+            same_package_location(startup.package_path(), task_request.package_path())
+        }))
+    }
+
     /// Records the scheduling intent under `links` (a fresh causation id) and returns the
     /// package to run; `None` when the instance has no startup package configured.
     pub(super) fn prepare_startup_package(
@@ -601,10 +663,7 @@ impl HostShared {
         links: EventLinksDraft,
         control_request_id: RequestId,
     ) -> Result<Option<PendingStartupPackage>, RequestFailure> {
-        if !self
-            .startup_packages()?
-            .contains_key(&resolved.instance_id())
-        {
+        if !self.has_startup_package(resolved.instance_id())? {
             return Ok(None);
         }
         let causation_id = self
@@ -625,7 +684,7 @@ impl HostShared {
         causation_id: actingcommand_contract::IssuedCausationId,
     ) -> Result<Option<PendingStartupPackage>, RequestFailure> {
         let instance_id = resolved.instance_id();
-        let Some(request) = self.startup_packages()?.get(&instance_id) else {
+        let Some(request) = self.startup_package(instance_id)? else {
             return Ok(None);
         };
         self.append_event(
@@ -643,7 +702,7 @@ impl HostShared {
         Ok(Some(PendingStartupPackage {
             instance_id,
             instance_alias: resolved.instance_alias.clone(),
-            request: request.clone(),
+            request,
             causation_id,
             control_request_id,
             run: HostPackageRun::StartupPackage,

@@ -6,7 +6,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `agent_response_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: agent response invalid. |
+| `agent_response_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): RuntimeClient::record_agent_response, which checked the response before sending it, is retired with its… |
 | `client_channel_refused` | error | none | 0.12.0 | active | pending | written | From #389 U-6 on, the runtime client's own check for a Lab-only session (resource authoring, runtime debug) refused a client whose channel is not lab; channel… |
 | `client_channel_unsupported` | warning | none | 0.12.0 | active | pending | written | The Runtime closed the connection on BindChannel without a receipt: an actingd built before #389 U-2. |
 | `forward_projection_config_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: forward projection config invalid. |

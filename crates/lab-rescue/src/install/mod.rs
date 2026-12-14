@@ -13,8 +13,9 @@
 //! process exiting by the top outcome's category. The outcome is one of the family's folded codes
 //! (ruling 54): `install_command_done`, `install_caveat_noted` or `install_command_refused`, its
 //! `operation` the command; a step that fails after a change on disk is
-//! `install_operation_interrupted`. Nothing here deletes anything: replaced and abandoned files
-//! are renamed aside and kept.
+//! `install_operation_interrupted`. Replaced and abandoned files are renamed aside and kept; only
+//! the `prune` step that ends an update that succeeded (#503 INST-KEEP, `keep`) removes the
+//! oldest kept builds and renamed program files beyond their limits.
 //!
 //! Workflow #434 LAB-3 (`contracts/lab-two-entries.md` §5 to §7): this module moved from
 //! `apps/actingctl` unchanged. The Lab's rescue module runs the same commands with
@@ -35,7 +36,17 @@ pub(crate) mod hold;
 pub(crate) mod host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
+// Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
+// restart: its dry run, its step `apply_change` and the undo's refusal after it (Workflow #513
+// B1-3b: and its `instance remove`'s).
+pub(crate) mod instance_change;
+// Workflow #479 INST-H: the rescue module's `instance device`, its candidate.
+pub(crate) mod instance_device;
+// Workflow #513 B1-3b: the rescue module's `instance remove`, its candidate.
+pub(crate) mod instance_remove;
 pub(crate) mod journal;
+// #503 INST-KEEP: the `prune` step that ends an update that succeeded.
+pub(crate) mod keep;
 pub(crate) mod launch;
 pub(crate) mod lock;
 pub(crate) mod manifest;
@@ -52,8 +63,14 @@ pub(crate) mod plan;
 pub(crate) mod postcheck;
 pub(crate) mod programs;
 pub(crate) mod release;
+// Workflow #429 RB-1: the plan's check that the target names every subsystem the schedules a start
+// of it would read require.
+pub(crate) mod requires;
 pub(crate) mod runtime;
 pub(crate) mod state;
+// #503 INST-DISK: the state disk held to the soft line before an operation that stops the Runtime
+// and starts it again.
+pub(crate) mod state_disk;
 pub(crate) mod status;
 pub(crate) mod undo;
 pub(crate) mod update;
@@ -82,10 +99,8 @@ mod gate_r15a_ui_edges;
 // Test-only: Workflow #429 R-0b, this build's `runtime-client` floor against consoles at 2, 3, 4.
 #[cfg(test)]
 mod gate_429_r0b_pairing;
-// Test-only: Workflow #429 R-15b, the release reader's UI side (A.4 b) and the registry of the
-// contract's codes and words.
-#[cfg(test)]
-mod gate_r15b_registry;
+// Test-only: Workflow #429 R-15b, the release reader's UI side (A.4 b). Its registry test of the
+// contract's codes and words left with the A/B layout (Workflow #429 AB-1, 0.12.78).
 #[cfg(test)]
 mod gate_r15b_release;
 // Test-only: Workflow #434 LAB-3, the register's named tests of the rescue module and the
@@ -101,6 +116,10 @@ mod gate_421_inst5;
 // instance again, and the start after a cold add.
 #[cfg(test)]
 mod gate_453_s3;
+// Test-only: Workflow #479 INST-H, the rescue module's `instance add --handset ios` and `instance
+// device` with the private binding file put in place beside the configuration.
+#[cfg(test)]
+mod gate_479_inst_h;
 // Test-only: Workflow #434 LAB-5G6, the register's named test of a running MCP server under a
 // deploy.
 #[cfg(test)]
@@ -139,6 +158,23 @@ mod gate_451_loadp;
 // round 3, the revision of version 2).
 #[cfg(test)]
 mod gate_455_gr1;
+// Test-only: Workflow #455 RR1, the rescue module's `place` of a bundle's root file
+// `goal-tables.json` and the `package` revision 28 a bundle that carries it declares.
+#[cfg(test)]
+mod gate_455_rr1;
+// Test-only: Workflow #477 PC-1, the rescue module's `place` of a bundle's root file
+// `pack-catalog.json`, of one wrong in its business part, and of a game root that still holds
+// `ui.json`.
+#[cfg(test)]
+mod gate_477_pc1;
+// Test-only: #503 SPC-1, the rescue module's `place` refuses in its plan a bundle whose rule,
+// held or not, names an outcome key its pack does not declare.
+#[cfg(test)]
+mod gate_503_spc1;
+// Test-only: Workflow #482 K1-C, the rescue module's `place` refuses in its plan a bundle whose
+// rule's `feedback_stop` names a key its pack's mapping declares uncertain.
+#[cfg(test)]
+mod gate_482_k1c;
 // Test-only: Workflow #463 V1, the `package` revision 14 a bundle whose packages declare variables
 // (and, fix round 3, one that carries `goals.json` version 2) declares, at the installer's edge,
 // and this build's declaration of it.
@@ -152,6 +188,18 @@ mod gate_451_place_pkg;
 // keeps the CLI's envelope.
 #[cfg(test)]
 mod gate_434_lab6s2b1;
+// Test-only: #480 PG-2c, every pause of the rescue module's hold is a tool's hold, `quiet_or_lift`.
+#[cfg(test)]
+mod gate_480_pg2c;
+// Test-only: #480 PG-2d, an instance's addition whose added instance's pause stands names no pause
+// by hand (PG-2c's leftover test).
+#[cfg(test)]
+mod gate_480_pg2d;
+// Test-only: #480 PG-2e, `runtime-client` `min` 12 ([12, 13] with revision 13): the update from
+// 0.12.74 and the way back to 0.12.74 and 0.12.73 pass, a build whose tools end at 11 is refused
+// (register §1.485).
+#[cfg(test)]
+mod gate_480_pg2e;
 // Test-only: Workflow #453 S5 and S6, the rescue module's `place` with no instance bound to the
 // bundle's game, and while the Runtime is stopped.
 #[cfg(test)]
@@ -176,6 +224,65 @@ mod gate_453_s4;
 // Test-only: Workflow #453 S9, the rescue row `vision place` on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s9;
+// Test-only: Workflow #463 S3-1, the packages the plan of `place` says enter or leave scheduling.
+#[cfg(test)]
+mod gate_463_s31;
+// Test-only: Workflow #463 S3-2, the authorization a placement names and the packages it enables.
+#[cfg(test)]
+mod gate_463_s32;
+// Test-only: Workflow #463 S3-18, the packages the undo of a placement makes enter or leave
+// scheduling.
+#[cfg(test)]
+mod gate_463_s318;
+// Test-only: Workflow #453 S5b, the composition check after a placement expects the rules digest
+// the placed root composes.
+#[cfg(test)]
+mod gate_453_s5b;
+// Test-only: C3 (the coordinator's ruling of 12-08 on the Lab's gaps), the release of a placement's
+// own hold waits for a busy instance and, past its wait, leaves the release owed for `op resume`.
+#[cfg(test)]
+mod gate_place_unpause;
+// Test-only: Workflow #429 RB-1, the plan refuses a target that does not name a subsystem the
+// schedules a start of it would read require.
+#[cfg(test)]
+mod gate_429_rb1;
+// Test-only: Workflow #503 SD-1, the close step asks again after a settling answer, within its
+// wait, and fails at once on any other refusal.
+#[cfg(test)]
+mod gate_503_sd1;
+// Test-only: Workflow #513 B1-2, the rescue module's `instance add` applied by a running Runtime
+// without a restart, its way back to the restart, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_2;
+// Test-only: Workflow #513 B1-H2, the rescue module's `instance add --handset android` applied by a
+// running Runtime with its binding file swapped in first, its ways back, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_h2;
+// Test-only: Workflow #513 B1-3b, the rescue module's `instance remove` applied by a running Runtime
+// without a restart: its refusals, its hold of one instance, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_3b;
+// Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
+// Android handset in a device group: the first member without a restart, every other on the
+// restart path, `op resume` and `undo` between its two swaps.
+#[cfg(test)]
+mod gate_437_ag2;
+// Test-only: #503 INST-DISK, every operation that stops the Runtime and starts it again, and the
+// plan of such an update or rollback, refuses a state disk below the soft line before anything.
+#[cfg(test)]
+mod gate_503_inst_disk;
+// Test-only: #503 INST-KEEP, the `prune` step that ends an update that succeeded: the kept builds
+// and the renamed program files beyond their limits, and nothing else.
+#[cfg(test)]
+mod gate_503_inst_keep;
+// Test-only: the coordinator's ruling of 12-08 on the Lab's gaps, second slice: `place --check`
+// (C2) and the plan's judgement of the variables of the packs (D2).
+#[cfg(test)]
+mod gate_place_check;
+// Test-only: INSTALL-BUSY, a release of a hold asks every instance and names each one it could not
+// hand back by its own code; a running short-lived helper is renamed aside, never refused.
+#[cfg(test)]
+mod gate_install_busy;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.
@@ -481,7 +588,9 @@ pub(crate) static RESUME_FLAGS: FlagLists = FlagLists {
 /// `install resume --root <root> --operation <id>`: continues the unfinished operation from its
 /// journal; each step's postcondition is checked on disk first. An operation whose end (or its
 /// undo's) is in its journal while `current.json` still names it (a crash before the rename,
-/// review S1 F5) only has `current.json` retired and answers the end it recorded.
+/// review S1 F5) only has `current.json` retired and answers the end it recorded (Workflow #463
+/// S3-18 fix round 1: of the undo of a `pack_place` operation, with the `schedule_changes` its
+/// undo record holds and their warnings).
 fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
     let flags = Flags::parse_by(words, &RESUME_FLAGS)?;
     let paths = resolve_root(&flags)?;
@@ -496,8 +605,22 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
     }
     let operation = Operation::load(host, &paths, operation_id, InstallLocation::Resume)?;
     if operation.ended() {
+        // Workflow #463 S3-18 fix round 1: an undo of a placement that ended its steps answers
+        // the lists its record holds and their warnings, as the undo itself answered them.
+        let scheduling = if operation.journal().kind == OperationKind::PackPlace
+            && operation.journal().undo.is_some()
+        {
+            place::undone(&operation)
+        } else {
+            None
+        };
         let ended = operation.retire_ended()?;
-        return Ok(resumed(operation_id, Answer::new(ended)));
+        let answer = match &scheduling {
+            Some(undone) => Answer::new(plan::with_notes(ended, &undone.notes()))
+                .with("schedule_changes", undone.value())?,
+            None => Answer::new(ended),
+        };
+        return Ok(resumed(operation_id, answer));
     }
     if operation.journal().finished() || operation.journal().undo.is_some() {
         return Err(unusable("--operation"));

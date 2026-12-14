@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::emulator_autostart::AutomaticStartHold;
+use super::host_claims::HostClaimWork;
 use super::lease::HostClaim;
 use super::policy_dispatch::scheduling_resume_selfcheck;
 use super::recovery_ladder::PendingRecoveryLadder;
@@ -15,12 +17,75 @@ use actingcommand_scheduler::codes::SchedulerCode;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LeaseDeviceEnd {
     Keep,
+    /// Workflow #461: a holder's own end of its lease through `end_lease_ordered` (a client's
+    /// disconnect, a backend failure's end, as a failed input's), whose caller closes, once the
+    /// lease has ended, a session whose close the lapsed lease refused
+    /// (`close_expired_lease_session_guarded`). Otherwise as `Keep`. Workflow #475: so a
+    /// pre-emption's end and its hand-over (`perform_transfer`), and a failed run's hand-over of
+    /// its key to its ladder (`hand_off_to_ladder`), which then hand the device to no one.
+    HolderEnd,
     Expiry,
+    /// #503 HALT-1: a holder's explicit release of its held lease (`release_lease`,
+    /// `release_lease_to_claim`), after its validation. As `Keep`, except that a close the lapsed
+    /// lease refuses (`expiry_close_refused`; the lease lapsed between the validation and the
+    /// close) is recorded once, fences the instance and is owed (`fence_expired_lease_close`), and
+    /// the release answers a refusal of its own that is not fatal (`lapsed_key_refusal`): the
+    /// lease's end (the holder's clean-up, or the sweep's expiry) makes the close.
+    Release,
+}
+
+/// #503 HALT-1 (#475's model): the refusal of its own, not fatal, that a caller answers when a
+/// close it made at `operation` under `token`'s key was refused by the key's lapsed lease, and
+/// that refusal was recorded, fenced and owed (`fence_expired_close_of`): the scheduler's
+/// `lease_expired` naming the key's lease, as a lapsed key at a later step is refused.
+pub(super) fn lapsed_key_refusal(operation: HostLocation, token: &LeaseToken) -> RuntimeHostError {
+    RuntimeHostError::scheduler(operation, &SchedulerError::LeaseExpired)
+        .naming_lease(token.lease_id())
+}
+
+/// #503 HALT-1: how a connection preparation's close under its lease went
+/// ([`HostShared::close_preparation_session`]).
+enum PreparationClose {
+    /// The close ran, or there was nothing to close: its result.
+    Ran(Result<(), ExecutionKernelError>),
+    /// The held key's lapsed lease refused it before it began: recorded once, the instance fenced
+    /// and the close owed; the preparation's refusal of its own.
+    Lapsed(RuntimeHostError),
 }
 
 enum ResourceCloseTarget {
     Session,
     ApplicationBackends,
+}
+
+/// #480 PG-1 fix round 2 (the review's sequence 2, to its end): how the preparation of the
+/// watch's recognition on its autostart claim's key (`prepare_recognized_instance`) ended.
+pub(super) enum RecognitionPreparation {
+    /// It ran: the ladder a failed preparation admitted, which the caller's release hands the
+    /// key to (H-1, P1).
+    Ran(Option<Box<PendingRecoveryLadder>>),
+    /// `automatic_start_hold`, asked once the claim had the instance's admission guard, held it:
+    /// nothing was read, bound, prepared or recorded.
+    Held(AutomaticStartHold),
+}
+
+/// #480 PG-2c fix round 1: how a close of an instance's retained session went
+/// ([`HostShared::close_retained_instance_with`]).
+pub(super) enum RetainedClose {
+    /// The close ran, or there was nothing to close: its result.
+    Ran(Result<(), ExecutionKernelError>),
+    /// Its dedicated close lease was refused (another member's entry ahead, the takeover cooldown,
+    /// a holder), a failure that is not fatal: nothing was closed and nothing was written to the
+    /// ledger.
+    LeaseRefused(RuntimeHostError),
+}
+
+/// #480 PG-2c fix round 1: a dedicated lease of the Runtime granted (its token, its connection and
+/// the grant's request id), or refused by the scheduler's preparation
+/// ([`HostShared::try_grant_dedicated_instance_lease`]).
+enum DedicatedGrant {
+    Granted(LeaseToken, ConnectionId, RequestId),
+    Refused(RuntimeHostError),
 }
 
 impl HostShared {
@@ -35,12 +100,33 @@ impl HostShared {
         end: LeaseDeviceEnd,
     ) -> Result<(), RequestFailure> {
         let instance_id = token.instance_id();
+        // LEASE-GONE fix round 1 (the coordinator's revision, V5): a holder's own end of a lease
+        // the scheduler no longer holds does nothing. That lease's own end (the sweep's expiry, a
+        // release, a hand-over) already did what the device needed, and the session, the
+        // instance's (Workflow #191 H), may be a new holder's now: its input frames are that
+        // holder's, and a close of a session that must close is refused and left as ISO-5a B18
+        // leaves it (`close_lease_ended`). A run whose lease the sweep took past its deadline plus
+        // its end grace reaches this through its settlement's clean-up under its old token.
+        if end == LeaseDeviceEnd::HolderEnd
+            && !lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
+                .active_tokens()
+                .into_iter()
+                .any(|active| active == *token)
+        {
+            return Ok(());
+        }
         // ISO-5a (#419, ISO-M row B02): an expiry that meets a write still in flight on the
         // lease (an input writes without the admission guard) closes nothing under that write.
         // The scheduler defers the expiry under the step (`cleanup_token_guarded`), and a later
         // sweep tick ends the lease once the write returned: no close is refused, nothing is
-        // recorded per tick, and nothing stops.
-        if end == LeaseDeviceEnd::Expiry && self.lease_step_active(token)? {
+        // recorded per tick, and nothing stops. Workflow #475 (the review of #461's fix): a
+        // holder's own end gives way too, defensively. `begin_resource_close` asks the lease's
+        // time before the step in flight, so its close under a lapsed lease with a write still in
+        // flight would be taken for a refused close and owed under that write; no path reaches it
+        // today (a connection's requests are answered one at a time).
+        if matches!(end, LeaseDeviceEnd::Expiry | LeaseDeviceEnd::HolderEnd)
+            && self.lease_step_active(token)?
+        {
             return Ok(());
         }
         let needs_close = self
@@ -314,9 +400,29 @@ impl HostShared {
                 {
                     return self.fence_lapsed_lease_close(token, failure, links);
                 }
-                // Workflow #458: any other lease's expiry whose close its lapsed lease refused.
-                if end == LeaseDeviceEnd::Expiry && self.expiry_close_refused(&failure.error) {
-                    return self.fence_expired_lease_close(token, failure, links);
+                // Workflow #458: any other lease's expiry whose close its lapsed lease refused;
+                // Workflow #461: so a holder's own end of its lapsed lease (a client's disconnect,
+                // a backend failure's end), before the sweep met it.
+                if matches!(end, LeaseDeviceEnd::HolderEnd | LeaseDeviceEnd::Expiry)
+                    && self.expiry_close_refused(&failure.error)
+                {
+                    return self
+                        .fence_expired_lease_close(token, *failure.error, links)
+                        .map_err(RequestFailure::poison_without_terminal);
+                }
+                // #503 HALT-1: an explicit release whose lease lapsed after its validation. The
+                // refusal is fenced and owed as above; the release ends nothing and answers a
+                // refusal of its own that is not fatal, as a release that met the lapse at its
+                // validation is refused, and the lease's end (its holder's clean-up or the sweep's
+                // expiry) makes the close. Until 0.12.86 it was returned as a poison.
+                if end == LeaseDeviceEnd::Release && self.expiry_close_refused(&failure.error) {
+                    self.fence_expired_lease_close(token, *failure.error, links)
+                        .map_err(RequestFailure::poison_without_terminal)?;
+                    return Err(RequestFailure::request(
+                        lapsed_key_refusal(HostLocation::CloseExecutionSession, token),
+                        RuntimeReceiptState::Denied,
+                        None,
+                    ));
                 }
                 // ISO-5a (#419, ISO-M row B18): a holder's own end that finds its lease already
                 // ended has nothing of it to close.
@@ -361,7 +467,11 @@ impl HostShared {
     /// `begin_resource_close` answered `lease_expired`) or is already gone (`lease_missing`,
     /// `lease_mismatch`: the sweep expired it after the run's end grace), met before any close was
     /// attempted. Any other lease's refusal, an ordinary client lease's included, keeps its
-    /// fatality as before C-43.
+    /// fatality as before C-43. LEASE-GONE fix round 1 (the coordinator's revision, V2): not the end
+    /// phase of a run that ended otherwise than at its deadline with its lease already lapsed
+    /// (`RunEndPhase::lapsed_before`): that lease lapsed before its end began, so its closes are
+    /// #461's and #475's (`expiry_close_refused`), owed in `expired_lease_closes`, as before
+    /// LEASE-GONE gave such an end its phase.
     fn close_lease_lapsed(
         &self,
         token: &LeaseToken,
@@ -374,7 +484,9 @@ impl HostShared {
         {
             return Ok(false);
         }
-        Ok(self.run_end_phase_of_lease(token.lease_id())?.is_some())
+        Ok(self
+            .run_end_phase_of_lease(token.lease_id())?
+            .is_some_and(|phase| !phase.lapsed_before))
     }
 
     /// ISO-5a (#419, ISO-M row B18): whether `error` is the refusal of a lease end's resource
@@ -447,8 +559,10 @@ impl HostShared {
             )
             .map_err(RequestFailure::poison_without_terminal)?;
         }
+        // Workflow #437 G1: a refused close fences as an unconfirmed one, but leaves the session to
+        // the close that follows.
         match self
-            .settle_unconfirmed_resources(&error, Some(instance_id), links)
+            .settle_refused_close(&error, Some(instance_id), links)
             .map_err(RequestFailure::poison_without_terminal)?
         {
             UnconfirmedResources::Fenced(_) => Ok(()),
@@ -463,8 +577,13 @@ impl HostShared {
     /// `lease_expired`). The lease sweep and an acquire that meets a due lease end only a lease
     /// whose time is over, so a close they must make (a session that needs it, an instance outside
     /// the multi-Nemu gate, a member of a device group of several) is refused so every time. Not
-    /// during shutdown, as A64's fence is not.
-    fn expiry_close_refused(&self, error: &RuntimeHostError) -> bool {
+    /// during shutdown, as A64's fence is not. Workflow #461: the same refusal met before the sweep
+    /// ended the lapsed lease, by a holder's own end of it (`LeaseDeviceEnd::HolderEnd`) and by the
+    /// close a failed input makes under its own lease (`finish_input_failure`). Workflow #475: and
+    /// by the closes made under a held key between its validation and its end: an application
+    /// command's preparation (`control_application_of`), a backend switch's
+    /// (`close_switch_session`) and a member switch's (`stop_member_application`).
+    pub(super) fn expiry_close_refused(&self, error: &RuntimeHostError) -> bool {
         self.refused_close_isolates()
             && !self.fatal.is_shutdown_requested()
             && error.operation() == HostLocation::BeginDestructiveResourceClose.as_str()
@@ -478,20 +597,39 @@ impl HostShared {
     /// the lease; its stage is the session close), the instance is fenced by it, the close is owed
     /// (`expired_lease_closes`) and the lease end goes on. Once the lease has ended, still under
     /// the instance's admission guard, `close_expired_lease_session_guarded` closes the session.
-    /// Where no fence may take the instance the lease end fails as before.
+    /// Where no fence may take the instance the lease end fails as before. Workflow #461: so for
+    /// the refusal `error` met by a holder's own end of the lapsed lease, and by a failed input's
+    /// close under it (`finish_input_failure`), whose own lease end, met again by the refusal, then
+    /// records nothing more.
     fn fence_expired_lease_close(
         &self,
         token: &LeaseToken,
-        failure: RequestFailure,
+        error: RuntimeHostError,
         links: EventLinksDraft,
-    ) -> Result<(), RequestFailure> {
+    ) -> RuntimeHostResult<()> {
+        self.fence_expired_close_of(token, token.instance_id(), error, links)
+    }
+
+    /// Workflow #475: [`Self::fence_expired_lease_close`] for the session of `instance_id`, whose
+    /// close under `token`'s lapsed lease was refused (`error`): the token's own instance, or
+    /// (Workflow #437 MAPP-2a) another member of its device group whose session a switch closes
+    /// under the key. That instance is fenced, the refusal recorded once per lease and instance,
+    /// and its close owed until `token`'s lease has ended (`close_expired_lease_session_guarded`).
+    pub(super) fn fence_expired_close_of(
+        &self,
+        token: &LeaseToken,
+        instance_id: InstanceId,
+        error: RuntimeHostError,
+        links: EventLinksDraft,
+    ) -> RuntimeHostResult<()> {
         let newly = lock(
             &self.expired_lease_closes,
             HostLocation::FenceInstanceResources,
         )?
-        .insert(token.lease_id());
-        self.fence_refused_close(token.instance_id(), *failure.error, links, newly)
-            .map_err(RequestFailure::poison_without_terminal)
+        .entry(token.lease_id())
+        .or_default()
+        .insert(instance_id);
+        self.fence_refused_close(instance_id, error, links, newly)
     }
 
     /// Workflows #456 and #458: a close of `instance_id`'s session that was refused before it
@@ -526,7 +664,8 @@ impl HostShared {
                 None,
             )?;
         }
-        match self.settle_unconfirmed_resources(&error, Some(instance_id), links)? {
+        // Workflow #437 G1: as at `fence_lapsed_lease_close`.
+        match self.settle_refused_close(&error, Some(instance_id), links)? {
             UnconfirmedResources::Fenced(_) => Ok(()),
             UnconfirmedResources::Confirmed | UnconfirmedResources::Retained => {
                 Err(error.into_fatal())
@@ -535,7 +674,9 @@ impl HostShared {
     }
 
     /// Workflow #458: the session the close at `token`'s expiry left open because it met the
-    /// lapsed lease (`fence_expired_lease_close`), closed once the lease has ended. The caller
+    /// lapsed lease (`fence_expired_lease_close`; Workflow #461: or the close at a holder's own end
+    /// of the lapsed lease, or a failed input's close under it), closed once the lease has ended,
+    /// whichever end ended it (the expiry, a disconnect, a backend failure's end). The caller
     /// holds the instance's admission guard. Nothing is closed when no close is owed, during
     /// shutdown (the Host close's second pass closes it), or when a holder took the instance's key
     /// on (the session is its, and its lease end or its preparation closes it). The expiry handed
@@ -548,67 +689,80 @@ impl HostShared {
     /// own paths: a preparation (the fence's recovery ladder, its recheck, a person's self-check or
     /// resume), which closes a kept session before it opens. A failed close is recorded, and an
     /// unconfirmed one settled, by the close path; a fatal failure (the Runtime's own) is returned.
+    /// Workflow #475: every session the lease owes is closed so, the lease's own instance's or
+    /// another member's of its device group (`fence_expired_close_of`); the entry is taken once,
+    /// so no owed close is made twice and none is left behind by the lease's end. Fix round 1:
+    /// only a holder of the owed instance's own key takes its session over (the session is the
+    /// instance's, Workflow #191 H, and that holder's lease end or preparation closes it). A
+    /// device that a lease of another member holds (no path reaches it today: the owing lease's
+    /// end hands the device to no one, under the guard) passes nothing over silently: the close
+    /// is tried, the session close ahead refuses the held device (`lease_busy`, not fatal), and
+    /// that refusal is recorded once below and leaves the session to the fenced member's own
+    /// paths, as every refusal of that close does.
     pub(super) fn close_expired_lease_session_guarded(
         &self,
         token: &LeaseToken,
         admission: &MutexGuard<'_, ()>,
     ) -> RuntimeHostResult<()> {
-        if !lock(
+        let Some(owed) = lock(
             &self.expired_lease_closes,
             HostLocation::FenceInstanceResources,
         )?
-        .remove(&token.lease_id())
-        {
+        .remove(&token.lease_id()) else {
             return Ok(());
-        }
-        let instance_id = token.instance_id();
-        if self.fatal.is_shutdown_requested()
-            || lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
-                .active_lease(instance_id)
-                .is_some()
-        {
-            return Ok(());
-        }
-        let links = EventLinksDraft::default()
-            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
-        match self.close_session_ahead_while_guarded(instance_id, links.clone(), admission) {
-            Ok(_) => Ok(()),
-            Err(mut refused) if !refused.is_fatal() => {
-                refused.lifecycle.instance_id = Some(instance_id);
-                self.append_lifecycle_failure(
-                    RuntimeLifecycleFailureStage::SessionClose,
-                    RuntimeLifecycleFailure::Host(&refused),
-                    links,
-                    None,
-                )
+        };
+        for instance_id in owed {
+            if self.fatal.is_shutdown_requested()
+                || lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
+                    .active_lease(instance_id)
+                    .is_some_and(|active| active.token().instance_id() == instance_id)
+            {
+                continue;
             }
-            Err(error) => Err(error),
+            let links = EventLinksDraft::default()
+                .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+            match self.close_session_ahead_while_guarded(instance_id, links.clone(), admission) {
+                Ok(_) => {}
+                Err(mut refused) if !refused.is_fatal() => {
+                    refused.lifecycle.instance_id = Some(instance_id);
+                    self.append_lifecycle_failure(
+                        RuntimeLifecycleFailureStage::SessionClose,
+                        RuntimeLifecycleFailure::Host(&refused),
+                        links,
+                        None,
+                    )?;
+                }
+                Err(error) => return Err(error),
+            }
         }
+        Ok(())
     }
 
     /// Workflow #458: whether `token` ended at its expiry with its session's close owed
-    /// (`fence_expired_lease_close`). Such a lease end hands the device to no one, an instance
-    /// alone on its device as a member of several (fix round 1: handed on, the key went to a
-    /// claim of the same instance with the session open, and that transfer's own close met the
-    /// lapsed lease again), and the session is closed under a session close ahead before any
-    /// waiting claim is granted (`close_expired_lease_session_guarded`).
+    /// (`fence_expired_lease_close`; Workflow #461: or at a holder's own end, a disconnect or a
+    /// backend failure's end, or after a failed input). Such a lease end hands the device to no
+    /// one, an instance alone on its device as a member of several (fix round 1: handed on, the
+    /// key went to a claim of the same instance with the session open, and that transfer's own
+    /// close met the lapsed lease again), and the session is closed under a session close ahead
+    /// before any waiting claim is granted (`close_expired_lease_session_guarded`).
     pub(super) fn expired_close_owed(&self, token: &LeaseToken) -> RuntimeHostResult<bool> {
         Ok(lock(
             &self.expired_lease_closes,
             HostLocation::FenceInstanceResources,
         )?
-        .contains(&token.lease_id()))
+        .contains_key(&token.lease_id()))
     }
 
-    /// Workflows #456 and #458, test only: whether a refused close isolates its instance. A test
-    /// turns it off (`RuntimeHost::close_isolates_off_for_test`), and then nothing of the two
-    /// slices applies: the refusals end the Runtime as before.
+    /// Workflows #456, #458, #461 and #475, test only: whether a refused close isolates its
+    /// instance. A test turns it off (`RuntimeHost::close_isolates_off_for_test`), and then
+    /// nothing of the slices applies: the refusals end the Runtime as before.
     #[cfg(test)]
     fn refused_close_isolates(&self) -> bool {
         !self.close_isolates_off_for_test.load(Ordering::Acquire)
     }
 
-    /// Workflows #456 and #458: a refused close of one instance's session isolates that instance.
+    /// Workflows #456, #458, #461 and #475: a refused close of one instance's session isolates
+    /// that instance.
     #[cfg(not(test))]
     fn refused_close_isolates(&self) -> bool {
         true
@@ -788,7 +942,9 @@ impl HostShared {
     /// place, with the token its own grant gives it; in a cooldown the claim waits for the
     /// cooldown's end, as before. Nothing is taken when the member has no session. A failed close
     /// is returned as the close path recorded (and, unconfirmed, settled) it; an unconfirmed close
-    /// keeps its lease, as every dedicated close lease is kept then.
+    /// keeps its lease, as every dedicated close lease is kept then. Workflow #456 (0.12.110): so
+    /// is the close after a capture failure of an instance that holds no lease of its own, alone on
+    /// its device or a member (`finish_capture_failure_while_guarded`).
     fn close_session_ahead_while_guarded(
         &self,
         instance_id: InstanceId,
@@ -934,6 +1090,19 @@ impl HostShared {
             self.record_owner_resource_close()?;
             return Ok(Ok(()));
         }
+        // Workflow #475, test only: a test's hook runs once here, before the close asks its write
+        // authority, as a device call that outlasts the lease lets it lapse there.
+        #[cfg(test)]
+        {
+            let hook = lock(
+                &self.resource_close_hook_for_test,
+                HostLocation::BeginDestructiveResourceClose,
+            )?
+            .take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
         let witness = Arc::new(
             lock(&self.scheduler, HostLocation::BeginDestructiveResourceClose)?
                 .begin_resource_close(token, connection_id, self.monotonic_ms()?)
@@ -1029,34 +1198,135 @@ impl HostShared {
     /// `connection_value`: a resource-close-only lease (`prepare_resource_close`: a waiting entry
     /// the scheduling pause does not hold back is `TransferNotSafe`, Workflow #369 §5.1),
     /// granted with `CapacityUse::Drain`. `kind` names its holder (Workflow #369 Q-2; review
-    /// L2). The caller holds the instance admission guard. Returns the token, its connection
-    /// and the grant's request id.
+    /// L2). #480 PG-1 fix round 1 (item 3): while an automatic start of the instance is held
+    /// (`automatic_start_hold`: a scheduling pause, its own or the global one), its own queued
+    /// autostart claim, which ends at its grant without a Start, neither refuses the lease nor is
+    /// jumped by it (`AutostartEndsAtGrant`); it is granted after the lease, in its place. Fix
+    /// round 2: so for every caller, the resource-close lease of
+    /// `close_retained_instance_while_guarded` (a pause's hand-back outside the multi-Nemu gate
+    /// among them) and the daemon start's preparation of a physical instance
+    /// (`ClaimKind::DaemonStartPreparation`, `prepare_physical_instance_on_start`). #480 PG-2b:
+    /// with `hand_back`, the lease is the close lease of the instance's own pause handing its
+    /// device back (`close_retained_instance_with`, whose one caller with `hand_back` is
+    /// `release_paused_instance`, fix round 1); while that pause holds the
+    /// instance, the entries of the instance it holds back (its routine entries: a startup package,
+    /// a ladder's claim) are not ahead of the lease either (`PauseHandBack`): none of them can be
+    /// granted while the pause holds, they keep their place, and after the resume they are granted
+    /// as queued. Every other member's entries and every other entry of the instance count as
+    /// before; every other caller passes `false`. The caller holds the instance admission guard.
+    /// Returns the token, its connection and the grant's request id.
     pub(super) fn grant_dedicated_instance_lease(
         &self,
         instance_id: InstanceId,
         connection_value: u64,
         kind: ClaimKind,
+        hand_back: bool,
     ) -> RuntimeHostResult<(LeaseToken, ConnectionId, RequestId)> {
-        self.grant_runtime_lease(
+        match self.try_grant_dedicated_instance_lease(
+            instance_id,
+            connection_value,
+            kind,
+            hand_back,
+        )? {
+            DedicatedGrant::Granted(token, connection_id, request_id) => {
+                Ok((token, connection_id, request_id))
+            }
+            DedicatedGrant::Refused(error) => Err(error),
+        }
+    }
+
+    /// [`Self::grant_dedicated_instance_lease`], telling a refusal of the scheduler's preparation
+    /// apart (#480 PG-2c fix round 1): a preparation the scheduler refused without its failure
+    /// being fatal (another member's entry ahead, the takeover cooldown, a holder, a refusing
+    /// entry of the instance) granted nothing, wrote nothing to the ledger and is `Refused`;
+    /// every other failure is the call's.
+    fn try_grant_dedicated_instance_lease(
+        &self,
+        instance_id: InstanceId,
+        connection_value: u64,
+        kind: ClaimKind,
+        hand_back: bool,
+    ) -> RuntimeHostResult<DedicatedGrant> {
+        let mut refused = false;
+        let granted = self.grant_runtime_lease(
             instance_id,
             connection_value,
             |request_id, holder_id, connection_id| {
+                // #480 PG-2c fix round 1, tests: the hand-back's close lease refused as the
+                // scheduler refuses it (`refuse_hand_back_closes_for_test`).
+                #[cfg(test)]
+                if hand_back
+                    && let Some(refusal) = lock(
+                        &self.hand_back_close_refusals_for_test,
+                        HostLocation::PrepareResourceCloseLease,
+                    )?
+                    .pop_front()
+                {
+                    refused = !refusal.projection().fatal;
+                    return Err(RuntimeHostError::scheduler(
+                        HostLocation::PrepareResourceCloseLease,
+                        &refusal,
+                    ));
+                }
                 let gate = self.routine_gate(instance_id)?;
-                lock(&self.scheduler, HostLocation::PrepareResourceCloseLease)?
-                    .prepare_dedicated_lease(
+                let autostart_ends = self.autostart_ends_at_grant(
+                    instance_id,
+                    HostLocation::PrepareResourceCloseLease,
+                )?;
+                let mut scheduler = lock(&self.scheduler, HostLocation::PrepareResourceCloseLease)?;
+                let now_monotonic_ms = self.monotonic_ms()?;
+                // A pause's hand-back closes only under that pause, which holds the instance's
+                // automatic starts too (`autostart_ends`).
+                let prepared = if hand_back && autostart_ends {
+                    scheduler.prepare_dedicated_lease(
+                        request_id,
+                        instance_id,
+                        holder_id,
+                        connection_id,
+                        kind,
+                        actingcommand_scheduler::PauseHandBack {
+                            gates: gate,
+                            member: instance_id,
+                        },
+                        now_monotonic_ms,
+                    )
+                } else if autostart_ends {
+                    scheduler.prepare_dedicated_lease(
+                        request_id,
+                        instance_id,
+                        holder_id,
+                        connection_id,
+                        kind,
+                        actingcommand_scheduler::AutostartEndsAtGrant {
+                            gates: gate,
+                            member: instance_id,
+                        },
+                        now_monotonic_ms,
+                    )
+                } else {
+                    scheduler.prepare_dedicated_lease(
                         request_id,
                         instance_id,
                         holder_id,
                         connection_id,
                         kind,
                         gate,
-                        self.monotonic_ms()?,
+                        now_monotonic_ms,
                     )
-                    .map_err(|error| {
-                        RuntimeHostError::scheduler(HostLocation::PrepareResourceCloseLease, &error)
-                    })
+                };
+                prepared.map_err(|error| {
+                    refused = !error.projection().fatal;
+                    RuntimeHostError::scheduler(HostLocation::PrepareResourceCloseLease, &error)
+                })
             },
-        )
+        );
+        match granted {
+            Ok((token, connection_id, request_id)) => {
+                Ok(DedicatedGrant::Granted(token, connection_id, request_id))
+            }
+            Err(error) if refused && !error.is_fatal() => Ok(DedicatedGrant::Refused(error)),
+            Err(error) => Err(error),
+        }
     }
 
     /// Workflow #437 MAPP-1c: the session close ahead of `instance_id`'s device
@@ -1090,7 +1360,7 @@ impl HostShared {
     /// `prepare` with the grant's request id, holder id and connection and granted with
     /// `CapacityUse::Drain` under the grant's own links. Returns the token, its connection and the
     /// grant's request id.
-    fn grant_runtime_lease(
+    pub(super) fn grant_runtime_lease(
         &self,
         instance_id: InstanceId,
         connection_value: u64,
@@ -1149,6 +1419,8 @@ impl HostShared {
 
     /// The instance admission guard excludes capture registration and business native calls.
     /// A dedicated close lease is released with `release_reason` once the close is confirmed.
+    /// No caller of this one is an instance pause's hand-back
+    /// ([`Self::close_retained_instance_with`] with `hand_back` false).
     pub(super) fn close_retained_instance_while_guarded(
         &self,
         instance_id: InstanceId,
@@ -1157,6 +1429,36 @@ impl HostShared {
         release_reason: LeaseReleaseReason,
         admission: &MutexGuard<'_, ()>,
     ) -> RuntimeHostResult<Result<(), ExecutionKernelError>> {
+        match self.close_retained_instance_with(
+            instance_id,
+            links,
+            reuse_active_lease,
+            release_reason,
+            false,
+            admission,
+        )? {
+            RetainedClose::Ran(result) => Ok(result),
+            RetainedClose::LeaseRefused(error) => Err(error),
+        }
+    }
+
+    /// [`Self::close_retained_instance_while_guarded`], with `hand_back` the caller's word that
+    /// the close is an instance pause's hand-back (#480 PG-2b fix round 1, the review's point:
+    /// said by its one caller, `release_paused_instance`, no longer read from `release_reason`):
+    /// the dedicated close lease it grants then passes the instance's own entries that pause
+    /// holds back (`grant_dedicated_instance_lease`). #480 PG-2c fix round 1: a close lease that is
+    /// refused (a holder of the instance's key when no lease may be reused, or the scheduler's
+    /// refusal of its preparation that is not fatal) is told apart from every other failure
+    /// (`RetainedClose::LeaseRefused`): nothing was closed and nothing written to the ledger.
+    pub(super) fn close_retained_instance_with(
+        &self,
+        instance_id: InstanceId,
+        links: EventLinksDraft,
+        reuse_active_lease: bool,
+        release_reason: LeaseReleaseReason,
+        hand_back: bool,
+        admission: &MutexGuard<'_, ()>,
+    ) -> RuntimeHostResult<RetainedClose> {
         if !self
             .execution()?
             .has_owned_resources(instance_id)
@@ -1164,7 +1466,7 @@ impl HostShared {
                 RuntimeHostError::execution(HostLocation::InspectRetainedSession, &error)
             })?
         {
-            return Ok(Ok(()));
+            return Ok(RetainedClose::Ran(Ok(())));
         }
         let active = lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
             .active_tokens()
@@ -1172,14 +1474,14 @@ impl HostShared {
             .find(|token| token.instance_id() == instance_id);
         let (token, connection_id, acquired) = if let Some(token) = active {
             if !reuse_active_lease {
-                return Err(RuntimeHostError::scheduler(
+                return Ok(RetainedClose::LeaseRefused(RuntimeHostError::scheduler(
                     HostLocation::AcquireResourceCloseLease,
                     &SchedulerError::Busy {
                         holder_id: token.holder_id(),
                         lease_id: token.lease_id(),
                         expires_at_monotonic_ms: token.expires_at_monotonic_ms(),
                     },
-                ));
+                )));
             }
             let connection_id = lock(&self.scheduler, HostLocation::ReadResourceCloseConnection)?
                 .connection_for_token(&token)
@@ -1188,12 +1490,16 @@ impl HostShared {
                 })?;
             (token, connection_id, false)
         } else {
-            let (token, connection_id, _) = self.grant_dedicated_instance_lease(
+            // #480 PG-2b: the close lease of an instance pause's hand-back, as its caller says.
+            match self.try_grant_dedicated_instance_lease(
                 instance_id,
                 RESOURCE_CLOSE_CONNECTION_VALUE,
                 ClaimKind::ResourceClose,
-            )?;
-            (token, connection_id, true)
+                hand_back,
+            )? {
+                DedicatedGrant::Granted(token, connection_id, _) => (token, connection_id, true),
+                DedicatedGrant::Refused(error) => return Ok(RetainedClose::LeaseRefused(error)),
+            }
         };
         let result = self
             .close_instance_resources_result(&token, connection_id, links)
@@ -1214,7 +1520,7 @@ impl HostShared {
         if acquired && confirmed {
             self.cleanup_token_inner(&token, connection_id, release_reason, None, Some(admission))?;
         }
-        Ok(result)
+        Ok(RetainedClose::Ran(result))
     }
 
     pub(super) fn finish_input_failure(
@@ -1242,8 +1548,23 @@ impl HostShared {
             let _admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
             self.finish_destructive_input(step, connection_id)
                 .map_err(|failure| *failure.error)?;
-            self.close_instance_resources_result(token, connection_id, links.clone())
-                .map_err(|failure| *failure.error)
+            match self.close_instance_resources_result(token, connection_id, links.clone()) {
+                Ok(closed) => Ok(closed),
+                // Workflow #461 (`contracts/read-session-resource-close.md`): the input's lease
+                // lapsed while the input was under way, and the lapsed lease refused this close
+                // before it began (`expiry_close_refused`). Nothing was closed. As at the lease's
+                // expiry (#458), the refusal is recorded once, it fences this instance only and
+                // the close is owed (`fence_expired_lease_close`), still under the admission
+                // guard; the lease's end (the input's own release, or the expiry) closes the
+                // session once the lease has ended (`close_expired_lease_session_guarded`). No
+                // owner is retained and nothing is latched: the input fails with its own failure.
+                // A failure of the Runtime itself in the fence (its record) is returned, and stays
+                // fatal below.
+                Err(refused) if self.expiry_close_refused(&refused.error) => self
+                    .fence_expired_lease_close(token, *refused.error, links.clone())
+                    .map(Ok),
+                Err(failure) => Err(*failure.error),
+            }
         })();
         match close_result {
             Ok(Ok(())) => Ok(primary),
@@ -1283,16 +1604,41 @@ impl HostShared {
         {
             return Ok(primary);
         }
+        // Workflow #479 F-3a: the backend refused the picture it took as no frame (an all-black
+        // picture) and stays open holding nothing; the kernel kept the session, so nothing is
+        // closed and nothing is fenced. Fix round 1: only when nothing of the failure is
+        // unconfirmed (the kernel's own test); else the retained session is closed as after every
+        // failed capture and its unconfirmed resource fences the instance.
+        if primary.frame_refused_holding_nothing() {
+            return Ok(primary);
+        }
         let Some(instance_id) = primary.instance_id() else {
             return Ok(primary);
         };
-        match self.close_retained_instance_while_guarded(
-            instance_id,
-            links.clone(),
-            true,
-            LeaseReleaseReason::HostShutdown,
-            admission,
-        ) {
+        // Workflow #456 (Runtime 0.12.110, `contracts/read-session-resource-close.md`): an
+        // instance that holds no lease of its own (a keyless observation, a monitor probe) closes
+        // its session under the session close ahead (`close_session_ahead_while_guarded`), which
+        // neither a claim waiting in the device's queue (one its pause holds back too) nor the
+        // device's takeover cooldown refuses and which hands the device to no one: only this
+        // capture fails, its session is closed now and the next capture opens a fresh one. A
+        // lease that holds the device (another member's, `lease_busy`) or a lapsed one it still
+        // holds (`lease_expired`) refuses it, and that refusal fences the instance below, as
+        // before. An instance whose own lease holds the device closes under that lease.
+        let holds_own_lease = lock(&self.scheduler, HostLocation::ReadResourceCloseLease)?
+            .active_lease(instance_id)
+            .is_some_and(|active| active.token().instance_id() == instance_id);
+        let closed = if holds_own_lease {
+            self.close_retained_instance_while_guarded(
+                instance_id,
+                links.clone(),
+                true,
+                LeaseReleaseReason::HostShutdown,
+                admission,
+            )
+        } else {
+            self.close_session_ahead_while_guarded(instance_id, links.clone(), admission)
+        };
+        match closed {
             Ok(Ok(())) => Ok(primary),
             Ok(Err(cleanup)) => Ok(ExecutionKernelError::merge_cleanup(primary, cleanup)),
             // #411 A52: the dedicated close lease was refused because an entry waits in the
@@ -1301,7 +1647,9 @@ impl HostShared {
             // an unconfirmed close): the refusal is recorded once and the capture failure ends
             // only its own work. The session keeps its backends and must close: the waiting
             // entry, granted once this work lets the instance go, closes it at its lease end or
-            // in its preparation (`read-session-resource-close.md`).
+            // in its preparation (`read-session-resource-close.md`). Since Workflow #456's
+            // 0.12.110 an instance without a lease of its own closes ahead (above), which no
+            // waiting entry refuses, and one with its own lease reuses it.
             Err(mut refused) if close_lease_refused_by_queue(&refused) => {
                 refused.lifecycle.instance_id = Some(instance_id);
                 self.append_lifecycle_failure(
@@ -1313,10 +1661,11 @@ impl HostShared {
                 Ok(primary)
             }
             // Workflow #456 (`contracts/read-session-resource-close.md`): the close was refused
-            // before it began for a reason of this instance's own key (the takeover cooldown, a
-            // queued claim its routine gate holds back, the lapsed lease the close reused). As an
-            // unconfirmed close does, the refusal fences this instance only (Workflow #403): it is
-            // recorded, the instance is fenced, and the capture failure ends only its own work.
+            // before it began for a reason of this instance's own key (the lapsed lease the close
+            // reused; since 0.12.110, a lease that holds the device or a lapsed one it still
+            // holds, which refused the session close ahead). As an unconfirmed close does, the
+            // refusal fences this instance only (Workflow #403): it is recorded, the instance is
+            // fenced, and the capture failure ends only its own work.
             // The session keeps its backends and must close: the lapsed lease's expiry closes it
             // once that lease has ended (#458, `close_expired_lease_session_guarded`), a waiting
             // entry at its lease end, and a preparation (the fence's ladder or recheck, a person's
@@ -1391,7 +1740,9 @@ impl HostShared {
     /// `takeover_cooldown_ms`), which bounds the whole wait. A second refusal is recorded like
     /// the first and is a failed self-check (`lease_cooldown`). One unreachable device leaves only
     /// its instance unavailable (Workflow #434 LAB-6S4a: the held start's verdict over every
-    /// prepared instance, INST-1, went with the held start).
+    /// prepared instance, INST-1, went with the held start). #486 ASLEEP-1 fix round 1: an
+    /// instance whose emulator its restored idle action holds stopped is withdrawn and not
+    /// prepared, so it is asleep after the start as before it.
     pub(super) fn prepare_physical_instances_on_start(&self) -> RuntimeHostResult<()> {
         let instances = lock(
             &self.registered_instances,
@@ -1399,12 +1750,35 @@ impl HostShared {
         )?
         .values()
         .filter(|instance| instance.device_self_checked())
-        .map(|instance| (instance.instance_alias.clone(), instance.instance_id))
+        .map(|instance| {
+            (
+                instance.instance_alias.clone(),
+                instance.instance_id,
+                instance.device_system_not_schedulable().is_some(),
+            )
+        })
         .collect::<Vec<_>>();
         let mut cooling = Vec::new();
-        for (instance_alias, instance_id) in instances {
+        for (instance_alias, instance_id, inert) in instances {
             self.check_install_preparation()?;
             self.withhold_policy_instance_availability(instance_id)?;
+            // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
+            // instance inert by design (a handset whose device system has no backend in this
+            // build) is not attempted: its availability is withdrawn above under
+            // `device_system:<system>` (once, unless that withdrawal is in effect), the plain
+            // statement of what it is, and nothing is opened, recorded as a failure or counted.
+            if inert {
+                continue;
+            }
+            // #486 ASLEEP-1 fix round 1 (register §1.497): an instance whose emulator its idle
+            // action holds stopped (`restore_idle_state` restored it so before this) is not
+            // prepared. Its emulator is stopped, so the preparation could only fail, take the
+            // instance into the unavailable instances the probes take up and leave it not asleep;
+            // its availability stays withheld above (`backend_selfcheck:unchecked`), as the stop
+            // left it, so it is asleep after the start as before it. Its wake's start prepares it.
+            if self.idle_holds_emulator_stopped(&instance_alias)? {
+                continue;
+            }
             if lock(
                 &self.scheduling_pause,
                 HostLocation::ReadInstallStartupPause,
@@ -1433,35 +1807,358 @@ impl HostShared {
     /// One start preparation of `instance_id` under its admission guard. Returns its self-check
     /// and the monotonic deadline of the takeover cooldown that refused its preparation lease,
     /// if one did (the self-check then fails with `lease_cooldown`).
-    fn prepare_physical_instance_on_start(
+    pub(super) fn prepare_physical_instance_on_start(
         &self,
         instance_alias: &str,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<(SchedulingResumeSelfCheck, Option<u64>)> {
-        let links = self
-            .events
-            .system_links()?
-            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
         let instance_guard = self
             .instance_guard(instance_id)
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
+        let prepared =
+            self.prepare_physical_instance_while_guarded(instance_alias, instance_id, &admission)?;
+        Ok((prepared.selfcheck, prepared.cooldown_until))
+    }
+
+    /// [`Self::prepare_physical_instance_on_start`] once the caller holds the instance's
+    /// admission guard (`admission`): the start's preparation on its dedicated lease.
+    fn prepare_physical_instance_while_guarded(
+        &self,
+        instance_alias: &str,
+        instance_id: InstanceId,
+        admission: &MutexGuard<'_, ()>,
+    ) -> RuntimeHostResult<PreparationAttempt> {
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
         // Workflow #429 R-0b (register §1.238): the start's self-check shows while it prepares
         // the instance on its dedicated lease; no request names it.
         let _activity = self.begin_instance_activity(
             instance_id,
             super::instance_activity::ActivityStart::Selfcheck { request_id: None },
         )?;
-        let prepared = self.prepare_instance_connection_with_cooldown(
+        self.prepare_instance_connection_with_cooldown(
             instance_alias,
             instance_id,
             links,
-            &admission,
+            admission,
             actingcommand_contract::RecoveryTriggerStage::StartupPreparation,
             PreparationLease::Dedicated(ClaimKind::DaemonStartPreparation),
             EmulatorStatusRead::Skip,
-        )?;
-        Ok((prepared.selfcheck, prepared.cooldown_until))
+        )
+    }
+
+    /// Workflow #437 G1 fix rounds 1 and 2 (`contracts/device-group.md`, "A failure stays where
+    /// it belongs"): the lease sweep's step for each member of a device group of several whose
+    /// start preparation the device's hold refused (`device_held_for_member_close`, recorded once
+    /// as that preparation's failure, which left the member unavailable). Once the fence that held
+    /// the device is lifted and the device is idle, it only queues, for each such member, one
+    /// self-check claim of the Runtime's own (`queue_held_start_preparation`), as a fence's
+    /// recheck is queued (`queue_fence_recheck`); the member's worker makes the start's
+    /// preparation on that claim's key (`run_held_start_preparation`), so the sweep waits for no
+    /// device step (Workflow #369 Q-8). A member is passed over while another member's fence
+    /// holds its device, while its scheduling is paused with a released pause (as the start
+    /// passes it over; its resume prepares it), inside a blackout of the member (a preparation the
+    /// Runtime starts on its own, as a recheck: `scheduling-blackout.md`, "Complete silence") and
+    /// while the device is not idle; it stays owed and is looked at again at the next tick. A
+    /// member whose claim waits or runs is not queued again, and a member owes nothing once a
+    /// preparation of it is granted its key or lease. Memory only: a restart prepares every
+    /// member. The train's fix round 1: idle is no lease on the device, no takeover cooldown and
+    /// no entry of its queue that is eligible now by the scheduler's own judgement
+    /// (`SeedScheduler::eligible_count`, the predicate of `first_eligible` and of the queue's
+    /// grant), each entry by its own member's gate as the pump reads them (`device_gates`, before
+    /// the scheduler's lock): an entry parked behind its own member's closed gate (another
+    /// member's routine claim behind its own pause or blackout) keeps no preparation back, and one
+    /// that waits eligible does, so the claim is queued only when it is the device's next work.
+    pub(super) fn queue_members_after_device_hold(&self) -> RuntimeHostResult<()> {
+        if self.fatal.is_shutdown_requested() {
+            return Ok(());
+        }
+        let owed = lock(
+            &self.start_preparations_held,
+            HostLocation::ListHeldStartPreparations,
+        )?
+        .iter()
+        .filter(|(_, held)| !held.queued)
+        .map(|(instance_id, held)| (*instance_id, held.instance_alias.clone()))
+        .collect::<Vec<_>>();
+        for (instance_id, instance_alias) in owed {
+            if self.device_held_for(instance_id)?.is_some() {
+                continue;
+            }
+            let released = lock(
+                &self.scheduling_pause,
+                HostLocation::ReadHeldStartPreparationPause,
+            )?
+            .instance_state(&instance_alias)
+            .is_some_and(|pause| {
+                pause.stage == actingcommand_contract::InstancePauseStage::Released
+            });
+            if released
+                || self
+                    .blackout_covering(instance_id, &instance_alias)?
+                    .is_some()
+            {
+                continue;
+            }
+            let gates = self.device_gates(instance_id)?;
+            let gate = |member: InstanceId| gates.gate_of(member);
+            let now_monotonic_ms = self.monotonic_ms()?;
+            let idle = {
+                let scheduler = lock(
+                    &self.scheduler,
+                    HostLocation::ReadHeldStartPreparationDevice,
+                )?;
+                scheduler.active_lease(instance_id).is_none()
+                    && scheduler.eligible_count(instance_id, gate, now_monotonic_ms) == 0
+                    && !scheduler.cooldown_active(instance_id, now_monotonic_ms)
+            };
+            if !idle {
+                continue;
+            }
+            let marked = match lock(
+                &self.start_preparations_held,
+                HostLocation::MarkHeldStartPreparationQueued,
+            )?
+            .get_mut(&instance_id)
+            {
+                Some(held) if !held.queued => {
+                    held.queued = true;
+                    true
+                }
+                _ => false,
+            };
+            if marked {
+                self.queue_held_start_preparation(instance_id, &instance_alias)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #437 G1 fix round 2: queues the start's preparation of `instance_id` on one
+    /// self-check claim of the Runtime's own (a minted holder on the Runtime's fixed connection,
+    /// the scheduler's lease time), as `queue_fence_recheck` queues a recheck (no new claim kind):
+    /// granted at once or later in its place by the device's queue, it goes to the member's worker
+    /// (`HostClaimWork::HeldStartPreparation`, a payload of its own: a recheck's runs only for a
+    /// fence's wait for a person, which the member has not, and a link's restore reports to the
+    /// handset link machine). A claim the queue refuses is recorded once (`runtime.failed`, stage
+    /// `operation_cleanup`) and settles what the member owes by the refusal's own code: refused
+    /// `device_held_for_member_close` (a self-check claim is an operator's, refused at once while
+    /// another member's fence holds the device again), the member stays owed and is queued once
+    /// that fence is lifted; refused otherwise, it owes nothing more and stays unavailable until a
+    /// person's self-check or resume, as after a failed preparation. Only a failure the Runtime
+    /// does not survive is returned.
+    fn queue_held_start_preparation(
+        &self,
+        instance_id: InstanceId,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let resolved = lock(
+            &self.registered_instances,
+            HostLocation::QueueHeldStartPreparation,
+        )?
+        .get(&instance_id)
+        .cloned()
+        .ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceRegistryIncomplete,
+                HostLocation::QueueHeldStartPreparation,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let issuer = self.events.issuer();
+        let holder_id = *issuer
+            .mint_holder_id()
+            .map_err(|_| runtime_identifier_error())?
+            .transport();
+        let causation_id = issuer
+            .mint_causation_id()
+            .map_err(|_| runtime_identifier_error())?;
+        let (actor, source) = scheduled_request_transport_origin(resolved.provenance());
+        let request = RuntimeRequest::new(
+            issuer
+                .mint_request_id()
+                .map_err(|_| runtime_identifier_error())?,
+            issuer
+                .mint_correlation_id()
+                .map_err(|_| runtime_identifier_error())?,
+            Some(causation_id),
+            actor,
+            source,
+            unix_ms_now()?,
+            RuntimeOperation::AcquireLease {
+                instance_alias: instance_alias.to_owned(),
+                holder_id,
+            },
+        )
+        .map_err(|_| {
+            RuntimeHostError::fatal(
+                HostCode::HostKeyRequestInvalid,
+                HostLocation::QueueHeldStartPreparation,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let connection_id =
+            ConnectionId::new(STARTUP_PACKAGE_CONNECTION_VALUE).map_err(|error| {
+                RuntimeHostError::scheduler(HostLocation::QueueHeldStartPreparation, &error)
+            })?;
+        let lease_ttl_ms = lock(
+            &self.scheduler,
+            HostLocation::ReadHeldStartPreparationClaimTtl,
+        )?
+        .config()
+        .lease_ttl_ms;
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(issuer.issue_registered_instance(instance_id))
+            .with_causation_id(causation_id);
+        let queued = self.request_host_claim_work(
+            HostClaim {
+                request: &request,
+                instance_alias,
+                holder_id,
+                connection_id,
+                kind: ClaimKind::SelfCheck,
+                priority: actingcommand_contract::LeasePriority::Normal,
+                lease_ttl_ms,
+            },
+            HostClaimWork::HeldStartPreparation(PendingHeldStartPreparation {
+                instance_alias: instance_alias.to_owned(),
+                instance_id,
+                links: links.clone(),
+            }),
+        );
+        match queued {
+            Ok(()) => Ok(()),
+            Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
+                Err(*failure.error)
+            }
+            Err(failure) => {
+                self.append_lifecycle_failure(
+                    RuntimeLifecycleFailureStage::OperationCleanup,
+                    RuntimeLifecycleFailure::Host(&failure.error),
+                    links,
+                    None,
+                )?;
+                // The train's fix round 1: decided from the refusal's own code, not from a second
+                // read of the hold: refused for another member's hold that came back between the
+                // step's read and the claim, the member stays owed; any other refusal settles it.
+                let held_again =
+                    failure.error.code() == HostCode::DeviceHeldForMemberClose.as_str();
+                let mut owed = lock(
+                    &self.start_preparations_held,
+                    HostLocation::SettleHeldStartPreparation,
+                )?;
+                if held_again {
+                    if let Some(held) = owed.get_mut(&instance_id) {
+                        held.queued = false;
+                    }
+                } else {
+                    owed.remove(&instance_id);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Workflow #437 G1 fix round 2: a granted claim of [`Self::queue_held_start_preparation`] on
+    /// the member's worker: the start's preparation (stage `startup_preparation`, no emulator
+    /// status read first, as the start makes it) under the device's admission guard on the
+    /// claim's key, then the key's release, to the ladder a failed preparation admitted when it
+    /// admitted one (as a link's restore releases it). A member that owes no preparation any more
+    /// (a person's self-check or resume prepared it while the claim waited), or whose scheduling
+    /// is now paused with a released pause (it stays owed, and the sweep passes it over), runs
+    /// nothing and releases the key. A failed preparation is recorded as every preparation is
+    /// (`instance_preparation_finished` with its failure, the failing step's `runtime.failed`) and
+    /// leaves the member unavailable; nothing queues it again (its ladder, a person's self-check or
+    /// resume, or a restart prepares it). Only a fatal failure is returned.
+    pub(super) fn run_held_start_preparation(
+        &self,
+        pending: &PendingHeldStartPreparation,
+        key: super::host_claims::HostKey,
+    ) -> RuntimeHostResult<()> {
+        let instance_id = pending.instance_id;
+        let released = lock(
+            &self.scheduling_pause,
+            HostLocation::RunHeldStartPreparation,
+        )?
+        .instance_state(&pending.instance_alias)
+        .is_some_and(|pause| pause.stage == actingcommand_contract::InstancePauseStage::Released);
+        let owed = match lock(
+            &self.start_preparations_held,
+            HostLocation::RunHeldStartPreparation,
+        )?
+        .get_mut(&instance_id)
+        {
+            Some(held) if held.queued && released => {
+                held.queued = false;
+                false
+            }
+            Some(held) => held.queued,
+            None => false,
+        };
+        if !owed {
+            return self.release_host_key(&key);
+        }
+        let validated = key.request.validate().map_err(|_| {
+            RuntimeHostError::fatal(
+                HostCode::HostKeyRequestInvalid,
+                HostLocation::RunHeldStartPreparation,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let links = self
+            .events
+            .request_links(&validated, Some(instance_id), None, None);
+        let instance_guard = self
+            .instance_guard(instance_id)
+            .map_err(|failure| *failure.error)?;
+        let prepared = {
+            let admission = lock(&instance_guard, HostLocation::RunHeldStartPreparation)?;
+            // Workflow #429 R-0b: the preparation shows as a self-check with its claim's request.
+            let _activity = self.begin_instance_activity(
+                instance_id,
+                super::instance_activity::ActivityStart::Selfcheck {
+                    request_id: Some(key.request.request_id()),
+                },
+            )?;
+            self.prepare_instance_connection_with_cooldown(
+                &pending.instance_alias,
+                instance_id,
+                links,
+                &admission,
+                actingcommand_contract::RecoveryTriggerStage::StartupPreparation,
+                PreparationLease::Held {
+                    token: &key.token,
+                    connection_id: key.connection_id,
+                },
+                EmulatorStatusRead::Skip,
+            )?
+        };
+        match prepared.ladder {
+            Some(ladder) => match self.release_to_preparation_ladder(
+                &validated,
+                key.request.request_id(),
+                &key.token,
+                key.connection_id,
+                ladder,
+            ) {
+                Ok(()) => Ok(()),
+                Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
+                    Err(*failure.error)
+                }
+                Err(failure) => self.append_lifecycle_failure(
+                    RuntimeLifecycleFailureStage::OperationCleanup,
+                    RuntimeLifecycleFailure::Host(&failure.error),
+                    pending.links.clone(),
+                    None,
+                ),
+            },
+            None => self.release_host_key(&key),
+        }
     }
 
     /// Trigger (d): `SelfCheckInstance` — the operator's manual reconnect and self-check of one
@@ -1478,6 +2175,16 @@ impl HostShared {
         connection_id: ConnectionId,
     ) -> Result<OperationSuccess, RequestFailure> {
         let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+        // Workflow #479 F-2 fix round 2 (`contracts/device-binding.md`, "An iOS handset"): the
+        // self-check of an instance whose device system has no backend in this build is refused
+        // here, before its claim, its preparation or any open of its stand-in registration:
+        // `input_backend_open_failed` (a preparation's first open) caused by
+        // `device_system_backend_missing`, denied; nothing is recorded or changed.
+        self.refuse_device_system_without_backend(
+            instance_alias,
+            super::lease::DeviceOperation::Preparation,
+            HostLocation::PrepareInstanceConnection,
+        )?;
         // Workflow #398 RD-2 (model-398 §4.3): a person's self-check of a handset starts a failed
         // device-link watch again.
         self.device_link_rewatch(instance_id)
@@ -1679,17 +2386,31 @@ impl HostShared {
     /// `runtime.instance_bound`, the ADB baseline, `device.connected`; a failure there opens
     /// nothing and is recorded on this instance only), under the instance's admission guard for
     /// the preparation's device steps only. It takes no dedicated lease and releases nothing;
-    /// returns the self-check and the ladder a failed preparation admitted, which the caller's
-    /// release hands the key to (H-1, P1).
+    /// returns the ladder a failed preparation admitted, which the caller's release hands the key
+    /// to (H-1, P1). #480 PG-1 fix round 2 (the review's sequence 2, to its end): once it has the
+    /// guard, before the preparation reads the status and binds, it asks `automatic_start_hold`
+    /// once more; held (a pause set while the claim renewed or waited for the guard), it reads,
+    /// binds and prepares nothing and records nothing (`RecognitionPreparation::Held`).
     pub(super) fn prepare_recognized_instance(
         &self,
         instance_alias: &str,
         instance_id: InstanceId,
         links: EventLinksDraft,
         key: &super::host_claims::HostKey,
-    ) -> Result<(SchedulingResumeSelfCheck, Option<PendingRecoveryLadder>), RequestFailure> {
+    ) -> Result<RecognitionPreparation, RequestFailure> {
+        // #480 PG-1 fix round 3, tests: just before the wait for the instance's admission guard.
+        #[cfg(test)]
+        self.before_recognition_admission_for_test()?;
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.lock_admission(&instance_guard, instance_id)?;
+        // #480 PG-2c fix round 2: the last question, the admission guard in hand until the
+        // preparation returned; a pause recorded from here on finds this claim's lease and lists
+        // `automatic_start` (`automatic_start_hold`, which names the lines this rests on).
+        if let Some(hold) =
+            self.automatic_start_hold(instance_alias, HostLocation::RunEmulatorAutostart)?
+        {
+            return Ok(RecognitionPreparation::Held(hold));
+        }
         let prepared = self.prepare_instance_connection_with_cooldown(
             instance_alias,
             instance_id,
@@ -1704,7 +2425,22 @@ impl HostShared {
         );
         drop(admission);
         let prepared = prepared.map_err(RequestFailure::poison_without_terminal)?;
-        Ok((prepared.selfcheck, prepared.ladder))
+        Ok(RecognitionPreparation::Ran(prepared.ladder.map(Box::new)))
+    }
+
+    /// #480 PG-1 fix round 3, test builds: runs, once, the hook a test set for the watch's
+    /// recognition just before its preparation takes the instance's admission guard.
+    #[cfg(test)]
+    fn before_recognition_admission_for_test(&self) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.recognition_admission_hook_for_test,
+            HostLocation::RunEmulatorAutostart,
+        )?
+        .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
     }
 
     /// `prepare_instance_connection`, also returning the monotonic deadline of the takeover
@@ -1779,16 +2515,46 @@ impl HostShared {
                 token,
                 connection_id,
             } => Ok((token.clone(), connection_id)),
-            PreparationLease::Dedicated(kind) => self
-                .grant_dedicated_instance_lease(
-                    instance_id,
-                    CONNECTION_PREPARATION_CONNECTION_VALUE,
-                    kind,
-                )
-                .map(|(token, connection_id, _)| (token, connection_id)),
+            // Workflow #437 G1: a member whose device is held for another member's unconfirmed
+            // close opens nothing: its preparation's own lease is refused, naming that member.
+            // Fix rounds 1 and 2: the member is owed that preparation, which the lease sweep
+            // queues once the hold has ended (`queue_members_after_device_hold`); a member whose
+            // claim is queued already keeps it.
+            PreparationLease::Dedicated(kind) => match self.device_held_error(instance_id)? {
+                Some(held) => {
+                    lock(
+                        &self.start_preparations_held,
+                        HostLocation::PrepareInstanceConnection,
+                    )?
+                    .entry(instance_id)
+                    .or_insert_with(|| HeldStartPreparation {
+                        instance_alias: instance_alias.to_owned(),
+                        queued: false,
+                    });
+                    Err(held)
+                }
+                None => self
+                    .grant_dedicated_instance_lease(
+                        instance_id,
+                        CONNECTION_PREPARATION_CONNECTION_VALUE,
+                        kind,
+                        false,
+                    )
+                    .map(|(token, connection_id, _)| (token, connection_id)),
+            },
         };
         let (token, connection_id) = match granted {
-            Ok(granted) => granted,
+            // Workflow #437 G1 fix round 1: a preparation of the instance runs (fix round 2: its
+            // queued one on its claim's key too), so it owes none the device's hold refused
+            // before.
+            Ok(granted) => {
+                lock(
+                    &self.start_preparations_held,
+                    HostLocation::PrepareInstanceConnection,
+                )?
+                .remove(&instance_id);
+                granted
+            }
             Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let failure_code = error.code();
@@ -1828,27 +2594,46 @@ impl HostShared {
         // earlier lease kept (Workflow #191 H) is closed first through the fenced close path, so
         // the opens below are complete and the self-check covers every required entry: a
         // reconnect is a disconnect and a connect. A failed close skips the opens and ends the
-        // phase as a failed final close does.
+        // phase as a failed final close does. #503 HALT-1: a close under a held key whose lease
+        // lapsed is refused before it began; it is recorded once, fences the instance and is owed
+        // (`close_preparation_session`), and the preparation then opens and closes nothing more
+        // and fails with that refusal (`lapsed`), not fatal.
+        let mut lapsed = None;
         let retained_close = if self
             .execution()?
             .has_session(instance_id)
             .map_err(|error| {
                 RuntimeHostError::execution(HostLocation::InspectRetainedSession, &error)
             })? {
-            self.close_instance_resources_result(&token, connection_id, links.clone())
-                .map_err(|failure| *failure.error)?
+            match self.close_preparation_session(
+                &token,
+                instance_id,
+                connection_id,
+                held,
+                &links,
+            )? {
+                PreparationClose::Ran(closed) => closed,
+                PreparationClose::Lapsed(refusal) => {
+                    lapsed = Some(refusal);
+                    Ok(())
+                }
+            }
         } else {
             Ok(())
         };
         // #411 A48: a self-check first reads the emulator status; one that ends there opens
-        // nothing, and its code is the failing step's.
+        // nothing, and its code is the failing step's. #486 ASLEEP-4 (register §1.520, ruling 4):
+        // one that found the emulator its idle action stopped (`asleep`) recorded nothing, and the
+        // preparation records nothing either.
         let mut status_failure = None;
+        let mut asleep = false;
         let opened = match &retained_close {
-            Ok(()) => {
+            Ok(()) if lapsed.is_none() => {
                 self.invalidate_backend_selfcheck_facts(instance_id)?;
                 match self.read_emulator_status_first(status, instance_id, &links)? {
-                    Some(code) => {
-                        status_failure = Some(code.as_str());
+                    Some(end) => {
+                        status_failure = Some(end.code.as_str());
+                        asleep = end.asleep;
                         None
                     }
                     None => Some(self.execution()?.open_instance_backends_until(
@@ -1860,7 +2645,7 @@ impl HostShared {
                     )),
                 }
             }
-            Err(_) => None,
+            _ => None,
         };
         let open_failed = matches!(opened, Some(Err(_)));
         // Device acquisition errors can be fatal to that backend without being owner/ledger
@@ -1907,8 +2692,12 @@ impl HostShared {
                 // §1.271): a paired open the registry refused for want of an application index
                 // acquired nothing, so it has none; its record is still written, since only it
                 // names the refusal (`nemu_app_index_missing` with `nemu_app_index_problem`).
+                // Workflow #479 IOS-ENTRY (0.12.119): so is an iOS handset's input open whose
+                // `acib hid-probe` failed, since only it names why (`input_ios_failed` with
+                // `ios_input_problem` and `acib`'s own word).
                 if error.resource_quiescence().is_some()
                     || error.failure_context().nemu_app_index_problem().is_some()
+                    || error.failure_context().ios_input_failure().is_some()
                 {
                     self.append_lifecycle_failure(
                         RuntimeLifecycleFailureStage::ConnectionPreparation,
@@ -1931,10 +2720,24 @@ impl HostShared {
         // for every dedicated close lease; its queue is empty (checked at the grant, and the
         // admission guard is held).
         let closed = match retained_close {
+            // #503 HALT-1: the retained close met the lapsed key; its close is owed.
+            Ok(()) if lapsed.is_some() => Ok(()),
             Ok(()) if !open_failed && self.keeps_device_session(instance_id)? => Ok(()),
-            Ok(()) => self
-                .close_instance_resources_result(&token, connection_id, links.clone())
-                .map_err(|failure| *failure.error)?,
+            Ok(()) => {
+                match self.close_preparation_session(
+                    &token,
+                    instance_id,
+                    connection_id,
+                    held,
+                    &links,
+                )? {
+                    PreparationClose::Ran(closed) => closed,
+                    PreparationClose::Lapsed(refusal) => {
+                        lapsed = Some(refusal);
+                        Ok(())
+                    }
+                }
+            }
             Err(close_error) => Err(close_error),
         };
         let confirmed = closed
@@ -1969,10 +2772,25 @@ impl HostShared {
             }
             failure_code = failure_code.or(Some(close_error.code().as_str()));
         }
+        // #503 HALT-1: a close the lapsed key refused fails the self-check with that refusal, so no
+        // passing self-check lifts the fence it set.
+        if let Some(refusal) = &lapsed {
+            failure_code = failure_code.or(Some(refusal.code()));
+            open_failure = open_failure.or_else(|| Some(refusal.outcome()));
+        }
         // An open failure is already a `failed` self-check; any other failing step (a failed
-        // open without reports, a failed close) still leaves the instance unavailable.
-        if failure_code.is_some() {
-            self.withhold_policy_instance_availability(instance_id)?;
+        // open without reports, a failed close) still leaves the instance unavailable. Workflow
+        // #489 AVAIL-1 fix round 1 (the coordinator's rulings R1 to R3 of 11-20): every failing
+        // step but the emulator status read (#411 A48: no emulator process, a state that could
+        // not be read on a pending binding, a device not recognized; the emulator watch and the
+        // idle wake own those) takes the instance into the unavailable instances the probes take
+        // up, with the step's code, and no `passed` self-check stands for it.
+        if let Some(code) = failure_code {
+            if status_failure.is_some() {
+                self.withhold_policy_instance_availability(instance_id)?;
+            } else {
+                self.withhold_after_failed_preparation(instance_id, code)?;
+            }
         }
         let selfcheck = scheduling_resume_selfcheck(&observations, failure_code);
         // #402 HS-2: a backend switch's failed candidate starts no ladder (design HS-M §3.2 step
@@ -1983,16 +2801,28 @@ impl HostShared {
             .iter()
             .map(|observation| observation.report.session_generation)
             .max();
-        let (event, ladder) = self.record_preparation_finished(
-            instance_id,
-            links.clone(),
-            stage,
-            &observations,
-            &selfcheck,
-            recoverable,
-        )?;
+        // #486 ASLEEP-4 (ruling 4): an instance asleep by its idle action gets no
+        // `instance_preparation_finished` of its `instance_not_running` (the stop's own record says
+        // it); its failed check admits no ladder (it opened nothing) and lifts no fence.
+        let (event, ladder) = if asleep {
+            (None, None)
+        } else {
+            let (event, ladder) = self.record_preparation_finished(
+                instance_id,
+                links.clone(),
+                stage,
+                &observations,
+                &selfcheck,
+                recoverable,
+            )?;
+            (Some(event), ladder)
+        };
         // Workflow #403: a passing self-check of a fenced instance proves its close.
-        if selfcheck.capture.ok && selfcheck.touch.ok && selfcheck.failure_code.is_none() {
+        if let Some(event) = event
+            && selfcheck.capture.ok
+            && selfcheck.touch.ok
+            && selfcheck.failure_code.is_none()
+        {
             self.lift_resource_fence(instance_id, event, links)?;
         }
         // Workflow #369-1: a recovery readiness wait retries a failed preparation the
@@ -2017,7 +2847,7 @@ impl HostShared {
         Ok(PreparationAttempt {
             selfcheck,
             cooldown_until: None,
-            event: Some(event),
+            event,
             recoverable,
             ladder,
             failure,
@@ -2025,10 +2855,43 @@ impl HostShared {
         })
     }
 
+    /// #503 HALT-1 (the later slice of Workflow #475 that `contracts/read-session-resource-close.md`
+    /// named; #475's model): a connection preparation's close of `instance_id`'s session under
+    /// `token`. On a `held` key (a person's self-check, an emulator control, the recovery ladder,
+    /// the emulator watch, a backend switch's candidate and restored backends) whose lease lapsed
+    /// meanwhile, the close is refused before it began (`expiry_close_refused`): the refusal is
+    /// recorded once, fences the instance with `lease_expired` as its cause and is owed under the
+    /// key (`fence_expired_close_of`), and the preparation answers a refusal of its own that is not
+    /// fatal (`PreparationClose::Lapsed`); the key's end makes the close under the session close
+    /// ahead. A dedicated preparation lease, a refusal during shutdown or where no fence may take
+    /// the instance, and a failure of the Runtime itself (the refusal's record among them) keep
+    /// their fatality, as before.
+    fn close_preparation_session(
+        &self,
+        token: &LeaseToken,
+        instance_id: InstanceId,
+        connection_id: ConnectionId,
+        held: bool,
+        links: &EventLinksDraft,
+    ) -> RuntimeHostResult<PreparationClose> {
+        match self.close_instance_resources_result(token, connection_id, links.clone()) {
+            Ok(closed) => Ok(PreparationClose::Ran(closed)),
+            Err(refused) if held && self.expiry_close_refused(&refused.error) => {
+                self.fence_expired_close_of(token, instance_id, *refused.error, links.clone())?;
+                Ok(PreparationClose::Lapsed(lapsed_key_refusal(
+                    HostLocation::ClosePreparedInstanceSession,
+                    token,
+                )))
+            }
+            Err(failure) => Err(*failure.error),
+        }
+    }
+
     /// A preparation step other than an open failed without being fatal (the preparation lease
     /// was refused): one `runtime.failed` record with stage
     /// `runtime_lifecycle_connection_preparation` names the instance and the code, and the
-    /// instance stays or becomes unavailable.
+    /// instance stays or becomes unavailable. Workflow #489 AVAIL-1 fix round 1 (R1): it is one
+    /// the probes take up, with that code.
     fn record_connection_preparation_failure(
         &self,
         instance_id: InstanceId,
@@ -2042,7 +2905,7 @@ impl HostShared {
             links,
             None,
         )?;
-        self.withhold_policy_instance_availability(instance_id)
+        self.withhold_after_failed_preparation(instance_id, error.code())
     }
 }
 
@@ -2060,7 +2923,9 @@ fn close_lease_refused_by_queue(error: &RuntimeHostError) -> bool {
 /// device's takeover cooldown (`lease_cooldown`), by a queued claim the instance's routine gate
 /// holds back or a lease that holds the device (a queue ahead or busy, `lease_busy`) or by a
 /// lapsed lease the device still holds (`lease_expired`); or the close's write authority refused on the instance's own lease because
-/// it lapsed (`lease_expired`) or the takeover cooldown runs (`lease_cooldown`). The refusal by a
+/// it lapsed (`lease_expired`) or the takeover cooldown runs (`lease_cooldown`). Workflow #456's
+/// 0.12.110: or its session close ahead refused, at the same operation, by a lease that holds the
+/// device (`lease_busy`) or a lapsed one it still holds (`lease_expired`). The refusal by a
 /// waiting entry (`close_lease_refused_by_queue`) is #411 A52's, and every other failure (a record,
 /// a lock, an identifier, an invariant of the scheduler) keeps its fatality.
 fn close_refused_for_instance(error: &RuntimeHostError) -> bool {
@@ -2142,8 +3007,13 @@ impl RuntimeHost {
         Ok(())
     }
 
-    /// Workflows #456 and #458: turns the two slices off (`true`) or on again: while off, a
-    /// refused close at a lease's expiry or after a capture failure ends the Runtime, as before.
+    /// Workflows #456, #458, #461 and #475: turns the slices off (`true`) or on again: while off,
+    /// a refused close at a lease's expiry, at a holder's own end, in a failed input's clean-up,
+    /// after a capture failure or on #475's five paths under a lapsed key (its hand-over to its
+    /// ladder, a pre-emption's hand-over, an application command's preparation, a backend switch,
+    /// a member switch's close) ends the Runtime, as before; so do #503 HALT-1's (a connection
+    /// preparation's close under a held key, an emulator control's, an explicit release's), as in
+    /// 0.12.86.
     pub(crate) fn close_isolates_off_for_test(&self, off: bool) -> RuntimeHostResult<()> {
         let location = crate::codes::test_spellings::TestLocation::CloseIsolatesOffForTest;
         self.shared_ref(location)?
@@ -2243,4 +3113,25 @@ pub(super) enum PreparationLease<'a> {
         token: &'a LeaseToken,
         connection_id: ConnectionId,
     },
+}
+
+/// Workflow #437 G1 fix rounds 1 and 2 (`contracts/device-group.md`, "A failure stays where it
+/// belongs"): a member of a device group of several whose start preparation the device's hold for
+/// another member's unconfirmed close refused, owed that preparation until one of it is granted
+/// its key or lease (memory only).
+pub(super) struct HeldStartPreparation {
+    instance_alias: String,
+    /// Its self-check claim waits in the device's queue or runs on the member's worker
+    /// (`HostShared::queue_held_start_preparation`): the lease sweep queues no other.
+    queued: bool,
+}
+
+/// Workflow #437 G1 fix round 2: the start's preparation of a member the device's hold refused,
+/// queued on a self-check claim of the Runtime's own (no new claim kind) and made on that claim's
+/// key by the member's worker (`HostShared::run_held_start_preparation`).
+pub(super) struct PendingHeldStartPreparation {
+    pub(super) instance_alias: String,
+    pub(super) instance_id: InstanceId,
+    /// The member and the claim's causation: what a worker failure is recorded under.
+    pub(super) links: EventLinksDraft,
 }

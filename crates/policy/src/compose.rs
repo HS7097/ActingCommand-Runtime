@@ -17,12 +17,31 @@
 //!    (#386 CF-5) and `reset_exclusions` when a timeline event writes `excludes_fact_prefixes`
 //!    (Workflow #411 P19) and `fact_unknown_probe` when a rule's `fact` predicate writes
 //!    `on_unknown` (SS-5) and `pool_lines` when a pool writes `stop_line` or `hard_line` (SS-2h),
-//!    `pool_trigger_line` when a pool writes `trigger_line` (SCHED-C1c), `queue_wait` when a rule
+//!    `pool_trigger_line` when a pool writes `trigger_line` (SCHED-C1c), `pool_list_rows` when a
+//!    pool's `observation` is of the kind `list_rows` (#455 P1), `pool_target_defaults` when a pool
+//!    writes `target_defaults` (#455 B3-P), `pool_spend_line` when a pool writes `spend_line` (#455
+//!    SL1), `pool_goal_tiers` when a pool writes `goal_tiers` (#455 RR3b), `fixed_value_any` when
+//!    a rule's fixed value is 0 or below or stands beside a production of a pool that writes a
+//!    valuation (#503 FIXV), `queue_wait` when a rule
 //!    writes `max_queue_wait_ms` (Workflow #437 ORD-1a), no timeline event
 //!    invalidating the Runtime's application update fact
 //!    (UPD-1 fix round 5), and against the subsystems given (when given), its packages checked
 //!    against the registry, and the registry's packages classified. A refused game is reported
-//!    with its game id.
+//!    with its game id. Workflow #477 CV-2 (register §1.508): a file whose `requires` names
+//!    `catalog_business` (and that the subsystems given, when given, name too) writes none of its
+//!    rules' business members, and each rule takes its business part from the root's version 2
+//!    `pack-catalog.json` (`actingcommand_contract::take_catalog_business`) before any other check
+//!    reads the rules, so the composition is the one the rules would give had they written it;
+//!    every refusal at a member a rule took from there names the catalog's entry and member.
+//!    Workflow #500 SV-2 (register §1.511): a rule that carries `variables` (values for its
+//!    package's variables, which pass through to its task) needs `requires` to name
+//!    `rule_variables`, and its values are held to its package's declaration as the caller's reader
+//!    read it (`IrreversiblePackages::package_variables`): an object of one or more values, each
+//!    of a variable the package declares and taken by that declaration as a value set on the
+//!    application is ([`crate::judge_rule_variable_value`]); `schedule_invalid` at the member
+//!    otherwise. #477 CK-1 (register §1.510): a rule's clock or a timeline event's schedule of the
+//!    kind `monthly` needs `requires` to name `clock_monthly`, `schedule_invalid` at the first
+//!    such `schedule` otherwise.
 //! 3. **Instantiate**: per bound instance `i` of game `g` on server `s`, every rule whose package
 //!    belongs to `s` and is not held, and every pool, profile and event for every server or for
 //!    `s`, each scope filled with `{kind: instance, instance_id: i}` (the item's own and those of
@@ -44,6 +63,7 @@
 //! compiler diagnostic is mapped back to the rule or item it came from. #428 CW-1: so is each
 //! compile warning the compiled catalog carries ([`StandardPackComposition::compile_warnings`]).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -51,12 +71,14 @@ use std::fmt;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    APPLICATION_UPDATE_REQUIRED_FACT_KEY, BundleMaintenance, CatalogCompileWarning,
-    IrreversiblePackages, SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
-    SCHEDULE_RULE_REALIZATION_MEMBER, STANDARD_PACK_SCHEDULE_FILE, ScheduleItem, ScheduleMember,
-    ScheduleRule, ScheduleValueOrigin, StandardPackClassification, StandardPackProblem,
-    StandardPackRoot, StandardPackRootIssue, StandardPackSchedule, classify_standard_pack_packages,
-    parse_standard_pack_schedule, standard_pack_maintenance_packages,
+    APPLICATION_UPDATE_REQUIRED_FACT_KEY, BundleMaintenance, CatalogBusinessPlaces,
+    CatalogCompileWarning, IrreversiblePackages, MAINTENANCE_FACT_KEY,
+    SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
+    SCHEDULE_RULE_REALIZATION_MEMBER, SCHEDULE_RULE_VARIABLES_MEMBER, STANDARD_PACK_SCHEDULE_FILE,
+    ScheduleItem, ScheduleMember, ScheduleRule, ScheduleValueOrigin, StandardPackClassification,
+    StandardPackProblem, StandardPackRoot, StandardPackRootIssue, StandardPackSchedule,
+    classify_standard_pack_packages, parse_standard_pack_schedule,
+    standard_pack_maintenance_packages, take_catalog_business,
     validate_standard_pack_schedule_references,
 };
 use serde::Serialize;
@@ -64,13 +86,16 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical::canonical_serialized;
+use crate::compiler::{GoalMetrics, OutcomeKeyHolder, collect_outcome_key_references};
 use crate::{
-    ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CONSUMPTION_FACT_SUBSYSTEM,
-    CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources, CompiledCatalog,
-    FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
+    ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
+    CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
+    CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
+    MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
     POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
     RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
-    TaskTerminalState, TimelineEvent, compile_composed_catalog,
+    TaskTerminalState, TimelineEvent, compile_composed_catalog, uncertain_stop_outcome_keys,
+    undeclared_outcome_keys,
 };
 
 /// The catalog id of every composition (model §3.2 step 4).
@@ -99,7 +124,20 @@ pub struct StandardPackGameFiles<'a> {
     /// Workflow #455 G-R2s (register §1.369): which packages of the root can do something
     /// irreversible, by the whole root's declarations as the caller's reader read every package
     /// `bundle.json` registers, and which could not be read. Required: no caller can leave it out.
+    /// Workflow #455 G-R2x (register §1.499): the composer marks no task by it any more and reads
+    /// only which packages could not be read, for its `standard_pack_package_unreadable` warning
+    /// ([`StandardPackComposition::warnings`]); nothing else of the composition depends on it.
+    /// Workflow #500 SV-2 (register §1.511): but what each package declares of variables, as its
+    /// reader read them ([`IrreversiblePackages::package_variables`]), which the composer holds a
+    /// rule's `variables` to. Workflow #482 P: and the packages a package of the root names as its
+    /// prerequisite ([`IrreversiblePackages::prerequisite_packages`]), which the classification
+    /// reads.
     pub irreversible: &'a IrreversiblePackages,
+    /// Workflow #477 CV-2 (register §1.508): the root's `pack-catalog.json`'s bytes, `None` when
+    /// the root holds none. Read only for a `schedule.json` that names `catalog_business` in
+    /// `requires`, whose rules take their business part from it; a caller may leave it `None` for
+    /// any other root.
+    pub catalog: Option<&'a [u8]>,
 }
 
 /// What [`compose_standard_pack_rules`] composes.
@@ -142,6 +180,11 @@ pub struct ComposedGame {
     pub maintenance: Vec<String>,
     pub scheduled: Vec<String>,
     pub held: Vec<String>,
+    /// Workflow #482 P: the packages another package of the root names as its prerequisite and
+    /// nothing else classifies (`StandardPackClassification::prerequisite`); absent while there is
+    /// none, so a game without one is answered as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prerequisite: Vec<String>,
     pub unclassified: Vec<String>,
 }
 
@@ -234,19 +277,32 @@ pub const BENEFIT_FIXED_VALUE_MEMBER: &str = "benefit_fixed_value_milli";
 /// written, as the two lines, and which requires [`crate::POOL_TRIGGER_LINE_SUBSYSTEM`].
 pub const POOL_TRIGGER_LINE_MEMBER: &str = "trigger_line";
 
+/// #455 B3-P (register §1.522): the pool member of the step and importance a goal on a pool without
+/// a valuation takes ([`crate::PoolTargetDefaults`]), which the composer copies as written and which
+/// requires [`crate::POOL_TARGET_DEFAULTS_SUBSYSTEM`].
+pub const POOL_TARGET_DEFAULTS_MEMBER: &str = "target_defaults";
+
+/// #455 SL1 (register §1.540): the pool member that declares a line governs the pool's spending
+/// ([`crate::PoolSpendLine`]), which the composer copies as written and which requires
+/// [`crate::POOL_SPEND_LINE_SUBSYSTEM`].
+pub const POOL_SPEND_LINE_MEMBER: &str = "spend_line";
+
+/// #455 RR3b (register §1.542): the pool member that splits a goal's gap on the pool into two
+/// parts ([`crate::PoolGoalTiers`]), which the composer copies as written and which requires
+/// [`crate::POOL_GOAL_TIERS_SUBSYSTEM`].
+pub const POOL_GOAL_TIERS_MEMBER: &str = "goal_tiers";
+
 /// Workflow #437 ORD-1a (register §1.352): the V2 task member of a task's longest queue wait,
 /// which a rule writes as any V2 member and the composer passes through, and which requires
 /// [`crate::QUEUE_WAIT_SUBSYSTEM`].
 pub const MAX_QUEUE_WAIT_MEMBER: &str = "max_queue_wait_ms";
 
 /// Workflow #455 G-R2s (register §1.369; `contracts/standard-pack-schedule.md`, "The irreversible
-/// mark"): the task member the composer writes, `true`, on a rule whose package can do something
-/// irreversible by its game root's declarations ([`IrreversiblePackages::counts_irreversible`],
-/// every task of a game whose root has a package that could not be read included), and on a rule
-/// that a rule running such a package follows by a chain link, directly or further down
-/// ([`standard_pack_rule_followers`]). Absent otherwise, so a root without such a package composes
-/// the bytes of before.
-/// A rule never writes it itself.
+/// mark"): the task member the composer of 0.12.60 to 0.12.76 wrote, `true`, on a rule whose
+/// package could do something irreversible. Workflow #455 G-R2x (register §1.499) withdrew it:
+/// the composer writes it on no task, a catalog that carries it is read as before and nothing
+/// reads its value ([`crate::TaskSpec::irreversible_reach`]), and a rule still never writes it
+/// itself (`schedule_invalid` at it).
 pub const IRREVERSIBLE_REACH_MEMBER: &str = "irreversible_reach";
 
 /// SS-2b (register §1.225; Alice's ruling 116, 「业务覆盖完整」): how far one game's judged rules
@@ -412,7 +468,7 @@ pub struct StandardPackComposition {
     /// #428 CW-1: the compiled catalog's warnings, placed and each once.
     compile_warnings: Vec<StandardPackCompileWarning>,
     /// Workflow #455 G-R2s: each game whose `schedule.json` was read and whose root has a package
-    /// that could not be read, by game id, with those packages by id.
+    /// that could not be read, by game id, with those packages by id (G-R2x: warned only).
     unreadable: Vec<(String, Vec<String>)>,
 }
 
@@ -456,7 +512,8 @@ impl StandardPackComposition {
     /// `count` the number of values, `limit_count` 2), by game id; then, Workflow #455 G-R2s
     /// (register §1.369), one `standard_pack_package_unreadable` per package whose declaration
     /// could not be read, of a game whose `schedule.json` was read (keys `game`, `package_id`), by
-    /// game id, then package id: every composed task of that game carries the irreversible mark.
+    /// game id, then package id. G-R2x (register §1.499): it marks no task; it is what tells a
+    /// person that the package's declaration could not be read.
     pub fn warnings(&self) -> Vec<Outcome> {
         let unclassified = self.games.iter().flat_map(|game| {
             game.unclassified.iter().map(|package_id| {
@@ -482,8 +539,8 @@ impl StandardPackComposition {
     }
 
     /// Workflow #455 G-R2s (register §1.369): each game whose `schedule.json` was read and whose
-    /// root has a package that could not be read, by game id, with those packages by id. Every
-    /// composed task of such a game carries [`IRREVERSIBLE_REACH_MEMBER`].
+    /// root has a package that could not be read, by game id, with those packages by id. G-R2x
+    /// (register §1.499): no composed task carries a mark for it.
     pub fn unreadable_packages(&self) -> &[(String, Vec<String>)] {
         &self.unreadable
     }
@@ -1077,9 +1134,29 @@ struct Composed {
     pools: Vec<(Value, Origin)>,
     profiles: Vec<(Value, Origin)>,
     events: Vec<(Value, Origin)>,
+    /// Workflow #477 CV-2: of each game whose rules took their business part from its
+    /// `pack-catalog.json`, by game id, where each rule's part stands there.
+    places: BTreeMap<String, CatalogBusinessPlaces>,
 }
 
 impl Composed {
+    /// The refusal of a compiler diagnostic at `path` of `document` (its game and the file pointer
+    /// [`Self::locate`] gives), `schedule_invalid`; CV-2: placed in the game's `pack-catalog.json`
+    /// when it lies at a member a rule took from there.
+    fn located_issue(
+        &self,
+        document: SchedulingDocumentKind,
+        path: &str,
+    ) -> (Option<String>, StandardPackRootIssue) {
+        let (game_id, pointer) = self.locate(document, path);
+        let issue = schedule_issue(StandardPackProblem::ScheduleInvalid, pointer);
+        let issue = match game_id.as_ref().and_then(|game| self.places.get(game)) {
+            Some(places) => places.issue(issue),
+            None => issue,
+        };
+        (game_id, issue)
+    }
+
     fn list(&mut self, member: ScheduleMember) -> &mut Vec<(Value, Origin)> {
         match member {
             ScheduleMember::Rules => &mut self.tasks,
@@ -1178,6 +1255,9 @@ struct ReadGame<'a> {
     files: StandardPackGameFiles<'a>,
     schedule: StandardPackSchedule,
     classification: StandardPackClassification,
+    /// Workflow #477 CV-2: where each rule's business part stands in `pack-catalog.json`, of a
+    /// file that names `catalog_business`; `None` for any other.
+    places: Option<CatalogBusinessPlaces>,
 }
 
 /// Composes the standard packs' schedule rules (module doc). Pure: no file, clock or ledger.
@@ -1205,23 +1285,34 @@ pub fn compose_standard_pack_rules(
                 maintenance: Vec::new(),
                 scheduled: Vec::new(),
                 held: Vec::new(),
+                prerequisite: Vec::new(),
                 unclassified: Vec::new(),
             });
             continue;
         };
         match read_game(game_id, *files, input.subsystems) {
-            Ok((schedule, classification)) => read.push(ReadGame {
+            Ok((schedule, classification, places)) => read.push(ReadGame {
                 game_id,
                 bound: bound.clone(),
                 files: *files,
                 schedule,
                 classification,
+                places,
             }),
             Err(issue) => issues.push(issue),
         }
     }
 
     let mut composed = Composed::default();
+    // Workflow #477 CV-2: a compiler diagnostic at a member a rule took from `pack-catalog.json`
+    // names the catalog's entry and member.
+    for game in &read {
+        if let Some(places) = &game.places {
+            composed
+                .places
+                .insert(game.game_id.to_owned(), places.clone());
+        }
+    }
     let mut manifest = BTreeMap::<String, ComposedProcedure>::new();
     let mut priority_tiers = Vec::new();
     let mut benefit = Vec::new();
@@ -1235,13 +1326,11 @@ pub fn compose_standard_pack_rules(
     let mut unreadable = Vec::new();
     for game in &read {
         let before = composed.tasks.len();
-        // G-R2s: the rules a goal never weighs, by the whole root's declarations and every rule
-        // that follows them by a chain link.
-        let marked = irreversible_rules(game);
-        instantiate(game, &marked, &mut composed, &mut manifest, &mut issues);
+        instantiate(game, &mut composed, &mut manifest, &mut issues);
         // SS-2b: how far the game's judged rules declare their values, counted once per rule.
         let (coverage, undeclared, riding, waiting) =
             benefit_coverage(&game.schedule, &game.classification);
+        // G-R2s, warned only since G-R2x: the packages of the root that could not be read.
         let unread = game.files.irreversible.unreadable();
         if !unread.is_empty() {
             unreadable.push((
@@ -1294,6 +1383,7 @@ pub fn compose_standard_pack_rules(
             maintenance: listed(&game.classification.maintenance),
             scheduled: listed(&game.classification.scheduled),
             held: listed(&game.classification.held),
+            prerequisite: listed(&game.classification.prerequisite),
             unclassified: listed(&game.classification.unclassified),
         });
     }
@@ -1313,11 +1403,11 @@ pub fn compose_standard_pack_rules(
             .diagnostics()
             .iter()
             .map(|diagnostic| {
-                let (game_id, pointer) =
-                    composed.locate(diagnostic.source.document, &diagnostic.json_path);
+                let (game_id, issue) =
+                    composed.located_issue(diagnostic.source.document, &diagnostic.json_path);
                 StandardPackRuleIssue {
                     game_id,
-                    issue: schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+                    issue,
                     detail: format!(
                         "{} at {}: {}",
                         diagnostic.code.code().as_str(),
@@ -1384,105 +1474,80 @@ pub fn compose_standard_pack_rules(
     })
 }
 
-/// Workflow #455 G-R2s (register §1.369; `contracts/standard-pack-schedule.md`, "The irreversible
-/// mark"): the ids of the rules of one game, not held, that carry [`IRREVERSIBLE_REACH_MEMBER`]:
-/// a rule whose package counts as irreversible by the game root's declarations
-/// ([`IrreversiblePackages::counts_irreversible`]: every rule while a package of the root could
-/// not be read), and a rule that a rule running such a package follows, directly or further down
-/// ([`standard_pack_rule_followers`]), by the walk the goal check runs
-/// ([`IrreversiblePackages::followers_irreversible`]). A follower the walk cannot place counts as
-/// irreversible.
-fn irreversible_rules<'a>(game: &'a ReadGame<'_>) -> BTreeSet<&'a str> {
-    let irreversible = game.files.irreversible;
-    let followers = standard_pack_rule_followers(&game.schedule);
-    let rules = game
-        .schedule
-        .rules
-        .iter()
-        .filter(|rule| !game.schedule.holds(&rule.package_id))
-        .map(|rule| (rule.id.as_str(), rule))
-        .collect::<BTreeMap<&'a str, &'a ScheduleRule>>();
-    let none: &[String] = &[];
-    let mut marked = BTreeSet::new();
-    for (rule_id, rule) in &rules {
-        let own = followers.get(*rule_id).map_or(none, Vec::as_slice);
-        let reaches = irreversible.counts_irreversible(&rule.package_id)
-            || irreversible.followers_irreversible(own, |follower_id| {
-                rules.get(follower_id).map(|follower| {
-                    (
-                        follower.package_id.as_str(),
-                        followers.get(follower_id).map_or(none, Vec::as_slice),
-                    )
-                })
-            });
-        if reaches {
-            marked.insert(*rule_id);
-        }
-    }
-    marked
+/// Workflow #477 CV-2 (register §1.508): whether the `schedule.json` `schedule` (its bytes) names
+/// `catalog_business` in `requires`, so that its rules take their business part from the root's
+/// `pack-catalog.json`: what a reader of a game root reads that file for beside the schedule
+/// ([`StandardPackGameFiles::catalog`]). A file its reader refuses names nothing.
+pub fn standard_pack_schedule_takes_catalog(schedule: &[u8]) -> bool {
+    parse_standard_pack_schedule(schedule).is_ok_and(|schedule| names_catalog_business(&schedule))
 }
 
-/// Workflow #455 G-R2s fix round 1 (register §1.369; `contracts/standard-pack-schedule.md`, "The
-/// irreversible mark"): the rules that follow each rule of one game's `schedule.json`, by the
-/// rule's file id, each list in file order. A rule follows another when its trigger has a chain
-/// link to it as the evaluator reads one (`required_predecessors`, `contracts/scheduling/README.md`,
-/// "Ties and chain heads"): a `dependency_completed` reached from the trigger's root only through
-/// `all` whose `terminal_states` holds `succeeded`, whatever else it accepts and whether it writes
-/// `since_own_run`, a link to the rule itself excepted; both rules not held (a held rule is no task
-/// of the catalog, and the evaluator's walk passes no link to one). A rule with its own `produces`
-/// or its own value follows as any other.
-///
-/// Which of these rules rides with which head the evaluator decides by each run's state (the link
-/// whose latest run succeeded and is not served yet, its dispatch against the next link's), which
-/// no composition knows; so every link counts, the safe side: walked through further followers
-/// ([`IrreversiblePackages::followers_irreversible`]), these lists name every rule that can ride
-/// with a rule or run after it. The composer's mark and the goal check (`GoalRule::followers`)
-/// read these same lists.
-pub fn standard_pack_rule_followers(
+/// CV-2: whether `schedule`'s `requires` names `catalog_business`.
+fn names_catalog_business(schedule: &StandardPackSchedule) -> bool {
+    schedule
+        .requires
+        .iter()
+        .any(|name| name == CATALOG_BUSINESS_SUBSYSTEM)
+}
+
+/// CV-2: whether the composer takes `schedule`'s rules' business part from `pack-catalog.json`:
+/// its `requires` names `catalog_business`, and `subsystems`, when given, name it too. A Runtime
+/// whose subsystems do not name it reads the file as written, as a Runtime of 0.12.79 does, and
+/// refuses it at `requires` (`schedule_requires_missing`).
+fn takes_catalog_business(
     schedule: &StandardPackSchedule,
-) -> BTreeMap<String, Vec<String>> {
-    let composed = schedule
-        .rules
-        .iter()
-        .filter(|rule| !schedule.holds(&rule.package_id))
-        .map(|rule| rule.id.as_str())
-        .collect::<BTreeSet<_>>();
-    let mut followers = BTreeMap::<String, Vec<String>>::new();
-    for rule in &schedule.rules {
-        if !composed.contains(rule.id.as_str()) {
-            continue;
-        }
-        let mut required = Vec::new();
-        if let Some(trigger) = rule.body.get("trigger") {
-            required_nodes(trigger, &mut required);
-        }
-        let mut linked = BTreeSet::new();
-        for (task_id, _) in required.into_iter().filter_map(chain_link) {
-            if task_id != rule.id
-                && composed.contains(task_id.as_str())
-                && linked.insert(task_id.clone())
-            {
-                followers.entry(task_id).or_default().push(rule.id.clone());
-            }
-        }
-    }
-    followers
+    subsystems: Option<&BTreeSet<String>>,
+) -> bool {
+    names_catalog_business(schedule)
+        && subsystems.is_none_or(|subsystems| subsystems.contains(CATALOG_BUSINESS_SUBSYSTEM))
 }
 
-/// Reads one game's `schedule.json` (step 2): the contract reader, `requires` against
-/// `subsystems`, the references into the registry, and the classification.
+/// Reads one game's `schedule.json` (step 2): the contract reader, Workflow #477 CV-2 the rules'
+/// business part from `pack-catalog.json` for a file that names `catalog_business`, `requires`
+/// against `subsystems`, the references into the registry, and the classification.
 fn read_game(
     game_id: &str,
     files: StandardPackGameFiles<'_>,
     subsystems: Option<&BTreeSet<String>>,
-) -> Result<(StandardPackSchedule, StandardPackClassification), StandardPackRuleIssue> {
-    let refused = |issue: StandardPackRootIssue, detail: String| StandardPackRuleIssue {
+) -> Result<
+    (
+        StandardPackSchedule,
+        StandardPackClassification,
+        Option<CatalogBusinessPlaces>,
+    ),
+    StandardPackRuleIssue,
+> {
+    let read_refused = |issue: StandardPackRootIssue, detail: &str| StandardPackRuleIssue {
         game_id: Some(game_id.to_owned()),
         issue,
+        detail: detail.to_owned(),
+    };
+    let mut schedule = parse_standard_pack_schedule(files.schedule)
+        .map_err(|issue| read_refused(issue, "schedule.json breaks its own rules"))?;
+    // CV-2: the business part taken before anything below reads a rule, so every check and the
+    // composition see the rules as they would be had they written it.
+    let places = if takes_catalog_business(&schedule, subsystems) {
+        let places =
+            take_catalog_business(&mut schedule, files.catalog, game_id, &files.root.registry)
+                .map_err(|issue| {
+                    read_refused(
+                        issue,
+                        "the rules' business part in pack-catalog.json is refused",
+                    )
+                })?;
+        Some(places)
+    } else {
+        None
+    };
+    // CV-2: a refusal below at a member a rule took from `pack-catalog.json` names it there.
+    let refused = |issue: StandardPackRootIssue, detail: String| StandardPackRuleIssue {
+        game_id: Some(game_id.to_owned()),
+        issue: match &places {
+            Some(places) => places.issue(issue),
+            None => issue,
+        },
         detail,
     };
-    let schedule = parse_standard_pack_schedule(files.schedule)
-        .map_err(|issue| refused(issue, "schedule.json breaks its own rules".to_owned()))?;
     // #386 CF-4: rules that write a fact reference name its subsystem in `requires`, so that a
     // Runtime that cannot read one refuses the file instead of misreading it.
     if !schedule
@@ -1579,6 +1644,25 @@ fn read_game(
             ),
         ));
     }
+    // #503 FIXV (register §1.550): likewise a rule whose fixed value is 0 or below, or a rule with a
+    // fixed value that writes a production of a pool whose `valuation` is written, at the first
+    // such rule's `fixed_value_milli`. No Runtime before 0.12.101 names the subsystem, so every
+    // such Runtime refuses the file at `requires` instead of refusing it at the rule's value.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::FIXED_VALUE_ANY_SUBSYSTEM)
+        && let Some(pointer) = first_fixed_value_freedom(&schedule)
+    {
+        return Err(refused(
+            schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+            format!(
+                "a rule's {SCHEDULE_RULE_FIXED_VALUE_MEMBER} of 0 or below, or beside a production \
+                 of a pool that writes a valuation, needs requires to name {}",
+                crate::FIXED_VALUE_ANY_SUBSYSTEM
+            ),
+        ));
+    }
     // SCHED-C1c (register §1.299): likewise a pool that writes `trigger_line`, in either form; its
     // two lines need `pool_lines` besides.
     if !schedule
@@ -1592,6 +1676,96 @@ fn read_game(
             format!(
                 "a pool's {POOL_TRIGGER_LINE_MEMBER} needs requires to name {}",
                 crate::POOL_TRIGGER_LINE_SUBSYSTEM
+            ),
+        ));
+    }
+    // #455 P1 (register §1.504): likewise a pool whose `observation` is of the kind `list_rows`,
+    // at the first such pool's `observation`. No Runtime of 0.12.78 names the subsystem, so every
+    // such Runtime refuses the file at `requires` instead of reading the pool without its rows.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::POOL_LIST_ROWS_SUBSYSTEM)
+        && let Some(index) = schedule.pools.iter().position(list_rows_observation)
+    {
+        return Err(refused(
+            schedule_issue(
+                StandardPackProblem::ScheduleInvalid,
+                format!("/pools/{index}/observation"),
+            ),
+            format!(
+                "a pool's {} observation needs requires to name {}",
+                crate::POOL_LIST_ROWS_KIND,
+                crate::POOL_LIST_ROWS_SUBSYSTEM
+            ),
+        ));
+    }
+    // #455 B3-P (register §1.522): likewise a pool that writes `target_defaults`, at the first such
+    // pool's member. No Runtime of 0.12.81 names the subsystem, so every such Runtime refuses the
+    // file at `requires` instead of reading the pool without the step and importance it gives.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::POOL_TARGET_DEFAULTS_SUBSYSTEM)
+        && let Some(index) = schedule
+            .pools
+            .iter()
+            .position(|pool| pool.body.contains_key(POOL_TARGET_DEFAULTS_MEMBER))
+    {
+        return Err(refused(
+            schedule_issue(
+                StandardPackProblem::ScheduleInvalid,
+                format!("/pools/{index}/{POOL_TARGET_DEFAULTS_MEMBER}"),
+            ),
+            format!(
+                "a pool's {POOL_TARGET_DEFAULTS_MEMBER} needs requires to name {}",
+                crate::POOL_TARGET_DEFAULTS_SUBSYSTEM
+            ),
+        ));
+    }
+    // #455 SL1 (register §1.540): likewise a pool that writes `spend_line`, at the first such
+    // pool's member. No Runtime of 0.12.96 names the subsystem, so every such Runtime refuses the
+    // file at `requires` instead of judging the pool's consumers as consumers of an unvalued pool.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::POOL_SPEND_LINE_SUBSYSTEM)
+        && let Some(index) = schedule
+            .pools
+            .iter()
+            .position(|pool| pool.body.contains_key(POOL_SPEND_LINE_MEMBER))
+    {
+        return Err(refused(
+            schedule_issue(
+                StandardPackProblem::ScheduleInvalid,
+                format!("/pools/{index}/{POOL_SPEND_LINE_MEMBER}"),
+            ),
+            format!(
+                "a pool's {POOL_SPEND_LINE_MEMBER} needs requires to name {}",
+                crate::POOL_SPEND_LINE_SUBSYSTEM
+            ),
+        ));
+    }
+    // #455 RR3b (register §1.542): likewise a pool that writes `goal_tiers`, at the first such
+    // pool's member. No Runtime of 0.12.97 names the subsystem, so every such Runtime refuses the
+    // file at `requires` instead of weighing a goal's whole gap on the pool by one importance.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::POOL_GOAL_TIERS_SUBSYSTEM)
+        && let Some(index) = schedule
+            .pools
+            .iter()
+            .position(|pool| pool.body.contains_key(POOL_GOAL_TIERS_MEMBER))
+    {
+        return Err(refused(
+            schedule_issue(
+                StandardPackProblem::ScheduleInvalid,
+                format!("/pools/{index}/{POOL_GOAL_TIERS_MEMBER}"),
+            ),
+            format!(
+                "a pool's {POOL_GOAL_TIERS_MEMBER} needs requires to name {}",
+                crate::POOL_GOAL_TIERS_SUBSYSTEM
             ),
         ));
     }
@@ -1632,16 +1806,69 @@ fn read_game(
             ),
         ));
     }
+    // Workflow #500 SV-2 (register §1.511): likewise a rule that carries `variables`, the first in
+    // file order, whatever it holds (the package's declaration judges its values below). No
+    // Runtime of 0.12.80 names the subsystem, so every such Runtime refuses the file at `requires`
+    // before its compiler would meet the task member.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::RULE_VARIABLES_SUBSYSTEM)
+        && let Some(index) = schedule
+            .rules
+            .iter()
+            .position(|rule| rule.body.contains_key(SCHEDULE_RULE_VARIABLES_MEMBER))
+    {
+        return Err(refused(
+            schedule_issue(
+                StandardPackProblem::ScheduleInvalid,
+                format!("/rules/{index}/{SCHEDULE_RULE_VARIABLES_MEMBER}"),
+            ),
+            format!(
+                "a rule's {SCHEDULE_RULE_VARIABLES_MEMBER} needs requires to name {}",
+                crate::RULE_VARIABLES_SUBSYSTEM
+            ),
+        ));
+    }
+    // #477 CK-1 (register §1.510): likewise a clock of the kind `monthly`, a rule's or a timeline
+    // event's, the first in file order. No Runtime of 0.12.82 names the subsystem, so every such
+    // Runtime refuses the file at `requires` before its compiler would meet a kind it cannot read.
+    if !schedule
+        .requires
+        .iter()
+        .any(|name| name == crate::CLOCK_MONTHLY_SUBSYSTEM)
+        && let Some(pointer) = first_monthly_clock(&schedule)
+    {
+        return Err(refused(
+            schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+            format!(
+                "a clock of the kind {} needs requires to name {}",
+                crate::CLOCK_MONTHLY_KIND,
+                crate::CLOCK_MONTHLY_SUBSYSTEM
+            ),
+        ));
+    }
     // UPD-1 fix round 5 (`standard-pack-schedule.md`, "The store update rule"): no timeline event
     // invalidates the Runtime's application update fact. A reset that cleared it would leave the
     // store update rule's trigger reading the key missing (Unknown), so the rule would never run,
     // while the Runtime's gate, which reads the fact as recorded, kept holding the instance.
-    if let Some(pointer) = first_application_update_invalidation(&schedule) {
+    if let Some(pointer) = first_invalidation_of(&schedule, APPLICATION_UPDATE_REQUIRED_FACT_KEY) {
         return Err(refused(
             schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
             format!(
                 "a timeline event's {INVALIDATES_FACT_PREFIXES} may not cover \
                  {APPLICATION_UPDATE_REQUIRED_FACT_KEY}, which only the Runtime writes"
+            ),
+        ));
+    }
+    // MAINT-HOLD: nor the Runtime's maintenance fact, whose count and observation time the
+    // instance's deferral is read from.
+    if let Some(pointer) = first_invalidation_of(&schedule, MAINTENANCE_FACT_KEY) {
+        return Err(refused(
+            schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+            format!(
+                "a timeline event's {INVALIDATES_FACT_PREFIXES} may not cover \
+                 {MAINTENANCE_FACT_KEY}, which only the Runtime writes"
             ),
         ));
     }
@@ -1734,9 +1961,9 @@ fn read_game(
             ),
         ));
     }
-    // Workflow #455 G-R2s (register §1.369): likewise the irreversible mark is the composer's,
-    // written from the game root's package declarations; a rule that wrote it would decide its
-    // own safety line.
+    // Workflow #455 G-R2s (register §1.369): likewise the irreversible mark was the composer's.
+    // G-R2x (register §1.499) withdrew it: no composed task carries it, so a rule that writes it
+    // is still refused rather than passed through to its task.
     if let Some(index) = schedule
         .rules
         .iter()
@@ -1748,9 +1975,8 @@ fn read_game(
                 format!("/rules/{index}/{IRREVERSIBLE_REACH_MEMBER}"),
             ),
             format!(
-                "{IRREVERSIBLE_REACH_MEMBER} is the composer's: it marks every rule whose package, \
-                 or a rule that follows it, can do something irreversible by the game root's \
-                 declarations"
+                "{IRREVERSIBLE_REACH_MEMBER} is withdrawn: no composed task carries it, and a rule \
+                 does not write it"
             ),
         ));
     }
@@ -1778,8 +2004,14 @@ fn read_game(
         },
     )?;
     let maintenance = standard_pack_maintenance_packages(files.maintenance, files.root);
-    let classification =
-        classify_standard_pack_packages(&files.root.registry, &maintenance, &schedule);
+    // Workflow #482 P: with the packages a package of the root names as its prerequisite, as the
+    // caller's reader read every package of the root.
+    let classification = classify_standard_pack_packages(
+        &files.root.registry,
+        &maintenance,
+        files.irreversible.prerequisite_packages(),
+        &schedule,
+    );
     // SS-2d (register §1.235; design §7.3 check 1): the realization mark belongs on a judged rule
     // only; a rule whose package is maintenance-role is refused as SS-2c refuses a bad
     // declaration (the reader already refuses it beside `"maintenance": true`).
@@ -1832,7 +2064,97 @@ fn read_game(
             ),
         ));
     }
-    Ok((schedule, classification))
+    // Workflow #500 SV-2 (register §1.511): each rule's values, held to its package's declaration.
+    if let Some((pointer, detail)) = refused_rule_variables(&schedule, files.irreversible) {
+        return Err(refused(
+            schedule_issue(StandardPackProblem::ScheduleInvalid, pointer),
+            detail,
+        ));
+    }
+    Ok((schedule, classification, places))
+}
+
+/// Workflow #500 SV-2 (register §1.511; `contracts/standard-pack-schedule.md`, "A rule's variable
+/// values"): the first rule of `schedule`, in file order, whose `variables` is refused, with the
+/// pointer of the member at fault and the developer text: no object, or an empty one (a rule that
+/// carries no value writes no member), at `/rules/<i>/variables`; then, value by value in the
+/// member's order, a name its package does not declare, or a value the declaration does not take
+/// as a value set on the application is taken ([`crate::judge_rule_variable_value`]), at
+/// `/rules/<i>/variables/<name>`. A package whose variables `irreversible` does not hold (its
+/// declaration could not be read, its reader read no variables) has its rules' values judged by
+/// no declaration here: the run's own admission judges each again
+/// (`contracts/package-variables.md`, "The overlay"). Workflow #455 TK-1 (register §1.532): then,
+/// for a rule whose package's declaration is read, with or without the member, the first variable
+/// in declaration order that only a rule gives (`given_by: "rule"`) and that the rule carries no
+/// value for, at `/rules/<i>/variables`, the text naming the variable. `None` when every rule's
+/// values are taken and every rule carries each value its package asks of a rule.
+fn refused_rule_variables(
+    schedule: &StandardPackSchedule,
+    irreversible: &IrreversiblePackages,
+) -> Option<(String, String)> {
+    for (index, rule) in schedule.rules.iter().enumerate() {
+        let pointer = format!("/rules/{index}/{SCHEDULE_RULE_VARIABLES_MEMBER}");
+        let values = match rule.body.get(SCHEDULE_RULE_VARIABLES_MEMBER) {
+            None => None,
+            Some(Value::Object(object)) if !object.is_empty() => Some(object),
+            Some(_) => {
+                return Some((
+                    pointer,
+                    format!(
+                        "the rule {}'s {SCHEDULE_RULE_VARIABLES_MEMBER} is an object of one or \
+                         more values, each under the name of a variable of its package",
+                        rule.id
+                    ),
+                ));
+            }
+        };
+        let Some(declared) = irreversible.package_variables(&rule.package_id) else {
+            continue;
+        };
+        for (name, value) in values.into_iter().flatten() {
+            let at = format!("{pointer}/{}", name.replace('~', "~0").replace('/', "~1"));
+            let Some(variable) = declared.iter().find(|variable| variable.name == *name) else {
+                return Some((
+                    at,
+                    format!(
+                        "the rule {} carries a value for {name}, which its package {} does not \
+                         declare",
+                        rule.id, rule.package_id
+                    ),
+                ));
+            };
+            if let Err(problem) = crate::judge_rule_variable_value(variable, value) {
+                let why = match problem {
+                    Some(word) => format!("the declaration's judgement is {word}"),
+                    None => "its text is longer than the goal store keeps".to_owned(),
+                };
+                return Some((
+                    at,
+                    format!(
+                        "the declaration of {name} in the package {} does not take the rule {}'s \
+                         value: {why}",
+                        rule.package_id, rule.id
+                    ),
+                ));
+            }
+        }
+        // Workflow #455 TK-1: a variable only a rule gives has no default and no stored value is
+        // read for it, so a rule of its package that carries none could never run.
+        if let Some(missing) = declared.iter().find(|variable| {
+            variable.rule_given()
+                && !values.is_some_and(|values| values.contains_key(&variable.name))
+        }) {
+            return Some((
+                pointer,
+                format!(
+                    "the package {} declares {}, which only a rule gives, and the rule {} carries \
+                     no value for it",
+                    rule.package_id, missing.name, rule.id
+                ),
+            ));
+        }
+    }
+    None
 }
 
 /// SCHED-C1a (register §1.299): the pointer of the first member that requires
@@ -1852,6 +2174,40 @@ fn first_fixed_value_member(schedule: &StandardPackSchedule) -> Option<String> {
             .position(|pool| pool.valuation_origin == ScheduleValueOrigin::Model)
             .map(|index| format!("/pools/{index}/{SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER}"))
     })
+}
+
+/// #503 FIXV (register §1.550): the pointer of the first rule's `fixed_value_milli`, in file order,
+/// that requires [`crate::FIXED_VALUE_ANY_SUBSYSTEM`]: an integer of 0 or below, or any value of a
+/// rule that writes a `produces` entry of a pool whose `valuation` is written (a block or the
+/// pending marker). `None` when there is none. A value that is no integer is left to the compiler.
+fn first_fixed_value_freedom(schedule: &StandardPackSchedule) -> Option<String> {
+    let valued = schedule
+        .pools
+        .iter()
+        .filter(|pool| {
+            pool.body
+                .get("valuation")
+                .is_some_and(|value| !value.is_null())
+        })
+        .map(|pool| pool.id.as_str())
+        .collect::<BTreeSet<_>>();
+    schedule
+        .rules
+        .iter()
+        .position(|rule| {
+            rule.fixed_value_milli.as_ref().is_some_and(|value| {
+                value.as_i64().is_some_and(|milli| milli <= 0)
+                    || rule
+                        .body
+                        .get("produces")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry.get("pool_id").and_then(Value::as_str))
+                        .any(|pool_id| valued.contains(pool_id))
+            })
+        })
+        .map(|index| format!("/rules/{index}/{SCHEDULE_RULE_FIXED_VALUE_MEMBER}"))
 }
 
 /// SCHED-C1f1 (register §1.303 SC1F-6): each `consumes` entry of a rule, in file order, whose
@@ -1925,6 +2281,16 @@ fn first_trigger_line(schedule: &StandardPackSchedule) -> Option<String> {
         .map(|index| format!("/pools/{index}/{POOL_TRIGGER_LINE_MEMBER}"))
 }
 
+/// #455 P1 (register §1.504): whether a `schedule.json` pool's `observation` is an object whose
+/// `kind` is `list_rows` ([`crate::POOL_LIST_ROWS_KIND`]). The compiler checks the rest.
+fn list_rows_observation(pool: &ScheduleItem) -> bool {
+    pool.body
+        .get("observation")
+        .and_then(|observation| observation.get("kind"))
+        .and_then(Value::as_str)
+        == Some(crate::POOL_LIST_ROWS_KIND)
+}
+
 /// #386 CF-4: the pointer of the first fact reference a rule's `trigger` or `feedback_stop`
 /// writes, in file order: the `value` of a `fact` node whose `type` is `fact`. `None` when no
 /// rule writes one.
@@ -1959,19 +2325,75 @@ fn first_reset_exclusion(schedule: &StandardPackSchedule) -> Option<String> {
         .map(|index| format!("/timeline/{index}/{EXCLUDES_FACT_PREFIXES}"))
 }
 
+/// #477 CK-1 (register §1.510): whether a clock predicate's or a timeline event's `schedule`, as
+/// written, is of the kind `monthly` ([`crate::CLOCK_MONTHLY_KIND`]), which a `schedule.json`
+/// names [`crate::CLOCK_MONTHLY_SUBSYSTEM`] for. The compiler checks the rest.
+pub fn is_monthly_clock_schedule(schedule: Option<&Value>) -> bool {
+    schedule
+        .and_then(|schedule| schedule.get("kind"))
+        .and_then(Value::as_str)
+        == Some(crate::CLOCK_MONTHLY_KIND)
+}
+
+/// #477 CK-1: the pointer of the first `schedule` of the kind `monthly`, in the order rules (their
+/// `trigger`, then `feedback_stop`, through `all`, `any` and `not`) then timeline events. `None`
+/// when the file writes none.
+fn first_monthly_clock(schedule: &StandardPackSchedule) -> Option<String> {
+    let in_rules = schedule.rules.iter().enumerate().find_map(|(index, rule)| {
+        ["trigger", "feedback_stop"].into_iter().find_map(|member| {
+            rule.body
+                .get(member)
+                .and_then(|node| monthly_clock_in(node, &format!("/rules/{index}/{member}")))
+        })
+    });
+    in_rules.or_else(|| {
+        schedule
+            .timeline
+            .iter()
+            .position(|event| is_monthly_clock_schedule(event.body.get("schedule")))
+            .map(|index| format!("/timeline/{index}/schedule"))
+    })
+}
+
+/// #477 CK-1: the pointer of the first monthly clock's `schedule` at or below the predicate node
+/// `node` at `pointer`, through the children of `all`, `any` (`predicates`) and `not`
+/// (`predicate`).
+fn monthly_clock_in(node: &Value, pointer: &str) -> Option<String> {
+    let Value::Object(members) = node else {
+        return None;
+    };
+    if members.get("kind").and_then(Value::as_str) == Some("clock")
+        && is_monthly_clock_schedule(members.get("schedule"))
+    {
+        return Some(format!("{pointer}/schedule"));
+    }
+    let in_children = match members.get("predicates") {
+        Some(Value::Array(children)) => children.iter().enumerate().find_map(|(index, child)| {
+            monthly_clock_in(child, &format!("{pointer}/predicates/{index}"))
+        }),
+        _ => None,
+    };
+    in_children.or_else(|| {
+        members
+            .get("predicate")
+            .and_then(|child| monthly_clock_in(child, &format!("{pointer}/predicate")))
+    })
+}
+
 /// The timeline event member whose prefixes an occurrence invalidates.
 const INVALIDATES_FACT_PREFIXES: &str = "invalidates_fact_prefixes";
 
 /// UPD-1 fix round 5: the pointer of the first `invalidates_fact_prefixes` entry, in file order,
-/// that makes a timeline event invalidate [`APPLICATION_UPDATE_REQUIRED_FACT_KEY`]: an entry the
-/// key starts with (the key itself or any prefix of it, `health.` included), unless one of the
-/// event's `excludes_fact_prefixes` keeps the key, as `TimelineEvent::invalidates_key` reads the
-/// two. Entries that are no string are left to the compiler. `None` when no event invalidates it.
-fn first_application_update_invalidation(schedule: &StandardPackSchedule) -> Option<String> {
+/// that makes a timeline event invalidate `key` ([`APPLICATION_UPDATE_REQUIRED_FACT_KEY`];
+/// MAINT-HOLD: [`MAINTENANCE_FACT_KEY`]): an entry the key starts with (the key itself or any
+/// prefix of it, `health.` included), unless one of the event's `excludes_fact_prefixes` keeps the
+/// key, as `TimelineEvent::invalidates_key` reads the two. Entries that are no string are left to
+/// the compiler. `None` when no event invalidates it.
+fn first_invalidation_of(schedule: &StandardPackSchedule, key: &str) -> Option<String> {
     let covers = |prefix: &Value| {
         prefix
             .as_str()
-            .is_some_and(|prefix| APPLICATION_UPDATE_REQUIRED_FACT_KEY.starts_with(prefix))
+            .is_some_and(|prefix| key.starts_with(prefix))
     };
     schedule
         .timeline
@@ -2104,6 +2526,323 @@ pub fn standard_pack_fact_probes(schedule: &StandardPackSchedule) -> Vec<Standar
 /// SS-5: the `fact` predicate member of a probe.
 const FACT_ON_UNKNOWN: &str = "on_unknown";
 
+/// #503 SPC-1 (register §1.567): the instance alias a file's rules are composed under for their
+/// outcome references ([`standard_pack_outcome_key_references`]): one instance, so every id stays
+/// the file's; the alias fills a fact node's scope and reaches no reference.
+const OUTCOME_REFERENCE_ALIAS: &str = "outcome-references";
+
+/// #503 SPC-1 (register §1.567): every place `schedule` names an outcome key of a task, by the
+/// crate's one collector (the one [`CompiledCatalog::outcome_key_references`] runs at dispatch):
+/// every rule, held or not (a held rule is no task of the compiled catalog), its `trigger` and
+/// `feedback_stop` as the composer hands them to the compiler for one instance (the composer's
+/// own `predicate`, which fills the scopes); every pool's `observation`; every goal `metric` of
+/// every activity profile; in file order. A member that does not read as the compiler reads it
+/// names nothing here: where the composer composes it, the compiler refuses it; of a held rule,
+/// which no compiler meets, the standard pack's check refuses it
+/// ([`standard_pack_unread_held_predicate`]).
+pub fn standard_pack_outcome_key_references(
+    schedule: &StandardPackSchedule,
+) -> Vec<OutcomeKeyReference> {
+    let copies = one_instance_copies();
+    let read = |rule: &ScheduleRule, member: &str| {
+        composed_rule_predicate(rule, member, &copies).and_then(Result::ok)
+    };
+    let predicates = schedule
+        .rules
+        .iter()
+        .map(|rule| (read(rule, "trigger"), read(rule, "feedback_stop")))
+        .collect::<Vec<_>>();
+    let observations = schedule
+        .pools
+        .iter()
+        .map(|pool| {
+            pool.body
+                .get("observation")
+                .and_then(|value| serde_json::from_value::<ObservationRef>(value.clone()).ok())
+        })
+        .collect::<Vec<_>>();
+    let goal_metrics = schedule
+        .activity
+        .iter()
+        .map(|profile| {
+            profile
+                .body
+                .get("goals")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(goal, target)| {
+                    target
+                        .get("metric")
+                        .and_then(|metric| serde_json::from_value::<MetricRef>(metric.clone()).ok())
+                        .map(|metric| (goal, metric))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let rules = schedule.rules.iter().zip(&predicates).enumerate().map(
+        |(index, (rule, (trigger, feedback_stop)))| {
+            (
+                index,
+                rule.id.as_str(),
+                OutcomeKeyHolder::Task {
+                    trigger: trigger.as_ref(),
+                    feedback_stop: feedback_stop.as_ref(),
+                },
+            )
+        },
+    );
+    let pools =
+        schedule
+            .pools
+            .iter()
+            .zip(&observations)
+            .enumerate()
+            .map(|(index, (pool, observation))| {
+                (
+                    index,
+                    pool.id.as_str(),
+                    OutcomeKeyHolder::Pool {
+                        observation: observation.as_ref(),
+                    },
+                )
+            });
+    let profiles =
+        schedule
+            .activity
+            .iter()
+            .zip(&goal_metrics)
+            .enumerate()
+            .map(|(index, (profile, goals))| {
+                (
+                    index,
+                    profile.id.as_str(),
+                    OutcomeKeyHolder::Profile {
+                        metrics: GoalMetrics::Read(goals.as_slice()),
+                    },
+                )
+            });
+    collect_outcome_key_references(rules.chain(pools).chain(profiles), None)
+}
+
+/// #503 SPC-1: the copies of a file's rules, pools, profiles and events when one instance is
+/// bound: none has two, so every id stays the file's.
+fn one_instance_copies<'a>() -> Copies<'a> {
+    Copies {
+        tasks: BTreeMap::new(),
+        pools: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+        events: BTreeMap::new(),
+    }
+}
+
+/// #503 SPC-1 (register §1.567): `rule`'s `member` (`trigger` or `feedback_stop`) as the composer
+/// hands it to the compiler for one instance (its own `predicate`, which fills the scopes, with
+/// `copies` [`one_instance_copies`]), read as the compiler reads a predicate; `None` when the rule
+/// writes no such member. The one reading of a rule's predicate that
+/// [`standard_pack_outcome_key_references`] and [`standard_pack_unread_held_predicate`] share.
+fn composed_rule_predicate(
+    rule: &ScheduleRule,
+    member: &str,
+    copies: &Copies<'_>,
+) -> Option<Result<PredicateSpec, serde_json::Error>> {
+    rule.body.get(member).map(|value| {
+        serde_json::from_value::<PredicateSpec>(predicate(value, OUTCOME_REFERENCE_ALIAS, copies))
+    })
+}
+
+/// #503 SPC-1 fix round 1 (register §1.567): the JSON pointer (`/rules/<i>/trigger` or
+/// `/rules/<i>/feedback_stop`) of the first member of a held rule of `schedule`, rule by rule in
+/// file order and the trigger first, that does not read as the compiler reads a predicate once the
+/// composer has composed it (the one reading the collector makes, [`composed_rule_predicate`]).
+/// A held rule is no task of any composition, so no compiler meets it before its hold is lifted,
+/// and the collector names nothing of a member it cannot read: the standard pack's check refuses
+/// the file at the member instead, `standard_pack_root_invalid` with `schedule_invalid`. An open
+/// rule's members are the compiler's, which refuses them when it composes the file; an absent
+/// member names no key, and the compiler judges it when it meets the rule. `None` when there is
+/// no such member.
+pub fn standard_pack_unread_held_predicate(schedule: &StandardPackSchedule) -> Option<String> {
+    let copies = one_instance_copies();
+    schedule
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| schedule.holds(&rule.package_id))
+        .find_map(|(index, rule)| {
+            ["trigger", "feedback_stop"]
+                .into_iter()
+                .find(|member| {
+                    composed_rule_predicate(rule, member, &copies).is_some_and(|read| read.is_err())
+                })
+                .map(|member| format!("/rules/{index}/{member}"))
+        })
+}
+
+/// #503 SPC-1 (register §1.567): one key a member of a `schedule.json` names of the outcome of a
+/// rule whose package does not declare it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackUndeclaredOutcome {
+    /// Where it is named; its `task_id` is the rule.
+    pub reference: OutcomeKeyReference,
+    /// The rule's package.
+    pub package_id: String,
+}
+
+/// #503 SPC-1 (register §1.567): every key `schedule` names of the outcome of one of its rules,
+/// held or not, that the rule's package does not declare, by the one comparison
+/// ([`undeclared_outcome_keys`]) over [`standard_pack_outcome_key_references`]: rule by rule in
+/// file order, each rule's in the order of the references. `declared` answers what a package
+/// declares (the outcome keys of its entry task's `scheduling_outcome` mappings), asked once per
+/// package and only for a package of a rule whose outcome something names; `Ok(None)`, a package
+/// whose declaration could not be read, leaves its rules unjudged here; its error ends the walk.
+/// The standard pack's check, the installer's placement and the workbench's activation call it.
+pub fn standard_pack_undeclared_outcomes<E>(
+    schedule: &StandardPackSchedule,
+    mut declared: impl FnMut(&str) -> Result<Option<BTreeSet<String>>, E>,
+) -> Result<Vec<StandardPackUndeclaredOutcome>, E> {
+    let references = standard_pack_outcome_key_references(schedule);
+    let mut read = BTreeMap::<&str, Option<BTreeSet<String>>>::new();
+    let mut found = Vec::new();
+    for rule in &schedule.rules {
+        if !references
+            .iter()
+            .any(|reference| reference.task_id == rule.id)
+        {
+            continue;
+        }
+        let keys = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(declared(&rule.package_id)?),
+        };
+        let Some(keys) = keys else {
+            continue;
+        };
+        for reference in undeclared_outcome_keys(&references, &rule.id, keys) {
+            found.push(StandardPackUndeclaredOutcome {
+                reference: reference.clone(),
+                package_id: rule.package_id.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): one
+/// place a rule's `feedback_stop` in a `schedule.json` names an uncertain end of a rule, a key its
+/// package's mapping declares `"uncertain": true`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackUncertainStop {
+    /// Where it is named; its `task_id` is the rule whose end it names.
+    pub reference: OutcomeKeyReference,
+    /// That rule's package.
+    pub package_id: String,
+}
+
+/// Workflow #482 K1-C (`contracts/standard-pack-schedule.md`, "Outcome keys a rule names"): every
+/// place a rule's `feedback_stop` in `schedule` names an uncertain end of one of its rules, held or
+/// not, by the one comparison ([`uncertain_stop_outcome_keys`]) over
+/// [`standard_pack_outcome_key_references`]: rule by rule in file order, each rule's in the order
+/// of the references. `uncertain` answers a package's uncertain keys (those of its entry task's
+/// `scheduling_outcome` mappings that declare `"uncertain": true`), asked once per package and only
+/// for a package of a rule whose outcome a `feedback_stop` names; `Ok(None)`, a package whose
+/// declaration could not be read, leaves its rules unjudged here; its error ends the walk. The
+/// standard pack's check, `package bundle --schedule`, `standard-pack adopt` and the installer's
+/// placement call it after [`standard_pack_undeclared_outcomes`].
+pub fn standard_pack_uncertain_stops<E>(
+    schedule: &StandardPackSchedule,
+    mut uncertain: impl FnMut(&str) -> Result<Option<BTreeSet<String>>, E>,
+) -> Result<Vec<StandardPackUncertainStop>, E> {
+    let references = standard_pack_outcome_key_references(schedule);
+    let mut read = BTreeMap::<&str, Option<BTreeSet<String>>>::new();
+    let mut found = Vec::new();
+    for rule in &schedule.rules {
+        if !references.iter().any(|reference| {
+            reference.member == OutcomeKeyMember::FeedbackStop && reference.task_id == rule.id
+        }) {
+            continue;
+        }
+        let keys = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(uncertain(&rule.package_id)?),
+        };
+        let Some(keys) = keys else {
+            continue;
+        };
+        for reference in uncertain_stop_outcome_keys(&references, &rule.id, keys) {
+            found.push(StandardPackUncertainStop {
+                reference: reference.clone(),
+                package_id: rule.package_id.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Workflow #506 S4 (register §1.572): the member of a rule (a V2 task) that opts it in to the
+/// schedule values of its dispatch, among them `spend_bounded`; the composer copies it into the
+/// composed task as written, and the evaluation hands the values only where it is `true`.
+const DISPATCH_PARAMETERS_MEMBER: &str = "dispatch_parameters";
+
+/// Workflow #506 S4 (register §1.572): one rule of a `schedule.json` whose package presses a
+/// dialog's maximum and that does not opt in to the schedule values of its dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackMaximumNotOptedIn {
+    /// The rule's index in the file's `rules`.
+    pub index: usize,
+    /// The rule.
+    pub task_id: String,
+    /// The rule's package.
+    pub package_id: String,
+    /// The operation of the package's entry task whose press step presses the maximum.
+    pub pack_operation_id: String,
+}
+
+impl StandardPackMaximumNotOptedIn {
+    /// The JSON pointer of the rule in the file, `/rules/<i>`.
+    pub fn file_pointer(&self) -> String {
+        format!("/rules/{}", self.index)
+    }
+}
+
+/// Workflow #506 S4 (register §1.572; `contracts/standard-pack-schedule.md`, "A maximum press
+/// and the opt-in"): every rule of `schedule`, held or not, in file order, that does not opt in to
+/// the schedule values of its dispatch (its `dispatch_parameters` is not `true`, the one test the
+/// evaluation makes of the copied member) and whose package presses a dialog's maximum: the
+/// evaluation never tells such a rule's dispatch `spend_bounded`, so every scheduled run of it is
+/// refused before it touches the device (`contained_task_spend_unbounded_refused`); a direct run of
+/// the package still presses. `maximum_press` answers the operation of a package that presses the
+/// maximum (its entry task's first such step, `None` for a package without one), asked once per
+/// package and only for a rule that does not opt in; `Ok(None)` also stands for a package whose
+/// declaration could not be read, whose rules are not judged here; its error ends the walk. The
+/// standard pack's check and the workbench's activation call it, beside
+/// [`standard_pack_undeclared_outcomes`].
+pub fn standard_pack_maximum_not_opted_in<E>(
+    schedule: &StandardPackSchedule,
+    mut maximum_press: impl FnMut(&str) -> Result<Option<String>, E>,
+) -> Result<Vec<StandardPackMaximumNotOptedIn>, E> {
+    let mut read = BTreeMap::<&str, Option<String>>::new();
+    let mut found = Vec::new();
+    for (index, rule) in schedule.rules.iter().enumerate() {
+        if rule.body.get(DISPATCH_PARAMETERS_MEMBER) == Some(&Value::Bool(true)) {
+            continue;
+        }
+        let step = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(maximum_press(&rule.package_id)?),
+        };
+        if let Some(step) = step {
+            found.push(StandardPackMaximumNotOptedIn {
+                index,
+                task_id: rule.id.clone(),
+                package_id: rule.package_id.clone(),
+                pack_operation_id: step.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
 /// The pointer of the first fact reference at or below the predicate node `node` at `pointer`,
 /// the `value` of a node of `kind`, through the children of `all`, `any` (`predicates`) and
 /// `not` (`predicate`).
@@ -2131,11 +2870,10 @@ fn fact_reference_in(node: &Value, pointer: &str, kind: &str) -> Option<String> 
 
 /// Instantiates one game per bound instance (steps 3 and 4), adding each composed rule's
 /// procedure to `manifest`; a package id another game's composed rules already use is
-/// `rule_id_conflict` at the rule's `package_id`. G-R2s: each rule of `marked` carries
-/// [`IRREVERSIBLE_REACH_MEMBER`] in every copy.
+/// `rule_id_conflict` at the rule's `package_id`. G-R2x (register §1.499): no copy carries
+/// [`IRREVERSIBLE_REACH_MEMBER`].
 fn instantiate(
     game: &ReadGame<'_>,
-    marked: &BTreeSet<&str>,
     composed: &mut Composed,
     manifest: &mut BTreeMap<String, ComposedProcedure>,
     issues: &mut Vec<StandardPackRuleIssue>,
@@ -2210,13 +2948,7 @@ fn instantiate(
             // SS-2b: a rule whose package is not maintenance-role is judged by its net benefit;
             // SS-2c: unless it declares itself maintenance.
             composed.tasks.push((
-                compose_task(
-                    rule,
-                    alias,
-                    &copies,
-                    judged(rule, &game.classification),
-                    marked.contains(rule.id.as_str()),
-                ),
+                compose_task(rule, alias, &copies, judged(rule, &game.classification)),
                 origin(ScheduleMember::Rules, *index),
             ));
         }
@@ -2267,14 +2999,8 @@ fn instance_scope(alias: &str) -> Value {
 }
 
 /// One rule's task for the instance `alias` (steps 3 and 4); SS-2b: with `judged`, marked
-/// `benefit_judged: true`; G-R2s: with `irreversible`, marked `irreversible_reach: true`.
-fn compose_task(
-    rule: &ScheduleRule,
-    alias: &str,
-    copies: &Copies<'_>,
-    judged: bool,
-    irreversible: bool,
-) -> Value {
+/// `benefit_judged: true`.
+fn compose_task(rule: &ScheduleRule, alias: &str, copies: &Copies<'_>, judged: bool) -> Value {
     let mut task = Map::new();
     task.insert(
         "id".to_owned(),
@@ -2323,10 +3049,6 @@ fn compose_task(
         if let Some(value) = &rule.fixed_value_milli {
             task.insert(BENEFIT_FIXED_VALUE_MEMBER.to_owned(), value.clone());
         }
-    }
-    // G-R2s: absent when false, so a task the mark does not reach keeps its bytes.
-    if irreversible {
-        task.insert(IRREVERSIBLE_REACH_MEMBER.to_owned(), Value::Bool(true));
     }
     if copies
         .tasks

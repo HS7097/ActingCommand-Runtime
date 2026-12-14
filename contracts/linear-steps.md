@@ -8,9 +8,16 @@ launch, restart or stop the instance's assigned application (rulings R24 and R25
 steps" below). A step whose page does not always appear may be declared optional and is then
 skipped when its page does not appear ([Workflow #339](https://github.com/HS7097/ActingCommand-Workflow/issues/339),
 "Optional steps" below). A step may instead choose one item of a list by what its frame shows
-and tap it once (Workflow #463 K1, "Select steps" below). Besides its target page, a task may name
+and tap it once (Workflow #463 K1, "Select steps" below), press the back key on its page
+(Workflow #463 KP-1, "Key steps" below), or read a list its page shows, scrolling it to its end,
+and stay on that page (Workflow #428 S168-LK, "List reading steps" below). A click step that stays
+on its page may press a number of times there, the number a constant or a fact the run is handed,
+such as the scheduler's run cap
+(Workflow #477 LR-1, "Pressing on one page" below). Besides its target page, a task may name
 pages its path ends on after its last press, its ending pages, each a normal end (Workflow #463 K2,
-"Endings" below). Packages that do not declare the mode keep their page-graph execution unchanged.
+"Endings" below). A block of steps whose round can come back to the block's first page having done
+nothing may be gone through again from its start (LINEAR-AGAIN, "Going again" below). Packages
+that do not declare the mode keep their page-graph execution unchanged.
 No game-specific values are part of this contract.
 
 A Lab recording generates such packages (`record stop`, [Lab recording](lab-recording.md)).
@@ -69,8 +76,9 @@ one operation is at fault; an existing check keeps its existing code.
 | no `phases` | `phases` |
 | 1 to 1000 operations | `operation_count` |
 | `max_steps` declared in task and control, both equal to the operation count | `max_steps` |
-| no `error_pages`, `recovery`, `stability_termination`, `post_admission_ocr`; `stop_on_confirmation` is not `false` (Workflow #384 D2-S2: `resource_readings`, the reading marks, are admitted) | the field name |
-| each operation's effect is `click`, `application` or (Workflow #463 K1, since 0.12.61) `select`; no `on_error` | `operation_effect` |
+| no `error_pages`, `recovery`, `stability_termination`, `post_admission_ocr`; `stop_on_confirmation` is not `false` (Workflow #384 D2-S2: `resource_readings`, the reading marks, are admitted); (Workflow #428 S168-LK, since 0.12.78) no `field_lists`, which group OCR fields a step plan does not read | the field name |
+| (Workflow #428 S168-LK, since 0.12.78) every `read_list` step's members, checked as on the page graph before the rules below ("List reading steps" below): its refusal is `contained_task_resource_reading_invalid`, detail `<operation id>:<member>` | as [resource-readings.md](resource-readings.md), "List readings", says |
+| each operation's effect is `click`, `application`, (Workflow #463 K1, since 0.12.61) `select`, (Workflow #463 KP-1, since 0.12.69) `key` or (Workflow #428 S168-LK, since 0.12.78) `read_list`, exactly one of them; no `on_error`; (Workflow #477 LR-1, since 0.12.79) `presses` only beside `click`, which the declaration gate refuses first ("Pressing on one page") | `operation_effect` |
 | no operation declares an `observation_window`, a page-graph declaration (Workflow #390 EXEC-2, `resource-declarations.md`); an `input_recheck` of any kind is admitted (Workflow #411 B12) | the field name |
 | no operation declares a `when` or an `on_guard_refused`, page-graph candidate operations (Workflow #390 EXEC-1, `resource-declarations.md`) | the field name |
 | no operation declares `max_runs` or `on_max_runs`, a page-graph per-run cap (Workflow #411 B16 part 1, `resource-declarations.md`) | `max_runs` |
@@ -78,7 +86,8 @@ one operation is at fault; an existing check keeps its existing code.
 | a page the operation's `expect_after.loading.add` names, and its wait page, is none of its own pages: not its `from`, its destination or its `page` transition's page (Workflow #407 LOAD-2, since 0.12.37); nor (LOAD-4b, since 0.12.38) any other page its waits await, an optional page its input may reach or its run's skip target ("Loading pages" below) | `loading_page` |
 | no operation declares an `expect_after.target_present` or `target_gone`, judged by the page-graph confirmation (ACT-4, since 0.12.37, `resource-declarations.md`, "Final-state targets"); checked right after `wait` | `expect_targets` |
 | each operation's `to` / `expect_after` names exactly one page | `destination` |
-| each operation's destination differs from its `from` | `to_equals_from` |
+| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
+| (Workflow #477 LR-1 fix round 1) a step that declares `presses` comes after a step of the plan that leads into its page from another page, so never first (the declaration gate refuses one written so first, "Pressing on one page") | `presses_not_entered` |
 | `entry_page` declared and equal to the first operation's `from` (both `"any"` for an application entry) | `entry_page` |
 | each operation's destination equals the next operation's `from` | `chain` |
 | `target_page` names one page, equal to the last operation's destination | `target_page` |
@@ -94,7 +103,12 @@ one operation is at fault; an existing check keeps its existing code.
 | the application rules of "Application steps" below | `application_retry`, `any_from`, `any_requires_application`, `input_after_application_stop`, `application_without_home` |
 | an application entry declares no `prerequisite_package_id` ("Prerequisite packages" below) | `prerequisite_with_application_entry` |
 | the optional-step rules of "Optional steps" below | `optional_first_step`, `optional_application`, `optional_restart_segment_end`, `optional_settle`, `optional_candidates`, `transition_page` |
-| the select-step rules of "Select steps" below (Workflow #463 K1) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal` |
+| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending` |
+| the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
+| the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
+| the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
+| (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
+| (LINEAR-AGAIN, since 0.12.154) the rules of `again` ("Going again" below): once every operation and the runs of optional steps are admitted and after the loop's rules, before the rules that read the whole plan | `again_bounds`, `again_page`, `again_last`, `again_member`, `again_optional`, `again_retry`, `again_transition`, `again_loading`, `again_spend`, `again_loop`, `again_rounds`, `again_settle` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
 shape, retry fields, `post_delay_ms`); operation ids are unique (`contained_task_program_invalid`).
@@ -103,7 +117,8 @@ id (`<game>/<page>`, with or without the game prefix in the declaration); a page
 to none or to several is the
 existing `contained_task_page_set_invalid`. All comparisons use the resolved ids. A
 `transition` on an operation of any other mode is `contained_task_operation_invalid`, and so
-is an `optional` (detail `operation=<id> optional requires linear_steps`). The
+is an `optional` (detail `operation=<id> optional requires linear_steps`) and (Workflow #477 LR-1)
+a `presses` (`operation=<id> presses requires linear_steps`). The
 page-graph checks (scheduling outcome coverage, phases) are not run; the rules above check a linear
 task's terminal pages, and a linear task has no
 required home entry page, so the host runs no home entry preflight for it; a task with a
@@ -113,7 +128,7 @@ prerequisite package runs through the prerequisite gate instead ("Prerequisite p
 
 After `PackageAdmitted` and `RunStarted`, the kernel runs the admitted path; no run state
 machine is built and no page is recognized globally, except on a select step's own frames ("Select
-steps" below).
+steps" below) and a list reading's viewports ("List reading steps" below).
 
 **Observing.** Each capture is recorded as on the page-graph path (the `CapturePage` timing
 boundary, `CaptureCompleted`, the committed input frame context when the frame carries an
@@ -170,7 +185,10 @@ operation dispatched, with `step_index` `d` the number of operations dispatched 
    ends the run the same way, and the input is drawn from the recheck's last frame. A select step
    (Workflow #463 K1) replaces items 2 and 3 with its attempt ([selection-graph.md](selection-graph.md),
    "Execution", "Select over a scan"): its confirmation frame binds its one tap; an empty decision
-   with `on_empty` ends the run ("Select steps" below).
+   with `on_empty` ends the run ("Select steps" below). A key step (Workflow #463 KP-1) goes
+   through items 2 and 3 as a click does, its input its key ("Key steps" below). A press step
+   (Workflow #477 LR-1) goes through items 2 to 5 once per press, awaiting its own page, and none
+   for a count of 0 ("Pressing on one page" below).
 3. The effect intent, the input bound to that frame's input context and the effect completion
    follow, in the order of the page-graph path.
 4. The post-input wait is `post_delay_ms`, or the window's `min_ms` when larger.
@@ -192,7 +210,9 @@ end runs on to its last operation.
 each step arrives on are handed to recognition when their page carries a mark the run reads;
 the run does not wait, and a successful run joins the readings before `Finalizing`. A path that
 starts on a page, ends on it and returns to it on the way, without optional operations, has one
-segment per return: each leaves the entry page, reaches its pages and comes back. A run given a
+segment per return: each leaves the entry page, reaches its pages and comes back (Workflow #477
+LR-1: a press step on the entry page does not leave it and ends no segment; its presses belong to
+the segment after it, and after the path's last return to no segment, so they always run). A run given a
 requested key set (the scheduler's reading dispatch) does not run a segment that reaches no page
 marking one of its keys, so it stays on the entry page; every other path, and every run without
 a key set, runs whole.
@@ -236,6 +256,9 @@ pages before the target page, "Endings" below).
     the closing decision below classifies that end first; the retry decision itself names no
     other code).
 - With no attempt left, `StepFinished` names `<unrecognized>` and the task fails.
+- LINEAR-AGAIN: a step of an `again` block that leaves the block's page declares no retry, and its
+  failed arrival is followed by one again decision instead, made as the retry decision is but at
+  once ("Going again" below): its own page passing there ends the round, not another attempt.
 - Workflow #463 U1 (fix rounds 1 and 2, the coordinator's rulings on board #463): wherever a
   failed wait ends the task with `page_confirmation_failed` (the last attempt's arrival, whether
   the operation declares a retry or not; the next step's page after a seen intermediate page; a
@@ -358,10 +381,12 @@ and then by these rules (`contained_task_linear_invalid`, `operation=<id>`):
 |---|---|
 | a select step is not optional: its page is its list, which it reads whatever it shows | `select_optional` |
 | a select step declares no `retryable`, `max_attempts` or `retry_interval_ms`: a retry after a scan would scan again after its moves, and a swallowed tap ends as the tap of a click step without a retry ends ("Retries") | `select_retry` |
-| no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step: a linear arrival does not read it | `expect_identity` |
+| no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step, but (LINEAR-IDENTITY, `package` 43) a select step's own, whose `choice_of` names the step itself ("Reading the choice back" below): one on any other step, or one that names another select step, is refused | `expect_identity` |
+| (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the operation before a run of optional steps, whose tap may reach the run's pages or its skip target | `expect_identity_optional` |
+| (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the last step where an ending page is a candidate beside its destination ("Endings") | `expect_identity_ending` |
 | a select step does not start from `any` ("Application steps") | `any_requires_application` |
-| the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing | `select_on_empty_target` |
-| a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run) | `select_on_empty_terminal` |
+| the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing. Workflow #482 LOOP-EMPTY (since 0.12.112): this and the next rule hold a loop's select `first` that declares `on_empty` too, its page the loop page ("A bounded loop") | `select_on_empty_target` |
+| a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run). Workflow #482 K1-S2 (since 0.12.112): the mappings counted are those without `uncertain`; when the step also declares `passed_over_key`, exactly one mapping with `uncertain` lists its page too, and that mapping's key is the second key ([selection-graph.md](selection-graph.md), "A second key for a passed-over end") | `select_on_empty_terminal` |
 
 A step that declares `on_empty` in a task without `scheduling_outcome` is refused as on the page
 graph (`contained_task_select_invalid`, `on_empty scheduling_outcome=absent`). An `input_recheck`
@@ -401,12 +426,53 @@ its `StepFinished` names the step's page as recognized on its last frame, and th
 Completed on that page, `executed_steps` counting the step and `selected_scheduling_outcome` the
 `on_empty` key, as the page graph finishes a keyed end, with no run state machine. The host derives
 the scheduling disposition from that `StepFinished` and the one mapping of its page ("Ledger"); for
-the policy the run is a success ([policy-suspension.md](policy-suspension.md)). An `empty` decision
-without `on_empty`, an `insufficient` or `ambiguous` one and an evaluator abort fail
-`selection_not_selected`; in a step that declares `on_empty` or selects over a scan, an item the
+the policy the run is a success ([policy-suspension.md](policy-suspension.md)). Workflow #482
+LOOP-EMPTY (since 0.12.112): so does the step that opens each round of a loop when it declares
+`on_empty`, in whichever round it decides so, and no step after the loop runs ("A bounded loop");
+without `on_empty` that step's empty decision is the loop's exit. EMPTY-CONFIRM: a single-frame
+step confirms each of these ends, a passed-over end too, on a further frame before it ends, as on the
+page graph ([selection-graph.md](selection-graph.md), "Confirming a one-frame end"): its last frame
+is then that frame, the step writes a record of each (two, or three after a frame it took up), and a
+loop's next operation decides on it; a frame that selects instead is tapped after its own
+confirmation. With too little of the step's time left for that frame the end stands on the frame
+it was decided on, one record, and a loop's exit leaves the loop there all the same. An `empty` decision
+without `on_empty` of any other step, an `insufficient` or `ambiguous` one and an evaluator abort
+fail `selection_not_selected`; in a step that declares `on_empty` or selects over a scan, an item the
 package does not know or cannot read, which could change the decision, fails
 `selection_result_blocked` and is never skipped or guessed ([selection-graph.md](selection-graph.md),
 "Record per path"); each before any tap.
+
+**Reading the choice back** (LINEAR-IDENTITY, `package` revision 43). A select step whose tap opens
+a confirmation dialog may declare its own `expect_after.expect_identity`, `choice_of` naming the
+step itself, so that a name the list read wrongly is not confirmed. Once the step's arrival passed
+on its one destination page, and before its `StepFinished`, that page is read as on the page graph
+([selection-graph.md](selection-graph.md), "Expected identity"): the arrival's frame, then a frame
+every `expect_after.interval_ms` until a Known reading or `expect_after.timeout_ms`, each recognized
+against that page alone, with no input. It is compared with the business ID the step's own tap
+chose in this attempt, in a loop this round's. The chosen ID passes and the next step decides on
+the last frame read; any other end is `selection_identity_mismatch` after the step's
+`StepFinished`, and no later step sends anything: the dialog stays open, and nothing taps its
+cancel. An unknown reading never passes. Its limits: the dialog's name is mapped through the one
+identity declaration the list's is (its aliases, distances and confusions); a name the dialog
+wraps over two lines mostly reads as unknown, and the run fails without the press; a name it cuts
+short reads as unknown or as a shorter known name within the declaration's distance, so a choice
+of that shorter name could pass; and where the list and the dialog drop or cut the same part of a
+name, this reading does not catch it. A poll whose capture fails (a black picture among them) ends
+the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
+A Lab recording generates it from an OCR mark of the dialog's step that declares `identity_of`
+([lab-recording.md](lab-recording.md), "Reading the choice back on the next step").
+
+**A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
+ruling on board #463, option A of question 221). A select that knows the item it wants scrolls
+straight to it, so its recording never reaches the list's end, and its scan may declare
+`early_stop` and no `end` ([selection-graph.md](selection-graph.md), "Declaration", and "Select
+over a scan", "A scan without an end"). Found, the item is pressed once the early stop holds, as
+above. When the list stops moving before the early stop holds, the run fails
+`selection_scan_early_stop_unreached` after the scan's moves and before any tap, with no decision
+recorded; a lower preference it read is not pressed. Such a step never ends empty, so it declares
+no `on_empty` (the declaration gate refuses it, `InvalidValue` at `…/select/on_empty`), and its
+page needs no `scheduling_outcome` mapping of its own. A scan that declares an `end` reads to it
+exactly as before.
 
 A task without a select step is admitted, run and recorded as before.
 
@@ -435,7 +501,7 @@ ending that the target page or an `on_empty` page already is, is none. Admission
 |---|---|
 | an ending page is a page no operation leaves or reaches; a terminal page on the path that is neither the target page nor an `on_empty` page is refused as before | `terminal_page` |
 | an ending page is no operation's intermediate page (its `page` transition's) and no page an operation's confirmation adds as a loading page or waits on (`expect_after.loading.add`, its wait page): those waits evaluate it apart from the step's candidates | `ending_page` |
-| no detector page is a terminal page of two mappings, since the host keys a run by the one mapping of the page it finished on (`contained_task_outcome_mapping_conflict` at the run's end otherwise). Two mappings that write a page alike are refused first by the declaration's own check (`contained_task_outcome_declaration_invalid`); this rule finds one page written two ways, with and without the game prefix | `terminal_page_duplicate` |
+| no detector page is a terminal page of two mappings, since the host keys a run by the one mapping of the page it finished on (`contained_task_outcome_mapping_conflict` at the run's end otherwise). Two mappings that write a page alike are refused first by the declaration's own check (`contained_task_outcome_declaration_invalid`); this rule finds one page written two ways, with and without the game prefix. Workflow #482 K1-S2 (since 0.12.112): two mappings of one page are counted only when both or neither declare `uncertain`, since the host keys an uncertain end among the mappings with it and every other end among those without | `terminal_page_duplicate` |
 | a package whose `control.json` declares `store_update` ([resource-declarations.md](resource-declarations.md), "Store update packages") declares no ending page: every success of such a package clears the instance's `health.application.update_required` ([instance-fact-store.md](instance-fact-store.md), "Application update facts"), and a run that finished on an ending page is a success | `store_update_endings` |
 
 `terminal_page_duplicate` holds every terminal page, the target page and an `on_empty` page
@@ -503,6 +569,941 @@ finished on an ending (too little balance) is held as one consumption until the 
 reading, which corrects it; `produces` enters only the expectations of later decisions, never a
 pool's amount. A task without an ending page has the candidate lists, the details and the records
 it had.
+
+## Key steps
+
+Workflow #463 KP-1 (since 0.12.69, [v012-register.md](v012-register.md) §1.448; the owner's ruling
+on board #463 that the back key is not recorded while playing and that an agent adds such a step
+to a recorded package afterwards; the coordinator's rulings on the study of board #463 and in the
+work order). An operation's effect may be a key step: instead of a click it presses one key on its
+page.
+
+```json
+{"id": "step_04_key", "from": "step_04", "to": "step_05",
+ "key": {"key": "back"},
+ "guard": {"page_id": "step_04", "target_id": "step_04/mark", "color_probe": "step_04/mark",
+           "expected_rect": {"x": 0, "y": 0, "width": 40, "height": 20}},
+ "expect_after": {"page_id": "step_05", "timeout_ms": 5000}}
+```
+
+The key is a word of a closed vocabulary of one word, `back`, the system back key (the owner's
+ruling names the back key; the coordinator's: no other key and no text). `key` is an object whose
+one member `key` is a string; the resource declaration check reports another shape with its
+existing reasons (`InvalidType`, `MissingField`, `UnknownField`) and leaves the word to admission.
+The existing operation checks hold as for a click: a key step declares a `guard`, checked as a
+click's guard is (`contained_task_guard_invalid`), and is never an `unguarded_trusted_coordinate`,
+having no coordinate to trust (`contained_task_guard_missing` otherwise); an `input_recheck` beside
+it is refused (`contained_task_operation_invalid`, `operation=<id> field=input_recheck`). A key
+step in a task of any other mode is `contained_task_operation_invalid`, detail
+`operation=<id> key requires linear_steps`. Then these rules (`contained_task_linear_invalid`,
+`operation=<id>`):
+
+| Rule | `reason` |
+|---|---|
+| `key` is the operation's one effect: no `click`, `application` or `select` beside it | `operation_effect` |
+| the word is in the vocabulary | `key_unknown` |
+| a key step declares no `retryable`, `max_attempts` or `retry_interval_ms`: its one press, whose next page does not come, ends the run as a click step's last attempt does ("Retries") | `key_retry` |
+| a key step does not start from `any`: its guard is on a page ("Application steps") | `any_requires_application` |
+
+A key step may stand wherever a click step may but at an application entry: first (its guard
+judges the entry frame), last, optional, before or after a run of optional steps. After an
+application `stop` it is refused as any input is (`input_after_application_stop`).
+
+**Execution.** As a click step's ("Execution", items 1 to 6): with a step gap (ACT-2) a fresh frame
+of its page first; its guard on the frame its page passed on, a refusal ending the run with
+`contained_task_guard_refused` and no input; then the effect intent, the input and the effect
+completion, in a click's order. The input is `Key` with the key's input code, `4` for `back`
+(Android's `KEYCODE_BACK`, the code the Lab's `key back` sends), drawn from no box and carrying no
+sampling evidence, bound to the input context of the frame its guard passed on; the kernel hands it
+to the runtime's input as it hands a tap, and the host sends it on the instance's input backend.
+The post-input wait, the intermediate state and the arrival over the step's candidates follow as
+after a click. A key step declares no retry, so its one attempt is its last: where its arrival ends
+with `page_confirmation_failed`, the closing decision of "Retries" follows as after a click step's
+last attempt, and only a still screen that shows nothing the package declares ends the run with
+`contained_task_linear_unrecorded_screen` ("A screen the package never recorded" under "Failure
+codes").
+
+**On the device** (the key train, [v012-register.md](v012-register.md) §1.447 and §1.448, "Train").
+The key keeps its frame down to the device: the kernel's `linear_send_input` hands it with its
+frame's context to the runtime's `input`; the host's run (`RuntimeContainedTask::input`) names that
+frame in its input (`input_frame`; the input record's `before_frame_id`), and `HostShared::input`
+resolves it, holds the input to the foreground gate and sends it on the instance's session
+(`input_prepared_in_frame`). On the emulator's own input (`nemu_ipc`) the session hands the key
+with the step's committed frame to the input (`key_in_frame`, through the registry's diagnostic
+wrapper), whose worker presses it only on that frame (`press_key`: the frame's fence, the deadline,
+one key down and one key up with the vendor's code), and the host refuses a key without a frame
+there (`nemu_input_frame_required`). The key a step sends, `4`, is the device layer's own code of
+the back key in decimal digits (`DeviceKey::android_code`, the number 4, whose digits
+`DeviceKey::named` takes), so no input that sends the back key refuses a step's key for its
+spelling.
+
+**The foreground gate.** A key passes the gate a tap passes
+([application-lifecycle.md](application-lifecycle.md), "The foreground gate"): on a physical
+instance it is refused `application_not_foreground` (or `application_foreground_unknown`), nothing
+sent, unless the instance's assigned application is in front. A key step's guard has just
+recognised its page, a page of the run's own application, so in the ordinary case that application
+is in front and the gate passes the key; only another application come to the front between the
+guard and the key, or a foreground that cannot be read, refuses it, as it would refuse a tap there,
+and the run ends with that refusal (the step declares no retry). A key expects the assigned
+application in every run, a store update package's too: only a declared store step's plain tap
+expects the store.
+
+**A key the instance's input does not send.** A run of a package with a key step asks the runtime
+once, after `RunStarted` and before any capture, input or effect intent, whether the instance's
+input sends the key of the package's first key step. The host answers from the capability table the
+instance's backends declare, its row `input.key`: where that row says the configured input does not
+implement keys, the run ends there with `contained_task_linear_key_unsupported`, detail
+`operation=<id>` and value `pack_operation_id`, both naming that first key step. Nothing was sent
+and no effect was intended, so the run's record holds no effect intent and calls no effect
+indeterminate. The table has one row for every key, so the first key step answers for all of them.
+A runtime without a capability table (an instance whose provider declares none, a fixture, the
+offline simulation) refuses nothing there, and its input path answers for each key it is sent as
+for any input. Every run of a package asks for its own key steps, a layer the host runs before the
+task (a prerequisite, return-home or entry recovery package) on the run's instance too. The code's
+class is `declaration_error` ([runtime-outcomes.md](runtime-outcomes.md): a package and what the
+run uses that do not fit, decided before any frame, the same on every run).
+
+**Which instances such a run starts on** (the key train). The host's capability table
+(`capability_profile`, `crates/runtime-host/src/provider.rs`) declares `input.key` for `maatouch`
+(every key), for `nemu_ipc` and `adb_shell_input` (the back key alone, the one word of the
+vocabulary), and not for `minitouch`. So a run with a key step starts on an instance whose touch
+backend is `maatouch`, `nemu_ipc` or `adb_shell_input`, and on `minitouch` it is refused at its
+start with `contained_task_linear_key_unsupported`, nothing captured and nothing sent. The table is
+built without opening the emulator's library, so on an installation whose library lacks the two key
+calls the run starts: the key step's guard passes, its effect intent is written, and the key is
+refused when it is sent, before any call of the library, as the input capability's denial. The
+run then ends failed with `nemu_input_capability_unsupported`, the input's own record saying its
+effect `not_performed`; nothing is recorded as indeterminate and the step is not tried again. On
+such an installation every attempt of the run (each run of the package there, each dispatch of a
+scheduled task) really performs the steps before the key step, their inputs sent to the device,
+before its key is refused.
+
+**A scheduled task whose package has a key step, on such an instance** (fix round 1; the
+coordinator's ruling: this behaviour stays as it is in this slice, since changing what accumulates
+toward a pause is no fix-round change). Every evaluation that dispatches the task starts a run that
+is refused there: what a person sees is the run's failure with `contained_task_linear_key_unsupported`
+and its `pack_operation_id`, at each attempt, with no input sent. The policy retries the task after
+its retry backoff, as after any recoverable failure, and nothing else follows: the code is not on
+the list that accumulates toward a pause ([policy-suspension.md](policy-suspension.md), "Which
+failures accumulate"), and no default trigger of the recovery ladder names it or its class
+(`distribution/windows/actingd.defaults.json`). So the task is not paused, `actingd suspended` does
+not list it, and it keeps being retried and failing the same way until the instance's input or the
+package changes. Only a task whose own failure policy pauses on a first failure (a task marked
+sensitive, for one) is paused, as it is for any failure. Because the code does not accumulate, the
+failure identity of each such run is new at its dispatch (`failure_accumulates`,
+`crates/runtime-host/src/failure_identity.rs`), so the policy counts every one of them as the first
+of its kind (`crates/runtime-host/src/policy_control.rs`): while the task's
+`on_failure.retry_limit` is at least 1 it is retried after the first back-off step every time
+(`on_failure.retry_backoff_ms`, never doubled), its pair is not paused and no recovery ladder
+starts.
+
+A task without a key step is admitted, run and recorded as before, and asks nothing.
+
+**The source layout.** Since fix round 1 the source parser
+(`crates/pack-containment/src/source/mod.rs`), through which the product loads every package of
+the source layout (a pack directory, a source `.zip` or `.json` container, an installed pack under
+`packs/<package_id>/`, a package that `record stop` generates; `package check`, `package
+preflight`, `package bundle`, `standard-pack check`, `adopt` and `trial`, and every run), takes a
+key step: an operation that declares `key` keeps its declared `guard` (its page made canonical, as
+every guard's), gets no click and keeps its `key` and every other member as declared, into the task
+the kernel admits; the derived navigation and its page operations leave it out, as they leave out a
+select step, and its primitive carries its `key`. The parser judges nothing of the step's form:
+every rule above (the word, an effect beside it, the guard, a retry, the mode) is admission's
+alone, so the two cannot disagree. A step without `key` takes the parser's path it took before,
+byte for byte.
+
+## List reading steps
+
+Workflow #428 S168-LK (since 0.12.78, [v012-register.md](v012-register.md) §1.500; the owner's
+rule of 11-15 that packages are made by recording, which gives step plans, and the coordinator's
+rulings on board #428). An operation's effect may be a list reading, `read_list`: the step reads a
+list its page shows, scrolling it to its end, and writes it as one instance fact of value
+`record_list`, as on the page graph ([resource-readings.md](resource-readings.md), "List
+readings"). It is the one step whose page does not change: its `to` is its `from`. Workflow #503
+LIST-C (since 0.12.97, `package` revision 30): for a list whose end check can pass in its middle
+too, the scan's `end` writes `"require_stationary": true`, `"end": {"check": "step_03/end",
+"require_stationary": true}`, and the reading then ends only where the list has also stopped
+moving ([selection-graph.md](selection-graph.md), "Select over a scan", "An end that must also be
+stationary"); the recorder writes no such member, so a package gains it by hand.
+
+```json
+{"id": "step_03_read", "from": "step_03", "to": "step_03",
+ "guard": {"page_id": "step_03", "target_id": "step_03/mark", "color_probe": "step_03/mark",
+           "expected_rect": {"x": 0, "y": 0, "width": 40, "height": 20}},
+ "read_list": {"layout_id": "layout/items", "key_feature": "item", "key_column": "id",
+               "columns": [{"column": "count", "feature": "count"}],
+               "fact_key": "inventory.list.items", "valid_for_ms": 86400000,
+               "scan": {"identity_feature": "item", "…": "…", "end": {"check": "step_03/end"}}}}
+```
+
+**Declaration.** The page graph's, unchanged ([resource-readings.md](resource-readings.md), "List
+readings", "Declaration"): a guard, `to` its `from`, no retry, no `expect_after`, no `transition`,
+never optional, the scan's `end` and no `early_stop`, at most 16 readings in a task, which declares
+`scheduling_outcome`. Admission checks the reading's members first, as the page graph does
+(`contained_task_resource_reading_invalid`, `<operation id>:<member>`: an optional reading
+`optional`, an intermediate state `transition`, another effect beside it, a `key` or a `select`
+included, `read_list`, the 17th reading `operations`), then the plan's rules below
+(`contained_task_linear_invalid`, `operation=<id>`), and only then, after the program's own checks,
+its references and its scan's static checks with the recognition pack. The plan's rules:
+
+| Rule | `reason` |
+|---|---|
+| a reading declares no `when` (as no step of a step plan does) | `when` |
+| a reading does not start from `any`: its list is on its page ("Application steps") | `any_requires_application` |
+| a reading is not the operation right before a run of optional steps: that operation's input reaches the run's pages, and a reading has no input of its own ("Optional steps") | `read_list_before_optional` |
+| a reading is not the plan's last step: it ends on its own page and leaves its last viewport to the next step, so no input and no wait would end the run on its target page | `read_list_last` |
+
+`to_equals_from` is not asked of a reading. A task that declares `field_lists` is refused
+(`reason=field_lists`, "Admission"); after an application `stop` a reading is refused as any input
+is (`input_after_application_stop`). A package with a reading is no prerequisite, return-home or
+startup package, as on the page graph (`read_list`; [resource-readings.md](resource-readings.md),
+"Declaration"). Since 0.12.78 the declaration gate refuses a `key` beside `read_list` in a task of
+either mode (`InvalidValue` at `/operations/<i>/read_list`), as it refuses every other effect
+beside it.
+
+**Execution.** When the plan reaches the step, it reads the list from the frame on which its page
+passed (the frame the step before it arrived on, or the entry wait's), which is its first viewport:
+the scan session of the page graph's reading, with no policy ([resource-readings.md](resource-readings.md),
+"Reading"; [selection-graph.md](selection-graph.md), "Select over a scan"), its guard judged on
+every viewport, within its scan's `max_ms` in place of the step timeout, as on the page graph. Its
+moves are its only inputs, each a `task.effect_intent` of the step followed by its input and by no
+`task.effect_completed`. The step has no input of its own, no arrival, no retry and no closing
+decision. It ends as "List readings" says for the page graph, with the same records and the same
+codes:
+
+- **The list read whole**: `ListReadingFrame` on the frame its end check passed on (Workflow #503
+  LIST-C: with `require_stationary`, the frame on which the list had also stopped), then the list
+  (`ListReading`); the step's `StepFinished` names its page as recognized on its last viewport, and
+  the next step decides on that viewport: its guard is judged on it, with no frame of its own (with
+  a step gap, ACT-2, a fresh frame of the page first, as for any step). The last viewport is not
+  handed to the reading marks again and confirms no adjustment, as on the page graph.
+- **A list the rules give no reading for** (an unread position, a repeated key, a position past
+  the list's bound): its warning `contained_task_resource_reading_unresolved` on the step's last
+  viewport; then (READ-LOUD, `package` revision 46, the default) the run ends at the step with
+  `contained_task_list_reading_unresolved` (the warning's values, `stage` `read_list`), before any
+  later step and with no retry and no closing decision. Only a reading that declares
+  `"on_unresolved": "warn"` goes on to the run's end after its warning, as every reading did before
+  ([resource-readings.md](resource-readings.md), "A list that must be read whole").
+- **A failure of the scan itself**: the run ends with the scan's own code at the stage `read_list`,
+  with no retry and no closing decision ("A screen the package never recorded" is not judged).
+
+The host publishes a list at the run's successful end as it publishes a page-graph run's: the same
+key under `inventory.list.`, the same record and the same refusals of the store; a run that fails
+publishes no list. The sampling budget of a plan with a reading counts no arrival for it (its
+scan's captures are compared with its `max_ms` in the preparation, as on the page graph). A
+requested key set never leaves a reading out: a segment of the plan that holds one (on the entry
+page the reading is a segment of its own) is always run.
+
+**Offline.** The kernel's `dry_run_list_reading` runs a reading's scan over saved viewports and
+answers what the step's run records ([resource-readings.md](resource-readings.md), "Offline").
+
+A task without a reading is admitted, run and recorded as before.
+
+## Pressing on one page
+
+Workflow #477 LR-1 (since 0.12.79, [v012-register.md](v012-register.md) §1.513; the coordinator's
+rulings 1 to 8 in the work order of board #477 and its fix round 1, not the owner's words). A
+stamina sweep runs the turns the scheduler allows its run, the schedule value `run_cap` a policy
+dispatch hands it ([remedies.md](remedies.md), section 4, SS-6's values), and in every game the
+Runtime drives the number is set on one page: a "+" pressed some times, or a multiplier chosen by
+name (a select step whose policy reads the value, "Select steps"). A click step whose page after its
+press is its page before it may declare `presses`, how often it presses there:
+
+```json
+{"id": "step_04_plus", "from": "step_04", "to": "step_04",
+ "click": {"kind": "rect", "x": 600, "y": 400, "width": 40, "height": 40},
+ "guard": {"page_id": "step_04", "target_id": "step_04/plus", "color_probe": "step_04/plus",
+           "expected_rect": {"x": 600, "y": 400, "width": 40, "height": 40}},
+ "expect_after": {"page_id": "step_04", "timeout_ms": 3000},
+ "presses": {"fact_key": "session.dispatch.schedule.run_cap", "minus": 1}}
+```
+
+**The count.** `presses` is a whole number from 1 to 1000, or `{"fact_key": <key>, "minus": <whole
+number from 1 to 1000>}` (`minus` optional): the value of the instance fact `<key>` in the run's fact
+snapshot, read as a page graph reads a designated effect's fact cap (`max_repeats: {fact_key}`,
+[resource-declarations.md](resource-declarations.md), "Fact caps": an unexpired integer from 0 to
+1000), less `minus`, never below 0. `<key>` is any key such a fact cap takes, by the one definition
+of that check (`validate_fact_cap_key` of the contract crate, which the page graph's declaration
+check calls too): an instance fact key of the families `identity.`, `display.`, `session.`,
+`resource.`, `inventory.`, `timeline.`, `health.` and `env.`, at most 192 bytes, with no control
+character. The count a sweep's screen shows usually starts at 1, so a sweep of N turns presses
+N − 1 times (`minus` 1). A step without `presses` is the click step it was, and a package without it
+is read, checked, written and run byte for byte as before.
+
+**Where the count comes from** (fix round 1, the coordinator's ruling 3). Two keys give one today:
+
+- `session.dispatch.schedule.run_cap`, the scheduler's run cap: the runs (here the turns) the task's
+  allowances pay for, at most 1000, which the host overlays for a policy dispatch that carries it
+  ([remedies.md](remedies.md), section 4). A dispatch carries none when the task reserves none of the
+  pools it consumes, or a projection or a declaration it needs is unknown or incomplete; and a run
+  started without a dispatch (a direct run, a Lab run, a run the host starts itself, a ladder rung)
+  reads no `run_cap`: its count cannot be read and the run ends before any press (below).
+- `session.dispatch.parameter.<name>` of the package's `integer` variable
+  ([package-variables.md](package-variables.md), "The overlay"): the value a person or an agent
+  stored on the application, which a dispatch hands its run, a direct run's given value, or the
+  variable's default for a run that has neither. The root check holds a variable a count reads to
+  an `integer` from 0 to at most 1000, as it holds one a cap reads (`variable_cap_range`). A run
+  without a dispatch presses "default − `minus`" times, so a package that must not press there gives
+  the variable a default no larger than its `minus`. A remedy parameter is overlaid as a string, so
+  a count read from one is `type_mismatch` (below).
+
+**A step that stays on its page** is declared as a list reading stays: its `to` (and its
+`expect_after.page_id`, when it declares one) is its `from`. Until this slice a click step so
+declared was refused (`to_equals_from`); a package without `presses` still is, so no package read
+before is read otherwise now.
+
+**The declaration gate** (the coordinator's ruling 6; `resource_declaration_invalid`, each at its
+pointer, in a task of either mode, since the gate reads no mode):
+
+| Rule | Pointer | Reason |
+|---|---|---|
+| `presses` stands only on a press: a click of the kind `point`, `rect`, `specific_rect`, `offset`, `target` or `target_center` (one press of a control; a drag, a swipe or a long press is none), with no `application`, `select`, `key`, `wait` or `read_list` beside it | `/operations/<i>/presses` | `InvalidValue` |
+| it stands only on a step that stays on its page: its `from` a page (not `any`), and every destination it declares (`to`, `expect_after.page_id`) one page written as its `from` is | `/operations/<i>/presses` | `InvalidValue` |
+| (fix round 1, the coordinator's ruling 2 on the review) it stands only after a step of the same task that leads into its page from another page: an earlier operation whose declared destination is that page and whose `from` is another, as written; so never on the first step ("Presses add to the screen's number" below) | `/operations/<i>/presses` | `InvalidValue` |
+| a press step declares no retry (`retryable` is not `true`): a retry would press again after a press it cannot tell was taken (the coordinator's ruling 4: the presses never exceed the count) | `/operations/<i>/retryable` | `InvalidValue` |
+| a whole number from 1 to 1000 | `/operations/<i>/presses` | `InvalidValue`; neither an unsigned integer nor an object `InvalidType` |
+| the object holds `fact_key` and at most `minus` | `/operations/<i>/presses/fact_key`, the other member | `MissingField`, `UnknownField` |
+| `fact_key` is a key a page graph's fact cap takes (fix round 1: `validate_fact_cap_key`, the one definition; `session.dispatch.schedule.run_cap` and `session.dispatch.parameter.<name>` among them) | `/operations/<i>/presses/fact_key` | `InvalidValue`; no string `InvalidType` |
+| `minus` is a whole number from 1 to 1000 | `/operations/<i>/presses/minus` | `InvalidValue`; no unsigned integer `InvalidType` |
+
+The gate compares the pages as written; admission compares the pages it resolves. **Admission:**
+`presses` in a task of any other mode is `contained_task_operation_invalid`, detail
+`operation=<id> presses requires linear_steps`. Under `linear_steps` a press step is admitted by a
+click step's rules but one: it is the one click step whose resolved destination is its `from`, and
+one whose resolved destination is another page is `to_equals_from`; `presses` beside another effect
+is `operation_effect`; (fix round 1) a press step that no earlier step of the plan leads into from
+another page, the resolved pages compared, is `presses_not_entered` (the gate refuses each first). An
+optional press step is refused by the existing `optional_candidates` (its page would be its run's
+next optional page or its skip target), and so is a press step right before a run of optional steps
+(its page is the run's first optional page); from `any` it is refused as a click is
+(`any_requires_application`). It may stand last or anywhere else after its page is entered.
+
+**Reading the count** (rulings 1 and 3). Every press step's count is read once per run, after
+`RunStarted` and before the run's first capture: a constant is its count; a key's value comes from
+the instance's fact snapshot the runtime gives the run, the one a select step reads, where the host
+overlays a policy dispatch's schedule values (`run_cap`) and its variables' values, a direct run's given values
+or, for a run without either, the variables' defaults ([package-variables.md](package-variables.md),
+"The overlay" and "Runs without a dispatch"), by a fact cap's rules. A count that cannot be read ends the run
+there with `contained_task_designated_effect_cap_unresolved`, the code a page graph's unresolved cap
+ends with: `pack_operation_id` the step, `fact_key`, and `unknown_reason` (`fact_missing`,
+`fact_expired`, `fact_not_scalar`, `type_mismatch`) or, for an integer out of range, `count` and
+`limit_count`; neither when the runtime gives no snapshot (the offline simulation given no time, a
+runtime without one). No step has started then, and nothing is captured, pressed or intended.
+
+**Execution** (ruling 2). The step's `StepStarted` is written once ("Execution", item 1). Then, for
+each press, the step goes through items 2 to 5 as a click step's one attempt does: its input on
+the frame its page passed on last (with a step gap, ACT-2, a fresh frame of its page first; its
+guard and a declared input recheck there; the effect intent, the input and the effect completion),
+the post-input wait (`post_delay_ms`, or its window's `min_ms` when larger) and the arrival: its
+intermediate state when it declares one, then its own page awaited for its arrival budget `T` (at
+the path's end the ending pages before it, "Endings"), each press with an allowance of its own for
+its loading pages. The frame its page passed on is the next press's decision frame. After the last
+press the step finishes on that frame (`StepFinished` naming its page), the next step's decision
+frame. A count of 0 presses nothing: the step starts and finishes on the frame it started on, which
+the next step decides on, and it is done (`executed_steps` counts it). On a last step, an ending
+page that passes after a press ends the step there and the run finishes on it ("Endings"), the
+presses not made left.
+
+**One seed per step.** A press step is one step and starts once, so it has one action seed, which
+the runtime hands it once per run ([resource-declarations.md](resource-declarations.md), "One seed
+per step"): its first press asks for the seed and the touch keys in effect and draws its points
+from that seed itself (a draw made again before that press, after its observation ran past its
+sampling deadline, takes the same draw and asks for nothing, as a click step's does); each later
+press `k` (from 2) asks for nothing and draws, with the same touch keys, from the seed with `k`
+mixed in by the kernel: the SplitMix64 finalizer (`z ^= z >> 30`, `z *= 0xbf58476d1ce4e5b9`,
+`z ^= z >> 27`, `z *= 0x94d049bb133111eb`, `z ^= z >> 31`, modulo 2^64) of the seed XOR
+`0x7072657373657321` XOR `k · 0x9e3779b97f4a7c15`, a space apart from the one a scan's drags mix
+their indexes into. No two presses of a step draw from one seed, each press's sampling evidence
+names the seed it drew from, and a replay given the step's seed draws every press again. A step
+whose count is 1, the maximum's one press among them, draws as before.
+
+**Endings** (ruling 3; no new code).
+
+| Situation | End |
+|---|---|
+| the count cannot be read ("Reading the count") | `contained_task_designated_effect_cap_unresolved`, before any capture or press |
+| a press whose page does not come | as a click step's last attempt ends ("Retries"): the closing decision, then `page_confirmation_failed` with the click step's detail (`operation=<id> attempts=<k> after_page=<unrecognized> ...`), its postcondition timing and its word, or `contained_task_linear_unrecorded_screen` (its value `attempts` `<k>`) where the decision finds a screen the package never recorded; (fix round 1) `<k>` is the number of presses made, the last of them the one whose page did not come; the closing decision awaits the step's page once; the step's `StepFinished` names `<unrecognized>` |
+| (fix round 1) with a step gap (ACT-2), the fresh frame taken before a press shows no page of the step | `contained_task_page_unknown`, as for a click step's fresh frame ("Execution"), before that press, the presses made before it recorded |
+| the task's deadline, a guard's refusal, an input recheck's, a capture or recognition error | as for a click step |
+
+A press step has no retry decision.
+
+**Presses add to the screen's number** (ruling 4, as fix round 1 states it). Nothing reads the
+number the screen shows. The presses are never more than the count resolved: a press the game did
+not take leaves the screen on the step's page, which the arrival passes as it passes after a press
+that was taken, so the run goes on with fewer turns than it was allowed. They add to the number the
+screen shows when the step begins, so the package opens the page in the same run before the step
+(the declaration gate's rule above): a dialog an earlier run left open, showing 1 + k after k
+presses whose page was then lost, is never pressed on again, since the run enters the page from
+another page first. A game whose dialog remembers its last number is the package author's to
+handle, by a step that sets it back first. A package that must know the number reads it on a later
+page (a reading mark) or sets it by choosing a multiplier by name (a select step).
+
+**What the records show** (ruling 5; no record, member or value added). Each press is one
+`EffectIntent` (`step_index` the step's dispatch index, its operation id, its input, its sampling
+and the guard it was decided under) and one `EffectCompleted` (the same `step_index` and operation
+id), and after each the arrival's `RecognitionStarted` and `RecognitionCompleted` with the step's
+page as their candidate and, on the frame that passed, as their matched page. On success the count
+the run resolved shows as the number of those pairs between the step's one `StepStarted` and its
+`StepFinished` naming its page; a count of 0 as none. On a failure the presses made show as those
+pairs and (fix round 1) as `attempts=<k>` of the failure's detail (and the value `attempts` of
+`contained_task_linear_unrecorded_screen`). The count resolved itself is carried by no member of
+any record: a run that failed after a press does not show it. What it was read from is on record
+elsewhere: the dispatch's `policy_dispatch_parameters` reason carries `run_cap`
+([remedies.md](remedies.md), section 4), and the run's admission record's `variables` a variable's
+value a dispatch or a direct run handed ([package-variables.md](package-variables.md), "The run's
+admission record"), otherwise the package's default, which the record's `content_hash` names; the
+package's `minus` is in its content.
+
+**Writing it** (ruling 7). The recording tools do not write `presses` in this slice: `record stop`
+generates no such step, and `record amend` takes no such member (its parameters are a step's `from`,
+`to` and click, a mark's id, region, colour check and threshold, and drift diagnostics; it edits an
+active recording, not a package). A person or an agent writes it by hand into the task file, or with
+`actinglab package edit` (`--file resources/operations/<task>/task.json`, `--add
+/operations/<i>/presses` with `--value`, and `--replace` of the step's `to` and `expect_after/page_id`
+by its `from`), and builds the package again. Since 0.12.109 (#506 T2) `record mark --insert-before
+<k>` also adds a press step to a stopped recording, which `record stop` then generates
+([lab-recording.md](lab-recording.md), "Inserting a press before a step after stop").
+
+A task without a press step is admitted, run and recorded as before.
+
+## A bounded loop
+
+Workflow #506 S1 (since 0.12.106, [v012-register.md](v012-register.md) §1.564; the coordinator's
+rulings 1 to 10 in the work order of board #506, not the owner's words). Some shops sell their
+slots one at a time, or have no quantity control at all; a recorded path buys once and ends, and
+buying the rest would mean running the whole package again from its first page for every purchase.
+A step plan may instead run a block of its steps again within the run, on the page it starts from,
+until the screen says nothing more is to be done there or a bound is reached:
+
+```json
+"loop": {"first": "step_03_select", "last": "step_06_click",
+         "rounds": {"at_most": 30}, "round_ms": 20000,
+         "continue": {"present": "step_03/can_buy"}}
+```
+
+**The member** (ruling 1). The entry task of a `linear_steps` package may declare one top-level
+`loop`. `first` and `last` are operation ids; the body is the operations from `first` to `last` in
+plan order. `rounds.at_most` is a whole number from 1 to 1000. `round_ms` is the time one round
+takes at the pacing factor 1, a whole number of milliseconds from 1 to the task timeout (as
+`cost_commit.after_ms` is declared). `continue` is optional: exactly one of `present` and `absent`,
+naming a target, the form of a page-graph operation's `when`. One member per task, so a loop inside
+a loop cannot be written. The body's first step's `from` is the loop page; `last`'s destination is
+that page, and the operation after `last` is the first step after the loop. The recorded chain is
+unchanged: a recording shows one purchase and the chain rules of "Admission" hold as written; the
+loop only runs the body again. Since 0.12.109 (#506 T3) a stopped Lab recording declares it with
+`record mark --loop-first <a> --loop-last <b>` and `record stop` generates it, since 0.12.112 (#482
+R2) with `reads` from `--loop-reads <id,…>` ([lab-recording.md](lab-recording.md), "Declaring a
+loop after stop").
+
+**The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
+only, `UnconsumedField` before it; the gate reads no mode, and `loop: null` is no loop):
+
+| Rule | Pointer | Reason |
+|---|---|---|
+| `loop` is an object of `first`, `last`, `rounds`, `round_ms` and at most `continue` and (Workflow #506 S2, since 0.12.108) `reads`; any other member is refused | `/loop/<member>` | `UnknownField`; a missing one `MissingField`; no object `InvalidType` |
+| `first` and `last` are strings | `/loop/first`, `/loop/last` | `InvalidType` |
+| `rounds` is an object holding `at_most` alone, a whole number from 1 to 1000 | `/loop/rounds/at_most`, the other member | `InvalidValue`; no unsigned integer `InvalidType`; `MissingField`, `UnknownField` |
+| `round_ms` is a whole number from 1 | `/loop/round_ms` | `InvalidValue`; no unsigned integer `InvalidType` |
+| `continue` has the form of a `when`: exactly one of `present` and `absent`, a target id | `/loop/continue` | as for a `when` |
+| (S2) `reads` is an array of 1 to 16 strings, the ids of reading marks ("What a round reads" below); `reads: null` is none | `/loop/reads`, `/loop/reads/<i>` | no array, an entry that is no string `InvalidType`; no entry or more than 16 `InvalidValue` |
+
+**Admission** (ruling 7; `contained_task_linear_invalid`, `reason=<reason>`, with `operation=<id>`
+when one operation is at fault). As the code checks them (fix round 1, the review: an earlier text
+of this section put `loop_continue` first): the rows below down to `loop_reads_agreement` in their
+order, within the step plan's admission once every operation and the runs of optional steps are
+admitted (the step kinds' rules included), before the rules of "Admission" that read the whole plan
+(the loading pages' second check, the scheduling outcome's, the endings'); then `loop_continue`,
+where the task's `when` targets are checked; then the select step's rules below, `loop_select_fact`
+and (S2 fix round 1) `loop_reads_substitute` last of them, where the select steps are admitted:
+
+| Rule | `reason` |
+|---|---|
+| `first` and `last` name operations of the task, `first` not after `last` | `loop_bounds` |
+| `last`'s resolved destination is `first`'s resolved `from`, the loop page (never `any`) | `loop_page` |
+| an operation follows `last` | `loop_last` |
+| `at_most` from 1, and the operations' count plus (`at_most` − 1) times the body's length at most 1000 ("The step bound" below) | `loop_rounds` |
+| `round_ms` from 1 to the task timeout | `loop_round_ms` |
+| the loop has a condition: a `continue`, or a select step as `first`, whose decision is one; (fix round 1) a `continue` of `absent` only beside a positive reading of the round's own frame, a select step as `first` or a guard on `first` (below) | `loop_condition` |
+| the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it | `loop_member` |
+| `first`, `last` and the operation after `last` are not optional, and a run of optional steps lies wholly inside the body or wholly outside it | `loop_optional` |
+| (until 0.12.111) a select step as `first` declares no `on_empty`. Workflow #482 LOOP-EMPTY (since 0.12.112) dropped the rule: such a `first` may declare `on_empty`, and its page, the loop page, is then held to the rules of any step that declares it, where the select steps' rules are checked ("Select steps": exactly one mapping lists the loop page and its key is the `on_empty` key, `select_on_empty_terminal`; the loop page is not the target page, `select_on_empty_target`) | none (was `loop_select_on_empty`) |
+| (fix round 1) `first` declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): the round's condition is judged on its first attempt, and a second attempt would press again on a new frame without it and without counting a round (a select or a key step declares none already, `select_retry`, `key_retry`) | `loop_first_retry` |
+| (S2) `reads` stands only where a select step is `first`, which judges it in every round (`operation` `first`) | `loop_reads_first` |
+| (S2) each entry of `reads` in its order: named once (S2 fix round 1: each of this row's and the next two rows' refusals names the entry, `reason=<reason> reading_id=<id>`, in place of an operation) | `loop_reads_duplicate` |
+| (S2) the entry names a reading mark of the task (`resource_readings`) whose page is the loop page | `loop_reads_mark` |
+| (S2) the mark declares no `agreement`: its frames are the ones after the frame its page was reached on, which a round's one frame cannot give | `loop_reads_agreement` |
+| `continue`'s target is held to the rule a page graph's `when` target is (one function serves both): a target of the recognition pack, not `click_only`, judged on one frame (a value test without an agreement is admitted, one under target consensus is not); its text reads within the static budget, as a `when`'s (`resource_declaration_invalid` at `/loop/continue`) | `loop_continue` |
+| (fix round 1) a select step as `first` reads no stored fact: every fact its policy declares is one of the dispatch's own values, under `session.dispatch.`; (S2) and every select step of the body, beside which a fact a mark of `reads` publishes is admitted too ("What a round reads" below) | `loop_select_fact` |
+| (S2 fix round 1, the coordinator's ruling 3) no select step of the body reads a key a mark of `reads` publishes (a `{"source": "fact"}` read of it) through a rule that stands in for it with a pass when it is unknown: a gate whose `on_unknown` is `substitute_verdict` with `passes` true, or a term whose `on_unknown` is `substitute_milli` ([selection-policy.md](selection-policy.md)); the refusal names the rule, `reason=loop_reads_substitute operation=<id> rule=<gate_id or term_id>` | `loop_reads_substitute` |
+
+**Why `absent` alone is not enough** (fix round 1, ruling 4). A condition that holds where its target
+is not seen holds too where nothing could be read: a screen still in transition, an overlay, a
+region the frame did not show. `present` holds only on a positive reading; `absent` would let a
+round press on none. So `absent` stands only where the round has a positive reading of its own
+frame beside it: a select step as `first`, whose decision reads the frame's candidates, or a guard
+on `first`, which must pass on the frame the input is drawn on. A click `first` without a guard (a
+trusted coordinate) and `continue: absent` are refused (`loop_condition`).
+
+A select step as `first` is admitted as one that declares `on_empty` is, for its empty decision is
+the loop's exit, or (Workflow #482 LOOP-EMPTY, since 0.12.112) where it declares `on_empty` the
+run's end with that key (`contained_task_select_invalid`, detail `operation=<id> loop ...`): its policy's
+mode is `none_allowed` (`loop mode=not_none_allowed`), a scan declares its `end`, so that it reads
+the whole list (`loop scan_end=absent`), and a single-frame select's layout is `fixed_slots` (`loop
+layout=not_fixed_slots`); then (fix round 1; S2, every select step of the body, `first` or not) its
+policy declares no fact outside the dispatch's overlay but the keys the marks of `reads` publish
+(`contained_task_linear_invalid`, `reason=loop_select_fact operation=<id>`), and (S2 fix round 1)
+reads none of the keys of `reads` through a rule that passes or substitutes on unknown
+(`reason=loop_reads_substitute`); the upper bound of `first` is checked as for `on_empty`. A `loop` in a task of any
+other mode is `contained_task_program_invalid`, detail `loop requires linear_steps`. A package with a
+loop is no prerequisite, return-home, entry recovery or startup package, and no recognition package
+(the incompatibility word `linear_loop`, as `linear_endings` is one; for a reader the
+`reader_problem` `linear_loop`).
+
+**The rounds in effect** (rulings 3 and 4), decided once per run, after `RunStarted` and before the
+run's first capture, by one function, from the run's fact snapshot as a press step's count is read
+("Pressing on one page", "Reading the count"):
+
+| Run | Rounds in effect | `rounds_source` |
+|---|---|---|
+| a policy dispatch whose snapshot holds `session.dispatch.schedule.run_cap` r | the lesser of `at_most` and r | `run_cap` |
+| a policy dispatch without `run_cap` whose snapshot holds `session.dispatch.schedule.spend_bounded` `false` | `at_most` | `unbounded` |
+| any other policy dispatch (no `run_cap`, whatever the reason; `spend_bounded` `true` or absent) | 1 | `one_run` |
+| a run without a policy dispatch: a direct run, the Lab's `run start`, a standard pack's trial | `at_most` | `requested` |
+
+An absence is never read as permission: a dispatch that tells nothing gets the one run its
+evaluation judged. A `run_cap` of 0 makes no round. `spend_bounded` is a Boolean; this build only
+reads it, and nothing in it hands the key yet. A `run_cap` or a `spend_bounded` the snapshot holds
+but that cannot be read (expired, of another type, out of 0 to 1000) ends the run there with
+`contained_task_designated_effect_cap_unresolved` (`pack_operation_id` `first`, `fact_key`,
+`unknown_reason`, or `count` and `limit_count`), before any capture, input or effect intent; so does
+a policy dispatch whose runtime gives no snapshot. A run without a dispatch reads no fact.
+
+**A round** (rulings 2 and 9). A round starts where the cursor reaches `first`. Its checks come in
+this order:
+
+1. the rounds made against the rounds in effect: all made, the loop ends
+   (`contained_task_loop_rounds_reached`);
+2. from the second round on, the time left against `round_ms`: (fix round 1, ruling 5) the lesser
+   of the task's own time left on its budget clock and, where the run has one, the run's time left
+   before its host deadline or the end of its admitted runtime budget (a scheduled run's), taken
+   onto the same clock, so that a round does not start where it cannot end. Below `round_ms` the
+   loop ends (`contained_task_loop_time_short`, `required_ms` `round_ms` and `remaining_ms` that
+   lesser time); the first round is never cut so;
+3. the round's condition, on the round's own frame of the loop page: the frame `first` decides on
+   (with a step gap, ACT-2, the fresh frame it takes first), so the condition and `first`'s guard
+   or selection judge one frame. `continue` first when declared: `present` holds where its target
+   passes and does not hold where it fails definitely (a plain miss, or a value test whose
+   comparison does not hold); `absent` the other way round; recorded as a `when` evaluation is.
+   Then a select `first`'s own decision: `selected` taps and the round goes on; `empty` with nothing
+   unknown (every slot of the frame, or every frame of the scan to its end, read, the judgement a
+   step that declares `on_empty` makes) does not hold, a single frame's once a further frame
+   confirmed it, or on its own frame unconfirmed when too little of the step's time is left for
+   that further frame (EMPTY-CONFIRM, "Ending empty" under "Select steps"); every other outcome fails
+   the run with the selection's own codes, as today ("Select steps"). Workflow #482 LOOP-EMPTY (since 0.12.112): a
+   select `first` that declares `on_empty` ends the run there instead, in any round: its `empty`
+   decision with nothing unknown taps nothing and finishes the run Completed on the loop page with
+   the `on_empty` key, as "Ending empty" under "Select steps" says, and no step after the loop
+   runs. An `empty` decision with something unknown fails the run as before; the other ends of the
+   loop below are unchanged.
+
+A condition that holds goes on with the round's inputs. One read and not holding ends the loop
+(`contained_task_loop_condition_not_met`), no input of that round sent, the operation counted as
+run (its `StepFinished` names the page that frame showed). Any other answer of `continue` (a
+recognition that failed, a region that could not be placed, a value that could not be read) fails
+the run before the round's first input with `contained_task_loop_condition_unresolved`, naming the
+target's reason as `failure_code` where it has one. So an unread balance, an unrecognised page or a
+failed reading never means "go on".
+
+**What a round reads** (fix round 1, ruling 1; an earlier text said a condition is judged "on its
+round's frame and on no other", which held for `continue` alone). `continue` reads its target on
+the round's frame. A select step of the body reads its candidates' features on the frame it decides
+on, and the facts its policy declares from the run's fact snapshot: that snapshot is taken of the
+store outside the run, and the run's own readings are published only at its end, so from the second
+round on a stored fact would still be the value from before the run, a balance before the first
+purchase. A purchase decided on it would be decided on weak evidence, so admission refuses a select
+of the body whose policy declares a fact outside the dispatch's overlay (`loop_select_fact`) that
+no mark of `reads` publishes; the dispatch's own values (`session.dispatch.`, its schedule values
+and its variables) are the same for the whole run, and no write of the run reaches them. What the
+screen showed for the round before says nothing of what is left now.
+
+Workflow #506 S2 (since 0.12.108, [v012-register.md](v012-register.md) §1.570; the coordinator's
+rulings 1 to 7 in the work order of board #506): a loop whose `first` is a select step may name the
+numbers a round reads for itself, `reads`, the ids of 1 to 16 reading marks of the task
+([resource-readings.md](resource-readings.md)) whose page is the loop page:
+
+```json
+"loop": {"first": "step_03_select", "last": "step_06_click",
+         "rounds": {"at_most": 30}, "round_ms": 20000, "reads": ["balance"]}
+```
+
+- **Judged on the round's frame, by the one judgement** (ruling 2). Each round, `first`'s attempt
+  judges each mark `reads` names on the frame its layout is projected on (with a step gap the fresh
+  frame after it; an attempt made again on a fresh frame judges them again on that frame), at once
+  and before its decision: the mark's OCR target evaluated on that frame, its text trimmed and
+  parsed and its confidence held to its floor by the judgement the run's end gives a mark's
+  reading, one function. The facts its policy reads in that round hold each key the mark publishes
+  (its `fact_key`, and its `capacity_fact_key` where it declares one) as that reading: the value as
+  the run's end would publish it (a completion time the frame's capture time plus the countdown),
+  observed at the frame's capture, valid for the mark's `valid_for_ms` after it, at the reading's
+  confidence; in place of the store's record of the key, whatever that record says. The policy then
+  judges it as any fact, its `max_age_ms` and its confidence floor included. (Fix round 1, ruling
+  5: one conversion. The value and the expiry are the ones the run's end writes into the reading's
+  fact record, by the same function, and the round reads them as a policy reads that record from
+  the store, by the same function; a value no record holds is unknown, `fact_missing`, and an
+  instant beyond what a policy reads as an integer `type_mismatch`, as a stored record of it would
+  be.)
+- **No reading is unknown, never old** (ruling 3). A mark that gives no reading on that frame (its
+  text empty or not an integer of its format, its region not placed, the provider failed, its
+  confidence missing or below its floor) makes each of its keys unknown for the round: `fact_missing`,
+  or `fact_low_confidence` where its confidence missed; never the store's older value. What the
+  policy's gate does with an unknown is the gate's `on_unknown`, as for any fact; and S1's rule
+  stands that a select `first`'s decision other than a selection, or an empty one with nothing
+  unknown, fails the run before the round's first input.
+- **Every select of the round** (ruling 4) decides with the same readings, the ones `first` judged:
+  a later select step of the body reads them, not its own frame and not the store, for its decision
+  and its confirmation alike. A round starts with none, so no reading of an earlier round stands in
+  a later one.
+- **The run's memory, nothing more** (ruling 4). The round's readings are never stored or
+  published. The marks' own readings go on as before: each frame the run reaches the loop page on
+  is handed off and joined at the run's successful end, the last round's last, so the store holds
+  the reading of the last arrival. A mark that `reads` names is therefore recognized twice on a
+  round's frame where no step gap separates the arrival from the decision: once at once for the
+  round, once for the run's end.
+- **On record before the round's first input** (fix round 1, the coordinator's ruling 2). Each
+  frame `first` judges the marks on is written at once, before `first` decides, as one row of the
+  run's task diagnostic stream, the loop's ends' row (phase `loop`, the recognition error row
+  without a target, on the frame the run captured last, which is that frame; no ledger record, no
+  new row shape): `contained_task_loop_round_read`, info, class `none`, with `pack_operation_id`
+  (`first`), `page_id` (the page that frame showed), `count` (the round's number, the first round
+  1), `observed_at_unix_ms` (the frame's capture time) and `round_readings`, one record per key a
+  mark of `reads` publishes, in the order of `reads` and of each mark's keys: the mark
+  (`reading_id`), the key (`fact_key`), and either the value the round's selects are given
+  (`reading_value`, its canonical JSON, `{"type":"integer","value":30}`) with its confidence in
+  milli (`score_milli`), or the reason the key is unknown that round (`unknown_reason`, the word
+  the policy is given, `fact_missing` or `fact_low_confidence`). No text read, no region, no image.
+  So the row stands whether the round then selects, ends the loop or fails the run: the stream
+  keeps every row written, and a run that fails seals it with its terminal row as one that
+  completes does. An attempt of `first` that judges again on a later frame (an observation made
+  again on a fresh frame) writes a row for that frame too; with a step gap the row is the fresh
+  frame's, not the arrival's. A later select step of the body judges nothing and writes none.
+- **Which record says what was judged** (fix round 1, ruling 2). A select step's own decision
+  record names its fact input by the store's snapshot (`fact_snapshot_id`, `input_ledger_position`)
+  and lists no key it read (`input_fact_revisions` is not written by a run), so it has no list of
+  keys read from the store to leave an overlaid key out of; its `input_sha256` covers the round's
+  readings with the rest of its input. Its form is left as it is: for a loop with `reads`, the
+  round's row is the record of what was judged, and a decision record's snapshot names the store
+  only for the keys no mark of `reads` publishes.
+- **What it costs**: one OCR evaluation per mark `reads` names per judged frame (the frame `first`
+  decides on, and each frame an attempt of it judges again), on the run's own thread, before its
+  projection; no capture and no wait; one row of the diagnostic stream per judged frame.
+- **Admission** (ruling 5): `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark` and
+  `loop_reads_agreement` above, each of the last three naming the entry (fix round 1, ruling 4);
+  `loop_select_fact` admits beside the dispatch's values only the keys the marks of `reads`
+  publish, for every select step of the body; and (fix round 1, ruling 3) `loop_reads_substitute`
+  refuses a select step of the body that reads such a key through a gate that passes on unknown
+  (`substitute_verdict` with `passes` true) or a term that takes a stated value on unknown
+  (`substitute_milli`). A policy may not turn an unknown reading of the round into a purchase; S1's
+  rule beside it stands, that a decision of `first` other than a selection, or an empty one with
+  nothing unknown, fails the run before the round's first input.
+- **`reads: null`** (fix round 1, ruling 1) is no `reads`: the declaration gate passes it and the
+  kernel loads it as a loop without `reads`. The revision table still counts `package` 34 for it,
+  as for the member whatever it holds: a Runtime of 0.12.106 refuses the member's name.
+
+A select step outside the body, and every select step of a loop without `reads`, reads the run's
+fact snapshot as before; a page graph's select step is unchanged.
+
+**Every end** goes to the operation after `last`, on the frame of the loop page it was decided on,
+which that operation decides on; there is no other exit. Workflow #482 LOOP-EMPTY: but the `empty`
+decision of a select `first` that declares `on_empty` is no end of the loop: it ends the run on
+the loop page with its key (item 3 above), and none of the rows below is written for it; the
+rounds reached, the time short and a `continue` that does not hold still go to the operation
+after `last` and end where they ended, whether `first` declares `on_empty` or not. That is how a
+rule tells "nothing left to do" (the `on_empty` key) from "this run's rounds are spent" (the key
+of the page the path ends on). A failure inside a round ends the run
+with its own code, as anywhere. When `last` arrives on the loop page the round is made and the
+cursor goes back to `first`.
+
+**What the records show** (ruling 6; no record, member or value added to the ledger). Each
+operation of each round is dispatched as any operation is: its own `step_index` (the run's dispatch
+count, which goes on rising; operation ids repeat, as a page graph's do), its `StepStarted` and
+`StepFinished`, its guard, its `EffectIntent` and `EffectCompleted`, a select's selection record per
+round, a scan's own moves. Each arrival on a page that carries marks is handed to recognition as
+any arrival is, so a mark of the loop page is read once per round and the last round's reading is
+published last; an operation's resource adjustment is confirmed on its arrival in each round, in
+order. No amount is computed. `executed_steps` counts every operation of every round. The three
+ends are written as one row each of the run's task diagnostic stream, the recognition error row
+without a target that #503 LIST-A's info is written as ([resource-readings.md](resource-readings.md)),
+phase `loop`, on the frame the run captured last: `contained_task_loop_condition_not_met`,
+`contained_task_loop_rounds_reached` or `contained_task_loop_time_short`, all of class `none` and
+category info, with `pack_operation_id` (`first`), `page_id`, `count` (the rounds made),
+`limit_count` (the rounds in effect) and `rounds_source`. No recognition is made for the row; its
+phase says what it is. The failure `contained_task_loop_condition_unresolved` (class `none`: it
+starts no ladder, and it does not accumulate toward a pause, [policy-suspension.md](policy-suspension.md),
+"Which failures accumulate") carries the same values and the run's failure records.
+
+**The step bound** (ruling 6). A completed result with more than 1000 executed steps is refused by
+the client contract, so admission holds the most a run can execute, the operations' count and the
+body's length again for every round after the first, to 1000 (`loop_rounds`). `max_steps` stays
+equal to the operation count, as "Admission" says; the bound the run's step records are planned
+under is the loop's. Fix round 1 (the review): the 1000 steps are the whole run's, not the
+package's alone. A prerequisite chain, a navigation to the entry, an entry recovery and the handling
+of a shared interrupt page each count the package's most executed steps beside their own, and each
+refuses to start where the steps so far, the package's most and its own would pass 1000, with its
+own step-limit refusal (a prerequisite chain's `contained_task_prerequisite_step_limit`, for one);
+such a check stands before its layer begins, so it never refuses a result already reached. So a
+loop whose bound comes near 1000 is admitted, and its run fails wherever such a layer would add
+steps, an interrupt page in the middle of the run included. An author keeps the bound well below
+1000: fewer rounds (`at_most`) or a shorter body, leaving room for the layers the package may meet.
+
+**Nothing persists between rounds** (ruling 9) but the run's own memory: the rounds made, the frame
+in hand. A select over a scan starts a new scan in each round, its start check and its first
+viewport anew; nothing of the scan before is kept. The task deadline ends the run wherever it falls
+(`contained_task_timeout`); `round_ms` only keeps a round from starting late. Shared interrupt pages
+are offered in each step's waits as before. A failure in a round fails the run, and the policy's
+retry, the closing decision, the pause rules and the ladder apply by its code. A Runtime restart in
+a round interrupts the run as any; its settlement and the pools a run told `run_cap` leaves unknown
+until they are read are unchanged. So does a person's scheduling pause once its drain timeout
+passed (`contained_task_paused`, [scheduling-pause.md](scheduling-pause.md), "Two modes"); a
+tool's hold (a placement's, a deploy's, a recording's) interrupts no round since HOLD-WAIT: it waits
+for the run to end and gives up, changing nothing, when the run outlasts its time. The next run
+starts at round 1 on fresh frames.
+
+**A known limit** (fix round 1). A run that fails publishes none of its readings, as any failed run
+today: a run without a dispatch (a direct run, a trial) that bought in some rounds and then failed
+leaves the store's balance as it was before the run, so the next evaluation still reads that
+balance until a reading after the run. A policy dispatch told `run_cap` leaves the pools it consumes
+unknown until they are read again (above); a run without one has no such rule.
+
+**Known limits of `reads`** (S2). A round's reading is one frame's: a mark that asks several frames
+to agree is refused there (`loop_reads_agreement`), not read on fewer. `reads` serves the select
+steps of the body alone; a `continue` reads its target on the frame as before, and a select step
+after the loop reads the store's record, the one from before the run. A round's readings are not
+believed after the run: what the evaluation reads afterwards is the store's, which the run's end
+writes from its handed-off frames (a policy dispatch told `run_cap` leaves the pools it consumes
+unknown until they are read again, unchanged). Not in this slice: the maximum press, words read as
+numbers, a list reading inside a loop. Two more (fix round 1, ruling 6): a select step of the body
+that comes after a spending input in the same round still reads the round's opening readings, the
+balance before that input (ruling 4 has the round's readings serve every select of the round), so
+a second purchase in one round is judged by what was left before the first; and arriving on the
+loop page is not the balance having been redrawn: a frame on which the page is recognized may
+still show the number of before the last purchase. An author holds that off with the select's step
+interval, a wait before the frame `first` judges on: `last`'s `post_delay_ms` (or its window's
+`min_ms`), after which the arrival on the loop page is taken, and where the installation sets one
+the step gap (ACT-2), after which `first` takes a fresh frame and judges on it; a mark that asks
+several frames to agree cannot be named in `reads` (`loop_reads_agreement`), so agreement is no way
+to hold it off here. And one from the release's other slice (Workflow #506 S5, register §1.571): a
+round judges a mark of `reads` by its text, with the words its dictionary declares; a check the
+mark declares to stand for its number (`when_seen`) is judged only by the reading the run's end
+gives, not in a round. A mark whose number a check can hide is therefore unknown in a round where
+the check would have given it, and the run fails before that round's input, never buying; such a
+mark is not to be named in `reads` until the two are joined.
+
+A task without a loop is admitted, run and recorded byte for byte as before; so is a loop without
+`reads`, but that `loop_select_fact` now holds every select step of its body, not `first` alone, to
+the dispatch's values. Workflow #482 LOOP-EMPTY: so is a loop whose `first` declares no `on_empty`;
+one that declares it needs `package` revision 40 ([component-interfaces.md](component-interfaces.md)),
+since every Runtime before it refuses it at admission (`loop_select_on_empty`).
+
+## Going again
+
+LINEAR-AGAIN (since 0.12.154; the coordinator's rulings A1 to A7, not the owner's words). On some
+lists the entry a path chose may have lapsed since the list was drawn: the press that opens it does
+nothing and the list stays (a notice that fades by itself may show over it), or the next page opens
+and a later press there sends the screen back to the list. Neither spends anything, and the path
+could take if it began again from the list. A step plan may declare that block of its steps:
+
+```json
+"again": {"first": "step_02_refresh", "last": "step_04_confirm", "at_most": 3, "settle_ms": 3000}
+```
+
+**What it is for** (ruling A6). `again` is only for a round in which nothing happened: reaching
+the block's page in a round means that no step of that round took effect. A path that comes back to
+its first page after it did something (a purchase that returns to the list) is a loop's ("A bounded
+loop"), never this. Before adding it, check P against the frames recorded after each press of the
+block: P must pass on none of them. A package whose P cannot be told from a page of its block ends
+every run with `contained_task_again_rounds_exhausted`, which does not accumulate toward a pause
+("No round took"), so the fault would stay hidden.
+
+**The member** (ruling A1). The entry task of a `linear_steps` package may declare one top-level
+`again`. `first` and `last` are operation ids, the block the operations from `first` to `last` in
+plan order; the block's page P is `first`'s `from`, written nowhere else. `at_most` is a whole number
+from 2 to 10, the rounds a run may make of the block; `settle_ms` a whole number of milliseconds
+from 0 to 60000. All four are required. The recorded chain is unchanged: a Lab recording shows one
+round that took, and this member is added to the stopped recording's package by hand until the
+Lab records it (ruling A7). Whoever adds it by hand raises the task's `timeout_ms` too, which a
+recording sets for one round: by about (`at_most` − 1) × (the arrival budget of the step that leaves
+P + `settle_ms`), the time each round that does not take may use.
+
+**The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
+only, `UnconsumedField` before it; `again: null` is none): an object of `first`, `last`, `at_most`
+and `settle_ms` (`UnknownField`, `MissingField`, no object `InvalidType`); `first` and `last`
+strings (`InvalidType`); `at_most` from 2 to 10 and `settle_ms` from 0 to 60000 (`InvalidValue`;
+no unsigned integer `InvalidType`). An `again` in a task of any other mode is
+`contained_task_program_invalid`, detail `again requires linear_steps`.
+
+**Admission** (ruling A5; `contained_task_linear_invalid`, `reason=<reason>`, with `operation=<id>`
+when one operation is at fault), in this order:
+
+| Rule | `reason` |
+|---|---|
+| `first` and `last` name operations of the task, `first` not after `last` | `again_bounds` |
+| P, `first`'s resolved `from`, is no `any` and not the target page (operation `first`) | `again_page` |
+| `last`'s resolved destination is not P (operation `last`) | `again_last` |
+| the block holds no application step, no list reading and no select step that declares `on_empty` | `again_member` |
+| no step of the block is optional, and neither is the step right after `last` (this version) | `again_optional` |
+| a step of the block that leaves P declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): P passing after its press has one meaning | `again_retry` |
+| a step of the block that leaves another page declares no `page` transition (its wait would await the intermediate page alone and miss P) | `again_transition` |
+| nor does it name P among its confirmation's loading pages (`expect_after.loading.add`) | `again_loading` |
+| no resource adjustment names a step of the block but `last`: a round that does not take spends nothing only where no step before `last` commits anything | `again_spend` |
+| the task declares no `loop` beside it (this version) | `again_loop` |
+| the operations' count plus (`at_most` − 1) times the block's length at most 1000, as a loop's step bound | `again_rounds` |
+| `settle_ms` at most 60000 (the declaration gate refuses more first), and (fix round 1) below the task's timeout (`timeout_ms`), as a retry's interval is held to it: a settle that long would end the run with `contained_task_timeout` at its first round not taken | `again_settle` |
+
+A package with `again` is no prerequisite, return-home, entry recovery or startup package, and no
+recognition package (the incompatibility word `linear_again`; for a reader the `reader_problem`
+`linear_again`). Its most executed steps are the operations' count plus the block's length again for
+every round after the first.
+
+**A round that did not take** (ruling A2). A round starts where the cursor reaches `first`.
+
+- A step of the block that leaves another page awaits P as one more candidate of its arrival, after
+  its own candidates, judged as its arrival is (on its consensus frames where the package declares
+  consensus): P passing ends the round.
+- A step of the block that leaves P (the screen is on P anyway once it pressed) awaits its own
+  candidates alone. Where they do not pass, one again decision follows at once in the place of the
+  closing decision: it waits `step_timeout_ms` for its gate (its candidates, or its intermediate
+  page where that was not seen) first and P after it, as a retry decision waits for its gate and its
+  own page. P passing ends the round; a gate passing goes on as after a late gate; neither passing
+  goes on to the closing decision and its end, as after a retry decision that saw neither page. A
+  press step on P has P for its own page and makes none.
+- Once `last`'s destination passed the round took; the run goes on, and no step after it awaits
+  P.
+
+**After a round that did not take** (ruling A3). The step that saw P is counted and finishes on P;
+the frame P passed on is handed to recognition as an arrival's frame is, and confirms no resource
+adjustment. With rounds left, the run writes one row of its task diagnostic stream (phase `again`,
+the recognition error row without a target, on that frame; no ledger record):
+`contained_task_again_round_not_taken`, info, class `none`, with `pack_operation_id` (the step after
+which P passed), `page_id` (P), `count` (the round's number, from 1) and `limit_count` (`at_most`).
+It then waits `settle_ms` (as a retry's interval is waited, the task's deadline included), then
+(fix round 1) awaits P within `step_timeout_ms` as the entry page is awaited, with a loading
+allowance of its own: frames of other pages and loading frames are waited through and the shared
+interrupt pages are handled as there. It goes on at `first`, whose guard judges the frame P passed
+on; P not passing within that time ends the run with `contained_task_page_unknown`, detail
+`page=<P>`. The settle is not cut short: a person's stop, or a person's pause whose drain timeout
+passed, made during it takes effect at the run's next capture (a tool's hold stops no run). A
+shared interrupt page's `max_per_run` counts per run and going again does
+not reset it, so one that may show in every round needs a `max_per_run` of at least `at_most`. The
+rounds are `at_most` for every run, a policy dispatch's too: a loop's rounds in effect do not
+apply.
+
+**No round took** (ruling A4). When round `at_most` does not take either, the run fails with
+`contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values
+`pack_operation_id`, `page_id`, `count` and `limit_count` (`at_most` both). It is a failure, not an
+ending: nothing changed on the screen, so the readings stand as they were and none is published.
+Its class starts no recovery ladder; it does not accumulate toward a pause, is paced as every
+failure that repeats and is never rerun at once ([policy-suspension.md](policy-suspension.md),
+"Which failures accumulate", "Immediate rerun (R22)"); only a task whose own failure policy pauses
+at a first failure (`sensitive`, `escalation_threshold` 1, or `retry_limit` 0 with `pause`) is
+paused at the first one, as by every failure that is rerun only.
+
+**What the records show.** Each step of each round is dispatched as any step is, with its own
+`step_index`; `executed_steps` counts every one. A step of the block that leaves another page and
+fails awaited P too, so the detail of its `page_confirmation_failed` ends with `awaited=`, P last.
+A task without `again` is admitted, run and recorded byte for byte as before; one with it needs
+`package` revision 45 ([component-interfaces.md](component-interfaces.md)), since every Runtime
+before it refuses the member at its declaration gate.
+
+## The maximum
+
+Workflow #506 S4 (since 0.12.108, [v012-register.md](v012-register.md) §1.572; the coordinator's
+rulings 1 to 9 in the work order of board #506, not the owner's words). Many purchase dialogs have
+a control that sets the quantity to the most that can be bought. For a currency nothing else wants,
+all of it is spent in one confirmation; where the evaluation holds part of that currency back, the
+same press would spend through the bound. So a press step may press that control, and a run presses
+it only where the evaluation said that nothing bounds its spending, or where nobody dispatched it.
+
+**The form.** A third form of a press step's `presses` ("Pressing on one page"),
+`{"maximum": true}`: one press of the step's control. Every rule of a press step holds for it: a
+click of a kind that presses once, on a step that stays on its page, after a step that leads into
+that page from another page, with no retry, refused in a page-graph task (`presses requires
+linear_steps`). The member is written only to ask for the maximum. The declaration gate refuses, at
+their pointers (`resource_declaration_invalid`):
+
+| Rule | Pointer | Reason |
+|---|---|---|
+| the object that writes `maximum` writes no other member (`fact_key`, `minus` or another) | `/operations/<i>/presses/<the other member>` | `UnknownField` |
+| `maximum` is a Boolean | `/operations/<i>/presses/maximum` | `InvalidType` |
+| `maximum` is `true` | `/operations/<i>/presses/maximum` | `InvalidValue` |
+
+Admission takes the step into the plan as a press step of one press; a `false` that reached it past
+the gate is `contained_task_linear_invalid`, `reason=presses_maximum operation=<id>`. A press of the
+maximum may stand inside a loop's body (`loop_member` refuses only a press step whose count reads a
+fact).
+
+**Where it is pressed** (rulings 2 and 3). What the run was told of the bound of its spending is
+read once, after its start is recorded and before its first capture, by the loop's own reading
+("The rounds in effect": `run_cap` and `spend_bounded` from the run's snapshot, for a policy
+dispatch only), and judged by the loop's one rule of the rounds' source, with or without a loop: a
+package without one has no rounds but the same source. The maximum is pressed where that source is
+`unbounded` (a policy dispatch told `spend_bounded` false and no `run_cap`) or `requested` (a run
+without a dispatch: the Lab's `run start`, a standard pack's trial, the offline simulation). Every
+other run ends there with `contained_task_spend_unbounded_refused` (class `declaration_error`),
+detail `operation=<step>`, values `pack_operation_id` (the package's first step that presses the
+maximum) and `rounds_source` (the source found):
+
+| Run | `rounds_source` | The maximum |
+|---|---|---|
+| a policy dispatch told `run_cap` | `run_cap` | refused |
+| a policy dispatch told `spend_bounded` true and no `run_cap` | `one_run` | refused |
+| a policy dispatch told neither (a task that does not opt in with `dispatch_parameters`) | `one_run` | refused |
+| a policy dispatch told `spend_bounded` false and no `run_cap` | `unbounded` | pressed |
+| a run without a dispatch | `requested` | pressed |
+
+Nothing of the package runs, the steps before the press included: the Runtime asks before anything
+touches the device, once the run's lease is held and its initial configuration recorded, before a
+store's foreground check, a handset's start gate, an entry gate's first capture and every
+prerequisite, return-home or navigation layer; the kernel asks again before its own first capture,
+beside the key steps' refusal, with the same answer (the dispatch's values are the run's overlay,
+which does not change). No effect is intended, so no record calls one indeterminate. A
+`run_cap` or `spend_bounded` held and unreadable ends the run at the same place with
+`contained_task_designated_effect_cap_unresolved`, naming the step that presses the maximum. A
+package without such a step asks nothing and reads nothing.
+
+**Not a layer, not a run the host starts** (fix round 1). The refusal above asks the run's own
+package. A package that presses the maximum is therefore no prerequisite, return-home or entry
+recovery package and no startup package or ladder rung (the incompatibility word `presses_maximum`,
+as `linear_loop` is a loop's): a layer and a run the host starts itself spend nothing, and neither
+is a policy dispatch that could be told that nothing bounds its spending. A recognition package
+that holds one is not refused at its binding: its fact refresh runs are judged by the table above,
+as the run of any package is.
+
+**Why a refusal.** A package that would spend through a bound must not look as if it ran: ending it
+quietly, or pressing one unit instead, would report a purchase the package was not written to make
+and hide that its rule can never do what it is for. The refusal is a failure of the run, rerun only
+([policy-suspension.md](policy-suspension.md), "Which failures accumulate"); `actinglab standard-pack
+check` and the workbench warn of the one case the files settle ([standard-pack-schedule.md](standard-pack-schedule.md),
+"A maximum press and the opt-in").
+
+**In a loop** (ruling 5) a round that holds the maximum is a round as any other: the rounds in
+effect are the loop's ("The rounds in effect"), `at_most` under `unbounded` and `requested`, and
+the first round's maximum usually leaves the condition unmet for the second. A run whose source is
+`run_cap` or `one_run` is refused before its first round.
+
+**Accounting** (ruling 6) is unchanged: no amount is computed from the press; the pools the task
+consumes are read after the run as for any run ([scheduling/README.md](scheduling/README.md)). The
+quantity the dialog shows is not read.
+
+**Not here** (ruling 9): adding the step to an existing recording (a tool slice that follows), a
+quantity typed as a number, a slider, reading the quantity the dialog then shows.
+
+**Older builds.** Every Runtime before 0.12.108 refuses the member at its declaration gate
+(`UnknownField` at `/operations/<i>/presses/maximum`) before `PackageAdmitted`; a pack that writes
+it takes `package` 36 ([resource-verify.md](resource-verify.md), "The `package` revision"), and an
+installer whose range ends below 36 refuses its bundle at the `package` edge.
+
+A task without the form is admitted, run and recorded byte for byte as before.
 
 ## Loading pages
 
@@ -1029,9 +2030,20 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | The first step's page does not pass within `step_timeout_ms`, or (LOAD-4) the entry wait ended on its loading allowance, with the loading values ("Loading pages") | `contained_task_linear_entry_unmatched` | `page_recognition` / `entry_recognition` |
 | The intermediate page is not seen within its timeout, with no attempt left | `contained_task_linear_intermediate_unobserved` | `postcondition` / `postcondition` |
 | The next step's page does not pass in its budget (with no attempt left), the retry decision sees neither page, the next step's page does not follow a seen intermediate page, or no candidate passes within `S + T` after a seen skip target, each after the closing decision ("Retries") except where it finds a screen the package never recorded (the next row); or (LOAD-4) one of these waits, or the intermediate page's, ended on the attempt's loading allowance, with the loading values ("Loading pages") | `page_confirmation_failed`, detail `transition=none\|page\|window ...` (`intermediate_seen=true` after a seen intermediate page); Workflow #469 K1 (since 0.12.62): value `confirmation_problem`, what the program saw ("What the program saw", below) | `postcondition` / `postcondition`, `limit_ms` the spent budget |
-| Workflow #463 U1 (since 0.12.60): in a task's own run, outside a restart segment, the closing decision after one of the ends of the row above finds a screen the package never recorded (below) | `contained_task_linear_unrecorded_screen`, the detail `page_confirmation_failed` gives that end, values `pack_operation_id`, `page_ids`, `attempts`, (Workflow #469 K1, since 0.12.62) `confirmation_problem` `unrecorded_screen`, always, and (from the host) `artifact_id` | `postcondition` / `postcondition`, the timing `page_confirmation_failed` gives that end (after a retry decision `limit_ms` the step timeout) |
+| Workflow #463 U1 (since 0.12.60): in a task's own run, outside a restart segment, the closing decision after one of the ends of the row above finds a screen the package never recorded (below); Workflow #463 U1b (since 0.12.63): in a direct run, a Lab run, and a scheduled run whose pair is in the break-in of its package's content | `contained_task_linear_unrecorded_screen`, the detail `page_confirmation_failed` gives that end, values `pack_operation_id`, `page_ids`, `attempts`, (Workflow #469 K1, since 0.12.62) `confirmation_problem` `unrecorded_screen`, always, and (from the host) `artifact_id` | `postcondition` / `postcondition`, the timing `page_confirmation_failed` gives that end (after a retry decision `limit_ms` the step timeout) |
+| Workflow #463 U1b (since 0.12.63): the same verdict in a scheduled run whose pair is past that break-in (below) | `page_confirmation_failed` as the first row gives that end, its detail and timing, value `confirmation_problem` `unrecorded_screen` (Workflow #469 K1), and (from the host) `artifact_id` | as the first row |
 | After an application step, the intermediate page is not seen, the next step's page does not pass in its budget, or it does not follow a seen intermediate page; or (LOAD-4) its wait ended on its loading allowance, with the loading values | `contained_task_linear_application_unconfirmed`, detail `operation=<id> application=<action> attempts=1 transition=none\|page\|window ... intermediate_seen=<bool>` | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | An instance without an assigned application, including the offline simulation | `application_effect_requires_assigned_application` (`invalid_request`, denied), before any capture | none |
+| Workflow #463 KP-1 (since 0.12.69): the instance's input does not send a key step's key, as its capability table declares ("Key steps") | `contained_task_linear_key_unsupported` (class `declaration_error`), detail `operation=<id>`, value `pack_operation_id`, the package's first key step, after `RunStarted` and before any capture, input or effect intent | none |
+| Workflow #477 LR-1 (since 0.12.79): a press step's count, a key's value (the run cap or a variable), cannot be read, a run without a dispatch's `run_cap` included ("Pressing on one page") | `contained_task_designated_effect_cap_unresolved` (class `declaration_error`, the page graph's code of an unresolved cap), values `pack_operation_id`, `fact_key` and `unknown_reason`, or `count` and `limit_count`, after `RunStarted` and before any capture, input or effect intent | none |
+| Workflow #477 LR-1: a press step's page does not come after one of its presses | as the rows above give a click step's last attempt (`page_confirmation_failed`, or `contained_task_linear_unrecorded_screen`), detail `operation=<id> attempts=<k> ...`, (fix round 1) `<k>` the presses made | as there |
+| Workflow #477 LR-1 fix round 1: with a step gap, the fresh frame before a press shows no page of the step | `contained_task_page_unknown`, before that press | none |
+| Workflow #506 S1 (since 0.12.106): a loop's `run_cap` or `spend_bounded` held in the snapshot and unreadable ("A bounded loop", "The rounds in effect") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the loop's `first`, after `RunStarted` and before any capture, input or effect intent | none |
+| Workflow #506 S1: a round's `continue` that its frame did not decide ("A bounded loop", "A round") | `contained_task_loop_condition_unresolved` (class `none`), detail `operation=<first>`, values `pack_operation_id`, `page_id`, `count`, `limit_count`, `rounds_source` and, where known, `failure_code`, before the round's first input | none |
+| Workflow #506 S4 (since 0.12.108): a press of a dialog's maximum in a run whose rounds' source is neither `unbounded` nor `requested` ("The maximum") | `contained_task_spend_unbounded_refused` (class `declaration_error`), detail `operation=<step>`, values `pack_operation_id` (the package's first such step) and `rounds_source` (the source found), after the run's start is recorded and before any capture, input or effect intent | none |
+| Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
+| LINEAR-AGAIN (since 0.12.154): every round of `again`'s block came back to the block's page ("Going again") | `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values `pack_operation_id` (the step after which the page passed in the last round), `page_id`, `count` and `limit_count` (`at_most` both) | none |
+| LINEAR-AGAIN: after a round that did not take and its settle, the block's page does not pass within `step_timeout_ms` ("Going again"; fix round 1: awaited as the entry page is) | `contained_task_page_unknown`, detail `page=<P>` (with the loading values where the wait ended on its loading allowance), before the block's first step | none |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
 | A select step's attempt fails (Workflow #463 K1, "Select steps") | the select step's codes ([selection-graph.md](selection-graph.md), "Execution", "Record per path"), with their own ladder classes | as there |
@@ -1077,7 +2089,19 @@ these hold, and otherwise leaves the end the failed wait gave, code, detail and 
 - on no frame of the decision, from its first to its bound's end, did one of its pages (the pages
   the failed wait awaited, then the step's own page) pass, by itself; no frame was a transition
   frame (LOAD-4, under `on`); and no frame showed a shared interrupt page the package does not
-  declare itself (recognised as an offer recognises it, never handled or pressed);
+  declare itself (recognised as an offer recognises it, never handled or pressed). A screen a
+  shared interrupt page takes is no screen the package never recorded: in the waits before the
+  closing decision such a page is offered and handled, and (Workflow #463 INT-1, since 0.12.73) one
+  whose `interrupts.json` entry names no handler ends the run in the waits and in this decision
+  alike, nothing pressed, with the code its `result` gives ([package-reference.md](package-reference.md),
+  "An entry without handlers": `environment_reset` ends it with `contained_task_environment_reset`,
+  rerun only, not with this code). In this decision the Runtime answers the kernel's recognition
+  (`ContainedTaskRuntime::shared_interrupt_shown`) on a frame whose one such page is shown with
+  that end of the run (`SharedInterruptShown::Ended`, the end an offer of the frame gives, for
+  `application_update_required` the instance's fact recorded first), and the kernel's
+  `linear_closing_decision` carries it out as it is: the run ends there, with no verdict and never
+  as `check_failed`; an error of that recognition stays `check_failed`, and a page whose entry names
+  a handler, or two or more pages on one frame, stay `interrupt_shown`;
 - the decision's last two captures, in capture order, and its first and its last frame are
   unchanged by the Runtime's one frame-change measure ([color-digest.md](color-digest.md), "Frame
   change": the whole frame at the default threshold, as a wait compares its frames, #411 A43b);
@@ -1101,7 +2125,21 @@ root's `kept` folder of that error, under the code's name, until a person delete
 the stuck-recovery ladder through `pack_logic`, as `page_confirmation_failed` does. A scheduled
 run that ends with it pauses its pair (catalog task, instance) at once
 ([policy-suspension.md](policy-suspension.md), "A failure that pauses at its first occurrence"); a
-direct run pauses nothing. Page-graph packages are unchanged. Every other end keeps its code: an
+direct run pauses nothing. Page-graph packages are unchanged.
+
+**Only during a package's break-in** (Workflow #463 U1b, since 0.12.63). The runtime tells the run
+at its start which code this verdict ends with. A scheduled run whose pair is past the break-in of
+the content of its package (`scheduling.suspension.break_in_runs` runs of that content settled as
+a success or a failure and `scheduling.suspension.break_in_ms` passed since the first of them;
+[policy-suspension.md](policy-suspension.md), "A failure that pauses at its first occurrence")
+ends instead with `page_confirmation_failed`, exactly as the failed wait's end gives it (the detail
+above, the timing), with the word `confirmation_problem` `unrecorded_screen` ("What the program
+saw", below) and without the dedicated code's `pack_operation_id`, `page_ids` and `attempts`, and
+the host names the same frame of the run's `Failure` pin as `artifact_id`: the frame is named by
+the closing decision's verdict, not by the code. That failure is settled as every
+`page_confirmation_failed` is: no pause at its first occurrence. Every other run raises this code as above: a scheduled run in its break-in, a direct
+run and a Lab run. The closing decision, its conditions and its observation are the same in every
+run; only the code it ends with differs. Every other end keeps its code: an
 application step, the entry, a guard refusal, an input recheck and every gate code.
 
 Known limits. A static screen that lasts longer than the failed wait and the closing decision's
@@ -1133,12 +2171,12 @@ whichever word it carries. Where the closing decision ("Retries") is made, the w
 | the step's own page passed on one of its frames, after the program had seen another page since the input | `returned_to_own_page` |
 | a page the failed wait awaited passed on one of its frames | `awaited_page_late` |
 | one of its frames was a transition frame (LOAD-4, under `on`) | `transition_shown` |
-| one of its frames showed a shared interrupt page | `interrupt_shown` |
+| one of its frames showed a shared interrupt page (Workflow #463 INT-1: one whose entry names a handler, or two or more at once; a frame whose one page is an entry's that names no handler ends the run with that entry's code instead, carrying no word, "A screen the package never recorded" above) | `interrupt_shown` |
 | at its bound, its last two captures or its first and last frame differ | `screen_moving` |
 | at its bound, on its still last frame, a declared loading page passes, alone or beside another page | `loading_page_shown` |
 | at its bound, on its still last frame, another page of the package passes | `other_page_shown` |
 | its own capture, recognition or evaluation failed, the evaluation of the package's other pages on its last frame included | `check_failed` |
-| every rule above held: a screen the package never recorded | `unrecorded_screen`, the run ending with `contained_task_linear_unrecorded_screen`, which always carries this word |
+| every rule above held: a screen the package never recorded | `unrecorded_screen`, the run ending with `contained_task_linear_unrecorded_screen`, which always carries this word (Workflow #463 U1b, since 0.12.63: a scheduled run past its package's break-in ends with `page_confirmation_failed` and the same word, "Only during a package's break-in" above) |
 
 What tells `input_not_taken` and `returned_to_own_page` apart is what the program had already
 recorded at that end, never a further look at the screen: the failed wait passed the step's
@@ -1175,18 +2213,22 @@ package update are in `policy-suspension.md`.
 
 A linear run writes only existing records with existing fields and enum values: no event
 type, payload field or enum value (`ResourceDeclarationReason`,
-`TaskTimingStage`, `TaskTimingScope`, `TaskTimingBoundary`) is added, so a ledger written by a
-linear run is read by older builds.
+`TaskTimingStage`, `TaskTimingScope`, `TaskTimingBoundary`) is added for it. Since Workflow #463
+CH-1 (Runtime 0.12.71, ledger revision 9, [v012-register.md](v012-register.md) §1.455) the
+admission record of every run, a linear run's included, carries the optional members
+`content_hash` and `variables` (the table below), which a build that declares `ledger` [3, 8]
+refuses; a ledger written by a linear run is read by every build from that revision on.
 
 | When | Existing record | Values |
 |---|---|---|
-| Admission | `PackageAdmitted` | the package's `package_id` (`package_label`) and entry task (Workflow #336 PKG-S2: no package digest) |
+| Admission | `PackageAdmitted` | the package's `package_id` (`package_label`) and entry task (Workflow #336 PKG-S2: no package digest); since Workflow #463 CH-1 (ledger revision 9) also the content hash its admission measured on the bytes it read (`content_hash`, recorded only, compared with nothing) and the values handed to the run (`variables`, [package-variables.md](package-variables.md), "The run's admission record") |
 | Each capture | the capture records and their evidence | unchanged |
 | Each recognition | `RecognitionStarted`, `RecognitionCompleted` | `candidate_pages` the detector page ids awaited: one or two, or the candidates of a run of optional steps (its optional pages in path order, the skip target last), at the path's end with the ending pages before the target page (Workflow #463 K2), with the retry decision's own page after them; `matched_page` the passing one, or none (the targets of a frame without a passing page are those of the first candidate, as before) |
 | Step start | `StepStarted` | `step_index` the dispatch index `d`, the operation id, `from_page` the step's detector page id (`<unrecognized>` for the application entry), no phase |
 | Skipped optional step | none | a skip shows as the preceding `StepFinished` naming the skip target instead of its declared destination, and as no `StepStarted` of that operation in the run |
-| Input | `EffectIntent`, `EffectCompleted` | unchanged |
-| Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path") |
+| Input | `EffectIntent`, `EffectCompleted` | unchanged; (Workflow #477 LR-1) a press step writes one pair per press, all of its one `step_index`, and none for a count of 0 ("Pressing on one page", "What the records show") |
+| Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path"); EMPTY-CONFIRM: a single-frame end confirmed on a further frame, a frame it took up, and the frame that then fails `selection_decision_mismatch`, add one record each, so such a step holds up to three ("Confirming a one-frame end" there); the frames of its wait for still slots are captures only, with no recognition records |
+| Key step (Workflow #463 KP-1) | `EffectIntent`, `EffectCompleted` | the intent's action `Key`, its key written `[redacted]` as every key input's is, with no sampling; a run refused `contained_task_linear_key_unsupported` writes no `StepStarted` and none of them ("Key steps") |
 | Application effect | `application.intent`, then `application.completed` followed by `EffectCompleted`, or `application.failed`, which ends the step and the task with no `EffectCompleted` (the `application.*` records are written by the host, with the task and run ids and their own action id); no `EffectIntent` | unchanged |
 | Intermediate page | `RecognitionStarted`, `RecognitionCompleted` | the intermediate page as the only candidate; it is seen when it is the matched page |
 | Attempt end | `StepFinished` | the page that passed (the next step's page, a candidate of a run of optional steps, or (Workflow #463 K2) an ending page), the step's own page (a swallowed input, or a select step's empty decision) or `<unrecognized>` |
@@ -1201,8 +2243,8 @@ K2) an ending page off the path and named by one mapping. Phase evidence is
 not used.
 
 The ledger cannot tell that a run was linear, which window it declared, that it declared an
-intermediate page or which steps are optional: the package reference of `PackageAdmitted`
-names the content that carries them. Operation ids and page names are conventions, not types. No capture precedes an
+intermediate page or which steps are optional: the `package_label` of `PackageAdmitted` and,
+since Workflow #463 CH-1, its `content_hash` name the content that carries them. Operation ids and page names are conventions, not types. No capture precedes an
 application entry, so its step has no pre-input frame evidence; the entry itself shows only as
 `from_page` `<unrecognized>` and in the package.
 
@@ -1241,13 +2283,88 @@ written by the resource repository's packaging and, since Workflow #464 P2b, com
 `linear_steps` package as 15, [resource-verify.md](resource-verify.md), "The `package` revision"),
 and checked by nothing when a bundle is placed or a package is admitted, so an earlier installer
 places such a bundle that declares less, and an earlier Runtime refuses its package at every run.
+A build before Workflow #463 KP-1 (below 0.12.69) refuses a key step before `PackageAdmitted`: its
+declaration gate does not know the member (`resource_declaration_invalid`, `UnknownField` at
+`/operations/<i>/key`). A bundle whose packs declare one declares `package` [17, 17], which the
+`package` edge of an earlier installer (its range ending below 17) refuses before it places
+anything ([component-interfaces.md](component-interfaces.md), the `package` row 17). That 17 too is
+written by the resource repository's packaging and, since KP-1's fix round 1, computed by
+`standard-pack build` for a bundle it builds (its revision table counts an operation's `key` in a
+`linear_steps` pack as 17, [resource-verify.md](resource-verify.md), "The `package` revision"),
+and checked by nothing when a bundle is placed or a package is admitted, so an earlier installer
+places such a bundle that declares less, and an earlier Runtime refuses its package at every run.
+This build (0.12.69 and later) takes a key step in every form a package comes in, the source
+layout included ("Key steps", "The source layout").
+A build before Workflow #428 S168-LK (below 0.12.78) refuses a list reading under `linear_steps`
+before `PackageAdmitted` (`contained_task_linear_invalid`, `reason=read_list`), its declaration
+gate taking the step as it takes a page-graph one. A bundle whose packs declare one declares
+`package` [22, 22], which the `package` edge of an earlier installer (its range ending below 22)
+refuses before it places anything ([component-interfaces.md](component-interfaces.md), the
+`package` row 22). That 22 is written by the resource repository's packaging and computed by
+`standard-pack build` for a bundle it builds (its revision table counts an operation's `read_list`
+in a `linear_steps` pack as 22, [resource-verify.md](resource-verify.md), "The `package`
+revision"), and checked by nothing when a bundle is placed or a package is admitted, so an earlier
+installer places such a bundle that declares less, and an earlier Runtime refuses its package at
+every run.
+A build before Workflow #477 LR-1 (below 0.12.79) refuses a press step's `presses` before
+`PackageAdmitted`: its declaration gate does not know the member (`resource_declaration_invalid`,
+`UnknownField` at `/operations/<i>/presses`), whatever it holds, in a package of any mode. A bundle
+whose packs declare one declares `package` [25, 25], which the `package` edge of an earlier installer
+(its range ending below 25) refuses before it places anything
+([component-interfaces.md](component-interfaces.md), the `package` row 25). That 25 is written by the
+resource repository's packaging and computed by `standard-pack build` for a bundle it builds (its
+revision table counts an operation's `presses` in a `linear_steps` pack as 25,
+[resource-verify.md](resource-verify.md), "The `package` revision"), and checked by nothing when a
+bundle is placed or a package is admitted, so an earlier installer places such a bundle that declares
+less, and an earlier Runtime refuses its package at every run.
+A build before Workflow #506 S1 (below 0.12.106) refuses a task's `loop` before `PackageAdmitted`:
+its declaration gate does not know the member (`resource_declaration_invalid`, `UnknownField` at
+`/loop`), whatever it holds, in a package of any mode, at every run, loudly. A bundle whose packs
+declare one declares `package` [33, 33], which the `package` edge of an earlier installer (its range
+ending below 33) refuses before it places anything ([component-interfaces.md](component-interfaces.md),
+the `package` row 33). That 33 is written by the resource repository's packaging and computed by
+`standard-pack build` for a bundle it builds (its revision table counts a task's `loop` in a
+`linear_steps` pack as 33, [resource-verify.md](resource-verify.md), "The `package` revision"), and
+checked by nothing when a bundle is placed or a package is admitted, so an earlier installer places
+such a bundle that declares less, and an earlier Runtime refuses its package at every run.
+A build before Workflow #506 S2 (below 0.12.108) refuses a loop's `reads` before `PackageAdmitted`:
+0.12.106's declaration gate does not know the member (`resource_declaration_invalid`,
+`UnknownField` at `/loop/reads`), whatever it holds, at every run, loudly, and every build before it
+refuses `/loop` itself. A bundle whose packs declare one declares `package` [34, 34], which the
+`package` edge of an earlier installer (its range ending below 34) refuses before it places anything
+([component-interfaces.md](component-interfaces.md), the `package` row 34); `standard-pack build`
+computes that 34 for a bundle it builds (its revision table counts a loop's `reads` in a
+`linear_steps` pack as 34, [resource-verify.md](resource-verify.md), "The `package` revision").
+A build before Workflow #506 S4 (below 0.12.108) refuses a press step's `{"maximum": true}` before
+`PackageAdmitted`: its declaration gate takes a press count's object of `fact_key` and `minus` alone
+(`resource_declaration_invalid`, `UnknownField` at `/operations/<i>/presses/maximum`), whatever it
+holds, at every run, loudly. A bundle whose packs declare one declares `package` [36, 36], which the
+`package` edge of an earlier installer refuses before it places anything
+([component-interfaces.md](component-interfaces.md), the `package` row 36); `standard-pack build`
+computes that 36 (its revision table counts `maximum` under a press step's `presses` in a
+`linear_steps` pack as 36). Row 35 is another slice's.
 
 ## Tools
 
 The offline simulation runs the same interpreter: its first decision of a linear package is
 the first operation's click or, when the first operation is a select step (Workflow #463 K1), the
 first input its attempt makes on the frames given (its tap, or a scan's first move), as on the page
-graph, or a refusal; the first operation is never optional.
+graph, or a refusal; the first operation is never optional. When the first operation is a key step
+(Workflow #463 KP-1, since 0.12.69, "Key steps"), the decision is its press, `would_press_key`
+(`operation_label`, `key` the word of the vocabulary, `guard` the guard outcome it would press it
+under), never a `would_click`; the simulation declares no capability table, so it never refuses the
+key. A list reading (Workflow #428 S168-LK, since 0.12.78) is simulated as the page graph's is: its
+scan runs on the frames given, its first move is an input like any, and no list is published. The
+reading's own dry run over saved viewports is `dry_run_list_reading` ("List reading steps").
+A press step (Workflow #477 LR-1, since 0.12.79) is never a package's first step (fix round 1), so
+the first decision is never one of its presses; but its count is read before the first decision,
+from the simulation's snapshot with every variable at its default and no `run_cap` (none at all
+without a time), so a package whose count reads `run_cap`, or any key without a time, is refused
+`contained_task_designated_effect_cap_unresolved` before its first decision.
+A loop (Workflow #506 S1, since 0.12.106, "A bounded loop") runs in the simulation as in a run
+without a dispatch (`requested`, no fact read): where the first operation opens the loop, the
+round's condition is judged on the first frame before the first decision, and a condition not met
+leaves the loop for the operation after its last; the simulation writes no row of the loop's ends.
 A first select step that ends empty (`on_empty`) completes the run with its step counted, so its
 offline simulation reports `offline_simulation_executed_step_invariant`, as a page-graph task's
 empty end does. A package
@@ -1255,7 +2372,12 @@ with an application operation is always
 refused, `application_effect_requires_assigned_application` with no capture, provided the frame
 list is not empty (an empty list is `offline_fixture_missing` before the interpreter). `package build --execution-mode linear_steps`,
 `lab run` and the Lab capability listing accept the mode; a built package is admitted by the
-rules above. `lab run` passes `transition` and `optional` through unread, ignores
+rules above (Workflow #463 KP-1 fix round 1: the source parser of `package build` takes a key step
+as "Key steps", "The source layout" says, and leaves its form to admission). `package validate`
+of an assembled archive checks the package's format only (its coverage answers `task_prepare`
+`not_run`): its declaration gate takes `key` of the right shape with any word, and the word is
+judged where the task is prepared (`package check`, `package preflight`, every run:
+`key_unknown`). `lab run` passes `transition` and `optional` through unread, ignores
 `prerequisite_package_id` and runs no prerequisite package; the offline simulation runs the
 package alone, without the gate. `record stop` (`lab-recording.md`, "Package generation")
 generates a linear package from a Lab recording and admits it by these rules, without a vision
@@ -1263,9 +2385,13 @@ provider, before it writes it.
 
 ## What a linear task cannot express
 
-Branches and loops of variable length: only the declared path runs, a run of optional steps only
-skips steps of it, a select step only chooses what its one tap presses, and endings only name the
-page the path ends on after its last press (Workflow #463 K2). A run of a package
+Branches and loops without a bound: only the declared path runs, a run of optional steps only
+skips steps of it, a select step only chooses what its one tap presses, endings only name the
+page the path ends on after its last press (Workflow #463 K2), and a press step (Workflow #477
+LR-1) only presses one control a number of times on one page. A block of steps repeated is one
+bounded loop of the entry task (Workflow #506 S1, since 0.12.106, "A bounded loop"): one per task,
+never nested, on one page it leaves and comes back to, each round decided on its own frame, its
+rounds at most `at_most` and the run's steps at most 1000. A run of a package
 without a prerequisite package or return-home
 fallback that does not start on the first step's page, including one already on the target
 page, fails with `contained_task_linear_entry_unmatched`, so a path whose first page does not
@@ -1285,8 +2411,9 @@ optional steps. They cannot cover:
   popup-sensitive skip target, the run fails loudly; a screen never recorded that stays still and
   shows nothing the package declares for the whole closing decision after the failed wait ends
   the run with `contained_task_linear_unrecorded_screen` and pauses its task at once (Workflow
-  #463 U1, "A screen the package never recorded" under "Failure codes"), and the frame it names
-  is where the missing ending is recorded from;
+  #463 U1, "A screen the package never recorded" under "Failure codes"; Workflow #463 U1b: in a
+  scheduled run during its package's break-in only, after it with `page_confirmation_failed`),
+  and the frame it names is where the missing ending is recorded from;
 - a popup already on the screen before the preceding step's click: it is cleared by a
   prerequisite package, or the path starts earlier;
 - a detour that confirms and returns to the same page (`A -> start -> [prompt?] -> confirm ->

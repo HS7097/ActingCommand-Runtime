@@ -9,6 +9,16 @@
 //! renamed
 //! `<name>.abandoned-<ms2>`, a swapped file renamed `<dst>.rolledback-<ms2>` and its `.old-<ms>`
 //! put back, a placed build renamed aside, the previous state rewritten. Nothing is deleted.
+//!
+//! Workflow #463 S3-18 (`contracts/install-cli.md`, "The packages the undo of a placement makes
+//! enter or leave scheduling"): the undo of a `pack_place` operation computes, before its first
+//! step, which packages it makes enter and leave its game's scheduling
+//! (`super::place::undone`), answers them as `schedule_changes`, warns when packages enter or when
+//! that cannot be known, and records the two lists in its undo record; `--plan` (the rescue
+//! module's, for such an operation only) answers the same and what the undo would reverse, and
+//! writes nothing. It asks for no authorization. Fix round 1: once the undo record is written, an
+//! undo run again after it stopped and its plan form answer and warn of the lists that record
+//! holds, computing nothing again; the steps an undo reverses are [`reversed_steps`]'s.
 
 use super::deploy::of_rollback;
 use super::files;
@@ -16,16 +26,18 @@ use super::host::Host;
 use super::journal::{self, Operation, StepKind, StepState};
 use super::lock::WriterLock;
 use super::manifest;
+use super::place::{self, UndoneScheduling};
 use super::plan::{self, PlanInputs, PlanKind};
 use super::state::{self, CurrentState, OperationKind, Paths};
 use super::update::{self, SwapIntent};
 use super::{Answer, FlagLists, Flags};
-use crate::codes::{InstallLocation, InstallRefusal, RollbackGatePart};
+use crate::cli_line;
+use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal, RollbackGatePart};
 use crate::watchdog::decide::{Journal as OwnerJournal, OwnerLock};
 use crate::watchdog::observe;
 use actingcommand_contract::outcome::Outcome;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 
 /// The command of every outcome here.
@@ -113,17 +125,45 @@ fn started_inside(journal: &journal::Journal) -> bool {
         })
 }
 
-/// The flags `install undo` takes (Workflow #434 LAB-5B1c).
+/// Workflow #463 S3-18 fix round 1: the steps an undo reverses, in its order: those started or
+/// done, from the last. The one statement of them: the undo's own loop, its plan form's
+/// `reverses` and the places the undo of a placement changes (`super::place::undone_items`) read
+/// it.
+pub(crate) fn reversed_steps(steps: &[journal::Step]) -> impl Iterator<Item = &journal::Step> {
+    steps
+        .iter()
+        .rev()
+        .filter(|step| matches!(step.state, StepState::Started | StepState::Done))
+}
+
+/// Workflow #463 S3-18: the switch of the rescue module's `undo` that answers what the undo of a
+/// `pack_place` operation would do and does nothing.
+const PLAN_FLAG: &str = "--plan";
+
+/// The flags `install undo` takes (Workflow #434 LAB-5B1c; Workflow #463 S3-18: and
+/// [`PLAN_FLAG`], which only the rescue module's face takes).
 pub(crate) static UNDO_FLAGS: FlagLists = FlagLists {
     with_value: &["--root", "--operation"],
     lists: &[],
-    switches: &[],
+    switches: &[PLAN_FLAG],
 };
 
 /// `install undo`. Workflow #434 LAB-3: the rescue module's `undo` runs it with its face, and the
-/// journal's undo record carries its initiator.
+/// journal's undo record carries its initiator. Workflow #463 S3-18: the undo of a `pack_place`
+/// operation also answers, warns and records what it changes of its game's scheduling
+/// ([`UndoneScheduling`]), and the rescue module's `--plan` answers it without undoing
+/// ([`planned`]).
 pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result<Answer, Outcome> {
     let flags = Flags::parse_by(words, &UNDO_FLAGS)?;
+    // Workflow #463 S3-18: the installer's own face (`actingctl install undo`'s until Workflow #434
+    // LAB-7) keeps its words: `--plan` is unknown to it.
+    let plan_only = flags.switch(PLAN_FLAG);
+    if plan_only && !face.rescue() {
+        return Err(cli_line::usage_invalid(
+            Some(PLAN_FLAG),
+            ArgumentProblem::Unknown,
+        ));
+    }
     let paths = super::resolve_root(&flags)?;
     let operation_id = flags.required("--operation")?;
     if journal::operation_ms(operation_id).is_none() || !paths.journal(operation_id).is_file() {
@@ -139,10 +179,44 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     }
     let mut operation = Operation::load(host, &paths, operation_id, UNDO)?;
     let kind = operation.journal().kind;
+    // Workflow #463 S3-18: the plan form is a placement's only.
+    if plan_only && kind != OperationKind::PackPlace {
+        return Err(super::unusable(PLAN_FLAG));
+    }
     // Workflow #453 S4: the rescue module's `new` sets aside what it wrote by its own table.
     if kind == OperationKind::New {
         return super::new::undo(operation, host, face);
     }
+    // Workflow #513 B1-2 (the coordinator's ruling 29): an `instance add` a running Runtime was
+    // asked to apply is undone under the writer lock, its journal read again under it, and only
+    // while its apply was not sent: once sent, answered or not, only removing the instance takes it
+    // back (`change_applied`). Fix round 1 (rulings 35 and 36): unless the apply took no effect
+    // (refused), or no Runtime runs (judged by the stopped rule): then the swap is put back.
+    // Workflow #513 B1-3b (the coordinator's rulings 95, 104 and 105): `instance remove`'s alike,
+    // but once its apply was sent, or while a Runtime runs on its new file already, it is refused
+    // whatever runs, its `next` the way on (`instance_change::way_back`); before, the pause its hold
+    // set on its target is handed back once the file is (`removal`: its Runtime's state root).
+    let mut removal = None;
+    let _hot_lock = if kind == OperationKind::ConfigReplace
+        && super::instance_change::is_hot(operation.journal())
+    {
+        let (state_root, lock_wait_ms) =
+            super::config_swap::stopped_target(&paths, &operation, UNDO)?;
+        let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
+        operation = Operation::load(host, &paths, operation_id, UNDO)?;
+        if let Err(refusal) = super::instance_change::undo_allowed(&operation, &state_root) {
+            return match super::instance_change::way_back(&operation, &refusal) {
+                Some(next) => Answer::new(refusal).with("next", next),
+                None => Err(refusal),
+            };
+        }
+        if super::instance_change::removes(operation.journal()) {
+            removal = Some(state_root);
+        }
+        Some(lock)
+    } else {
+        None
+    };
     let changes_program = matches!(kind, OperationKind::Update | OperationKind::Rollback);
     // Workflow #421 INST-2: a composite update starts the Runtime; its program files are never
     // reversed under a running actingd.
@@ -214,6 +288,19 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         || kind == OperationKind::VisionPlace;
     let cold_config =
         kind == OperationKind::ConfigReplace && super::config_swap::is_cold(&operation);
+    // Workflow #463 S3-18: the plan form judges what the undo judges before its first write, in
+    // the same order, but takes no writer lock: it writes nothing, as no plan form does. Then the
+    // refusal `begin_undo` would give before its write.
+    if plan_only {
+        if cold {
+            let loaded = plan::load(&paths, UNDO)?;
+            super::launch::refuse_running(host, &paths, &loaded.state_root, UNDO)?;
+        }
+        if operation.journal().undo.is_none() && operation.journal().finished() {
+            journal::refuse_unfinished(UNDO, &paths)?;
+        }
+        return planned(&operation, place::undone(&operation).as_ref());
+    }
     let _lock = if changes_program || cold {
         let loaded = plan::load(&paths, UNDO)?;
         let lock = WriterLock::take(&paths, loaded.settings.lock_wait_ms, UNDO)?;
@@ -230,12 +317,27 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     } else {
         None
     };
-    let ms2 = operation.begin_undo(face.initiator())?;
+    // Workflow #463 S3-18: what the undo of a placement changes of its game's scheduling, read
+    // before its first step and recorded with its start; fix round 1: an undo run again after it
+    // stopped answers what its record holds.
+    let scheduling = if kind == OperationKind::PackPlace {
+        place::undone(&operation)
+    } else {
+        None
+    };
+    let ms2 = operation.begin_undo_with(
+        face.initiator(),
+        scheduling.as_ref().map(UndoneScheduling::record),
+    )?;
     let mut kept = Vec::new();
     let steps = operation.journal().steps.clone();
     let previous = operation.journal().previous.clone();
-    for step in steps.iter().rev() {
-        if !matches!(step.state, StepState::Started | StepState::Done) {
+    // Workflow #513 B1-3b (the coordinator's ruling 100): a removal's pause step is left as it is
+    // here, its record whole; it is recorded undone only once its pause is handed back (below).
+    let mut held_step = None;
+    for step in reversed_steps(&steps) {
+        if removal.is_some() && step.kind == StepKind::Pause {
+            held_step = Some(step.n);
             continue;
         }
         let evidence = reverse_step(&operation, step, &previous, ms2)
@@ -243,6 +345,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         kept.extend(evidence.iter().cloned());
         operation
             .undone(step.n, Some(json!({ "kept": evidence })))
+            .map_err(|cause| operation.interrupted(cause))?;
+        // Workflow #463 S3-18 fix round 1: a test stops the undo here, as if the process died.
+        host.after_undone(operation.id(), step.n)
             .map_err(|cause| operation.interrupted(cause))?;
     }
     if changes_program && let Some(previous_commit) = &previous.live {
@@ -258,7 +363,40 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             }
         }
     }
+    // Workflow #513 B1-3b (the coordinator's rulings 95 and 100): an `instance remove` undone before
+    // its apply was sent hands back the pause its hold set once the file is back, then records its
+    // pause step undone (its record kept, `kept` beside it). A hand-back the Runtime does not take
+    // (none answers) leaves the step done and its record whole, so that `release-hold` of the
+    // reason still finds the pause as the module's own: the answer says it stays (`hold` `kept:
+    // true`, its failure a note, `next` its `release-hold`).
+    let handed = match &removal {
+        Some(state_root) => {
+            let handed = super::deploy::hand_back_own_at(&operation, state_root, &mut notes, false)
+                .map_err(|cause| operation.interrupted(cause))?;
+            if let Some(n) = held_step
+                && super::deploy::handed_back(&handed)
+            {
+                let mut evidence = steps[n - 1]
+                    .evidence
+                    .clone()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                evidence["kept"] = json!([]);
+                operation
+                    .undone(n, Some(evidence))
+                    .map_err(|cause| operation.interrupted(cause))?;
+                host.after_undone(operation.id(), n)
+                    .map_err(|cause| operation.interrupted(cause))?;
+            }
+            handed
+        }
+        None => Map::new(),
+    };
     let operation_id = operation.id().to_owned();
+    // Workflow #463 S3-18: and the warnings of what the undo of a placement changes of scheduling.
+    if let Some(undone) = &scheduling {
+        notes.extend(undone.notes());
+    }
     let outcome = plan::with_notes(
         super::done(UNDO)
             .install_operation_id(operation_id.clone())
@@ -266,9 +404,45 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         &notes,
     );
     operation.finish_undo(&outcome)?;
-    Answer::new(outcome)
+    let mut answer = Answer::new(outcome)
         .with("operation_id", operation_id)?
-        .with("kept", kept)
+        .with("kept", kept)?;
+    for (member, value) in handed {
+        answer = answer.with(&member, value)?;
+    }
+    match &scheduling {
+        Some(undone) => answer.with("schedule_changes", undone.value()),
+        None => Ok(answer),
+    }
+}
+
+/// Workflow #463 S3-18: the rescue module's `undo --plan` of a `pack_place` operation, judged as
+/// the undo is up to its first write: `install_command_done` of `install_undo`
+/// (`installation_changed` false, the warnings of `scheduling` as notes), with `operation_id`, the
+/// steps the undo would reverse in its order (`reverses`, each `{n, kind, target}`:
+/// [`reversed_steps`]) and `schedule_changes`. Nothing is written. Fix round 1: of an undo under
+/// way, `scheduling` is its record's; an undo an earlier build began, whose record holds none,
+/// answers no `schedule_changes` and no warning.
+fn planned(
+    operation: &Operation<'_>,
+    scheduling: Option<&UndoneScheduling>,
+) -> Result<Answer, Outcome> {
+    let reverses = reversed_steps(&operation.journal().steps)
+        .map(|step| json!({"n": step.n, "kind": step.kind, "target": step.target}))
+        .collect::<Vec<_>>();
+    let outcome = plan::with_notes(
+        super::done(UNDO)
+            .install_operation_id(operation.id())
+            .installation_changed(false),
+        &scheduling.map(UndoneScheduling::notes).unwrap_or_default(),
+    );
+    let answer = Answer::new(outcome)
+        .with("operation_id", operation.id())?
+        .with("reverses", reverses)?;
+    match scheduling {
+        Some(undone) => answer.with("schedule_changes", undone.value()),
+        None => Ok(answer),
+    }
 }
 
 /// Reverses one started or done step of `operation` (`install undo`'s table, and an automatic
@@ -286,7 +460,7 @@ pub(crate) fn reverse_step(
     Ok(match step.kind {
         StepKind::SwapFile => {
             let intent: SwapIntent = operation.intent(step.n)?;
-            let dst = paths.at(&intent.dst);
+            let dst = paths.step(&intent.dst);
             let mut evidence = Vec::new();
             let swapped = files::sha256_file(&dst).is_ok_and(|(actual, _)| actual == intent.sha256)
                 || (!dst.exists() && intent.old.is_some());
@@ -295,20 +469,20 @@ pub(crate) fn reverse_step(
                     evidence.push(aside);
                 }
                 if let Some(old) = &intent.old {
-                    let old = paths.at(old);
+                    let old = paths.step(old);
                     if old.exists() && !dst.exists() {
                         files::rename(&old, &dst)?;
                     }
                 }
             }
             // The part, when the swap never took it in.
-            if let Some(aside) = set_aside(&paths.at(&intent.part), "abandoned", ms2)? {
+            if let Some(aside) = set_aside(&paths.step(&intent.part), "abandoned", ms2)? {
                 evidence.push(aside);
             }
             evidence
         }
         StepKind::StageFile | StepKind::Extract | StepKind::CopyBuild => {
-            let part = moved.part.as_deref().map(|part| paths.at(part));
+            let part = moved.part.as_deref().map(|part| paths.step(part));
             match part {
                 Some(part) => set_aside(&part, "abandoned", ms2)?.into_iter().collect(),
                 None => Vec::new(),
@@ -344,7 +518,10 @@ pub(crate) fn reverse_step(
         // Workflow #453 S9: a file of the rescue module's `vision place`, reversed as a swap.
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
-        // a rollback's reversal change no file; a pause stays until `release-hold`.
+        // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
+        // B1-2: an apply changes no file (an undo after it was sent is judged before this). #503
+        // INST-KEEP: what an update's `prune` removed is nothing an undo needs, and nothing of it
+        // is put back.
         StepKind::VerifyTree
         | StepKind::LedgerVerify
         | StepKind::Pause
@@ -352,7 +529,9 @@ pub(crate) fn reverse_step(
         | StepKind::Start
         | StepKind::PostCheck
         | StepKind::ReleaseHold
-        | StepKind::ReverseFiles => Vec::new(),
+        | StepKind::ReverseFiles
+        | StepKind::ApplyChange
+        | StepKind::Prune => Vec::new(),
     })
 }
 

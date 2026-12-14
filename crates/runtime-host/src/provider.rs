@@ -5,9 +5,12 @@ mod fixtures;
 // HS-4 (#402): the capability table names what the Nemu input performs.
 #[cfg(test)]
 mod gate_hs4;
+// Workflow #463 KB-1 fix round 1: the registry's input hands a key on its frame on as one.
+#[cfg(test)]
+mod gate_463_kb1;
 
 use crate::codes::{HostCode, HostLocation};
-use crate::{RuntimeHostError, RuntimeHostResult};
+use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult, SystemRuntimeClock};
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::Location;
 use actingcommand_contract::{
@@ -17,13 +20,14 @@ use actingcommand_contract::{
     InstanceId, MAX_INSTANCE_ALIAS_BYTES, RuntimeErrorCode,
 };
 use actingcommand_device::{
-    Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig, DeviceError,
-    DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity, DeviceLocation,
-    DeviceResult, DeviceTarget, InputBackend, MumuApplicationState, MumuDiscoveryReport,
-    NemuAppIndex, NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig, NemuIpcSession,
-    NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan, TouchBackendChoice,
-    TouchBackendConfig, create_touch_backend_for_fenced_input, discover_mumu_instances,
-    mumu_state_wait,
+    AcibCaptureSource, Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig,
+    DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity,
+    DeviceLocation, DeviceResult, DeviceTarget, InputBackend, ManagerVersionFailure,
+    MumuApplicationState, MumuDiscoveryReport, MumuManagerReads, MumuManagerVersion, NemuAppIndex,
+    NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig, NemuIpcSession,
+    NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan, SystemMumuManagerReads,
+    TouchBackendChoice, TouchBackendConfig, create_touch_backend_for_fenced_input,
+    discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
 use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
@@ -31,10 +35,10 @@ pub use actingcommand_execution_kernel::{
     DeviceLinkWatch, DeviceLinkWatchEvent, DeviceLinkWatchStop, DeviceProcessPresence,
     DiscoveredInstanceBinding, EmulatorControlFailure, EmulatorControlOutcome,
     EmulatorControlResult, ExecutionBackendProvider, ForegroundApplicationObservation,
-    HandsetBinding, HandsetEndpoint, InstanceDiscoveryFailure, InstanceState, PendingAdbEndpoint,
-    ProviderDiscoveredInstance, ProviderInstanceDiscovery, RecognitionVisionProvider,
-    ResolvedAdbEndpoint, ResolvedExecutionInstance, ResolvedInstanceEndpoint, VisionFfiProvider,
-    VisionModelIdentity,
+    HandsetBinding, HandsetEndpoint, InstanceDiscoveryFailure, InstanceState, KeyedHandsetBinding,
+    PendingAdbEndpoint, ProviderDiscoveredInstance, ProviderInstanceDiscovery,
+    RecognitionVisionProvider, ResolvedAdbEndpoint, ResolvedExecutionInstance,
+    ResolvedInstanceEndpoint, VisionFfiProvider, VisionModelIdentity,
 };
 #[cfg(feature = "fixture-backends")]
 pub use fixtures::FixtureInstanceSpec;
@@ -60,6 +64,19 @@ type InstanceStateReader = Arc<dyn Fn(&Path, u16) -> DeviceResult<InstanceState>
 type ApplicationStateReader =
     Arc<dyn Fn(&Path, u16, &str) -> DeviceResult<MumuApplicationState> + Send + Sync>;
 
+/// #503 NEMU-VER: the bounded `MuMuManager version` read of the installation a paired Nemu open
+/// of the given capture resolves, bounded by the given timeout:
+/// `actingcommand_device::read_nemu_input_version` in production, a fake in the registry's tests.
+type ManagerVersionReader =
+    Arc<dyn Fn(&CaptureBackendConfig, Duration) -> DeviceResult<MumuManagerVersion> + Send + Sync>;
+
+/// #503 NEMU-VER: the waits between the reads of `MuMuManager version` a paired open makes when
+/// a read gives an answer the Nemu input cannot use, neither past its bound nor below the floor:
+/// three reads in all, one second after the first and two seconds after the second, on the
+/// Runtime clock (`RuntimeClock::pause`). Constants of this build, not configuration
+/// (`contracts/device-binding.md`, "Backends").
+const MANAGER_VERSION_READ_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
+
 /// #402 HS-3: the paired Nemu open itself, `NemuIpcSession::open` in production; the registry's
 /// tests put a fake in its place, which opens no device.
 type NemuSessionOpener = Arc<
@@ -77,6 +94,11 @@ type NemuSessionOpener = Arc<
 /// configuration names none and `MuMuManager` reports the application running (#402 HS-5b: or
 /// stopped): the main application, not a clone (the frozen capture bench used it too).
 const RESOLVED_NEMU_APP_INDEX: u32 = 0;
+
+/// Workflow #479 IOS-APP: the evidence of an iOS handset's three application rows in its
+/// capability table, the commands' `acib` (a free text of the table, as an Android one's
+/// `adb_application_lifecycle`).
+const IOS_APPLICATION_LIFECYCLE: &str = "acib_application_lifecycle";
 
 /// The typed, serde-free assembly the daemon hands the registry: every instance it registers,
 /// the vision provider it injects and the discovery surface it exposes. Built by the daemon
@@ -185,23 +207,36 @@ impl DiscoverySpec {
     /// timeout, decode or JSON failure) `instance_discovery_unavailable`. Binds, rebinds and
     /// registers nothing.
     pub fn discover(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
+        self.discover_with(&mut SystemMumuManagerReads)
+    }
+
+    /// Workflow #503 NOISE-B: [`Self::discover`] with discovery's reads (the vendor tool's two and
+    /// the process listing) through `reads`; the program's are [`SystemMumuManagerReads`], whose
+    /// listing is bounded at 60 s, and a test injects its own. A listing past its bound is
+    /// `instance_discovery_unavailable`, as any other failure of the listing.
+    pub fn discover_with(
+        &self,
+        reads: &mut dyn MumuManagerReads,
+    ) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
         let env_nemu_folder = self.env_nemu_folder.as_deref();
-        discover_mumu_instances(self.mumu_root.as_deref(), env_nemu_folder).map_err(|error| {
-            let code = if matches!(
-                error
-                    .nemu_resolution_context()
-                    .map(|context| context.reason()),
-                Some(
-                    NemuResolutionReason::ProviderVersionBelowMinimum
-                        | NemuResolutionReason::ProviderVersionUnparseable
-                )
-            ) {
-                HostCode::MumuManagerVersionUnsupported.as_str()
-            } else {
-                SharedCode::InstanceDiscoveryUnavailable.as_str()
-            };
-            Box::new(InstanceDiscoveryFailure { code, error })
-        })
+        discover_mumu_installation(self.mumu_root.as_deref(), env_nemu_folder, reads)
+            .map(|discovered| discovered.report)
+            .map_err(|error| {
+                let code = if matches!(
+                    error
+                        .nemu_resolution_context()
+                        .map(|context| context.reason()),
+                    Some(
+                        NemuResolutionReason::ProviderVersionBelowMinimum
+                            | NemuResolutionReason::ProviderVersionUnparseable
+                    )
+                ) {
+                    HostCode::MumuManagerVersionUnsupported.as_str()
+                } else {
+                    SharedCode::InstanceDiscoveryUnavailable.as_str()
+                };
+                Box::new(InstanceDiscoveryFailure { code, error })
+            })
     }
 }
 
@@ -219,6 +254,10 @@ pub struct ExecutionBackendRegistration {
     nemu_app_index: Option<NemuAppIndex>,
     /// Workflow #398 RD-1b: the handset behind the targets; `None` for an emulator.
     handset: Option<HandsetEndpoint>,
+    /// Workflow #479 F-3a: where an iOS handset's frames are taken from (`acib`); `None` for
+    /// every other registration, and for an iOS handset whose registration names none (its
+    /// capture then answers `acib_missing`).
+    ios_capture: Option<AcibCaptureSource>,
 }
 
 impl ExecutionBackendRegistration {
@@ -273,6 +312,7 @@ impl ExecutionBackendRegistration {
             provider_profile: None,
             nemu_app_index: None,
             handset: None,
+            ios_capture: None,
         })
     }
 
@@ -282,6 +322,20 @@ impl ExecutionBackendRegistration {
     pub fn with_handset(mut self, handset: HandsetEndpoint) -> Self {
         self.handset = Some(handset);
         self
+    }
+
+    /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): where an iOS
+    /// handset's frames are taken from: the install root's `acib` and the salt of the handset's
+    /// key. Only an iOS handset's registration reads it.
+    pub fn with_ios_capture(mut self, source: AcibCaptureSource) -> Self {
+        self.ios_capture = Some(source);
+        self
+    }
+
+    /// Tests (Workflow #479 IOS-RUN): the alias the registration registers.
+    #[cfg(test)]
+    pub(crate) fn instance_alias(&self) -> &str {
+        &self.instance_alias
     }
 
     /// The input backend's target (the capture target is the same, see [`Self::new`]).
@@ -414,6 +468,13 @@ struct ExecutionBackendEntry {
     /// (re)binds a discovery-bound entry and (#402 HS-2) a backend switch replaces its backends.
     /// Every guarded section only copies plain data.
     endpoint: Mutex<EntryEndpoint>,
+    /// Workflow #479 F-3a: where an iOS handset's frames are taken from (the registration's).
+    ios_capture: Option<AcibCaptureSource>,
+    /// Workflow #479 IOS-RUN: what an iOS handset's foreground gate, input and application
+    /// commands share, in memory: the gate's reading for the next coordinate input, and whether a
+    /// gesture's press is not known to have ended. Every entry has one; only an iOS handset's is
+    /// ever read.
+    ios_touch: Arc<actingcommand_device::AcibTouchState>,
 }
 
 struct EntryEndpoint {
@@ -431,6 +492,11 @@ struct EntryEndpoint {
     /// package and root, in memory only. Only a rebinding drops it (#402 HS-5b, HS3-4: the
     /// application stopping or starting keeps it); the next paired open then reads again.
     resolved_nemu_app_index: Option<NemuAppIndex>,
+    /// #503 NEMU-VER: the `MuMuManager version` a paired open of this binding read and the Nemu
+    /// input accepted, in memory only, as `resolved_nemu_app_index` is kept: the version is the
+    /// installation's, so a later paired open reads nothing. Only a rebinding drops it; the next
+    /// paired open then reads again.
+    nemu_manager_version: Option<MumuManagerVersion>,
 }
 
 /// #402 HS-3 (design HS-M §4.1 item 3): where a paired Nemu open reads its application's state.
@@ -469,22 +535,36 @@ impl EntryEndpoint {
 
     /// The typed refusal of every session-opening path while the port is unknown, and of a
     /// handset the private binding file has no serial for (Workflow #398 RD-1b, model-398 §3.6):
-    /// no adb command runs against it.
+    /// no adb command runs against it. Workflow #479 F-2: first, of an iOS handset, bound or not:
+    /// this build has no backend for any input or application operation on its device system,
+    /// so nothing is opened or run for it (`device_system_backend_missing`, the stage
+    /// `device_system_unsupported`). Workflow #479 F-3a: its capture opens through `acib`
+    /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
+    /// commands run through `acib` (`control_ios_application`) before this is asked; Workflow #479
+    /// IOS-RUN: and so do its input (`open_ios_input`), its ADB baseline (none) and its foreground
+    /// observation (Workflow #479 G3: `acib front` of its application, as its gate asks).
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
-        if self.handset() == Some(&HandsetEndpoint::Unbound) {
+        if self
+            .handset()
+            .is_some_and(|handset| handset.system() == actingcommand_contract::DeviceSystem::Ios)
+        {
             return Err(DeviceError::fatal(
-                "device binding missing: the private binding file binds no device to this handset instance; bind one and restart",
+                "device system without backend: this build has no backend for that operation on an iOS handset; nothing is opened",
             )
+            .with_device_system_unsupported()
             .with_diagnostic(
                 DeviceErrorCategory::Protocol,
-                HostLocation::DeviceEndpointUnbound,
+                HostLocation::DeviceSystemUnsupported,
             )
             .with_diagnostic_context(
                 "execution_backend_registry",
                 operation,
                 DeviceErrorSensitivity::Sensitive,
             ));
+        }
+        if self.handset() == Some(&HandsetEndpoint::Unbound) {
+            return Err(unbound_handset_refusal(operation));
         }
         if self.state.is_pending() {
             return Err(DeviceError::fatal(
@@ -501,6 +581,15 @@ impl EntryEndpoint {
             ));
         }
         Ok(())
+    }
+
+    /// Workflow #479 F-3a: the binding of an iOS handset behind the endpoint, `Some(None)` while it
+    /// is unbound; `None` for every other endpoint.
+    fn ios_binding(&self) -> Option<Option<KeyedHandsetBinding>> {
+        match self.handset() {
+            Some(HandsetEndpoint::Ios(binding)) => Some(binding.clone()),
+            _ => None,
+        }
     }
 
     /// CAP-IDX (since 0.12.27): a discovery-bound entry's capture takes its MuMu index from the
@@ -560,11 +649,41 @@ impl NemuPortCheck {
 }
 
 /// What a paired Nemu open reads and opens through: the CAP-IDX `info -v <index>` read, the #402
-/// HS-3 `app info -pkg` read and the paired open itself (the registry's own, or its tests' fakes).
+/// HS-3 `app info -pkg` read, the #503 NEMU-VER `version` read and the clock its waits run on, and
+/// the paired open itself (the registry's own, or its tests' fakes).
 struct NemuOpenReads<'a> {
     instance_state: &'a InstanceStateReader,
     application_state: &'a ApplicationStateReader,
+    manager_version: &'a ManagerVersionReader,
+    clock: &'a dyn RuntimeClock,
     open: &'a NemuSessionOpener,
+}
+
+/// Workflow #398 RD-1b: the refusal of every session-opening path of a handset the private binding
+/// file binds no device to, at `operation`: no command runs against it. Workflow #479 F-3a: an
+/// unbound iOS handset's capture answers it too.
+fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
+    DeviceError::fatal(
+        "device binding missing: the private binding file binds no device to this handset instance; bind one and restart",
+    )
+    .with_diagnostic(
+        DeviceErrorCategory::Protocol,
+        HostLocation::DeviceEndpointUnbound,
+    )
+    .with_diagnostic_context(
+        "execution_backend_registry",
+        operation,
+        DeviceErrorSensitivity::Sensitive,
+    )
+}
+
+/// Workflow #479 IOS-RUN: the ADB baseline of an iOS handset bound by `binding`: it has none, so a
+/// bound one has nothing to wait for; an unbound one is refused as every unbound handset is.
+fn ios_no_adb_baseline(binding: Option<&KeyedHandsetBinding>) -> DeviceResult<()> {
+    match binding {
+        Some(_) => Ok(()),
+        None => Err(unbound_handset_refusal(HostLocation::ProbeAdbBaseline)),
+    }
 }
 
 /// The backend-open report of a capture open, before the backend is selected.
@@ -622,6 +741,7 @@ impl ExecutionBackendEntry {
             registration.input.requested,
             registration.capture.requested,
             registration.provider_profile.as_ref(),
+            state.bound().and_then(ResolvedAdbEndpoint::handset),
         )?;
         let mut endpoint = EntryEndpoint {
             state,
@@ -633,6 +753,7 @@ impl ExecutionBackendEntry {
             configuration: registration.configuration,
             capabilities,
             resolved_nemu_app_index: None,
+            nemu_manager_version: None,
         };
         if endpoint.state.is_pending() {
             let host = endpoint.application_target.host.clone();
@@ -646,6 +767,8 @@ impl ExecutionBackendEntry {
             provider_profile: registration.provider_profile,
             nemu_app_index: registration.nemu_app_index,
             endpoint: Mutex::new(endpoint),
+            ios_capture: registration.ios_capture,
+            ios_touch: Arc::new(actingcommand_device::AcibTouchState::new()),
         })
     }
 
@@ -671,8 +794,12 @@ impl ExecutionBackendEntry {
         let input = endpoint.input.clone().with_requested(touch);
         let candidate = endpoint.capture.clone().with_requested(capture);
         check_backend_selection(&input, &candidate, HostLocation::SwitchInstanceBackends)?;
-        let capabilities =
-            entry_capability_profile(touch, capture, self.provider_profile.as_ref())?;
+        let capabilities = entry_capability_profile(
+            touch,
+            capture,
+            self.provider_profile.as_ref(),
+            endpoint.handset(),
+        )?;
         endpoint.configuration.input_backend = touch.as_str().to_owned();
         endpoint.configuration.capture_backend = capture.as_str().to_owned();
         endpoint.input = input;
@@ -708,6 +835,13 @@ impl ExecutionBackendEntry {
     fn open_input(
         &self,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
+        // Workflow #479 IOS-RUN: an iOS handset's input is `acib`'s, whatever stand-ins its
+        // registration holds: bound, one read-only `acib hid-probe` opens it; unbound, what an
+        // unbound handset answers.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            return self.open_ios_input(binding);
+        }
         let input = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::OpenInput)?;
@@ -735,6 +869,70 @@ impl ExecutionBackendEntry {
             .map_err(|error| actingcommand_device::observe_open_failure(report, error))
     }
 
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): the
+    /// input of an iOS handset bound by its key (`binding`), opened after one read-only `acib
+    /// hid-probe`, sharing the entry's touch state. An unbound one is refused as every unbound
+    /// handset is; a registration that names no source knows no `acib` (`acib_missing`).
+    fn open_ios_input(
+        &self,
+        binding: Option<KeyedHandsetBinding>,
+    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
+        let binding = binding.ok_or_else(|| unbound_handset_refusal(HostLocation::OpenInput))?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            let mut report = actingcommand_contract::BackendOpenReport::unobserved(
+                actingcommand_contract::BackendOpenEntry::Input,
+            );
+            report.source = actingcommand_contract::BackendOpenSource::Native;
+            report.requested = actingcommand_contract::ACIB_TOUCH_BACKEND.into();
+            return Err(actingcommand_device::observe_open_failure(
+                report,
+                DeviceError::transient("acib hid-probe failed: acib_missing")
+                    .with_ios_input_failure(actingcommand_device::IosInputFailure::of(
+                        actingcommand_device::IosInputProblem::AcibMissing,
+                    )),
+            ));
+        };
+        actingcommand_device::open_acib_touch(
+            source,
+            binding.device_key().as_str(),
+            Arc::clone(&self.ios_touch),
+        )
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): whether the configured application is in front of this iOS handset for a frame of
+    /// `width` x `height`, by one read-only `acib front`, its reading kept for that frame's input.
+    /// Any other entry is refused; an unbound handset as every unbound handset is.
+    fn observe_ios_front(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        let Some(binding) = self.endpoint().ios_binding() else {
+            return Err(DeviceError::transient(
+                "only an iOS handset has an iOS foreground gate",
+            ));
+        };
+        let binding = binding.ok_or_else(|| {
+            unbound_handset_refusal(ContractLocation::ObserveForegroundApplication)
+        })?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            // No reading is left for an input, and none was before: the gate answers unknown.
+            return Ok(actingcommand_device::IosFront::Unknown(
+                actingcommand_device::IosFrontUnknown::of(
+                    actingcommand_device::IosFrontProblem::AcibMissing,
+                ),
+            ));
+        };
+        actingcommand_device::observe_acib_front(
+            source,
+            binding.device_key().as_str(),
+            &self.application_id,
+            (width, height),
+            &self.ios_touch,
+        )
+    }
+
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
     /// after the CAP-IDX port check (a refusal is observed as a failed capture open).
     fn capture_for_open(&self, reader: &InstanceStateReader) -> DeviceResult<CaptureBackendConfig> {
@@ -756,6 +954,13 @@ impl ExecutionBackendEntry {
         memory: Option<&actingcommand_device::FrameMemoryBudget>,
         reader: &InstanceStateReader,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>> {
+        // Workflow #479 F-3a: an iOS handset's capture is `acib`'s, whatever stand-ins its
+        // registration holds: bound, one `acib screenshot` child per frame; unbound, what an
+        // unbound handset answers.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            return self.open_ios_capture(binding);
+        }
         let capture = self.capture_for_open(reader)?;
         let report = capture_open_report(&capture);
         actingcommand_device::create_capture_backend_with_memory(capture, memory)
@@ -769,6 +974,28 @@ impl ExecutionBackendEntry {
             .map_err(|error| actingcommand_device::observe_open_failure(report, error))
     }
 
+    /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): the capture of an
+    /// iOS handset bound by its key (`binding`), one `acib screenshot` child per frame from the
+    /// registration's source; it holds nothing between frames, so this open takes no frame. An
+    /// unbound one is refused as every unbound handset is; a registration that names no source
+    /// knows no `acib` (`acib_missing`).
+    fn open_ios_capture(
+        &self,
+        binding: Option<KeyedHandsetBinding>,
+    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>> {
+        let binding = binding.ok_or_else(|| unbound_handset_refusal(HostLocation::OpenCapture))?;
+        let source = self.ios_capture.as_ref().ok_or_else(|| {
+            DeviceError::fatal("acib screenshot gave no frame: acib_missing")
+                .with_ios_capture_failure(actingcommand_device::IosCaptureFailure::of(
+                    actingcommand_device::IosCaptureProblem::AcibMissing,
+                ))
+        })?;
+        Ok(actingcommand_device::open_acib_screen_capture(
+            source,
+            binding.device_key().as_str(),
+        ))
+    }
+
     fn open_nemu_session(
         &self,
         memory: Option<&actingcommand_device::FrameMemoryBudget>,
@@ -776,7 +1003,7 @@ impl ExecutionBackendEntry {
     ) -> DeviceResult<Option<actingcommand_device::OpenedBackend<NemuSessionBackends>>> {
         // Same pending guard as `open_input` / `open_capture`: a paired session is opened on
         // the bound target only, with the binding's index after the same CAP-IDX port check.
-        let (input, capture, port_check, source, resolved) = {
+        let (input, capture, port_check, source, resolved, version) = {
             let endpoint = self.endpoint();
             if endpoint.input.requested != TouchBackendChoice::NemuIpc {
                 return Ok(None);
@@ -788,10 +1015,19 @@ impl ExecutionBackendEntry {
                 endpoint.nemu_port_check(),
                 endpoint.application_state_source(),
                 endpoint.resolved_nemu_app_index,
+                endpoint.nemu_manager_version,
             )
         };
         if let Some(port_check) = port_check {
+            // #503: a port check that does not pass names its step and how long it took.
+            let started = std::time::Instant::now();
             port_check.verify(reads.instance_state).map_err(|error| {
+                let error = error.with_paired_open_step(
+                    actingcommand_device::PairedOpenStep::PortCheck,
+                    started.elapsed(),
+                    Some(self.application_id.clone()),
+                    Some(i64::from(port_check.instance_index)),
+                );
                 actingcommand_device::observe_open_failure(nemu_pair_open_report(), error)
             })?;
         }
@@ -811,6 +1047,16 @@ impl ExecutionBackendEntry {
             }
         };
         let application = NemuApplicationTarget::new(&self.application_id, app_index)?;
+        // #503 NEMU-VER: the version the Nemu input requires is the installation's, read once
+        // for the binding; a later paired open reads nothing until a rebinding.
+        if version.is_none() {
+            let version = self
+                .read_manager_version(&capture, input.adb_config.command_timeout, reads)
+                .map_err(|error| {
+                    actingcommand_device::observe_open_failure(nemu_pair_open_report(), error)
+                })?;
+            self.endpoint().nemu_manager_version = Some(version);
+        }
         (reads.open)(
             capture,
             application,
@@ -889,6 +1135,54 @@ impl ExecutionBackendEntry {
         }
     }
 
+    /// #503 NEMU-VER (`contracts/device-binding.md`, "Backends"): the `MuMuManager version` of the
+    /// installation a paired open of `capture` resolves, read through `reads` and bounded by
+    /// `timeout` (the instance's adb command timeout), when the Nemu input accepts it. A read whose
+    /// answer it cannot use is read again, unless the read passed its bound or answered a version
+    /// below the floor: after the waits of [`MANAGER_VERSION_READ_WAITS`] on the Runtime clock,
+    /// three reads in all. The last failure names the step as before (`manager_version_failed`,
+    /// past its bound `manager_version_timeout`) with the time of all its reads, its problem, its
+    /// exit code and how many reads were made. A failure that is no read (a capture that resolves
+    /// no installation) is the open's as before: read once and named by no step.
+    fn read_manager_version(
+        &self,
+        capture: &CaptureBackendConfig,
+        timeout: Duration,
+        reads: &NemuOpenReads<'_>,
+    ) -> DeviceResult<MumuManagerVersion> {
+        let started = std::time::Instant::now();
+        let mut waits = MANAGER_VERSION_READ_WAITS.iter();
+        let mut attempts = 1_u32;
+        loop {
+            let error = match (reads.manager_version)(capture, timeout) {
+                Ok(version) => return Ok(version),
+                Err(error) => error,
+            };
+            let Some(failure) = error.manager_version_failure() else {
+                return Err(error);
+            };
+            match waits.next() {
+                Some(wait) if failure.problem.read_again() => {
+                    reads.clock.pause(*wait);
+                    attempts += 1;
+                }
+                _ => {
+                    return Err(error
+                        .with_manager_version_failure(ManagerVersionFailure {
+                            attempts,
+                            ..failure
+                        })
+                        .with_paired_open_step(
+                            actingcommand_device::PairedOpenStep::ManagerVersion,
+                            started.elapsed(),
+                            Some(self.application_id.clone()),
+                            capture.nemu.instance_id.map(i64::from),
+                        ));
+                }
+            }
+        }
+    }
+
     /// #402 HS-3: the index the entry's last paired open resolved, while its touch backend is
     /// Nemu IPC and the resolution holds (`resolved_nemu_app_index`).
     fn resolved_nemu_app_index(&self) -> Option<u32> {
@@ -904,6 +1198,12 @@ impl ExecutionBackendEntry {
         witness: &FencedWrite,
         action: ApplicationLifecycleAction,
     ) -> DeviceResult<()> {
+        // Workflow #479 IOS-APP: an iOS handset's application commands are `acib`'s, whatever
+        // stand-ins its registration holds; an Android one's take the adb path below.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            return self.control_ios_application(binding, witness, action);
+        }
         let application_target = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ControlApplication)?;
@@ -928,11 +1228,68 @@ impl ExecutionBackendEntry {
         Ok(())
     }
 
+    /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+    /// commands"): `action` on the configured application (its bundle) of an iOS handset bound by
+    /// its key (`binding`), through the registration's `acib`: `acib launch --via appservice`,
+    /// `acib stop --via appservice --signal kill`, a restart a stop then a launch (Workflow #479
+    /// IOS-APPSVC-RT, 0.12.131). An unbound one is refused as every unbound
+    /// handset is; a registration that names no source knows no `acib` (`acib_missing`).
+    fn control_ios_application(
+        &self,
+        binding: Option<KeyedHandsetBinding>,
+        witness: &FencedWrite,
+        action: ApplicationLifecycleAction,
+    ) -> DeviceResult<()> {
+        let binding =
+            binding.ok_or_else(|| unbound_handset_refusal(HostLocation::ControlApplication))?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            return Err(
+                DeviceError::transient("acib application command failed: acib_missing")
+                    .with_ios_application_failure(actingcommand_device::IosApplicationFailure::of(
+                        actingcommand_device::IosApplicationProblem::AcibMissing,
+                    )),
+            );
+        };
+        // Workflow #479 IOS-RUN (the coordinator's ruling: a press not known to have ended is
+        // settled only by a restart of the application): a stop that succeeded, then a launch that
+        // succeeded, settle it, whether as one restart or as two commands. A restart is sent as its
+        // stop, then its launch, so its stop counts even when its launch fails.
+        let key = binding.device_key().as_str();
+        let steps: &[ApplicationLifecycleAction] = match action {
+            ApplicationLifecycleAction::Restart => &[
+                ApplicationLifecycleAction::Stop,
+                ApplicationLifecycleAction::Launch,
+            ],
+            ApplicationLifecycleAction::Launch => &[ApplicationLifecycleAction::Launch],
+            ApplicationLifecycleAction::Stop => &[ApplicationLifecycleAction::Stop],
+        };
+        for step in steps {
+            actingcommand_device::control_acib_application(
+                source,
+                witness,
+                key,
+                &self.application_id,
+                *step,
+            )?;
+            match step {
+                ApplicationLifecycleAction::Stop => self.ios_touch.application_stopped(),
+                ApplicationLifecycleAction::Launch => self.ios_touch.application_launched(),
+                ApplicationLifecycleAction::Restart => {}
+            }
+        }
+        Ok(())
+    }
+
     /// The ADB baseline probe: the bound endpoint's `ensure_device` with a connect attempt
     /// allowed (a freshly started emulator answers `adb connect` a few seconds after the
     /// vendor reports it running). A handset on USB has no `adb connect` (Workflow #398 RD-1b,
     /// model-398 §3.1): its probe never attempts one. No session is opened.
     fn probe_adb_baseline(&self) -> DeviceResult<()> {
+        // Workflow #479 IOS-RUN: an iOS handset has no ADB baseline, so a bound one has nothing to
+        // wait for (as a provider without one); its captures and its gate reach it through `acib`.
+        if let Some(binding) = self.endpoint().ios_binding() {
+            return ios_no_adb_baseline(binding.as_ref());
+        }
         let (application_target, connect_allowed) = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ProbeAdbBaseline)?;
@@ -951,6 +1308,10 @@ impl ExecutionBackendEntry {
         deadline: std::time::Instant,
         stopped: &dyn Fn() -> bool,
     ) -> DeviceResult<()> {
+        // Workflow #479 IOS-RUN: as `probe_adb_baseline`.
+        if let Some(binding) = self.endpoint().ios_binding() {
+            return ios_no_adb_baseline(binding.as_ref());
+        }
         let (application_target, connect_allowed) = {
             let endpoint = self.endpoint();
             endpoint.require_bound(HostLocation::ProbeAdbBaseline)?;
@@ -974,6 +1335,32 @@ impl ExecutionBackendEntry {
     /// re-checks the transport (Workflow #191 E1). No session is opened; a Nemu paired
     /// session, when one is open, is not consulted.
     fn observe_foreground_application(&self) -> DeviceResult<ForegroundApplicationObservation> {
+        // Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
+        // front"): an iOS handset has no Android foreground; a bound one answers its assigned
+        // application in front when `acib front` answers `in_front` of it, of either shape (the
+        // gate's reading, `observe_acib_application_front`), and none otherwise (`not_in_front`,
+        // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
+        // takes the front as unknown then. A child whose end cannot be confirmed is the error.
+        let ios = self.endpoint().ios_binding();
+        if let Some(binding) = ios {
+            ios_no_adb_baseline(binding.as_ref())?;
+            let in_front = match (binding, self.ios_capture.as_ref()) {
+                (Some(binding), Some(source)) => matches!(
+                    actingcommand_device::observe_acib_application_front(
+                        source,
+                        binding.device_key().as_str(),
+                        &self.application_id,
+                        &self.ios_touch,
+                    )?,
+                    actingcommand_device::IosFront::InFront(_)
+                ),
+                _ => false,
+            };
+            return Ok(ForegroundApplicationObservation {
+                foreground: in_front.then(|| self.application_id.clone()),
+                assigned: self.application_id.clone(),
+            });
+        }
         let application_target = {
             let endpoint = self.endpoint();
             endpoint.require_bound(ContractLocation::ObserveForegroundApplication)?;
@@ -997,7 +1384,8 @@ impl ExecutionBackendEntry {
                 binding.serial().clone(),
                 self.application_adb.adb_path.clone(),
             )),
-            Some(HandsetEndpoint::Unbound) | None => None,
+            // Workflow #479 F-2: an iOS handset has no serial, and no adb reaches it.
+            Some(HandsetEndpoint::Unbound | HandsetEndpoint::Ios(_)) | None => None,
         }
     }
 
@@ -1024,7 +1412,10 @@ impl ExecutionBackendEntry {
             let endpoint = self.endpoint();
             match endpoint.handset() {
                 Some(HandsetEndpoint::Bound(_)) => endpoint.application_target.clone(),
-                Some(HandsetEndpoint::Unbound) | None => return Ok(false),
+                // Workflow #479 F-2: an iOS handset gets no adb device-state command.
+                Some(HandsetEndpoint::Unbound | HandsetEndpoint::Ios(_)) | None => {
+                    return Ok(false);
+                }
             }
         };
         let adb = Adb::new(self.application_adb.clone());
@@ -1072,14 +1463,26 @@ impl DeviceLinkWatchStop for RegistryLinkWatchStop {
 
 /// The only [`ExecutionBackendProvider`]: every instance the daemon configured, real or
 /// fixture, behind one alias set, one vision provider and one discovery surface.
+///
+/// Workflow #513 B1-0 (the coordinator's shape): the alias map is behind its own lock and each
+/// entry is shared (`Arc`). A reader takes the lock only to take its entry (or the entries) and
+/// lets it go before it uses one, so no device work, and no entry's own endpoint lock, is ever
+/// taken under it: the map's lock is a leaf. The registry's assembly (`&mut self`) changes the
+/// map, and (Workflow #513 B1-1b) [`InstanceRegistry::register_staged`] adds one entry built
+/// outside the lock.
 pub struct ExecutionBackendRegistry {
-    entries: BTreeMap<String, RegistryEntry>,
+    entries: Mutex<BTreeMap<String, Arc<RegistryEntry>>>,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     discovery: Option<DiscoverySpec>,
     /// The bounded `info -v <index>` read: `read_instance_state` and the CAP-IDX port check.
     instance_state_reader: InstanceStateReader,
     /// #402 HS-3: the bounded `app info -pkg` read of a paired open without a configured index.
     application_state_reader: ApplicationStateReader,
+    /// #503 NEMU-VER: the bounded `version` read of a paired open of a binding that read none.
+    manager_version_reader: ManagerVersionReader,
+    /// #503 NEMU-VER: the Runtime clock the waits between those reads run on (the system's until
+    /// the host's is handed over, `with_runtime_clock`).
+    clock: Arc<dyn RuntimeClock>,
     /// #402 HS-3: the paired Nemu open.
     nemu_session_opener: NemuSessionOpener,
 }
@@ -1094,6 +1497,11 @@ fn mumu_application_state_reader() -> ApplicationStateReader {
     Arc::new(actingcommand_device::read_application_state)
 }
 
+/// #503 NEMU-VER: the production `MuMuManager version` read of the Nemu input.
+fn nemu_manager_version_reader() -> ManagerVersionReader {
+    Arc::new(actingcommand_device::read_nemu_input_version)
+}
+
 /// #402 HS-3: the production paired Nemu open.
 fn nemu_session_opener() -> NemuSessionOpener {
     Arc::new(NemuIpcSession::open)
@@ -1105,17 +1513,19 @@ impl ExecutionBackendRegistry {
         registrations: impl IntoIterator<Item = ExecutionBackendRegistration>,
     ) -> RuntimeHostResult<Self> {
         let mut registry = Self {
-            entries: BTreeMap::new(),
+            entries: Mutex::new(BTreeMap::new()),
             vision_provider: None,
             discovery: None,
             instance_state_reader: mumu_instance_state_reader(),
             application_state_reader: mumu_application_state_reader(),
+            manager_version_reader: nemu_manager_version_reader(),
+            clock: Arc::new(SystemRuntimeClock::new()),
             nemu_session_opener: nemu_session_opener(),
         };
         for registration in registrations {
             registry.register(registration)?;
         }
-        if registry.entries.is_empty() {
+        if registry.entries_mut().is_empty() {
             return Err(RuntimeHostError::fatal(
                 HostCode::EmptyExecutionBackendRegistry,
                 HostLocation::BuildExecutionBackendRegistry,
@@ -1136,11 +1546,13 @@ impl ExecutionBackendRegistry {
             discovery,
         } = assembly;
         let mut registry = Self {
-            entries: BTreeMap::new(),
+            entries: Mutex::new(BTreeMap::new()),
             vision_provider: vision.map(|spec| spec.provider),
             discovery,
             instance_state_reader: mumu_instance_state_reader(),
             application_state_reader: mumu_application_state_reader(),
+            manager_version_reader: nemu_manager_version_reader(),
+            clock: Arc::new(SystemRuntimeClock::new()),
             nemu_session_opener: nemu_session_opener(),
         };
         for spec in instances {
@@ -1166,7 +1578,7 @@ impl ExecutionBackendRegistry {
             instance_id,
             mode,
         } = spec;
-        if self.entries.contains_key(&alias) {
+        if self.entries_mut().contains_key(&alias) {
             return Err(RuntimeHostError::fatal(
                 HostCode::DuplicateInstanceAlias,
                 HostLocation::BuildExecutionBackendRegistry,
@@ -1174,7 +1586,7 @@ impl ExecutionBackendRegistry {
             ));
         }
         if self
-            .entries
+            .entries_mut()
             .values()
             .any(|entry| entry.instance_id() == instance_id)
         {
@@ -1193,8 +1605,38 @@ impl ExecutionBackendRegistry {
                 RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
             }
         };
-        self.entries.insert(alias, entry);
+        self.entries_mut().insert(alias, Arc::new(entry));
         Ok(())
+    }
+
+    /// The alias map while the registry is assembled (`&mut self`), with no lock to take. Every
+    /// writer of the map is here and copies plain values in, so a panic cannot leave it
+    /// half-changed: a poisoned map is used as it is.
+    fn entries_mut(&mut self) -> &mut BTreeMap<String, Arc<RegistryEntry>> {
+        self.entries
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The alias map under its lock, held only to copy out of it (the type's documentation). A
+    /// reader never panics under it and no writer changes it but `&mut self`, so a poisoned map
+    /// is read as it is.
+    fn entries(&self) -> MutexGuard<'_, BTreeMap<String, Arc<RegistryEntry>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The registered entry of `instance_alias`, if any; the map's lock is let go before it is
+    /// used.
+    fn registered(&self, instance_alias: &str) -> Option<Arc<RegistryEntry>> {
+        self.entries().get(instance_alias).map(Arc::clone)
+    }
+
+    /// Every registered entry, in alias order; the map's lock is let go before any is used.
+    fn registered_entries(&self) -> Vec<(String, Arc<RegistryEntry>)> {
+        self.entries()
+            .iter()
+            .map(|(alias, entry)| (alias.clone(), Arc::clone(entry)))
+            .collect()
     }
 
     pub fn with_vision_provider(
@@ -1202,6 +1644,27 @@ impl ExecutionBackendRegistry {
         vision_provider: Arc<dyn RecognitionVisionProvider>,
     ) -> Self {
         self.vision_provider = Some(vision_provider);
+        self
+    }
+
+    /// #503 NEMU-VER: the Runtime clock the waits between a paired open's reads of `MuMuManager
+    /// version` run on: the host's own, handed over at the provider startup
+    /// (`ProviderStartup::runtime_clock`), or a test's.
+    pub fn with_runtime_clock(mut self, clock: Arc<dyn RuntimeClock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// #503 NEMU-VER tests: replaces the `MuMuManager version` read with a fake.
+    #[cfg(test)]
+    pub(crate) fn with_manager_version_reader(
+        mut self,
+        reader: impl Fn(&CaptureBackendConfig, Duration) -> DeviceResult<MumuManagerVersion>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.manager_version_reader = Arc::new(reader);
         self
     }
 
@@ -1252,7 +1715,7 @@ impl ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<CaptureBackendConfig> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.capture_for_open(&self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
@@ -1261,10 +1724,207 @@ impl ExecutionBackendRegistry {
         }
     }
 
-    fn entry(&self, instance_alias: &str) -> DeviceResult<&RegistryEntry> {
-        self.entries
-            .get(instance_alias)
+    fn entry(&self, instance_alias: &str) -> DeviceResult<Arc<RegistryEntry>> {
+        self.registered(instance_alias)
             .ok_or_else(|| DeviceError::fatal("execution backend instance is not registered"))
+    }
+
+    /// #503 EMU-UNSTOP: the discovery binding of a real entry, which names its MuMu index and its
+    /// installation's vendor command line; `None` for an entry without one (an explicit entry, a
+    /// fixture, an alias not registered).
+    fn emulator_binding(
+        &self,
+        instance_alias: &str,
+    ) -> Option<actingcommand_execution_kernel::DiscoveredInstanceBinding> {
+        match &*self.registered(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().cloned(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
+        }
+    }
+}
+
+/// Workflow #513 B1-1b (the coordinator's shape: the interface is the host's, the
+/// execution kernel's `ExecutionBackendProvider` is unchanged): the backend table's registration
+/// of one instance while the Runtime runs, beside the kernel's view of the same table. The
+/// daemon's provider offers it at its start (`ProviderStartup::offer_instance_registry`); a host
+/// given none applies no change of an instance.
+pub trait InstanceRegistry: Send + Sync {
+    /// Builds `spec`'s entry under the start's registration rules (one alias, one instance id
+    /// in the table; the registration's own checks) and resolves it as the kernel would resolve
+    /// it, registering nothing: the instance is in no table until [`Self::register_staged`].
+    fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance>;
+
+    /// Registers an instance [`Self::stage_instance`] built, under the same rules checked again.
+    fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()>;
+
+    /// One run of the table's own discovery surface (the start's `DiscoverySpec`): binds,
+    /// rebinds, registers and records nothing.
+    fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>>;
+
+    /// Workflow #513 B1-3a: takes the entry of `alias`, whose instance id is `instance_id`, out
+    /// of the table, as a start of a configuration without it never registers it; its session
+    /// was closed before. An alias the table does not hold with that id is the Runtime's own
+    /// failure.
+    fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()>;
+}
+
+/// Workflow #513 B1-1b: an instance [`InstanceRegistry::stage_instance`] built and did not
+/// register: its alias, its id, the kernel's resolution of it and the entry to register.
+pub struct StagedInstance {
+    alias: String,
+    instance_id: InstanceId,
+    resolved: ResolvedExecutionInstance,
+    entry: Option<Arc<RegistryEntry>>,
+}
+
+impl StagedInstance {
+    pub fn alias(&self) -> &str {
+        &self.alias
+    }
+
+    pub const fn instance_id(&self) -> InstanceId {
+        self.instance_id
+    }
+
+    /// The kernel's resolution of the instance once it is registered.
+    pub fn resolved(&self) -> &ResolvedExecutionInstance {
+        &self.resolved
+    }
+
+    /// Tests: an instance a test's table staged, which holds no entry of this registry.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        alias: impl Into<String>,
+        instance_id: InstanceId,
+        resolved: ResolvedExecutionInstance,
+    ) -> Self {
+        Self {
+            alias: alias.into(),
+            instance_id,
+            resolved,
+            entry: None,
+        }
+    }
+}
+
+/// Workflow #513 B1-1b: the start's registration rules for one more entry of `entries`: its
+/// alias and its instance id in no entry yet (`duplicate_instance_alias`,
+/// `duplicate_instance_id`, as `ExecutionBackendRegistry::from_assembly` refuses them).
+fn refuse_registered(
+    entries: &BTreeMap<String, Arc<RegistryEntry>>,
+    alias: &str,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<()> {
+    if entries.contains_key(alias) {
+        return Err(RuntimeHostError::fatal(
+            HostCode::DuplicateInstanceAlias,
+            HostLocation::BuildExecutionBackendRegistry,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+    }
+    if entries
+        .values()
+        .any(|entry| entry.instance_id() == instance_id)
+    {
+        return Err(RuntimeHostError::fatal(
+            HostCode::DuplicateInstanceId,
+            HostLocation::BuildExecutionBackendRegistry,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+    }
+    Ok(())
+}
+
+/// The refusal of a discovery on a registry without a discovery surface.
+fn discovery_unsupported() -> Box<InstanceDiscoveryFailure> {
+    Box::new(InstanceDiscoveryFailure {
+        code: SharedCode::InstanceDiscoveryUnavailable.as_str(),
+        error: DeviceError::fatal("instance discovery unsupported by this provider")
+            .with_diagnostic(
+                DeviceErrorCategory::Protocol,
+                ContractLocation::InstanceDiscoveryUnsupported,
+            )
+            .with_diagnostic_context(
+                "execution_backend_registry",
+                ContractLocation::DiscoverInstances,
+                DeviceErrorSensitivity::Sensitive,
+            ),
+    })
+}
+
+impl InstanceRegistry for ExecutionBackendRegistry {
+    fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        let InstanceSpec {
+            alias,
+            instance_id,
+            mode,
+        } = spec;
+        refuse_registered(&self.entries(), &alias, instance_id)?;
+        let entry = match mode {
+            InstanceMode::Real(registration) => {
+                RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
+            }
+            #[cfg(feature = "fixture-backends")]
+            InstanceMode::Fixture(fixture) => {
+                RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
+            }
+        };
+        let resolved = match &entry {
+            RegistryEntry::Real(entry) => entry.resolve(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(fixture) => fixture.resolve(),
+        };
+        Ok(StagedInstance {
+            alias,
+            instance_id,
+            resolved,
+            entry: Some(Arc::new(entry)),
+        })
+    }
+
+    fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let StagedInstance {
+            alias,
+            instance_id,
+            entry,
+            ..
+        } = staged;
+        // A staged instance of another table holds no entry of this one.
+        let entry = entry.ok_or_else(|| {
+            RuntimeHostError::fatal(
+                SharedCode::ExecutionBackendRegistryIncomplete,
+                HostLocation::BuildExecutionBackendRegistry,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let mut entries = self.entries();
+        refuse_registered(&entries, &alias, instance_id)?;
+        entries.insert(alias, entry);
+        Ok(())
+    }
+
+    fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
+        match &self.discovery {
+            Some(discovery) => discovery.discover(),
+            None => Err(discovery_unsupported()),
+        }
+    }
+
+    fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        let mut entries = self.entries();
+        if !entries
+            .get(alias)
+            .is_some_and(|entry| entry.instance_id() == instance_id)
+        {
+            return Err(RuntimeHostError::fatal(
+                SharedCode::ExecutionBackendRegistryIncomplete,
+                HostLocation::BuildExecutionBackendRegistry,
+                RuntimeErrorCode::RuntimeHalted,
+            ));
+        }
+        entries.remove(alias);
+        Ok(())
     }
 }
 
@@ -1275,18 +1935,117 @@ fn entry_capability_profile(
     input: TouchBackendChoice,
     capture: CaptureBackendChoice,
     provider: Option<&EmulatorCapabilityProfile>,
+    handset: Option<&HandsetEndpoint>,
 ) -> RuntimeHostResult<EmulatorCapabilityProfile> {
-    let capabilities = capability_profile(input, capture)?;
+    // Workflow #479 F-2 fix round 1: a handset whose device system has no backend in this build
+    // has the table of no backend, whatever stand-ins its registration holds.
+    let capabilities = match handset
+        .map(HandsetEndpoint::system)
+        .filter(|system| *system == actingcommand_contract::DeviceSystem::Ios)
+    {
+        Some(system) => device_system_capability_profile(system)?,
+        None => capability_profile(input, capture)?,
+    };
     match provider {
         Some(provider) => merge_capability_profile(&capabilities, provider),
         None => Ok(capabilities),
     }
 }
 
+/// Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): the capability
+/// table of a handset of the device system `system`: every row this build has no backend of
+/// unsupported and unavailable, its source the device system (`device_system:<system>`) and its
+/// failure semantics why. Workflow #479 F-3a: an iOS handset's frame row is implemented by
+/// `acib_screen_capture`, not verified, as every implemented row of the registry's own. Workflow
+/// #479 IOS-APP: and its three application rows by `acib_application_lifecycle`, not verified.
+fn device_system_capability_profile(
+    system: actingcommand_contract::DeviceSystem,
+) -> RuntimeHostResult<EmulatorCapabilityProfile> {
+    let invalid = |_| {
+        RuntimeHostError::fatal(
+            HostCode::ExecutionCapabilityProfileInvalid,
+            HostLocation::BuildExecutionBackendRegistry,
+            RuntimeErrorCode::RuntimeHalted,
+        )
+    };
+    let source = format!("device_system:{}", system.as_str());
+    let evidence = EmulatorCapability::ALL
+        .into_iter()
+        .map(|capability| {
+            if capability == EmulatorCapability::CaptureFrame
+                && system == actingcommand_contract::DeviceSystem::Ios
+            {
+                return EmulatorCapabilityEvidence::new(
+                    capability,
+                    EmulatorCapabilityAvailability::Unverified,
+                    "Implementation selected: one acib screenshot child per frame, from the install root's tools\\acib.exe, for the observations and a run's frames, each frame carrying its geometry (a monitor is refused). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    actingcommand_device::CaptureBackendName::AcibScreenCapture.as_str(),
+                )?
+                .with_implementation(EmulatorCapabilityImplementation::Supported);
+            }
+            // Workflow #479 IOS-RUN: its coordinate inputs and its reset, one acib child each.
+            if matches!(
+                capability,
+                EmulatorCapability::InputTap
+                    | EmulatorCapability::InputLongTap
+                    | EmulatorCapability::InputSwipe
+                    | EmulatorCapability::InputSegmentedSwipe
+                    | EmulatorCapability::InputReset
+            ) && system == actingcommand_contract::DeviceSystem::Ios
+            {
+                return EmulatorCapabilityEvidence::new(
+                    capability,
+                    EmulatorCapabilityAvailability::Unverified,
+                    "Implementation selected: one acib child per input from the install root's tools\\acib.exe (tap, long-tap, swipe, drag; the reset release), on the frame and orientation acib front read at the foreground gate; opened by a read-only acib hid-probe; no key or text. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    actingcommand_contract::ACIB_TOUCH_BACKEND,
+                )?
+                .with_implementation(EmulatorCapabilityImplementation::Supported);
+            }
+            if matches!(
+                capability,
+                EmulatorCapability::ApplicationLaunch
+                    | EmulatorCapability::ApplicationStop
+                    | EmulatorCapability::ApplicationRestart
+            ) && system == actingcommand_contract::DeviceSystem::Ios
+            {
+                return EmulatorCapabilityEvidence::new(
+                    capability,
+                    EmulatorCapabilityAvailability::Unverified,
+                    "Implementation selected: one acib child per command, from the install root's tools\\acib.exe: acib launch --via appservice, acib stop --via appservice --signal kill, a restart a stop then a launch (a stop that leaves the application running fails). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    IOS_APPLICATION_LIFECYCLE,
+                )?
+                .with_implementation(EmulatorCapabilityImplementation::Supported);
+            }
+            EmulatorCapabilityEvidence::new(
+                capability,
+                EmulatorCapabilityAvailability::Unavailable,
+                "This build has no backend of this operation for the instance's device system: it is refused before anything is opened (device_system_backend_missing).",
+                source.as_str(),
+            )?
+            .with_implementation(EmulatorCapabilityImplementation::Unsupported)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(invalid)?;
+    EmulatorCapabilityProfile::new(
+        "runtime.execution_backend_registry",
+        EmulatorVersionEvidence::Unavailable {
+            reason: EmulatorVersionUnavailableReason::NotProbed,
+        },
+        evidence,
+    )
+    .map_err(invalid)
+}
+
 /// Records implementation/configuration only; this path never opens or probes a backend.
 ///
 /// HS-4 (#402, design §4.4): the Nemu input performs the tap, the long tap, the swipe, the
-/// segmented drags and the reset (`NemuInputSupport`), and neither `key` nor `text`.
+/// segmented drags and the reset (`NemuInputSupport`), and no `text`. Workflow #463 KB-1
+/// (0.12.69): `input.key` is supported on `maatouch`, which sends every key it is given, and on
+/// `nemu_ipc` and `adb_shell_input`, which send the back key alone (`DeviceKey`), as their row's
+/// failure semantics say (the Nemu input only where its library has the key calls, which this path
+/// does not open); `minitouch` sends none. The key train's second round: the row reads the inputs
+/// that send the key vocabulary alone from `DeviceKey::sent_alone_by`, the list the host's refusal
+/// of another key reads, so the two cannot disagree. `input.text` stays `maatouch`'s alone.
 fn capability_profile(
     input: TouchBackendChoice,
     capture: CaptureBackendChoice,
@@ -1311,7 +2070,12 @@ fn capability_profile(
                 ),
                 input.as_str(),
             ),
-            EmulatorCapability::InputKey | EmulatorCapability::InputText => (
+            EmulatorCapability::InputKey => (
+                input == TouchBackendChoice::MaaTouch
+                    || actingcommand_device::DeviceKey::sent_alone_by(input),
+                input.as_str(),
+            ),
+            EmulatorCapability::InputText => (
                 input == TouchBackendChoice::MaaTouch, input.as_str(),
             ),
             EmulatorCapability::CaptureFrame => (true, capture.as_str()),
@@ -1331,6 +2095,14 @@ fn capability_profile(
         } else {
             (EmulatorCapabilityImplementation::Unsupported, EmulatorCapabilityAvailability::Unavailable,
              "The registered backend does not implement this capability; it must not be executed through this capability claim.")
+        };
+        // Workflow #463 KB-1: an input that sends the back key alone says which key it sends.
+        let refusal = match (capability, input) {
+            (EmulatorCapability::InputKey, TouchBackendChoice::NemuIpc) =>
+                "Implementation selected for the back key alone (back), through the emulator library's key calls on a frame the Runtime captured; a library without those calls sends no key, and every other key is refused before it is sent. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+            (EmulatorCapability::InputKey, TouchBackendChoice::AdbShellInput) =>
+                "Implementation selected for the back key alone (back), as one input keyevent KEYCODE_BACK through adb shell; every other key is refused before it is sent (input_key_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+            _ => refusal,
         };
         EmulatorCapabilityEvidence::new(capability, availability, refusal, source)?
             .with_implementation(implementation)
@@ -1396,9 +2168,12 @@ fn merge_capability_profile(
 
 impl fmt::Debug for ExecutionBackendRegistry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Workflow #513 B1-1a: the count is read and the map's lock let go before anything is
+        // written to the formatter, so the lock is held only to read (the type's rule).
+        let instance_count = self.entries().len();
         formatter
             .debug_struct("ExecutionBackendRegistry")
-            .field("instance_count", &self.entries.len())
+            .field("instance_count", &instance_count)
             .field("vision_provider", &self.vision_provider.is_some())
             .field("discovery", &self.discovery.is_some())
             .finish()
@@ -1407,11 +2182,12 @@ impl fmt::Debug for ExecutionBackendRegistry {
 
 impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn instance_aliases(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
+        self.entries().keys().cloned().collect()
     }
 
     fn resolve(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
-        Some(match self.entries.get(instance_alias)? {
+        let entry = self.registered(instance_alias)?;
+        Some(match &*entry {
             RegistryEntry::Real(entry) => entry.resolve(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.resolve(),
@@ -1422,7 +2198,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_input(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => Ok(fixture.open_input()),
@@ -1434,7 +2210,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         _memory: Option<&actingcommand_device::FrameMemoryBudget>,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_capture(_memory, &self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.open_capture(),
@@ -1446,12 +2222,14 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         memory: Option<&actingcommand_device::FrameMemoryBudget>,
     ) -> DeviceResult<Option<actingcommand_device::OpenedBackend<NemuSessionBackends>>> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.open_nemu_session(
                 memory,
                 &NemuOpenReads {
                     instance_state: &self.instance_state_reader,
                     application_state: &self.application_state_reader,
+                    manager_version: &self.manager_version_reader,
+                    clock: self.clock.as_ref(),
                     open: &self.nemu_session_opener,
                 },
             ),
@@ -1462,7 +2240,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
 
     /// #402 HS-3: the index a real entry's last paired open resolved (a fixture has no Nemu).
     fn resolved_nemu_app_index(&self, instance_alias: &str) -> Option<u32> {
-        match self.entries.get(instance_alias)? {
+        match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => entry.resolved_nemu_app_index(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
@@ -1472,7 +2250,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     /// Workflow #437 MAPP-2a: a real entry's configured `application_id`, from memory (a fixture
     /// has no assigned application).
     fn assigned_application_id(&self, instance_alias: &str) -> Option<String> {
-        match self.entries.get(instance_alias)? {
+        match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => Some(entry.application_id.clone()),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
@@ -1485,7 +2263,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         action: ApplicationLifecycleAction,
     ) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.control_application(witness, action),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => fixtures::FixtureEntry::control_application(),
@@ -1498,10 +2276,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn open_device_link_watch(&self) -> DeviceResult<Option<Box<dyn DeviceLinkWatch>>> {
         let mut adb_path = None;
         let mut handsets = Vec::new();
-        for (alias, entry) in &self.entries {
+        for (alias, entry) in self.registered_entries() {
             if let Some((serial, path)) = entry.bound_handset() {
                 adb_path.get_or_insert(path);
-                handsets.push((alias.clone(), serial));
+                handsets.push((alias, serial));
             }
         }
         let Some(adb_path) = adb_path else {
@@ -1512,7 +2290,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     }
 
     fn reconnect_handset(&self, instance_alias: &str) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.reconnect_handset(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
@@ -1526,7 +2304,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         work: &mut dyn FnMut(&mut dyn DeviceStateShell, &str),
     ) -> DeviceResult<bool> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.with_handset_state(work),
             // A fixture instance is no handset: it gets no device-state command.
             #[cfg(feature = "fixture-backends")]
@@ -1535,7 +2313,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     }
 
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.probe_adb_baseline(),
             // A fixture has no ADB baseline to wait for.
             #[cfg(feature = "fixture-backends")]
@@ -1549,7 +2327,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         deadline: std::time::Instant,
         stopped: &dyn Fn() -> bool,
     ) -> DeviceResult<()> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.probe_adb_baseline_until(deadline, stopped),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => {
@@ -1558,11 +2336,26 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    fn observe_ios_front(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS foreground gate",
+            )),
+        }
+    }
+
     fn observe_foreground_application(
         &self,
         instance_alias: &str,
     ) -> DeviceResult<ForegroundApplicationObservation> {
-        match self.entry(instance_alias)? {
+        match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_foreground_application(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => fixtures::FixtureEntry::observe_foreground_application(),
@@ -1589,7 +2382,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 0,
             )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -1632,7 +2426,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                     DeviceErrorSensitivity::Sensitive,
                 )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -1673,7 +2468,8 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                     DeviceErrorSensitivity::Sensitive,
                 )
         };
-        let entry = match self.entries.get(instance_alias) {
+        let registered = self.registered(instance_alias);
+        let entry = match registered.as_deref() {
             Some(RegistryEntry::Real(entry)) => entry,
             #[cfg(feature = "fixture-backends")]
             Some(RegistryEntry::Fixture(_)) => {
@@ -1718,8 +2514,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
         endpoint.bind_capture_index();
         // #402 HS-3 (design HS-M §4.1): a rebinding drops the resolved Nemu application index;
-        // the next paired open (the start's preparation) reads it again.
+        // the next paired open (the start's preparation) reads it again. #503 NEMU-VER: so it
+        // does the `MuMuManager version` the binding's paired open read.
         endpoint.resolved_nemu_app_index = None;
+        endpoint.nemu_manager_version = None;
         Ok(())
     }
 
@@ -1732,7 +2530,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         touch: TouchBackendChoice,
         capture: CaptureBackendChoice,
     ) -> DeviceResult<Option<u32>> {
-        match self.entries.get(instance_alias) {
+        match self.registered(instance_alias).as_deref() {
             Some(RegistryEntry::Real(entry)) => {
                 entry.switch_backends(touch, capture).map_err(|error| {
                     DeviceError::fatal(format!(
@@ -1761,19 +2559,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         &self,
     ) -> Result<ProviderInstanceDiscovery, Box<InstanceDiscoveryFailure>> {
         let Some(discovery) = &self.discovery else {
-            return Err(Box::new(InstanceDiscoveryFailure {
-                code: SharedCode::InstanceDiscoveryUnavailable.as_str(),
-                error: DeviceError::fatal("instance discovery unsupported by this provider")
-                    .with_diagnostic(
-                        DeviceErrorCategory::Protocol,
-                        ContractLocation::InstanceDiscoveryUnsupported,
-                    )
-                    .with_diagnostic_context(
-                        "execution_backend_registry",
-                        ContractLocation::DiscoverInstances,
-                        DeviceErrorSensitivity::Sensitive,
-                    ),
-            }));
+            return Err(discovery_unsupported());
         };
         let report = discovery.discover()?;
         Ok(ProviderInstanceDiscovery {
@@ -1795,6 +2581,104 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
 
     fn vision_provider(&self) -> Option<Arc<dyn RecognitionVisionProvider>> {
         self.vision_provider.as_ref().map(Arc::clone)
+    }
+
+    /// Workflow #511 HOSTDESK-1: where MuMu's host program runs, read only when the registry
+    /// holds an instance bound by MuMu discovery (the instances its emulator control drives);
+    /// a registry of handsets and fixtures alone has no emulator host and answers `None`.
+    fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        let emulator_bound = self
+            .registered_entries()
+            .iter()
+            .any(|(_, entry)| match &**entry {
+                RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => false,
+            });
+        if !emulator_bound {
+            return None;
+        }
+        actingcommand_device::read_mumu_host_placement()
+    }
+
+    /// Workflow #511 HOSTDESK-3: one placement of the vendor's host program, for the installation
+    /// the registry's discovery-bound instances were discovered through (the vendor command line
+    /// their binding names); `None` while the registry holds none, or instances of two
+    /// installations (which one's host program to place cannot be told).
+    fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        let installations = self
+            .registered_entries()
+            .iter()
+            .filter_map(|(_, entry)| match &**entry {
+                RegistryEntry::Real(entry) => entry
+                    .endpoint()
+                    .state
+                    .discovered_binding()
+                    .map(|binding| binding.mumu_manager_path().to_path_buf()),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => None,
+            })
+            .collect::<std::collections::BTreeSet<PathBuf>>();
+        let mut installations = installations.into_iter();
+        let (Some(installation), None) = (installations.next(), installations.next()) else {
+            return None;
+        };
+        actingcommand_device::place_mumu_host(&installation, request)
+    }
+
+    /// Workflow #511 HOSTDESK-4 (fix round 2): the rule of the withdrawal of the vendor's host
+    /// program, while the registry holds an instance bound by the vendor's discovery (as for the
+    /// read); `None` without one.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        let emulator_bound = self
+            .registered_entries()
+            .iter()
+            .any(|(_, entry)| match &**entry {
+                RegistryEntry::Real(entry) => entry.endpoint().state.discovered_binding().is_some(),
+                #[cfg(feature = "fixture-backends")]
+                RegistryEntry::Fixture(_) => false,
+            });
+        if !emulator_bound {
+            return None;
+        }
+        actingcommand_device::withdraw_mumu_host()
+    }
+
+    /// #503 EMU-UNSTOP: one read of the processes of a discovery-bound entry's MuMu instance, by
+    /// the index and the installation (its vendor command line) its binding names; `None` for an
+    /// entry without one.
+    fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        let discovered = self.emulator_binding(instance_alias)?;
+        actingcommand_device::read_mumu_instance_processes(
+            &actingcommand_device::SystemDesktop,
+            discovered.mumu_manager_path(),
+            discovered.instance_index(),
+            stop_sent_unix_ms,
+        )
+    }
+
+    /// #503 EMU-UNSTOP: the end of the one emulator process of a discovery-bound entry's MuMu
+    /// instance, as the read finds it; `None` for an entry without a discovery binding.
+    fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        let discovered = self.emulator_binding(instance_alias)?;
+        actingcommand_device::end_mumu_instance_process(
+            &actingcommand_device::SystemDesktop,
+            &actingcommand_device::SystemDesktop,
+            discovered.mumu_manager_path(),
+            discovered.instance_index(),
+            stop_sent_unix_ms,
+        )
     }
 }
 
@@ -1956,6 +2840,18 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
     fn key(&mut self, witness: &FencedWrite, key: &str) -> DeviceResult<()> {
         self.run(DeviceLocation::InputKey, |backend| {
             backend.key(witness, key)
+        })
+    }
+
+    /// Workflow #463 KB-1: the key on its step's frame, as the Nemu input presses it.
+    fn key_in_frame(
+        &mut self,
+        witness: &FencedWrite,
+        key: &str,
+        context: &actingcommand_device::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.run(DeviceLocation::InputKey, |backend| {
+            backend.key_in_frame(witness, key, context)
         })
     }
 

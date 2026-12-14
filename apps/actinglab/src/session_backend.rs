@@ -18,6 +18,13 @@
 //!   `input_frame_unavailable` by the Runtime.
 //! - The instance listing's `runtime_backends` column: the backends in effect as the Runtime
 //!   reports them (`config.parameters.instance`), never the Lab file's.
+//! - #479 TPL-LIVE: the template allowance in effect for an instance, read from the Runtime the
+//!   same way ([`instance_templates`]), which the Lab's live forms that judge templates on the
+//!   Runtime's frames themselves judge under. Workflow #392 DA-2b-C1b: with it, from the same
+//!   reads, the instance's own display layout rule ([`instance_live_settings`]). Workflow #392 (the
+//!   coordinator's rulings of 12-05, items 5 and 6, and of 12-06): with them its template variants
+//!   in effect, and, of a Runtime whose manifest declares `runtime-client` 22 or later, the
+//!   connection the forms ask the rule each frame is judged under on ([`LiveRule`]).
 
 use crate::state_roots::runtime_state_root;
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, runtime_slice_cli};
@@ -236,6 +243,209 @@ fn refusal(alias: &str, error: RuntimeClientError) -> CliError {
         ErrorKind::DeviceInstance
     };
     CliError::new(class, code, message, &[]).with_details(Value::Object(details))
+}
+
+/// #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): the template
+/// allowance in effect for the Runtime instance `alias`, which a Lab form that captures its frames
+/// through the Runtime and judges templates on them itself judges under: `Status` names the
+/// instance's registry id and `RuntimeFactSnapshot` its configuration in effect
+/// (`config.parameters.instance`), read by the configuration's own reading
+/// (`actingcommand_lab::instance_template_allowance`), so that it is the value the Runtime
+/// prepares the instance's runs and observations with. Two general reads on the Lab channel, which
+/// record nothing. It is never read as none when it cannot be read: a Runtime that does not answer
+/// is mapped as every Runtime-backed Lab command maps it, an alias the Runtime has not registered
+/// is `instance_not_found`, and a fact that does not read back or a value the key does not take is
+/// the reading's own refusal (`invalid_fact_snapshot_record`, `config_value_invalid` with the key,
+/// its problem and range in `details`). Workflow #392 (`contracts/runtime-config.md`, "Template
+/// variants", "Live"): with it, from the same reads, the instance's template variants in effect, in
+/// order (`actingcommand_lab::instance_template_variants`), none where the facts hold no row of the
+/// key (the instance names none, or the Runtime does not know the key), refused as the allowance is
+/// when they cannot be read.
+pub(super) fn instance_templates(
+    alias: &str,
+) -> CliOutcome<(
+    actingcommand_recognition_pack::TemplateAllowance,
+    Vec<String>,
+    bool,
+)> {
+    let (_, instance_id, facts) = instance_configuration(alias)?;
+    Ok((
+        template_allowance_of(alias, &facts, &instance_id)?,
+        template_variants_of(alias, &facts, &instance_id)?,
+        smoothed_retry_of(alias, &facts)?,
+    ))
+}
+
+/// What a Lab form that judges the Runtime's frames of an instance itself reads of the instance
+/// ([`instance_live_settings`]).
+pub(super) struct LiveSettings {
+    /// #479 TPL-LIVE: its template allowance in effect.
+    pub(super) allowance: actingcommand_recognition_pack::TemplateAllowance,
+    /// Workflow #392: its template variants in effect, in order; none for an instance that names
+    /// none, and on a Runtime that does not know the key.
+    pub(super) variants: Vec<String>,
+    /// Workflow #392 RM-1: whether the Runtime compares a template a second time on a resampled
+    /// frame (`execution.smoothed_retry.enabled` in effect); off on a Runtime that does not know
+    /// the key.
+    pub(super) smoothed_retry: bool,
+    /// Where each frame set's display layout rule is learnt from.
+    pub(super) rule: LiveRule,
+}
+
+/// Workflow #392 (the coordinator's rulings of 12-05, items 5 and 6, and of 12-06;
+/// `contracts/display-adapter.md` section 11, "The rule in effect"): where a Lab form that judges
+/// the Runtime's frames itself learns whether each frame set maps onto its package's base.
+pub(super) enum LiveRule {
+    /// A Runtime whose installation's manifest declares `runtime-client` below 22 (or a program run
+    /// from no installation, or one whose declaration cannot be read): the instance's own rule in
+    /// effect as the Runtime's facts hold it (DA-2b-C1b), `None` when it declares none, judged on
+    /// the Lab's side as before.
+    Instance(Option<actingcommand_lab::InstanceDisplayRule>),
+    /// A Runtime that declares 22 or later: asked how its own frame gate judges each frame set
+    /// (`DisplayRuleView`), on the connection the settings were read on.
+    Runtime(RuntimeClient),
+}
+
+/// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"):
+/// [`instance_templates`] and, from the same `Status` and `RuntimeFactSnapshot`, the instance's
+/// own display layout rule in effect (`instance.<id>.display_layout.*`, read by
+/// `actingcommand_lab::instance_display_rule`), which a Lab form that evaluates the Runtime's
+/// frames itself judges each frame under; `None` when the instance declares none. A rule that
+/// does not read back is the reading's own refusal (`invalid_fact_snapshot_record`,
+/// `config_value_invalid` with the key and its problem in `details`), never read as none.
+/// Workflow #392 (the coordinator's rulings of 12-05, items 5 and 6): of a Runtime whose
+/// installation's manifest declares `runtime-client` 22 or later
+/// (`crate::runtime_revision::serves_display_rule_view`) the instance's rule is not read: the
+/// forms ask the Runtime on the connection kept here ([`LiveRule::Runtime`]).
+pub(super) fn instance_live_settings(alias: &str) -> CliOutcome<LiveSettings> {
+    let (client, instance_id, facts) = instance_configuration(alias)?;
+    let allowance = template_allowance_of(alias, &facts, &instance_id)?;
+    let variants = template_variants_of(alias, &facts, &instance_id)?;
+    let smoothed_retry = smoothed_retry_of(alias, &facts)?;
+    let rule = if crate::runtime_revision::serves_display_rule_view() {
+        LiveRule::Runtime(client)
+    } else {
+        let rule =
+            actingcommand_lab::instance_display_rule(&facts, &instance_id).map_err(|refused| {
+                CliError::new(
+                    ErrorKind::DeviceInstance,
+                    refused.code().as_str(),
+                    format!(
+                        "the display layout rule in effect for {alias} does not read back from \
+                         the Runtime's configuration; nothing was captured or judged"
+                    ),
+                    &["instance"],
+                )
+                .with_details(Value::Object(refused.values().clone()))
+            })?;
+        LiveRule::Instance(rule)
+    };
+    Ok(LiveSettings {
+        allowance,
+        variants,
+        smoothed_retry,
+        rule,
+    })
+}
+
+/// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled frame",
+/// "Live"): whether the Runtime compares a template a second time on a resampled frame, as `facts`
+/// holds its switch (`actingcommand_lab::runtime_smoothed_retry`), or the reading's refusal, as
+/// [`template_allowance_of`] refuses an allowance that cannot be read; `alias` names the instance
+/// whose form is refused.
+fn smoothed_retry_of(
+    alias: &str,
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+) -> CliOutcome<bool> {
+    actingcommand_lab::runtime_smoothed_retry(facts).map_err(|refused| {
+        CliError::new(
+            ErrorKind::DeviceInstance,
+            refused.code().as_str(),
+            format!(
+                "the switch of the second comparison on a resampled frame in effect for {alias} \
+                 does not read back from the Runtime's configuration; nothing was captured or \
+                 judged"
+            ),
+            &["instance"],
+        )
+        .with_details(Value::Object(refused.values().clone()))
+    })
+}
+
+/// A connection to the Runtime, the registry id of its instance `alias` (`Status`) and the
+/// Runtime's facts (`RuntimeFactSnapshot`): two general reads on the Lab channel, which record
+/// nothing. A Runtime that does not answer is mapped as every Runtime-backed Lab command maps it,
+/// and an alias the Runtime has not registered is `instance_not_found`.
+fn instance_configuration(
+    alias: &str,
+) -> CliOutcome<(
+    RuntimeClient,
+    String,
+    actingcommand_contract::RuntimeFactSnapshot,
+)> {
+    let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    let status = client
+        .status()
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    let registered = status
+        .instances()
+        .iter()
+        .find(|instance| instance.instance_alias() == alias)
+        .ok_or_else(|| {
+            CliError::instance(format!(
+                "the Runtime has no registered instance {alias}, so the template allowance its \
+                 frames are judged under cannot be read"
+            ))
+        })?;
+    let instance_id = instance_id_text(&registered.instance_id())?;
+    let facts = client
+        .runtime_fact_snapshot()
+        .map_err(runtime_slice_cli::map_runtime_error)?;
+    Ok((client, instance_id, facts))
+}
+
+/// Workflow #392: the template variants of the Runtime instance `alias`, whose registry id is
+/// `instance_id`, as `facts` holds them (`actingcommand_lab::instance_template_variants`), or the
+/// reading's refusal, as [`template_allowance_of`] refuses an allowance that cannot be read.
+fn template_variants_of(
+    alias: &str,
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> CliOutcome<Vec<String>> {
+    actingcommand_lab::instance_template_variants(facts, instance_id).map_err(|refused| {
+        CliError::new(
+            ErrorKind::DeviceInstance,
+            refused.code().as_str(),
+            format!(
+                "the template variants in effect for {alias} do not read back from the \
+                 Runtime's configuration; nothing was captured or judged"
+            ),
+            &["instance"],
+        )
+        .with_details(Value::Object(refused.values().clone()))
+    })
+}
+
+/// The template allowance of the Runtime instance `alias`, whose registry id is `instance_id`, as
+/// `facts` holds it (`actingcommand_lab::instance_template_allowance`), or the reading's refusal.
+fn template_allowance_of(
+    alias: &str,
+    facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
+) -> CliOutcome<actingcommand_recognition_pack::TemplateAllowance> {
+    actingcommand_lab::instance_template_allowance(facts, instance_id).map_err(|refused| {
+        CliError::new(
+            ErrorKind::DeviceInstance,
+            refused.code().as_str(),
+            format!(
+                "the template allowance in effect for {alias} does not read back from the \
+                 Runtime's configuration; nothing was captured or judged"
+            ),
+            &["instance"],
+        )
+        .with_details(Value::Object(refused.values().clone()))
+    })
 }
 
 /// The JSON text of a Runtime instance id, the `<instance id>` of its configuration keys.

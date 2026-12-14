@@ -406,10 +406,6 @@ runtime_operation_kinds! {
     RecordDebugEvent,
     ReleaseLabPin,
     RecordClientAction,
-    StartAgentSession,
-    ResumeAgentSession,
-    AgentSessionStatus,
-    RecordAgentResponse,
     PrepareStrategicReport,
     ProjectPolicyForward,
     AssessPredictiveMaintenance,
@@ -437,6 +433,15 @@ runtime_operation_kinds! {
     // Workflow #463 V3 (register §1.383): one application's goals, read and set by name.
     GoalView,
     EditGoal,
+    // Workflow #455 RR4b-1 (register §1.557): the goal page in pages.
+    GoalPageView,
+    // Workflow #513 B1-1a: a change of one instance's configuration entry while the Runtime runs.
+    ApplyInstanceChange,
+    // Workflow #392 (`runtime-client` 22): how the frame gate judges a frame of a size on an
+    // instance.
+    DisplayRuleView,
+    // POOL-VIEW (`runtime-client` 23): one application's pools read now.
+    PoolView,
 }
 
 impl RuntimeOperationKind {
@@ -469,7 +474,15 @@ impl RuntimeOperationKind {
             // G14).
             | Self::PackScheduleView
             // Workflow #463 V3: the goal page, a general read that records nothing.
-            | Self::GoalView => GENERAL_QUERY,
+            | Self::GoalView
+            // Workflow #455 RR4b-1: the goal page in pages, a general read that records nothing.
+            | Self::GoalPageView
+            // Workflow #392: the rule a frame is judged under, a general read that records
+            // nothing; on the UI list.
+            | Self::DisplayRuleView
+            // POOL-VIEW: an application's pools read now, a general read that records nothing;
+            // on the UI list.
+            | Self::PoolView => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -504,12 +517,13 @@ impl RuntimeOperationKind {
             | Self::EditGoal
             | Self::ControlEmulatorInstance
             | Self::SelfCheckInstance
-            | Self::ApplicationLifecycle => GENERAL_INSTRUCTION,
-            // Option one, authoring: the agent planning session and the packaging tools.
-            Self::StartAgentSession
-            | Self::ResumeAgentSession
-            | Self::RecordAgentResponse
-            | Self::PromoteProposal
+            | Self::ApplicationLifecycle
+            // Workflow #513 B1-1a: the Runtime reads its own configuration again and changes one
+            // instance by it, as `ConfigureSettings` changes a setting; not on the UI list.
+            | Self::ApplyInstanceChange => GENERAL_INSTRUCTION,
+            // Option one, authoring: the agent planning session and the packaging tools (Workflow
+            // #513 A3 retired the agent dispatcher's three instructions and its read).
+            Self::PromoteProposal
             | Self::PrepareStrategicReport
             | Self::AssessPredictiveMaintenance => AUTHORING_INSTRUCTION,
             Self::ProjectPolicyForward
@@ -518,9 +532,7 @@ impl RuntimeOperationKind {
             | Self::MatchDiagnosticSignatures
             | Self::DebugPackage
             | Self::ExportEvidence => AUTHORING_RECORDED_READ,
-            Self::AgentSessionStatus | Self::ProjectPolicyInputIdentity | Self::CompileProposal => {
-                AUTHORING_QUERY
-            }
+            Self::ProjectPolicyInputIdentity | Self::CompileProposal => AUTHORING_QUERY,
             Self::RecordAuthoringEvent => AUTHORING_OPERATION,
             // Option two, debugging: what only the Runtime itself could do before.
             Self::RunContainedTask
@@ -554,7 +566,10 @@ impl RuntimeOperationKind {
 /// Runtime's gate checks (§2.3 step 5); every other kind is refused there. Workflow #455 T1-R
 /// (0.12.60): `ApplyResourceTargets` joins the list, the one write of the resource target
 /// document that `ResourceTargetView` reads. Workflow #463 V3 (0.12.61): `GoalView` and
-/// `EditGoal` join it, the goal page the console's Goals tab reads and writes.
+/// `EditGoal` join it, the goal page the console's Goals tab reads and writes. Workflow #455 RR4b-1
+/// (0.12.104): `GoalPageView` joins it, the goal page's records and options in pages. Workflow #392
+/// (0.12.137): `DisplayRuleView` joins it, how the frame gate judges a frame of a size. POOL-VIEW
+/// (`runtime-client` 23): `PoolView` joins it, an application's pools read now.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -595,6 +610,16 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // the console sends them.
             | Kind::GoalView
             | Kind::EditGoal
+            // Workflow #455 RR4b-1: the goal page in pages, on the list before the console sends
+            // it.
+            | Kind::GoalPageView
+            // Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05): how the
+            // frame gate judges a frame of a size, a read that records nothing, whose first
+            // reader is the console.
+            | Kind::DisplayRuleView
+            // POOL-VIEW (`runtime-client` 23): an application's pools read now, a read that
+            // records nothing, whose first reader is the console's resource bar.
+            | Kind::PoolView
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -676,10 +701,6 @@ impl RuntimeOperationKind {
             Self::RecordDebugEvent => Some(ReceiptCode::RecordDebugEventCompleted.code()),
             Self::ReleaseLabPin => Some(ReceiptCode::ReleaseLabPinCompleted.code()),
             Self::RecordClientAction => Some(ReceiptCode::RecordClientActionCompleted.code()),
-            Self::StartAgentSession => Some(ReceiptCode::StartAgentSessionCompleted.code()),
-            Self::ResumeAgentSession => Some(ReceiptCode::ResumeAgentSessionCompleted.code()),
-            Self::AgentSessionStatus => Some(ReceiptCode::AgentSessionStatusCompleted.code()),
-            Self::RecordAgentResponse => Some(ReceiptCode::RecordAgentResponseCompleted.code()),
             Self::PrepareStrategicReport => {
                 Some(ReceiptCode::PrepareStrategicReportCompleted.code())
             }
@@ -718,6 +739,14 @@ impl RuntimeOperationKind {
             // Workflow #463 V3 (register §1.383).
             Self::GoalView => Some(ReceiptCode::GoalViewCompleted.code()),
             Self::EditGoal => Some(ReceiptCode::EditGoalCompleted.code()),
+            // Workflow #455 RR4b-1 (register §1.557).
+            Self::GoalPageView => Some(ReceiptCode::GoalPageViewCompleted.code()),
+            // Workflow #513 B1-1a.
+            Self::ApplyInstanceChange => Some(ReceiptCode::ApplyInstanceChangeCompleted.code()),
+            // Workflow #392 (`runtime-client` 22).
+            Self::DisplayRuleView => Some(ReceiptCode::DisplayRuleViewCompleted.code()),
+            // POOL-VIEW (`runtime-client` 23).
+            Self::PoolView => Some(ReceiptCode::PoolViewCompleted.code()),
         }
     }
 }
@@ -790,10 +819,6 @@ impl RuntimeOperation {
             Self::RecordDebugEvent { .. } => Kind::RecordDebugEvent,
             Self::ReleaseLabPin { .. } => Kind::ReleaseLabPin,
             Self::RecordClientAction { .. } => Kind::RecordClientAction,
-            Self::StartAgentSession { .. } => Kind::StartAgentSession,
-            Self::ResumeAgentSession { .. } => Kind::ResumeAgentSession,
-            Self::AgentSessionStatus { .. } => Kind::AgentSessionStatus,
-            Self::RecordAgentResponse { .. } => Kind::RecordAgentResponse,
             Self::PrepareStrategicReport { .. } => Kind::PrepareStrategicReport,
             Self::ProjectPolicyForward { .. } => Kind::ProjectPolicyForward,
             Self::AssessPredictiveMaintenance { .. } => Kind::AssessPredictiveMaintenance,
@@ -816,6 +841,10 @@ impl RuntimeOperation {
             Self::AgentWakeTest { .. } => Kind::AgentWakeTest,
             Self::GoalView { .. } => Kind::GoalView,
             Self::EditGoal { .. } => Kind::EditGoal,
+            Self::GoalPageView { .. } => Kind::GoalPageView,
+            Self::ApplyInstanceChange { .. } => Kind::ApplyInstanceChange,
+            Self::DisplayRuleView { .. } => Kind::DisplayRuleView,
+            Self::PoolView { .. } => Kind::PoolView,
         }
     }
 
@@ -907,14 +936,10 @@ mod tests {
             // instruction the three counters send, recorded through G14.
             K::ConfigureSettings => (General, Some(Instruction), true),
             // section 2.2 option one, authoring.
-            K::StartAgentSession => (Lab(Authoring), Some(Instruction), true),
-            K::ResumeAgentSession => (Lab(Authoring), Some(Instruction), true),
-            K::RecordAgentResponse => (Lab(Authoring), Some(Instruction), true),
             K::PromoteProposal => (Lab(Authoring), Some(Instruction), true),
             K::PrepareStrategicReport => (Lab(Authoring), Some(Instruction), true),
             K::AssessPredictiveMaintenance => (Lab(Authoring), Some(Instruction), true),
             K::ProjectPolicyForward => (Lab(Authoring), Some(Read), true),
-            K::AgentSessionStatus => (Lab(Authoring), Some(Read), false),
             K::ProjectPolicyInputIdentity => (Lab(Authoring), Some(Read), false),
             K::CompileProposal => (Lab(Authoring), Some(Read), false),
             K::ObserveContainedPage => (Lab(Authoring), Some(Read), true),
@@ -975,6 +1000,18 @@ mod tests {
             // nothing; its one-value write a general instruction recorded through G14.
             K::GoalView => (General, Some(Read), false),
             K::EditGoal => (General, Some(Instruction), true),
+            // Workflow #455 RR4b-1 (register §1.557): the goal page in pages, a general read that
+            // records nothing.
+            K::GoalPageView => (General, Some(Read), false),
+            // Workflow #513 B1-1a: a change of one instance's entry, a general instruction
+            // recorded through G14 when it is applied.
+            K::ApplyInstanceChange => (General, Some(Instruction), true),
+            // Workflow #392 (`runtime-client` 22): the rule a frame is judged under, a general read
+            // that records nothing.
+            K::DisplayRuleView => (General, Some(Read), false),
+            // POOL-VIEW (`runtime-client` 23): an application's pools read now, a general read
+            // that records nothing.
+            K::PoolView => (General, Some(Read), false),
         }
     }
 

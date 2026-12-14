@@ -13,20 +13,23 @@
 // (`entry_a`, `inventory.list.example_kind_a`, `mark/previous`). Nothing sleeps or reads a clock.
 
 use super::field_list::{
-    FieldListFrame, FieldListRead, FieldListReading, PreparedFieldList, condition_met,
-    field_list_end_unseen, field_list_of, prepare_field_lists,
+    FieldListFrame, FieldListRead, FieldListReading, FieldListRelay, PreparedFieldList,
+    condition_met, field_list_end_unseen, field_list_of, prepare_field_lists,
 };
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
+use crate::{OfflineReplayEnd, OfflineReplayFacts, replay_contained_task};
 use actingcommand_contract::{
     FactScalar, FieldListCondition, FieldListDeclaration, ocr_confidence_milli,
 };
+use actingcommand_device::CaptureBackendName;
 use actingcommand_recognition_pack::{
     FsAssetResolver, NnProviderRequest, NnProviderResult, OcrExecutionProviderKind,
     OcrProviderObservation, OcrProviderRequest, OcrProviderResult, OcrProviderTextBlock,
     VisionProviderError, VisionProviderErrorCode, load_pack_from_json_str,
 };
 use serde_json::{Value, json};
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -143,6 +146,9 @@ fn declaration_naming(frame_indices: Vec<u32>) -> ListReadingDeclaration {
         fact_key: LIST_KEY.to_owned(),
         valid_for_ms: 86_400_000,
         frame_indices,
+        passed_over: None,
+        passed_over_positions: Vec::new(),
+        passed_over_fact_key: None,
     }
 }
 
@@ -747,9 +753,15 @@ impl ContainedTaskRuntime for ListDevice {
     }
 }
 
-// A frame of `page` showing the name `name` (a code of `NAMES`) and the amount `amount`, at the
-// shown confidences, with or without the previous arrow and the final mark.
-fn screen(page: [u8; 3], name: u8, amount: u8, previous: bool, final_mark: bool) -> ScriptedFrame {
+// The pixels of a frame of `page` showing the name `name` (a code of `NAMES`) and the amount
+// `amount`, at the shown confidences, with or without the previous arrow and the final mark.
+fn shown(
+    page: [u8; 3],
+    name: u8,
+    amount: u8,
+    previous: bool,
+    final_mark: bool,
+) -> [[u8; 3]; WIDTH as usize] {
     let mut pixels = [[0_u8; 3]; WIDTH as usize];
     pixels[0] = page;
     pixels[NAME_X] = [name, 0, 0];
@@ -761,7 +773,24 @@ fn screen(page: [u8; 3], name: u8, amount: u8, previous: bool, final_mark: bool)
     if final_mark {
         pixels[FINAL_X] = ARROW;
     }
-    ScriptedFrame::rgb(WIDTH, 1, &pixels)
+    pixels
+}
+
+// That frame as the scripted device shows it.
+fn screen(page: [u8; 3], name: u8, amount: u8, previous: bool, final_mark: bool) -> ScriptedFrame {
+    ScriptedFrame::rgb(WIDTH, 1, &shown(page, name, amount, previous, final_mark))
+}
+
+// Workflow #503 LIST-A: that frame as a saved frame, for the offline replay.
+fn saved_screen(page: [u8; 3], name: u8, amount: u8, previous: bool, final_mark: bool) -> Frame {
+    Frame::from_pixels(
+        WIDTH,
+        1,
+        shown(page, name, amount, previous, final_mark).concat(),
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("saved frame")
 }
 
 fn color(id: &str, x: usize, expected: [u8; 3]) -> Value {
@@ -1026,17 +1055,49 @@ fn field_list_under_an_action_gap() {
     );
 }
 
-// FL-1b: a successful run whose fields stop at `max_frames` (2) before the last page is
-// collected meets no `end`: at its end, before `Finalizing`, it records `ListReading` with the
-// miss `list_end_unseen`, `count` the two frames collected and `frame_indices` the last of them,
-// on the frame captured last; no `ListReadingFrame`. A run whose first frame shows the previous
-// arrow decides its list on `last` as `list_start_unseen`, naming its first frame.
+// The run's failure, as READ-LOUD makes a field list that gives no reading fail it:
+// `contained_task_list_reading_unresolved` with the list's id and key, `problem`, `count` and the
+// warning's `frame_indices`, and no stage.
+fn assert_list_unresolved(
+    result: Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>,
+    problem: &str,
+    count: u32,
+    frame_indices: &[u32],
+) {
+    let error = match result {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("{problem}: the run fails, got {other:?}"),
+    };
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str(),
+        "{error}"
+    );
+    let outcome = error.outcome();
+    assert_eq!(outcome.value("reading_id"), Some(&json!("list_a")));
+    assert_eq!(outcome.value("fact_key"), Some(&json!(LIST_KEY)));
+    assert_eq!(outcome.value("reading_problem"), Some(&json!(problem)));
+    assert_eq!(outcome.value("count"), Some(&json!(count)), "{problem}");
+    assert_eq!(
+        outcome.value("frame_indices"),
+        Some(&json!(frame_indices)),
+        "{problem}"
+    );
+    assert_eq!(outcome.value("stage"), None, "{problem}");
+}
+
+// FL-1b: a run whose fields stop at `max_frames` (2) before the last page is collected meets no
+// `end`: at its end, before `Finalizing`, it records `ListReading` with the miss `list_end_unseen`,
+// `count` the two frames collected and `frame_indices` the last of them, on the frame captured
+// last; no `ListReadingFrame`. A run whose first frame shows the previous arrow decides its list on
+// `last` as `list_start_unseen`, naming its first frame. READ-LOUD: each then fails the run with
+// `contained_task_list_reading_unresolved` and the miss's values (`frame_indices` [1] and [0]),
+// where it succeeded before, and neither reaches `Finalizing`.
 #[test]
 fn field_list_run_end_and_start_unseen() {
     let task = package(task_json(Some(list_json()), 2), 2);
     let mut device = ListDevice::new(three_items());
-    let outcome = task.run(&mut device).expect("the run succeeds");
-    assert_eq!(outcome.outcome, TaskOutcome::Success);
+    assert_list_unresolved(task.run(&mut device), "list_end_unseen", 2, &[1]);
     let (frames, lists) = device.list_traces();
     assert!(frames.is_empty());
     let miss = ListReadingMiss {
@@ -1058,9 +1119,12 @@ fn field_list_run_end_and_start_unseen() {
     );
     let list_trace =
         device.positions(|trace| matches!(trace, ContainedTaskTrace::ListReading { .. }));
-    let finalizing =
-        device.positions(|trace| matches!(trace, ContainedTaskTrace::Finalizing { .. }));
-    assert!(list_trace[0] < finalizing[0]);
+    assert_eq!(list_trace.len(), 1);
+    assert!(
+        device
+            .positions(|trace| matches!(trace, ContainedTaskTrace::Finalizing { .. }))
+            .is_empty()
+    );
 
     // Started inside the list: the first frame shows the previous arrow.
     let task = package(task_json(Some(list_json()), 256), 256);
@@ -1068,7 +1132,7 @@ fn field_list_run_end_and_start_unseen() {
         screen(ITEM, 3, 9, true, false),
         screen(LAST, 2, 7, true, false),
     ]);
-    task.run(&mut device).expect("the run succeeds");
+    assert_list_unresolved(task.run(&mut device), "list_start_unseen", 2, &[0]);
     let (frames, lists) = device.list_traces();
     assert!(frames.is_empty());
     assert_eq!(
@@ -1084,11 +1148,157 @@ fn field_list_run_end_and_start_unseen() {
     );
 }
 
+// The base list with `on_unresolved` holding `word`.
+fn list_declaring(word: &str) -> Value {
+    let mut list = list_json();
+    list["on_unresolved"] = json!(word);
+    list
+}
+
+// READ-LOUD tests T4 and T5, a field list (`contracts/resource-readings.md`, "A list that must be
+// read whole"): admission takes the member `on_unresolved` with the words `warn` and `fail` and
+// refuses another word (`contained_task_resource_reading_invalid`, `field_lists`). A list that
+// declares `warn` whose fields stop at two frames before `last` records its miss
+// `list_end_unseen` (2, frame 1) before `Finalizing` and its run succeeds, as every field list's
+// did before READ-LOUD; one that starts inside the list records `list_start_unseen` (2, frame 0)
+// and succeeds too. A list that declares `fail` fails the run as a list without the member does,
+// `contained_task_list_reading_unresolved` with the miss's values.
+#[test]
+fn read_loud_t4_a_field_list_that_warns_ends_its_run_after_its_miss_as_before() {
+    let task = package(task_json(Some(list_declaring("warn")), 2), 2);
+    let mut device = ListDevice::new(three_items());
+    let outcome = task.run(&mut device).expect("the run that warns succeeds");
+    assert_eq!(outcome.outcome, TaskOutcome::Success);
+    let (frames, lists) = device.list_traces();
+    assert!(frames.is_empty());
+    assert_eq!(
+        lists,
+        vec![RecordedList {
+            declaration: declaration_naming(vec![1]),
+            captured_at: device.last_capture(),
+            list: Err(ListReadingMiss {
+                problem: ResourceReadingProblem::ListEndUnseen,
+                count: 2,
+            }),
+        }]
+    );
+    let list_trace =
+        device.positions(|trace| matches!(trace, ContainedTaskTrace::ListReading { .. }));
+    let finalizing =
+        device.positions(|trace| matches!(trace, ContainedTaskTrace::Finalizing { .. }));
+    assert!(list_trace[0] < finalizing[0], "the miss before Finalizing");
+
+    let task = package(task_json(Some(list_declaring("warn")), 256), 256);
+    let mut device = ListDevice::new(vec![
+        screen(ITEM, 3, 9, true, false),
+        screen(LAST, 2, 7, true, false),
+    ]);
+    let outcome = task.run(&mut device).expect("the run that warns succeeds");
+    assert_eq!(outcome.outcome, TaskOutcome::Success);
+    let (_, lists) = device.list_traces();
+    assert_eq!(
+        lists
+            .iter()
+            .map(|recorded| recorded.list.clone())
+            .collect::<Vec<_>>(),
+        vec![Err(ListReadingMiss {
+            problem: ResourceReadingProblem::ListStartUnseen,
+            count: 2,
+        })]
+    );
+
+    let task = package(task_json(Some(list_declaring("fail")), 2), 2);
+    let mut device = ListDevice::new(three_items());
+    assert_list_unresolved(task.run(&mut device), "list_end_unseen", 2, &[1]);
+
+    let error = admission_refusal(
+        task_json(Some(list_declaring("skip")), 256),
+        &prepared_fields(256),
+    );
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskResourceReadingInvalid.as_str(),
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some("field_lists"));
+}
+
+// READ-LOUD fix round 1 (the coordinator's X4): at a run's successful end, every field list that
+// saw no end records its miss before the first of them fails the run, so each writes its warning
+// row. This revision admits one list per task (`MAX_FIELD_LISTS`), so the test hands the run's
+// relay two lists itself: the base list `list_a` and a copy `list_b` with another key, each of
+// which collected two frames (0 and 1). Both record `ListReading` with `list_end_unseen` (2, frame
+// 1) on the frame captured last, `list_a` first; the run then fails with `list_a`'s values,
+// `contained_task_list_reading_unresolved`, its id and key, `list_end_unseen`, 2 and `frame_indices`
+// [1], no stage.
+#[test]
+fn read_loud_fix1_every_field_list_records_its_miss_before_the_first_fails_the_run() {
+    const OTHER_KEY: &str = "inventory.list.example_kind_b";
+    let task = package(task_json(Some(list_json()), 256), 256);
+    let mut second = list_json();
+    second["id"] = json!("list_b");
+    second["fact_key"] = json!(OTHER_KEY);
+    let lists = [prepared(list_json()), prepared(second)];
+    let mut relay = FieldListRelay::new(&lists);
+    for frame_index in [0, 1] {
+        relay.collect(frame_index, &[], &BTreeMap::new());
+    }
+    let captured_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+    task.note_capture(captured_at);
+    let mut device = ListDevice::new(three_items());
+    let error = match task.record_field_lists_end_unseen(&mut device, Some(&mut relay)) {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("the first list fails the run, got {other:?}"),
+    };
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ContainedTaskListReadingUnresolved.as_str(),
+        "{error}"
+    );
+    let outcome = error.outcome();
+    for (key, value) in [
+        ("reading_id", json!("list_a")),
+        ("fact_key", json!(LIST_KEY)),
+        ("reading_problem", json!("list_end_unseen")),
+        ("count", json!(2)),
+        ("frame_indices", json!([1])),
+    ] {
+        assert_eq!(outcome.value(key), Some(&value), "{key}");
+    }
+    assert_eq!(outcome.value("stage"), None);
+
+    let (frames, recorded) = device.list_traces();
+    assert!(frames.is_empty());
+    let miss: Result<ListReadingRows, ListReadingMiss> = Err(ListReadingMiss {
+        problem: ResourceReadingProblem::ListEndUnseen,
+        count: 2,
+    });
+    let mut second_declaration = declaration_naming(vec![1]);
+    second_declaration.operation_id = "list_b".to_owned();
+    second_declaration.fact_key = OTHER_KEY.to_owned();
+    assert_eq!(
+        recorded,
+        vec![
+            RecordedList {
+                declaration: declaration_naming(vec![1]),
+                captured_at,
+                list: miss.clone(),
+            },
+            RecordedList {
+                declaration: second_declaration,
+                captured_at,
+                list: miss,
+            },
+        ]
+    );
+}
+
 // FL-1b: a frame of the list's group collected after the list was decided fails the run with
-// `contained_task_state_invalid` (`runtime_invariant`): here the end is `last` with the final
-// mark, and the task's `back` returns from `last` to an item, which the fields collect. The list
-// decided on `last` stays recorded once; the run does not reach `Finalizing`, so nothing of it
-// is published.
+// `contained_task_state_invalid`: here the end is `last` with the final mark, and the task's
+// `back` returns from `last` to an item, which the fields collect. The list decided on `last`
+// stays recorded once; the run does not reach `Finalizing`, so nothing of it is published.
+// Adapted by Workflow #503 LIST-A (register §1.533, ruling 6): the refusal's `state_problem` is
+// `frame_after_list_end`, the package's route, where it was `runtime_invariant`.
 #[test]
 fn field_list_frame_after_end_fails_run() {
     let mut list = list_json();
@@ -1117,7 +1327,7 @@ fn field_list_frame_after_end_fails_run() {
     );
     assert_eq!(
         error.outcome().value("state_problem"),
-        Some(&json!("runtime_invariant"))
+        Some(&json!("frame_after_list_end"))
     );
     let (frames, lists) = device.list_traces();
     assert_eq!(frames.len(), 1);
@@ -1127,6 +1337,51 @@ fn field_list_frame_after_end_fails_run() {
         device
             .positions(|trace| matches!(trace, ContainedTaskTrace::Finalizing { .. }))
             .is_empty()
+    );
+}
+
+// Workflow #503 LIST-A (register §1.533, ruling 6): the offline replay answers a frame of the
+// group after the list's end by the name a run gives it. The task of the test above, replayed
+// over saved frames: the first item, `last` with the final mark, then items, more than the replay
+// can take after `back` (each of them a frame of the group). The replay ends refused with
+// `contained_task_state_invalid` and the `state_problem` `frame_after_list_end`.
+#[test]
+fn list_a_the_offline_replay_answers_a_frame_after_the_lists_end_by_its_own_problem() {
+    let mut list = list_json();
+    list["end"] = json!({"page_ids": ["last"], "required": ["mark/final"]});
+    let mut task = task_json(Some(list), 256);
+    task["target_page"] = json!("done");
+    task["operations"] = json!([
+        next_step(),
+        {"id": "back", "from": "last", "to": "item",
+         "click": {"kind": "point", "x": 6, "y": 0}, "unguarded_trusted_coordinate": true}
+    ]);
+    let task = package(task, 256);
+    let mut frames = vec![
+        saved_screen(ITEM, 3, 9, false, false),
+        saved_screen(LAST, 1, 5, true, true),
+    ];
+    frames.extend((0..8).map(|_| saved_screen(ITEM, 2, 7, true, false)));
+    let replayed = replay_contained_task(
+        &task,
+        frames.into_iter().map(Ok::<_, Infallible>),
+        OfflineReplayFacts::Empty {
+            now_unix_ms: 1_000_000,
+        },
+    )
+    .expect("the replay gives a result");
+    let OfflineReplayEnd::Refused { outcome, .. } = &replayed.end else {
+        panic!("the replay is refused, got {:?}", replayed.end);
+    };
+    assert_eq!(
+        outcome.code().as_str(),
+        SharedCode::ContainedTaskStateInvalid.as_str(),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.value("state_problem"),
+        Some(&json!("frame_after_list_end")),
+        "{outcome:?}"
     );
 }
 

@@ -22,6 +22,12 @@ actingcommand_contract::outcome_codes! {
         ArtifactIssuerFailed => "artifact_issuer_failed": error / none,
         ArtifactPathInvalid => "artifact_path_invalid": error / none,
         ArtifactPublishFailed => "artifact_publish_failed": error / none,
+        /// Error (#503 SEAL-KEEP). The store could not keep the staging file of a stream whose
+        /// seal read back other bytes than it wrote (`artifact_hash_mismatch`): at
+        /// `seal_artifact_quarantine` the file was not moved into the quarantine and was removed
+        /// as before; at `cleanup_artifact_quarantine` it was kept and an older kept file could
+        /// not be removed. A secondary cause of the mismatch, which it leaves non-fatal.
+        ArtifactQuarantineFailed => "artifact_quarantine_failed": error / none,
         ArtifactReadAllocationFailed => "artifact_read_allocation_failed": error / none,
         ArtifactReadBudgetExceeded => "artifact_read_budget_exceeded": error / none,
         ArtifactReadMaterialLimit => "artifact_read_material_limit": error / none,
@@ -114,6 +120,9 @@ actingcommand_contract::outcome_locations! {
         BuildEvidenceManifest => "build_evidence_manifest",
         CanonicalizeArtifactRoot => "canonicalize_artifact_root",
         CanonicalizeEvidenceOutputDirectory => "canonicalize_evidence_output_directory",
+        /// #503 SEAL-KEEP: the removal of the oldest staging files the seal quarantine keeps
+        /// beyond its bound.
+        CleanupArtifactQuarantine => "cleanup_artifact_quarantine",
         CleanupArtifactTemp => "cleanup_artifact_temp",
         CleanupEvidenceTemp => "cleanup_evidence_temp",
         CleanupFrameSpills => "cleanup_frame_spills",
@@ -164,6 +173,9 @@ actingcommand_contract::outcome_locations! {
         RestoreRecoveryArtifact => "restore_recovery_artifact",
         RewindArtifactTemp => "rewind_artifact_temp",
         RollbackEvidenceOutput => "rollback_evidence_output",
+        /// #503 SEAL-KEEP: the move of a stream's staging file, whose seal read back other bytes
+        /// than it wrote, into the store's seal quarantine.
+        SealArtifactQuarantine => "seal_artifact_quarantine",
         SealArtifactStream => "seal_artifact_stream",
         SeekEvidenceArchive => "seek_evidence_archive",
         SerializeEvidenceEvents => "serialize_evidence_events",

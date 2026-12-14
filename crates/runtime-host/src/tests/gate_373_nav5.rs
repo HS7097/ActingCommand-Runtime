@@ -56,9 +56,9 @@ const WHITE: [u8; 3] = [255, 255, 255];
 const YELLOW: [u8; 3] = [255, 255, 0];
 
 // A screen: the first three pixels.
-type Screen = [[u8; 3]; 3];
-const HOME: Screen = [BLUE, BLACK, BLACK];
-const SHOP: Screen = [RED, BLACK, BLACK];
+pub(super) type Screen = [[u8; 3]; 3];
+pub(super) const HOME: Screen = [BLUE, BLACK, BLACK];
+pub(super) const SHOP: Screen = [RED, BLACK, BLACK];
 const MENU: Screen = [GREEN, WHITE, BLACK];
 // Both `shop` and `menu`.
 const SHOP_MENU: Screen = [RED, WHITE, BLACK];
@@ -66,7 +66,7 @@ const SHOP_MENU: Screen = [RED, WHITE, BLACK];
 const ALERT_SHOP: Screen = [RED, BLACK, WHITE];
 // No listed page.
 const DARK: Screen = [BLACK, BLACK, BLACK];
-const DONE: Screen = [YELLOW, BLACK, BLACK];
+pub(super) const DONE: Screen = [YELLOW, BLACK, BLACK];
 
 const MAIN: &str = "neutral.test.main";
 const FEATURES: &str = "neutral.test.features";
@@ -88,7 +88,7 @@ const HOP: Option<TaskEntryRecoveryRole> = Some(TaskEntryRecoveryRole::Navigatio
 const CHAIN: Option<TaskEntryRecoveryRole> = Some(TaskEntryRecoveryRole::RecoveryChain);
 
 // After `n` inputs the screen is `screens[n]` (the last one after that).
-fn screens(state: &FakeState, screens: Vec<Screen>) {
+pub(super) fn screens(state: &FakeState, screens: Vec<Screen>) {
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_: usize, inputs: usize| {
             screens[inputs.min(screens.len() - 1)]
@@ -148,7 +148,7 @@ fn probe(id: &str) -> Value {
 // `(id, from, to)`; its pages are the ones these name, each by `rule` unless `rules` says
 // otherwise.
 #[derive(Clone)]
-struct Pack<'a> {
+pub(super) struct Pack<'a> {
     package_id: &'a str,
     mode: &'a str,
     server: &'a str,
@@ -318,7 +318,7 @@ fn graph_main() -> Pack<'static> {
 
 // The run's own package as a `linear_steps` package, its first step on `home`; its step count
 // is its one operation.
-fn linear_main() -> Pack<'static> {
+pub(super) fn linear_main() -> Pack<'static> {
     Pack {
         mode: "linear_steps",
         max_steps: 1,
@@ -328,7 +328,7 @@ fn linear_main() -> Pack<'static> {
 
 // ---- The standard-pack root.
 
-struct Root {
+pub(super) struct Root {
     root: PathBuf,
     game: PathBuf,
     // Each listed package and its server.
@@ -373,7 +373,7 @@ impl Root {
         .expect("write root file");
     }
 
-    fn bundle(&self) -> &Self {
+    pub(super) fn bundle(&self) -> &Self {
         self.write(
             "bundle.json",
             &json!({
@@ -441,7 +441,7 @@ impl Root {
     }
 
     // The edges `menu` to `shop` and `shop` to `home`, and the chain that leaves the dark screen.
-    fn default_navigation(&self) -> &Self {
+    pub(super) fn default_navigation(&self) -> &Self {
         self.navigation(
             &[
                 ("shop", "home", SHOP_TO_HOME),
@@ -466,7 +466,7 @@ impl Root {
 
 // The game root with the feature package, the edges' and the chain's packages and the two
 // interrupt handlers, its `bundle.json` and `pages.json`; no `navigation.json` yet.
-fn world(base: &Path) -> Root {
+pub(super) fn world(base: &Path) -> Root {
     let mut root = Root::new(base);
     root.add(&features())
         .add(&graph(
@@ -500,7 +500,7 @@ fn world(base: &Path) -> Root {
 
 // ---- Running.
 
-fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
+pub(super) fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
     state.physical_task_geometry.store(true, Ordering::Release);
     RuntimeHost::start(
         config(temp).with_standard_packs_root(Some(root.root.clone())),
@@ -509,13 +509,13 @@ fn start(temp: &TempDir, state: &Arc<FakeState>, root: &Root) -> RuntimeHost {
     .expect("runtime host")
 }
 
-struct Run {
+pub(super) struct Run {
     receipt: Option<RuntimeReceipt>,
     events: Vec<PersistedEvent>,
 }
 
 impl Run {
-    fn facts(&self) -> Vec<&TaskSemanticFact> {
+    pub(super) fn facts(&self) -> Vec<&TaskSemanticFact> {
         self.events
             .iter()
             .filter_map(|event| match event.payload() {
@@ -525,7 +525,7 @@ impl Run {
             .collect()
     }
 
-    fn succeeded(&self) -> bool {
+    pub(super) fn succeeded(&self) -> bool {
         self.facts().into_iter().any(|fact| {
             matches!(
                 fact,
@@ -538,7 +538,7 @@ impl Run {
     }
 
     // The run's terminal outcome: a failed run's failure.
-    fn failure(&self) -> Outcome {
+    pub(super) fn failure(&self) -> Outcome {
         self.facts()
             .into_iter()
             .find_map(|fact| match fact {
@@ -602,7 +602,7 @@ impl Run {
     }
 
     // The outcomes of the navigation's warnings.
-    fn warnings(&self) -> Vec<Outcome> {
+    pub(super) fn warnings(&self) -> Vec<Outcome> {
         self.facts()
             .into_iter()
             .filter_map(|fact| match fact {
@@ -630,7 +630,7 @@ impl Run {
 }
 
 // Runs the package `pack` writes at `<temp>/<name>` directly on the instance.
-fn run_direct(host: &RuntimeHost, temp: &TempDir, name: &str, pack: &Pack<'_>) -> Run {
+pub(super) fn run_direct(host: &RuntimeHost, temp: &TempDir, name: &str, pack: &Pack<'_>) -> Run {
     let path = temp.path().join(name);
     pack.write(&path);
     let task_request = ContainedTaskRequest::new(path.display().to_string()).expect("task request");
@@ -715,7 +715,7 @@ fn located(
     (attempt, code.to_owned(), page.map(str::to_owned), None)
 }
 
-fn inputs(state: &FakeState) -> usize {
+pub(super) fn inputs(state: &FakeState) -> usize {
     state.input_count.load(Ordering::Acquire)
 }
 
@@ -2089,6 +2089,76 @@ fn nav5_a_real_navigation_exhaustion_starts_the_configured_ladder_profile() {
             _ => None,
         });
     assert_eq!(finished, Some(RecoveryLadderOutcome::Exhausted));
+}
+
+// REC-CONTENT (the coordinator's ruling of 12-10, C4, test 5): an entry fact a run's navigation
+// records (`host/navigation.rs`) that the ledger's content check refuses fails only that run, with
+// the check's code. The next route a navigation plans is recorded from an empty page
+// (`RuntimeHost::refuse_next_planned_route_for_test`): the page-graph package's direct run starts
+// on `shop`, its gate locates `shop` once and plans its route to `home`, whose fact is refused
+// (`invalid_task_semantic_label`). The run is Failed with that code, not fatal, before any hop or
+// input; its terminal carries it; no route is in the ledger; its gate closed (`FailClosed`) with
+// the code; nothing is latched; one breach warning tells it, in the ledger and in the daemon's
+// log. The next direct run of the instance plans its route, hops and completes.
+#[test]
+fn rec_content_5_an_entry_fact_the_content_check_refuses_fails_only_its_run() {
+    const LABEL_REFUSED: &str = "invalid_task_semantic_label";
+    let state = Arc::new(FakeState::default());
+    screens(&state, vec![SHOP, HOME, DONE]);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    let temp = TempDir::new().expect("tempdir");
+    let root = world(temp.path());
+    root.default_navigation();
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&temp)
+            .with_standard_packs_root(Some(root.root.clone()))
+            .with_daemon_reporter(log.clone()),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))),
+    )
+    .expect("runtime host");
+    host.refuse_next_planned_route_for_test()
+        .expect("refuse the next planned route");
+
+    let run = run_direct(&host, &temp, "main", &graph_main());
+
+    let receipt = run.receipt.as_ref().expect("the receipt");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), LABEL_REFUSED);
+    assert!(
+        !receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    assert_eq!(run.failure().code().as_str(), LABEL_REFUSED);
+    assert!(
+        run.routes().is_empty(),
+        "the refused route is not in the ledger"
+    );
+    assert_eq!(run.located().len(), 1);
+    assert!(
+        run.facts().into_iter().any(|fact| matches!(
+            fact,
+            TaskSemanticFact::EntryTargetDisposition {
+                disposition: TaskEntryTargetDisposition::FailClosed,
+                outcome: Some(outcome),
+            } if outcome.code().as_str() == LABEL_REFUSED
+        )),
+        "the gate closed with the breach"
+    );
+    assert_eq!(inputs(&state), 0, "no hop ran");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let warnings = super::gate_run_scope::recorded_breaches(&host);
+    let [(_, warning)] = warnings.as_slice() else {
+        panic!("one breach warning: {warnings:?}")
+    };
+    assert_eq!(warning.value("failure_code"), Some(&json!(LABEL_REFUSED)));
+    assert_eq!(log.breaches().len(), 1);
+
+    let next = run_direct(&host, &temp, "next", &graph_main());
+    assert!(next.succeeded(), "{:?}", next.receipt);
+    assert_eq!(next.routes().len(), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
 }
 
 // Workflow #411 slice E4, T4 (B39 A part): an unmatched entry after a prerequisite names the

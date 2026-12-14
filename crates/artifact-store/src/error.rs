@@ -35,11 +35,15 @@ pub struct ArtifactStoreError {
 /// #411 A36b: the byte counts a stream's seal compared when the staged bytes it read back did
 /// not match the bytes its writes reported (`artifact_hash_mismatch` at `seal_artifact_stream`).
 /// The failure's outcome carries them as `expected_bytes` (the written stream) and
-/// `actual_bytes` (the staged file).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `actual_bytes` (the staged file). #503 SEAL-KEEP: and the staged file's SHA-256
+/// (`actual_sha256`), by which the file the store kept in its quarantine is found; never its
+/// bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactComparedBytes {
     pub written_bytes: u64,
     pub staged_bytes: u64,
+    /// `sha256:<hex>` of the staged file as the seal read it back.
+    pub staged_sha256: String,
 }
 
 impl ArtifactStoreError {
@@ -109,7 +113,7 @@ impl ArtifactStoreError {
 
     /// #411 A36b: the byte counts a failed seal compared, when this is that failure.
     pub fn compared_bytes(&self) -> Option<ArtifactComparedBytes> {
-        self.compared_bytes.as_deref().copied()
+        self.compared_bytes.as_deref().cloned()
     }
 
     pub(crate) fn frame_workspace_refused() -> Self {

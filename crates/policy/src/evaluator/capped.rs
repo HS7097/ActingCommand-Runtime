@@ -22,6 +22,11 @@
 //!   `trigger_line` `T` in the same two forms, read with them; without it `T` is the capacity. The
 //!   lines read must then hold `0 ≤ H < S ≤ T ≤ cap` (`lines_invalid`, with `trigger_line`).
 //!   Below `T`, while no episode is under way, the pool is below the cap for the rules above.
+//!   #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a pool's trigger
+//!   line"): there, on an asleep instance, [`plan`] also gives each candidate the earliest time a
+//!   regenerating pool it consumes whose lines read reaches its trigger line
+//!   ([`Lines::trigger_at`], from the same read as the reading), and the benefit gate defers a
+//!   consumer that would pass until then; on every other instance nothing changes.
 //! - **The capped state.** At `r ≥ T` (at the start too; SCHED-C1c: `T` where SS-2h read the cap)
 //!   the pool enters a capped episode on the instance; it ends once `r ≤ S` and `r < T`
 //!   ([`Lines::at_trigger`], [`Lines::spent`]). A round lists the judged consumers of the
@@ -93,17 +98,20 @@ use super::benefit::{
     ConsumedTerm, ExactSum, KnownBenefit, compare_ratios, expected_duration_ms, manual_request,
     ratio, saturating_milli,
 };
+use super::list_reading::{ListWaits, unread_list};
 use super::tie_break::TieKey;
 use super::{
     Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, InstanceSnapshot,
     PlacementCandidate, PlacementContext, PolicyEvaluationError, PolicyEvaluationResult,
-    SchedulingDecisionState, TaskWork, UnknownReasonToken, live_pool_unknown_reason, pool_bound,
+    PoolReading, SchedulingDecisionState, TaskWork, UnknownReasonToken, pool_bound,
     project_pool_value, reason_with, scope_matches_identity, scope_matches_instance, unknown_token,
     with_values,
 };
 use crate::codes::{LinesSource, PolicyCode, PoolLineHold};
+use crate::resource_targets::{LineView, PoolLines};
 use crate::{
-    CompiledCatalog, FactValue, ObservationRef, PoolCapacity, PoolLine, PoolSpec, TaskSpec,
+    CompiledCatalog, FactValue, ObservationRef, PoolCapacity, PoolLine, PoolProjection, PoolSpec,
+    TaskSpec,
 };
 
 // SCHED-C1d (register §1.299 SC1-11): what the Runtime keeps of the memory across a start.
@@ -425,8 +433,17 @@ pub(super) struct Known<'a> {
 /// What a pool's lines decide for one ranked candidate.
 pub(super) enum Disposition {
     /// No capped order holds it: the gate decides as before; `hold`, when present, holds it if it
-    /// would pass (its hard line, or another consumer's capped order).
-    Normal { hold: Option<DecisionReason> },
+    /// would pass (its hard line, or another consumer's capped order). #455 B1 ruling 9 (register
+    /// §1.518): `below_trigger` when a regenerating pool it consumes is below its trigger line (the
+    /// capacity without a written one), or its lines give no value, with no episode under way, so
+    /// the gate judges whether it may spend without its goal terms. #503 WAKE (register §1.549): on
+    /// an asleep instance, `trigger_at` when such a pool's lines read, the earliest time one of them
+    /// reaches its line ([`Lines::trigger_at`]); `None` on every other instance.
+    Normal {
+        hold: Option<DecisionReason>,
+        below_trigger: bool,
+        trigger_at: Option<TriggerAt>,
+    },
     /// A capped order holds it back this round.
     Held(DecisionReason),
     /// A capped round tries it: it passes with its own `B`, whatever its sign.
@@ -434,6 +451,19 @@ pub(super) enum Disposition {
         benefit: KnownBenefit,
         slot: Box<CappedSlot>,
     },
+}
+
+/// #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "An asleep instance", "Below a
+/// pool's trigger line"): when a regenerating pool a candidate of an asleep instance consumes reaches
+/// its trigger line, with what the reason that waits for it names: the pool, its reading and its
+/// trigger line as read now, and where its lines come from.
+#[derive(Debug, Clone)]
+pub(super) struct TriggerAt {
+    pub(super) unix_ms: u64,
+    pub(super) pool_id: String,
+    pub(super) reading: i64,
+    pub(super) trigger: u64,
+    pub(super) source: LinesSource,
 }
 
 /// SS-2h: a candidate's place in a capped round's block: the pool, its place among the block's
@@ -517,7 +547,8 @@ pub(super) fn assign_leads(candidates: &mut [PlacementCandidate]) {
 #[derive(Debug, Clone, Copy)]
 struct Lines {
     capacity: u64,
-    /// The projected amount less the consumption the reading does not show yet.
+    /// The projected amount less the consumption the reading does not show yet; LF-1 (register
+    /// §1.509): the spend values read it too ([`line_view`]).
     reading: i128,
     stop: u64,
     hard: u64,
@@ -525,9 +556,45 @@ struct Lines {
     trigger_line: Option<u64>,
     /// SCHED-C1e: where the lines come from: the instance's own set, the catalog or the defaults.
     source: LinesSource,
+    /// #503 WAKE (register §1.549): what `reading` was projected from at this same read, when the
+    /// pool regenerates; `None` for a pool that does not, or whose snapshot is above a capacity read
+    /// from its fact (it does not regenerate).
+    rise: Option<Rise>,
+}
+
+/// #503 WAKE (register §1.549): a regenerating pool's reading as [`lines`] read it: its snapshot's
+/// value `v` and time `t0`, its regeneration of `amount` every `per_ms`, and the consumption the
+/// reading does not show yet `u`.
+#[derive(Debug, Clone, Copy)]
+struct Rise {
+    value: u64,
+    observed_at_unix_ms: u64,
+    amount: u64,
+    per_ms: u64,
+    unshown: i128,
 }
 
 impl Lines {
+    /// #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a pool's trigger
+    /// line"): when the pool's projection less the consumption its reading does not show yet
+    /// reaches the trigger line `T` as read now: `r(t) = min(v + ⌊(t − t0) ÷ p⌋·a, cap) − u` is at
+    /// least `T` from `t_T = t0 + p·⌈(T + u − v) ÷ a⌉`, a step of the projection. `None` when it
+    /// never gets there: the pool does not regenerate ([`Self::rise`]), it gains nothing a step, or
+    /// `T + u` is above the capacity; and when the time lies past the integer range.
+    fn trigger_at(&self) -> Option<u64> {
+        let rise = self.rise?;
+        let target = i128::from(self.trigger()) + rise.unshown;
+        if rise.amount == 0 || rise.per_ms == 0 || target > i128::from(self.capacity) {
+            return None;
+        }
+        let missing = u128::try_from(target - i128::from(rise.value)).unwrap_or(0);
+        let steps = missing.div_ceil(u128::from(rise.amount));
+        steps
+            .checked_mul(u128::from(rise.per_ms))
+            .and_then(|offset| offset.checked_add(u128::from(rise.observed_at_unix_ms)))
+            .and_then(|at| u64::try_from(at).ok())
+    }
+
     /// SCHED-C1c (register §1.299): the trigger line `T`, the capacity without one. The episode's
     /// rule reads it where SS-2h read the cap: it begins at `r ≥ T` and is spent at `r ≤ S`,
     /// `r < T`.
@@ -543,6 +610,13 @@ impl Lines {
     /// Whether `reading` is spent down: at or below the stop line and below the trigger line.
     fn spent(&self, reading: i128) -> bool {
         reading <= i128::from(self.stop) && reading < i128::from(self.trigger())
+    }
+
+    /// LF-1 (register §1.509): the largest reading [`Self::spent`] reads as spent: the stop line,
+    /// or one below the trigger line when the stop line is the trigger line (the lines read hold
+    /// `H < S ≤ T`, so `T ≥ 1`).
+    fn spent_at(&self) -> u64 {
+        self.stop.min(self.trigger().saturating_sub(1))
     }
 
     /// SCHED-C1c: the room a run has from the cap above the hard line, `cap − H`.
@@ -575,6 +649,10 @@ enum LinesProblem {
 /// (module doc). `ranked` are the gate's candidates and `known` their judgements, aligned; the
 /// answer is aligned with them. Reasons for the pools' consumers that are no candidates are added
 /// to `work`; `memory` is updated.
+///
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): a candidate held with `capped_cap_unknown`
+/// because its pool, read from rows of a list, has no amount after the runs left it unread waits on
+/// that list (`waits`, not due), so a capped sweep of such a pool owes its list one reading.
 pub(super) fn plan(
     context: &PlacementContext<'_>,
     facts: &EvaluationFacts,
@@ -582,6 +660,7 @@ pub(super) fn plan(
     known: &[Option<Known<'_>>],
     work: &mut [TaskWork],
     memory: &mut CappedMemory,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<Disposition>> {
     let mut decided = (0..ranked.len())
         .map(|_| Decided::default())
@@ -627,6 +706,9 @@ pub(super) fn plan(
                 continue;
             }
             considered.insert(key.clone());
+            // #455 B1 ruling 9 (register §1.518): only a regenerating pool has a "when" its lines
+            // choose; one that does not regenerate lets a goal term count below its trigger line.
+            let regenerates = matches!(pool.projection, PoolProjection::Regenerating(_));
             // SCHED-C1f1 (register §1.303 SC1F-4): a hold of a candidate whose consumption of the
             // pool is read from a fact names that consumption and where it comes from.
             let for_task = |task_id: &str, reason: DecisionReason| {
@@ -655,13 +737,26 @@ pub(super) fn plan(
                     ..
                 }) if memory.episodes.contains_key(&key) => {
                     let hold = unknown_lines_reason(&pool.id, fact_key.as_deref(), unknown_reason);
+                    let list = waited_list(context, pool, fact_key.as_deref());
                     for (&task_id, (index, _, _)) in &candidates {
                         decided[*index].held(for_task(task_id, hold.clone()));
+                        if let Some(list) = list {
+                            waits.note(&instance.instance_id, list, task_id, false);
+                        }
                     }
                     continue;
                 }
                 Err(problem) => {
                     memory.episodes.remove(&key);
+                    // #455 RR3e fix round 1 (ruling 4): the list the written lines' hold waits on.
+                    let list = match &problem {
+                        LinesProblem::Unknown {
+                            written: true,
+                            fact_key,
+                            ..
+                        } => waited_list(context, pool, fact_key.as_deref()),
+                        LinesProblem::Unknown { .. } | LinesProblem::Invalid { .. } => None,
+                    };
                     let hold = match problem {
                         LinesProblem::Unknown { written: false, .. } => None,
                         LinesProblem::Unknown {
@@ -686,9 +781,15 @@ pub(super) fn plan(
                             source,
                         )),
                     };
-                    if let Some(hold) = hold {
-                        for (&task_id, (index, _, _)) in &candidates {
+                    for (&task_id, (index, _, _)) in &candidates {
+                        // #455 B1 ruling 9: with no episode under way, a regenerating pool whose
+                        // lines give no value counts as below its trigger line.
+                        decided[*index].below_trigger |= regenerates;
+                        if let Some(hold) = &hold {
                             decided[*index].normal_hold(&for_task(task_id, hold.clone()));
+                        }
+                        if let Some(list) = list {
+                            waits.note(&instance.instance_id, list, task_id, false);
                         }
                     }
                     continue;
@@ -721,8 +822,27 @@ pub(super) fn plan(
             let Some(view) = in_round else {
                 // Below the cap (SCHED-C1c: the trigger line), or the episode ended: the hard line
                 // holds a run that would cross it (SCHED-C1f1: by its consumption in effect, which
-                // its judgement read).
+                // its judgement read). #455 B1 ruling 9 (register §1.518): below the trigger line of
+                // a regenerating pool (its capacity without a written one), the gate judges whether
+                // a candidate may spend without its goal terms.
+                let below_trigger = regenerates && !lines.at_trigger();
+                // #503 WAKE (register §1.549): on an asleep instance, when the pool reaches its
+                // trigger line, from what these lines were read from; nothing on any other.
+                let trigger_at = lines
+                    .trigger_at()
+                    .filter(|_| below_trigger && context.asleep.contains(&instance.instance_id))
+                    .map(|unix_ms| TriggerAt {
+                        unix_ms,
+                        pool_id: pool.id.clone(),
+                        reading: record_integer(lines.reading),
+                        trigger: lines.trigger(),
+                        source: lines.source,
+                    });
                 for (&task_id, (index, _, term)) in &candidates {
+                    decided[*index].below_trigger |= below_trigger;
+                    if let Some(at) = &trigger_at {
+                        decided[*index].reaches(at);
+                    }
                     let after = lines.reading - i128::from(units(term.consumed_milli)?);
                     if after < i128::from(lines.hard) {
                         decided[*index].normal_hold(&for_task(
@@ -805,12 +925,17 @@ pub(super) fn settle(
 }
 
 /// What the pools decided for one candidate so far: the first capped hold, the first hard-line
-/// hold and the first capped slot, each in pool order.
+/// hold and the first capped slot, each in pool order; #455 B1 ruling 9: whether a regenerating
+/// pool it consumes is below its trigger line, with no episode under way.
 #[derive(Default)]
 struct Decided {
     held: Option<DecisionReason>,
     hold: Option<DecisionReason>,
     member: Option<(KnownBenefit, CappedSlot)>,
+    below_trigger: bool,
+    /// #503 WAKE (register §1.549): on an asleep instance, the earliest time a regenerating pool it
+    /// consumes whose lines read reaches its trigger line, with no episode under way.
+    trigger_at: Option<TriggerAt>,
 }
 
 impl Decided {
@@ -826,7 +951,20 @@ impl Decided {
         }
     }
 
+    /// #503 WAKE: keeps the earlier of the trigger times, the first in pool order on a tie.
+    fn reaches(&mut self, at: &TriggerAt) {
+        if self
+            .trigger_at
+            .as_ref()
+            .is_none_or(|known| at.unix_ms < known.unix_ms)
+        {
+            self.trigger_at = Some(at.clone());
+        }
+    }
+
     fn disposition(self) -> Disposition {
+        let below_trigger = self.below_trigger;
+        let trigger_at = self.trigger_at;
         match (self.held, self.hold, self.member) {
             (Some(held), _, _) => Disposition::Held(held),
             (None, Some(hold), Some(_)) => Disposition::Held(hold),
@@ -834,7 +972,11 @@ impl Decided {
                 benefit,
                 slot: Box::new(slot),
             },
-            (None, hold, None) => Disposition::Normal { hold },
+            (None, hold, None) => Disposition::Normal {
+                hold,
+                below_trigger,
+                trigger_at,
+            },
         }
     }
 }
@@ -886,10 +1028,68 @@ fn member_amounts(
         .collect()
 }
 
-/// `⌈C/1000⌉`, the whole units a consumption in thousandths reads.
-fn units(consumed_milli: u128) -> PolicyEvaluationResult<u64> {
+/// `⌈C/1000⌉`, the whole units a consumption in thousandths reads. #455 SL3 (register §1.559):
+/// the benefit gate counts a consumption a pool's line presses by it too, as the hard line's check
+/// counts one.
+pub(super) fn units(consumed_milli: u128) -> PolicyEvaluationResult<u64> {
     u64::try_from(consumed_milli.div_ceil(1_000))
         .map_err(|_| PolicyEvaluationError::overflow("a consumption exceeds the integer range"))
+}
+
+/// #455 SL3 (register §1.559): a pool's amount at the evaluation as [`pool_amount`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PoolAmount {
+    /// The pool's value in the evaluation's pool values, projected to the evaluation's time.
+    projected: u64,
+    /// The consumption that value does not show yet.
+    unshown: i128,
+}
+
+impl PoolAmount {
+    /// `r`: the projected value less the consumption it does not show yet; negative when that
+    /// consumption exceeds it.
+    pub(super) fn reading(self) -> i128 {
+        i128::from(self.projected) - self.unshown
+    }
+}
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "Pool lines", "At each
+/// evaluation"; "A pool whose spending a line governs"): the amount of `pool` on `instance` at the
+/// evaluation as the pools' lines read it, from its value `value` in the evaluation's pool values:
+/// that value projected to the evaluation's time, less the consumption the reading does not show
+/// yet (every task dispatched on the instance at or after the reading's observation, the reserve
+/// gate's step 3; SCHED-C1f1: each by its own amount in effect on the instance). `None` when the
+/// value cannot be projected. The one place it is computed: [`lines`] reads it, and so does the
+/// benefit gate where a pool's line presses its spenders (`super::benefit`).
+pub(super) fn pool_amount(
+    context: &PlacementContext<'_>,
+    facts: &EvaluationFacts,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    value: &PoolReading<'_>,
+) -> PolicyEvaluationResult<Option<PoolAmount>> {
+    let Ok(projected) = project_pool_value(pool, value.bound, value.snapshot, context.time.unix_ms)
+    else {
+        return Ok(None);
+    };
+    let mut unshown = 0_i128;
+    for state in &facts.tasks {
+        if state.instance_id != instance.instance_id
+            || state
+                .last_dispatched_unix_ms
+                .is_none_or(|dispatched| dispatched < value.snapshot.observed_at_unix_ms)
+        {
+            continue;
+        }
+        if let Some((_, task)) = context.tasks.get(state.task_id.as_str()) {
+            unshown += i128::from(crate::resource_targets::consumption(
+                task,
+                &pool.id,
+                context.amounts.on(&instance.instance_id),
+            )?);
+        }
+    }
+    Ok(Some(PoolAmount { projected, unshown }))
 }
 
 /// The lines of `pool` on `instance` at the evaluation (module doc), or why they cannot be kept.
@@ -935,41 +1135,42 @@ fn lines(
         {
             return Ok(Err(unknown(Some(reference.fact_key.clone()), Some(reason))));
         }
+        // #455 P2 (register §1.505): a pool read from rows of a list names its list's key. The
+        // reason is the one the evaluation's pool values give (#477 LF-1: `fact_stale` after a
+        // run handed a `run_cap`).
         return Ok(Err(match &pool.observation {
-            ObservationRef::Fact { fact_key } => unknown(
-                Some(fact_key.clone()),
-                live_pool_unknown_reason(pool, fact_key, facts, context.time),
-            ),
+            ObservationRef::Fact { fact_key } | ObservationRef::ListRows { fact_key, .. } => {
+                unknown(
+                    Some(fact_key.clone()),
+                    context
+                        .pool_values
+                        .unknown_reason(pool, facts, context.time),
+                )
+            }
             ObservationRef::Outcome { .. } => unknown(None, None),
         }));
     };
-    let Ok(projected) =
-        project_pool_value(pool, reading.bound, reading.snapshot, context.time.unix_ms)
-    else {
+    // #455 SL3 (register §1.559): the projected amount less the consumption the reading does not
+    // show yet, computed in the one place the benefit gate's pressing below a line reads it too.
+    let Some(holding) = pool_amount(context, facts, instance, pool, reading)? else {
         return Ok(Err(unknown(None, None)));
     };
     let capacity = reading.bound.capacity();
-    // The consumption the reading does not show yet: every task dispatched on the instance at or
-    // after the reading's observation (the reserve gate's step 3); SCHED-C1f1: each by its own
-    // amount in effect on the instance.
-    let mut unshown = 0_i128;
-    for state in &facts.tasks {
-        if state.instance_id != instance.instance_id
-            || state
-                .last_dispatched_unix_ms
-                .is_none_or(|dispatched| dispatched < reading.snapshot.observed_at_unix_ms)
-        {
-            continue;
+    // #503 WAKE (register §1.549): what the reading is projected from, at this same read, for the
+    // time it reaches the trigger line ([`Lines::trigger_at`]).
+    let rise = match &pool.projection {
+        PoolProjection::Regenerating(projection) if reading.snapshot.value <= capacity => {
+            Some(Rise {
+                value: reading.snapshot.value,
+                observed_at_unix_ms: reading.snapshot.observed_at_unix_ms,
+                amount: projection.amount,
+                per_ms: projection.per_ms,
+                unshown: holding.unshown,
+            })
         }
-        if let Some((_, task)) = context.tasks.get(state.task_id.as_str()) {
-            unshown += i128::from(crate::resource_targets::consumption(
-                task,
-                &pool.id,
-                context.amounts.on(&instance.instance_id),
-            )?);
-        }
-    }
-    let reading = i128::from(projected) - unshown;
+        _ => None,
+    };
+    let reading = holding.reading();
     let (stop, hard) = match (stop_line, hard_line) {
         (None, None) => (i128::from(capacity), 0),
         (Some(stop), Some(hard)) => {
@@ -1014,7 +1215,59 @@ fn lines(
             .transpose()
             .map_err(|_| PolicyEvaluationError::overflow("a trigger line"))?,
         source,
+        rise,
     }))
+}
+
+/// LF-1 (register §1.509; `contracts/scheduling/README.md`, "Pool lines", "Capped spending
+/// order"; `contracts/remedies.md`, section 4, "Spend values"): the lines of `pool` on `instance`
+/// as the spend values of a judged candidate of `task` read them, when they take part: the pool
+/// has a declared valuation and covers the instance, `task` is one of its consumers (it declares a
+/// consumption of the pool above 0, as [`consumers`] reads it), and its lines in effect there are
+/// written (the instance's own set, else the catalog's: [`lines`]), not the defaults. `head`: the
+/// candidate is of the pool's capped block, whose candidate the order dispatches with
+/// `capped_spend`. `None` when they take no part; [`LineView::Unknown`] while a value they read
+/// gives none or the lines read break their rules (the lines' gate holds the candidate then).
+pub(super) fn line_view(
+    context: &PlacementContext<'_>,
+    facts: &EvaluationFacts,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    task: &TaskSpec,
+    head: bool,
+) -> PolicyEvaluationResult<Option<LineView>> {
+    if pool.declared_valuation().is_none()
+        || !scope_matches_instance(&pool.scope, instance)
+        || crate::resource_targets::consumption_milli(task, &pool.id, Amounts::Declared)? == 0
+    {
+        return Ok(None);
+    }
+    let lines = match lines(context, facts, instance, pool)? {
+        Ok(Lines {
+            source: LinesSource::Defaults,
+            ..
+        })
+        | Err(
+            LinesProblem::Unknown { written: false, .. }
+            | LinesProblem::Invalid {
+                source: LinesSource::Defaults,
+                ..
+            },
+        ) => return Ok(None),
+        Ok(lines) => lines,
+        Err(_) => return Ok(Some(LineView::Unknown)),
+    };
+    Ok(Some(LineView::Known(PoolLines {
+        // The lines' gate's own reading, at least 0: the cap and the gate read one number.
+        reading: u64::try_from(lines.reading.max(0)).unwrap_or(u64::MAX),
+        consumes: crate::resource_targets::consumption(
+            task,
+            &pool.id,
+            context.amounts.on(&instance.instance_id),
+        )?,
+        hard_line: lines.hard,
+        spent_at: head.then_some(lines.spent_at()),
+    })))
 }
 
 /// One line's value: a constant itself; a reference the integer its fact of the pool's scope
@@ -1265,7 +1518,8 @@ fn start_round(
     // Listed: its value without the pool's cost is above that value's rounding bound; from the
     // second round, not limited. Never by its cost. SCHED-C1a (register §1.299): for a task with
     // a fixed value `V` the benefit gate's `S` starts at `V`, so this value is `V` less the cost
-    // of the other pools it consumes, and its bound their terms alone.
+    // of the other pools it consumes, and its bound their terms alone; #455 B1 (register §1.518):
+    // plus its goal terms, with their share of the bound.
     let mut listed = Vec::new();
     for (task_id, (_, known, term)) in candidates {
         if number > 1 && known.task.is_benefit_limited() {
@@ -1657,6 +1911,17 @@ fn hard_line_reason(pool_id: &str, lines: Lines, after: i128) -> DecisionReason 
             lines.source.as_str()
         ),
     )
+}
+
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): the list a `capped_cap_unknown` hold of
+/// `pool` waits on: the one the pool is read from rows of, when the key whose value the lines miss
+/// (`fact_key`) is that list's and the runs left the pool unread; `None` otherwise.
+fn waited_list<'p>(
+    context: &PlacementContext<'_>,
+    pool: &'p PoolSpec,
+    fact_key: Option<&str>,
+) -> Option<&'p str> {
+    unread_list(pool, context.pool_values).filter(|list| fact_key == Some(*list))
 }
 
 /// `pool_line_held` `capped_cap_unknown`.

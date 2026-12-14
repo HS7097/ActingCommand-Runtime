@@ -53,6 +53,10 @@ actingcommand_contract::outcome_codes! {
         OcrFieldsDictionaryHashMismatch => "ocr_fields_dictionary_hash_mismatch": error / declaration_error,
         OcrModeSchemaMismatch => "ocr_mode_schema_mismatch": error / declaration_error,
         OcrFieldsOutcomeMissing => "ocr_fields_outcome_missing": error / declaration_error,
+        // Workflow #392 DA-V (since 0.12.138): a file below the package's `template_variants/`
+        // breaks a rule of template variants (keys `template_variant_problem`, `path`,
+        // `template_variant`).
+        PackageTemplateVariantInvalid => "package_template_variant_invalid": error / declaration_error,
     }
 }
 
@@ -65,5 +69,19 @@ actingcommand_contract::outcome_vocabulary! {
         /// An array whose every element is an array: a page rule's `any_of`, a list of groups of
         /// target ids.
         ArrayOfArrays => "array_of_arrays",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Which rule of template variants a file below a package's `template_variants/` breaks
+    /// (vocabulary `template_variant_problem`, Workflow #392 DA-V): the value of
+    /// `package_template_variant_invalid`.
+    pub enum TemplateVariantProblem: "template_variant_problem" {
+        /// The directory below `template_variants/` is no variant name.
+        NameInvalid => "name_invalid",
+        /// The file stands for no template of the package.
+        ShadowsNothing => "shadows_nothing",
+        /// The image's width or height differs from its template's.
+        SizeDiffers => "size_differs",
     }
 }

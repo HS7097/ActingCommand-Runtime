@@ -33,16 +33,37 @@
 //! type, a list that repeats or drops a key), a value that is not `<name>=<json>`, a name given
 //! twice and `--variable` without `--select` are refused with `validation_failed` naming
 //! `--variable`, never ignored.
+//!
+//! Workflow #455 TK-1 (register §1.532; `contracts/package-variables.md`, "A variable a rule
+//! gives"): the whole replay takes `--variable <name>=<json>` too, with the same parser and the
+//! same refusals ([`given_variable_values`], the kernel's `given_variable_values`, one function for
+//! the scan replay, the whole replay and `package dry-run`); `--variable` without `--select` is
+//! no longer `conflicting`. A run that holds no value of a variable its package declares only a
+//! rule gives (it has no default) ends refused with `contained_task_variable_value_missing`
+//! before its first capture (`replay_run_refused`, `replay_scan_refused`). Without `--variable`
+//! the whole replay reads what it read before, byte for byte.
+//!
+//! The coordinator's rulings of 12-08, A1 to A3: `--facts` is the answer `facts --instance` and
+//! `ac_facts` give, whose `snapshot` is the instance's view (`InstanceFactView`), and nothing else.
+//! The replay builds from that view the snapshot a select step evaluates (`read_facts`): its
+//! context the view's alias, server and game; its id `snapshot:replay:` and the SHA-256 of the
+//! file; its ledger position the offline one. A view that binds no server and no game is refused
+//! `replay_facts_invalid`, never completed from the package's; the report `facts` names the
+//! instance's alias.
 
 use super::codes::ActinglabCode;
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Detail;
-use actingcommand_contract::{ContainedTaskRequest, InstanceFactSnapshot, ScanCoverageState};
+use actingcommand_contract::{
+    ContainedTaskRequest, InstanceFactContext, InstanceFactSnapshot, InstanceFactView,
+    ScanCoverageState,
+};
 use actingcommand_lab::{
-    ExternallyVerifiedBundle, GivenParameterProblem, GivenVariableProblem, OfflineReplayEnd,
-    OfflineReplayError, OfflineReplayFacts, PreparedContainedTask, ScanDeclaration,
-    replay_contained_task_with_tables, replay_scan_with_tables,
+    ExternallyVerifiedBundle, GivenParameterProblem, GivenVariableProblem, LabOcr,
+    OFFLINE_SNAPSHOT_POSITION, OfflineReplayEnd, OfflineReplayError, OfflineReplayFacts,
+    PreparedContainedTask, ScanDeclaration, replay_contained_task_with_tables,
+    replay_scan_with_tables,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,6 +77,9 @@ const REPLAY_INSTANCE: &str = "offline.replay";
 /// A Runtime answers one instance's facts within one 1 MiB IPC frame; a saved answer stays well
 /// inside this bound.
 const MAX_FACTS_BYTES: u64 = 4 * 1024 * 1024;
+/// The coordinator's rulings of 12-08, A1: the id of the snapshot built from a `--facts` file is
+/// this prefix and the SHA-256 of the file's bytes, since the instance's view names none.
+const REPLAY_FACTS_SNAPSHOT_PREFIX: &str = "snapshot:replay:";
 /// A scan declaration is a few hundred bytes; a saved one stays well inside this bound.
 const MAX_SCAN_BYTES: u64 = 1024 * 1024;
 /// Workflow #434 LAB-5B2: the flags `replay` takes.
@@ -96,6 +120,11 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
         );
     }
     let task = admit(&args.package)?;
+    // Workflow #455 TK-1: the package's parameters and variables at their defaults, each
+    // `--variable` replacing its variable's, judged before any frame is read.
+    let parameters = task
+        .default_run_parameters()
+        .with_variables(given_variable_values(&task, &args.variables, "replay")?);
     // Workflow #406 T4: the run draws its points as the Runtime draws a run's, from the seed
     // (`--seed`, else 0) with the touch keys of the root configuration; the dry run's reported
     // seed repeats its points.
@@ -108,17 +137,15 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
         &task,
         replay_instant(&facts),
     )?;
-    let result =
-        replay_contained_task_with_tables(&task, frames, facts, draw, tables).map_err(|error| {
-            match error {
-                OfflineReplayError::Frames(error) => error,
-                OfflineReplayError::Invariant(error) => CliError::new(
-                    ErrorKind::UsageValidation,
-                    error.code().as_str(),
-                    error.to_string(),
-                    &[],
-                ),
-            }
+    let result = replay_contained_task_with_tables(&task, frames, facts, draw, tables, parameters)
+        .map_err(|error| match error {
+            OfflineReplayError::Frames(error) => error,
+            OfflineReplayError::Invariant(error) => CliError::new(
+                ErrorKind::UsageValidation,
+                error.code().as_str(),
+                error.to_string(),
+                &[],
+            ),
         })?;
     let mut payload = serde_json::to_value(&result)
         .map_err(|error| CliError::device(format!("failed to encode the replay: {error}")))?;
@@ -128,7 +155,7 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
     payload["production_global_ledger_written"] = json!(false);
     match &result.end {
         OfflineReplayEnd::Completed { .. } => Ok(payload),
-        OfflineReplayEnd::Refused { outcome } => Err(CliError::new(
+        OfflineReplayEnd::Refused { outcome, .. } => Err(CliError::new(
             ErrorKind::UsageValidation,
             ActinglabCode::ReplayRunRefused.as_str(),
             format!(
@@ -151,8 +178,8 @@ struct ReplayArgs {
     select: Option<ScanSelect>,
     /// #411 Lab RP: the `--parameter <name>=<value>` given, in order (read only with `select`).
     parameters: Vec<(String, String)>,
-    /// Workflow #463 V2: the `--variable <name>=<json>` given, in order (read only with
-    /// `select`).
+    /// Workflow #463 V2: the `--variable <name>=<json>` given, in order (Workflow #455 TK-1: read
+    /// by the scan replay and by the whole replay).
     variables: Vec<(String, Value)>,
     /// Workflow #406 T4: the whole replay's seed (`--seed`), 0 without it; read only without
     /// `select`.
@@ -189,27 +216,7 @@ enum ScanReplayStatus {
 impl ReplayArgs {
     fn parse(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Self> {
         flags.expect_positionals("replay", 0)?;
-        if global.run_root.is_some()
-            || global.instance.is_some()
-            || global.instances.is_some()
-            || global.profile.is_some()
-            || global.resource_root.is_some()
-            || global.dry_run
-            || global.verbose
-            || global.quiet
-            || global.game.is_some()
-            || global.server.is_some()
-            || global.runtime_endpoint.is_some()
-            || global.capture_backend.is_some()
-            || global.touch_backend.is_some()
-        {
-            return Err(CliError::new(
-                ErrorKind::UsageValidation,
-                "offline_device_scope_forbidden",
-                "replay accepts no global Runtime, device, selector, backend, resource, or execution flags",
-                &[],
-            ));
-        }
+        offline_scope_only(global, "replay")?;
         if let Some(name) = flags
             .flags
             .keys()
@@ -239,13 +246,8 @@ impl ReplayArgs {
                 "replay reads --parameter only with --select <operation> and --scan <file>",
             ));
         }
-        let variables = given_variables(flags)?;
-        if select.is_none() && !variables.is_empty() {
-            return Err(variable_refusal(
-                "conflicting",
-                "replay reads --variable only with --select <operation> and --scan <file>",
-            ));
-        }
+        // Workflow #455 TK-1: the whole replay reads `--variable` too.
+        let variables = given_variables(flags, "replay")?;
         // Workflow #406 T4: the whole replay draws from `--seed`; a scan replay does not read it.
         let seed = crate::lab_draw::seed_flag(flags)?;
         if select.is_some() && seed.is_some() {
@@ -269,39 +271,47 @@ impl ReplayArgs {
     }
 }
 
+/// The refusal of an offline command `command` that reads files only (`replay`; Workflow #503
+/// LIST-A3: `package list-check`) given one of actinglab's global Runtime, device, selector,
+/// backend, resource or execution flags: `offline_device_scope_forbidden`, before anything is read.
+pub(crate) fn offline_scope_only(global: &GlobalOptions, command: &str) -> CliOutcome<()> {
+    if global.run_root.is_some()
+        || global.instance.is_some()
+        || global.instances.is_some()
+        || global.profile.is_some()
+        || global.resource_root.is_some()
+        || global.dry_run
+        || global.verbose
+        || global.quiet
+        || global.game.is_some()
+        || global.server.is_some()
+        || global.runtime_endpoint.is_some()
+        || global.capture_backend.is_some()
+        || global.touch_backend.is_some()
+    {
+        return Err(CliError::new(
+            ErrorKind::UsageValidation,
+            "offline_device_scope_forbidden",
+            format!(
+                "{command} accepts no global Runtime, device, selector, backend, resource, or execution flags"
+            ),
+            &[],
+        ));
+    }
+    Ok(())
+}
+
 /// Workflow #463 V2: the `--variable <name>=<json>` values as given, before anything is read, one
 /// flag per distinct name: a flag without its value is `value_missing`, a value that is not
 /// `<name>=<json>` (no `=`, an empty name, or a right side that is no JSON) is `not_recognised`,
-/// and a name given twice is `repeated`, as `--parameter`'s.
-fn given_variables(flags: &FlagArgs) -> CliOutcome<Vec<(String, Value)>> {
-    let mut given: Vec<(String, Value)> = Vec::new();
-    for text in flags.values("--variable") {
-        if text == "true" || text.trim().is_empty() {
-            return Err(variable_refusal(
-                "value_missing",
-                "replay takes --variable <name>=<json>",
-            ));
-        }
-        let Some((name, value)) = text.split_once('=').and_then(|(name, json)| {
-            let value = serde_json::from_str::<Value>(json).ok()?;
-            (!name.is_empty()).then_some((name, value))
-        }) else {
-            return Err(variable_refusal(
-                "not_recognised",
-                format!("--variable {text} is not <name>=<json>"),
-            ));
-        };
-        if given.iter().any(|(given, _)| given == name) {
-            return Err(variable_refusal(
-                "repeated",
-                format!(
-                    "replay takes --variable {name} once; a repeated variable is refused, never last-wins"
-                ),
-            ));
-        }
-        given.push((name.to_owned(), value));
-    }
-    Ok(given)
+/// and a name given twice is `repeated`, as `--parameter`'s. Workflow #463 S3-10 fix round 2: the
+/// one parser of `--variable`, which `standard-pack trial` calls too; `command` is the command its
+/// messages name. Workflow #463 S3-9: the parser itself is `lab_ops::core_ops::parse_variables`,
+/// which `run start` reads its `--variable` with too; here its refusal is this command line's.
+pub(crate) fn given_variables(flags: &FlagArgs, command: &str) -> CliOutcome<Vec<(String, Value)>> {
+    let texts = flags.values("--variable");
+    actingcommand_lab_ops::core_ops::parse_variables(command, texts.iter().map(String::as_str))
+        .map_err(|refusal| variable_refusal(refusal.problem.as_str(), refusal.message))
 }
 
 /// Workflow #463 V2: a refused `--variable`, as [`parameter_refusal`] refuses `--parameter`:
@@ -491,24 +501,7 @@ fn given_scan_parameters(
     task: &PreparedContainedTask,
     given: &GivenValues<'_>,
 ) -> CliOutcome<actingcommand_lab::RunParameters> {
-    let variable_values = task
-        .given_variable_values(given.variables)
-        .map_err(|refusal| {
-            let name = &refusal.name;
-            match refusal.problem {
-                GivenVariableProblem::Undeclared => variable_refusal(
-                    "not_recognised",
-                    format!("the package declares no variable {name}"),
-                ),
-                GivenVariableProblem::Unfit => variable_refusal(
-                    "not_recognised",
-                    format!("the value given for {name} is not one its declaration takes as given"),
-                ),
-                GivenVariableProblem::Repeated => {
-                    variable_refusal("repeated", format!("replay takes --variable {name} once"))
-                }
-            }
-        })?;
+    let variable_values = given_variable_values(task, given.variables, "replay")?;
     let run_parameters = task
         .given_run_parameters(given.parameters)
         .map_err(|refusal| {
@@ -528,6 +521,39 @@ fn given_scan_parameters(
             }
         })?;
     Ok(run_parameters.with_variables(variable_values))
+}
+
+/// Workflow #455 TK-1 (register §1.532): the variables an offline run of `task` reads, each at its
+/// declared default and each of `variables` (`--variable`, as [`given_variables`] read them)
+/// replacing its own, by the kernel's one function (`given_variable_values`, the value judged
+/// whole): the one reading of `--variable` of the scan replay, the whole replay and `package
+/// dry-run` (`command` the command its messages name). A variable the package does not declare,
+/// a value its declaration does not take as given and a name given twice are `validation_failed`
+/// naming `--variable` (`not_recognised`, `repeated`), before any frame is read. A variable only a
+/// rule gives that is not given is not among the values: the run is then refused with
+/// `contained_task_variable_value_missing` before its first capture.
+pub(crate) fn given_variable_values(
+    task: &PreparedContainedTask,
+    variables: &[(String, Value)],
+    command: &str,
+) -> CliOutcome<Vec<(String, actingcommand_contract::FactValue)>> {
+    task.given_variable_values(variables).map_err(|refusal| {
+        let name = &refusal.name;
+        match refusal.problem {
+            GivenVariableProblem::Undeclared => variable_refusal(
+                "not_recognised",
+                format!("the package declares no variable {name}"),
+            ),
+            GivenVariableProblem::Unfit => variable_refusal(
+                "not_recognised",
+                format!("the value given for {name} is not one its declaration takes as given"),
+            ),
+            GivenVariableProblem::Repeated => variable_refusal(
+                "repeated",
+                format!("{command} takes --variable {name} once"),
+            ),
+        }
+    })
 }
 
 /// The `--scan` file: one scan declaration of a select step (selector model S0 v2.1 §2.1), as
@@ -578,8 +604,9 @@ fn process_now() -> CliOutcome<u64> {
         })
 }
 
-/// The frames of `directory`: every entry, each a PNG file, in file-name order.
-fn frame_paths(directory: &Path) -> CliOutcome<Vec<PathBuf>> {
+/// The frames of `directory`: every entry, each a PNG file, in file-name order. Workflow #503
+/// LIST-A3: `package list-check` takes its frames by this one reading too.
+pub(crate) fn frame_paths(directory: &Path) -> CliOutcome<Vec<PathBuf>> {
     let unreadable = |error: std::io::Error| {
         CliError::new(
             ErrorKind::UsageValidation,
@@ -636,6 +663,13 @@ fn replay_instant(facts: &OfflineReplayFacts) -> u64 {
 /// The package at `package`, read by its path (Workflow #336 option 丙: no reference is given
 /// or compared) with the Runtime's OCR provider when actinglab has one.
 fn admit(package: &Path) -> CliOutcome<PreparedContainedTask> {
+    admit_with(package, crate::offline_ocr::lab_ocr())
+}
+
+/// Workflow #503 LIST-A3: [`admit`] with the OCR provider `ocr`, the one recognition set-up of the
+/// replay and of `package list-check` (the process's provider, or a test's scripted one): a pack
+/// that declares an OCR target is refused `lab_ocr_unavailable` when `ocr` reads no text.
+pub(crate) fn admit_with(package: &Path, ocr: &LabOcr) -> CliOutcome<PreparedContainedTask> {
     let package = if package.is_absolute() {
         package.to_path_buf()
     } else {
@@ -652,11 +686,11 @@ fn admit(package: &Path) -> CliOutcome<PreparedContainedTask> {
         REPLAY_INSTANCE,
         &package,
         false,
-        crate::offline_ocr::lab_ocr().provider(),
+        ocr.provider(),
         deadline,
     )
     .map_err(|error| CliError::package_invalid(error.to_string()))?;
-    crate::offline_ocr::require_package(&bundle)?;
+    crate::offline_ocr::require_package(&bundle, ocr)?;
     PreparedContainedTask::from_bundle(bundle).map_err(|error| {
         CliError::package_invalid(format!(
             "{}: {}",
@@ -668,18 +702,24 @@ fn admit(package: &Path) -> CliOutcome<PreparedContainedTask> {
 
 /// One instance's facts as a Runtime answers them: the result of `actingctl facts --instance`
 /// (the members of its line; the line's `outcome` is not read) or of MCP `ac_facts` with scope
-/// `instance`.
+/// `instance`. The coordinator's rulings of 12-08, A1: `snapshot` is the instance's view as the
+/// Lab's `facts` encodes it (`InstanceFactView`); an answer of another shape is refused.
 #[derive(Deserialize)]
 struct InstanceFactsAnswer {
     scope: String,
     read_at_unix_ms: u64,
-    snapshot: InstanceFactSnapshot,
+    snapshot: InstanceFactView,
     records_total: u64,
     records_kept: u64,
 }
 
 /// The `--facts` snapshot, evaluated at the instant the Runtime read it. An answer read with a
-/// key prefix is refused: it leaves out records a select step may read.
+/// key prefix is refused: it leaves out records a select step may read. The coordinator's rulings
+/// of 12-08, A1 and A2: the answer's view, valid, is read into the snapshot a select step
+/// evaluates: its context the view's alias, server and game, its id
+/// [`REPLAY_FACTS_SNAPSHOT_PREFIX`] and the SHA-256 of the file's bytes, its ledger position the
+/// offline one (the view names neither). A view that binds no server and no game is refused: a
+/// select step compares both with its package's, and neither is taken from the package.
 fn read_facts(path: &Path) -> CliOutcome<OfflineReplayFacts> {
     let unreadable = |error: std::io::Error| {
         CliError::new(
@@ -727,14 +767,43 @@ fn read_facts(path: &Path) -> CliOutcome<OfflineReplayFacts> {
         .snapshot
         .validate()
         .map_err(|error| invalid(format!("the snapshot is invalid: {error}")))?;
+    let InstanceFactView {
+        instance_alias,
+        server_id,
+        game_id,
+        records,
+    } = answer.snapshot;
+    let (Some(server_id), Some(game_id)) = (server_id, game_id) else {
+        return Err(invalid(format!(
+            "the view of {instance_alias} binds no server and no game, which a select step \
+             compares with its package's"
+        )));
+    };
+    let snapshot = InstanceFactSnapshot {
+        snapshot_id: format!(
+            "{REPLAY_FACTS_SNAPSHOT_PREFIX}{}",
+            super::sha256::hex_sha256(&bytes)
+        ),
+        ledger_position: OFFLINE_SNAPSHOT_POSITION,
+        context: InstanceFactContext {
+            instance_id: instance_alias,
+            server_id,
+            game_id,
+        },
+        records,
+    };
+    snapshot
+        .validate()
+        .map_err(|error| invalid(format!("the snapshot is invalid: {error}")))?;
     Ok(OfflineReplayFacts::Snapshot {
-        snapshot: answer.snapshot,
+        snapshot,
         read_at_unix_ms: answer.read_at_unix_ms,
     })
 }
 
 /// What the replay evaluated a select step with: the given snapshot and the instant it was
-/// read, or the empty snapshot and the replay's own instant.
+/// read, or the empty snapshot and the replay's own instant. The coordinator's rulings of 12-08,
+/// A3: the given snapshot is named by the instance whose view it was read from.
 fn facts_report(facts: &OfflineReplayFacts) -> Value {
     match facts {
         OfflineReplayFacts::Empty { now_unix_ms } => {
@@ -745,7 +814,7 @@ fn facts_report(facts: &OfflineReplayFacts) -> Value {
             read_at_unix_ms,
         } => json!({
             "source": "snapshot",
-            "snapshot_id": snapshot.snapshot_id,
+            "instance_alias": snapshot.context.instance_id,
             "records": snapshot.records.len(),
             "read_at_unix_ms": read_at_unix_ms
         }),

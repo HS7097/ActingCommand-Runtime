@@ -74,6 +74,8 @@ pub(crate) const VENDOR_STDIO_SELFTEST_READS: crate::flag_args::reads::FlagReads
         positionals: &[],
     };
 
+/// FOREIGN-WRITE (fix round 1, X8): both standard slots hold one sink, so both diagnostic lines
+/// come back as `captured.stdout`; the answer names no `stderr_captured`.
 fn run_lab_vendor_stdio_selftest(args: &[String]) -> CliOutcome<Value> {
     FlagArgs::parse_reading(args, &VENDOR_STDIO_SELFTEST_READS)?
         .expect_positionals("lab vendor-stdio-selftest", 0)?;
@@ -82,7 +84,6 @@ fn run_lab_vendor_stdio_selftest(args: &[String]) -> CliOutcome<Value> {
     Ok(json!({
         "status": "ok",
         "stdout_captured": !capture.stdout.is_empty(),
-        "stderr_captured": !capture.stderr.is_empty(),
         "captured": capture
     }))
 }
@@ -237,6 +238,10 @@ pub(super) fn run_package(sub: &str, global: &GlobalOptions, args: &[String]) ->
         "edit" => crate::package_tool::run_edit(global, &flags),
         // Workflow #463 V3: what one package's control declaration declares; a core row.
         "variables" => package_cli::run_variables(&flags),
+        // #463 SEL-F: a select of the package converted to the fixed form from its own files.
+        "fix-select" => crate::package_tool::run_fix_select(global, &flags),
+        // Workflow #503 LIST-A3: a list reading of the package checked over saved frames, offline.
+        "list-check" => crate::list_check_cli::run_list_check(global, &flags),
         _ => Err(CliError::usage(format!("unknown package command: {sub}"))),
     }
 }

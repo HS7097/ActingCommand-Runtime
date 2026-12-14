@@ -4,7 +4,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation, PacingCode, ProbeKind};
 use crate::events::is_sanitization_failure;
 use crate::performance::{
-    PacingBackendRole, PacingSample, PacingSampleSource, rejected_event_outcome,
+    PacingBackendRole, PacingSample, PacingSampleSource, PipelineActivity, rejected_event_outcome,
 };
 use crate::planning::collect_maintenance_evidence;
 use actingcommand_contract::codes::ContractLocation;
@@ -85,7 +85,7 @@ impl HostShared {
         // released before the monitor's lock.
         let measurement = self.performance_measurement()?;
         let instances = self.pacing_instances()?;
-        let (tick, control_observation, pipeline_quiet) = {
+        let (tick, control_observation, pipeline) = {
             let mut performance = lock(&self.performance, HostLocation::SamplePerformance)?;
             let mut tick = if performance.counters_enabled() {
                 // The shadow evaluates first, so this tick's summary carries its views; it acts
@@ -106,30 +106,41 @@ impl HostShared {
             performance.sample_and_record_capacity(&self.ledger, &self.events)?;
             tick.stop_sampling &= !performance.capacity_enabled();
             performance.attach_ledger_sample(&mut tick, &self.ledger)?;
-            let (observation, pipeline_quiet) = if performance.counters_enabled() {
+            let (observation, pipeline) = if performance.counters_enabled() {
                 (
                     performance.control_observation(observed_at_unix_ms)?,
-                    Some(performance.pipeline_quiet(observed_at_unix_ms)?),
+                    Some(performance.pipeline_activity(observed_at_unix_ms)?),
                 )
             } else {
                 (None, None)
             };
-            (tick, observation, pipeline_quiet)
+            (tick, observation, pipeline)
         };
         let PerformanceTick {
             events,
             stop_sampling,
         } = tick;
         self.record_performance_events(&events)?;
-        match (control_observation, pipeline_quiet) {
-            (Some(observation), _) => self.reconcile_performance_control(observation)?,
-            (None, Some(pipeline_quiet)) => {
-                self.reconcile_performance_tick(observed_at_unix_ms, pipeline_quiet)?
+        self.reconcile_tick_control(observed_at_unix_ms, control_observation, pipeline)?;
+        Ok(stop_sampling)
+    }
+
+    /// The controller's step of one performance tick, from what the monitor read at it: its
+    /// observation (a fresh system sample or a fresh score), else what its pipeline samples say.
+    pub(super) fn reconcile_tick_control(
+        &self,
+        observed_at_unix_ms: u64,
+        observation: Option<crate::PerformanceControlObservation>,
+        pipeline: Option<PipelineActivity>,
+    ) -> RuntimeHostResult<()> {
+        match (observation, pipeline) {
+            (Some(observation), _) => self.reconcile_performance_control(observation),
+            (None, Some(pipeline)) => {
+                self.reconcile_performance_tick(observed_at_unix_ms, pipeline)
             }
             // No enabled monitor: the controller has no evidence source.
-            (None, None) => {}
+            (None, None) => Ok(()),
         }
-        Ok(stop_sampling)
     }
 
     /// Called after replay resolution and immediately before authorizing new business. #411
@@ -234,7 +245,7 @@ impl HostShared {
     fn reconcile_performance_tick(
         &self,
         observed_at_unix_ms: u64,
-        pipeline_quiet: bool,
+        pipeline: PipelineActivity,
     ) -> RuntimeHostResult<()> {
         // Only this monitor thread changes control levels (the one production `observe` and
         // `observe_without_evidence` caller), so `raised` read here still holds below. Each
@@ -245,13 +256,17 @@ impl HostShared {
             HostLocation::ReadPerformanceControlRaised,
         )?
         .raised();
-        let mut owned_work = !pipeline_quiet;
-        if raised && !owned_work {
+        let mut owned_work = !pipeline.quiet;
+        // #503 PERF-GATE (since 0.12.133; the coordinator's rulings of 12-05, 10 and 11): a lease
+        // and an admitted dispatch count only beside a pipeline sample within the controller's
+        // `OWNED_WORK_PIPELINE_WINDOW_MS`; a key held without a word (an automatic start waiting
+        // at its start gate, its key renewed) no longer bars this exit once the pipeline is still.
+        if raised && !owned_work && pipeline.recent {
             owned_work = !lock(&self.scheduler, HostLocation::ReadPerformanceOwnedLeases)?
                 .active_instance_ids()
                 .is_empty();
         }
-        if raised && !owned_work {
+        if raised && !owned_work && pipeline.recent {
             owned_work = !lock(self.policy()?, HostLocation::ReadPerformanceWorkloads)?
                 .active_performance_workloads()?
                 .is_empty();
@@ -395,12 +410,19 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 )
             })?;
-            let instance_alias = lock(
+            // #503 PERF-GATE (the coordinator's rulings of 12-05, 2): whether the instance is a
+            // handset, by its registration, read with its alias.
+            let (instance_alias, handset) = lock(
                 &self.registered_instances,
                 HostLocation::ResolvePerformancePipelineInstance,
             )?
             .get(instance_id)
-            .map(|instance| instance.instance_alias.clone())
+            .map(|instance| {
+                (
+                    instance.instance_alias.clone(),
+                    instance.handset_system().is_some(),
+                )
+            })
             .ok_or_else(|| {
                 RuntimeHostError::fatal(
                     HostCode::PerformancePipelineInstanceUnknown,
@@ -426,6 +448,10 @@ impl HostShared {
                 action_id: event.links().action_id().copied(),
                 touch_response_us,
                 capture_acquire_us,
+                // #503 PERF-GATE (ruling 1): a tap as the shadow measurement judges one
+                // (`record_pacing_sample_of`).
+                tap: event.payload().action() == EventAction::InputTap,
+                handset,
             };
             lock(
                 &self.performance,
@@ -787,7 +813,11 @@ pub(super) fn performance_monitor_loop(
         if shared.fatal.is_shutdown_requested() {
             break;
         }
-        let Some(_work) = shared.begin_work()? else {
+        // Workflow #503 SD-1: no tick takes lifecycle work while a shutdown request's settling
+        // window is open; the next tick after its end runs as any other.
+        let Some(_work) =
+            shared.begin_unsettled_work(super::installation::UnsettledWork::PerformanceTick)?
+        else {
             continue;
         };
         let observed_at_unix_ms = unix_ms_now()?;
@@ -798,6 +828,17 @@ pub(super) fn performance_monitor_loop(
                 return Err(error);
             }
         };
+        // #503 MEM-R (register §1.561): relief below the start gate is judged at this sample, the
+        // host's one periodic sample. A failure the Runtime does not survive ends the monitor as
+        // the sample's own does; any other is said in the daemon's log and the next sample goes on.
+        if let Err(error) = shared.relieve_commit_on_sample() {
+            if error.is_fatal() {
+                shared.fatal.mark(error.clone())?;
+                return Err(error);
+            }
+            shared.fatal.report_warning(&error.outcome());
+        }
+        // Workflow #513 A1: `false` only in a test that holds the frame cleaner.
         let retention_enabled = shared.maintain_frame_retention()?;
         // Sealed at most once per RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, whatever the sample interval.
         since_runtime_fact_snapshot = since_runtime_fact_snapshot.saturating_add(sample_interval);
@@ -822,6 +863,55 @@ pub(super) fn performance_monitor_loop(
         }
     }
     Ok(())
+}
+
+/// #503 PERF-GATE-T, tests: on a host whose test holds its performance loop
+/// (`RuntimeHostConfig::with_performance_ticks_held_for_test`), the test appends a pipeline record
+/// through the host's own append, reads the monitor as a tick reads it and takes each tick itself.
+#[cfg(test)]
+impl RuntimeHost {
+    /// One record appended through the host's own append (`append_event_raw`), which hands the
+    /// persisted record to the pipeline monitor (`observe_pipeline_event`) as every producer's
+    /// append does.
+    pub(crate) fn append_pipeline_event_for_test(
+        &self,
+        source: EventSource,
+        module: OriginModule,
+        links: EventLinksDraft,
+        payload: impl Into<actingcommand_contract::EventPayloadDraft>,
+    ) -> RuntimeHostResult<PersistedEvent> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::AppendPipelineEventForTest)?
+            .append_event_raw(
+                EventSeverity::Info,
+                source,
+                module,
+                EventActor::Runtime,
+                links,
+                payload,
+            )
+    }
+
+    /// The monitor's read for the controller at `observed_at_unix_ms` (`control_observation`), as
+    /// a performance tick takes it.
+    pub(crate) fn performance_control_observation_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<Option<crate::PerformanceControlObservation>> {
+        let location =
+            crate::codes::test_spellings::TestLocation::PerformanceControlObservationForTest;
+        lock(&self.shared_ref(location)?.performance, location)?
+            .control_observation(observed_at_unix_ms)
+    }
+
+    /// One performance tick at `observed_at_unix_ms`, the one the monitor's loop takes
+    /// (`sample_performance`): the monitor's reads and the controller's step from them.
+    pub(crate) fn sample_performance_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> RuntimeHostResult<bool> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::SamplePerformanceForTest)?
+            .sample_performance(observed_at_unix_ms)
+    }
 }
 
 /// #422 W1-8 (P29): the reader pool's pages as the performance status shows them, in

@@ -35,6 +35,50 @@ use std::collections::{BTreeMap, BTreeSet};
 /// eight days its windows are searched.
 pub(crate) type IdleHeldBack = BTreeMap<String, Option<u64>>;
 
+/// #484 IDLE-W2 (0.12.75; register §1.488): by instance alias, then task id, the candidates of an
+/// evaluation that a hold of their instance deferred (positions 1 and 2 of the order of the
+/// deferrals: a control gate such as a pause, a claim on its key, a cooldown, a wait for another
+/// member of its device) while a later position would hold them back as well, each with the time
+/// that position lets it through (none: it names no time). The policy host reads the later
+/// positions for the idle plan alone (`PolicyHost::evaluate`, its look ahead); a candidate no later
+/// position holds back is not here, and nothing a dispatch decides reads it. Fix round 2: here
+/// too, with no time, is each candidate of an instance the idle action closed that the evaluation
+/// blocked because the instance is unavailable while such a hold holds it (a pause a start
+/// restored, which skipped its preparation, until the resume's reconnect proves it again). #486
+/// ASLEEP-3 (register §1.512): with no time, each candidate a later position that names no time
+/// defers on an instance asleep or one whose idle action can put it to sleep; #486 ASLEEP-4
+/// (register §1.520): and each one there whose own wake is a time not come (its trigger's next
+/// time, a cooldown's end) that such a position would hold back once that time has come, so that
+/// time wakes nothing (`IdleDraft::add` takes no wake from it).
+pub(crate) type IdleHeldAhead = BTreeMap<String, BTreeMap<String, Option<u64>>>;
+
+/// What the idle plan reads beside an evaluation, which only the idle plan reads; the rows stay the
+/// evaluation's own: the instances a time-bound gate holds back (IDLE-WG, [`IdleHeldBack`]), the
+/// candidates a hold of their instance hides a later gate of (#484 IDLE-W2, [`IdleHeldAhead`]) and
+/// the instances position 4a holds (UPD-1 fix round 1, review M1).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct IdleGates<'a> {
+    pub(crate) held_back: &'a IdleHeldBack,
+    pub(crate) held_ahead: &'a IdleHeldAhead,
+    pub(crate) update_hold: IdleUpdateHold<'a>,
+}
+
+/// #486 ASLEEP-1 fix round 1 and ASLEEP-2 (register §1.506, rulings 2 and 7): what the idle plan of
+/// an instance that its idle action can put to sleep reads beside an evaluation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct IdleSleepers<'a> {
+    /// The instances whose idle action in effect can stop their emulator or close their
+    /// application, by alias (`HostShared::idle_sleepers_for_policy`).
+    pub(crate) instances: &'a BTreeSet<String>,
+    /// Ruling 7: the next projection step of each regenerating pool the evaluation read
+    /// (`actingcommand_policy::pool_projection_steps`). A decision's wake that is one of them is
+    /// the evaluation's own next reading of that pool, no time a task is due, so on such an
+    /// instance it is no wake of the plan. A wake a time names (a clock or timeline time, a
+    /// cooldown's end, a budget's release, an activity window's opening, a deadline) is another
+    /// time and stays.
+    pub(crate) pool_steps: &'a BTreeSet<u64>,
+}
+
 const DAY_MS: i128 = 86_400_000;
 const MINUTE_MS: i128 = 60_000;
 
@@ -129,6 +173,9 @@ struct InstanceRows {
     not_running: ScheduleExplanationNotRunning,
     /// IDLE-1 (IDLE-1P, #405): the instance's plan as the idle check reads it.
     idle: IdlePlan,
+    /// #484 IDLE-W2: the task the plan counts due, which a wake for it names: the selected one,
+    /// else the first due one in the evaluation's order; none when no task is due.
+    idle_due_task: Option<String>,
 }
 
 /// IDLE-1P (#405): one instance's plan as the idle check reads it, gathered over its decisions.
@@ -144,23 +191,65 @@ struct InstanceRows {
 /// ([`IdleHeldBack`]: a blackout covers it, or its activity window is closed) no unselected task
 /// is due, whatever gate its decision names first (a hold of the instance comes before both); its
 /// wake is the time the gates let it through, not its own.
+///
+/// #484 IDLE-W2 (0.12.75; production 0.12.74 on 11-19 08:00: an application the idle check had
+/// closed was woken half a second later, seven times in twelve minutes, while the close's own claim
+/// or a Lab run held the instance's key and the only candidate's budget was spent): so is a task
+/// that a hold of the instance (a pause, a claim on its key) defers while a later position of the
+/// order would hold it back as well ([`IdleHeldAhead`]: a spent budget, a backoff, the activity
+/// interval, a suspended package among them). It is not due, and its wake is that position's
+/// release; with a time-bound gate as well, the later of the two. A task no later position holds
+/// back is due as before, also behind a hold: it wakes the instance at once. Fix round 1
+/// (review-1845): a hold with a time of its own (a cooldown) lets such a task through no earlier
+/// than that time, so its wake is the later of the cooldown's end and the later position's
+/// release, none when either names none.
+///
+/// #486 ASLEEP-1 fix round 1 (register §1.497; `contracts/runtime-config.md`, "What wakes an idle
+/// instance"): on an instance whose idle action in effect can stop its emulator (`stop_emulator`,
+/// and `auto` where that tier is allowed: `HostShared::idle_sleepers_for_policy`), a decision
+/// a gate without a time holds (the benefit-held set below) contributes no wake either, whatever
+/// next time its trigger names: that time would start a stopped emulator when nothing can be
+/// dispatched. Nothing is lost but the lead: every evaluation judges an asleep instance as an
+/// available one, so the evaluation in which the task can be dispatched counts it due. This holds
+/// for the plan the stop is decided by too, since a wake only ever moves earlier. #486 ASLEEP-2
+/// (register §1.506, ruling 2): so does an instance whose idle action in effect can close its
+/// application (`close_app`, and `auto` at any tier, its startup package in effect: the same
+/// set), whose closed application the time would start for nothing. On every other instance (its
+/// idle action `none`, or none it can take) the plan is as before.
+///
+/// #503 WAKE (0.12.101; register §1.549; `contracts/runtime-config.md`, "What wakes an idle
+/// instance"): a consumer an asleep instance holds below its pool's trigger line is not due, and
+/// its release is its wake on every instance (ruling 2), no earlier than a time-bound gate of the
+/// instance lets it through (fix round 2); a realistic key no reader can read, a selection input
+/// no reading supplies and a reserve a known amount leaves unmet join the gates without a time
+/// above (ruling 3).
 #[derive(Debug, Default)]
 struct IdleDraft {
     task_due: bool,
     task_wake: Option<u64>,
     reading_due: Option<u64>,
+    /// #484 IDLE-W2: the task a wake names when one is due, and whether it was selected: the
+    /// selected one, else the first due one in the evaluation's order.
+    due_task: Option<(String, bool)>,
 }
 
 impl IdleDraft {
     /// `held_back`: the instance's entry of [`IdleHeldBack`], when a time-bound gate holds it.
-    /// `update_held`: the instance waits for its client update and the decision is no store update
-    /// task's ([`crate::application_update::IdleUpdateHold::holds`]).
+    /// `held_ahead`: the decision's entry of [`IdleHeldAhead`], when a hold of the instance hides
+    /// a later position that holds it back. `update_held`: the instance waits for its client update
+    /// and the decision is no store update task's
+    /// ([`crate::application_update::IdleUpdateHold::holds`]). `sleeper` (#486 ASLEEP-1 fix round
+    /// 1; ASLEEP-2, rulings 2 and 7): when the instance's idle action in effect can stop its
+    /// emulator or close its application, the next projection steps of the regenerating pools the
+    /// evaluation read ([`IdleSleepers::pool_steps`]); none on any other instance.
     fn add(
         &mut self,
         decision: &TaskDecision,
         evaluated_at_unix_ms: u64,
         held_back: Option<Option<u64>>,
+        held_ahead: Option<Option<u64>>,
         update_held: bool,
+        sleeper: Option<&BTreeSet<u64>>,
     ) {
         // UPD-1 (design §4.2; fix round 1, review M1): on an instance that waits for its client
         // update, a decision other than the store update task's is neither due nor a wake,
@@ -194,26 +283,98 @@ impl IdleDraft {
         // SS-2h (register §1.289): and a judged candidate a pool's lines hold (its hard line, or
         // a capped pool's order that another consumer heads); SCHED-C1c (register §1.299): or
         // whose pool its lines cannot spend.
+        // #503 WAKE (register §1.549, the coordinator's ruling 3): and three answers that only a
+        // change of the facts, the catalog or the configuration lets through, each of which wakes
+        // the policy driver by itself: a realistic key no reader can read
+        // (`fact_refresh_unbound`), a selection input no reading supplies
+        // (`selection_input_unknown`), and a reserve that the pool's known amount would leave unmet
+        // (`resource_reserve_insufficient` with its `amount_after`; without it the amount is not
+        // known, a reading may be what is missing, and the candidate stays due as before). The
+        // set stays a closed list: the run-slot, device-group and chain waits end with another run
+        // and stay due, and so do the fact refresh's waits for a reading (IDLE-1).
+        // #455 RR3e fix round 1 (0.12.104; register §1.560, ruling 2): but not those of a decision
+        // held as not positive (`policy_benefit_nonpositive` among its reasons) whose last reason is
+        // one of them (`fact_refresh_pending`, `_exhausted`, `_unresolved`): it asks for a pool a
+        // run left unread while it is held, and is held as one that ends in
+        // `policy_benefit_nonpositive` is.
         let benefit_held = decision.reasons.last().is_some_and(|reason| {
             reason.outcome.is(PolicyCode::BenefitUnknown)
                 || reason.outcome.is(PolicyCode::PolicyBenefitNonpositive)
                 || reason.outcome.is(PolicyCode::PolicyNoProgress)
                 || reason.outcome.is(PolicyCode::PoolLineHeld)
                 || reason.outcome.is(PolicyCode::PoolLinesUnspendable)
+                || reason.outcome.is(PolicyCode::FactRefreshUnbound)
+                || reason.outcome.is(PolicyCode::SelectionInputUnknown)
+                || (reason.outcome.is(PolicyCode::ResourceReserveInsufficient)
+                    && reason.outcome.value("amount_after").is_some())
+                || ((reason.outcome.is(PolicyCode::FactRefreshPending)
+                    || reason.outcome.is(PolicyCode::FactRefreshExhausted)
+                    || reason.outcome.is(PolicyCode::FactRefreshUnresolved))
+                    && decision
+                        .reasons
+                        .iter()
+                        .any(|given| given.outcome.is(PolicyCode::PolicyBenefitNonpositive)))
+        });
+        // #503 WAKE (register §1.549, ruling 2): a consumer an asleep instance holds below its
+        // pool's trigger line (`instance_asleep_below_trigger_line`) is not due, and its wake is
+        // its release on every instance: on one whose idle action can put it to sleep too, even
+        // when the release is a regenerating pool's next projection step (ruling 7 drops such a
+        // step as the evaluation's next reading; this one is the time the task is due).
+        let waits_for_line = decision.reasons.last().is_some_and(|reason| {
+            reason
+                .outcome
+                .is(PolicyCode::InstanceAsleepBelowTriggerLine)
         });
         let due = decision.state == SchedulingDecisionState::Selected
             || (eligible
                 && !benefit_held
+                && !waits_for_line
                 && decision
                     .next_wake_unix_ms
                     .is_none_or(|wake| wake <= evaluated_at_unix_ms));
         if decision.task_id != FACT_REFRESH_TASK_ID
             && decision.state != SchedulingDecisionState::Selected
             && due
-            && let Some(through) = held_back
+            && let Some(through) = held_until(held_back, held_ahead)
         {
-            // IDLE-WG: not dispatchable now; it wakes the instance when the gates let it through.
+            // IDLE-WG, #484 IDLE-W2: not dispatchable now; it wakes the instance when what holds
+            // it back lets it through.
             self.task_wake = earliest(self.task_wake, through);
+            return;
+        }
+        // #503 WAKE fix round 2 (register §1.549, review F1): a consumer waiting for its pool's
+        // trigger line is let through no earlier than a time-bound gate of its instance (IDLE-WG:
+        // a blackout covering it, its activity window closed) or a later position a hold of the
+        // instance hides would let it through: before 0.12.101 the eligibility closure deferred the
+        // same consumer there with that time, and the instance is not started for a run its
+        // admission would refuse. Its wake is the later of its release and that time, none when the
+        // gate names none.
+        if waits_for_line && let Some(through) = held_until(held_back, held_ahead) {
+            self.task_wake = earliest(
+                self.task_wake,
+                decision
+                    .next_wake_unix_ms
+                    .zip(through)
+                    .map(|(release, gate)| release.max(gate)),
+            );
+            return;
+        }
+        // #484 IDLE-W2 fix round 1 (review-1845's must-fix): a candidate a hold with a time of its
+        // own defers (a cooldown) is not due before that time; when a later position would hold it
+        // back as well, it is let through at the later of the two times, and none when either
+        // names none. Its own time alone moved a closed instance's wake to the cooldown's end: a
+        // start for nothing.
+        if decision.task_id != FACT_REFRESH_TASK_ID
+            && !due
+            && let Some(release) = held_ahead
+        {
+            self.task_wake = earliest(
+                self.task_wake,
+                decision
+                    .next_wake_unix_ms
+                    .zip(release)
+                    .map(|(own, later)| own.max(later)),
+            );
             return;
         }
         if decision.task_id == FACT_REFRESH_TASK_ID {
@@ -224,10 +385,42 @@ impl IdleDraft {
             } else {
                 None
             };
+            // MAINT-HOLD: a reading the maintenance deferral holds back is due no earlier than
+            // its end (the only time `held_ahead` names for the fact refresh).
+            let at = match held_ahead {
+                Some(release) => at.zip(release).map(|(own, end)| own.max(end)),
+                None => at,
+            };
             self.reading_due = earliest(self.reading_due, at);
         } else {
             self.task_due |= due;
-            self.task_wake = earliest(self.task_wake, decision.next_wake_unix_ms);
+            // #486 ASLEEP-1 fix round 1: on an instance whose idle action can stop its emulator
+            // (#486 ASLEEP-2, ruling 2: or close its application), a decision a gate without a
+            // time holds names no wake, whatever its trigger's next time. #486 ASLEEP-2, ruling 7:
+            // nor does one whose wake is only the evaluation's next reading of a regenerating
+            // pool (a pool's next projection step, whatever the decision's code): no task is due
+            // then, and the evaluation in which the candidate can be dispatched wakes the
+            // instance for it.
+            let wakes_nothing = sleeper.is_some_and(|pool_steps| {
+                benefit_held
+                    || (!waits_for_line
+                        && decision
+                            .next_wake_unix_ms
+                            .is_some_and(|wake| pool_steps.contains(&wake)))
+            });
+            if !wakes_nothing {
+                self.task_wake = earliest(self.task_wake, decision.next_wake_unix_ms);
+            }
+            if due {
+                let selected = decision.state == SchedulingDecisionState::Selected;
+                if self
+                    .due_task
+                    .as_ref()
+                    .is_none_or(|(_, named_selected)| selected && !named_selected)
+                {
+                    self.due_task = Some((decision.task_id.clone(), selected));
+                }
+            }
         }
     }
 
@@ -267,18 +460,8 @@ impl ScheduleExplanationTable {
         );
     }
 
-    /// Replaces the table from an evaluated cycle's bound evaluation (`catalog_hash` its
-    /// catalog's, `evaluated_at_unix_ms` its time). A row's `since_unix_ms` carries over from the
-    /// table it replaces while the same (instance, task) keeps the same `why` code, and the
-    /// not-running row's while the same (instance, task or none) keeps it; otherwise it is this
-    /// evaluation's time. Workflow #438 HELD-1: the three waits for one fact's refresh that name
-    /// the same `fact_key` count as one code (`same_clock`). SCH-M ED-2 (§3.4 "Visible"): `expected` gives, for a (task, instance
-    /// alias), the duration its dispatch would reserve and where it comes from (`declared` or
-    /// `runs:<n>`); a row carries both. IDLE-WG (0.12.27): `held_back`, the instances a
-    /// time-bound gate holds back as the evaluation ran ([`idle_held_back`]), which only the idle
-    /// plan reads; the rows stay the evaluation's own. UPD-1 fix round 1 (review M1):
-    /// `update_hold`, the instances position 4a holds as the evaluation ran and the store update
-    /// tasks it lets through, which only the idle plan reads too.
+    /// `record_gated` with no candidate whose hold hides a later gate (#484 IDLE-W2).
+    #[cfg(test)]
     pub(crate) fn record_held_back(
         &mut self,
         evaluation: &PolicyEvaluation,
@@ -287,6 +470,68 @@ impl ScheduleExplanationTable {
         expected: &ExpectedRuntimeOf<'_>,
         held_back: &IdleHeldBack,
         update_hold: IdleUpdateHold<'_>,
+    ) {
+        self.record_gated(
+            evaluation,
+            catalog_hash,
+            evaluated_at_unix_ms,
+            expected,
+            IdleGates {
+                held_back,
+                held_ahead: &IdleHeldAhead::new(),
+                update_hold,
+            },
+        );
+    }
+
+    /// Replaces the table from an evaluated cycle's bound evaluation (`catalog_hash` its
+    /// catalog's, `evaluated_at_unix_ms` its time). A row's `since_unix_ms` carries over from the
+    /// table it replaces while the same (instance, task) keeps the same `why` code, and the
+    /// not-running row's while the same (instance, task or none) keeps it; otherwise it is this
+    /// evaluation's time. Workflow #438 HELD-1: the three waits for one fact's refresh that name
+    /// the same `fact_key` count as one code (`same_clock`). SCH-M ED-2 (§3.4 "Visible"): `expected` gives, for a (task, instance
+    /// alias), the duration its dispatch would reserve and where it comes from (`declared` or
+    /// `runs:<n>`); a row carries both. `gates`, which only the idle plan reads (the rows stay the
+    /// evaluation's own): IDLE-WG (0.12.27), the instances a time-bound gate holds back as the
+    /// evaluation ran ([`idle_held_back`]); #484 IDLE-W2 (0.12.75), the candidates a hold of their
+    /// instance deferred while a later position would hold them back ([`IdleHeldAhead`]); UPD-1 fix
+    /// round 1 (review M1), the instances position 4a holds as the evaluation ran and the store
+    /// update tasks it lets through.
+    #[cfg(test)]
+    pub(crate) fn record_gated(
+        &mut self,
+        evaluation: &PolicyEvaluation,
+        catalog_hash: &str,
+        evaluated_at_unix_ms: u64,
+        expected: &ExpectedRuntimeOf<'_>,
+        gates: IdleGates<'_>,
+    ) {
+        self.record_stopping(
+            evaluation,
+            catalog_hash,
+            evaluated_at_unix_ms,
+            expected,
+            gates,
+            IdleSleepers {
+                instances: &BTreeSet::new(),
+                pool_steps: &BTreeSet::new(),
+            },
+        );
+    }
+
+    /// `record_gated` with, #486 ASLEEP-1 fix round 1 (register §1.497), `sleepers`: the
+    /// instances whose idle action in effect can stop their emulator (#486 ASLEEP-2, register
+    /// §1.506, ruling 2: or close their application), whose idle plan takes no wake from a decision
+    /// a gate without a time holds, nor (ruling 7) from one whose wake is only a regenerating
+    /// pool's next projection step ([`IdleSleepers`], [`IdleDraft`]). Only the idle plan reads it.
+    pub(crate) fn record_stopping(
+        &mut self,
+        evaluation: &PolicyEvaluation,
+        catalog_hash: &str,
+        evaluated_at_unix_ms: u64,
+        expected: &ExpectedRuntimeOf<'_>,
+        gates: IdleGates<'_>,
+        sleepers: IdleSleepers<'_>,
     ) {
         let previous = self.latest.take();
         let mut wakes = BTreeMap::<&str, Option<u64>>::new();
@@ -299,11 +544,34 @@ impl ScheduleExplanationTable {
             };
             let wake = wakes.entry(alias).or_default();
             *wake = earliest(*wake, decision.next_wake_unix_ms);
+            let held_ahead = gates
+                .held_ahead
+                .get(alias)
+                .and_then(|tasks| tasks.get(&decision.task_id))
+                .copied();
+            // MAINT-HOLD: a decision the maintenance deferral held is held back until its end, as
+            // a candidate a later position holds back is (a decision the round settled before the
+            // closure has no wake of its own but its reason names the end); with a later
+            // position's release as well, the later of the two, none when either names none.
+            let held_ahead = match crate::maintenance::held_until(decision) {
+                Some(until) => Some(match held_ahead {
+                    Some(release) => release.zip(until).map(|(later, end)| later.max(end)),
+                    None => until,
+                }),
+                None => held_ahead,
+            };
             idle.entry(alias).or_default().add(
                 decision,
                 evaluated_at_unix_ms,
-                held_back.get(alias).copied(),
-                update_hold.holds(decision),
+                gates.held_back.get(alias).copied(),
+                held_ahead,
+                // #479 PERSON fix round 1: a decision the person's wait held is left out as one
+                // position 4a holds: no wake runs a startup package for it.
+                gates.update_hold.holds(decision) || crate::person_required::holds(decision),
+                sleepers
+                    .instances
+                    .contains(alias)
+                    .then_some(sleepers.pool_steps),
             );
             let rows = drafts.entry(alias).or_default();
             if decision.state == SchedulingDecisionState::Selected {
@@ -351,6 +619,7 @@ impl ScheduleExplanationTable {
                 earlier.map(|rows| &rows.not_running),
                 evaluated_at_unix_ms,
             );
+            let draft = idle.remove(alias).unwrap_or_default();
             instances.insert(
                 alias.to_owned(),
                 InstanceRows {
@@ -358,10 +627,8 @@ impl ScheduleExplanationTable {
                     selected: selected.remove(alias),
                     candidates,
                     not_running,
-                    idle: idle
-                        .remove(alias)
-                        .unwrap_or_default()
-                        .plan(evaluated_at_unix_ms),
+                    idle: draft.plan(evaluated_at_unix_ms),
+                    idle_due_task: draft.due_task.map(|(task_id, _)| task_id),
                 },
             );
         }
@@ -396,6 +663,18 @@ impl ScheduleExplanationTable {
             || IdleDraft::default().plan(latest.evaluated_at_unix_ms),
             |rows| rows.idle,
         ))
+    }
+
+    /// #484 IDLE-W2: the task the latest evaluation's plan for `alias` counts due, which a wake for
+    /// it names (the selected one, else the first due one in the evaluation's order); none when
+    /// none is due or before the first evaluated cycle after a start.
+    pub(crate) fn idle_due_task(&self, alias: &str) -> Option<&str> {
+        self.latest
+            .as_ref()?
+            .instances
+            .get(alias)?
+            .idle_due_task
+            .as_deref()
     }
 
     /// The answer of `ScheduleExplanation`: the entry of `instance` (none when the latest
@@ -592,6 +871,22 @@ fn same_clock(earlier: &Outcome, now: &Outcome) -> bool {
         (Some(earlier_key), Some(now_key)) => earlier_key == now_key,
         (None, None) => earlier.code() == now.code(),
         _ => false,
+    }
+}
+
+/// IDLE-WG and #484 IDLE-W2: what holds a due candidate back for the idle plan, if anything does:
+/// a time-bound gate of its instance (`held_back`) and a later position a hold of the instance hides
+/// (`held_ahead`), each with the time it lets the candidate through (none: no such time). With
+/// both, the later of the two, none when either names none.
+fn held_until(
+    held_back: Option<Option<u64>>,
+    held_ahead: Option<Option<u64>>,
+) -> Option<Option<u64>> {
+    match (held_back, held_ahead) {
+        (Some(gates), Some(later)) => {
+            Some(gates.zip(later).map(|(gate, release)| gate.max(release)))
+        }
+        (held, None) | (None, held) => held,
     }
 }
 

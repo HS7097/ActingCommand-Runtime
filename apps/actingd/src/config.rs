@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ActingdCode;
-use crate::monitor_retry::{self, PolicyMonitorSettings};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::resource_declaration::{
     ProcedureBindingConfigFile, ScheduledExecutionConfigFile,
 };
 use actingcommand_contract::{
-    ApprovalDecisionRecord, ApprovalDisposition, ApprovalTarget, ContainedTaskRequest, InstanceId,
-    InstanceResourcePackage, InstanceResourcePackageKind, RuntimeConfigManifest,
+    ApprovalDecisionRecord, ApprovalDisposition, ApprovalTarget, ContainedTaskRequest,
+    DeviceSystem, InstanceId, InstanceResourcePackage, InstanceResourcePackageKind,
+    RuntimeConfigManifest,
 };
 use actingcommand_device::{
-    AdbConfig, CaptureBackendChoice, CaptureBackendConfig, CaptureBackendName, DeviceKind,
-    DeviceSerial, DeviceTarget, EnvOverrides, Frame, MaaTouchConfig, MinitouchConfig, PixelFormat,
-    TouchBackendChoice, TouchBackendConfig,
+    AcibCaptureSource, AcibKeySalt, AdbConfig, CaptureBackendChoice, CaptureBackendConfig,
+    CaptureBackendName, DeviceKind, DeviceSerial, DeviceTarget, EnvOverrides, Frame,
+    MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice, TouchBackendConfig,
 };
 use actingcommand_execution_kernel::PreparedContainedTask;
 use actingcommand_policy::{
@@ -23,7 +23,7 @@ use actingcommand_policy::{
 };
 use actingcommand_runtime_config::performance::{monitor, pacing};
 use actingcommand_runtime_host::{
-    AgentDispatcherConfig, CatalogTransitionRequest, DiscoverySpec, ExecutionBackendProvider,
+    AddedInstance, CatalogTransitionRequest, DiscoverySpec, ExecutionBackendProvider,
     ExecutionBackendRegistration, ExecutionBackendRegistry, FixtureInstanceSpec, GovernancePolicy,
     HandsetEndpoint, InstanceMode, InstanceSpec, PerformanceControlConfig,
     PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot, ProcedureBinding,
@@ -54,6 +54,9 @@ pub(crate) use device_group::DeviceGroups;
 // Workflow #384 D2-S2.
 pub(super) mod recognition_package;
 pub(crate) use device_binding::DeviceRefusal;
+// Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
+#[cfg(test)]
+pub(crate) use device_binding::write_private_file_for_test;
 mod manifest;
 #[cfg(test)]
 pub(crate) use manifest::env_overrides_subsystem;
@@ -94,10 +97,57 @@ mod gate_mapp1;
 // Test-only: Workflow #453 S2, an entry's `start_paused` at assembly and in check-config.
 #[cfg(test)]
 mod gate_453_s2;
+// Test-only: Workflow #479 F-2, an iOS handset's `device.system`, its binding by key and its
+// registration, which opens nothing.
+#[cfg(test)]
+mod gate_479_f2;
+// Test-only: Workflow #479 F-3a fix round 1, check-config's note `device_acib_missing`.
+#[cfg(test)]
+mod gate_479_f3a;
+// Test-only: Workflow #479 G1, handsets of one device group bound to one device, and the group
+// rules on the device each handset is bound to.
+#[cfg(test)]
+mod gate_479_g1;
+// Test-only: Workflow #479 INST-H, check-config's `--device-bindings <file>` and the state the
+// Lab's two swaps leave when stopped between them.
+#[cfg(test)]
+mod gate_479_insth;
 // Test-only: Workflow #452, the real assembly judges the candidate the Lab's rescue module's
 // `instance add` composes (its fixture, crates/lab-rescue/tests/fixtures/inst5-application-id.json).
 #[cfg(test)]
 mod gate_452_inst5;
+// Test-only: #455 P1, adapted by #455 P2: this build names `pool_list_rows`, so it composes a
+// `schedule.json` that requires it.
+#[cfg(test)]
+mod gate_455_p1;
+// Test-only: Workflow #477 CV-2, this build names `catalog_business`, so it composes a
+// `schedule.json` that requires it with the root's `pack-catalog.json`.
+#[cfg(test)]
+mod gate_477_cv2;
+// Test-only: #455 B3-P, this build names `pool_target_defaults`, so it composes a `schedule.json`
+// that requires it.
+#[cfg(test)]
+mod gate_455_b3p;
+
+// Test-only: #477 CK-1, this build names `clock_monthly`, so it composes a `schedule.json` whose
+// rule's clock is monthly.
+#[cfg(test)]
+mod gate_477_ck1;
+
+// Test-only: #455 SL1, this build names `pool_spend_line`, so it composes a `schedule.json` whose
+// pool writes `spend_line`.
+#[cfg(test)]
+mod gate_455_sl1;
+
+// Test-only: #455 RR3b, this build names `pool_goal_tiers`, so it composes a `schedule.json` whose
+// pool writes `goal_tiers`.
+#[cfg(test)]
+mod gate_455_rr3b;
+
+// Test-only: #503 FIXV, this build names `fixed_value_any`, so it composes a `schedule.json` whose
+// rule writes a negative fixed value beside a production of a priced pool.
+#[cfg(test)]
+mod gate_503_fixv;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -128,12 +178,11 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     bind_port: Option<u16>,
     secret_fingerprint_salt: String,
-    #[serde(default)]
-    device_diagnostic_mode: Option<actingcommand_contract::DeviceDiagnosticMode>,
+    // Workflow #513 A1 (`actingd-config` revision 44): `device_diagnostic_mode` and
+    // `frame_retention_enabled` are retired; a file that names either is refused as an unknown
+    // member. The device diagnostic mode is always `shadow` and the frame cleaner always runs.
     #[serde(default)]
     capacity_thresholds: Option<actingcommand_contract::CapacityThresholds>,
-    #[serde(default)]
-    frame_retention_enabled: Option<bool>,
     /// Workflow #375 R5c: whether each 30 s error window drops its interior near-duplicates
     /// (default `true`). Ordinary frames are always deduplicated and have no key.
     // Interface anchor `actingd-config` revision 4 (contracts/component-interfaces.md): a Runtime
@@ -175,8 +224,9 @@ pub(super) struct ActingdConfigFile {
     /// Workflow #318 cfg4: which governance identity cards the daemon accepts.
     #[serde(default)]
     governance: Option<GovernanceConfigFile>,
-    #[serde(default)]
-    agent_dispatcher: Option<AgentDispatcherConfigFile>,
+    // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher`
+    // (`max_attempts`, `max_session_ms`, `max_projection_events`) is retired with the agent
+    // dispatcher; a file that still names it is refused as an unknown member.
     #[serde(default)]
     policy: Option<PolicyConfigFile>,
     /// Workflow #360: the retired v0.3 provider manifest. Kept only so a file that still
@@ -260,6 +310,12 @@ pub(super) struct ActingdConfigFile {
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
     emulator_control: Option<actingcommand_runtime_config::EmulatorControlFile>,
+    /// Workflow #511 HOSTDESK-2: the desktop the emulator host program's next start belongs on,
+    /// the background desktop's name and how long a second read takes to confirm a service
+    /// running twice (`emulator_host.*`), each member optional; the defaults file holds every
+    /// default. Interface anchor: see the type (`actingd-config` revision 38).
+    #[serde(default)]
+    emulator_host: Option<actingcommand_runtime_config::EmulatorHostFile>,
     /// #411 A66: how long a start may take before the watchdog and `actingctl start` call it
     /// `start_timeout` (`watchdog.start_window_ms`), optional; the defaults file holds the
     /// default. actingd checks it and never uses it.
@@ -345,6 +401,17 @@ pub(super) struct ActingdConfigFile {
     /// place of the running executable's (the adb, the default vision root).
     #[serde(skip)]
     install_root_override: Option<PathBuf>,
+    /// Workflow #479 INST-H: the binding file check-config's `--device-bindings <file>` names, read
+    /// in place of the state root's private file; a start never sets it.
+    #[serde(skip)]
+    device_bindings_override: Option<PathBuf>,
+    /// Workflow #513 B1-1a: the file `load_for` read, after the installation's selection.
+    #[serde(skip)]
+    config_path: PathBuf,
+    /// Workflow #513 B1-1a (`instance_change.rs`): the file's canonical form, its bytes as one JSON
+    /// value, as `load_for` read them; `None` for a file `load_for` did not read.
+    #[serde(skip)]
+    canonical: Option<serde_json::Value>,
 }
 
 /// Workflow #375 R5c: the frame classes' dedup switches the file names, else their defaults
@@ -917,14 +984,6 @@ impl ConfiguredVision {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AgentDispatcherConfigFile {
-    max_attempts: u16,
-    max_session_ms: u64,
-    max_projection_events: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PolicyConfigFile {
     facts: EvaluationFacts,
     resources: EvaluationResources,
@@ -946,74 +1005,10 @@ struct PolicyConfigFile {
     // revision in distribution/windows/component-interfaces.json when older readers refuse this.
     #[serde(default)]
     catalog_transition: Option<CatalogTransitionConfigFile>,
-    /// Workflow #397: the policy monitor's connection to its Runtime and its retry of a
-    /// transient request failure; absent means every default.
-    // Interface anchor `actingd-config` revision 5 (contracts/component-interfaces.md): an
-    // earlier Runtime refuses a file that names it, because `policy` denies unknown fields.
-    #[serde(default)]
-    monitor: Option<PolicyMonitorConfigFile>,
-}
-
-/// `policy.monitor` (Workflow #397). Each field is optional; an absent one is its default
-/// (`monitor_retry::DEFAULT_*`), and an absent `retry_backoff_max_ms` is at least
-/// `retry_backoff_ms`.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicyMonitorConfigFile {
-    #[serde(default)]
-    io_timeout_ms: Option<u64>,
-    #[serde(default)]
-    retry_limit: Option<u16>,
-    #[serde(default)]
-    retry_backoff_ms: Option<u64>,
-    #[serde(default)]
-    retry_backoff_max_ms: Option<u64>,
-}
-
-/// Workflow #397: the bounds of `policy.monitor`. The I/O timeout stays inside the runtime
-/// client's own bound (60 s); a wait between two retries is at most 10 min.
-const MIN_POLICY_MONITOR_IO_TIMEOUT_MS: u64 = 1_000;
-const MAX_POLICY_MONITOR_IO_TIMEOUT_MS: u64 = 60_000;
-const MAX_POLICY_MONITOR_RETRY_LIMIT: u16 = 100;
-const MAX_POLICY_MONITOR_BACKOFF_MS: u64 = 600_000;
-
-impl PolicyMonitorConfigFile {
-    /// The effective settings and which of them the file named; a value outside its bounds is
-    /// `policy_monitor_config_invalid`.
-    fn parameters(&self) -> Result<manifest::PolicyMonitorParameters, Code> {
-        let io_timeout_ms = self
-            .io_timeout_ms
-            .unwrap_or(monitor_retry::DEFAULT_IO_TIMEOUT_MS);
-        let retry_limit = self
-            .retry_limit
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_LIMIT);
-        let retry_backoff_ms = self
-            .retry_backoff_ms
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_BACKOFF_MS);
-        let retry_backoff_max_ms = self
-            .retry_backoff_max_ms
-            .unwrap_or(monitor_retry::DEFAULT_RETRY_BACKOFF_MAX_MS.max(retry_backoff_ms));
-        if !(MIN_POLICY_MONITOR_IO_TIMEOUT_MS..=MAX_POLICY_MONITOR_IO_TIMEOUT_MS)
-            .contains(&io_timeout_ms)
-            || retry_limit > MAX_POLICY_MONITOR_RETRY_LIMIT
-            || !(1..=MAX_POLICY_MONITOR_BACKOFF_MS).contains(&retry_backoff_ms)
-            || !(retry_backoff_ms..=MAX_POLICY_MONITOR_BACKOFF_MS).contains(&retry_backoff_max_ms)
-        {
-            return Err(ActingdCode::PolicyMonitorConfigInvalid.code());
-        }
-        Ok(manifest::PolicyMonitorParameters {
-            settings: PolicyMonitorSettings {
-                io_timeout: Duration::from_millis(io_timeout_ms),
-                retry_limit,
-                retry_backoff: Duration::from_millis(retry_backoff_ms),
-                retry_backoff_max: Duration::from_millis(retry_backoff_max_ms),
-            },
-            io_timeout_explicit: self.io_timeout_ms.is_some(),
-            retry_limit_explicit: self.retry_limit.is_some(),
-            retry_backoff_explicit: self.retry_backoff_ms.is_some(),
-            retry_backoff_max_explicit: self.retry_backoff_max_ms.is_some(),
-        })
-    }
+    // Workflow #513 A2 (`actingd-config` revision 45): `policy.monitor`, the policy monitor's
+    // connection to its own Runtime and its retry (Workflow #397), is retired with the retry; a
+    // file that names it is refused as an unknown member. The monitor has sent no request to its
+    // Runtime since Workflow #383 AO-7.
 }
 
 /// `policy.catalog_transition` (Workflow #361 A): `kind` is `replace`, and the transition is
@@ -1157,6 +1152,13 @@ struct InstanceConfig {
     // that names it, because the entry denies unknown members.
     #[serde(default)]
     display_safe_area: Option<actingcommand_runtime_config::InstanceDisplaySafeAreaFile>,
+    /// Workflow #392 DA-2b-B: the instance's own display layout rule
+    /// (`instance.<id>.display_layout.scale.by`, `.scale.area`, `.anchor_area`), read for a game
+    /// that declares none; left out, none.
+    // Interface anchor `actingd-config` revision 42: a Runtime before DA-2b-B refuses an entry
+    // that names it, because the entry denies unknown members.
+    #[serde(default)]
+    display_layout: Option<actingcommand_runtime_config::InstanceDisplayLayoutFile>,
     /// STILL-1: the instance's own still limit (`instance.<id>.execution.capture.still_limit_ms`);
     /// left out, the `execution` section's.
     // Interface anchor `actingd-config` revision 24: a Runtime before STILL-1 refuses an entry
@@ -1187,7 +1189,9 @@ struct InstanceConfig {
     #[serde(default)]
     start_paused: Option<bool>,
     /// Workflow #398 RD-1b (model-398 v1.1 §3.1): the kind of device the instance drives,
-    /// `{kind, transport}`; absent is an emulator.
+    /// `{kind, transport}`; absent is an emulator. Workflow #479 F-2: and a handset's `system`.
+    // Interface anchor `actingd-config` revision 34: a Runtime before #479 F-2 refuses a `device`
+    // that names `system`, because the member denies unknown members (`config_decode_failed`).
     #[serde(default)]
     device: Option<device_binding::InstanceDeviceConfigFile>,
     /// Workflow #398 RD-1b: a handset's device from the private binding file, bound or unbound,
@@ -1206,6 +1210,11 @@ struct InstanceConfig {
     /// absent or naming that file), resolved once by `assemble` like `device_paths`.
     #[serde(skip)]
     adb: ac_adb::InstanceAdb,
+    /// Workflow #479 F-3a: an iOS handset's frames' source, set by `assemble`: the install root's
+    /// `acib` and the installation's own secret, the salt of its key. `None` for every other
+    /// instance.
+    #[serde(skip)]
+    ios_capture: Option<AcibCaptureSource>,
 }
 
 /// Same semantics as `actingctl task-run --package <locator>`: the locator (relative paths
@@ -1285,6 +1294,17 @@ pub(super) struct RuntimeAssembly {
     /// Workflow #398 RD-1b: the aliases the private binding file binds that no handset instance
     /// of the configuration has, in file order (`check-config` notes).
     pub(super) unused_device_bindings: Vec<String>,
+    /// Workflow #479 F-2 fix round 1: the handsets whose private row is of another device system
+    /// than their configuration names, in configuration order, each also in `unbound_handsets`: a
+    /// start registers them unbound and warns of each ([`binding_mismatch_warnings`]); check-config
+    /// refuses the file (`device_binding_file_invalid` `system_mismatch`).
+    pub(super) mismatched_handsets: Vec<String>,
+    /// Workflow #513 B1-1a: the private binding file's rows the assembly bound the handsets by;
+    /// `None` without a handset, when the file is not read.
+    pub(super) device_bindings: Option<actingcommand_contract::DeviceBindings>,
+    /// Workflow #479 F-3a: the configured iOS handsets when `acib` is not where their captures run
+    /// it from (`check-config` notes it, `device_acib_missing`; a start goes on).
+    pub(super) acib_missing: Option<AcibMissing>,
     /// Workflow #369 S6a: the discovery-bound instances whose `start_emulator` is `true`, in
     /// configuration order: the daemon starts their stopped emulators at its start (S6c);
     /// `check-config` reports each instance's value.
@@ -1295,6 +1315,26 @@ pub(super) struct RuntimeAssembly {
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
+}
+
+/// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): the configured iOS
+/// handsets, in configuration order, when `acib` is not at the install root's `tools\acib.exe`
+/// (`program`; `None` when the configuration is judged from no install root).
+pub(super) struct AcibMissing {
+    aliases: Vec<String>,
+    program: Option<PathBuf>,
+}
+
+impl AcibMissing {
+    /// check-config's note: `device_acib_missing` with the handsets (`aliases`) and, when known,
+    /// where `acib` was looked for (`program`). A note, never a refusal.
+    pub(super) fn note(&self) -> Outcome {
+        let note = Outcome::new(ActingdCode::DeviceAcibMissing).aliases(&self.aliases);
+        match &self.program {
+            Some(program) => note.program(program),
+            None => note,
+        }
+    }
 }
 
 /// A refused `resource_package`: the code, the offending instance and path and, for
@@ -1403,6 +1443,254 @@ pub(super) fn validate_resource_packages(
     Ok(admitted)
 }
 
+/// Workflow #513 B1-0: what the whole configuration gives each entry's own assembly
+/// ([`assemble_instance`]).
+struct InstanceAssemblyContext<'a> {
+    /// The configuration file's directory, against which a relative package path resolves.
+    source_root: &'a Path,
+    device_paths: &'a DevicePathsConfigFile,
+    env_overrides: &'a EnvOverrides,
+    /// Workflow #337: the install root's adb, resolved once for every entry.
+    installed_adb: Option<&'a ac_adb::InstalledAdb>,
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): what one entry gives the whole assembly.
+struct AssembledInstance {
+    /// Workflow #398 RD-1b: the entry's device system when it is a handset.
+    handset_system: Option<DeviceSystem>,
+    /// Workflow #337: whether the entry uses the install root's adb.
+    uses_installed_adb: bool,
+    /// Workflow #369 S6a: whether the daemon starts the entry's emulator at its start.
+    emulator_autostart: bool,
+    /// The registry id as the configuration keys name it (`instance.<id>.<member>`).
+    instance_key: String,
+    /// Workflow #437 MAPP-1: what the device groups' rules read of the entry.
+    group_entry: device_group::GroupEntry,
+    /// Workflow #387 D1b: the members of the per-instance section as the file names them.
+    members: serde_json::Value,
+    /// Workflow #453 S2: whether the entry declares `start_paused` `true`.
+    start_paused: bool,
+    /// Workflow #384 D2-S2: the recognition package's location, resolved but not opened.
+    recognition_package: Option<PathBuf>,
+    /// Slice #324-r1: the resource package's location, resolved but not yet admitted.
+    resource_package: Option<PathBuf>,
+    /// Slice #316-B3: the startup package's request.
+    startup_package: Option<ContainedTaskRequest>,
+}
+
+/// Workflow #513 B1-0 (the coordinator's shape): the assembly of one `instances[]` entry, the body
+/// of the assembly's loop over the entries, with its checks in the same order and its refusals
+/// the same; the loop gathers what each entry gives in configuration order. `instance` takes the
+/// daemon-level device paths, environment fallbacks and adb, and gives up its packages.
+fn assemble_instance(
+    instance: &mut InstanceConfig,
+    context: &InstanceAssemblyContext<'_>,
+    refused: &mut Option<Outcome>,
+) -> Result<AssembledInstance, Code> {
+    let handset = instance.fixture_backend.is_none()
+        && device_binding::check_device(instance)
+            .map_err(|_| ActingdCode::DeviceConfigInvalid.code())?
+            == DeviceKind::Handset;
+    // Workflow #479 F-2: an iOS handset reaches no adb, so it uses none.
+    let system = device_binding::device_system(instance);
+    instance.device_paths = context.device_paths.clone();
+    instance.env_overrides = context.env_overrides.clone();
+    let mut uses_installed_adb = false;
+    if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
+        instance.adb =
+            ac_adb::InstanceAdb::resolve(context.installed_adb, instance.adb_path.as_deref());
+        uses_installed_adb = instance.adb.selected().is_some();
+    }
+    // A cool-down the file names is checked here, as before; one it leaves out is the
+    // `recovery_ladder` section's (Workflow #387 D1c), resolved by the assembly.
+    if let Some(cooldown_secs) = instance.stuck_recovery_cooldown_secs {
+        actingcommand_contract::InstanceStuckRecovery {
+            enabled: instance.stuck_recovery.unwrap_or_default(),
+            cooldown_secs,
+        }
+        .validate()
+        .map_err(|_| ActingdCode::StuckRecoveryCooldownInvalid.code())?;
+    }
+    // Workflow #369 S6a: only a discovery-bound instance has an emulator to start.
+    let emulator_autostart = instance.start_emulator == Some(true);
+    if emulator_autostart && instance.start_emulator_refused()? {
+        return Err(ActingdCode::StartEmulatorRequiresDiscoveryBinding.code());
+    }
+    let instance_id = manifest::instance_id_text(instance.instance_id)?;
+    // Workflow #437 MAPP-1: the entry's group is a name of 1 to 64 bytes under the alias
+    // rules, the first of the group checks (`name_invalid`).
+    if let Some(refusal) = instance
+        .device_group
+        .as_deref()
+        .and_then(|name| device_group::name_refusal(&instance.alias, name))
+    {
+        *refused = Some(refusal.outcome());
+        return Err(refusal.code());
+    }
+    let group_entry = device_group::GroupEntry::of(instance, instance_id.clone(), handset);
+    let mut members = serde_json::Map::new();
+    members.insert(
+        "instance_id".to_owned(),
+        serde_json::Value::String(instance_id.clone()),
+    );
+    members.insert(
+        actingcommand_runtime_config::STUCK_RECOVERY.to_owned(),
+        serde_json::json!(instance.stuck_recovery),
+    );
+    members.insert(
+        actingcommand_runtime_config::STUCK_RECOVERY_COOLDOWN_SECS.to_owned(),
+        serde_json::json!(instance.stuck_recovery_cooldown_secs),
+    );
+    // Workflow #398 RD-4: reported as `instance.<id>.recovery_ladder_profile` when the
+    // file names it.
+    members.insert(
+        actingcommand_runtime_config::RECOVERY_LADDER_PROFILE.to_owned(),
+        serde_json::json!(instance.recovery_ladder_profile),
+    );
+    members.insert(
+        actingcommand_runtime_config::scheduling::SECTION.to_owned(),
+        serde_json::to_value(&instance.scheduling)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #369 S6a: reported as `instance.<id>.start_emulator` when the file names it.
+    members.insert(
+        actingcommand_runtime_config::START_EMULATOR.to_owned(),
+        serde_json::json!(instance.start_emulator),
+    );
+    // IDLE-1: reported as `instance.<id>.idle.*`, each member the file leaves out the
+    // `idle` section's.
+    members.insert(
+        actingcommand_runtime_config::idle::SECTION.to_owned(),
+        serde_json::to_value(&instance.idle)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #392 DA-4b-D: reported as `instance.<id>.display_safe_area.model`; left
+    // out, the section's.
+    members.insert(
+        actingcommand_runtime_config::display_safe_area::SECTION.to_owned(),
+        serde_json::to_value(&instance.display_safe_area)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
+    // `.scale.area` and `.anchor_area` when the file names them; left out, none.
+    members.insert(
+        actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
+        serde_json::to_value(&instance.display_layout)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // STILL-1: reported as `instance.<id>.execution.capture.still_limit_ms`; left out,
+    // the section's.
+    // ACT-1, ACT-2: reported as `instance.<id>.execution.action_gap.*` when the file names
+    // them; LOAD-3: so is `instance.<id>.execution.loading.mode`.
+    members.insert(
+        actingcommand_runtime_config::execution::SECTION.to_owned(),
+        serde_json::to_value(&instance.execution)
+            .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+    );
+    // #402 HS-1: a device instance's backends are reported as
+    // `instance.<id>.touch_backend` and `.capture_backend` by the device layer's own
+    // names (an alias such as `adb` for touch is `adb_shell_input`). An automatic choice or
+    // a name the device layer does not read is refused by the backend's own code
+    // (`touch_backend_must_be_explicit`, `touch_backend_invalid`, ...), and a fixture
+    // names none (`fixture_device_fields_forbidden`).
+    if instance.fixture_backend.is_none() {
+        let explicit_touch = instance
+            .touch_backend
+            .as_deref()
+            .and_then(|name| TouchBackendChoice::parse(name).ok())
+            .filter(|choice| {
+                !matches!(
+                    choice,
+                    TouchBackendChoice::Auto | TouchBackendChoice::AutoFastest
+                )
+            });
+        if let Some(choice) = explicit_touch {
+            members.insert(
+                actingcommand_runtime_config::TOUCH_BACKEND.to_owned(),
+                serde_json::Value::String(choice.as_str().to_owned()),
+            );
+        }
+        let explicit_capture = instance
+            .capture_backend
+            .as_deref()
+            .and_then(|name| CaptureBackendChoice::parse(name).ok())
+            .filter(|choice| {
+                !matches!(
+                    choice,
+                    CaptureBackendChoice::Auto | CaptureBackendChoice::AutoFastest
+                )
+            });
+        if let Some(choice) = explicit_capture {
+            members.insert(
+                actingcommand_runtime_config::CAPTURE_BACKEND.to_owned(),
+                serde_json::Value::String(choice.as_str().to_owned()),
+            );
+        }
+    }
+    // Workflow #398 RD-1b: `device.kind` is reported as `instance.<id>.device_kind`.
+    if let Some(device) = &instance.device {
+        members.insert(
+            "device".to_owned(),
+            serde_json::to_value(device).map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+        );
+    }
+    // Workflow #437 MAPP-1: reported as `instance.<id>.device_group` when the file names
+    // it.
+    members.insert(
+        actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
+        serde_json::json!(instance.device_group),
+    );
+    // Workflow #453 S2: reported as `instance.<id>.start_paused` when the file names it.
+    members.insert(
+        actingcommand_runtime_config::START_PAUSED.to_owned(),
+        serde_json::json!(instance.start_paused),
+    );
+    let start_paused = instance.start_paused == Some(true);
+    // Workflow #384 D2-S2: the location is reported as
+    // `instance.<id>.recognition_package`, resolved as it is used. An empty path stays
+    // empty, so the binding check reports it unreadable.
+    let recognition_package = instance.recognition_package.take().map(|recognition| {
+        let path =
+            if recognition.package.as_os_str().is_empty() || recognition.package.is_absolute() {
+                recognition.package
+            } else {
+                context.source_root.join(recognition.package)
+            };
+        members.insert(
+            actingcommand_runtime_config::RECOGNITION_PACKAGE.to_owned(),
+            serde_json::json!({ "package": path.to_string_lossy() }),
+        );
+        path
+    });
+    // An empty path stays empty so admission reports it missing.
+    let resource_package = instance.resource_package.take().map(|path| {
+        if path.as_os_str().is_empty() || path.is_absolute() {
+            path
+        } else {
+            context.source_root.join(path)
+        }
+    });
+    let startup_package = match instance.startup_package.take() {
+        Some(_) if instance.fixture_backend.is_some() => {
+            return Err(ActingdCode::InstanceConfigInvalid.code());
+        }
+        Some(startup_package) => Some(startup_package.request(context.source_root)?),
+        None => None,
+    };
+    Ok(AssembledInstance {
+        handset_system: handset.then_some(system),
+        uses_installed_adb,
+        emulator_autostart,
+        instance_key: instance_id,
+        group_entry,
+        members: serde_json::Value::Object(members),
+        start_paused,
+        recognition_package,
+        resource_package,
+        startup_package,
+    })
+}
+
 pub(super) struct PolicyBootstrap {
     pub(super) catalog_approval_ids: Vec<String>,
     /// ROUT-L RL-1b: `None` in composer mode, where the scheduler workbench composes the rules.
@@ -1410,7 +1698,8 @@ pub(super) struct PolicyBootstrap {
     /// Workflow #361 A: the configured `replace` transition, if any.
     pub(super) catalog_transition: Option<CatalogTransitionRequest>,
     pub(super) scheduled_tasks: BTreeMap<String, ScheduledProcedureTask>,
-    pub(super) registry_modes: BTreeMap<String, ScheduledExecutionMode>,
+    // Workflow #513 B1-0: the mode of each registered instance is read from the host's
+    // registered set at each dispatch (`main.rs`, `registry_mode`), no longer fixed here.
     pub(super) cadence: PolicyCadence,
 }
 
@@ -1516,10 +1805,28 @@ pub(super) fn load_for(
     }
     let bytes = match installation {
         Some(selected) => selected.config_bytes().map_err(|error| error.code())?,
-        None => fs::read(path).map_err(|_| SharedCode::ConfigReadFailed.code())?,
+        // Workflow #513 B1-1a: a bounded read, one byte past the bound at most, since a running
+        // Runtime reads a candidate at each dry run and the file may grow after its size was read.
+        None => {
+            use std::io::Read as _;
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
+                .map_err(|_| SharedCode::ConfigReadFailed.code())?;
+            if bytes.is_empty() || bytes.len() as u64 > MAX_CONFIG_BYTES {
+                return Err(ActingdCode::ConfigSizeInvalid.code());
+            }
+            bytes
+        }
     };
     let mut config = serde_json::from_slice::<ActingdConfigFile>(&bytes)
         .map_err(|_| SharedCode::ConfigDecodeFailed.code())?;
+    // Workflow #513 B1-1a: the same bytes as one JSON value, nothing filled in.
+    config.canonical = Some(
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|_| SharedCode::ConfigDecodeFailed.code())?,
+    );
+    config.config_path = path.to_path_buf();
     config.config_sha256 = Some(actingcommand_runtime_config::sha256_text(&bytes));
     config.config_generation = installation.map(|selected| selected.selection().generation);
     config.source_root = path
@@ -1550,6 +1857,60 @@ impl ActingdConfigFile {
         self.install_root = Some(root.clone());
         self.install_root_override = Some(root);
         self
+    }
+
+    /// Workflow #479 INST-H: check-config's `--device-bindings <file>`: the binding file the
+    /// configuration's handsets are bound by, read in place of the state root's private file by
+    /// the same rules; every other check is unchanged.
+    pub(super) fn with_device_bindings(mut self, file: PathBuf) -> Self {
+        self.device_bindings_override = Some(file);
+        self
+    }
+
+    /// Workflow #513 B1-1a: the file `load_for` read (empty for a file it did not read).
+    pub(super) fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    /// Workflow #513 B1-1a: the file's canonical form (`instance_change.rs`); `None` for a file
+    /// `load_for` did not read.
+    pub(super) fn canonical(&self) -> Option<&serde_json::Value> {
+        self.canonical.as_ref()
+    }
+
+    /// Workflow #387 D1b: the file's `sha256:<hex>` as `load_for` read it.
+    pub(super) fn config_sha256(&self) -> Option<&str> {
+        self.config_sha256.as_deref()
+    }
+
+    /// Workflow #513 B1-1b: the installation's generation the file was selected by (`None` for
+    /// a file not read from an installation), which `config.selection` names; the daemon's reader
+    /// of its configuration refuses every change of an instance of such a file
+    /// (`instance_change.rs`).
+    pub(super) const fn config_generation(&self) -> Option<u64> {
+        self.config_generation
+    }
+
+    /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the
+    /// assembly makes of each entry's `device` (an entry it refuses is no handset here; the
+    /// assembly refuses it). Workflow #513 B1-H1: each with its device system.
+    pub(super) fn handset_systems(&self) -> BTreeMap<String, DeviceSystem> {
+        self.instances
+            .iter()
+            .filter(|instance| {
+                instance.fixture_backend.is_none()
+                    && matches!(
+                        device_binding::check_device(instance),
+                        Ok(DeviceKind::Handset)
+                    )
+            })
+            .map(|instance| {
+                (
+                    instance.alias.clone(),
+                    device_binding::device_system(instance),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn maintenance_config(self) -> Result<RuntimeHostConfig, Code> {
@@ -1719,223 +2080,111 @@ impl ActingdConfigFile {
         let mut group_entries = Vec::with_capacity(instances.len());
         // Workflow #453 S2: the instance ids of the entries that declare `start_paused` `true`.
         let mut start_paused = BTreeSet::new();
+        // Workflow #513 B1-0 (the coordinator's shape): each entry assembled by itself
+        // (`assemble_instance`), in configuration order; what each gives the whole assembly is
+        // gathered here.
+        let instance_context = InstanceAssemblyContext {
+            source_root: &self.source_root,
+            device_paths: &device_paths,
+            env_overrides: &env_overrides,
+            installed_adb: installed_adb.as_ref(),
+        };
         for instance in &mut instances {
-            let handset = instance.fixture_backend.is_none()
-                && device_binding::check_device(instance)
-                    .map_err(|_| ActingdCode::DeviceConfigInvalid.code())?
-                    == DeviceKind::Handset;
-            if handset {
-                handsets.push(instance.alias.clone());
+            let assembled = assemble_instance(instance, &instance_context, refused)?;
+            if let Some(system) = assembled.handset_system {
+                handsets.push((instance.alias.clone(), system));
             }
-            instance.device_paths = device_paths.clone();
-            instance.env_overrides = env_overrides.clone();
-            if instance.fixture_backend.is_none() {
-                instance.adb = ac_adb::InstanceAdb::resolve(
-                    installed_adb.as_ref(),
-                    instance.adb_path.as_deref(),
-                );
-                if instance.adb.selected().is_some() {
-                    adb_requirement.add_user(&instance.alias);
-                }
+            if assembled.uses_installed_adb {
+                adb_requirement.add_user(&instance.alias);
             }
-            // A cool-down the file names is checked here, as before; one it leaves out is the
-            // `recovery_ladder` section's (Workflow #387 D1c), resolved below.
-            if let Some(cooldown_secs) = instance.stuck_recovery_cooldown_secs {
-                actingcommand_contract::InstanceStuckRecovery {
-                    enabled: instance.stuck_recovery.unwrap_or_default(),
-                    cooldown_secs,
-                }
-                .validate()
-                .map_err(|_| ActingdCode::StuckRecoveryCooldownInvalid.code())?;
-            }
-            // Workflow #369 S6a: only a discovery-bound instance has an emulator to start.
-            if instance.start_emulator == Some(true) {
-                if instance.start_emulator_refused()? {
-                    return Err(ActingdCode::StartEmulatorRequiresDiscoveryBinding.code());
-                }
+            if assembled.emulator_autostart {
                 emulator_autostart.push(instance.alias.clone());
             }
-            let instance_id = manifest::instance_id_text(instance.instance_id)?;
-            instance_aliases.push((instance.alias.clone(), instance_id.clone()));
-            // Workflow #437 MAPP-1: the entry's group is a name of 1 to 64 bytes under the alias
-            // rules, the first of the group checks (`name_invalid`).
-            if let Some(refusal) = instance
-                .device_group
-                .as_deref()
-                .and_then(|name| device_group::name_refusal(&instance.alias, name))
-            {
-                *refused = Some(refusal.outcome());
-                return Err(refusal.code());
-            }
-            group_entries.push(device_group::GroupEntry::of(
-                instance,
-                instance_id.clone(),
-                handset,
-            ));
-            let mut members = serde_json::Map::new();
-            members.insert(
-                "instance_id".to_owned(),
-                serde_json::Value::String(instance_id.clone()),
-            );
-            members.insert(
-                actingcommand_runtime_config::STUCK_RECOVERY.to_owned(),
-                serde_json::json!(instance.stuck_recovery),
-            );
-            members.insert(
-                actingcommand_runtime_config::STUCK_RECOVERY_COOLDOWN_SECS.to_owned(),
-                serde_json::json!(instance.stuck_recovery_cooldown_secs),
-            );
-            // Workflow #398 RD-4: reported as `instance.<id>.recovery_ladder_profile` when the
-            // file names it.
-            members.insert(
-                actingcommand_runtime_config::RECOVERY_LADDER_PROFILE.to_owned(),
-                serde_json::json!(instance.recovery_ladder_profile),
-            );
-            members.insert(
-                actingcommand_runtime_config::scheduling::SECTION.to_owned(),
-                serde_json::to_value(&instance.scheduling)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // Workflow #369 S6a: reported as `instance.<id>.start_emulator` when the file names it.
-            members.insert(
-                actingcommand_runtime_config::START_EMULATOR.to_owned(),
-                serde_json::json!(instance.start_emulator),
-            );
-            // IDLE-1: reported as `instance.<id>.idle.*`, each member the file leaves out the
-            // `idle` section's.
-            members.insert(
-                actingcommand_runtime_config::idle::SECTION.to_owned(),
-                serde_json::to_value(&instance.idle)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // Workflow #392 DA-4b-D: reported as `instance.<id>.display_safe_area.model`; left
-            // out, the section's.
-            members.insert(
-                actingcommand_runtime_config::display_safe_area::SECTION.to_owned(),
-                serde_json::to_value(&instance.display_safe_area)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // STILL-1: reported as `instance.<id>.execution.capture.still_limit_ms`; left out,
-            // the section's.
-            // ACT-1, ACT-2: reported as `instance.<id>.execution.action_gap.*` when the file names
-            // them; LOAD-3: so is `instance.<id>.execution.loading.mode`.
-            members.insert(
-                actingcommand_runtime_config::execution::SECTION.to_owned(),
-                serde_json::to_value(&instance.execution)
-                    .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            );
-            // #402 HS-1: a device instance's backends are reported as
-            // `instance.<id>.touch_backend` and `.capture_backend` by the device layer's own
-            // names (an alias such as `adb` for touch is `adb_shell_input`). An automatic choice or
-            // a name the device layer does not read is refused below by the backend's own code
-            // (`touch_backend_must_be_explicit`, `touch_backend_invalid`, ...), and a fixture
-            // names none (`fixture_device_fields_forbidden`).
-            if instance.fixture_backend.is_none() {
-                let explicit_touch = instance
-                    .touch_backend
-                    .as_deref()
-                    .and_then(|name| TouchBackendChoice::parse(name).ok())
-                    .filter(|choice| {
-                        !matches!(
-                            choice,
-                            TouchBackendChoice::Auto | TouchBackendChoice::AutoFastest
-                        )
-                    });
-                if let Some(choice) = explicit_touch {
-                    members.insert(
-                        actingcommand_runtime_config::TOUCH_BACKEND.to_owned(),
-                        serde_json::Value::String(choice.as_str().to_owned()),
-                    );
-                }
-                let explicit_capture = instance
-                    .capture_backend
-                    .as_deref()
-                    .and_then(|name| CaptureBackendChoice::parse(name).ok())
-                    .filter(|choice| {
-                        !matches!(
-                            choice,
-                            CaptureBackendChoice::Auto | CaptureBackendChoice::AutoFastest
-                        )
-                    });
-                if let Some(choice) = explicit_capture {
-                    members.insert(
-                        actingcommand_runtime_config::CAPTURE_BACKEND.to_owned(),
-                        serde_json::Value::String(choice.as_str().to_owned()),
-                    );
-                }
-            }
-            // Workflow #398 RD-1b: `device.kind` is reported as `instance.<id>.device_kind`.
-            if let Some(device) = &instance.device {
-                members.insert(
-                    "device".to_owned(),
-                    serde_json::to_value(device)
-                        .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-                );
-            }
-            // Workflow #437 MAPP-1: reported as `instance.<id>.device_group` when the file names
-            // it.
-            members.insert(
-                actingcommand_runtime_config::DEVICE_GROUP.to_owned(),
-                serde_json::json!(instance.device_group),
-            );
-            // Workflow #453 S2: reported as `instance.<id>.start_paused` when the file names it.
-            members.insert(
-                actingcommand_runtime_config::START_PAUSED.to_owned(),
-                serde_json::json!(instance.start_paused),
-            );
-            if instance.start_paused == Some(true) {
+            instance_aliases.push((instance.alias.clone(), assembled.instance_key.clone()));
+            group_entries.push(assembled.group_entry);
+            if assembled.start_paused {
                 start_paused.insert(instance.instance_id);
             }
-            // Workflow #384 D2-S2: the location is reported as
-            // `instance.<id>.recognition_package`, resolved as it is used. An empty path stays
-            // empty, so the binding check reports it unreadable.
-            if let Some(recognition) = instance.recognition_package.take() {
-                let path = if recognition.package.as_os_str().is_empty()
-                    || recognition.package.is_absolute()
-                {
-                    recognition.package
-                } else {
-                    self.source_root.join(recognition.package)
-                };
-                members.insert(
-                    actingcommand_runtime_config::RECOGNITION_PACKAGE.to_owned(),
-                    serde_json::json!({ "package": path.to_string_lossy() }),
-                );
+            if let Some(path) = assembled.recognition_package {
                 recognition_packages.insert(instance.alias.clone(), path);
             }
-            instance_members.push(serde_json::Value::Object(members));
-            instance_ids.push(instance_id);
-            if let Some(path) = instance.resource_package.take() {
-                // An empty path stays empty so admission reports it missing.
-                let path = if path.as_os_str().is_empty() || path.is_absolute() {
-                    path
-                } else {
-                    self.source_root.join(path)
-                };
+            instance_members.push(assembled.members);
+            instance_ids.push(assembled.instance_key);
+            if let Some(path) = assembled.resource_package {
                 resource_packages.insert(instance.alias.clone(), path);
             }
-            if let Some(startup_package) = instance.startup_package.take() {
-                if instance.fixture_backend.is_some() {
-                    return Err(ActingdCode::InstanceConfigInvalid.code());
-                }
-                startup_packages.insert(
-                    instance.alias.clone(),
-                    startup_package.request(&self.source_root)?,
-                );
+            if let Some(request) = assembled.startup_package {
+                startup_packages.insert(instance.alias.clone(), request);
             }
         }
         // Workflow #398 RD-1b (model-398 v1.1 §3.2, §3.6): the private binding file, read once
         // and only when a handset is configured.
-        let (unbound_handsets, unused_device_bindings) = if handsets.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            let mut bound = device_binding::bind_handsets(&self.state_root, &handsets)
+        // Workflow #479 F-2 fix round 1: a row of another device system than its handset's binds
+        // nothing; that handset alone is unbound (`mismatched_handsets`).
+        // Workflow #513 B1-1a: and the rows it bound by.
+        let (unbound_handsets, unused_device_bindings, mismatched_handsets, device_bindings) =
+            if handsets.is_empty() {
+                (Vec::new(), Vec::new(), Vec::new(), None)
+            } else {
+                let mut bound = device_binding::bind_handsets(
+                    &self.state_root,
+                    self.device_bindings_override.as_deref(),
+                    &handsets,
+                )
                 .map_err(|refused| refused.code())?;
-            for instance in &mut instances {
-                instance.handset = bound.endpoints.remove(&instance.alias);
+                for instance in &mut instances {
+                    instance.handset = bound.endpoints.remove(&instance.alias);
+                }
+                // Workflow #479 G1: the group rules compare each handset by the device it is bound
+                // to.
+                for entry in &mut group_entries {
+                    entry.bind_handset(&bound.devices);
+                }
+                (
+                    bound.unbound,
+                    bound.unused,
+                    bound.mismatched,
+                    Some(bound.rows),
+                )
+            };
+        // Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): an iOS handset's
+        // frames come from the install root's `acib`, the contract's one place (`acib_path`, the
+        // Lab's too), its key made under the installation's own secret; no configuration member
+        // names another place. Without the file a start goes on and its captures answer
+        // `acib_missing`; check-config notes it (`device_acib_missing`) and refuses nothing.
+        let acib = installed_adb
+            .as_ref()
+            .map(|installed| actingcommand_contract::acib_path(installed.root()));
+        let ios_handsets = handsets
+            .iter()
+            .filter(|(_, system)| *system == DeviceSystem::Ios)
+            .map(|(alias, _)| alias.clone())
+            .collect::<Vec<_>>();
+        for instance in &mut instances {
+            if ios_handsets.contains(&instance.alias) {
+                // Workflow #503 IOS-SHOT-RETRY: each ask again of a capture is one warning line of
+                // the daemon's log (`capture_ios_retried`), as a skipped background step's is;
+                // Workflow #479 IOS-INPUT: and each of an input or its probe (`input_ios_retried`).
+                instance.ios_capture = Some(
+                    AcibCaptureSource::new(
+                        acib.clone(),
+                        AcibKeySalt::new(self.secret_fingerprint_salt.clone()),
+                    )
+                    .with_warnings(Arc::new(|warning: &Outcome| {
+                        crate::write_stderr(&crate::developer_line(warning, None));
+                    })),
+                );
             }
-            (bound.unbound, bound.unused)
-        };
+        }
+        let acib_missing =
+            if !ios_handsets.is_empty() && !acib.as_deref().is_some_and(Path::is_file) {
+                Some(AcibMissing {
+                    aliases: ios_handsets,
+                    program: acib,
+                })
+            } else {
+                None
+            };
         let configured_aliases = instances
             .iter()
             .map(|instance| instance.alias.clone())
@@ -1970,18 +2219,9 @@ impl ActingdConfigFile {
             self.frame_retention_dedup_error,
             self.frame_retention_dedup_lab,
         );
-        let agent_dispatcher_budget = self.agent_dispatcher.as_ref().map(|dispatcher| {
-            (
-                dispatcher.max_attempts,
-                dispatcher.max_session_ms,
-                dispatcher.max_projection_events,
-            )
-        });
         let mut host =
             RuntimeHostConfig::new(self.state_root, self.secret_fingerprint_salt.as_bytes())
-                .with_device_diagnostic_mode(self.device_diagnostic_mode.unwrap_or_default())
                 .with_capacity_thresholds(self.capacity_thresholds.unwrap_or_default())
-                .with_frame_retention_enabled(self.frame_retention_enabled.unwrap_or(true))
                 .with_frame_retention_dedup(dedup_error, dedup_lab)
                 .with_bind_address(SocketAddr::new(
                     bind_host,
@@ -2018,6 +2258,8 @@ impl ActingdConfigFile {
             "touch": serde_json::to_value(&self.touch)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "emulator_control": serde_json::to_value(&self.emulator_control)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "emulator_host": serde_json::to_value(&self.emulator_host)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "watchdog": serde_json::to_value(&self.watchdog)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
@@ -2110,19 +2352,24 @@ impl ActingdConfigFile {
         // effect.
         let (performance_monitor, performance_control) =
             performance_settings(&mechanism_parameters, refused)?;
+        // Workflow #513 B1-0: every entry's alias in configuration order, each instance's place
+        // in the host's instance table.
+        let instance_order = instance_aliases
+            .iter()
+            .map(|(alias, _)| alias.clone())
+            .collect();
         host = host
             .with_performance_monitor(performance_monitor)
             .with_performance_control(performance_control)
             .with_startup_packages(startup_packages)
             .with_stuck_recovery(stuck_recovery)
             .with_standard_packs_root(standard_packs_root)
-            .with_start_paused(start_paused);
+            .with_start_paused(start_paused)
+            .with_instance_order(instance_order);
         // Every effective value is read back from `host`; the file only says what it named.
         let mut manifest = manifest::build(&manifest::ManifestInputs {
             host: &host,
             bind_port_explicit: self.bind_port.is_some(),
-            device_diagnostic_mode_explicit: self.device_diagnostic_mode.is_some(),
-            frame_retention_enabled: self.frame_retention_enabled,
             dedup_error_explicit: self.frame_retention_dedup_error.is_some(),
             dedup_lab_explicit: self.frame_retention_dedup_lab.is_some(),
             capacity_thresholds_explicit: self.capacity_thresholds.is_some(),
@@ -2132,12 +2379,10 @@ impl ActingdConfigFile {
             allow_env_overrides: self.allow_env_overrides,
             ignored_env_overrides: &ignored_env_overrides,
             governance_allowed_clients_explicit: self.governance.is_some(),
-            agent_dispatcher: agent_dispatcher_budget,
             policy_configured: policy.is_some(),
             catalog_transition: policy
                 .as_ref()
                 .and_then(|policy| policy.catalog_transition.as_ref()),
-            policy_monitor: policy.as_ref().map(|policy| policy.monitor),
             vision_provider_configured: provider.vision.is_some(),
             instances_count: provider.instance_count(),
             instances_deferred_count: provider.deferred.len(),
@@ -2147,8 +2392,9 @@ impl ActingdConfigFile {
         // Workflow #437 MAPP-1 (`contracts/device-group.md`, "The configuration form"): the
         // device groups' rules with the values in effect, before the whole-section checks, in
         // check-config and at start alike. Until the slice "order within one device" they refuse
-        // every group of several, so the whole-instance rule of a member (`section_check`) is met
-        // only by an instruction.
+        // every group of several but one of handsets bound to one device (Workflow #479 G7 for an
+        // iOS device, Workflow #437 AG-1 for an Android one), so the whole-instance rule of a
+        // member (`section_check`) is met only by an instruction.
         {
             let effective = actingcommand_runtime_config::EffectiveConfig::from_manifest(&manifest)
                 .map_err(|failure| {
@@ -2218,9 +2464,6 @@ impl ActingdConfigFile {
         if let Some(selection) = &config_selection {
             host = host.with_config_selection(selection.clone());
         }
-        if let Some(dispatcher) = self.agent_dispatcher {
-            host = host.with_agent_dispatcher(dispatcher.runtime_config()?);
-        }
         let policy = if let Some(policy) = policy {
             // Workflow #369 E3 (#670 ruling 1): a restart closes a scheduled dispatch whose run
             // was cut before its first task event; the host tells them apart by these refs.
@@ -2238,7 +2481,6 @@ impl ActingdConfigFile {
                 catalog: policy.catalog,
                 catalog_transition: policy.catalog_transition,
                 scheduled_tasks: policy.scheduled_tasks,
-                registry_modes: provider.modes(),
                 cadence: policy_cadence,
             })
         } else {
@@ -2256,6 +2498,9 @@ impl ActingdConfigFile {
             adb_requirement,
             unbound_handsets,
             unused_device_bindings,
+            mismatched_handsets,
+            device_bindings,
+            acib_missing,
             emulator_autostart,
             process_priority,
             device_groups,
@@ -2274,7 +2519,10 @@ impl ActingdConfigFile {
             .filter(|instance| instance.fixture_backend.is_none())
         {
             match device_binding::check_device(instance) {
-                Ok(DeviceKind::Handset) => handsets.push(instance.alias.clone()),
+                Ok(DeviceKind::Handset) => handsets.push((
+                    instance.alias.clone(),
+                    device_binding::device_system(instance),
+                )),
                 Ok(DeviceKind::Emulator) => {}
                 Err(refused) => return Some(DeviceRefusal::Config(refused)),
             }
@@ -2282,9 +2530,19 @@ impl ActingdConfigFile {
         if handsets.is_empty() {
             return None;
         }
-        device_binding::bind_handsets(&self.state_root, &handsets)
-            .err()
-            .map(DeviceRefusal::BindingFile)
+        let file = self.device_bindings_override.as_deref();
+        match device_binding::bind_handsets(&self.state_root, file, &handsets) {
+            Err(refused) => Some(DeviceRefusal::BindingFile(refused)),
+            // Workflow #479 F-2 fix round 1: a row of another device system than its handset's,
+            // which a start ignores (that handset unbound, with a warning), is the refusal
+            // check-config makes, as before.
+            Ok(bound) => (!bound.mismatched.is_empty()).then(|| {
+                DeviceRefusal::BindingFile(device_binding::system_mismatch_refusal(
+                    &self.state_root,
+                    file,
+                ))
+            }),
+        }
     }
 
     /// Workflow #369 S6a: the alias of the first instance whose `start_emulator: true`
@@ -2391,6 +2649,24 @@ pub(super) fn env_override_warnings(ignored: &[&str]) -> Vec<Outcome> {
         .collect()
 }
 
+/// Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): the start's
+/// one warning for each handset of `mismatched` (`RuntimeAssembly::mismatched_handsets`), whose
+/// private row is of another device system than its configuration names and which starts
+/// unbound: `device_binding_ignored` with its `alias` and `device_binding_problem`
+/// `system_mismatch`; no identifier of a device.
+pub(super) fn binding_mismatch_warnings(mismatched: &[String]) -> Vec<Outcome> {
+    mismatched
+        .iter()
+        .map(|alias| {
+            Outcome::new(ActingdCode::DeviceBindingIgnored)
+                .alias(alias)
+                .device_binding_problem(
+                    actingcommand_contract::DeviceBindingProblem::SystemMismatch,
+                )
+        })
+        .collect()
+}
+
 /// Workflow #318 (cfg3): the environment fallbacks `assemble` injects. Allowed, every
 /// `EnvOverrides::VARIABLES` entry is read through `lookup`; otherwise nothing is injected
 /// and every variable that is set is returned as ignored, so it is reported, not dropped.
@@ -2420,8 +2696,6 @@ struct PolicyAssembly {
     catalog_transition: Option<CatalogTransitionRequest>,
     scheduled_tasks: BTreeMap<String, ScheduledProcedureTask>,
     scheduled_instance_scopes: Vec<(String, String)>,
-    /// Workflow #397: `policy.monitor`, resolved.
-    monitor: manifest::PolicyMonitorParameters,
 }
 
 impl PolicyConfigFile {
@@ -2438,7 +2712,6 @@ impl PolicyConfigFile {
             if self.catalog_transition.is_some() {
                 return Err(ActingdCode::CatalogTransitionInvalid.code());
             }
-            let monitor = self.monitor.unwrap_or_default().parameters()?;
             return Ok(PolicyAssembly {
                 inputs: PolicyInputSnapshot::new(self.facts, self.resources),
                 procedure_manifest: None,
@@ -2447,7 +2720,6 @@ impl PolicyConfigFile {
                 catalog_transition: None,
                 scheduled_tasks: BTreeMap::new(),
                 scheduled_instance_scopes: Vec::new(),
-                monitor,
             });
         };
         if self.procedure_manifest.is_empty() || self.procedure_manifest.len() > MAX_TASKS {
@@ -2525,7 +2797,6 @@ impl PolicyConfigFile {
             .as_ref()
             .map(CatalogTransitionConfigFile::request)
             .transpose()?;
-        let monitor = self.monitor.unwrap_or_default().parameters()?;
         let scheduled_instance_scopes = compiled
             .catalog()
             .tasks
@@ -2552,7 +2823,6 @@ impl PolicyConfigFile {
             catalog_transition,
             scheduled_tasks,
             scheduled_instance_scopes,
-            monitor,
         })
     }
 }
@@ -2751,21 +3021,15 @@ fn read_catalog_document(
     ))
 }
 
-impl AgentDispatcherConfigFile {
-    fn runtime_config(self) -> Result<AgentDispatcherConfig, Code> {
-        AgentDispatcherConfig::new(
-            self.max_attempts,
-            self.max_session_ms,
-            self.max_projection_events,
-        )
-        .map_err(|_| SharedCode::AgentDispatcherConfigInvalid.code())
-    }
-}
-
 impl InstanceConfig {
     fn backend(self) -> Result<ConfiguredInstance, Code> {
         if self.fixture_backend.is_some() {
             self.fixture_backend().map(ConfiguredInstance::Spec)
+        } else if matches!(self.handset, Some(HandsetEndpoint::Ios(_))) {
+            // Workflow #479 F-2: an iOS handset is registered with nothing it could open.
+            self.ios_registration()
+                .map(InstanceSpec::real)
+                .map(ConfiguredInstance::Spec)
         } else if self.handset.is_some() {
             // Workflow #398 RD-1b: a handset is addressed by its serial; it has no host or port.
             let adb_path = self.configured_adb_path()?;
@@ -3046,6 +3310,52 @@ impl InstanceConfig {
         .map_err(|_| ActingdCode::InstanceRegistrationInvalid.code())
     }
 
+    /// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): the registration of
+    /// an iOS handset, bound or not. This build has no backend for its device system, so the
+    /// Runtime refuses every capture, input and application operation on it before anything is
+    /// opened (`device_system_backend_missing`): its two backends are stand-ins on the stand-in
+    /// target of an unbound handset (`handset:<alias>`, no serial), never opened, and its adb is a
+    /// stand-in name that never runs, as a discovery-bound entry's is before its discovery.
+    fn ios_registration(self) -> Result<ExecutionBackendRegistration, Code> {
+        let application_id = self
+            .application_id
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(ActingdCode::ApplicationIdentityMissing.code())?;
+        let target = DeviceTarget {
+            serial: Some(DeviceSerial::unbound_handset(&self.alias)),
+            host: default_device_host(),
+            port: 0,
+            connect: false,
+        };
+        let adb = AdbConfig {
+            adb_path: "adb".to_owned(),
+            ..AdbConfig::default()
+        };
+        let capture = CaptureBackendConfig::new(adb.clone(), target.clone())
+            .with_requested(CaptureBackendChoice::Adb);
+        let touch = TouchBackendConfig::new(adb, target, MaaTouchConfig::default())
+            .with_requested(TouchBackendChoice::AdbShellInput);
+        let handset = self.handset;
+        // Workflow #479 F-3a: its capture's source, `acib` (the stand-ins above open nothing).
+        let ios_capture = self.ios_capture;
+        ExecutionBackendRegistration::new(
+            self.alias,
+            self.instance_id,
+            application_id,
+            touch,
+            capture,
+        )
+        .map(|registration| match handset {
+            Some(handset) => registration.with_handset(handset),
+            None => registration,
+        })
+        .map(|registration| match ios_capture {
+            Some(source) => registration.with_ios_capture(source),
+            None => registration,
+        })
+        .map_err(|_| ActingdCode::InstanceRegistrationInvalid.code())
+    }
+
     fn fixture_backend(self) -> Result<InstanceSpec, Code> {
         if self.application_id.is_some()
             || self.startup_package.is_some()
@@ -3187,6 +3497,16 @@ impl ConfiguredProvider {
         modes
     }
 
+    /// Workflow #513 B1-1a: the ids of the instances bound by discovery (`instance_index` or
+    /// `instance_name`), the ones a start registers as such (the dry run of a change of one
+    /// instance checks a candidate with them, `instance_change.rs`).
+    pub(super) fn discovery_bound(&self) -> BTreeSet<InstanceId> {
+        self.deferred
+            .iter()
+            .map(|entry| entry.stand_in.instance_id())
+            .collect()
+    }
+
     /// The binding keys of the instances still waiting for discovery (`check-config`).
     pub(super) fn deferred_bindings(&self) -> BTreeMap<String, InstanceBindingKey> {
         self.deferred
@@ -3215,6 +3535,42 @@ impl ConfiguredProvider {
 
     fn instance_count(&self) -> usize {
         self.instances.len() + self.deferred.len()
+    }
+
+    /// Workflow #513 B1-1b (`instance_change.rs`): the registration of the entry `alias` as the
+    /// start registers it, the rest of the provider dropped: an explicit or fixture entry's
+    /// registration as it is, or an entry bound by discovery to complete from one discovery
+    /// (`provider_startup::AddedDeferred`) with the device groups and the instances the Runtime
+    /// holds bound by discovery (`discovered`). An explicit entry bound to the endpoint of one of
+    /// those outside one device group is the start's refusal (`undeclared_shared_device`). `None`
+    /// for an alias the file has no entry of.
+    pub(super) fn into_added(
+        self,
+        alias: &str,
+        discovered: &[provider_startup::DiscoveredEntry],
+    ) -> Option<Result<AddedInstance, Outcome>> {
+        let Self {
+            instances,
+            deferred,
+            device_groups,
+            ..
+        } = self;
+        if let Some(spec) = instances.into_iter().find(|spec| spec.alias() == alias) {
+            return Some(
+                match provider_startup::undeclared_sharing_of_explicit(
+                    alias,
+                    discovered,
+                    &device_groups,
+                ) {
+                    Some((_, failure)) => Err(failure.outcome),
+                    None => Ok(AddedInstance::Registered(spec)),
+                },
+            );
+        }
+        let entry = deferred.into_iter().find(|entry| entry.alias == alias)?;
+        Some(Ok(AddedInstance::Deferred(Box::new(
+            provider_startup::AddedDeferred::new(entry, device_groups, discovered.to_vec()),
+        ))))
     }
 
     /// The registry as configured, before provider startup: no vision provider, and every
@@ -3595,23 +3951,12 @@ mod tests {
                 "push_touch_tool": false
             }]
         });
-        for (configured, enabled, source, reason) in [
-            (
-                None,
-                true,
-                ConfigParameterSource::Default,
-                ActingdCode::ConfigSubsystemFlagAbsent,
-            ),
-            (
-                Some(false),
-                false,
-                ConfigParameterSource::Explicit,
-                ActingdCode::ConfigSubsystemConfiguredOff,
-            ),
+        for (explicit, source) in [
+            (false, ConfigParameterSource::Default),
+            (true, ConfigParameterSource::Explicit),
         ] {
             let mut value = value.clone();
-            if let Some(configured) = configured {
-                value["frame_retention_enabled"] = json!(configured);
+            if explicit {
                 // Workflow #375 R5c: both dedup switches, each against its default.
                 value["frame_retention_dedup_error"] = json!(false);
                 value["frame_retention_dedup_lab"] = json!(true);
@@ -3623,7 +3968,6 @@ mod tests {
                 value["device_paths"] = json!({ "nemu_folder": root.path() });
             }
             let config = serde_json::from_value::<ActingdConfigFile>(value).expect("typed config");
-            assert_eq!(config.frame_retention_enabled, configured);
             let assembly = config.assemble().expect("runtime assembly");
             let parameter = |key: &str| {
                 assembly
@@ -3642,12 +3986,12 @@ mod tests {
             for (key, expected, effective) in [
                 (
                     monitor::PRESSURE_START_SAMPLES,
-                    if configured.is_some() { 5 } else { 3 },
+                    if explicit { 5 } else { 3 },
                     performance_monitor.pressure_start_samples(),
                 ),
                 (
                     monitor::PRESSURE_END_SAMPLES,
-                    if configured.is_some() { 7 } else { 3 },
+                    if explicit { 7 } else { 3 },
                     performance_monitor.pressure_end_samples(),
                 ),
             ] {
@@ -3671,12 +4015,12 @@ mod tests {
             for (key, expected, effective) in [
                 (
                     "frame_retention_dedup_error",
-                    configured.is_none(),
+                    !explicit,
                     assembly.host.frame_retention_dedup_error(),
                 ),
                 (
                     "frame_retention_dedup_lab",
-                    configured.is_some(),
+                    explicit,
                     assembly.host.frame_retention_dedup_lab(),
                 ),
             ] {
@@ -3694,14 +4038,14 @@ mod tests {
             );
             match parameter("device_paths.nemu_folder") {
                 Some(nemu_folder) => {
-                    assert!(configured.is_some());
+                    assert!(explicit);
                     assert_eq!(
                         nemu_folder.value,
                         FactScalar::String(root.path().display().to_string())
                     );
                     assert_eq!(nemu_folder.source, ConfigParameterSource::Explicit);
                 }
-                None => assert!(configured.is_none()),
+                None => assert!(!explicit),
             }
             assert!(
                 parameter("device_paths.nemu_ipc_dll").is_none(),
@@ -3725,22 +4069,22 @@ mod tests {
                 configuration.capture_backend,
                 CaptureBackendChoice::Adb.as_str()
             );
+            // Workflow #513 A1: the frame cleaner is always on, and neither retired key is a
+            // parameter.
             let retention = assembly
                 .manifest
                 .subsystems
                 .iter()
                 .find(|subsystem| subsystem.name == "frame_retention")
                 .expect("frame retention subsystem");
-            assert_eq!(retention.enabled, enabled);
-            assert_eq!(retention.outcome, Outcome::new(reason));
-            let parameter = assembly
-                .manifest
-                .parameters
-                .iter()
-                .find(|parameter| parameter.key == "frame_retention_enabled")
-                .expect("frame retention parameter");
-            assert_eq!(parameter.value, FactScalar::Boolean(enabled));
-            assert_eq!(parameter.source, source);
+            assert!(retention.enabled);
+            assert_eq!(
+                retention.outcome,
+                Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn)
+            );
+            for retired in ["frame_retention_enabled", "device_diagnostic_mode"] {
+                assert!(parameter(retired).is_none(), "{retired}");
+            }
         }
         // cfg2: a pressure streak outside 1..=30 and a relative or missing device path are
         // refused at assembly with their own codes.
@@ -3898,6 +4242,151 @@ mod tests {
                     "{purpose:?}: {key}"
                 );
             }
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
+    }
+
+    // Workflow #513 A1 (`actingd-config` revision 44): the switches `frame_retention_enabled` and
+    // `device_diagnostic_mode` are retired with no compatibility path. A configuration that still
+    // names either one, even with the value the Runtime now always applies, is refused as an
+    // unknown member when it is loaded, by a start and by check-config alike; the key table has
+    // no row for either.
+    #[test]
+    fn a1_a_configuration_naming_a_retired_switch_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
+        let base = json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": []
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the configuration without a retired switch loads"
+            );
+        }
+        for (key, value) in [
+            ("frame_retention_enabled", json!(true)),
+            ("frame_retention_enabled", json!(false)),
+            ("device_diagnostic_mode", json!("shadow")),
+        ] {
+            let mut named = base.clone();
+            named[key] = value.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: {key} {value}"
+                );
+            }
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
+    }
+
+    // Workflow #513 A2 (`actingd-config` revision 45): the section `policy.monitor` is retired with
+    // the policy monitor's retry of its own request, with no compatibility path. A configuration
+    // whose `policy` still names it, empty, with one key or with its four keys at their former
+    // defaults, is refused as an unknown member when it is loaded, by a start and by check-config
+    // alike; the same `policy` without it loads, and the key table has no row for any of its keys.
+    #[test]
+    fn a2_a_configuration_naming_policy_monitor_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
+        let base = json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": [],
+            "policy": {
+                "facts": {
+                    "ledger_position": 0,
+                    "fact_snapshot_id": "first",
+                    "facts": [],
+                    "outcomes": [],
+                    "tasks": [],
+                    "instances": []
+                },
+                "resources": {
+                    "pools": [],
+                    "hosts": [{
+                        "host_id": "local",
+                        "cpu_available_milli": 1000,
+                        "gpu_available_milli": 1000,
+                        "io_available_milli": 1000
+                    }]
+                }
+            }
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the policy section without policy.monitor loads"
+            );
+        }
+        for monitor in [
+            json!({}),
+            json!({"io_timeout_ms": 15_000}),
+            json!({
+                "io_timeout_ms": 15_000,
+                "retry_limit": 5,
+                "retry_backoff_ms": 1_000,
+                "retry_backoff_max_ms": 30_000
+            }),
+        ] {
+            let mut named = base.clone();
+            named["policy"]["monitor"] = monitor.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: policy.monitor {monitor}"
+                );
+            }
+        }
+        for key in [
+            "policy.monitor.io_timeout_ms",
+            "policy.monitor.retry_limit",
+            "policy.monitor.retry_backoff_ms",
+            "policy.monitor.retry_backoff_max_ms",
+        ] {
             assert!(
                 actingcommand_runtime_config::find_row(key).is_none(),
                 "{key} has no key table row"
@@ -4349,42 +4838,71 @@ mod tests {
         }
     }
 
+    // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher` is retired
+    // with the agent dispatcher, with no compatibility path. A configuration that still names it,
+    // empty, with one key or with its three keys at values it once accepted, is refused as an
+    // unknown member when it is loaded, by a start and by check-config alike; the same
+    // configuration without it loads, and the key table has no row for any of its keys.
     #[test]
-    fn agent_dispatcher_configuration_is_explicit_and_bounded() {
-        let id = IdentifierIssuer::new()
-            .expect("issuer")
-            .mint_instance_id()
-            .expect("instance id");
+    fn a3_a_configuration_naming_agent_dispatcher_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
         let base = json!({
             "schema_version": CONFIG_SCHEMA_VERSION,
             "state_root": "state",
             "bind_host": "127.0.0.1",
             "secret_fingerprint_salt": "0123456789abcdef",
-            "agent_dispatcher": {
+            "instances": []
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the configuration without agent_dispatcher loads"
+            );
+        }
+        for section in [
+            json!({}),
+            json!({"max_attempts": 2}),
+            json!({
                 "max_attempts": 2,
                 "max_session_ms": 60_000,
                 "max_projection_events": 8
-            },
-            "instances": [{
-                "alias": "node.a",
-                "instance_id": id.transport(),
-                "application_id": "neutral.application",
-                "adb_path": "adb",
-                "touch_backend": "maatouch",
-                "capture_backend": "adb"
-            }]
-        });
-        let config =
-            serde_json::from_value::<ActingdConfigFile>(base.clone()).expect("typed config");
-        config.assemble().expect("bounded dispatcher config");
-
-        let mut invalid = base;
-        invalid["agent_dispatcher"]["max_attempts"] = json!(0);
-        let config = serde_json::from_value::<ActingdConfigFile>(invalid).expect("typed config");
-        assert_eq!(
-            config.assemble().err().map(Code::as_str),
-            Some("agent_dispatcher_config_invalid")
-        );
+            }),
+        ] {
+            let mut named = base.clone();
+            named["agent_dispatcher"] = section.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: agent_dispatcher {section}"
+                );
+            }
+        }
+        for key in [
+            "agent_dispatcher.max_attempts",
+            "agent_dispatcher.max_session_ms",
+            "agent_dispatcher.max_projection_events",
+        ] {
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
     }
 
     /// Workflow #385 P-c, Tc-1 at start (PERF §10.3; P-c row: `with_performance_control` takes

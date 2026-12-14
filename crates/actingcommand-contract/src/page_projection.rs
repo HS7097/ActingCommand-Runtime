@@ -918,10 +918,36 @@ pub fn project_observation(
     metadata: &VerifiedProjectionMetadata,
     evaluation_complete: bool,
 ) -> LabResult<PageProjection> {
+    project_observation_in(input, metadata, evaluation_complete, None)
+}
+
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): [`project_observation`] of
+/// an observation the kernel evaluated on the scale frame of a translation, of `scale_frame` size
+/// (width, height), which the kernel hands over from the map it built for the observation's frame.
+/// The projection's frame is that scale frame, its every rectangle and point in its pixels; the
+/// catalog's coordinate space is still taken, and no other size.
+pub fn project_observation_on_scale_frame(
+    input: ProjectionInput,
+    metadata: &VerifiedProjectionMetadata,
+    evaluation_complete: bool,
+    scale_frame: (u32, u32),
+) -> LabResult<PageProjection> {
+    project_observation_in(input, metadata, evaluation_complete, Some(scale_frame))
+}
+
+/// The projection of [`project_observation`] and [`project_observation_on_scale_frame`]: its frame
+/// is the catalog's coordinate space or, given one, the scale frame of the observation's map.
+fn project_observation_in(
+    input: ProjectionInput,
+    metadata: &VerifiedProjectionMetadata,
+    evaluation_complete: bool,
+    scale_frame: Option<(u32, u32)>,
+) -> LabResult<PageProjection> {
+    let frame = (input.frame.width, input.frame.height);
     if input.frame.sha256.len() != 64
         || !input.frame.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-        || input.frame.width != metadata.catalog.width
-        || input.frame.height != metadata.catalog.height
+        || (frame != (metadata.catalog.width, metadata.catalog.height)
+            && Some(frame) != scale_frame)
     {
         return Err(invalid(
             "projection requires the matching frame identity and coordinate space",

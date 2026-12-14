@@ -1150,11 +1150,14 @@ fn k2_a_select_steps_empty_end_in_a_package_with_an_ending_keeps_its_key() {
             designated_effect_caps: Vec::new(),
         }
     );
+    // Re-pinned by EMPTY-CONFIRM (`contracts/selection-graph.md`, "Confirming a one-frame end"):
+    // the end is confirmed on the next frame, whose decision is recorded too.
     let records = device.records();
-    let [(1, record)] = records.as_slice() else {
-        panic!("one decision record of step 1, got {}", records.len());
+    let [(1, first), (1, confirming)] = records.as_slice() else {
+        panic!("two decision records of step 1, got {}", records.len());
     };
-    assert_eq!(record.selection_result, TaskSelectionOutcome::Empty);
+    assert_eq!(first.selection_result, TaskSelectionOutcome::Empty);
+    assert_eq!(confirming.selection_result, TaskSelectionOutcome::Empty);
     assert_eq!(device.inputs().len(), 1, "{:?}", device.inputs());
     assert_eq!(
         device.finished(),

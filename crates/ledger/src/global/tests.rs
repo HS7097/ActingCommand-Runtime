@@ -424,6 +424,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
             profile_id: "profile:recovery-fixture".to_owned(),
             local_day: 1,
             window_id: "window:recovery-fixture".to_owned(),
+            window_until_unix_ms: None,
             admitted_at_unix_ms: 1_752_147_200_100,
             seed: 7,
             interval_ms: 1_000,
@@ -2879,6 +2880,23 @@ fn rd1b_t3_a_device_serial_fingerprint_follows_the_salt_and_never_is_the_serial(
     assert!(first.as_str().starts_with("sha256:"));
 }
 
+// Workflow #479 ACIB-2 (apps/acib, its README): the iOS bridge acib names a phone by a key it
+// makes itself, of the identifier usbmuxd lists, by this fingerprinter's function for a handset's
+// serial. acib depends on no crate of the Runtime, so the two implementations hold one test
+// vector, the same literal salt, identifier and expected string, asserted here and in acib's
+// own test (`key::tests::the_key_function_gives_the_test_vector_the_ledger_gives`).
+#[test]
+fn acib2_the_device_key_test_vector_is_the_device_serial_fingerprint() {
+    let fingerprint = Sha256SecretFingerprinter::new(b"acib-and-ledger-shared-test-salt")
+        .expect("fingerprinter")
+        .fingerprint(SecretField::DeviceSerial, "TESTSERIAL0001")
+        .expect("device serial fingerprint");
+    assert_eq!(
+        fingerprint.as_str(),
+        "sha256:b74e1be265fea5ee2fd1b1b2243df7dcb16530f24a6b1bef41b050f8b2f427bf"
+    );
+}
+
 #[test]
 fn config_debug_redacts_owner_and_root() {
     let temp = TempDir::new().expect("temp");
@@ -3275,3 +3293,25 @@ mod gate_114a;
 // `planned_stop` is no failure of the run-recovery grouping.
 #[path = "tests/gate_429_rg_stop.rs"]
 mod gate_429_rg_stop;
+// Workflow #463 S1-10 (register §1.430): a Lab pin's admission looks first whether a Lab anchor,
+// stored or staged, names its trigger's request or correlation, by index; it reads every Lab
+// relation only when none does, with the same answer, on both stores.
+#[path = "tests/gate_463_s110.rs"]
+mod gate_463_s110;
+// Workflow #503 FR-1 (register §1.527): a run open at its epoch's end holds no frame, an open run
+// of the current epoch holds its instance and statement W names it; statement L answers a frame's
+// own links; statement C answers only what was recorded after its head.
+#[path = "tests/gate_503_fr1.rs"]
+mod gate_503_fr1;
+// Workflow #512: an event query's policy task prefix, judged alike by the in-memory indexes and the
+// writer's history read on both stores (the SQLite view pages are the forensics crate's gate).
+#[path = "tests/gate_512.rs"]
+mod gate_512;
+// Workflow #392 (`runtime-client` 22): a page asked `with_sampling` on the segment store carries each
+// effect intent's sampling evidence (the SQLite view pages are the forensics crate's gate).
+#[path = "tests/gate_392_rev22.rs"]
+mod gate_392_rev22;
+// RUN-LEASE-END (O1): a run of the current epoch whose lease was released or expired without a
+// terminal holds no frame of its instance; the full view classes the frames as the query does.
+#[path = "tests/gate_run_lease_end.rs"]
+mod gate_run_lease_end;

@@ -11,6 +11,9 @@
 mod adopt;
 mod api;
 mod authoring;
+// Workflow #455 GOALS-PACK-1: a resource repository's `goals.json` held to the game root a written
+// bundle makes, for `resource verify`'s and `standard-pack build`'s `bundle` step.
+mod bundle_goals;
 mod business_catalog;
 mod table_bindings;
 pub use table_bindings::{
@@ -135,6 +138,99 @@ mod gate_464_p1;
 #[cfg(test)]
 mod gate_463_v1;
 
+// Workflow #463 S3-6 (register §1.413): the readiness names a hold's reason and lists each pack's
+// own warnings.
+#[cfg(test)]
+mod gate_463_s36;
+
+// Workflow #463 S3-10 (register §1.417): the plan of a trial, its refusals, and the trial record's
+// writer and reader.
+#[cfg(test)]
+mod gate_463_s310;
+
+// Workflow #463 S3-11 (register §1.418): the run's own refusals, the record of its end, and the
+// writer's failure paths.
+#[cfg(test)]
+mod gate_463_s311;
+
+// Workflow #463 S3-12 (register §1.445): adoption names its offline review, shows the trial of
+// its content and warns before enabling.
+#[cfg(test)]
+mod gate_463_s312;
+
+// Workflow #463 S3-14 (register §1.446): where each pack of a game root stands.
+#[cfg(test)]
+mod gate_463_s314;
+
+// Workflow #477 PC-1 (register §1.438): standard-pack check of a game root's `pack-catalog.json`,
+// the writer `standard-pack catalog`, and the composition that never reads the file.
+#[cfg(test)]
+mod gate_477_pc1;
+
+// Workflow #477 PC-2 (register §1.462): `standard-pack catalog --refresh` brings a named entry's
+// business part up to date from its rules, and `--displays` writes a named entry's display.
+#[cfg(test)]
+mod gate_477_pc2;
+
+// Workflow #477 CV-1 (register §1.507): version 2 of `pack-catalog.json`, its business part in
+// full, written by `standard-pack catalog --schema-version 2`, `--refresh` and `--values` and
+// read by `standard-pack check`.
+#[cfg(test)]
+mod gate_477_cv1;
+
+// Workflow #477 CV-2 (register §1.508): a root whose `schedule.json` names `catalog_business` is
+// checked and composed with its rules' business part from `pack-catalog.json`, and
+// `standard-pack catalog --cut` switches a root only when both compositions are the same.
+#[cfg(test)]
+mod gate_477_cv2;
+
+// Workflow #477 CV-2b (register §1.515): `standard-pack adopt` on a switched root writes the
+// adopted rule's business part into `pack-catalog.json`, the same bytes adopting before the
+// cut-over and cutting over give.
+#[cfg(test)]
+mod gate_477_cv2b;
+
+// #503 FIXV (register §1.550): the value of a version 2 `pack-catalog.json` takes the signed
+// range a rule's fixed value takes, written back by `--refresh` and `--values` and composed from a
+// switched root as the file that writes it.
+#[cfg(test)]
+mod gate_503_fixv;
+
+// Workflow #477 LR-1 (register §1.513): the root check holds a variable a press count reads to a
+// cap's range.
+#[cfg(test)]
+mod gate_477_lr1;
+
+// Workflow #463 S2b-1 (register §1.477): adoption answers each stage's time and checks the
+// package root once.
+#[cfg(test)]
+mod gate_463_s2b1;
+
+// #503 SPC-1 (register §1.567): standard-pack check fails on a rule, held or not, whose outcome a
+// member names by a key the rule's package does not declare.
+#[cfg(test)]
+mod gate_503_spc1;
+
+// Workflow #506 S4 (register §1.572): standard-pack check warns of a rule, held or not, whose
+// package presses a dialog's maximum and that does not opt in to its dispatch's values.
+#[cfg(test)]
+mod gate_506_s4;
+
+// Workflow #482 K1-C: standard-pack check, package bundle --schedule and adopt refuse a rule's
+// feedback_stop that names a key its package's mapping declares uncertain.
+#[cfg(test)]
+mod gate_482_k1c;
+
+// Workflow #479 APP-SYS: package bundle and standard-pack check hold a server's
+// `system_application_ids` to the one check of the member.
+#[cfg(test)]
+mod gate_479_app_sys;
+
+// D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
+// whose packages' variables break the root check.
+#[cfg(test)]
+mod gate_variable_block;
+
 mod maa_task_graph;
 // Workflow #444 NOTICES-3: a notices directory on disk, held to the contract crate's rules.
 mod notices_directory;
@@ -146,8 +242,12 @@ mod package_publish;
 mod package_validate;
 // Workflow #463 V3: `package variables`, what one package's control declaration declares.
 mod package_variables;
+// #463 PRIV-1: a root's `privacy-zones.json`, and the comparison of a package's read regions.
+mod privacy_zones;
 mod resource_convert;
 mod resource_restore;
+// Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`.
+mod standard_pack_catalog;
 mod standard_pack_check;
 // Workflow #455 G-R1: `goals.json` in `package bundle --goals` and `standard-pack check`.
 mod standard_pack_goals;
@@ -155,16 +255,36 @@ mod standard_pack_goals;
 mod standard_pack_schedule;
 // Workflow #464 P3: `standard-pack ready`, the one function that judges a pack's readiness.
 mod standard_pack_ready;
+// Workflow #463 S3-10: `standard-pack trial`, its plan, its refusals and its record.
+mod standard_pack_trial;
+// Workflow #463 S3-14: `standard-pack status`, where each pack of a game root stands.
+mod standard_pack_status;
 
 pub use adopt::{
-    AdoptClass, AdoptCoverage, AdoptSource, AdoptWorktree, DerivedDrift, DerivedFrom,
-    DerivedMember, GivenMember, NotJudgedBecause, PACK_DECISION_SCHEMA, RecordingReview,
-    RootEntryChange, StandardPackAdoptRequest, StandardPackAdoptResponse, ValueNotJudged,
-    ValueWait, standard_pack_adopt,
+    AdoptClass, AdoptCoverage, AdoptDecision, AdoptSource, AdoptWorktree, DerivedDrift,
+    DerivedFrom, DerivedMember, GivenMember, NotJudgedBecause, PACK_DECISION_SCHEMA,
+    RecordingReview, RootEntryChange, StandardPackAdoptRequest, StandardPackAdoptResponse,
+    ValueNotJudged, ValueWait, standard_pack_adopt,
 };
+// Workflow #463 AC-1: what adoption asks of the Lab (the one judgement of a recording, #463 S3-17,
+// and the one runner of a regression case), and the cases it answers; fix round 1: the cases run
+// as a set, listed by `resource regression`'s rule, and the judgement's refusal told apart.
+pub use adopt::{
+    AdoptCaseAt, AdoptCaseRun, AdoptCaseVerdict, AdoptCases, AdoptCasesRun, AdoptLab,
+    CaseNotProven, ReadyNotRead, ReadyRefused, RecordingReady,
+};
+// Workflow #463 AD-1: the warnings an adoption counts, those that name another package.
+pub use adopt::OtherPackagesWarnings;
+// Workflow #463 S2b-1: an adoption's stages and their times.
+pub use adopt::{AdoptStage, AdoptStageTime, AdoptTimings};
 pub use api::*;
 pub use authoring::*;
+pub use bundle_goals::{
+    BundleGoalFile, BundleGoals, BundleGoalsRequest, BundleGoalsVerdict, check_bundle_goals,
+};
 pub use business_catalog::*;
+// Workflow #463 AC-1: the word of the cases an adoption took.
+pub use codes::AdoptCasesState;
 pub use codes::ResourceToolingCode;
 // Workflow #464 P3: the readiness items, problems and unjudged words; fix round 1: a pack's four
 // answers and its supporting parts.
@@ -188,17 +308,67 @@ pub use package_publish::{
 };
 pub use package_validate::validate_package;
 pub use package_variables::package_variables;
+// #463 PRIV-1: the sensitive-zone declaration's reader, the comparison and their words.
+pub use codes::{PrivacyRectKind, PrivacyUnseenKind, PrivacyZoneKind};
+pub use privacy_zones::{
+    PRIVACY_ZONES_FILE, PRIVACY_ZONES_SCHEMA, PrivacyBase, PrivacyCase, PrivacyComparison,
+    PrivacyDeclaration, PrivacyExemption, PrivacyExtent, PrivacyFinding, PrivacyPlace,
+    PrivacyUnseen, PrivacyZone, PublicPrivacyZones, compare_privacy_zones,
+};
 pub use resource_convert::{
     Bundle, OperationParser, ParseOutputs, ResolvedResourceRoot, canonical_game, canonical_locale,
     canonical_server, resolve_resource_root, validate_maa_semantic_declarations,
 };
 pub use resource_restore::*;
+pub use standard_pack_catalog::{cut_standard_pack_catalog, write_standard_pack_catalog};
 pub use standard_pack_check::check_standard_pack_root;
 pub use standard_pack_ready::{
     InstallationRead, ItemState, PackReadiness, ReadinessAnswer, ReadinessBasis, ReadinessBinding,
-    ReadinessInstallation, ReadinessModel, ReadinessSuspension, StandardPackReadiness,
-    StandardPackReadyRequest, judge_standard_pack_readiness,
+    ReadinessHold, ReadinessInstallation, ReadinessModel, ReadinessSuspension,
+    StandardPackReadiness, StandardPackReadyRequest, judge_standard_pack_readiness,
 };
 pub use standard_pack_schedule::{
     StandardPackComposeRequest, StandardPackComposeResponse, compose_standard_packs,
 };
+// Workflow #463 S3-10: the trial's plan and refusals, and the record's writer and reader; fix
+// round 2: the one test of an installed root along a path, `installed_root_containing`; fix round
+// 3: the record's own plan type and the writer's answer.
+pub use codes::{TrialRecordProblem, TrialStatePlace};
+// Workflow #463 S3-11: the run's offline parts: its own refusals and the record of its end; the
+// word of a collected run that is not the trial's; fix round 2: the record of a run, whatever its
+// content.
+pub use codes::TrialCollectProblem;
+// Workflow #463 S3-8, S3-9 fix round 1: what the answer of a trial's run knows of a run the
+// Runtime confirmed nothing of.
+pub use codes::TrialRunUnconfirmed;
+// Workflow #463 S3-12: the latest trial of an adopted content, as adopt's review answers it; the
+// train of S3-12 and S3-14: the one summary of a content's trials, which adoption and the status
+// row answer alike (`TrialSummary`, `TrialReference`, `TrialNotRead`, `trial_summary`).
+pub use codes::TrialState;
+pub use standard_pack_trial::{
+    CONTENT_PREFIX_DIGITS, MAX_AUTHORIZATION_BYTES, PACK_TRIAL_SCHEMA, PackTrialRecord,
+    StandardPackTrialAnswer, StandardPackTrialRequest, TRIALS_DIRECTORY, TrialDeclaredEnd,
+    TrialEndKind, TrialIrreversible, TrialIrreversibleBasis, TrialNotRead, TrialPlan,
+    TrialPrerequisite, TrialRecordPlan, TrialReference, TrialRunEnd, TrialRunRequirement,
+    TrialSummary, TrialValueSource, TrialVariable, WrittenTrialRecord, check_trial_run,
+    check_trial_state_dir, installed_root_containing, latest_trial_record,
+    plan_standard_pack_trial, trial_record_of_run, trial_record_path, trial_records, trial_summary,
+    write_trial_record,
+};
+// Workflow #463 S3-14: the one read of where each pack of a game root stands, and its words.
+pub use codes::{AuthorizationUnrecorded, EnabledState, PackAuthorization, StageState};
+pub use standard_pack_status::{
+    CheckoutContent, EnabledStateCounts, MissingItem, PackEnabled, PackFormed, PackStatus,
+    StageStateCounts, StandardPackStatus, StandardPackStatusRequest, standard_pack_status,
+};
+// Workflow #463 S3-15a: what `--installation` hands the status (the placement journals, the
+// suspension report and the composed bindings), what it answers of them, its word for pairs not
+// read and its two refusals.
+pub use codes::PairsUnread;
+pub use standard_pack_status::{
+    EnabledAuthorization, InstallationJournals, InstallationPairs, InstallationReading, PackPairs,
+    PairStatus, PairSuspended, PlacementAuthorization, StatusInstallation,
+    standard_pack_status_with, status_installation_unbuilt, status_root_not_installed,
+};
+// Workflow #463 S3-15a fix round 1: the composed bindings with the warnings of their reading.
+pub use standard_pack_status::ComposedBindings;

@@ -51,15 +51,15 @@ use crate::wait::{Waited, wait_at_most};
 use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
-    packs, perf_preset, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, targets, wait, wake_test,
+    packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
+    schedule, scheduling, shutdown, targets, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    ContainedTaskRecoveryBinding, ContainedTaskRequest, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
-    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RequestId, RuntimeReceiptState,
-    SchedulingPauseExpectation, SchedulingPauseReason,
+    ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
+    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RequestId,
+    RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -73,8 +73,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The member a result that is not a JSON object goes under (actingctl's `RESULT_MEMBER`).
 const RESULT_MEMBER: &str = "result";
-/// `pause`'s drain when none is given (the operation table's default).
-const DEFAULT_DRAIN: Duration = Duration::from_secs(300);
+/// `pause`'s drain when none is given (the operation table's default; #463 S1-7: a recording's
+/// hold waits the same, `scheduling::LAB_PAUSE_DRAIN_TIMEOUT_MS`).
+const DEFAULT_DRAIN: Duration = Duration::from_millis(scheduling::LAB_PAUSE_DRAIN_TIMEOUT_MS);
 /// Workflow #434 LAB-5B1: the rows whose steps other programs call with the parameters alone
 /// ([`stop_target`], [`pack_schedule_rows`], [`run_start_prepared`], [`material_read`]), which read
 /// them through that row's constant.
@@ -82,6 +83,15 @@ const TASK_STOP: &str = "task stop";
 const PACK_SCHEDULE_SET: &str = "pack-schedule set";
 const RUN_START: &str = "run start";
 const MATERIAL: &str = "material";
+/// #398 DB-1: the row that binds against a candidate configuration, and its parameter that names
+/// one ([`candidate_words`]).
+const DEVICES_BIND: &str = "devices bind";
+const CANDIDATE: &str = "config";
+/// #398 DB-2: the row that lists the devices, also against a candidate ([`candidate_words`]) and
+/// where the place locates no state root ([`unlocated_words`]), and its parameter that names the
+/// install root in place of the module's ([`handed_words`]).
+const DEVICES: &str = "devices";
+const ROOT_PARAM: &str = "root";
 
 /// Workflow #434 LAB-5G1: where the program acts, as it finds it (actinglab's CLI module: from its
 /// own place, `apps/actinglab/src/cli_module/place.rs`).
@@ -107,7 +117,8 @@ pub struct Caller<'a> {
     pub connection: Connection<'a>,
     /// Workflow #434 LAB-5G1b: the answer budget. `None` (actinglab): the whole answer, the line
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
-    /// `diagnose`, `events`, `schedule`, `runs`, `run evidence` and `codes` (each cuts it) and of
+    /// `diagnose`, `events`, `schedule`, `runs`, `run evidence`, `codes` and (POOL-VIEW) `pools`
+    /// (each cuts it; `pools` is never exported) and of
     /// `facts`, `config`, `packs`, `remedy` and `summary` (each writes it whole through the
     /// budget's export and answers its header, `answer_exported` the line's one warning,
     /// [`budget::line_members`]). Every other row answers whole whatever the budget.
@@ -159,10 +170,29 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
             _ => packs::dispatch_within(&argv, caller.budget),
         });
     }
+    // #398 DB-1: `devices bind` against a candidate configuration binds into the state root the
+    // candidate names, not the located one: its line needs none. Fix round 1: it is built before
+    // the place is asked for, so that no install selection decides it (`devices` takes the
+    // install root's adb from a `--root` given, else from its program's place). #398 DB-2:
+    // `devices` against a candidate the same way.
+    if let Some(words) = candidate_words(operation, params) {
+        return match words {
+            Ok(argv) => dispatched(devices::dispatch(&argv)),
+            Err(exit) => exit,
+        };
+    }
     let located = (caller.place)();
     let state_root = match &located.state_root {
         Ok(state_root) => state_root.clone(),
-        Err(outcome) => return cli_line::failure(outcome, Some(caller.unlocated)),
+        // #398 DB-2: `devices` lists where no state root is located, and says it read no binding;
+        // fix round 1: with the place's refusal as the cause.
+        Err(outcome) => {
+            return match unlocated_words(operation, params) {
+                Some(Ok(argv)) => dispatched(devices::dispatch_unlocated(&argv, outcome)),
+                Some(Err(exit)) => exit,
+                None => cli_line::failure(outcome, Some(caller.unlocated)),
+            };
+        }
     };
     if let Some(exit) = dispatched_with_state_root(operation, params, &located, &state_root, caller)
     {
@@ -389,13 +419,18 @@ fn dispatched_with_state_root(
 /// a row served here with its parameters; a parameter refused while the words are built is its
 /// line. `remedy set`'s rows given inline are no word: they go beside the words. Workflow #434
 /// LAB-5B1: built from the row's constant, `core_reads::HANDED`; `frame` hands words only with
-/// `out` (without it, it is served here).
+/// `out` (without it, it is served here). #398 DB-1: `devices bind` with `config` hands neither
+/// `state_root` nor, since fix round 1, `root` ([`candidate_words`]). #398 DB-2: nor does
+/// `devices` with `config`; `devices` with `root` hands that root in place of the module's.
 pub fn handed_words(
     operation: &Operation,
     params: &Map<String, Value>,
     root: Option<&Path>,
     state_root: &Path,
 ) -> Option<Result<Vec<OsString>, Exit>> {
+    if let Some(words) = candidate_words(operation, params) {
+        return Some(words);
+    }
     let handed = core_reads::HANDED
         .iter()
         .find(|handed| handed.row == operation.name)?;
@@ -405,6 +440,12 @@ pub fn handed_words(
     {
         return None;
     }
+    // #398 DB-2: `devices` takes one `--root`: the one the call names stands for the module's.
+    let root = if operation.name == DEVICES && params.contains_key(ROOT_PARAM) {
+        None
+    } else {
+        root
+    };
     Some(handed_line(
         handed,
         operation,
@@ -412,6 +453,100 @@ pub fn handed_words(
         root,
         Some(state_root),
     ))
+}
+
+/// #398 DB-2 (`contracts/device-binding.md`, "Choosing a device"): the words `devices` gives its
+/// command where the program's place locates no state root (a root whose configuration is not
+/// selected yet, an installer's root that holds only its tools): the row's command line without the
+/// module's state root and without its root, so that `devices` lists with the adb of the root the
+/// call names (`root`), else of the root its program runs from by its place, reads no binding and
+/// says so (`bindings_unread`). The place's own refusal is then not the answer: a listing needs no
+/// state root; fix round 1: it is the cause `bindings_unread` carries ([`answer`] hands it to
+/// `devices::dispatch_unlocated`). `None` for every other row, which answers the place's refusal
+/// as before.
+pub fn unlocated_words(
+    operation: &Operation,
+    params: &Map<String, Value>,
+) -> Option<Result<Vec<OsString>, Exit>> {
+    if operation.name != DEVICES {
+        return None;
+    }
+    let handed = core_reads::HANDED
+        .iter()
+        .find(|handed| handed.row == operation.name)?;
+    Some(handed_line(
+        handed,
+        operation,
+        Params::of(&operation.name, params),
+        None,
+        None,
+    ))
+}
+
+/// #398 DB-1 (`contracts/device-binding.md`, "Choosing a device"): the words `devices bind` gives
+/// its command against a candidate configuration (its `config` given): the row's command line
+/// without the module's state root, since the binding goes into the state root the candidate names
+/// (`devices::bind_candidate`), so that a root whose configuration is not switched in yet, and
+/// whose state root cannot be located, binds too. Fix round 1: without the module's root either,
+/// which the place reads from the process's install selection when there is one; a `--root` the
+/// command line gives is handed on (`Part::Further`; since #398 DB-2 fix round 1 the row's
+/// parameter `root`, in the same place), and without it `devices` takes the root its program runs
+/// from by its place. `None` for every other call. #398 DB-2: `devices` with `config`
+/// the same way, listing the bindings of the state root the candidate names (its `root` written
+/// as its row writes it).
+fn candidate_words(
+    operation: &Operation,
+    params: &Map<String, Value>,
+) -> Option<Result<Vec<OsString>, Exit>> {
+    if operation.name != DEVICES_BIND && operation.name != DEVICES {
+        return None;
+    }
+    let params = Params::of(&operation.name, params);
+    if !params.contains_key(CANDIDATE) {
+        return None;
+    }
+    let handed = core_reads::HANDED
+        .iter()
+        .find(|handed| handed.row == operation.name)?;
+    Some(handed_line(handed, operation, params, None, None))
+}
+
+/// Workflow #434 LW-1 (register §1.435): the refusal the parser of a handed command line gives
+/// `argv` (as [`handed_words`] or [`offline_words`] built it), if any, without running the command:
+/// its words and flags read as the command reads them before it connects, nothing connected, read
+/// or written (`inline`: `remedy set`'s rows go beside the words). A front's test walks every
+/// property of every tool of the core rows handed so through it. A command line no parser of this
+/// crate reads is refused as its first word, `unknown`, as [`answer`] refuses a word no command
+/// takes; an empty one `required`. Fix round 1: test builds and the feature `test-hooks` only (the
+/// MCP server's dev-dependency turns it on for its gate); a production build has none.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn handed_refusal(argv: &[OsString], inline: bool) -> Option<Outcome> {
+    let Some(first) = argv.first() else {
+        return Some(cli_line::usage_invalid(None, ArgumentProblem::Required));
+    };
+    let command = first.to_string_lossy();
+    match &*command {
+        "codes" => code_lookup::parse_refusal(argv),
+        capability_gap::COMMAND => capability_gap::parse_refusal(argv),
+        "packs" => packs::parse_refusal(argv),
+        "overview" => overview::parse_refusal(argv),
+        routine_summary::COMMAND => routine_summary::parse_refusal(argv),
+        events::COMMAND => events::cli_request(&argv[1..])
+            .err()
+            .map(|error| error.outcome()),
+        "runs" => run_list::parse_refusal(argv),
+        run_evidence::COMMAND => run_evidence::parse_refusal(argv),
+        "diagnose" => diagnose::parse_refusal(argv),
+        remedy::COMMAND => remedy::parse_refusal(argv, inline),
+        "observe" => observe_export::parse_refusal(argv),
+        perf_preset::COMMAND => perf_preset::parse_refusal(argv),
+        evidence_read::COMMAND => evidence_read::parse_refusal(argv),
+        devices::COMMAND => devices::parse_refusal(argv),
+        other => Some(cli_line::usage_invalid(
+            Some(other),
+            ArgumentProblem::Unknown,
+        )),
+    }
 }
 
 /// Workflow #434 LAB-5B1: the command line the row's constant `handed` gives for `params`: the
@@ -438,9 +573,9 @@ fn handed_line(
                     argv.flag(core_reads::ROOT_FLAG, root);
                 }
             }
-            // Workflow #434 LAB-5A fix 1: `devices bind`'s `--root` from the command line
-            // (`words::KEPT_FLAGS`), after the module's own, as its further flags went before:
-            // `devices` takes it only when the module located none.
+            // Workflow #434 LAB-5A fix 1: the members a command line hands on undeclared
+            // (`words::KEPT_FLAGS`), as the row's further flags went before. #398 DB-2 fix round 1:
+            // `devices bind`'s `--root`, one of them before, is the row's parameter `root` now.
             Part::Further => argv.further(operation, params.map()),
         }
     }
@@ -511,7 +646,9 @@ fn served(
                 .or_else(|| run_show::by_run_id(id))
                 .ok_or_else(|| usage("<id>", ArgumentProblem::NotRecognised))?;
             let status = run_show::read(client, key).map_err(|error| client_failed(&error))?;
-            completed(run_show::answer(&status))
+            // Workflow #482 6a: an ended run's unresolved readings, from its diagnostic stream.
+            let readings = unresolved_readings::read(client, &status);
+            completed(run_show::answer_with(&status, &readings))
         }
         "material" => match material_read(params.map())? {
             MaterialRead::Text {
@@ -656,23 +793,35 @@ fn served(
                     None,
                 ));
             }
-            let paused = scheduling::pause(client, scheduling::pause_scope(alias), reason, drain)
-                .map_err(|error| client_failed(&error))?;
-            reported(&paused, ActingctlCode::RuntimeSchedulingPaused)
+            // #480 PG-2c: a person's or an agent's pause, `stand` always.
+            let paused =
+                scheduling::pause_standing(client, scheduling::pause_scope(alias), reason, drain)
+                    .map_err(|error| client_failed(&error))?;
+            reported_pause(&paused)
         }
         "resume" => {
             let scope = scheduling::pause_scope(optional_alias(client, params)?);
-            let resumed = match params.get("expect") {
-                Some(expected) => {
-                    let expected =
-                        serde_json::from_value::<SchedulingPauseExpectation>(expected.clone())
-                            .map_err(|_| usage("--expect", ArgumentProblem::WrongType))?;
-                    scheduling::resume_expected(client, scope, expected)
-                }
-                None => scheduling::resume(client, scope),
+            let expected = params
+                .get("expect")
+                .map(|expected| {
+                    serde_json::from_value::<SchedulingPauseExpectation>(expected.clone())
+                        .map_err(|_| usage("--expect", ArgumentProblem::WrongType))
+                })
+                .transpose()?;
+            // #480 PG-2d: the result with the receipt's outcome, whose cause the answer carries.
+            // #479 PERSON fix round 1: `dealt_with`, a person's word that the page the instance
+            // waits on is dealt with, also ends its wait for a person.
+            let resumed = match (switch(params, "dealt_with"), expected) {
+                (true, expected) => scheduling::resume_dealt_with_as(client, scope, expected),
+                (false, Some(expected)) => scheduling::resume_expected_as(client, scope, expected),
+                (false, None) => scheduling::resume_as(client, scope),
             }
             .map_err(|error| client_failed(&error))?;
-            reported(&resumed, ActingctlCode::RuntimeSchedulingResumed)
+            reported_with_cause(
+                &resumed.result,
+                &resumed.outcome,
+                ActingctlCode::RuntimeSchedulingResumed,
+            )
         }
         "config set" | "config clear" => {
             let action = if name == "config set" { "set" } else { "clear" };
@@ -818,6 +967,9 @@ fn served(
         "goals get" => goals_get(params, client)?,
         "goals set" => goals_edit(params, client, GoalChange::Set)?,
         "goals clear" => goals_edit(params, client, GoalChange::Clear)?,
+        // POOL-VIEW: one application's pools read now, cut to the caller's budget, never written
+        // to a file.
+        "pools" => pools_view(params, client, budget)?,
         "run start" => run_start(params, client)?,
         "run stop" => run_stop(params, client)?,
         "reset" => {
@@ -1006,6 +1158,24 @@ fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
     ))
 }
 
+/// POOL-VIEW (`runtime-client` 23): `pools <inst>`, `PoolView`: the application's pools as the
+/// Runtime reads them now, beside the read's success code. Within the caller's budget the answer
+/// is cut, its last pools first, and marked `pools_truncated` (`pools::within_budget`); it is never
+/// exported. A refusal is the client's failure.
+fn pools_view(
+    params: Params<'_>,
+    client: &RuntimeClient,
+    budget: Option<&Budget<'_>>,
+) -> Result<Exit, Exit> {
+    let alias = alias_of(client, required_text(params, "instance")?)?;
+    let view = pools::view(client, &alias).map_err(|error| client_failed(&error))?;
+    let answer = pools::within_budget(&view, budget).map_err(|error| output_failed(&error))?;
+    Ok(cli_line::success(
+        cli_line::members(answer, RESULT_MEMBER),
+        &Outcome::new(ReceiptCode::PoolViewCompleted),
+    ))
+}
+
 /// Workflow #463 V3: which change `goals set` and `goals clear` send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GoalChange {
@@ -1122,20 +1292,160 @@ fn run_start(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
     run_start_answer(&output)
 }
 
+/// Workflow #463 S3-9: why one `--variable` is refused, as the one parser of `--variable`
+/// ([`parse_variables`]) says it: the word of the vocabulary `argument_problem` and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariableRefusal {
+    pub problem: ArgumentProblem,
+    pub message: String,
+}
+
+/// Workflow #463 S3-9 (`contracts/package-variables.md`, "Runs without a dispatch"): the
+/// `--variable <name>=<json>` values `texts` of the command `command`, in the order given: the one
+/// parser of `--variable`, which the scan replay, `standard-pack trial` and `run start` read with
+/// (Workflow #463 V2 wrote it for the scan replay; S3-9 moved it here). A value given without its
+/// value (blank, or the word `true` a flag without one leaves) is `value_missing`; one that is not
+/// `<name>=<json>` (no `=`, an empty name, or a right side that is no JSON) `not_recognised`; a
+/// name given twice `repeated`, never last-wins. What the name and the value may be is the
+/// package's to judge.
+pub fn parse_variables<'a>(
+    command: &str,
+    texts: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(String, Value)>, VariableRefusal> {
+    let mut given: Vec<(String, Value)> = Vec::new();
+    for text in texts {
+        if text == "true" || text.trim().is_empty() {
+            return Err(VariableRefusal {
+                problem: ArgumentProblem::ValueMissing,
+                message: format!("{command} takes --variable <name>=<json>"),
+            });
+        }
+        let Some((name, value)) = text.split_once('=').and_then(|(name, json)| {
+            let value = serde_json::from_str::<Value>(json).ok()?;
+            (!name.is_empty()).then_some((name, value))
+        }) else {
+            return Err(VariableRefusal {
+                problem: ArgumentProblem::NotRecognised,
+                message: format!("--variable {text} is not <name>=<json>"),
+            });
+        };
+        if given.iter().any(|(given, _)| given == name) {
+            return Err(VariableRefusal {
+                problem: ArgumentProblem::Repeated,
+                message: format!(
+                    "{command} takes --variable {name} once; a repeated variable is refused, never \
+                     last-wins"
+                ),
+            });
+        }
+        given.push((name.to_owned(), value));
+    }
+    Ok(given)
+}
+
+/// Workflow #463 S3-9: the values `run start`'s `--variable` gives, by name, read by
+/// [`parse_variables`] before anything is sent; a refusal is `--variable` with its word. Fix round
+/// 1: more values than a package can declare variables
+/// ([`actingcommand_contract::MAX_PACKAGE_VARIABLES`]) are `--variable` `out_of_range`, the word
+/// of a count out of its range, before anything is read.
+fn run_variables(params: Params<'_>) -> Result<std::collections::BTreeMap<String, Value>, Exit> {
+    let texts = list_of(params, "variable").unwrap_or_default();
+    let given =
+        parse_variables(RUN_START, texts.iter().map(String::as_str)).map_err(|refusal| {
+            cli_line::failure(
+                &cli_line::usage_invalid(Some("--variable"), refusal.problem),
+                Some(refusal.message.as_str()),
+            )
+        })?;
+    if given.len() > actingcommand_contract::MAX_PACKAGE_VARIABLES {
+        let message = format!(
+            "{RUN_START} takes at most {} --variable values, as many as a package can declare \
+             variables; {} were given",
+            actingcommand_contract::MAX_PACKAGE_VARIABLES,
+            given.len()
+        );
+        return Err(cli_line::failure(
+            &cli_line::usage_invalid(Some("--variable"), ArgumentProblem::OutOfRange),
+            Some(message.as_str()),
+        ));
+    }
+    Ok(given.into_iter().collect())
+}
+
+/// Workflow #482 T (`contracts/runtime-interface.md`, "The prerequisite paths of a contained
+/// run"): the `(package_id, path)` words `run start`'s `--prerequisite <package_id>=<path>` gives,
+/// in the order given, read before anything is sent, each refusal `--prerequisite` with its word:
+/// a word without its value (blank, or the word `true` a flag without one leaves) is
+/// `value_missing`; one that is not `<package_id>=<path>` (no `=`, an empty id or an empty path)
+/// `not_recognised`; an id given twice `repeated`, never last-wins. Whether the run's chain
+/// declares each id is the Runtime's to judge.
+fn run_prerequisite_words(params: Params<'_>) -> Result<Vec<(String, String)>, Exit> {
+    let refused = |problem: ArgumentProblem, message: String| {
+        cli_line::failure(
+            &cli_line::usage_invalid(Some("--prerequisite"), problem),
+            Some(message.as_str()),
+        )
+    };
+    let mut given: Vec<(String, String)> = Vec::new();
+    for text in list_of(params, "prerequisite").unwrap_or_default() {
+        if text == "true" || text.trim().is_empty() {
+            return Err(refused(
+                ArgumentProblem::ValueMissing,
+                format!("{RUN_START} takes --prerequisite <package_id>=<path>"),
+            ));
+        }
+        let Some((package_id, path)) = text
+            .split_once('=')
+            .filter(|(package_id, path)| !package_id.is_empty() && !path.is_empty())
+        else {
+            return Err(refused(
+                ArgumentProblem::NotRecognised,
+                format!("--prerequisite {text} is not <package_id>=<path>"),
+            ));
+        };
+        if given.iter().any(|(given, _)| given == package_id) {
+            return Err(refused(
+                ArgumentProblem::Repeated,
+                format!(
+                    "{RUN_START} takes --prerequisite {package_id} once; a repeated prerequisite is \
+                     refused, never last-wins"
+                ),
+            ));
+        }
+        given.push((package_id.to_owned(), path.to_owned()));
+    }
+    Ok(given)
+}
+
 /// Workflow #434 LAB-5G3: the instance `run start` names, resolved by one status read on
 /// `client`, and the run's request: the package, and its recovery package, by their paths made
 /// absolute, and the deadline (absent: the longest a run may have). `run start` reads them so
-/// before it runs or prepares the run, as before.
+/// before it runs or prepares the run, as before. Workflow #463 S3-9: and the values its
+/// `--variable` gives (`ContainedTaskRequest.variables`, `runtime-client` 11), read first: a
+/// refused one reads nothing of the Runtime; without one the request is as before. Workflow #482
+/// T: and the prerequisite paths its `--prerequisite` gives
+/// (`ContainedTaskRequest.prerequisite_paths`, `runtime-client` 17), their words read first, each
+/// path made absolute as the package's is; without one the request is as before.
 fn run_start_request(
     params: Params<'_>,
     client: &RuntimeClient,
 ) -> Result<(String, ContainedTaskRequest), Exit> {
+    let variables = run_variables(params)?;
+    let prerequisite_words = run_prerequisite_words(params)?;
     let alias = alias_of(client, required_text(params, "instance")?)?;
     let package = canonical(required_text(params, "package")?)?;
     let recovery = match text(params, "recovery") {
         Some(path) => Some(canonical(path)?),
         None => None,
     };
+    let mut prerequisites = Vec::with_capacity(prerequisite_words.len());
+    for (package_id, path) in prerequisite_words {
+        let path = canonical(&path)?;
+        prerequisites.push(
+            ContainedTaskPrerequisitePath::new(package_id, path.display().to_string())
+                .map_err(|_| usage("--prerequisite", ArgumentProblem::Unusable))?,
+        );
+    }
     let deadline = match duration(params, "deadline")? {
         Some(deadline) => millis(deadline),
         None => ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS,
@@ -1149,6 +1459,22 @@ fn run_start_request(
         })
         .and_then(|request| request.with_response_deadline_ms(deadline))
         .map_err(|_| usage("<package>", ArgumentProblem::Unusable))?;
+    let request = if prerequisites.is_empty() {
+        request
+    } else {
+        request
+            .with_prerequisite_paths(prerequisites)
+            .map_err(|_| usage("--prerequisite", ArgumentProblem::Unusable))?
+    };
+    if variables.is_empty() {
+        return Ok((alias, request));
+    }
+    // A name outside a variable's form: the contract's own check of the request, before anything
+    // is sent (fix round 1: too many values are refused `out_of_range` before, by
+    // [`run_variables`]; the contract checks the count again).
+    let request = request
+        .with_variables(variables)
+        .map_err(|_| usage("--variable", ArgumentProblem::NotRecognised))?;
     Ok((alias, request))
 }
 
@@ -1277,6 +1603,40 @@ fn reported(result: &impl Serialize, code: ActingctlCode) -> Exit {
     match serde_json::to_value(result) {
         Ok(value) => {
             cli_line::success(cli_line::members(value, RESULT_MEMBER), &Outcome::new(code))
+        }
+        Err(error) => output_failed(&error),
+    }
+}
+
+/// #480 PG-2c: the `pause` row's answer, `runtime_scheduling_paused` beside the Runtime's result;
+/// when the receipt's outcome carries a cause (a pause that stands and is not yet quiet,
+/// `scheduling_pause_standing` with its stage and what is in the way, or one a shutdown or a
+/// resume ended), that outcome as the line's cause, unchanged: facts only. Exit 0 either way.
+fn reported_pause(paused: &actingcommand_runtime_client::SchedulingPauseAnswer) -> Exit {
+    reported_with_cause(
+        &paused.result,
+        &paused.outcome,
+        ActingctlCode::RuntimeSchedulingPaused,
+    )
+}
+
+/// #480 PG-2c, and since #480 PG-2d the `resume` row's answer too: `code` beside the Runtime's
+/// `result`; when the completed receipt's `outcome` carries a cause (`resume`, one of two:
+/// `scheduling_resume_without_reconnect`, a person's pause lifted before it was quiet, with no
+/// reconnect; or, Workflow #479 F-2, `scheduling_resume_without_backend`, an instance whose device
+/// system has no backend in this build, an iOS handset, resumed with no reconnect attempted), that
+/// outcome as the line's cause, unchanged: facts only. Decided by the presence of a cause, never by
+/// its code. Exit 0 either way.
+fn reported_with_cause(result: &RuntimeResult, outcome: &Outcome, code: ActingctlCode) -> Exit {
+    match serde_json::to_value(result) {
+        Ok(value) => {
+            let line = Outcome::new(code);
+            let line = if outcome.causes().is_empty() {
+                line
+            } else {
+                line.caused_by(outcome.clone())
+            };
+            cli_line::success(cli_line::members(value, RESULT_MEMBER), &line)
         }
         Err(error) => output_failed(&error),
     }
@@ -1418,14 +1778,15 @@ pub fn material_written(out: &Path, sha256: &str, extension: &str, bytes: &[u8])
 /// `facts` and `config`: the read's answer beside `code`. Workflow #434 LAB-5G1b: whole without a
 /// budget, as before; with one, written whole through its export when it does not fit
 /// (`facts::within_budget`), the line carrying the header and `answer_exported`. An answer that
-/// could not be written is that write's failure.
+/// could not be written is that write's failure. Workflow #503 FACT-P fix round 1: the read's own
+/// warnings follow, exported or not (`facts::fitted_warnings`).
 fn facts_line(
     client: &RuntimeClient,
     request: &facts::FactsRequest,
     code: ActingctlCode,
     budget: Option<&Budget<'_>>,
 ) -> Result<Exit, Exit> {
-    let answer = facts::read(client, request).map_err(|failure| match failure {
+    let answered = facts::read(client, request).map_err(|failure| match failure {
         facts::Failure::Selector { miss, selector } => selector_missed(miss, &selector),
         facts::Failure::ConfigFactsMissing => cli_line::refused(
             &Outcome::new(ActingctlCode::ConfigFactsMissing),
@@ -1434,11 +1795,15 @@ fn facts_line(
         facts::Failure::Runtime(error) => client_failed(&error),
         facts::Failure::Output(error) => output_failed(&error),
     })?;
-    Ok(match facts::within_budget(answer, budget) {
-        Ok(fitted) => cli_line::success(
-            budget::line_members(fitted, RESULT_MEMBER, Vec::new()),
-            &Outcome::new(code),
-        ),
+    Ok(match facts::within_budget(answered.answer, budget) {
+        Ok(fitted) => {
+            let (fitted, warnings) = facts::fitted_warnings(fitted, answered.warnings);
+            let warnings = warnings.iter().map(cli_line::warning).collect();
+            cli_line::success(
+                budget::line_members(fitted, RESULT_MEMBER, warnings),
+                &Outcome::new(code),
+            )
+        }
         Err(failure) => cli_line::refused(&failure, None),
     })
 }
@@ -1657,8 +2022,9 @@ impl Argv {
     }
 
     /// Workflow #434 LAB-5A fix 1: the members the row does not declare, which only the command
-    /// line hands on (`words::KEPT_FLAGS`: `devices bind --root`), each under the flag of its
-    /// name, as the row's further flags went before LAB-5A.
+    /// line hands on (`words::KEPT_FLAGS`; `devices bind --root` until #398 DB-2 fix round 1
+    /// declared it), each under the flag of its name, as the row's further flags went before
+    /// LAB-5A.
     fn further(&mut self, operation: &Operation, params: &Map<String, Value>) {
         for (name, value) in further_flags(operation, params) {
             self.written(&flag_name(name), value);

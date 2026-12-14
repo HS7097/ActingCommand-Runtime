@@ -309,10 +309,12 @@ fn frames_listing_reports_every_class_folder_and_both_cleared_records() {
         error_points: points,
     };
 
+    // Workflow #513 A1: a fact an actingd before it wrote also names the retired switch
+    // `frame_retention_enabled`; the listing reads past it and reports the two dedup switches.
     let switches = record(
         &config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION),
         FactValue::RecordList(vec![
-            row(RETENTION_ENABLED_KEY, FactScalar::Boolean(true)),
+            row("frame_retention_enabled", FactScalar::Boolean(true)),
             row(DEDUP_ERROR_KEY, FactScalar::Boolean(true)),
             row(DEDUP_LAB_KEY, FactScalar::Boolean(false)),
         ]),
@@ -414,7 +416,7 @@ fn frames_listing_reports_every_class_folder_and_both_cleared_records() {
     let expected = json!({
         "through_sequence": 80,
         "evaluated_at_unix_ms": NOW,
-        "switches": { "dedup_error": true, "dedup_lab": false, "retention_enabled": true },
+        "switches": { "dedup_error": true, "dedup_lab": false },
         "totals": {
             "lab": class_totals(1, 100, zero.clone(), count(1, 100), zero.clone(), zero.clone()),
             "error": class_totals(3, 900, zero.clone(), zero.clone(), count(2, 600), count(1, 300)),

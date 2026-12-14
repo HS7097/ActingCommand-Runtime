@@ -194,9 +194,20 @@ mod lab_draw;
 mod lab_package_control;
 mod lab_run;
 mod lab_tables;
+// Workflow #392 DA-L0: `layout probe`, where each template mark of a page went on a saved frame of
+// the base's ratio or wider.
+mod layout_cli;
+// Workflow #503 LIST-A3: `package list-check`, the offline check of a list reading over saved
+// frames.
+mod list_check_cli;
+// #517 LOOK: a press and the screen after it, with a small JPEG of the screen.
+mod look;
 mod maa_task_graph;
 mod monitor_stream;
 mod offline_ocr;
+// Workflow #392 V5b: the template variants an offline reading of a saved frame reads its package
+// for.
+mod offline_variants;
 mod package_build;
 mod package_cli;
 mod package_tool;
@@ -215,6 +226,8 @@ mod runtime_capture_backend;
 mod runtime_debug;
 mod runtime_endpoint;
 mod runtime_input_backend;
+// Workflow #392: the `runtime-client` revisions the installation's Runtime manifest declares.
+mod runtime_revision;
 mod runtime_session_adapter;
 mod runtime_slice_cli;
 mod runtime_stream_adapter;
@@ -243,6 +256,21 @@ fn main() -> ExitCode {
     // its line, and always exits 0 with nothing on stderr (register §1.318).
     if let Some(exit) = cli_completion::callback_line(env::args_os().skip(1)) {
         return exit;
+    }
+    // #398 DB-3 (register §1.475): before any child is started and before any thread that could
+    // start one, this process's own stdin, stdout and stderr are made not inheritable, so that no
+    // adb server or other long-lived process one of its children starts keeps its caller's pipes
+    // open. The callback above starts nothing. A refusal is one developer line on stderr and the
+    // command goes on, as actingd's start goes on.
+    for refusal in actingcommand_host_metrics::standard_handles::clear_all_own_inheritance() {
+        eprintln!(
+            "{}",
+            actingcommand_lab_ops::cli_line::developer_text(
+                cli_module::PROGRAM,
+                &refusal,
+                Some(actingcommand_host_metrics::standard_handles::NOT_CLEARED_TEXT),
+            )
+        );
     }
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     // Workflow #389 U-2 (model section 3.5): an actingd before U-2 leaves this process's
@@ -274,11 +302,16 @@ fn main() -> ExitCode {
     let help = cli_help::for_people(&invocation);
     // Workflow #434 CLI-COMP: `completion <shell>` without `--json` prints its script as it is.
     let script = cli_completion::for_people(&invocation);
+    // Workflow #503 LIST-A3: `package list-check` without `--json` prints its text for people.
+    let list_check = list_check_cli::for_people(&invocation);
     let (exit, json) = own_line::answer(invocation);
     if help && let Some(text) = cli_help::people(&exit) {
         return cli_module::print_text(&text, &exit);
     }
     if script && let Some(text) = cli_completion::script_text(&exit) {
+        return cli_module::print_text(&text, &exit);
+    }
+    if list_check && let Some(text) = list_check_cli::people(&exit) {
         return cli_module::print_text(&text, &exit);
     }
     cli_module::print(&exit, json)
@@ -347,7 +380,8 @@ fn own_command_line(arguments: &[String]) -> bool {
 /// `ratchet/actinglab_commands.json`, which the architecture guard keeps equal to [`execute`]).
 /// Workflow #434 LAB-2b: `status` is the core row's (open point 10), not actinglab's own.
 /// Workflow #434 CLI-COMP: `completion` and `__complete`, the completion scripts' callback.
-const OWN_COMMANDS: [&str; 34] = [
+/// #517 LOOK-2: `look`, the row `look`'s command under its own name.
+const OWN_COMMANDS: [&str; 35] = [
     "help",
     "version",
     "paths",
@@ -359,6 +393,7 @@ const OWN_COMMANDS: [&str; 34] = [
     "tap",
     "swipe",
     "long-tap",
+    "look",
     "key",
     "text",
     "capture",
@@ -387,8 +422,8 @@ const OWN_COMMANDS: [&str; 34] = [
 /// actinglab's command groups whose every subcommand word is theirs, as [`execute`] dispatches
 /// them: the group answers a word it does not know with its own refusal, as before LAB-2.
 /// Workflow #467 RPT-1: `report` is no group of its own any more; `report export` is the
-/// operation table's row.
-const OWN_GROUPS: [&str; 10] = [
+/// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe`.
+const OWN_GROUPS: [&str; 11] = [
     "env",
     "lab",
     "package",
@@ -397,6 +432,7 @@ const OWN_GROUPS: [&str; 10] = [
     "scheduling",
     "resource",
     "standard-pack",
+    "layout",
     "runtime",
     "session",
 ];
@@ -547,6 +583,8 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         [cmd] if cmd == "tap" => run_direct_touch(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "swipe" => run_direct_touch(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "long-tap" => run_direct_touch(&invocation.global, cmd, &invocation.args),
+        // #517 LOOK-2: one frame of an instance, now or until still, with a small JPEG of it.
+        [cmd] if cmd == "look" => look::run_look(&invocation.global, &invocation.args),
         [cmd] if cmd == "key" => run_direct_input(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "text" => run_direct_input(&invocation.global, cmd, &invocation.args),
         [cmd] if cmd == "capture" => run_capture(&invocation.global, &invocation.args),
@@ -615,6 +653,8 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         [group, sub] if group == "standard-pack" => {
             standard_pack_cli::run_standard_pack(sub, &invocation.global, &invocation.args)
         }
+        // Workflow #392 DA-L0: `layout probe`, offline, the operation table's row of those words.
+        [group, sub] if group == "layout" => layout_cli::run_layout(sub, &invocation.args),
         [group, sub] if group == "runtime" => {
             runtime_slice_cli::run(sub, &invocation.global, &invocation.args)
         }
@@ -666,14 +706,56 @@ const RECORD_ONLY_FLAGS: [&str; 5] = [
     "--next-frame-out",
 ];
 
+/// #463 S1-1: the flags `tap`, `swipe` and `long-tap` take with `--record` only: the wait before
+/// the screen after the press and (#463 S1-2) how its captures repeat until the screen is still.
+/// `--interval-ms`, which other commands take for their own, is refused only on these three
+/// ([`PRESS_COMMANDS`]) and (the train of stage one, #463 S1-3) on `session app`, which takes the
+/// four with `--record` for the screen after an application operation.
+const PRESS_RECORD_ONLY_FLAGS: [&str; 4] = [
+    "--after-ms",
+    "--interval-ms",
+    "--still-ms",
+    "--still-max-ms",
+];
+
+/// #463 S1-2: the device commands that record a press with `--record`.
+const PRESS_COMMANDS: [&str; 3] = ["tap", "swipe", "long-tap"];
+
 /// Workflow #336: `--record` takes no value, never comes with `--state-dir`, and is accepted
-/// only on `capture`, `observe --capture`, `do --capture` and (R24) `session app` /
-/// `session instance app` with one of its four actions; `observe`, `do` and `session app` refuse it
-/// with `--dry-run`. `--tap-rect` exists only with it, and so (#463 L1) do the flags of the
-/// one-call form, [`RECORD_ONLY_FLAGS`]. FlagArgs accepts unknown flags, so without this gate they
-/// would be silently ignored.
+/// only on `capture`, `observe --capture`, `do --capture`, (R24) `session app` /
+/// `session instance app` with one of its four actions and (#463 S1-1) `tap`, `swipe` and
+/// `long-tap`; `observe`, `do`, `session app` and the three device commands refuse it with
+/// `--dry-run`. `--tap-rect` exists only with it, and so (#463 L1) do the flags of the one-call
+/// form, [`RECORD_ONLY_FLAGS`], and (#463 S1-1) the wait of a recorded press and (#463 S1-2) its
+/// captures after it, [`PRESS_RECORD_ONLY_FLAGS`], which (the train of stage one) a recorded
+/// `session app` takes too: refused without `--record`, the refusal names the command that takes
+/// them. FlagArgs accepts unknown flags, so without this gate they would be silently ignored.
 fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
+    // #517 LOOK-2: `look` parses its command line by its own read list (`look::LOOK_READS`), which
+    // takes `--interval-ms`, `--still-ms` and `--still-max-ms` as its own and refuses every other
+    // flag, `--record` and `--after-ms` among them.
+    if matches!(invocation.command.as_slice(), [cmd] if cmd == look::LOOK_COMMAND) {
+        return Ok(());
+    }
     let args = &invocation.args;
+    // #517 LOOK: `tap`, `swipe` and `long-tap` take the four with `--look` too, for the screen
+    // after a plain press; `--look` and `--record` together are refused, before anything else.
+    let press = matches!(
+        invocation.command.as_slice(),
+        [cmd] if PRESS_COMMANDS.contains(&cmd.as_str())
+    );
+    let look = press && args.iter().any(|arg| arg == look::LOOK);
+    if look && args.iter().any(|arg| arg == "--record") {
+        return Err(CliError::usage(format!(
+            "{} and --record are not given together: a recorded press keeps its screens in the \
+             recording, a look answers its screen after the press",
+            look::LOOK
+        ))
+        .with_details(serde_json::json!({
+            "argument": "look",
+            "reason": "conflicting"
+        })));
+    }
     if !args.iter().any(|arg| arg == "--record") {
         // #412 Lab B-3 S2 (design §1.2): with `--operation`, `do` refuses `--tap-rect` itself,
         // naming it as `conflicting`, so this gate leaves that line to it. #463 L1: so are the
@@ -686,6 +768,39 @@ fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
             return Err(CliError::usage(format!(
                 "{flag} is accepted only with do --capture --record"
             )));
+        }
+        // #517 LOOK: with `--look` the four are the look's (`look::LookRequest::of_press`).
+        if look {
+            return Ok(());
+        }
+        // The train of stage one: `session app` (and `session instance app`) take the four with
+        // `--record` too (#463 S1-3), and the refusal names that command.
+        let application = match invocation.command.as_slice() {
+            [group, sub] if group == "session" && sub == "app" => true,
+            [group, sub] if group == "session" && sub == "instance" => {
+                args.first().is_some_and(|word| word == "app")
+            }
+            _ => false,
+        };
+        if let Some(flag) = PRESS_RECORD_ONLY_FLAGS
+            .iter()
+            .filter(|flag| press || application || **flag != "--interval-ms")
+            .find(|flag| args.iter().any(|arg| arg == **flag))
+        {
+            let commands = if application {
+                "session app <launch|restart|stop|force-stop> --record"
+            } else {
+                // #517 LOOK: or with `--look`, which takes the screen after a plain press.
+                "tap, swipe or long-tap --record or --look"
+            };
+            return Err(
+                CliError::usage(format!("{flag} is accepted only with {commands}")).with_details(
+                    serde_json::json!({
+                        "argument": flag.trim_start_matches("--").replace('-', "_"),
+                        "reason": "record_only"
+                    }),
+                ),
+            );
         }
         return Ok(());
     }
@@ -738,6 +853,8 @@ fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
             flags.positionals.first().is_some_and(|word| word == "app")
                 && application(&flags.positionals[1..])
         }
+        // #463 S1-1: a press recorded by the command that makes it; it has no dry run.
+        [cmd] if matches!(cmd.as_str(), "tap" | "swipe" | "long-tap") => !dry_run,
         _ => false,
     };
     if !supported {
@@ -746,9 +863,9 @@ fn record_flag_gate(invocation: &Invocation) -> CliOutcome<()> {
             "record_flag_unsupported",
             format!(
                 "--record is accepted only on capture, observe --capture, do --capture with a \
-                 point, rectangle or swipe input, and session app|session instance app \
-                 <launch|restart|stop|force-stop>, never with --dry-run on observe, do or session app; \
-                 not on {}",
+                 point, rectangle or swipe input, session app|session instance app \
+                 <launch|restart|stop|force-stop>, and tap, swipe and long-tap, never with \
+                 --dry-run on observe, do, session app, tap, swipe or long-tap; not on {}",
                 invocation.command_name
             ),
             &[],

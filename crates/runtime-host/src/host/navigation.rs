@@ -36,7 +36,9 @@
 //! Packages are named by the standard pack's data only; no request carries a field for them (no
 //! parameter passes between packages, C373a).
 
-use super::contained_task::{EntryRecoveryRuntime, PackageIdentity, RuntimeContainedTask};
+use super::contained_task::{
+    EntryRecoveryRuntime, PackageIdentity, RuntimeContainedTask, saw_no_picture,
+};
 use super::runtime_facts::TASK_PAGE_FACT_KEY;
 use super::standard_pack::{
     GameRoot, RegisteredPack, RunInterrupts, held_state_unusable, interrupt_failure,
@@ -678,7 +680,12 @@ impl RuntimeContainedTask<'_> {
     }
 
     /// §5.3 item 4: the feature package's page `page` (a detector page id), evaluated alone on a
-    /// new frame every `interval` until it passes or `budget` is spent.
+    /// new frame every `interval` until it passes or `budget` is spent. Workflow #479 IOS-BLACK
+    /// fix round 1 (the coordinator's ruling 7 of 12-05; `contracts/device-binding.md`, "The black
+    /// picture"): a capture that saw no picture ([`saw_no_picture`]: an all-black picture its
+    /// backend refused as no frame, nothing unconfirmed) is a frame on which the page did not
+    /// pass, and the wait goes on in `budget` after its pause; a `budget` spent so is the hop not
+    /// confirmed, as on any frame. Every other capture failure ends the run as before.
     fn await_listed_page(
         &mut self,
         features: &PreparedContainedTask,
@@ -688,16 +695,25 @@ impl RuntimeContainedTask<'_> {
     ) -> Result<bool, ContainedTaskRunError<RequestFailure>> {
         let started = self.monotonic_now();
         loop {
-            let scene = features.capture_scene(
+            let scene = match features.capture_scene(
                 self,
                 started,
                 budget,
                 TaskTimingBudgetOrigin::EntryRecovery,
-            )?;
-            if !features
-                .matching_pages_on_scene(&scene, &[page])
-                .map_err(ContainedTaskRunError::Task)?
-                .is_empty()
+            ) {
+                Ok(scene) => Some(scene),
+                Err(ContainedTaskRunError::NonfatalOperation(failure))
+                    if saw_no_picture(&failure) =>
+                {
+                    None
+                }
+                Err(failure) => return Err(failure),
+            };
+            if let Some(scene) = &scene
+                && !features
+                    .matching_pages_on_scene(scene, &[page])
+                    .map_err(ContainedTaskRunError::Task)?
+                    .is_empty()
             {
                 return Ok(true);
             }

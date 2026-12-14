@@ -30,7 +30,11 @@
 //!   handled 16, ends the run with `contained_task_interrupt_limit_reached`; Workflow #411 B43:
 //!   a page whose `limit_cause` is `environment` ends it at its own limit with
 //!   `contained_task_interrupt_environment_limit_reached` instead, which is rerun only. A
-//!   handler never looks at the interrupt pages itself.
+//!   handler never looks at the interrupt pages itself. Workflow #463 INT-1: an `end_run` entry
+//!   may name no handler; it applies to the runs of every server, and its page ends the run at
+//!   once, nothing pressed and no layer run, as its `result` says (`environment_reset`:
+//!   `contained_task_environment_reset`, rerun only); fix round 1: a linear step's closing
+//!   decision, which only recognises the pages, gets that end as its answer and carries it out.
 //! - **Navigation data** (Workflow #373 NAV-5, §3.5, §5, §7). A game root that holds
 //!   `navigation.json` (with `pages.json`) is read in a run's preparation too, and the run keeps
 //!   its server's edges and recovery chain beside its interrupt pages ([`RunNavigation`]); the
@@ -52,7 +56,7 @@
 use super::contained_task::{EntryRecoveryRuntime, PackageIdentity, RuntimeContainedTask};
 use super::navigation::{RunNavigation, run_navigation};
 use super::*;
-use crate::codes::ApplicationUpdateCode;
+use crate::codes::{ApplicationUpdateCode, MaintenanceCode, PersonRequiredCode};
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, StateProblem};
 use actingcommand_contract::{
     InterruptLimitCause, InterruptResult, MAX_INTERRUPT_HANDLINGS_PER_RUN, NavigationProblem,
@@ -64,8 +68,8 @@ use actingcommand_contract::{
     TaskEntryRecoveryRole, TaskInterruptThen, read_standard_pack_root, read_standard_pack_tables,
 };
 use actingcommand_execution_kernel::{
-    MAX_GATED_STEPS, RunTableFailure, RunTables, SharedInterruptFrame, SharedInterruptVerdict,
-    canonical_page_anchor,
+    MAX_GATED_STEPS, RunTableFailure, RunTables, SharedInterruptFrame, SharedInterruptShown,
+    SharedInterruptVerdict, canonical_page_anchor,
 };
 use serde::Serialize;
 use std::io;
@@ -199,6 +203,56 @@ pub(super) struct GameRoot {
     display_layout: Option<StandardPackDisplayLayout>,
 }
 
+/// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): what a Lab request the
+/// Runtime serves maps its frames by ([`HostShared::lab_display_layout`]): the display layout rule
+/// a run of its instance takes, and (fix round 1, review item 2) the safe area's insets its frames,
+/// read back from their pictures, take under it.
+pub(super) struct LabDisplay {
+    pub(super) layout: Option<StandardPackDisplayLayout>,
+    pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
+}
+
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): what the
+/// frame of a `DisplayRuleView` takes of the safe area, as a run's frame of its size and its
+/// display's rotation takes it (`RuntimeContainedTask::declare_safe_area`).
+enum FrameSafeInsets {
+    /// The insets the frame takes; none where the rule measures nothing on the safe area, or for
+    /// a handset that declares no device model (which the frame gate refuses
+    /// `safe_area_unavailable`, as a run's check does).
+    Taken(Option<actingcommand_contract::CaptureInsets>),
+    /// The instance declares a device model, whose declaration gives insets by the display's
+    /// rotation, and no known rotation was given.
+    RotationUnknown,
+    /// The declaration refuses the frame, as it refuses a run's frame: `display_map_unresolved`
+    /// with its `safe_area_*` word at stage `display_map_build` and the frame's size.
+    Refused(Outcome),
+}
+
+/// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, items 16, 18 and 19):
+/// the answer of a `DisplayRuleView` the Runtime cannot judge before the frame gate: the rule's
+/// source and the outcome `display_map_unresolved` with `problem` (`base_undeclared` when it names
+/// no base and the registry holds no package of the game, `base_not_unique` when its packages have
+/// several coordinate spaces, `rotation_unknown` when the instance needs the display's rotation and
+/// the request states none) at stage `display_map_build`, where the map of the frame is built, and
+/// the frame's size `frame`; no base's size.
+fn base_unresolved(
+    rule_source: actingcommand_contract::DisplayRuleSource,
+    problem: actingcommand_display_adapter::DisplayProblem,
+    (frame_width, frame_height): (u32, u32),
+) -> actingcommand_contract::DisplayRuleView {
+    actingcommand_contract::DisplayRuleView {
+        rule_source,
+        map_kind: None,
+        unresolved: Some(
+            Outcome::new(actingcommand_display_adapter::DisplayCode::MapUnresolved)
+                .display_problem(problem)
+                .stage(actingcommand_display_adapter::DisplayLocation::MapBuild)
+                .frame_width(frame_width)
+                .frame_height(frame_height),
+        ),
+    }
+}
+
 /// Why a game root (or the root itself) cannot be used.
 pub(super) enum RootFailure {
     Invalid {
@@ -247,13 +301,18 @@ impl RootFailure {
     /// The refusal of a run whose game root is broken: in preparation, before any lease and any
     /// task record (§7).
     fn refusal(&self, game: &str) -> RequestFailure {
-        let error = RuntimeHostError::request(
+        RequestFailure::request(self.request_error(game), RuntimeReceiptState::Denied, None)
+    }
+
+    /// The error of a request whose game root is broken (Workflow #392 DA-2b-C1: a Lab request
+    /// refuses with it at its admission, as a run's preparation does).
+    fn request_error(&self, game: &str) -> RuntimeHostError {
+        RuntimeHostError::request(
             self.code(),
             HostLocation::StandardPackRead,
             RuntimeErrorCode::PackageInvalid,
         )
-        .with_outcome_values(|outcome| self.values(Some(game), outcome));
-        RequestFailure::request(error, RuntimeReceiptState::Denied, None)
+        .with_outcome_values(|outcome| self.values(Some(game), outcome))
     }
 }
 
@@ -541,11 +600,14 @@ enum RunThen {
     },
 }
 
-/// One interrupt that applies to the run: its handler is a package of the run's server.
+/// One interrupt that applies to the run: its handler is a package of the run's server, or
+/// (Workflow #463 INT-1) it names no handler and applies to the runs of every server.
 #[derive(Debug, Clone)]
 struct RunInterrupt {
     page: String,
-    handler: RegisteredPack,
+    /// `None` for an entry without handlers (`then: end_run`, the shared parser's rule): its page
+    /// ends the run at once, with nothing pressed and no layer.
+    handler: Option<RegisteredPack>,
     then: RunThen,
     max_per_run: u8,
     /// Workflow #411 B43: the code that ends a run meeting the page once more than
@@ -736,13 +798,332 @@ impl HostShared {
     /// preparation. None (nothing read, nothing recorded) without a root, without the game's
     /// directory, or when the game root holds no `interrupts.json` (Workflow #373 NAV-5: and no
     /// `navigation.json`; Workflow #392 DA-4: and no `display-layout.json`); also when the root
-    /// names no feature package for the run's server, or neither a handler for it nor navigation
-    /// data the run's package can use. A broken root refuses the run. Workflow #392 DA-4 (model
+    /// names no feature package for the run's server, or neither a handler for it (Workflow #463
+    /// INT-1: nor an entry without handlers, which applies to every server) nor navigation data
+    /// the run's package can use. A broken root refuses the run. Workflow #392 DA-4 (model
     /// 392 v1.2 §4.1): a root that holds `display-layout.json` is read so, once, and a broken
     /// declaration refuses the run before any lease; a declaration replaced in place is read by
     /// the next run. Workflow #392 DA-2a: the declaration read is the run's
     /// ([`RunStandardPack::display_layout`]), whether or not interrupts apply.
+    ///
+    /// Workflow #392 DA-2b-B fix round 1 (review item 1): the one place a run's display declaration
+    /// is settled, for every way a run of the instance `instance_alias` is prepared (a direct run,
+    /// a scheduled run, a host-started package, a ladder's comparison of a frame with its entry):
+    /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
+    /// Workflow #392 DA-2b-C1: the rule is settled by [`Self::run_display_layout`], which a Lab
+    /// request settles its rule by too ([`Self::lab_display_layout`]).
     pub(super) fn prepare_run_interrupts(
+        &self,
+        instance_alias: &str,
+        prepared: &PreparedContainedTask,
+    ) -> Result<RunStandardPack, RequestFailure> {
+        let mut standard_pack = self.read_run_interrupts(prepared)?;
+        standard_pack.display_layout = self.run_display_layout(
+            instance_alias,
+            prepared.game(),
+            standard_pack.display_layout.take(),
+        )?;
+        Ok(standard_pack)
+    }
+
+    /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): what one of the Lab's
+    /// requests the Runtime serves (an `observe --capture`, a Lab operation) of a package of `game`
+    /// on the instance `instance_alias` maps its frames by, settled now: the rule a run's is
+    /// ([`Self::run_display_layout`]: the game's own declaration, else the instance's rule in
+    /// effect, else none) and, fix round 1 (review item 2), the safe insets its frames take under it
+    /// ([`Self::lab_safe_insets`]). Fix round 1 (review item 3): of the game root it reads only the
+    /// declaration ([`Self::game_display_layout`]), so the root's other files, broken or not, change
+    /// nothing, and it records nothing (no `standard_pack_registered`, whatever the root's
+    /// registry). A declaration that cannot be read or is not one refuses the request with the
+    /// root's code for it, as it refuses a run.
+    pub(super) fn lab_display_layout(
+        &self,
+        instance_alias: &str,
+        game: &str,
+    ) -> RuntimeHostResult<LabDisplay> {
+        let game_layout = self
+            .game_display_layout(game)
+            .map_err(|failure| failure.request_error(game))?;
+        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let safe_insets = self.lab_safe_insets(instance_alias, layout.as_ref())?;
+        Ok(LabDisplay {
+            layout,
+            safe_insets,
+        })
+    }
+
+    /// Workflow #392 (`runtime-client` 22; `contracts/display-adapter.md` section 11, "The rule in
+    /// effect"): `DisplayRuleView`, how the Runtime's own frame gate judges a frame of `frame` size
+    /// (width, height) on the instance `instance_alias` for a package of `game` whose base is
+    /// `base`. The rule is settled as a Lab request's is ([`Self::run_display_layout`] over the
+    /// game root's own declaration, [`Self::game_display_layout`]), and where it came from is
+    /// answered. The coordinator's rulings of 12-05: the frame's insets are those a Lab request's
+    /// frame of the instance takes ([`Self::lab_safe_insets`], read from the configuration alone:
+    /// an emulator that declares no device model 0, a handset that declares none or an instance
+    /// that declares a model none, whose forms only a device's frame names by its rotation). A
+    /// request that names no base takes the coordinate space of the packages of `game` the task
+    /// package registry holds as admitted (`PackAdmission::coordinate_spaces`, under that
+    /// registry's lock alone; it admits nothing and waits for nothing): one is the base; none is
+    /// answered `display_map_unresolved` with `base_undeclared`, several with `base_not_unique`
+    /// (at stage `display_map_build`, with the frame's size). Item 19: an instance that declares a
+    /// device model under a rule on the safe area takes the insets its declaration gives a frame of
+    /// that size at `rotation` ([`Self::frame_safe_insets`], the function and the arguments a run's
+    /// frame takes them by), or that declaration's refusal; without a known rotation (none, or
+    /// `not_provided_by_source`) it is answered `rotation_unknown`. The frame's map is the frame
+    /// gate's own (`lab_display_map_under`), of a frame that shows itself; the answer is the map's
+    /// kind, or (item 18) the gate's refusal itself, the outcome it gives. It touches no device,
+    /// reads no package and records nothing. An alias no instance has is Denied
+    /// `instance_unknown`; a game root's `display-layout.json` that cannot be read or is not one,
+    /// the root's code, as a Lab request is refused.
+    pub(super) fn display_rule_view(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotationObservation>,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let rotation = rotation.and_then(|observed| match observed {
+            actingcommand_contract::CaptureRotationObservation::Observed { rotation, .. } => {
+                Some(rotation)
+            }
+            actingcommand_contract::CaptureRotationObservation::NotProvidedBySource => None,
+        });
+        self.display_rule_view_read(instance_alias, game, frame, base, rotation)
+            .map(|view| OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::DisplayRuleViewed { view },
+                failure_outcome: None,
+            })
+            .map_err(super::planning::planning_request_failure)
+    }
+
+    /// [`Self::display_rule_view`]'s answer, `rotation` the display's rotation when known.
+    fn display_rule_view_read(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotation>,
+    ) -> RuntimeHostResult<actingcommand_contract::DisplayRuleView> {
+        let known = lock(
+            &self.registered_instances,
+            HostLocation::ResolveRuntimeInstance,
+        )?
+        .values()
+        .any(|registered| registered.instance_alias == instance_alias);
+        if !known {
+            return Err(RuntimeHostError::request(
+                RuntimeErrorCode::InstanceUnknown,
+                HostLocation::ResolveRuntimeInstance,
+                RuntimeErrorCode::InstanceUnknown,
+            ));
+        }
+        let game_layout = self
+            .game_display_layout(game)
+            .map_err(|failure| failure.request_error(game))?;
+        let declared_by_game = game_layout.is_some();
+        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let rule_source = match (&layout, declared_by_game) {
+            (None, _) => actingcommand_contract::DisplayRuleSource::None,
+            (Some(_), true) => actingcommand_contract::DisplayRuleSource::GameRoot,
+            (Some(_), false) => actingcommand_contract::DisplayRuleSource::Instance,
+        };
+        let base = match base {
+            Some(base) => base,
+            None => {
+                let spaces = self.pack_admission.coordinate_spaces(game)?;
+                let mut known = spaces.iter();
+                match (known.next(), known.next()) {
+                    (Some(base), None) => *base,
+                    (None, _) => {
+                        return Ok(base_unresolved(
+                            rule_source,
+                            actingcommand_display_adapter::DisplayProblem::BaseUndeclared,
+                            frame,
+                        ));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Ok(base_unresolved(
+                            rule_source,
+                            actingcommand_display_adapter::DisplayProblem::BaseNotUnique,
+                            frame,
+                        ));
+                    }
+                }
+            }
+        };
+        // Item 19: the insets a run's frame of this size at `rotation` takes, or why it takes none.
+        let safe_insets = match self.frame_safe_insets(
+            instance_alias,
+            layout.as_ref(),
+            Some((frame, rotation)),
+        )? {
+            FrameSafeInsets::Taken(insets) => insets,
+            FrameSafeInsets::RotationUnknown => {
+                return Ok(base_unresolved(
+                    rule_source,
+                    actingcommand_display_adapter::DisplayProblem::RotationUnknown,
+                    frame,
+                ));
+            }
+            FrameSafeInsets::Refused(outcome) => {
+                return Ok(actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: None,
+                    unresolved: Some(outcome),
+                });
+            }
+        };
+        Ok(
+            match actingcommand_execution_kernel::lab_display_map_under(
+                base,
+                frame,
+                layout.as_ref(),
+                safe_insets,
+            ) {
+                Ok(map) => actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: Some(map.kind()),
+                    unresolved: None,
+                },
+                // The coordinator's rulings of 12-05 (item 18): the gate's refusal itself, the
+                // outcome it gives (`display_map_unresolved` with its `display_problem`, `stage`
+                // and the frame's and the base's sizes).
+                Err(refusal) => actingcommand_contract::DisplayRuleView {
+                    rule_source,
+                    map_kind: None,
+                    unresolved: Some(refusal.outcome()),
+                },
+            },
+        )
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (review item 3): the game root's own display declaration
+    /// alone, `<root>/<game>/display-layout.json`, checked as the root reader checks it
+    /// (`parse_standard_pack_display_layout`): none without a root or without the file (the game
+    /// declares none); the file's failure when it cannot be read (`standard_pack_root_unreadable`)
+    /// or is not a declaration of the game (`standard_pack_root_invalid`). No other file of the
+    /// root is read.
+    fn game_display_layout(
+        &self,
+        game: &str,
+    ) -> Result<Option<StandardPackDisplayLayout>, RootFailure> {
+        let Some(root) = &self.standard_packs.root else {
+            return Ok(None);
+        };
+        let path = root.join(game).join(STANDARD_PACK_DISPLAY_LAYOUT_FILE);
+        let Some(bytes) = read_root_file(&path)? else {
+            return Ok(None);
+        };
+        actingcommand_contract::parse_standard_pack_display_layout(&bytes, Some(game))
+            .map(Some)
+            .map_err(|issue| RootFailure::Invalid { path, issue })
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (review item 2; `contracts/display-adapter.md` sections 9
+    /// and 11): the safe area's insets a Lab request's frames, read back from their pictures, take
+    /// under `layout`, from the source a run's frames of the instance `instance_alias` take theirs
+    /// from (`RuntimeContainedTask::declare_safe_area`): none unless `layout` measures its scale or
+    /// its anchors on the safe area. Under such a rule an instance that declares no device model
+    /// (`instance.<id>.display_safe_area.model`) takes an emulator's 0, and a handset none; one that
+    /// declares a model takes none: its declaration gives insets by the display's size and
+    /// rotation, and a frame read back from its picture records no rotation, so no form of it
+    /// matches. Without insets the frame gate refuses such a rule, `display_map_unresolved`
+    /// (`safe_area_unavailable`).
+    fn lab_safe_insets(
+        &self,
+        instance_alias: &str,
+        layout: Option<&StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<Option<actingcommand_contract::CaptureInsets>> {
+        Ok(
+            match self.frame_safe_insets(instance_alias, layout, None)? {
+                FrameSafeInsets::Taken(insets) => insets,
+                FrameSafeInsets::RotationUnknown | FrameSafeInsets::Refused(_) => None,
+            },
+        )
+    }
+
+    /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): what a
+    /// frame of the instance `instance_alias` takes of the safe area under `layout`, by the source
+    /// and the function a run's frame takes it by (`RuntimeContainedTask::declare_safe_area`):
+    /// nothing unless `layout` measures its scale or its anchors on the safe area; an emulator that
+    /// declares no device model 0, a handset that declares none nothing; an instance that declares
+    /// a model the insets its declaration file gives the frame's display at its rotation, `at`'s
+    /// frame size (a frame that shows itself: its display is its own size) and rotation, read
+    /// through the host's declared safe areas as a run's frame reads them, or that declaration's
+    /// refusal as a run's frame is refused (`display_map_unresolved` with its `safe_area_*` word at
+    /// `display_map_build` and the frame's size). Without `at`, or with no rotation in it, such an
+    /// instance's frame cannot be given insets: [`FrameSafeInsets::RotationUnknown`]. Nothing is
+    /// recorded and no device is asked.
+    fn frame_safe_insets(
+        &self,
+        instance_alias: &str,
+        layout: Option<&StandardPackDisplayLayout>,
+        at: Option<((u32, u32), Option<actingcommand_contract::CaptureRotation>)>,
+    ) -> RuntimeHostResult<FrameSafeInsets> {
+        let safe_area = actingcommand_contract::DisplayArea::SafeArea;
+        if !layout
+            .is_some_and(|layout| layout.scale.area == safe_area || layout.anchor_area == safe_area)
+        {
+            return Ok(FrameSafeInsets::Taken(None));
+        }
+        let registered = lock(
+            &self.registered_instances,
+            HostLocation::ReadPreparationInstance,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(|instance| {
+            let handset = instance
+                .bound_adb_endpoint()
+                .and_then(actingcommand_execution_kernel::ResolvedAdbEndpoint::handset)
+                .is_some();
+            (instance.instance_id, handset)
+        });
+        let Some((instance_id, handset)) = registered else {
+            return Ok(FrameSafeInsets::Taken(None));
+        };
+        let settings = self.display_safe_area_settings(instance_id)?;
+        let Some(model) = settings.model.as_deref() else {
+            return Ok(FrameSafeInsets::Taken(
+                (!handset).then_some(crate::display_safe_area::EMULATOR_INSETS),
+            ));
+        };
+        let Some(((width, height), Some(rotation))) = at else {
+            return Ok(FrameSafeInsets::RotationUnknown);
+        };
+        let Some(display) = actingcommand_contract::CaptureExtent::new(width, height) else {
+            return Ok(FrameSafeInsets::Taken(None));
+        };
+        let now_ms = self.monotonic_ms()?;
+        let insets = lock(&self.display_safe_area, HostLocation::ObserveTaskGeometry)?.insets(
+            &settings.directory,
+            now_ms,
+            settings.check_interval_ms,
+            model,
+            display,
+            Some(rotation),
+        );
+        Ok(match insets {
+            Ok(insets) => FrameSafeInsets::Taken(Some(insets)),
+            Err(refusal) => FrameSafeInsets::Refused(
+                super::contained_task::safe_area_refusal(
+                    refusal,
+                    &settings.model_key,
+                    width,
+                    height,
+                )
+                .outcome(),
+            ),
+        })
+    }
+
+    /// What [`Self::prepare_run_interrupts`] reads of the game's standard-pack root, before the
+    /// instance's display rule is settled.
+    fn read_run_interrupts(
         &self,
         prepared: &PreparedContainedTask,
     ) -> Result<RunStandardPack, RequestFailure> {
@@ -804,7 +1185,14 @@ impl HostShared {
             .map_or(&[][..], |interrupts| interrupts.interrupts.as_slice())
             .iter()
             .filter_map(|interrupt| {
-                let handler = for_server(&interrupt.handlers)?;
+                // Workflow #463 INT-1: an entry that names no handler has no server to pick it
+                // by, so it applies to the run whatever its server; one with handlers applies
+                // only through its handler of the run's server, as before.
+                let handler = if interrupt.handlers.is_empty() {
+                    None
+                } else {
+                    Some(for_server(&interrupt.handlers)?)
+                };
                 let then = match &interrupt.then {
                     actingcommand_contract::InterruptThen::Resume => RunThen::Resume,
                     actingcommand_contract::InterruptThen::EndRun => RunThen::EndRun,
@@ -856,13 +1244,49 @@ impl HostShared {
         }))))
     }
 
+    /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 2; `contracts/runtime-config.md`,
+    /// "An instance's display layout"): the display declaration a run of `game` on the instance
+    /// `instance_alias` maps its frames under, read once in its preparation. A game root's own
+    /// `display-layout.json` (`game_layout`, read with the root) decides; without one the
+    /// instance's rule in effect (`instance.<id>.display_layout.*`), when it declares one, is the
+    /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
+    /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before. Fix round
+    /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
+    /// instance takes the same declaration; Workflow #392 DA-2b-C1: and from
+    /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
+    fn run_display_layout(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        game_layout: Option<StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
+        if game_layout.is_some() {
+            return Ok(game_layout);
+        }
+        Ok(self
+            .display_layout_rule(instance_alias)?
+            .map(|rule| StandardPackDisplayLayout {
+                schema_version: actingcommand_contract::StandardPackDisplayLayoutVersion::V1,
+                game: game.to_owned(),
+                scale: actingcommand_contract::DisplayLayoutScale {
+                    by: rule.scale_by,
+                    area: rule.scale_area,
+                },
+                anchor_area: rule.anchor_area,
+                correction: actingcommand_contract::DisplayLayoutCorrection { radius_px: 0 },
+            }))
+    }
+
     /// [`Self::prepare_run_interrupts`] with the tables of the run's own package (Workflow #357
-    /// DB-2): what a run's preparation reads of its standard-pack root, its tables included.
+    /// DB-2): what a run's preparation reads of its standard-pack root, its tables included, and
+    /// (Workflow #392 DA-2b-B fix round 1) the display declaration a run of the instance
+    /// `instance_alias` maps under.
     pub(super) fn prepare_run_standard_pack(
         &self,
+        instance_alias: &str,
         prepared: &PreparedContainedTask,
     ) -> Result<RunStandardPack, RequestFailure> {
-        let mut standard_pack = self.prepare_run_interrupts(prepared)?;
+        let mut standard_pack = self.prepare_run_interrupts(instance_alias, prepared)?;
         self.bind_run_tables(prepared, &mut standard_pack.tables)?;
         Ok(standard_pack)
     }
@@ -1127,17 +1551,31 @@ impl RuntimeContainedTask<'_> {
     /// that its package does not declare itself match `frame`, by the check the kernel's offer
     /// makes ([`Self::offered_shared_interrupt`]), with nothing handled or counted and no record
     /// but the feature package's admission at its first use, as for an offer: a linear step's
-    /// closing decision asks it and never presses.
+    /// closing decision asks it and never presses. Workflow #463 INT-1 (fix round 1): where the one
+    /// matched page is of an entry that names no handler, which an offer ends the run on with
+    /// nothing pressed, the answer is that same end of the run ([`Self::end_run_at`], by the
+    /// entry's `result`: for `application_update_required` the instance's fact recorded first),
+    /// as [`SharedInterruptShown::Ended`], which the kernel's closing decision carries out as it is;
+    /// a page whose entry names a handler, and two or more pages at once, are
+    /// [`SharedInterruptShown::Shown`] as before, and a failed check stays an error.
     pub(super) fn shown_shared_interrupt(
         &mut self,
         frame: SharedInterruptFrame<'_>,
-    ) -> Result<bool, ContainedTaskRunError<RequestFailure>> {
+    ) -> Result<SharedInterruptShown<RequestFailure>, ContainedTaskRunError<RequestFailure>> {
         let Some(mut interrupts) = self.interrupts.take() else {
-            return Ok(false);
+            return Ok(SharedInterruptShown::NotShown);
         };
-        let matched = self.matched_shared_interrupts(&mut interrupts, &frame);
+        let shown = self
+            .matched_shared_interrupts(&mut interrupts, &frame)
+            .map(|matched| match matched.as_slice() {
+                [] => SharedInterruptShown::NotShown,
+                [index] if interrupts.entries[*index].handler.is_none() => {
+                    SharedInterruptShown::Ended(self.end_run_at(&interrupts.entries[*index]))
+                }
+                _ => SharedInterruptShown::Shown,
+            });
         self.interrupts = Some(interrupts);
-        matched.map(|matched| !matched.is_empty())
+        shown
     }
 
     fn check_shared_interrupt(
@@ -1329,20 +1767,29 @@ impl RuntimeContainedTask<'_> {
             .host
             .package_material_deadline(self.control.deadline())
             .map_err(ContainedTaskRunError::Boundary)?;
-        let admitted = PreparedContainedTask::load_path(
-            self.instance_alias,
-            &pack.path,
-            vision_provider,
-            deadline,
-        )
-        .map_err(|error| {
-            package_invalid(
-                &pack.package_id,
-                role,
-                NavigationProblem::AdmissionFailed,
-                Some(error.outcome()),
+        // #479 TPL-ALLOW: a layer, handler or feature package judges the run's instance's frames
+        // under its template allowance, as the run's own package does; Workflow #392 DA-V: and
+        // reads its templates for the instance's template variants.
+        let templates = self
+            .host
+            .instance_templates(self.instance_alias)
+            .map_err(|error| ContainedTaskRunError::Boundary(RequestFailure::from(error)))?;
+        let admitted = templates.task(
+            PreparedContainedTask::load_path(
+                self.instance_alias,
+                &pack.path,
+                vision_provider,
+                deadline,
             )
-        })?;
+            .map_err(|error| {
+                package_invalid(
+                    &pack.package_id,
+                    role,
+                    NavigationProblem::AdmissionFailed,
+                    Some(error.outcome()),
+                )
+            })?,
+        );
         self.bind_layer_tables(&admitted)?;
         Ok(admitted)
     }
@@ -1401,12 +1848,19 @@ impl RuntimeContainedTask<'_> {
     }
 
     /// Handles the interrupt `index` (§6.2): its limits, its handler as a layer, its `then`.
+    /// Workflow #463 INT-1: an entry that names no handler (its `then` is `end_run`) presses
+    /// nothing, runs no layer, counts nothing and records no `interrupt_handled`: the first
+    /// meeting of its page ends the run as its entry says ([`Self::end_run_at`]), before any limit
+    /// is looked at (a page that ends the run is never met once more).
     fn handle_shared_interrupt(
         &mut self,
         interrupts: &mut RunInterrupts,
         index: usize,
     ) -> Result<SharedInterruptVerdict, ContainedTaskRunError<RequestFailure>> {
         let entry = interrupts.entries[index].clone();
+        let Some(handler_pack) = &entry.handler else {
+            return Err(self.end_run_at(&entry));
+        };
         let handled = interrupts.counts.get(&entry.page).copied().unwrap_or(0);
         // Workflow #411 B43: the page's own limit ends the run with the code its `limit_cause`
         // chose; the run's 16 handlings of all pages together stay the pack's logic.
@@ -1443,7 +1897,7 @@ impl RuntimeContainedTask<'_> {
         let handler = self
             .admitted_layer(
                 interrupts,
-                &entry.handler,
+                handler_pack,
                 NavigationRole::Handler,
                 Some(&entry.page),
             )?
@@ -1454,12 +1908,27 @@ impl RuntimeContainedTask<'_> {
         // starts from the dialog page itself), so a handler that fails short of fatal still ends
         // the run by that result, its failure linked. A fatal failure, and a stop of the run (a
         // cancellation, a pause, the deadline), keep their own path.
-        if let Err(error) = self.run_interrupt_layer(interrupts, &entry.handler.package_id) {
+        // #479 PERSON: so does a page only a person can deal with (`person_required`): the handler
+        // (a cancel, say) failing leaves the page to the person all the same.
+        if let Err(error) = self.run_interrupt_layer(interrupts, &handler_pack.package_id) {
             if matches!(entry.then, RunThen::EndRun)
-                && entry.result == Some(InterruptResult::ApplicationUpdateRequired)
                 && let Some(handler_failure) = handler_failure_link(&error)
             {
-                return Err(self.end_by_application_update(&entry.page, Some(handler_failure)));
+                match entry.result {
+                    Some(InterruptResult::ApplicationUpdateRequired) => {
+                        return Err(
+                            self.end_by_application_update(&entry.page, Some(handler_failure))
+                        );
+                    }
+                    Some(InterruptResult::PersonRequired) => {
+                        return Err(self.end_by_person_required(&entry.page, Some(handler_failure)));
+                    }
+                    // MAINT-HOLD: so does a page of a game closed for maintenance.
+                    Some(InterruptResult::Maintenance) => {
+                        return Err(self.end_by_maintenance(&entry.page, Some(handler_failure)));
+                    }
+                    Some(InterruptResult::EnvironmentReset) | None => {}
+                }
             }
             return Err(error);
         }
@@ -1499,24 +1968,44 @@ impl RuntimeContainedTask<'_> {
                 .count(count),
         })
         .map_err(ContainedTaskRunError::Boundary)?;
-        // UPD-1 (design §2.2, §3.3): a page whose data names the run's result `application
-        // update required` ends it with its own code (warning, ladder class `planned_stop`).
-        if then == TaskInterruptThen::EndRun
-            && entry.result == Some(InterruptResult::ApplicationUpdateRequired)
-        {
-            return Err(self.end_by_application_update(&entry.page, None));
-        }
         if then == TaskInterruptThen::EndRun {
-            return Err(interrupt_failure(
-                RuntimeHostError::request(
-                    HostCode::ContainedTaskInterruptEscalated,
-                    HostLocation::InterruptHandle,
-                    RuntimeErrorCode::BackendOperationFailed,
-                )
-                .with_outcome_values(|outcome| outcome.page_id(entry.page.as_str())),
-            ));
+            return Err(self.end_run_at(&entry));
         }
         Ok(SharedInterruptVerdict::Handled)
+    }
+
+    /// The failure that ends the run the `end_run` page of `entry` ended, after its handler or
+    /// (Workflow #463 INT-1) at once where the entry names none, by the word of its `result`, a
+    /// closed vocabulary the data carries: UPD-1 (design §2.2, §3.3) `application_update_required`
+    /// ends it with its own code (warning, ladder class `planned_stop`), the instance's fact
+    /// recorded first; INT-1 `environment_reset` with `contained_task_environment_reset` (error,
+    /// ladder class `budget_or_permission`, rerun only); #479 PERSON `person_required` with
+    /// `contained_task_person_required` (warning, `planned_stop`), the instance's fact recorded
+    /// first ([`Self::end_by_person_required`]); no word with
+    /// `contained_task_interrupt_escalated` (error, `pack_logic_mismatch`), as before. Each carries
+    /// `page_id`.
+    fn end_run_at(&self, entry: &RunInterrupt) -> ContainedTaskRunError<RequestFailure> {
+        let code = match entry.result {
+            Some(InterruptResult::ApplicationUpdateRequired) => {
+                return self.end_by_application_update(&entry.page, None);
+            }
+            Some(InterruptResult::PersonRequired) => {
+                return self.end_by_person_required(&entry.page, None);
+            }
+            Some(InterruptResult::Maintenance) => {
+                return self.end_by_maintenance(&entry.page, None);
+            }
+            Some(InterruptResult::EnvironmentReset) => HostCode::ContainedTaskEnvironmentReset,
+            None => HostCode::ContainedTaskInterruptEscalated,
+        };
+        interrupt_failure(
+            RuntimeHostError::request(
+                code,
+                HostLocation::InterruptHandle,
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .with_outcome_values(|outcome| outcome.page_id(entry.page.as_str())),
+        )
     }
 
     /// UPD-1 (design §2.2, §3.3): the failure that ends the run the update dialog `page` ended,
@@ -1551,6 +2040,107 @@ impl RuntimeContainedTask<'_> {
                 let outcome = outcome.page_id(page);
                 match handler_failure {
                     Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                }
+            }),
+        )
+    }
+
+    /// #479 PERSON (beside UPD-1's [`Self::end_by_application_update`]): the failure that ends the
+    /// run a page only a person can deal with (`page`) ended, the instance's
+    /// `health.application.person_required` recorded as the page first, before the terminal:
+    /// `contained_task_person_required` with `page_id` (warning, ladder class `planned_stop`).
+    /// `handler_failure`, the page's handler's own failure short of fatal, rides along as a
+    /// `related` link. A refusal of the store fails the run with the refusal (Fail Loud); a fatal
+    /// failure poisons it.
+    fn end_by_person_required(
+        &self,
+        page: &str,
+        handler_failure: Option<Outcome>,
+    ) -> ContainedTaskRunError<RequestFailure> {
+        if let Err(error) = self.host.record_person_required(
+            self.instance_alias,
+            page,
+            super::person_required::person_required_run_snapshot(self.run_id.transport()),
+        ) {
+            return if error.is_fatal() {
+                ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(error))
+            } else {
+                interrupt_failure(error)
+            };
+        }
+        interrupt_failure(
+            RuntimeHostError::request(
+                PersonRequiredCode::RunEnded,
+                HostLocation::InterruptHandle,
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .with_outcome_values(|outcome| {
+                let outcome = outcome.page_id(page);
+                match handler_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                }
+            }),
+        )
+    }
+
+    /// MAINT-HOLD (beside #479 PERSON's [`Self::end_by_person_required`]): the failure that ends
+    /// the run a page of a game closed for maintenance (`page`) ended. First the instance's
+    /// `health.application.maintenance` one higher (H3), then the application of an instance that
+    /// declares a startup package stopped on the run's own key (H4; fix round 1: one that declares
+    /// none keeps it), then `contained_task_maintenance` with `page_id` (warning, ladder class
+    /// `planned_stop`; H2). `handler_failure`, the page's handler's own failure short of fatal, and
+    /// the stop's own failure short of fatal, at any of its steps, ride along as `related` links: a
+    /// stop that failed changes nothing of the run's end, the next run that meets the page stops it
+    /// again. A refusal of the store fails the run with the refusal (Fail Loud); a fatal failure of
+    /// the write or of the stop poisons it, and only a fatal one.
+    fn end_by_maintenance(
+        &self,
+        page: &str,
+        handler_failure: Option<Outcome>,
+    ) -> ContainedTaskRunError<RequestFailure> {
+        if let Err(error) = self.host.record_maintenance(
+            self.instance_alias,
+            super::maintenance_hold::maintenance_run_snapshot(self.run_id.transport()),
+        ) {
+            return if error.is_fatal() {
+                ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(error))
+            } else {
+                interrupt_failure(error)
+            };
+        }
+        let stop_failure = match self.host.stop_application_at_maintenance(
+            self.token,
+            self.connection_id,
+            self.instance_alias,
+            self.links(),
+        ) {
+            Ok(stop_failure) => stop_failure,
+            Err(error) if error.is_fatal() => {
+                return ContainedTaskRunError::Boundary(RequestFailure::poison_without_terminal(
+                    error,
+                ));
+            }
+            // Fix round 1: a failure short of fatal is the stop's failure all the same (one its
+            // own record could not take, say): linked, and the run ends with its code. A single
+            // instance's trouble never stops the Runtime.
+            Err(error) => Some(error),
+        };
+        interrupt_failure(
+            RuntimeHostError::request(
+                MaintenanceCode::RunEnded,
+                HostLocation::InterruptHandle,
+                RuntimeErrorCode::BackendOperationFailed,
+            )
+            .with_outcome_values(|outcome| {
+                let outcome = outcome.page_id(page);
+                let outcome = match handler_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure),
+                    None => outcome,
+                };
+                match stop_failure {
+                    Some(failure) => outcome.joined(CauseRelation::Related, failure.outcome()),
                     None => outcome,
                 }
             }),

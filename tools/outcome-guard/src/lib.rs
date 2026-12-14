@@ -436,7 +436,9 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
     ),
     bridge(
         "crates/actingcommand-contract/src/page_projection.rs",
-        "project_observation",
+        // Workflow #392 DA-2b-C1: `project_observation`'s body, which both it and
+        // `project_observation_on_scale_frame` call.
+        "project_observation_in",
         &[Check::G3],
         "B4: the Lab page projection's json keys blocked_reason and reason hold registered PageProjectionCode spellings; B4 converts the Lab sites",
     ),
@@ -738,6 +740,24 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         item: Some("read_list_member"),
         checks: &[Check::G5],
         reason: "standing: the task schema member read_list shares its spelling with the kernel's stage location read_list (Workflow #428 S168-4, register section 1.291 S168C-3); pack-containment, which the kernel depends on, spells the member in this one function",
+    },
+    AllowEntry {
+        path: "crates/lab-ops/src/unresolved_readings.rs",
+        item: Some("names_unresolved"),
+        checks: &[Check::G5],
+        reason: "standing: run show and standard-pack trial list the readings a run left unresolved by reading its task diagnostic stream, whose rows name them by a warning code of the execution kernel (Workflow #482 6a), which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
+        path: "crates/lab-ops/src/unresolved_readings.rs",
+        item: Some("names_passed_over"),
+        checks: &[Check::G5],
+        reason: "standing: run show and standard-pack trial list what a run's steps passed over by reading its task diagnostic stream, whose rows name it by two info codes of the execution kernel (Workflow #482 K1-V), which lab-ops does not depend on; this one function spells them",
+    },
+    AllowEntry {
+        path: "crates/runtime-client/src/client.rs",
+        item: Some("RuntimeClient::instance_fact_snapshot_whole"),
+        checks: &[Check::G5],
+        reason: "standing: the whole instance fact read asks for pages only after the read without pages was refused with its own refusal past the frame (Workflow #503 FACT-P fix round 1, ruling 1; register section 1.563), a code of the runtime host, which the runtime client does not depend on; this one function spells it",
     },
     AllowEntry {
         path: "crates/runtime-host/src/host/ui_gate.rs",

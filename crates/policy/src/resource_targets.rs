@@ -37,10 +37,11 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome, Record};
 use actingcommand_contract::{
     FactScalar as ContractFactScalar, MAX_DESIGNATED_EFFECT_REPEATS, MAX_RESOURCE_TARGETS,
-    MAX_RESOURCE_TARGETS_DOCUMENT_BYTES, NotTargetableResource, RESOURCE_TARGETS_FACT_KEY,
-    ResourceTargetCondition, ResourceTargetConditionState, ResourceTargetObservation,
-    ResourceTargetPendingReason, ResourceTargetsRejection, ResourceTargetsRejectionReason,
-    RuntimeErrorCode, TargetableResource,
+    MAX_RESOURCE_TARGETS_DOCUMENT_BYTES, NotTargetableResource, PoolCapacitySource,
+    PoolReadingPending, PoolReadingSource, PoolViewCapacity, PoolViewRegeneration, PoolViewRow,
+    RESOURCE_TARGETS_FACT_KEY, ResourceTargetCondition, ResourceTargetConditionState,
+    ResourceTargetObservation, ResourceTargetPendingReason, ResourceTargetsRejection,
+    ResourceTargetsRejectionReason, RuntimeErrorCode, TargetableResource,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,15 +49,20 @@ use sha2::{Digest, Sha256};
 use crate::canonical::canonical_serialized;
 use crate::codes::PolicyCode;
 use crate::evaluator::{
-    Amounts, ConsumptionAmounts, activity_scope_specificity, pool_bound, project_pool_value,
-    project_time_validity, scope_matches_instance, with_values,
+    Amounts, ConsumptionAmounts, activity_scope_specificity, pool_bound, project_given_validity,
+    project_pool_value, project_time_validity, scope_matches_instance, with_values,
+};
+use crate::record_needs::{
+    GoalNeedTaken, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed, PoolNeedKind,
+    RecordNeeds, need_reason, not_stacked_reason,
 };
 use crate::source::{CatalogDocumentSource, SourceMap, parse_document};
 use crate::{
     CatalogDiagnostic, CatalogDiagnosticCode, CompiledCatalog, ConsumptionFact, DecisionReason,
-    EvaluationFacts, EvaluationTime, FactScalar, FactValue, InstanceSnapshot, MAX_ID_BYTES,
-    ObservationRef, ObservedFact, PolicyEvaluationError, PolicyEvaluationResult, PoolSpec,
-    PoolValueSnapshot, PoolValueSource, ResourceEffectSpec, SchedulingDocumentKind, ScopeSelector,
+    EvaluationFacts, EvaluationTime, FactScalar, FactValue, GivenPoolReadings, GivenReadingState,
+    InstanceSnapshot, MAX_ID_BYTES, ObservationRef, ObservedFact, PolicyEvaluationError,
+    PolicyEvaluationResult, PoolCapacity, PoolProjection, PoolSpec, PoolValueSnapshot,
+    PoolValueSource, ResourceEffectSpec, SchedulingDocumentKind, ScopeSelector,
     TaskRuntimeSnapshot, TaskSpec,
 };
 use actingcommand_selection_policy::UnknownReason;
@@ -70,8 +76,9 @@ pub const MAX_TASKS_PER_RESOURCE_TARGET: usize = 32;
 pub const MAX_RESOURCE_TARGET_TASKS: usize = 128;
 /// Upper bound of `importance_milli`, of a target weight and of a task target score.
 pub const MAX_RESOURCE_TARGET_MILLI: u64 = 1_000_000;
-/// Upper bound of `condition.amount` and `scale`: the canonical safe integer.
-const MAX_RESOURCE_TARGET_AMOUNT: u64 = 9_007_199_254_740_991;
+/// Upper bound of `condition.amount` and `scale`: the canonical safe integer. #455 B3-P (register
+/// §1.522): also of a pool's `target_defaults.scale`, which the catalog compiler checks.
+pub(crate) const MAX_RESOURCE_TARGET_AMOUNT: u64 = 9_007_199_254_740_991;
 /// Longest policy lifetime: the fact TTL ceiling (one year).
 const MAX_RESOURCE_TARGETS_VALIDITY_MS: u64 = actingcommand_contract::MAX_FACT_TTL_MS;
 const MAX_REJECTION_FIELD_PATH_BYTES: usize = 4096;
@@ -97,7 +104,8 @@ pub struct ResourceTargetsDocument {
 #[serde(deny_unknown_fields)]
 pub struct ResourceTargetSpec {
     pub id: String,
-    /// A pool id of the active catalog.
+    /// A pool as the game root's files write its id (#503 GOAL-1: `target_pool` gives its
+    /// catalog pool for the instance).
     pub resource: String,
     pub condition: TargetCondition,
     /// The gap at which the target weight equals `importance_milli`.
@@ -167,10 +175,12 @@ pub struct ResourceTargetsDocumentV2 {
 #[serde(deny_unknown_fields)]
 pub struct ResourceTargetSpecV2 {
     pub id: String,
-    /// A pool id of the active catalog, named by at most one target of the document.
+    /// A pool as the game root's files write its id (#503 GOAL-1), named by at most one target of
+    /// the document.
     pub resource: String,
     pub condition: TargetCondition,
-    /// The gap step `S`; absent takes the pool's `valuation.scale`.
+    /// The gap step `S`; absent takes the pool's `valuation.scale`, else (#455 B3-P) its
+    /// `target_defaults.scale`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -178,7 +188,7 @@ pub struct ResourceTargetSpecV2 {
     )]
     pub scale: Option<u64>,
     /// `I`, extra milli per produced step for each missing step `S`; absent takes the pool's
-    /// `valuation.gap.weight_milli`.
+    /// `valuation.gap.weight_milli`, else (#455 B3-P) its `target_defaults.importance_milli`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -545,12 +555,34 @@ pub fn check_resource_targets(
     facts: &EvaluationFacts,
     time: EvaluationTime,
 ) -> Result<CheckedResourceTargets, ResourceTargetsError> {
+    check_resource_targets_with_readings(
+        parsed,
+        catalog,
+        facts,
+        &GivenPoolReadings::default(),
+        time,
+    )
+}
+
+/// #455 P2 (register §1.505, ruling 7): [`check_resource_targets`] with the readings the host gave
+/// the pools read from rows of a list (`readings`), taken under the same locks as `facts`: a
+/// target on such a pool is checked as one on a fact pool, and its condition is computed from the
+/// reading ([`observe_target`]).
+pub fn check_resource_targets_with_readings(
+    parsed: &ParsedResourceTargets,
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
+    time: EvaluationTime,
+) -> Result<CheckedResourceTargets, ResourceTargetsError> {
     use ResourceTargetsRejectionReason as Reason;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)
+        .map_err(ResourceTargetsError::Evaluation)?;
     if let Some(document) = &parsed.document_v3 {
-        return v3::check_resource_targets_v3(parsed, document, catalog, facts, time);
+        return v3::check_resource_targets_v3(parsed, document, catalog, facts, &given, time);
     }
     if let Some(document) = &parsed.document_v2 {
-        return check_resource_targets_v2(parsed, document, catalog, facts, time);
+        return check_resource_targets_v2(parsed, document, catalog, facts, &given, time);
     }
     let document = &parsed.document;
     let at = |path: String, reason| rejected_at(&parsed.source_map, path, reason);
@@ -592,10 +624,13 @@ pub fn check_resource_targets(
             let TargetCondition::AtLeast { amount } = target.condition;
             ResourceTargetCondition {
                 target_id: target.id.clone(),
-                resource: resolved.pool.id.clone(),
+                // #503 GOAL-1 (fix round 1, the coordinator's ruling): an answer about a target
+                // names its pool as the target does, the file's id, never a composed copy's id.
+                resource: target.resource.clone(),
                 fact_key: resolved.fact_key.clone(),
                 state: match observe_target(
                     &projected,
+                    &given,
                     instance,
                     resolved.pool,
                     &resolved.fact_key,
@@ -643,6 +678,7 @@ fn check_resource_targets_v2(
     document: &ResourceTargetsDocumentV2,
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
     time: EvaluationTime,
 ) -> Result<CheckedResourceTargets, ResourceTargetsError> {
     use ResourceTargetsRejectionReason as Reason;
@@ -685,9 +721,10 @@ fn check_resource_targets_v2(
             let TargetCondition::AtLeast { amount } = target.condition;
             ResourceTargetCondition {
                 target_id: target.id.clone(),
-                resource: pool.id.clone(),
+                // #503 GOAL-1 (fix round 1): the target's own name of its pool, as in the v1 check.
+                resource: target.resource.clone(),
                 fact_key: fact_key.clone(),
-                state: match observe_target(&projected, instance, pool, fact_key, time) {
+                state: match observe_target(&projected, given, instance, pool, fact_key, time) {
                     TargetObservation::Known {
                         current,
                         observed_at_unix_ms,
@@ -715,8 +752,13 @@ fn check_resource_targets_v2(
 }
 
 /// The entry's check of one v2 target: its pool, then its step and importance (the target's
-/// own or the pool valuation's), then its named tasks, or, without `tasks`, whether any task of
-/// the instance produces the pool. A refusal names its reason and its path below the target.
+/// own, else the pool valuation's, else, #455 B3-P, the pool's `target_defaults`:
+/// [`target_terms`]), then its named tasks, or, without `tasks`, whether any task of the instance
+/// produces the pool. A refusal names its reason and its path below the target. #455 SL2 (register
+/// §1.547): a target on a pool that writes `spend_line` is the pool's line ([`line_pool`]): it
+/// carries `at_least` and no term of its own, so a `scale`, an `importance_milli` or `tasks`
+/// written on it is `unknown_field` at that member, the first of them in this order, and it needs
+/// no task of the instance that produces the pool.
 fn check_target_v2<'a>(
     catalog: &'a CompiledCatalog,
     target: &ResourceTargetSpecV2,
@@ -724,6 +766,17 @@ fn check_target_v2<'a>(
 ) -> Result<(&'a PoolSpec, String), (ResourceTargetsRejectionReason, String)> {
     use ResourceTargetsRejectionReason as Reason;
     let (pool, fact_key) = resolve_target_pool(catalog, &target.resource, instance)?;
+    if line_pool(pool) {
+        let members = [
+            ("scale", target.scale.is_some()),
+            ("importance_milli", target.importance_milli.is_some()),
+            ("tasks", target.tasks.is_some()),
+        ];
+        return match members.into_iter().find(|(_, written)| *written) {
+            Some((member, _)) => Err((Reason::UnknownField, format!("/{member}"))),
+            None => Ok((pool, fact_key)),
+        };
+    }
     match target_terms(target, pool) {
         Err(MissingTerm::Scale) => return Err((Reason::MissingField, "/scale".to_owned())),
         Err(MissingTerm::Importance) => {
@@ -753,28 +806,80 @@ fn check_target_v2<'a>(
 /// A v2 target term that resolves to nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MissingTerm {
-    /// No `scale` on the target and no `valuation` on the pool.
+    /// No `scale` on the target, no `valuation` and no `target_defaults` on the pool.
     Scale,
-    /// No `importance_milli` on the target and no `valuation.gap` on the pool.
+    /// No `importance_milli` on the target, no `valuation.gap` and no `target_defaults` on the
+    /// pool.
     Importance,
 }
 
-/// A v2 target's gap step `S` and importance `I`: the target's own, else the pool valuation's
-/// `scale` and `gap.weight_milli`. The rule needs no resolution: `shortfall_linear`, the only
-/// one, is also what an absent rule and an absent gap block mean.
-fn target_terms(target: &ResourceTargetSpecV2, pool: &PoolSpec) -> Result<(u64, u64), MissingTerm> {
+/// #455 B3-P (register §1.522): the gap step `S` and the importance `I` the pool gives a target that
+/// carries none of its own, each `None` when the pool gives none: its valuation's `scale` and
+/// `gap.weight_milli`, else its `target_defaults` (which only a pool without a valuation writes).
+/// The one place the pool's part of a target's terms is read: [`target_terms`], the targetable
+/// list and the step [`weigh_production`] divides by all take it from here, at every evaluation
+/// from the catalog in force, so nothing of it is copied into a stored goal.
+fn pool_target_terms(pool: &PoolSpec) -> (Option<u64>, Option<u64>) {
     let valuation = pool.declared_valuation();
-    let scale = target
-        .scale
-        .or_else(|| valuation.map(|valuation| valuation.scale))
-        .ok_or(MissingTerm::Scale)?;
+    let defaults = pool.target_defaults.as_ref();
+    (
+        valuation
+            .map(|valuation| valuation.scale)
+            .or_else(|| defaults.map(|defaults| defaults.scale)),
+        valuation
+            .and_then(|valuation| valuation.gap.as_ref())
+            .map(|gap| u64::from(gap.weight_milli))
+            .or_else(|| defaults.map(|defaults| defaults.importance_milli)),
+    )
+}
+
+/// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): whether a stored
+/// target on `pool` is the pool's line: the pool writes `spend_line` (#455 SL1), which it writes only
+/// without a valuation and without `target_defaults`, so [`pool_target_terms`] gives it nothing. The
+/// one place the difference is read, from the catalog in force: a line carries `at_least` alone and
+/// needs no producer ([`check_target_v2`], the v1 check), the targetable list names its pool with
+/// neither term required ([`listed_terms`]), and the evaluation weighs no line and (#455 SL3) hands
+/// each line in effect to the benefit gate ([`weighed_policies_and_lines`]).
+fn line_pool(pool: &PoolSpec) -> bool {
+    pool.spend_line.is_some()
+}
+
+/// #455 RR4b-L (register §1.562; `contracts/resource-targets.md`, "A pool's line"): the catalogue
+/// pool a stored target on `resource` of `instance` is the line of, as `catalog` resolves it for
+/// the instance (`target_pool`): the pool when it writes `spend_line` (`line_pool`), else none.
+/// The one public reading of the check: the evaluation's walk leaves such a target out of what it
+/// weighs and reads it as a line in effect by it (`weighed_policies_and_lines`), and the goal
+/// page's part `lines` marks it by it.
+pub fn line_pool_of<'a>(
+    catalog: &'a CompiledCatalog,
+    resource: &str,
+    instance: &InstanceSnapshot,
+) -> Option<&'a PoolSpec> {
+    target_pool(catalog, resource, instance).filter(|pool| line_pool(pool))
+}
+
+/// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): the step and the
+/// importance the targetable list gives `pool` as its defaults: [`pool_target_terms`], or, on a
+/// line's pool ([`line_pool`]), its `spend_line`'s `scale` and `price_milli`, the numbers a line is
+/// pressed by, read from the catalog in force and never written in a target. `None` where a target
+/// must state its own.
+fn listed_terms(pool: &PoolSpec) -> (Option<u64>, Option<u64>) {
+    match &pool.spend_line {
+        Some(line) => (Some(line.scale), Some(line.price_milli)),
+        None => pool_target_terms(pool),
+    }
+}
+
+/// A v2 target's gap step `S` and importance `I`: the target's own, else the pool valuation's
+/// `scale` and `gap.weight_milli`, else (#455 B3-P) the pool's `target_defaults`
+/// ([`pool_target_terms`]). The rule needs no resolution: `shortfall_linear`, the only one, is also
+/// what an absent rule and an absent gap block mean.
+fn target_terms(target: &ResourceTargetSpecV2, pool: &PoolSpec) -> Result<(u64, u64), MissingTerm> {
+    let (pool_scale, pool_importance) = pool_target_terms(pool);
+    let scale = target.scale.or(pool_scale).ok_or(MissingTerm::Scale)?;
     let importance = target
         .importance_milli
-        .or_else(|| {
-            valuation
-                .and_then(|valuation| valuation.gap.as_ref())
-                .map(|gap| u64::from(gap.weight_milli))
-        })
+        .or(pool_importance)
         .ok_or(MissingTerm::Importance)?;
     Ok((scale, importance))
 }
@@ -790,13 +895,22 @@ pub(crate) struct ResolvedTarget<'a> {
 
 /// Resolves `target` for `instance`: its pool, then each task, the first refusal winning.
 /// The entry check and the evaluator share both halves, so both judge a target alike. A
-/// refusal names its reason and its path below the target.
+/// refusal names its reason and its path below the target. #455 SL2 (register §1.547): a v1
+/// target always writes its own `scale`, `importance_milli` and `tasks`, which a line does not
+/// carry, so one on a pool that writes `spend_line` ([`line_pool`]) is `unknown_field` at its
+/// `scale`, before its tasks.
 pub(crate) fn resolve_target<'a>(
     catalog: &'a CompiledCatalog,
     target: &ResourceTargetSpec,
     instance: &InstanceSnapshot,
 ) -> Result<ResolvedTarget<'a>, (ResourceTargetsRejectionReason, String)> {
     let (pool, fact_key) = resolve_target_pool(catalog, &target.resource, instance)?;
+    if line_pool(pool) {
+        return Err((
+            ResourceTargetsRejectionReason::UnknownField,
+            "/scale".to_owned(),
+        ));
+    }
     let mut per_task = Vec::with_capacity(target.tasks.len());
     for (index, task_id) in target.tasks.iter().enumerate() {
         let per_run = resolve_target_task(catalog, pool, task_id, instance)
@@ -810,23 +924,58 @@ pub(crate) fn resolve_target<'a>(
     })
 }
 
-/// The pool half of [`resolve_target`]: the target's pool `resource` and its inventory fact
-/// key, or the refusal at `/resource`.
+/// #503 GOAL-1 (0.12.88; `contracts/resource-targets.md`, "A target's pool"): the id the game
+/// root's files give the catalog pool `pool_id`. The composition names a pool it copies to two or
+/// more instances `<id>@<alias>` in each copy; such a copy's id is `<id>`, every other id is itself.
+fn file_pool_id(pool_id: &str) -> &str {
+    pool_id.split_once('@').map_or(pool_id, |(id, _)| id)
+}
+
+/// #503 GOAL-1 (0.12.88; `contracts/resource-targets.md`, "A target's pool"): the one function that
+/// gives the catalog pool a target's `resource` names for `instance`. A target names its pool as the
+/// game root's files write it, a scheduling identifier: for the instance that is the catalog pool of
+/// that id whose scope covers it, else the instance's composed copy `<id>@<alias>` (the rule
+/// `InstancePoolLines` reads the per-instance lines by), else the first pool of the catalog the files
+/// name so (whose scope then refuses it). A text that is no identifier, a copy's id among them, names
+/// no pool. With no copy in the catalog this is the pool of that id, as before. Every reader of a
+/// target's `resource` takes its pool from here: [`resolve_target_pool`] (the entry check of a
+/// document, the targetable list, the view's conditions and the evaluation), [`weighed_tasks`],
+/// `v3::lapsed_coverage` and `v3::pool_capacity`.
+pub(crate) fn target_pool<'a>(
+    catalog: &'a CompiledCatalog,
+    resource: &str,
+    instance: &InstanceSnapshot,
+) -> Option<&'a PoolSpec> {
+    if !valid_identifier(resource) {
+        return None;
+    }
+    let pools = &catalog.catalog().pools.pools;
+    let copy = format!("{resource}@{}", instance.instance_id);
+    pools
+        .iter()
+        .find(|pool| pool.id == resource && scope_matches_instance(&pool.scope, instance))
+        .or_else(|| pools.iter().find(|pool| pool.id == copy))
+        .or_else(|| pools.iter().find(|pool| file_pool_id(&pool.id) == resource))
+}
+
+/// The pool half of [`resolve_target`]: the target's pool `resource` (#503 GOAL-1: as
+/// [`target_pool`] gives it for `instance`) and its inventory fact key, or the refusal at
+/// `/resource`.
 pub(crate) fn resolve_target_pool<'a>(
     catalog: &'a CompiledCatalog,
     resource: &str,
     instance: &InstanceSnapshot,
 ) -> Result<(&'a PoolSpec, String), (ResourceTargetsRejectionReason, String)> {
     use ResourceTargetsRejectionReason as Reason;
-    let pool = catalog
-        .catalog()
-        .pools
-        .pools
-        .iter()
-        .find(|pool| pool.id == resource)
+    let pool = target_pool(catalog, resource, instance)
         .ok_or_else(|| (Reason::UnknownResource, "/resource".to_owned()))?;
-    let ObservationRef::Fact { fact_key } = &pool.observation else {
-        return Err((Reason::ResourceNotObservable, "/resource".to_owned()));
+    // #455 P2 (register §1.505, ruling 7): a pool read from rows of a list is observable, under
+    // its list's key; its inventory is the reading the host gave it ([`observe_target`]).
+    let fact_key = match &pool.observation {
+        ObservationRef::Fact { fact_key } | ObservationRef::ListRows { fact_key, .. } => fact_key,
+        ObservationRef::Outcome { .. } => {
+            return Err((Reason::ResourceNotObservable, "/resource".to_owned()));
+        }
     };
     if !(fact_key.starts_with("resource.") || fact_key.starts_with("inventory.")) {
         return Err((Reason::ResourceNotObservable, "/resource".to_owned()));
@@ -880,13 +1029,19 @@ pub(crate) fn per_run_yield(produces: &[ResourceEffectSpec], pool_id: &str) -> u
 }
 
 /// The catalog task `task_id` when it exists, its scope covers `instance` and no instance
-/// override of `instance` disables it.
+/// override of `instance` disables it. #503 GOAL-1 (ruling 3): a target names a task by a
+/// scheduling identifier, as a record keeps it; a composed copy's id `<id>@<alias>` is none, so it
+/// is `unknown_task`, never a row the record's reader refuses. Naming a rule as the file writes it
+/// is left: the readers of `tasks` compare it with the catalog's task ids in more places than this.
 fn target_task<'a>(
     catalog: &'a CompiledCatalog,
     task_id: &str,
     instance: &InstanceSnapshot,
 ) -> Result<&'a TaskSpec, ResourceTargetsRejectionReason> {
     use ResourceTargetsRejectionReason as Reason;
+    if !valid_identifier(task_id) {
+        return Err(Reason::UnknownTask);
+    }
     let task = catalog
         .catalog()
         .tasks
@@ -937,15 +1092,21 @@ pub(crate) enum TargetObservation {
 /// unexpired record; otherwise the first failing reason in the order missing,
 /// low_confidence, expired, invalid_value. A known inventory of a `ledger_fact` pool is
 /// projected by the pool's regeneration rule (Workflow #390 POOL-1). The entry check and the
-/// evaluator share it.
+/// evaluator share it. #455 P2 (register §1.505, ruling 7): a pool read from rows of a list reads
+/// no fact: its inventory is the reading the host gave it (`given`, as the timeline's resets leave
+/// it), its observation and expiry the list's, or awaits observation with that reading's reason.
 pub(crate) fn observe_target(
     projected_facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
     instance: &InstanceSnapshot,
     pool: &PoolSpec,
     fact_key: &str,
     time: EvaluationTime,
 ) -> TargetObservation {
     use ResourceTargetPendingReason as Reason;
+    if let ObservationRef::ListRows { .. } = &pool.observation {
+        return observe_given(projected_facts, given, pool, time);
+    }
     let fact = projected_facts
         .facts
         .iter()
@@ -998,6 +1159,88 @@ pub(crate) fn observe_target(
     }
 }
 
+/// #455 RR3c (register §1.543): `observed`, an evaluation's observation of `pool` as a target's
+/// inventory, unless the production told under a goal's gap on the pool since its reading has
+/// left it unread (`unread`, [`crate::evaluator::produced_unread`], the judgement the evaluation's
+/// pool values read): a reading that would be known is then pending with the reason a stale
+/// reading gives (`expired`), so the target weighs nothing and its gap is unknown (no goal term of
+/// `run_cap`, no `gap_remaining`). A pending observation keeps its own reason.
+fn unless_unread(
+    observed: TargetObservation,
+    pool: &PoolSpec,
+    unread: &BTreeSet<String>,
+) -> TargetObservation {
+    match observed {
+        TargetObservation::Known { .. } if unread.contains(&pool.id) => {
+            TargetObservation::Pending {
+                reason: pending_reason(UnknownReason::FactStale),
+            }
+        }
+        observed => observed,
+    }
+}
+
+/// #455 P2: [`observe_target`] of a pool read from rows of a list, from the reading the host gave
+/// it: unknown with its reason (`missing` without one, `low_confidence`, `invalid_value`), expired
+/// past the list's expiry, else known, the number projected by the pool's regeneration rule as a
+/// fact reading's is ([`live_pool_inventory`]).
+fn observe_given(
+    projected_facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    pool: &PoolSpec,
+    time: EvaluationTime,
+) -> TargetObservation {
+    use ResourceTargetPendingReason as Reason;
+    let (value, observed_at_unix_ms, expires_at_unix_ms) =
+        match given.get(&pool.id).map(|reading| reading.state) {
+            None => {
+                return TargetObservation::Pending {
+                    reason: Reason::Missing,
+                };
+            }
+            Some(GivenReadingState::Unknown(unknown)) => {
+                return TargetObservation::Pending {
+                    reason: pending_reason(unknown.reason()),
+                };
+            }
+            Some(GivenReadingState::Read {
+                value,
+                observed_at_unix_ms,
+                expires_at_unix_ms,
+            }) => (value, observed_at_unix_ms, expires_at_unix_ms),
+        };
+    if expires_at_unix_ms.is_some_and(|expires| time.unix_ms > expires) {
+        return TargetObservation::Pending {
+            reason: Reason::Expired,
+        };
+    }
+    let Ok(current) = i64::try_from(value) else {
+        return TargetObservation::Pending {
+            reason: Reason::InvalidValue,
+        };
+    };
+    match live_pool_inventory(projected_facts, pool, current, observed_at_unix_ms, time) {
+        Ok((current, capacity_fresh_until)) => TargetObservation::Known {
+            current,
+            observed_at_unix_ms,
+            fresh_until_unix_ms: min_expiry(expires_at_unix_ms, capacity_fresh_until),
+        },
+        Err(reason) => TargetObservation::Pending { reason },
+    }
+}
+
+/// The reason a target's inventory awaits observation for a reading's `unknown_reason`.
+fn pending_reason(unknown_reason: UnknownReason) -> ResourceTargetPendingReason {
+    match unknown_reason {
+        UnknownReason::FactMissing => ResourceTargetPendingReason::Missing,
+        UnknownReason::FactLowConfidence => ResourceTargetPendingReason::LowConfidence,
+        UnknownReason::FactExpired | UnknownReason::FactStale => {
+            ResourceTargetPendingReason::Expired
+        }
+        _ => ResourceTargetPendingReason::InvalidValue,
+    }
+}
+
 /// The earlier of two optional expiries.
 fn min_expiry(left: Option<u64>, right: Option<u64>) -> Option<u64> {
     match (left, right) {
@@ -1025,15 +1268,7 @@ fn live_pool_inventory(
     if pool.value_source.is_static() {
         return Ok((current, None));
     }
-    let bound =
-        pool_bound(pool, projected_facts, time).map_err(|unknown_reason| match unknown_reason {
-            UnknownReason::FactMissing => ResourceTargetPendingReason::Missing,
-            UnknownReason::FactLowConfidence => ResourceTargetPendingReason::LowConfidence,
-            UnknownReason::FactExpired | UnknownReason::FactStale => {
-                ResourceTargetPendingReason::Expired
-            }
-            _ => ResourceTargetPendingReason::InvalidValue,
-        })?;
+    let bound = pool_bound(pool, projected_facts, time).map_err(pending_reason)?;
     let Ok(value) = u64::try_from(current) else {
         return Ok((current, bound.fresh_until()));
     };
@@ -1607,6 +1842,230 @@ pub(crate) struct InstanceTargetPolicy {
     /// A server- or game-scoped record of the key covering the instance, which only an
     /// ordinary publication before RT-S1a could have written: `(scope kind, observed_at)`.
     pub(crate) ignored: Option<(&'static str, u64)>,
+    /// Workflow #455 RR3: the needs computed from the instance's stored records, as
+    /// [`stack_record_needs`] stacked them on `state`; `None` without stored records.
+    pub(crate) needs: Option<Box<StackedNeeds>>,
+}
+
+/// Workflow #455 RR3 (register §1.538, ruling 5; `contracts/resource-targets.md`, "Needs computed
+/// from the records"): the needs computed for one instance and what [`stack_record_needs`] did
+/// with them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StackedNeeds {
+    pub(crate) needs: InstanceRecordNeeds,
+    /// The stock the stored target of each stacked pool asked, by the pool's file id; a pool
+    /// without a stored target has none (0).
+    stocks: BTreeMap<String, u64>,
+    /// Whether the stored record is a v1 policy, on which nothing is stacked
+    /// (`goal_records_not_stacked`).
+    not_stacked: bool,
+}
+
+impl StackedNeeds {
+    /// The stock the stored target on `resource` asked, 0 without one.
+    fn stock(&self, resource: &str) -> u64 {
+        self.stocks.get(resource).copied().unwrap_or(0)
+    }
+
+    /// #455 MAKE fix round 1 (register §1.558): the need stacked on the goal on `resource`, which
+    /// its tiers split and its `goal_records_need` says: a stored goal's [`stored_part`], the need
+    /// [`stack_record_needs`] added to it; a computed goal's the pool's whole need; `None` for a
+    /// pool without one.
+    fn stacked_need(&self, resource: &str) -> Option<PoolNeed> {
+        let need = *self.needs.pools().get(resource)?;
+        Some(if self.stocks.contains_key(resource) {
+            stored_part(need)
+        } else {
+            need
+        })
+    }
+
+    /// #455 MAKE (register §1.558; `contracts/resource-targets.md`, "Needs computed from the
+    /// records"): when `target` is the goal the needs alone gave a pool of the kind
+    /// [`PoolNeedKind::Making`] ([`landing_targets`]: no stored goal names the pool, so no stock was
+    /// stacked on one), the pools of the recipe's `from` items, as the root's files write them,
+    /// by which [`resolve_v2`] knows the pool's makers; `None` for every other target, a stored
+    /// one on such a pool included, which keeps its own coverage.
+    fn making_from(&self, target: &ResourceTargetSpecV2) -> Option<&[String]> {
+        let computed = target.id == COMPUTED_TARGET_ID
+            && target.tasks.is_none()
+            && !self.stocks.contains_key(&target.resource);
+        let making = self
+            .needs
+            .pools()
+            .get(&target.resource)
+            .is_some_and(|need| matches!(need.kind, PoolNeedKind::Making { .. }));
+        (computed && making).then(|| self.needs.making_from(&target.resource))
+    }
+}
+
+/// #455 MAKE fix round 1 (register §1.558; `contracts/resource-targets.md`, "Needs computed from
+/// the records"): the part of `need` a stored goal on its pool stacks. On a pool of the kind
+/// [`PoolNeedKind::Making`] the part its holding covers alone (`need − made`), as on a `Covered`
+/// pool before the slice: the stored goal's `at_least`, gap, tiers, told gap and coverage are as
+/// before, and the made part is asked only by the computed goal of the makers, where no stored goal
+/// names the pool. Every other need whole.
+fn stored_part(need: PoolNeed) -> PoolNeed {
+    if let PoolNeedKind::Making { made } = need.kind {
+        PoolNeed {
+            need: need.need.saturating_sub(made),
+            kind: PoolNeedKind::Covered,
+        }
+    } else {
+        need
+    }
+}
+
+/// The id of a target the computed needs give a pool no stored target names: in memory only,
+/// never stored, never counted among a record's targets.
+const COMPUTED_TARGET_ID: &str = "goal_records";
+
+/// Workflow #455 RR3 (register §1.538, ruling 5; `contracts/resource-targets.md`, "Needs computed
+/// from the records"): `policies` with the computed `needs` of each instance stacked on its stored
+/// record, in memory, for one evaluation. On a pool the gap is `max(0, need + stock − held)`:
+///
+/// - an active v2 policy (a v2 record, or a v3 record's live targets): each target on a pool with
+///   a computed need asks `stock + need` (its own `at_least` the stock, its own step and
+///   importance kept; #455 MAKE fix round 1: on a pool whose need holds a made part, the part its
+///   holding covers alone, [`stored_part`]), and each pool on which a need lands (an item without a
+///   recipe) that no target names gains a target of `need` with the pool's own step and importance
+///   (#455 MAKE: and each pool whose need holds a made part, [`landing_targets`]); the policy's
+///   lifetime ends no later than the needs' freshness;
+/// - no record, or one that holds no target: such a policy of the landing needs alone, its identity
+///   `goal-records:<identity>` and its time the records' own;
+/// - an expired v2 policy (every target lapsed): such a policy of the landing needs, the lapsed
+///   targets kept as lapsed, so a candidate they covered says the expiry as before;
+/// - a v1 policy, which weighs its named tasks alone, stacks nothing (`goal_records_not_stacked`);
+///   an unreadable record stacks nothing either (`resource_target_policy_unreadable` says that the
+///   instance runs base scheduling).
+///
+/// Nothing stored is rewritten, and no computed target counts among a record's sixteen. Needs of
+/// an alias none of `instances` has are passed over.
+pub(crate) fn stack_record_needs(
+    mut policies: BTreeMap<String, InstanceTargetPolicy>,
+    needs: &RecordNeeds,
+    instances: &[InstanceSnapshot],
+) -> BTreeMap<String, InstanceTargetPolicy> {
+    for (instance_id, computed) in needs.iter() {
+        if !instances
+            .iter()
+            .any(|instance| instance.instance_id == *instance_id)
+        {
+            continue;
+        }
+        let policy = policies.entry(instance_id.clone()).or_default();
+        let mut stocks = BTreeMap::new();
+        let mut not_stacked = false;
+        let fresh_until_unix_ms = computed.fresh_until_unix_ms();
+        policy.state = match policy.state.take() {
+            None => Some(TargetPolicyState::ActiveV2 {
+                policy_sha256: computed.policy_word(),
+                applied_at_unix_ms: computed.records_observed_at_unix_ms(),
+                valid_until_unix_ms: fresh_until_unix_ms,
+                targets: landing_targets(computed, &[]),
+                lapsed: Vec::new(),
+            }),
+            Some(TargetPolicyState::ActiveV2 {
+                policy_sha256,
+                applied_at_unix_ms,
+                valid_until_unix_ms,
+                mut targets,
+                lapsed,
+            }) => {
+                for target in &mut targets {
+                    let Some(need) = computed.pools().get(&target.resource) else {
+                        continue;
+                    };
+                    let TargetCondition::AtLeast { amount } = target.condition;
+                    stocks.insert(target.resource.clone(), amount);
+                    // #455 MAKE fix round 1: on a pool whose need holds a made part, the part its
+                    // holding covers alone ([`stored_part`]).
+                    target.condition = TargetCondition::AtLeast {
+                        amount: amount
+                            .saturating_add(stored_part(*need).need)
+                            .min(MAX_RESOURCE_TARGET_AMOUNT),
+                    };
+                }
+                let landing = landing_targets(computed, &targets);
+                targets.extend(landing);
+                Some(TargetPolicyState::ActiveV2 {
+                    policy_sha256,
+                    applied_at_unix_ms,
+                    valid_until_unix_ms: min_expiry(valid_until_unix_ms, fresh_until_unix_ms),
+                    targets,
+                    lapsed,
+                })
+            }
+            Some(TargetPolicyState::ExpiredV2 {
+                policy_sha256,
+                applied_at_unix_ms,
+                valid_until_unix_ms,
+                targets,
+            }) => Some(TargetPolicyState::ActiveV2 {
+                policy_sha256,
+                applied_at_unix_ms,
+                valid_until_unix_ms: fresh_until_unix_ms,
+                targets: landing_targets(computed, &[]),
+                lapsed: targets
+                    .into_iter()
+                    .map(|target| LapsedTarget {
+                        target,
+                        valid_until_unix_ms,
+                    })
+                    .collect(),
+            }),
+            other => {
+                not_stacked = matches!(
+                    other,
+                    Some(TargetPolicyState::Active { .. } | TargetPolicyState::Expired { .. })
+                );
+                other
+            }
+        };
+        policy.needs = Some(Box::new(StackedNeeds {
+            needs: computed.clone(),
+            stocks,
+            not_stacked,
+        }));
+    }
+    policies
+}
+
+/// The targets of `computed`'s landing needs (each pool of an item without a recipe whose need
+/// is above 0) that no target of `existing` names: `at_least` the need, the pool's own step and
+/// importance, adjusting every producing candidate. #455 MAKE (register §1.558): and of each pool
+/// of the kind [`PoolNeedKind::Making`] no target of `existing` names, `at_least` its need (the
+/// holding and the made part), which [`resolve_v2`] lets cover the pool's makers alone. A pool of
+/// the kind `Covered` or `Unsplit` gains none, as before.
+fn landing_targets(
+    computed: &InstanceRecordNeeds,
+    existing: &[ResourceTargetSpecV2],
+) -> Vec<ResourceTargetSpecV2> {
+    computed
+        .pools()
+        .iter()
+        .filter(|(resource, need)| {
+            matches!(need.kind, PoolNeedKind::Lands | PoolNeedKind::Making { .. })
+                && need.need > 0
+                && !existing.iter().any(|target| target.resource == **resource)
+        })
+        .map(|(resource, need)| ResourceTargetSpecV2 {
+            id: COMPUTED_TARGET_ID.to_owned(),
+            resource: resource.clone(),
+            condition: TargetCondition::AtLeast {
+                amount: need.need.min(MAX_RESOURCE_TARGET_AMOUNT),
+            },
+            scale: None,
+            importance_milli: None,
+            rule: None,
+            apply: TargetApplicationV2 {
+                mode: TargetMode::Adjust,
+                weight: TargetWeight::ScoreStage,
+                manual_offset: None,
+            },
+            tasks: None,
+        })
+        .collect()
 }
 
 /// Reads every stored `session.resource_targets` record of `facts` as given, before the
@@ -1615,12 +2074,91 @@ pub(crate) struct InstanceTargetPolicy {
 /// `Unreadable`; a withdrawal is no policy; `applied_at` is the record's `observed_at` and its
 /// confidence is not read. A server- or game-scoped record is never a policy and never an
 /// error: every instance it covers notes it as ignored (a server record over a game one). The
-/// map holds only the instances with something to report.
+/// map holds only the instances with something to report. #455 SL2: every stored target as it is
+/// stored, lines included, as the view (`ResourceTargetView`) shows them; the evaluation reads
+/// [`weighed_policies_and_lines`].
 pub(crate) fn instance_target_policies(
     facts: &EvaluationFacts,
     time: EvaluationTime,
 ) -> PolicyEvaluationResult<BTreeMap<String, InstanceTargetPolicy>> {
+    Ok(target_policies(facts, time, |_, _| None)?.0)
+}
+
+/// #455 SL3 (register §1.559; `contracts/resource-targets.md`, "A pool's line";
+/// `contracts/scheduling/README.md`, "A pool whose spending a line governs"): the lines in effect on
+/// each instance, by the catalogue pool each is on: the `at_least` of every stored target the
+/// evaluation's walk leaves out of what it weighs ([`weighed_policies_and_lines`]) that is live,
+/// its record read whole as an active policy with the target among the targets it weighs (a v1 or
+/// v2 document within its lifetime; a v3 target within its own lifetime, or without one). The
+/// benefit gate presses the spenders of such a pool below its line; nothing else reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StoredSpendLines {
+    /// The lines `L` by instance alias, then by catalogue pool id.
+    by_instance: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+impl StoredSpendLines {
+    /// The line `L` in effect on `instance_id` on the catalogue pool `pool_id`, if one is.
+    pub(crate) fn line(&self, instance_id: &str, pool_id: &str) -> Option<u64> {
+        self.by_instance.get(instance_id)?.get(pool_id).copied()
+    }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): every line in effect, by instance alias, then by
+    /// catalogue pool id, which the evaluation hands out with the tasks it pressed
+    /// (`EvaluatedNeeds::give_lines`).
+    pub(crate) fn in_effect(&self) -> &BTreeMap<String, BTreeMap<String, u64>> {
+        &self.by_instance
+    }
+}
+
+/// #455 SL2 (register §1.547; `contracts/resource-targets.md`, "A pool's line"): the stored
+/// policies as the evaluation weighs them, [`instance_target_policies`] with each record read
+/// without its lines: a stored target whose pool, as [`target_pool`] gives it for the record's
+/// instance in `catalog`, writes `spend_line` ([`line_pool`]) is left out of the record's targets,
+/// its own lifetime with it, before anything reads them, so a line adds no term, order, reason,
+/// gap, run count or stacked need to any task, and a record that holds lines alone is read as one
+/// that holds no target (no policy). Nothing stored is rewritten; the view and the goal page show
+/// the lines as stored. #455 SL3 (register §1.559): the walk is a partition, and its other half,
+/// the lines in effect read from the same records ([`StoredSpendLines`]), is handed to the benefit
+/// gate beside the policies.
+pub(crate) fn weighed_policies_and_lines(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<(BTreeMap<String, InstanceTargetPolicy>, StoredSpendLines)> {
+    target_policies(facts, time, |instance_id, resource| {
+        facts
+            .instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .and_then(|instance| line_pool_of(catalog, resource, instance))
+            .map(|pool| pool.id.as_str())
+    })
+}
+
+/// #455 SL2's reading of the stored policies as the evaluation weighs them: the first half of
+/// [`weighed_policies_and_lines`], which SL2's gate compares with the view's reading.
+#[cfg(test)]
+pub(crate) fn weighed_target_policies(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<BTreeMap<String, InstanceTargetPolicy>> {
+    Ok(weighed_policies_and_lines(catalog, facts, time)?.0)
+}
+
+/// The walk of [`instance_target_policies`] and [`weighed_policies_and_lines`]: each record read by
+/// [`stored_policy_state`] without the targets `line` names a pool of, by the record's instance and
+/// the target's `resource`. #455 SL3 (register §1.559): and the partition's other half, each
+/// instance-scoped record read whole by the same reader, whose live targets `line` names a pool of
+/// are the instance's lines in effect on those pools ([`StoredSpendLines`]).
+fn target_policies<'a>(
+    facts: &EvaluationFacts,
+    time: EvaluationTime,
+    line: impl Fn(&str, &str) -> Option<&'a str>,
+) -> PolicyEvaluationResult<(BTreeMap<String, InstanceTargetPolicy>, StoredSpendLines)> {
     let mut policies = BTreeMap::<String, InstanceTargetPolicy>::new();
+    let mut lines = StoredSpendLines::default();
     for fact in facts
         .facts
         .iter()
@@ -1628,8 +2166,33 @@ pub(crate) fn instance_target_policies(
     {
         let scope_kind = match &fact.scope {
             ScopeSelector::Instance { instance_id } => {
-                if let Some(state) = stored_policy_state(fact, instance_id, time) {
+                let of_instance = |resource: &str| line(instance_id.as_str(), resource).is_some();
+                if let Some(state) = stored_policy_state(fact, instance_id, time, &of_instance) {
                     policies.entry(instance_id.clone()).or_default().state = Some(state);
+                }
+                // #455 SL3: the targets the read above left out that the record, read whole,
+                // weighs now (it is active and they are live) are the lines in effect.
+                let whole = stored_policy_state(fact, instance_id, time, &|_: &str| false);
+                let live = match &whole {
+                    Some(TargetPolicyState::Active { targets, .. }) => targets
+                        .iter()
+                        .map(|target| (target.resource.as_str(), target.condition))
+                        .collect::<Vec<_>>(),
+                    Some(TargetPolicyState::ActiveV2 { targets, .. }) => targets
+                        .iter()
+                        .map(|target| (target.resource.as_str(), target.condition))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for (resource, condition) in live {
+                    if let Some(pool_id) = line(instance_id.as_str(), resource) {
+                        let TargetCondition::AtLeast { amount } = condition;
+                        lines
+                            .by_instance
+                            .entry(instance_id.clone())
+                            .or_default()
+                            .insert(pool_id.to_owned(), amount);
+                    }
                 }
                 continue;
             }
@@ -1647,7 +2210,7 @@ pub(crate) fn instance_target_policies(
             }
         }
     }
-    Ok(policies)
+    Ok((policies, lines))
 }
 
 /// Workflow #455 G-R2a (the coordinator's ruling of 11-14 on #1702): whether `ResourceTargetView`
@@ -1679,13 +2242,17 @@ pub fn resource_targets_without_active(
         unix_ms: now_unix_ms,
         monotonic_ms: 0,
     };
-    stored_policy_state(&fact, instance_id, time).is_none()
+    stored_policy_state(&fact, instance_id, time, &|_: &str| false).is_none()
 }
 
+/// One instance-scoped record as a policy, each version by its reader. #455 SL2: without the
+/// targets `line` names by their `resource` (after the record's own checks, so a record they would
+/// leave unreadable stays so); a record left with none reads as no policy.
 fn stored_policy_state(
     fact: &ObservedFact,
     instance_id: &str,
     time: EvaluationTime,
+    line: &dyn Fn(&str) -> bool,
 ) -> Option<TargetPolicyState> {
     let unreadable = |code| Some(TargetPolicyState::Unreadable { code });
     let FactValue::RecordList(rows) = &fact.value else {
@@ -1693,10 +2260,10 @@ fn stored_policy_state(
     };
     // Workflow #455 G-R2a: a v3 header selects the v3 reader, which reads the targets as v2's.
     if v3::declares_v3_rows(rows) {
-        return v3::stored_policy_state_v3(fact, rows, instance_id, time);
+        return v3::stored_policy_state_v3(fact, rows, instance_id, time, line);
     }
     if declares_v2_rows(rows) {
-        return stored_policy_state_v2(fact, rows, instance_id, time);
+        return stored_policy_state_v2(fact, rows, instance_id, time, line);
     }
     let decoded = match decode_rows(rows, instance_id) {
         Ok(decoded) => decoded,
@@ -1710,8 +2277,12 @@ fn stored_policy_state(
     };
     let DecodedResourceTargets {
         policy_sha256,
-        targets,
+        mut targets,
     } = decoded;
+    targets.retain(|target| !line(target.resource.as_str()));
+    if targets.is_empty() {
+        return None;
+    }
     let applied_at_unix_ms = fact.observed_at_unix_ms;
     Some(if time.unix_ms > valid_until_unix_ms {
         TargetPolicyState::Expired {
@@ -1731,17 +2302,19 @@ fn stored_policy_state(
 }
 
 /// [`stored_policy_state`] for a v2 record: unreadable when its rows are refused or it holds
-/// targets without an expiry, no policy for a withdrawal, else active or expired.
+/// targets without an expiry, no policy for a withdrawal, else active or expired. #455 SL2: without
+/// the targets `line` names; a record left with none is no policy.
 fn stored_policy_state_v2(
     fact: &ObservedFact,
     rows: &[BTreeMap<String, FactScalar>],
     instance_id: &str,
     time: EvaluationTime,
+    line: &dyn Fn(&str) -> bool,
 ) -> Option<TargetPolicyState> {
     let unreadable = |code| Some(TargetPolicyState::Unreadable { code });
     let DecodedResourceTargetsV2 {
         policy_sha256,
-        targets,
+        mut targets,
     } = match decode_rows_v2(rows, instance_id) {
         Ok(decoded) => decoded,
         Err(error) => return unreadable(error.code()),
@@ -1752,6 +2325,10 @@ fn stored_policy_state_v2(
     let Some(valid_until_unix_ms) = fact.expires_at_unix_ms else {
         return unreadable(RowsDecodeError::MalformedRows.code());
     };
+    targets.retain(|target| !line(target.resource.as_str()));
+    if targets.is_empty() {
+        return None;
+    }
     let applied_at_unix_ms = fact.observed_at_unix_ms;
     Some(if time.unix_ms > valid_until_unix_ms {
         TargetPolicyState::ExpiredV2 {
@@ -1775,24 +2352,60 @@ fn stored_policy_state_v2(
 /// no tasks (Workflow #338 R5): a pool that does not resolve, is not observable or is out of the
 /// instance's scope ([`resolve_target_pool`]), or that no task of the instance produces, is not
 /// targetable with that reason; every other pool is, with its producing tasks, the defaults its
-/// valuation supplies (as [`target_terms`] reads them) and its inventory as the time-validity
-/// projection of `facts` shows it ([`observe_target`]). Pure.
+/// valuation supplies, else (#455 B3-P) its `target_defaults` (as [`target_terms`] reads them,
+/// [`pool_target_terms`]), and its inventory as the time-validity projection of `facts` shows it
+/// ([`observe_target`]). #503 GOAL-1: each pool once, named as the game root's files write it
+/// (a composed copy without `@<alias>`), the name a target takes. #455 SL2 (register §1.547): a
+/// pool that writes `spend_line` takes a line, which needs no producer: it is targetable whatever
+/// its producing tasks, its defaults its `spend_line`'s `scale` and `price_milli`
+/// ([`listed_terms`]), so neither is required. Pure.
 pub fn targetable_resources(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
     instance: &InstanceSnapshot,
     time: EvaluationTime,
 ) -> Result<(Vec<TargetableResource>, Vec<NotTargetableResource>), ResourceTargetsError> {
+    targetable_resources_with_readings(
+        catalog,
+        facts,
+        &GivenPoolReadings::default(),
+        instance,
+        time,
+    )
+}
+
+/// #455 P2 (register §1.505, ruling 7): [`targetable_resources`] with the readings the host gave
+/// the pools read from rows of a list (`readings`): such a pool is targetable, its observation
+/// the reading ([`observe_target`]).
+pub fn targetable_resources_with_readings(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    time: EvaluationTime,
+) -> Result<(Vec<TargetableResource>, Vec<NotTargetableResource>), ResourceTargetsError> {
     let projected =
         project_time_validity(catalog, facts, time).map_err(ResourceTargetsError::Evaluation)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)
+        .map_err(ResourceTargetsError::Evaluation)?;
     let mut targetable = Vec::new();
     let mut not_targetable = Vec::new();
+    // #503 GOAL-1 (rulings 1 and 2): each pool is named once, as the game root's files write it,
+    // the name a target takes, and judged as a target of that name is ([`target_pool`]): another
+    // instance's copy of a pool this instance has is no second pool of the instance, and the copies
+    // of a pool of other instances are one name. With no copy in the catalog every name is a pool's
+    // id, each once, as before.
+    let mut named = BTreeSet::new();
     for declared in &catalog.catalog().pools.pools {
-        let (pool, fact_key) = match resolve_target_pool(catalog, &declared.id, instance) {
+        let resource = file_pool_id(&declared.id);
+        if !named.insert(resource) {
+            continue;
+        }
+        let (pool, fact_key) = match resolve_target_pool(catalog, resource, instance) {
             Ok(resolved) => resolved,
             Err((reason, _)) => {
                 not_targetable.push(NotTargetableResource {
-                    resource: declared.id.clone(),
+                    resource: resource.to_owned(),
                     reason,
                 });
                 continue;
@@ -1808,19 +2421,19 @@ pub fn targetable_resources(
             })
             .map(|task| task.id.clone())
             .collect::<Vec<_>>();
-        if producing_tasks.is_empty() {
+        // #455 SL2 (register §1.547): a line needs no producer.
+        if producing_tasks.is_empty() && !line_pool(pool) {
             not_targetable.push(NotTargetableResource {
-                resource: pool.id.clone(),
+                resource: resource.to_owned(),
                 reason: ResourceTargetsRejectionReason::UnmappedTask,
             });
             continue;
         }
-        let valuation = pool.declared_valuation();
-        let default_scale = valuation.map(|valuation| valuation.scale);
-        let default_importance_milli = valuation
-            .and_then(|valuation| valuation.gap.as_ref())
-            .map(|gap| u64::from(gap.weight_milli));
-        let observation = match observe_target(&projected, instance, pool, &fact_key, time) {
+        // #455 B3-P (register §1.522): the pool's valuation's, else its `target_defaults`. #455
+        // SL2: a line's pool its `spend_line`'s, so neither term is required.
+        let (default_scale, default_importance_milli) = listed_terms(pool);
+        let observation = match observe_target(&projected, &given, instance, pool, &fact_key, time)
+        {
             TargetObservation::Known {
                 current,
                 observed_at_unix_ms,
@@ -1837,7 +2450,7 @@ pub fn targetable_resources(
             },
         };
         targetable.push(TargetableResource {
-            resource: pool.id.clone(),
+            resource: resource.to_owned(),
             fact_key,
             producing_tasks,
             default_scale,
@@ -1848,6 +2461,172 @@ pub fn targetable_resources(
         });
     }
     Ok((targetable, not_targetable))
+}
+
+/// POOL-VIEW (`runtime-client` 23; `contracts/runtime-interface.md`, "The pools of an
+/// application"): one row for each pool of `catalog` that `instance` uses, in the catalog's order:
+/// each pool named once, as the game root's files write it (a composed copy without `@<alias>`),
+/// and resolved for the instance as a target of that name is ([`target_pool`]); a pool whose scope
+/// does not cover the instance is not one it uses and has no row. Each row is read at `time` from
+/// `facts` and `readings` (the pools read from rows of a list), as the targetable list reads a
+/// pool: the reading as [`observe_target`] gives it (a `ledger_fact` pool's projected by its
+/// regeneration rule up to its capacity, a reading above its capacity as read, any other as
+/// observed; a pool observed through a task's outcome reads none, `not_observable`), but for a pool
+/// that does not regenerate whose capacity fact gives no capacity ([`observe_pool_view`]), with its
+/// source and its fact key; the capacity as the evaluator reads it ([`pool_bound`]: the catalog's
+/// number, or the one its capacity fact gives, else why it gives none); the regeneration rule of a
+/// pool that regenerates; and the valuation's `name` and `unit`, copied. No line is computed and
+/// no name is made: the names a `goal-tables.json` gives are the host's to copy. Pure.
+pub fn pool_view_rows(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<Vec<PoolViewRow>> {
+    let projected = project_time_validity(catalog, facts, time)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    let mut named = BTreeSet::new();
+    let mut rows = Vec::new();
+    for declared in &catalog.catalog().pools.pools {
+        let pool_id = file_pool_id(&declared.id);
+        if !named.insert(pool_id) {
+            continue;
+        }
+        let Some(pool) = target_pool(catalog, pool_id, instance)
+            .filter(|pool| scope_matches_instance(&pool.scope, instance))
+        else {
+            continue;
+        };
+        rows.push(pool_view_row(
+            &projected, &given, instance, pool, pool_id, time,
+        ));
+    }
+    Ok(rows)
+}
+
+/// POOL-VIEW: the row of `pool`, named `pool_id`, read at `time` ([`pool_view_rows`]).
+fn pool_view_row(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    pool_id: &str,
+    time: EvaluationTime,
+) -> PoolViewRow {
+    let (source, fact_key) = match &pool.observation {
+        ObservationRef::Fact { fact_key } => (PoolReadingSource::Fact, Some(fact_key.clone())),
+        ObservationRef::ListRows { fact_key, .. } => {
+            (PoolReadingSource::ListRows, Some(fact_key.clone()))
+        }
+        ObservationRef::Outcome { .. } => (PoolReadingSource::Outcome, None),
+    };
+    let (current, observed_at_unix_ms, fresh_until_unix_ms, pending) = match fact_key.as_deref() {
+        None => (None, None, None, Some(PoolReadingPending::NotObservable)),
+        Some(fact_key) => match observe_pool_view(projected, given, instance, pool, fact_key, time)
+        {
+            TargetObservation::Known {
+                current,
+                observed_at_unix_ms,
+                fresh_until_unix_ms,
+            } => (
+                Some(current),
+                Some(observed_at_unix_ms),
+                fresh_until_unix_ms,
+                None,
+            ),
+            TargetObservation::Pending { reason } => {
+                (None, None, None, Some(PoolReadingPending::from(reason)))
+            }
+        },
+    };
+    let regenerating = match &pool.projection {
+        PoolProjection::Regenerating(projection) => Some(PoolViewRegeneration {
+            amount: projection.amount,
+            per_ms: projection.per_ms,
+        }),
+        PoolProjection::NonRegenerating { .. } => None,
+    };
+    let valuation = pool.declared_valuation();
+    PoolViewRow {
+        pool: pool_id.to_owned(),
+        source,
+        fact_key,
+        current,
+        observed_at_unix_ms,
+        fresh_until_unix_ms,
+        pending,
+        capacity: pool_view_capacity(pool, projected, time),
+        regenerating,
+        valuation_name: valuation.map(|valuation| valuation.name.clone()),
+        valuation_unit: valuation.map(|valuation| valuation.unit.clone()),
+        names: None,
+    }
+}
+
+/// POOL-VIEW fix round 1 (the coordinator's choice on the review's M1): the reading of `pool` the
+/// view gives, read under `fact_key` at `time`. [`observe_target`]'s, but for one case: a pool that
+/// does not regenerate reads as observed whatever its capacity ([`project_pool_value`] gives such a
+/// reading back as it is), so when its capacity fact gives no capacity ([`pool_bound`]) and
+/// [`observe_target`] leaves it pending, its reading is [`observe_target`]'s of the same pool held
+/// to a capacity every reading is within (the largest constant): the same checks of the reading
+/// (present, confident enough, not expired, an integer), the freshness of the reading alone, and
+/// nothing of the capacity, which the row's own `capacity` says. A pool that regenerates reads as
+/// [`observe_target`] gives it: a `ledger_fact` one cannot be projected without its capacity and
+/// is pending with the capacity fact's word. Nothing [`observe_target`] or what it calls does is
+/// changed.
+fn observe_pool_view(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    fact_key: &str,
+    time: EvaluationTime,
+) -> TargetObservation {
+    let observed = observe_target(projected, given, instance, pool, fact_key, time);
+    let capacity_unread = matches!(pool.projection, PoolProjection::NonRegenerating { .. })
+        && matches!(observed, TargetObservation::Pending { .. })
+        && pool_bound(pool, projected, time).is_err();
+    if !capacity_unread {
+        return observed;
+    }
+    let unbounded = PoolSpec {
+        capacity: PoolCapacity::Constant(u64::MAX),
+        ..pool.clone()
+    };
+    observe_target(projected, given, instance, &unbounded, fact_key, time)
+}
+
+/// POOL-VIEW: the capacity of `pool` at `time` in `facts`, as the evaluator holds the pool to it
+/// ([`pool_bound`]): a number the catalog writes is itself; one read from a fact names its fact
+/// and gives its number, or why it gives none (`missing`, `low_confidence`, `expired`, or
+/// `invalid_value` for no integer or no positive capacity).
+fn pool_view_capacity(
+    pool: &PoolSpec,
+    facts: &EvaluationFacts,
+    time: EvaluationTime,
+) -> PoolViewCapacity {
+    let fact_key = match &pool.capacity {
+        PoolCapacity::Constant(capacity) => {
+            return PoolViewCapacity {
+                source: PoolCapacitySource::Constant,
+                fact_key: None,
+                value: Some(*capacity),
+                pending: None,
+            };
+        }
+        PoolCapacity::Fact(reference) => reference.fact_key.clone(),
+    };
+    let (value, pending) = match pool_bound(pool, facts, time) {
+        Ok(bound) => (Some(bound.capacity()), None),
+        Err(reason) => (None, Some(PoolReadingPending::from(pending_reason(reason)))),
+    };
+    PoolViewCapacity {
+        source: PoolCapacitySource::Fact,
+        fact_key: Some(fact_key),
+        value,
+        pending,
+    }
 }
 
 /// One instance's stored resource target policy as the evaluator reads it (Workflow #338 R5).
@@ -1883,10 +2662,13 @@ type StoredTarget = (serde_json::Value, String, String, u64);
 
 /// Reads `instance`'s stored policy through [`instance_target_policies`] (the decoders and the
 /// active or expired state the evaluator uses), then, with an active `catalog`, the condition of
-/// every target whose pool still resolves, as `ApplyResourceTargets` reports it. Pure.
+/// every target whose pool still resolves, as `ApplyResourceTargets` reports it. Pure. #455 P2:
+/// a target on a pool read from rows of a list is computed from the reading the host gave it
+/// (`readings`).
 pub fn active_resource_targets(
     catalog: Option<&CompiledCatalog>,
     facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
     instance: &InstanceSnapshot,
     time: EvaluationTime,
 ) -> Result<StoredResourceTargets, ResourceTargetsError> {
@@ -2014,11 +2796,13 @@ pub fn active_resource_targets(
     if let Some(catalog) = catalog {
         let projected = project_time_validity(catalog, facts, time)
             .map_err(ResourceTargetsError::Evaluation)?;
+        let given = project_given_validity(catalog, readings, &facts.instances, time)
+            .map_err(ResourceTargetsError::Evaluation)?;
         for (_, target_id, resource, amount) in &targets {
             let Ok((pool, fact_key)) = resolve_target_pool(catalog, resource, instance) else {
                 continue;
             };
-            let state = match observe_target(&projected, instance, pool, &fact_key, time) {
+            let state = match observe_target(&projected, &given, instance, pool, &fact_key, time) {
                 TargetObservation::Known {
                     current,
                     observed_at_unix_ms,
@@ -2034,7 +2818,9 @@ pub fn active_resource_targets(
             };
             conditions.push(ResourceTargetCondition {
                 target_id: target_id.clone(),
-                resource: pool.id.clone(),
+                // #503 GOAL-1 (fix round 1): the stored target's own name of its pool, the file's
+                // id, as the view's `targets` and its targetable lists name it.
+                resource: resource.clone(),
                 fact_key,
                 state,
             });
@@ -2125,9 +2911,32 @@ pub(crate) struct ResourceTerm {
     /// Workflow #455 G-R2a: the own lifetime of the first lapsed v3 target that covered the
     /// candidate, which then says what an expired v2 policy says; `None` under a v2 record.
     lapsed_until_unix_ms: Option<u64>,
+    /// Workflow #455 RR3: one `goal_records_need` for each target covering the candidate whose
+    /// pool has a need computed from the instance's stored records, in target order.
+    needs: Vec<DecisionReason>,
 }
 
-/// One weighed resource of a candidate: `T = ⌊r · W / Q⌋` with `W = B + Γ`.
+/// SS-2b: one pool of a candidate's resource term as its net benefit reads it
+/// ([`ResourceTerm::pool_weights`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PoolWeight {
+    /// `W = B + Γ`, the pool's effective weight for the candidate: a unit consumed costs it, and a
+    /// unit produced is worth it to a task without a fixed value. #503 FIXV (register §1.550): it
+    /// holds the pool's own `B` also for a task with a fixed value, whose term counts `Γ` alone.
+    pub(crate) weight_milli: u64,
+    /// #503 FIXV (register §1.550): `Γ`, the part of `W` a goal in force that covers the candidate
+    /// adds (0 without one): all a task with a fixed value reads of a pool it produces, so a priced
+    /// product's base valuation `B` is never added to the fixed value. Equal to `W` for a pool
+    /// without a valuation.
+    pub(crate) gap_weight_milli: u64,
+    /// `Q`, the step its term divides by: the pool's `valuation.scale`, else the `scale` of the
+    /// goal that covers the candidate (#455 B1, register §1.518: the step of a fixed-value task's
+    /// goal term), its own, else (#455 B3-P, register §1.522) the pool's `target_defaults.scale`.
+    pub(crate) step: u64,
+}
+
+/// One weighed resource of a candidate: `T = ⌊r · W / Q⌋` with `W = B + Γ`; #503 FIXV (register
+/// §1.550): for a task with a fixed value `B` is 0 here, so `T = ⌊r · Γ / Q⌋`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WeightItem {
     pool: String,
@@ -2136,6 +2945,10 @@ struct WeightItem {
     base_milli: u64,
     gap_weight_milli: u64,
     effective_milli: u64,
+    /// #503 FIXV: `B_p + Γ` with the pool's own base valuation whatever the task declares, the
+    /// weight [`ResourceTerm::pool_weights`] hands the net benefit, which a consumption of the pool
+    /// costs; `effective_milli` for a task without a fixed value.
+    weight_milli: u64,
     term_milli: u128,
 }
 
@@ -2145,12 +2958,23 @@ impl ResourceTerm {
         self.term_milli > 0 || self.override_target.is_some()
     }
 
-    /// SS-2b: the effective weight `W = B + Γ` of each pool this term weighs, by pool id; the
-    /// net benefit reads the resource layer's own weights and writes none.
-    pub(crate) fn pool_weights(&self) -> BTreeMap<String, u64> {
+    /// SS-2b: the effective weight `W = B + Γ` of each pool this term weighs, with the step `Q` its
+    /// term divides by, by pool id; the net benefit reads the resource layer's own weights and
+    /// writes none. #503 FIXV (register §1.550): with its gap weight `Γ` beside it; `W` holds the
+    /// pool's own `B` also where the term counted it 0 (a task with a fixed value).
+    pub(crate) fn pool_weights(&self) -> BTreeMap<String, PoolWeight> {
         self.items
             .iter()
-            .map(|item| (item.pool.clone(), item.effective_milli))
+            .map(|item| {
+                (
+                    item.pool.clone(),
+                    PoolWeight {
+                        weight_milli: item.weight_milli,
+                        gap_weight_milli: item.gap_weight_milli,
+                        step: item.step,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -2232,8 +3056,9 @@ impl ResourceTerm {
 }
 
 /// `prefix` followed by `items` joined with `separator`, counted while joining so the detail
-/// takes at most 1010 bytes; the items that do not fit fold into `+<n>more`.
-fn bounded_list(prefix: String, items: &[String], separator: &str) -> String {
+/// takes at most 1010 bytes; the items that do not fit fold into `+<n>more`. Workflow #455 RR3:
+/// the notes of computed needs list their items with it too.
+pub(crate) fn bounded_list(prefix: String, items: &[String], separator: &str) -> String {
     const DETAIL_BUDGET_BYTES: usize = 1_010;
     let mut detail = prefix;
     for (index, item) in items.iter().enumerate() {
@@ -2389,6 +3214,9 @@ pub(crate) struct InstanceTargets {
     /// valued pool weighs, whatever the stored policy. Empty under an active v2 policy, whose
     /// terms already hold the base weights.
     base: BTreeMap<String, ResourceTerm>,
+    /// Workflow #455 RR3: the instance holds stored records whose needs are not stacked on its
+    /// v1 policy (`goal_records_not_stacked` on each of its candidates).
+    not_stacked: bool,
 }
 
 #[derive(Debug)]
@@ -2407,6 +3235,10 @@ enum ResolvedPolicy {
         /// `(target, task, why)` of named tasks that can have no candidate on the instance
         /// (unknown, out of scope or disabled), in target and task order.
         unevaluable: Vec<(String, String, &'static str)>,
+        /// #506 S3 fix round 1 (register §1.565): the pool of every target whose pool resolves on
+        /// the instance, whatever its tasks map to, which a consumer's `spend_bounded` reads
+        /// ([`InstanceTargets::goal_may_bound`]).
+        pools: BTreeSet<String>,
     },
     ActiveV2(Box<ResolvedV2>),
 }
@@ -2425,6 +3257,13 @@ struct ResolvedV2 {
     empty: ResourceTerm,
     /// SS-6: each resolved target's gap, in target order.
     gaps: Vec<TargetGap>,
+    /// Workflow #455 RR3: the notes of the needs computed from the instance's stored records,
+    /// which every candidate of the instance carries after its own reasons.
+    notes: Vec<DecisionReason>,
+    /// #455 RR4b-2 (register §1.562): the `goal_records_need` of each target on a pool with a
+    /// stacked need, in target order, with the tasks whose term carried it, as the evaluation hands
+    /// them out ([`InstanceTargets::taken_needs`]).
+    taken: Vec<GoalNeedTaken>,
 }
 
 /// SS-6: one resolved v2 target as a dispatch's `gap_remaining` reads it.
@@ -2434,7 +3273,8 @@ struct TargetGap {
     /// The named tasks that map; `None` covers every producing candidate.
     named: Option<BTreeSet<String>>,
     /// The gap while it is known: open (applied) or 0 (met); `None` while the inventory is
-    /// pending or the target's weight does not resolve.
+    /// pending or the target's weight does not resolve. #455 RR3b ruling 4: on a pool that writes
+    /// `goal_tiers`, the need's part while it is open, else the stock's ([`GapTiers::run_gap`]).
     gap: Option<u64>,
 }
 
@@ -2453,7 +3293,9 @@ impl TargetGap {
 struct ResolvedTargetV2<'a> {
     target: &'a ResourceTargetSpecV2,
     pool: &'a PoolSpec,
-    /// The named tasks that map (`r >= 1`); `None` covers every producing candidate.
+    /// The named tasks that map (`r >= 1`); `None` covers every producing candidate. #455 MAKE
+    /// (register §1.558): for the goal the needs alone gave a pool of the kind
+    /// [`PoolNeedKind::Making`], the pool's makers ([`pool_makers`]).
     named: Option<BTreeSet<&'a str>>,
     status: TargetStatus,
 }
@@ -2461,7 +3303,8 @@ struct ResolvedTargetV2<'a> {
 /// What a resolved v2 target contributes this evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TargetStatus {
-    /// Step and importance resolved and the gap is open: `Γ = min(⌊I·g/S⌋, 1e6)`.
+    /// Step and importance resolved and the gap is open: `Γ = min(⌊I·g/S⌋, 1e6)`; #455 RR3b, on a
+    /// pool that writes `goal_tiers`, the sum of its two parts ([`gap_weight`]).
     Applied {
         current: i64,
         gap: u64,
@@ -2470,6 +3313,9 @@ enum TargetStatus {
         gap_weight_milli: u64,
         capped: bool,
         inventory_expires_at_unix_ms: Option<u64>,
+        /// #455 RR3b: the two parts of the gap on a pool that writes `goal_tiers`; `None` on any
+        /// other pool, whose whole gap is weighed by one importance as before.
+        tiers: Option<GapTiers>,
     },
     Satisfied {
         current: i64,
@@ -2483,12 +3329,105 @@ enum TargetStatus {
     },
 }
 
+/// #455 RR3b (register §1.542; `contracts/resource-targets.md`, "Resource weights (v2)"): an open
+/// gap on a pool that writes `goal_tiers`, in its two parts, each with its weight over the target's
+/// one step `S`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GapTiers {
+    /// `g_n = max(0, N − c)`: what the recorded characters need and the holding does not cover.
+    need_gap: u64,
+    /// `I_n`, the pool's `goal_tiers.need_importance_milli`.
+    need_importance_milli: u64,
+    /// `Γ_n = min(⌊I_n·g_n/S⌋, 1 000 000)`.
+    need_weight_milli: u64,
+    /// `g_s = max(0, T − max(0, c − N))`: what the stored goal asks beyond that, on what the
+    /// characters leave of the holding.
+    stock_gap: u64,
+    /// `Γ_s = min(⌊I·g_s/S⌋, C)`.
+    stock_weight_milli: u64,
+    /// `C`, the pool's `goal_tiers.stock_cap_milli`.
+    stock_cap_milli: u64,
+}
+
+impl GapTiers {
+    /// Ruling 4: the gap a dispatch reads (`gap_remaining` and the goal term of `run_cap`): the
+    /// need's part while it is open, else the stock's.
+    fn run_gap(self) -> u64 {
+        if self.need_gap > 0 {
+            self.need_gap
+        } else {
+            self.stock_gap
+        }
+    }
+}
+
+/// #455 RR3b (register §1.542; `contracts/resource-targets.md`, "Resource weights (v2)"): the gap
+/// weight `Γ` of an open gap `gap = max(0, at_least − held) ≥ 1` on `pool` at the step `step` and the
+/// importance `importance_milli` the target resolved to, whether the bound 1 000 000 applied, and,
+/// on a pool that writes `goal_tiers`, its two parts. `need` is the need the records stack on the
+/// pool at this evaluation (0 without), so the stored target itself asks `T = at_least − need`
+/// (the stacking added `need` to it; 0 for a target the needs alone gave the pool). Without the
+/// member, `Γ = min(⌊I·g/S⌋, 1 000 000)` as before; with it, `g_n = max(0, need − held)` and
+/// `g_s = max(0, T − max(0, held − need))` (the holding goes to the characters first, `g_n + g_s =
+/// gap`), `Γ = min(min(⌊I_n·g_n/S⌋, 1 000 000) + min(⌊I·g_s/S⌋, C), 1 000 000)`. The one place a
+/// v2 target's gap weight is computed from its gap (a v1 policy keeps its own task scores);
+/// `None` for a step of 0.
+fn gap_weight(
+    pool: &PoolSpec,
+    (gap, at_least, held, need): (u64, u64, u64, u64),
+    step: u64,
+    importance_milli: u64,
+) -> Option<(u64, bool, Option<GapTiers>)> {
+    let Some(declared) = pool.goal_tiers else {
+        let (weight_milli, capped) = task_target_milli(gap, importance_milli, step, 1, 1)?;
+        return Some((weight_milli, capped, None));
+    };
+    let stock = at_least.saturating_sub(need);
+    let need_gap = need.saturating_sub(held);
+    let stock_gap = stock.saturating_sub(held.saturating_sub(need));
+    let (need_weight_milli, need_capped) =
+        task_target_milli(need_gap, declared.need_importance_milli, step, 1, 1)?;
+    let (stock_full_milli, _) = task_target_milli(stock_gap, importance_milli, step, 1, 1)?;
+    let stock_weight_milli = stock_full_milli.min(declared.stock_cap_milli);
+    let total = need_weight_milli.saturating_add(stock_weight_milli);
+    Some((
+        total.min(MAX_RESOURCE_TARGET_MILLI),
+        need_capped || total > MAX_RESOURCE_TARGET_MILLI,
+        Some(GapTiers {
+            need_gap,
+            need_importance_milli: declared.need_importance_milli,
+            need_weight_milli,
+            stock_gap,
+            stock_weight_milli,
+            stock_cap_milli: declared.stock_cap_milli,
+        }),
+    ))
+}
+
 impl ResolvedTargetV2<'_> {
     /// Whether the target covers `task`, which produces `per_run` of its pool per run.
     fn covers(&self, task: &str, per_run: u128) -> bool {
         match &self.named {
             Some(named) => named.contains(task),
             None => per_run >= 1,
+        }
+    }
+
+    /// #455 B3-P (register §1.522): the gap step `S` the target resolves to on its pool, its own
+    /// `scale`, else the pool's ([`pool_target_terms`]); `None` when neither gives one.
+    fn step(&self) -> Option<u64> {
+        self.target.scale.or(pool_target_terms(self.pool).0)
+    }
+
+    /// Workflow #455 RR3: the holding and the gap the target resolved to while its inventory is
+    /// known; #455 RR4b-2 (register §1.562): else why not, the observation's pending reason or
+    /// a weight that does not resolve.
+    fn holding(&self) -> Result<(u64, u64), NeedPending> {
+        match self.status {
+            TargetStatus::Applied { current, gap, .. } => Ok((current.unsigned_abs(), gap)),
+            TargetStatus::Satisfied { current } => Ok((current.unsigned_abs(), 0)),
+            TargetStatus::Pending { reason } => Err(NeedPending::Observation(reason)),
+            TargetStatus::Unresolved { .. } => Err(NeedPending::Unresolved),
         }
     }
 
@@ -2502,7 +3441,8 @@ impl ResolvedTargetV2<'_> {
         }
     }
 
-    /// The target's `resource_targets` item.
+    /// The target's `resource_targets` item; #455 RR3b: an applied one on a pool that writes
+    /// `goal_tiers` names its two parts after it, `gap` and `gap_weight` staying the totals.
     fn item(&self) -> String {
         let (id, pool) = (&self.target.id, &self.pool.id);
         let TargetCondition::AtLeast { amount: at_least } = self.target.condition;
@@ -2514,11 +3454,26 @@ impl ResolvedTargetV2<'_> {
                 importance_milli,
                 gap_weight_milli,
                 capped,
+                tiers,
                 ..
-            } => format!(
-                "{id}@{pool}:applied current={current} at_least={at_least} gap={gap} step={step} importance={importance_milli} gap_weight={gap_weight_milli}{}",
-                if capped { " capped" } else { "" }
-            ),
+            } => {
+                let applied = format!(
+                    "{id}@{pool}:applied current={current} at_least={at_least} gap={gap} step={step} importance={importance_milli} gap_weight={gap_weight_milli}{}",
+                    if capped { " capped" } else { "" }
+                );
+                match tiers {
+                    None => applied,
+                    Some(parts) => format!(
+                        "{applied} need_gap={} need_importance={} need_weight={} stock_gap={} stock_weight={} stock_cap={}",
+                        parts.need_gap,
+                        parts.need_importance_milli,
+                        parts.need_weight_milli,
+                        parts.stock_gap,
+                        parts.stock_weight_milli,
+                        parts.stock_cap_milli
+                    ),
+                }
+            }
             TargetStatus::Satisfied { current } => format!(
                 "{id}@{pool}:satisfied current={current} at_least={at_least} gap=0 gap_weight=0"
             ),
@@ -2537,6 +3492,11 @@ impl ResolvedTargetV2<'_> {
 struct TargetContext<'a> {
     catalog: &'a CompiledCatalog,
     projected_facts: &'a EvaluationFacts,
+    /// #455 P2: the readings given to the pools read from rows of a list, as the resets leave them.
+    given: &'a GivenPoolReadings,
+    /// #455 RR3c (register §1.543): the pools the production told under a goal's gap since their
+    /// reading left unread ([`crate::evaluator::produced_unread`]).
+    unread: &'a BTreeSet<String>,
     instance: &'a InstanceSnapshot,
     time: EvaluationTime,
     policy_sha256: &'a str,
@@ -2547,10 +3507,15 @@ struct TargetContext<'a> {
 }
 
 /// Resolves `policy` for `instance`: each target's pool once, each named task once, and the
-/// inventory once per target in `projected_facts`. The error names a state only a bug reaches.
+/// inventory once per target in `projected_facts` (#455 P2: a pool read from rows of a list, in
+/// `given`, as the resets leave it; #455 RR3c, register §1.543: pending, as a stale reading is,
+/// while its pool is one of `unread`, [`unless_unread`]). The error names a state only a bug
+/// reaches.
 pub(crate) fn resolve_instance_targets(
     catalog: &CompiledCatalog,
     projected_facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    unread: &BTreeSet<String>,
     instance: &InstanceSnapshot,
     policy: &InstanceTargetPolicy,
     time: EvaluationTime,
@@ -2581,6 +3546,8 @@ pub(crate) fn resolve_instance_targets(
             let context = TargetContext {
                 catalog,
                 projected_facts,
+                given,
+                unread,
                 instance,
                 time,
                 policy_sha256,
@@ -2589,12 +3556,14 @@ pub(crate) fn resolve_instance_targets(
             };
             let mut effects = BTreeMap::new();
             let mut unevaluable = Vec::new();
+            let mut pools = BTreeSet::new();
             for target in targets {
-                target_effects(&context, target, &mut effects, &mut unevaluable)?;
+                target_effects(&context, target, &mut effects, &mut unevaluable, &mut pools)?;
             }
             ResolvedPolicy::Active {
                 effects,
                 unevaluable,
+                pools,
             }
         }
         Some(TargetPolicyState::ExpiredV2 {
@@ -2618,6 +3587,8 @@ pub(crate) fn resolve_instance_targets(
             &TargetContext {
                 catalog,
                 projected_facts,
+                given,
+                unread,
                 instance,
                 time,
                 policy_sha256,
@@ -2626,6 +3597,7 @@ pub(crate) fn resolve_instance_targets(
             },
             targets,
             lapsed,
+            policy.needs.as_deref(),
         )?)),
     };
     // SS-1 (Alice's ruling 100): without an active v2 policy (none, withdrawn, expired,
@@ -2639,6 +3611,10 @@ pub(crate) fn resolve_instance_targets(
         ignored: policy.ignored,
         policy: resolved,
         base,
+        not_stacked: policy
+            .needs
+            .as_ref()
+            .is_some_and(|stacked| stacked.not_stacked),
     })
 }
 
@@ -2659,7 +3635,13 @@ fn base_terms(
         .iter()
         .filter(|task| scope_matches_instance(&task.scope, instance))
     {
-        let weighed = weigh_production(&task.id, &task.produces, &pools, &[])?;
+        let weighed = weigh_production(
+            &task.id,
+            task.benefit_fixed_value_milli.is_some(),
+            &task.produces,
+            &pools,
+            &[],
+        )?;
         if weighed.items.is_empty() {
             continue;
         }
@@ -2676,6 +3658,7 @@ fn base_terms(
                 unmapped: None,
                 items: weighed.items,
                 lapsed_until_unix_ms: None,
+                needs: Vec::new(),
             },
         );
     }
@@ -2707,14 +3690,21 @@ struct Weighed {
 /// reverse). For one task that yields `produces` per run, every pool `p` of `pools` it produces
 /// weighs `T = ⌊r · W / Q⌋` with `W = B_p + Γ`: `B_p` is the pool's `valuation.base_weight_milli`
 /// and counts on every instance; `Γ` is the shortfall weight of the target among `targets` that
-/// covers the task for `p`, the only part a goal adds. `R = min(Σ T + ⌊Σ F⌋, 1_000_000)`.
+/// covers the task for `p`, the only part a goal adds. `R = min(Σ T + ⌊Σ F⌋, 1_000_000)`. `Q` is
+/// the pool's `valuation.scale`, else the step the covering target resolves to (its own `scale`,
+/// else, #455 B3-P, the pool's `target_defaults.scale`), and a pool with neither is not weighed.
+/// #503 FIXV (register §1.550): with `fixed_value` (the task declares a fixed value) `B_p` counts
+/// 0 in `T`, so `T = ⌊r · Γ / Q⌋`: a priced product adds to `R` only the part a goal gives it, as
+/// to the net benefit. The weight the net benefit charges a consumption of the pool at stays
+/// `B_p + Γ` ([`ResourceTerm::pool_weights`]). For a pool without a valuation `B_p` is 0 anyway.
 ///
-/// One-way guard: the inputs are the task's id (only to ask a target's coverage), its own yield
-/// declaration, the pools and the resolved targets. No task's enablement, instance override,
-/// priority, offset or run state reaches this function, so changing any of them for one task
-/// changes no pool weight and no other task's term.
+/// One-way guard: the inputs are the task's id (only to ask a target's coverage), whether it
+/// declares a fixed value, its own yield declaration, the pools and the resolved targets. No
+/// task's enablement, instance override, priority, offset or run state reaches this function, so
+/// changing any of them for one task changes no pool weight and no other task's term.
 fn weigh_production(
     task_id: &str,
+    fixed_value: bool,
     produces: &[ResourceEffectSpec],
     pools: &[&PoolSpec],
     targets: &[ResolvedTargetV2<'_>],
@@ -2731,14 +3721,19 @@ fn weigh_production(
             .iter()
             .find(|target| target.pool.id == pool.id && target.covers(task_id, per_run));
         let valuation = pool.declared_valuation();
+        // #455 B3-P (register §1.522): without a valuation, the step the covering target resolves
+        // to: its own, else the pool's `target_defaults`.
         let Some(step) = valuation
             .map(|valuation| valuation.scale)
-            .or_else(|| covering.and_then(|target| target.target.scale))
+            .or_else(|| covering.and_then(ResolvedTargetV2::step))
         else {
             continue;
         };
-        let base_milli = valuation.map_or(0, |valuation| u64::from(valuation.base_weight_milli));
+        let declared_milli =
+            valuation.map_or(0, |valuation| u64::from(valuation.base_weight_milli));
         let gap_weight_milli = covering.map_or(0, ResolvedTargetV2::gap_weight_milli);
+        // #503 FIXV (register §1.550): beside a fixed value the term counts no base valuation.
+        let base_milli = if fixed_value { 0 } else { declared_milli };
         let effective_milli = base_milli + gap_weight_milli;
         let numerator = per_run
             .checked_mul(u128::from(effective_milli))
@@ -2763,6 +3758,7 @@ fn weigh_production(
             base_milli,
             gap_weight_milli,
             effective_milli,
+            weight_milli: declared_milli + gap_weight_milli,
             term_milli,
         });
     }
@@ -2786,14 +3782,21 @@ fn weigh_production(
 }
 
 /// The tasks of `instance` that an active v2 policy with `targets` would weigh: those producing
-/// a pool that covers the instance and either declares a valuation or is the resource of a
-/// target covering the task. An expired policy names exactly them.
+/// a pool that covers the instance and either declares a valuation or is the pool of a target
+/// covering the task (#503 GOAL-1: the pool [`target_pool`] gives the target's `resource`, once
+/// per target). An expired policy names exactly them.
 fn weighed_tasks(
     catalog: &CompiledCatalog,
     instance: &InstanceSnapshot,
     targets: &[ResourceTargetSpecV2],
 ) -> BTreeSet<String> {
     let bundle = catalog.catalog();
+    let targeted = targets
+        .iter()
+        .filter_map(|target| {
+            target_pool(catalog, &target.resource, instance).map(|pool| (pool.id.as_str(), target))
+        })
+        .collect::<Vec<_>>();
     bundle
         .tasks
         .tasks
@@ -2804,8 +3807,8 @@ fn weighed_tasks(
                 scope_matches_instance(&pool.scope, instance)
                     && per_run_production(task, &pool.id) >= 1
                     && (pool.declared_valuation().is_some()
-                        || targets.iter().any(|target| {
-                            target.resource == pool.id
+                        || targeted.iter().any(|(pool_id, target)| {
+                            *pool_id == pool.id
                                 && target
                                     .tasks
                                     .as_ref()
@@ -2823,15 +3826,25 @@ fn weighed_tasks(
 /// `lapsed` targets weigh nothing; each task one of them covered carries its lifetime, for the
 /// reason an expired v2 policy gives (empty under a v2 record). The error names a state only a
 /// bug reaches.
+///
+/// Workflow #455 RR3: `stacked`, the needs computed from the instance's stored records as
+/// [`stack_record_needs`] stacked them on `targets`, gives each covered candidate the
+/// `goal_records_need` of each covering target's pool that has one, and the policy its notes.
+/// #455 MAKE (register §1.558): the goal it gave a pool of the kind [`PoolNeedKind::Making`]
+/// covers the pool's makers alone ([`pool_makers`]), and none at all, so it is passed over, on an
+/// instance without one.
 fn resolve_v2(
     context: &TargetContext<'_>,
     targets: &[ResourceTargetSpecV2],
     lapsed: &[LapsedTarget],
+    stacked: Option<&StackedNeeds>,
 ) -> Result<ResolvedV2, &'static str> {
     use ResourceTargetsRejectionReason as Reason;
     let TargetContext {
         catalog,
         projected_facts,
+        given,
+        unread,
         instance,
         time,
         ..
@@ -2840,6 +3853,24 @@ fn resolve_v2(
     let mut unmapped = BTreeMap::<String, (String, String, String, &'static str)>::new();
     let mut unevaluable = Vec::new();
     for target in targets {
+        // #455 MAKE (register §1.558): the goal the needs alone gave a pool whose need holds a made
+        // part covers the pool's makers alone; with none on the instance it is passed over (no
+        // item, no need, no lapse), and the instance is judged as without it. The host gives no
+        // made part without a maker; this stays a second guard. Fix round 1: nor does it land on
+        // a line's pool ([`line_pool`]), on which no need lands.
+        let made_by = match stacked.and_then(|computed| computed.making_from(target)) {
+            None => None,
+            Some(from) => {
+                let makers = target_pool(catalog, &target.resource, instance)
+                    .filter(|pool| !line_pool(pool))
+                    .map(|pool| pool_makers(catalog, instance, pool, from))
+                    .unwrap_or_default();
+                if makers.is_empty() {
+                    continue;
+                }
+                Some(makers)
+            }
+        };
         let mut mark_unmapped = |task: &str, why| {
             unmapped.insert(
                 task.to_owned(),
@@ -2887,7 +3918,7 @@ fn resolve_v2(
             lapsed("no_producing_task");
         }
         let named = match &target.tasks {
-            None => None,
+            None => made_by,
             Some(tasks) => {
                 let mut named = BTreeSet::new();
                 for task in tasks {
@@ -2921,7 +3952,11 @@ fn resolve_v2(
                 },
             },
             Ok((step, importance_milli)) => {
-                match observe_target(projected_facts, instance, pool, &fact_key, time) {
+                match unless_unread(
+                    observe_target(projected_facts, given, instance, pool, &fact_key, time),
+                    pool,
+                    unread,
+                ) {
                     TargetObservation::Pending { reason } => TargetStatus::Pending { reason },
                     TargetObservation::Known {
                         current,
@@ -2929,13 +3964,24 @@ fn resolve_v2(
                         ..
                     } => {
                         let TargetCondition::AtLeast { amount } = target.condition;
-                        let gap = amount.saturating_sub(current.unsigned_abs());
+                        let held = current.unsigned_abs();
+                        let gap = amount.saturating_sub(held);
                         if gap == 0 {
                             TargetStatus::Satisfied { current }
                         } else {
-                            let (gap_weight_milli, capped) =
-                                task_target_milli(gap, importance_milli, step, 1, 1)
-                                    .ok_or("resource target gap step is zero")?;
+                            // #455 RR3b: the need the records stacked on the target's pool, which
+                            // splits the gap on a pool that writes `goal_tiers` (#455 MAKE fix round
+                            // 1: the part a stored goal stacked, [`StackedNeeds::stacked_need`]).
+                            let stacked_need = stacked
+                                .and_then(|computed| computed.stacked_need(&target.resource))
+                                .map_or(0, |pool_need| pool_need.need);
+                            let (gap_weight_milli, capped, tiers) = gap_weight(
+                                pool,
+                                (gap, amount, held, stacked_need),
+                                step,
+                                importance_milli,
+                            )
+                            .ok_or("resource target gap step is zero")?;
                             TargetStatus::Applied {
                                 current,
                                 gap,
@@ -2944,6 +3990,7 @@ fn resolve_v2(
                                 gap_weight_milli,
                                 capped,
                                 inventory_expires_at_unix_ms: fresh_until_unix_ms,
+                                tiers,
                             }
                         }
                     }
@@ -2968,9 +4015,25 @@ fn resolve_v2(
         unmapped: None,
         items: Vec::new(),
         lapsed_until_unix_ms: None,
+        needs: Vec::new(),
     };
     let lapsed = v3::lapsed_coverage(catalog, instance, lapsed);
     let pools = instance_pools(catalog, instance);
+    // #455 RR4b-2 (register §1.562): the numbers of each target's `goal_records_need`, once per
+    // target, and the tasks whose term carries it, which the evaluation hands out as they are.
+    let numbers = resolved
+        .iter()
+        .map(|target| {
+            let stacked = stacked?;
+            let need = stacked.stacked_need(&target.target.resource)?;
+            Some(NeedNumbers::new(
+                need,
+                stacked.stock(&target.target.resource),
+                target.holding(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let mut lifted = vec![Vec::<String>::new(); resolved.len()];
     let mut terms = BTreeMap::new();
     for task in catalog
         .catalog()
@@ -2984,11 +4047,23 @@ fn resolve_v2(
             lapsed_until_unix_ms: lapsed.get(&task.id).copied(),
             ..empty.clone()
         };
-        for target in &resolved {
+        for (index, target) in resolved.iter().enumerate() {
             if !target.covers(&task.id, per_run_production(task, &target.pool.id)) {
                 continue;
             }
             term.targets.push(target.item());
+            // Workflow #455 RR3 (ruling 8): the need computed for the target's pool, with the
+            // numbers its stacking gave (#455 MAKE fix round 1: the part it stacked).
+            if let Some(stacked) = stacked
+                && let Some(Some(said)) = numbers.get(index)
+            {
+                term.needs.push(need_reason(
+                    &target.target.resource,
+                    said,
+                    stacked.needs.tables_sha256(),
+                ));
+                lifted[index].push(task.id.clone());
+            }
             let overriding = target.target.apply.mode == TargetMode::Override
                 && matches!(target.status, TargetStatus::Applied { .. });
             if overriding {
@@ -3011,7 +4086,13 @@ fn resolve_v2(
                 term.inventory_expiries.push(expiry);
             }
         }
-        let weighed = weigh_production(&task.id, &task.produces, &pools, &resolved)?;
+        let weighed = weigh_production(
+            &task.id,
+            task.benefit_fixed_value_milli.is_some(),
+            &task.produces,
+            &pools,
+            &resolved,
+        )?;
         term.term_milli = weighed.term_milli;
         term.capped = weighed.capped;
         term.items = weighed.items;
@@ -3025,11 +4106,27 @@ fn resolve_v2(
                 .named
                 .as_ref()
                 .map(|named| named.iter().map(|task| (*task).to_owned()).collect()),
+            // #455 RR3b ruling 4: on a pool that writes `goal_tiers`, the need's part while it is
+            // open, else the stock's.
             gap: match target.status {
-                TargetStatus::Applied { gap, .. } => Some(gap),
+                TargetStatus::Applied { gap, tiers, .. } => {
+                    Some(tiers.map_or(gap, GapTiers::run_gap))
+                }
                 TargetStatus::Satisfied { .. } => Some(0),
                 TargetStatus::Pending { .. } | TargetStatus::Unresolved { .. } => None,
             },
+        })
+        .collect();
+    let taken = resolved
+        .iter()
+        .zip(numbers)
+        .zip(lifted)
+        .filter_map(|((target, said), tasks)| {
+            said.map(|told| GoalNeedTaken {
+                pool_id: target.target.resource.clone(),
+                numbers: told,
+                lifted: tasks,
+            })
         })
         .collect();
     Ok(ResolvedV2 {
@@ -3037,20 +4134,68 @@ fn resolve_v2(
         unevaluable,
         empty,
         gaps,
+        notes: stacked
+            .map(|stacked| stacked.needs.note_reasons())
+            .unwrap_or_default(),
+        taken,
     })
 }
 
-/// Resolves one active target (T1) and records the effect of each task it names.
+/// #455 MAKE (register §1.558; `contracts/resource-targets.md`, "Needs computed from the
+/// records"): the makers on `instance` of `pool`, the pool of an item with a recipe whose `from`
+/// items are held in the pools `from` (as the root's files write them): every catalog task that can
+/// run on the instance (its scope covers it and no instance override disables it,
+/// [`task_on_instance`], as the lapse of a target without `tasks` reads its producers), that
+/// produces `pool` (one run's production at least 1, as a target's coverage reads it) and whose
+/// `consumes` names the pool one of `from` names for the instance ([`target_pool`]). The one
+/// function both halves ask: the host whether the made part is computed at all
+/// ([`crate::NeedsProjection::has_maker`]), [`resolve_v2`] whom its goal covers. Read from the
+/// tasks' declarations, scopes and overrides alone, never from a run state; a task an override
+/// disables has no candidate, so which makers are disabled moves no pool weight and no other task's
+/// term (SS-1's one-way guard): with none left the instance is as without the slice.
+pub(crate) fn pool_makers<'a>(
+    catalog: &'a CompiledCatalog,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    from: &[String],
+) -> BTreeSet<&'a str> {
+    let inputs = from
+        .iter()
+        .filter_map(|resource| target_pool(catalog, resource, instance))
+        .map(|input| input.id.as_str())
+        .collect::<BTreeSet<_>>();
+    catalog
+        .catalog()
+        .tasks
+        .tasks
+        .iter()
+        .filter(|task| {
+            task_on_instance(task, instance).is_ok()
+                && per_run_production(task, &pool.id) >= 1
+                && task
+                    .consumes
+                    .iter()
+                    .any(|effect| inputs.contains(effect.pool_id.as_str()))
+        })
+        .map(|task| task.id.as_str())
+        .collect()
+}
+
+/// Resolves one active target (T1) and records the effect of each task it names; #506 S3 fix
+/// round 1 (register §1.565): and, when its pool resolves on the instance, that pool in `pools`.
 fn target_effects(
     context: &TargetContext<'_>,
     target: &ResourceTargetSpec,
     effects: &mut BTreeMap<String, TargetEffect>,
     unevaluable: &mut Vec<(String, String, &'static str)>,
+    pools: &mut BTreeSet<String>,
 ) -> Result<(), &'static str> {
     use ResourceTargetsRejectionReason as Reason;
     let TargetContext {
         catalog,
         projected_facts,
+        given,
+        unread,
         instance,
         time,
         ..
@@ -3078,6 +4223,7 @@ fn target_effects(
             return Ok(());
         }
     };
+    pools.insert(pool.id.clone());
     let mut mapped = Vec::with_capacity(target.tasks.len());
     // SS-1 one-way guard: the yield of a named task an instance override disables still counts
     // for `U`, so disabling one task never changes another task's target score.
@@ -3109,27 +4255,30 @@ fn target_effects(
         return Ok(());
     }
     let TargetCondition::AtLeast { amount: at_least } = target.condition;
-    let (current, inventory_expires_at_unix_ms) =
-        match observe_target(projected_facts, instance, pool, &fact_key, time) {
-            TargetObservation::Pending { reason } => {
-                for (task, _) in mapped {
-                    effects.insert(
-                        task.clone(),
-                        TargetEffect::Pending {
-                            id: target.id.clone(),
-                            fact_key: fact_key.clone(),
-                            reason,
-                        },
-                    );
-                }
-                return Ok(());
+    let (current, inventory_expires_at_unix_ms) = match unless_unread(
+        observe_target(projected_facts, given, instance, pool, &fact_key, time),
+        pool,
+        unread,
+    ) {
+        TargetObservation::Pending { reason } => {
+            for (task, _) in mapped {
+                effects.insert(
+                    task.clone(),
+                    TargetEffect::Pending {
+                        id: target.id.clone(),
+                        fact_key: fact_key.clone(),
+                        reason,
+                    },
+                );
             }
-            TargetObservation::Known {
-                current,
-                fresh_until_unix_ms,
-                ..
-            } => (current, fresh_until_unix_ms),
-        };
+            return Ok(());
+        }
+        TargetObservation::Known {
+            current,
+            fresh_until_unix_ms,
+            ..
+        } => (current, fresh_until_unix_ms),
+    };
     let gap = at_least.saturating_sub(current.unsigned_abs());
     if gap == 0 {
         for (task, _) in mapped {
@@ -3207,8 +4356,20 @@ impl InstanceTargets {
         self.base.get(task_id)
     }
 
+    /// #455 RR4b-2 (register §1.562): the `goal_records_need` of each goal of the active v2 policy
+    /// on a pool with a stacked need, with the tasks whose term carried it; none under any other
+    /// policy (no record, a v1, expired or unreadable one), which stacks nothing.
+    pub(crate) fn taken_needs(&self) -> &[GoalNeedTaken] {
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => &resolved.taken,
+            _ => &[],
+        }
+    }
+
     /// SS-6 (register §1.218): the gap, in the pool's real units, of the active goal on
-    /// `pool_id` that covers `task` on this instance; 0 when the goal is met. `None` without an
+    /// `pool_id` that covers `task` on this instance; 0 when the goal is met; #455 RR3b ruling 4,
+    /// on a pool that writes `goal_tiers`, the need's part while it is open, else the stock's, so
+    /// `gap_remaining` and the goal term of `run_cap` read one number. `None` without an
     /// active goal there (no policy, or a withdrawn, expired or unreadable one) and while the
     /// gap is unknown (the inventory is pending, or the goal's weight does not resolve): absent
     /// means unknown. Under a v2 policy the goal covers the task as its shortfall weight does;
@@ -3234,6 +4395,96 @@ impl InstanceTargets {
             | ResolvedPolicy::Unreadable(_)
             | ResolvedPolicy::Expired { .. } => None,
         }
+    }
+
+    /// #506 S3 (register §1.565; `contracts/remedies.md` section 4, "Schedule values"): whether
+    /// this instance's goal record may bound what a dispatch of `task` spends, its gap known or
+    /// not: under a v2 policy a goal on a pool the task produces that covers it as
+    /// [`Self::goal_gap`] finds it, whatever its gap reads (pending included), and, fix round 1
+    /// (ruling 1), any goal on a pool the task consumes, whatever it covers and whatever its gap
+    /// reads (a person asked for that pool to be kept or accumulated); under a v1 policy the target
+    /// that names the task, applied, met or pending, and any target whose pool, resolved on the
+    /// instance, the task consumes; and a record that cannot be read, since what it would bound is
+    /// not known. Without a record, and under a withdrawn or expired one, none.
+    pub(crate) fn goal_may_bound(&self, task: &TaskSpec) -> bool {
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => resolved.gaps.iter().any(|target| {
+                task.consumes
+                    .iter()
+                    .any(|effect| target.pool == effect.pool_id)
+                    || task.produces.iter().any(|effect| {
+                        target.pool == effect.pool_id
+                            && target.covers(&task.id, per_run_production(task, &effect.pool_id))
+                    })
+            }),
+            ResolvedPolicy::Active { effects, pools, .. } => {
+                matches!(
+                    effects.get(&task.id),
+                    Some(
+                        TargetEffect::Applied(_)
+                            | TargetEffect::Satisfied { .. }
+                            | TargetEffect::Pending { .. }
+                    )
+                ) || task
+                    .consumes
+                    .iter()
+                    .any(|effect| pools.contains(&effect.pool_id))
+            }
+            ResolvedPolicy::Unreadable(_) => true,
+            ResolvedPolicy::None | ResolvedPolicy::Expired { .. } => false,
+        }
+    }
+
+    /// #455 RR3e ruling 1 (register §1.560; `contracts/resource-targets.md`, "A pool a run was told
+    /// enough to close the gap on"): the pools of `unread`, those the production told under a
+    /// goal's gap since their reading left unread ([`crate::evaluator::produced_unread`]), on which
+    /// a goal in force covers `task` on this instance, in the order of the goals and each once.
+    /// Under a v2 policy a goal covers the task as [`Self::goal_gap`] reads it; under a v1 policy
+    /// the one target that names the task does, on the pool its pending inventory is observed under
+    /// (`pools`, the catalog's pools by id). Empty without a goal in force. The benefit gate asks
+    /// the fact refresh for these pools' readings for a candidate it holds as not positive.
+    pub(crate) fn unread_goal_pools(
+        &self,
+        task: &TaskSpec,
+        unread: &BTreeSet<String>,
+        pools: &BTreeMap<&str, &PoolSpec>,
+    ) -> Vec<String> {
+        let mut covered = Vec::<String>::new();
+        match &self.policy {
+            ResolvedPolicy::ActiveV2(resolved) => {
+                for target in &resolved.gaps {
+                    if unread.contains(&target.pool)
+                        && target.covers(&task.id, per_run_production(task, &target.pool))
+                        && !covered.contains(&target.pool)
+                    {
+                        covered.push(target.pool.clone());
+                    }
+                }
+            }
+            ResolvedPolicy::Active { effects, .. } => {
+                if let Some(TargetEffect::Pending { fact_key, .. }) = effects.get(&task.id) {
+                    for effect in &task.produces {
+                        let observed_under = pools.get(effect.pool_id.as_str()).is_some_and(|pool| {
+                            matches!(
+                                &pool.observation,
+                                ObservationRef::Fact { fact_key: key }
+                                | ObservationRef::ListRows { fact_key: key, .. } if key == fact_key
+                            )
+                        });
+                        if observed_under
+                            && unread.contains(&effect.pool_id)
+                            && !covered.contains(&effect.pool_id)
+                        {
+                            covered.push(effect.pool_id.clone());
+                        }
+                    }
+                }
+            }
+            ResolvedPolicy::None
+            | ResolvedPolicy::Unreadable(_)
+            | ResolvedPolicy::Expired { .. } => {}
+        }
+        covered
     }
 
     /// The effect `task_id`'s candidate meets on this instance.
@@ -3269,7 +4520,10 @@ impl InstanceTargets {
     /// one (the first of ignored, unreadable, expired and tasks_unevaluable that applies), the
     /// target-level one (applied, satisfied, pending or unmapped) and, for an applied override,
     /// the selection score and manual offset it supersedes. Under an active v2 policy, at most
-    /// five: the policy-level one, then those of [`ResourceTerm`].
+    /// five: the policy-level one, then those of [`ResourceTerm`]. Workflow #455 RR3: then, under
+    /// an active v2 policy with needs computed from the instance's stored records, one
+    /// `goal_records_need` for each covering pool that has one and the instance's notes; under a
+    /// v1 policy of an instance with stored records, `goal_records_not_stacked` last.
     pub(crate) fn reasons(
         &self,
         effect: &TargetEffect,
@@ -3335,6 +4589,12 @@ impl InstanceTargets {
         reasons.extend(policy_reason);
         if let TargetEffect::Resources(term) = effect {
             reasons.extend(term.reasons(score_milli, offset_milli));
+            // Workflow #455 RR3 (ruling 8): the needs computed from the instance's stored records:
+            // each covering pool's, then the notes of the instance.
+            reasons.extend(term.needs.iter().cloned());
+            if let ResolvedPolicy::ActiveV2(resolved) = &self.policy {
+                reasons.extend(resolved.notes.iter().cloned());
+            }
             return reasons;
         }
         reasons.extend(effect.target_reason());
@@ -3349,6 +4609,10 @@ impl InstanceTargets {
                     score_milli.map_or_else(|| "none".to_owned(), |score| score.to_string())
                 ),
             });
+        }
+        // Workflow #455 RR3: the stored records' needs are not stacked on a v1 policy.
+        if self.not_stacked {
+            reasons.push(not_stacked_reason());
         }
         reasons
     }
@@ -3392,7 +4656,7 @@ fn resolution_why(reason: ResourceTargetsRejectionReason) -> Result<&'static str
     })
 }
 
-const fn pending_name(reason: ResourceTargetPendingReason) -> &'static str {
+pub(crate) const fn pending_name(reason: ResourceTargetPendingReason) -> &'static str {
     match reason {
         ResourceTargetPendingReason::Missing => "missing",
         ResourceTargetPendingReason::Expired => "expired",
@@ -3887,9 +5151,13 @@ fn reserve_insufficient(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SpendValues {
     /// `(i, allowance)` for each entry `i` of the task's `consumes` whose pool the task also
-    /// reserves and whose projected amount is known: the reserve gate's available amount (that
-    /// projection less the other tasks' consumption the reading does not show yet) less the
-    /// reserve's `at_least`, at least 0. In `consumes` order.
+    /// reserves, or (LF-1, register §1.509) whose lines take part ([`LineView`]), and whose
+    /// projected amount is known: the gate's available amount (that projection less the other
+    /// tasks' consumption the reading does not show yet) less the pool's floor (the reserve's
+    /// `at_least`, the hard line, or the larger of the two where both are), at least 0. In
+    /// `consumes` order. #455 SL3 (register §1.559): on a reserved pool whose spending a line in
+    /// effect governs, at most the line's [`LineAllowance`] where `run_cap` has a term; a line
+    /// gives no entry of its own.
     pub(crate) spend_allowances: Vec<(usize, u64)>,
     /// `(j, gap)` for each entry `j` of the task's `produces` whose pool an active goal covering
     /// the task holds with a known gap (0 when met). In `produces` order.
@@ -3936,16 +5204,92 @@ fn saturated_integer(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-/// SS-6: the [`SpendValues`] of a selected dispatch of `task`. `views` are the reserve views the
-/// reserve gate judged the candidate by (`None` when the task declares no reserves) and
-/// `pending` answers, per pool, the consumption of the instance's other tasks that the pool's
-/// latest reading does not show yet ([`pending_total`], the gate's step 3). So the allowance is
-/// the gate's own available amount at the same evaluation instant, `projected − pending`, less
-/// the reserve line: the package is never told it may spend below the line, and an allowance
-/// below the task's declared consumption of the pool, 0 included, is a candidate the gate holds
-/// (`projected − consumes − pending < at_least`). `pools` are the catalog's pools, for their base
-/// weight; `gap` answers the active goal's gap on a pool for the task
-/// ([`InstanceTargets::goal_gap`]). Integer arithmetic only, saturating: nothing panics or wraps.
+/// LF-1 (register §1.509; `contracts/scheduling/README.md`, "Pool lines", "Capped spending
+/// order"; `contracts/remedies.md`, section 4, "Spend values"): one pool a judged candidate
+/// consumes whose lines take part in its spend values, whether or not the task reserves it: a
+/// pool with a declared valuation whose lines in effect on the candidate's instance are written
+/// (the instance's own set, else the catalog's; never the defaults). A pool without lines, a pool
+/// without a valuation and a candidate the lines do not constrain have none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineView {
+    /// The pool's capacity, its reading or one of its lines gives no value at the evaluation, or
+    /// the lines read break their rules: the lines' gate holds such a candidate.
+    Unknown,
+    /// The lines in effect, as the lines' gate reads them.
+    Known(PoolLines),
+}
+
+/// LF-1: what the spend values read of a pool's lines in effect on the candidate's instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PoolLines {
+    /// The lines' gate's own reading `r`, at least 0: the pool's projected amount at the
+    /// evaluation less every task's consumption its reading does not show yet, the candidate's
+    /// own included, so the allowance and the gate read one number.
+    pub(crate) reading: u64,
+    /// The task's consumption of the pool per run in effect on the instance (`⌈C/1000⌉`), as a
+    /// reserve view's `consumes`.
+    pub(crate) consumes: u64,
+    /// The hard line `H`: the floor of the pool's allowance, or the reserve's `at_least` where
+    /// the task reserves the pool and that is larger.
+    pub(crate) hard_line: u64,
+    /// On the head of the pool's capped episode (a candidate of its block, which the capped order
+    /// dispatches with `capped_spend`): the largest reading the episode's rule reads as spent
+    /// (`r ≤ S` and `r < T`: the stop line `S`, or `T − 1` when the stop line is the trigger
+    /// line `T`). `None` everywhere else.
+    pub(crate) spent_at: Option<u64>,
+}
+
+/// LF-1: what one pool the task consumes gives its spend values.
+enum PoolSpend {
+    /// The task does not reserve the pool and its lines take no part.
+    Apart,
+    /// The pool's projected amount, or one of its lines, gives no value.
+    Unknown,
+    /// The pool's allowance; one run's amount of it in effect on the instance; and, on the head
+    /// of its capped episode, what the pool holds above the reading the episode is spent at.
+    Known {
+        allowance: u64,
+        consumes: u64,
+        above_spent: Option<u64>,
+    },
+}
+
+/// LF-1: the [`PoolSpend`] of one pool from its reserve view (`view`, when the task reserves it)
+/// and its lines (`line`, when they take part); `pending` is the consumption of the instance's
+/// other tasks that the pool's latest reading does not show yet. The available amount is, for a
+/// pool whose lines take part, the lines' gate's own reading `r`, and otherwise
+/// `projected − pending`; the floor is the reserve's `at_least`, the hard line, or the larger of
+/// the two; the allowance is the available amount less the floor, at least 0. A reserved pool
+/// without lines reads exactly as SS-6 read it.
+fn pool_spend(view: Option<&ReserveView>, line: Option<LineView>, pending: u64) -> PoolSpend {
+    match (view, line) {
+        (None, None) => PoolSpend::Apart,
+        (_, Some(LineView::Unknown)) => PoolSpend::Unknown,
+        (Some(view), None) => match spend_allowance(view, pending) {
+            Some(allowance) => PoolSpend::Known {
+                allowance,
+                consumes: view.consumes,
+                above_spent: None,
+            },
+            None => PoolSpend::Unknown,
+        },
+        (view, Some(LineView::Known(lines))) => {
+            let available = lines.reading;
+            let floor = view.map_or(lines.hard_line, |view| view.at_least.max(lines.hard_line));
+            PoolSpend::Known {
+                allowance: available.saturating_sub(floor),
+                consumes: lines.consumes,
+                above_spent: lines
+                    .spent_at
+                    .map(|spent_at| available.saturating_sub(spent_at)),
+            }
+        }
+    }
+}
+
+/// SS-6's [`spend_values_with`] of a task none of whose consumed pools' lines take part: what the
+/// gate tests of SS-6 read.
+#[cfg(test)]
 pub(crate) fn spend_values(
     task: &TaskSpec,
     views: Option<&[ReserveView]>,
@@ -3953,15 +5297,98 @@ pub(crate) fn spend_values(
     pools: &[PoolSpec],
     gap: impl Fn(&str) -> Option<u64>,
 ) -> SpendValues {
-    let allowance = |pool_id: &str| -> Option<u64> {
-        reserve_view(views, pool_id).and_then(|view| spend_allowance(view, pending(pool_id)))
+    spend_values_with(task, views, |_| None, pending, pools, gap)
+}
+
+/// SS-6: the [`SpendValues`] of a selected dispatch of `task`. `views` are the reserve views the
+/// reserve gate judged the candidate by (`None` when the task declares no reserves); LF-1
+/// (register §1.509): `lines` answers, per pool, its [`LineView`] when its lines take part; and
+/// `pending` answers, per pool, the consumption of the instance's other tasks that the pool's
+/// latest reading does not show yet ([`pending_total`], the gate's step 3). So the allowance is
+/// the gate's own available amount at the same evaluation instant less the pool's floor: the
+/// reserve gate's `projected − pending`, and for a pool whose lines take part the lines' gate's
+/// own reading `r` (every task's unshown consumption taken off). The package is never told it
+/// may spend below the reserve line or the hard line, and an allowance below the task's declared
+/// consumption of the pool, 0 included, is a candidate a gate holds (the reserve gate's
+/// `projected − consumes − pending < at_least`; the lines' gate's `r − c < H`). A pool a run
+/// handed a `run_cap` has spent from reads unknown until it is read after that run's end
+/// ([`crate::HandedRuns`]), so no value is computed from a reading the run's turns made stale.
+/// `pools` are the catalog's pools, for their base weight;
+/// `gap` answers the active goal's gap on a pool for the task ([`InstanceTargets::goal_gap`]).
+/// Integer arithmetic only, saturating: nothing panics or wraps. No pool's line in effect takes
+/// part ([`spend_values_with_lines`], which the evaluation calls; this form is what the gate tests
+/// of LF-1 and SS-6 read).
+#[cfg(test)]
+pub(crate) fn spend_values_with(
+    task: &TaskSpec,
+    views: Option<&[ReserveView]>,
+    lines: impl Fn(&str) -> Option<LineView>,
+    pending: impl Fn(&str) -> u64,
+    pools: &[PoolSpec],
+    gap: impl Fn(&str) -> Option<u64>,
+) -> SpendValues {
+    spend_values_with_lines(task, views, lines, |_| None, pending, pools, gap)
+}
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs", "The turns"; `contracts/remedies.md`, section 4, "Spend values"): what a pool whose
+/// spending a line in effect governs lets one judged candidate's run spend of it, read as the
+/// pressing reads the pool: its amount `r`, the line `L` and the task's net consumption `c`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineAllowance {
+    /// `max(r − L, c)`: what the pool holds above the line, or, when that is less than one run,
+    /// the one run the benefit gate judged and pressed.
+    pub(crate) allowance: u64,
+    /// `c`, the task's net consumption of the pool per run in whole units, at least 1.
+    pub(crate) consumes: u64,
+}
+
+/// `spend_values_with` with, by pool, the [`LineAllowance`] of each pool the task consumes on net
+/// whose spending a line in effect on the candidate's instance governs (`lines_in_effect`; #455
+/// SL3, register §1.559, the coordinator's rulings of 11-29 as corrected at 04:34, and of the fix
+/// round after the review). The line adds a turns' term **and nothing else**, and only among other
+/// terms: where `run_cap` has at least one term without the line, as before (a reserved pool, a
+/// valued pool whose lines take part: [`pool_runs`]), such a pool gives it one more, the line's
+/// turns `⌊allowance ÷ c⌋` (`⌊(r − L) ÷ c⌋` when that is at least 1, so the last turn told still
+/// leaves the pool at or above the line, else 1), and the least is taken; such a pool some entry of
+/// which declares no integer amount (SS-2g: by expectation) takes `run_cap` away, as a reserved
+/// one does ([`line_runs`]). A pool the task does not reserve gets no `spend_allowance` from its
+/// line; one it reserves keeps the reserve's, lowered to the line's allowance where that is less.
+/// Where `run_cap` has no other term the line adds nothing: no `run_cap`, no `spend_allowance`;
+/// such a run is one turn, and the amount's reading counts its one consumption. With no such pool
+/// every value is `spend_values_with`'s of before, byte for byte.
+pub(crate) fn spend_values_with_lines(
+    task: &TaskSpec,
+    views: Option<&[ReserveView]>,
+    lines: impl Fn(&str) -> Option<LineView>,
+    lines_in_effect: impl Fn(&str) -> Option<LineAllowance>,
+    pending: impl Fn(&str) -> u64,
+    pools: &[PoolSpec],
+    gap: impl Fn(&str) -> Option<u64>,
+) -> SpendValues {
+    let spend = |pool_id: &str| {
+        let view = reserve_view(views, pool_id);
+        let line = lines(pool_id);
+        if view.is_none() && line.is_none() {
+            return PoolSpend::Apart;
+        }
+        pool_spend(view, line, pending(pool_id))
     };
+    // #455 SL3: the terms without the line, as before; the line joins them only. An allowance
+    // only where one is of before (the fix round: a pool the task does not reserve gets none).
+    let pooled = pool_runs(task, &spend);
+    let line_allowance = |pool_id: &str| pooled.and_then(|_| lines_in_effect(pool_id));
     let spend_allowances = task
         .consumes
         .iter()
         .enumerate()
-        .filter_map(|(index, effect)| {
-            allowance(effect.pool_id.as_str()).map(|amount| (index, amount))
+        .filter_map(|(index, effect)| match spend(effect.pool_id.as_str()) {
+            PoolSpend::Known { allowance, .. } => Some((
+                index,
+                line_allowance(effect.pool_id.as_str())
+                    .map_or(allowance, |line| allowance.min(line.allowance)),
+            )),
+            PoolSpend::Apart | PoolSpend::Unknown => None,
         })
         .collect();
     let gaps_remaining = task
@@ -3973,7 +5400,7 @@ pub(crate) fn spend_values(
     SpendValues {
         spend_allowances,
         gaps_remaining,
-        run_cap: run_cap(task, views, &allowance, pools, &gap),
+        run_cap: run_cap(task, pooled, &line_allowance, pools, &gap),
     }
 }
 
@@ -4009,59 +5436,111 @@ fn declared_amount(effects: &[ResourceEffectSpec], pool_id: &str) -> Option<u64>
         .filter(|amount| *amount > 0)
 }
 
-/// SS-6: one run's amount of the reserved pool of `view` by `task`: the view's consumption, the
-/// sum of the task's integer per-run `amount`s on the pool, when every entry of the pool declares
-/// one; SCHED-C1f1 (register §1.303, "Who reads it" item 7): an `amount` read from a fact is an
-/// integer, and the view holds it as it is in effect on the candidate's instance. `None` when an
-/// entry declares no integer amount (an `expected_amount_milli` or a pending one) or the amount
-/// is 0.
-fn run_amount(task: &TaskSpec, view: &ReserveView) -> Option<u64> {
+/// SS-6: one run's amount of `pool_id` by `task`: `consumes`, the task's consumption of the pool
+/// per run as its reserve view or (LF-1) its [`PoolLines`] hold it, the sum of its integer
+/// per-run `amount`s on the pool, when every entry of the pool declares one; SCHED-C1f1 (register
+/// §1.303, "Who reads it" item 7): an `amount` read from a fact is an integer, and the view holds
+/// it as it is in effect on the candidate's instance. `None` when an entry declares no integer
+/// amount (an `expected_amount_milli` or a pending one) or the amount is 0.
+fn run_amount(task: &TaskSpec, pool_id: &str, consumes: u64) -> Option<u64> {
     task.consumes
         .iter()
-        .filter(|effect| effect.pool_id == view.pool_id)
+        .filter(|effect| effect.pool_id == pool_id)
         .all(|effect| effect.units().is_some() || effect.fact_amount().is_some())
-        .then_some(view.consumes)
+        .then_some(consumes)
         .filter(|amount| *amount > 0)
 }
 
-/// SS-6 `run_cap`: the spend term, the least over the pools of the task's `consumes` that it also
-/// reserves of ⌊allowance / the task's declared consumption of the pool per run⌋, at most the
-/// goal term ([`goal_runs`]) when there is one, and at most the designated effect cap's ceiling
-/// [`MAX_DESIGNATED_EFFECT_REPEATS`] (1,000), so a package that reads it as a `max_repeats` fact
-/// cap never ends on that cap's range check. `None` when the task reserves none of the pools it
-/// consumes, when one such pool's projected amount is unknown, or when a declaration it needs is
-/// incomplete: a consumed pool, or a goal-driven produced pool with an open gap, without an
+/// SS-6 `run_cap`: the spend term, the least over the pools of the task's `consumes` that take
+/// part (that it also reserves, or, LF-1, whose lines take part, `spend`) of the runs each pays
+/// for, at most the goal term ([`goal_runs`]) when there is one, and at most the designated effect
+/// cap's ceiling [`MAX_DESIGNATED_EFFECT_REPEATS`] (1,000), so a package that reads it as a
+/// `max_repeats` fact cap never ends on that cap's range check. A pool pays for ⌊allowance / the
+/// task's declared consumption of the pool per run⌋; LF-1, on the head of the pool's capped
+/// episode, at most ⌈what the pool holds above the reading the episode is spent at / that
+/// consumption⌉: enough runs to end the episode ("Capped spending order", its plan taken run by
+/// run), never below the floor. `None` when no pool it consumes takes part, when one such pool's
+/// projected amount or one of its lines is unknown, or when a consumed pool that takes part has no
 /// integer per-run `amount` on every entry. SS-2g (register §1.232): so a task that reserves a
-/// pool it consumes by `expected_amount_milli` gets no `run_cap`, as a goal-driven production
-/// declared by expectation gives none; its `spend_allowance` is unchanged and stops the spend.
-/// SCHED-C1f1: one run's amount is the one in effect on the candidate's instance, which its
-/// reserve view holds ([`run_amount`]), an integer, so an amount read from a fact gives a
-/// `run_cap`.
+/// pool it consumes by `expected_amount_milli` gets no `run_cap`; its `spend_allowance` is
+/// unchanged and stops the spend. #455 B1 ruling 10 (register §1.518): a goal never takes it
+/// away: a goal-driven production declared by expectation bounds it ([`goal_runs`]) instead of
+/// removing it, as it did before. SCHED-C1f1: one run's amount is the one in effect on the
+/// candidate's instance, which its reserve view and its lines hold ([`run_amount`]), an integer,
+/// so an amount read from a fact gives a `run_cap`. `pooled` is that spend term ([`pool_runs`]).
+/// #455 SL3 (register §1.559, as corrected on 11-29): where it is a term, each pool whose spending a
+/// line in effect governs and that the task consumes on net adds the line's turns ([`line_runs`])
+/// beside it, the least taken, and one such pool without an integer per-run amount takes it away;
+/// where it is none, nothing, as before.
 fn run_cap(
     task: &TaskSpec,
-    views: Option<&[ReserveView]>,
-    allowance: &impl Fn(&str) -> Option<u64>,
+    pooled: Option<u64>,
+    line_allowance: &impl Fn(&str) -> Option<LineAllowance>,
     pools: &[PoolSpec],
     gap: &impl Fn(&str) -> Option<u64>,
 ) -> Option<u64> {
+    let runs = line_runs(task, pooled?, line_allowance)?;
+    let cap = match goal_runs(task, pools, gap) {
+        Some(needed) => runs.min(needed),
+        None => runs,
+    };
+    Some(cap.min(u64::from(MAX_DESIGNATED_EFFECT_REPEATS)))
+}
+
+/// The spend term of [`run_cap`] over the pools that take part (`spend`), as before #455 SL3:
+/// `None` when none takes part, when one is unknown, or when one has no integer per-run amount.
+fn pool_runs(task: &TaskSpec, spend: &impl Fn(&str) -> PoolSpend) -> Option<u64> {
     let mut seen = BTreeSet::new();
-    let mut spend: Option<u64> = None;
+    let mut least: Option<u64> = None;
     for effect in &task.consumes {
         if !seen.insert(effect.pool_id.as_str()) {
             continue;
         }
-        let Some(view) = reserve_view(views, &effect.pool_id) else {
+        let (allowance, consumes, above_spent) = match spend(effect.pool_id.as_str()) {
+            PoolSpend::Apart => continue,
+            PoolSpend::Unknown => return None,
+            PoolSpend::Known {
+                allowance,
+                consumes,
+                above_spent,
+            } => (allowance, consumes, above_spent),
+        };
+        let per_run = run_amount(task, &effect.pool_id, consumes)?;
+        let above_floor = allowance / per_run;
+        let runs = above_spent.map_or(above_floor, |above| {
+            above_floor.min(above.div_ceil(per_run))
+        });
+        least = Some(least.map_or(runs, |least| least.min(runs)));
+    }
+    least
+}
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs", "The turns"): the spend term `pooled` lowered to the least, over the pools of the
+/// task's `consumes` whose spending a line in effect governs and that it consumes on net
+/// (`line_allowance`), of the line's turns `⌊allowance ÷ c⌋`, each pool once; `pooled` itself
+/// without such a pool. The fix round after the review (as [`pool_runs`] reads a pool that takes
+/// part, SS-2g): `None`, no `run_cap`, when such a pool has an entry that declares no integer
+/// per-run amount ([`run_amount`]: an `expected_amount_milli` or a pending one), since one run may
+/// spend more than its expectation.
+fn line_runs(
+    task: &TaskSpec,
+    pooled: u64,
+    line_allowance: &impl Fn(&str) -> Option<LineAllowance>,
+) -> Option<u64> {
+    let mut seen = BTreeSet::new();
+    let mut least = pooled;
+    for effect in &task.consumes {
+        if !seen.insert(effect.pool_id.as_str()) {
+            continue;
+        }
+        let Some(line) = line_allowance(effect.pool_id.as_str()) else {
             continue;
         };
-        let runs = allowance(effect.pool_id.as_str())? / run_amount(task, view)?;
-        spend = Some(spend.map_or(runs, |spend| spend.min(runs)));
+        let per_run = run_amount(task, &effect.pool_id, line.consumes)?;
+        least = least.min(line.allowance / per_run);
     }
-    let spend = spend?;
-    let cap = match goal_runs(task, pools, gap)? {
-        Some(needed) => spend.min(needed),
-        None => spend,
-    };
-    Some(cap.min(u64::from(MAX_DESIGNATED_EFFECT_REPEATS)))
+    Some(least)
 }
 
 /// SS-6: the goal term of `run_cap`, the runs the task's goals still need. Only when no pool of
@@ -4070,22 +5549,28 @@ fn run_cap(
 /// ⌈gap / the task's declared production of the pool per run⌉: the task stays useful until its
 /// largest remaining need is met. A pool whose gap is 0 (a met goal) or unknown adds nothing,
 /// and with nothing left there is no goal term (ruling 102: a met goal only stops adding
-/// score). `Some(None)` without a goal term; `None` when a pool with an open gap declares no
-/// integer per-run `amount` on every entry (an `expected_amount_milli` production).
+/// score). `None` without a goal term. #455 B1 ruling 10 (register §1.518): a pool with an open
+/// gap that declares no integer per-run `amount` on every entry (an `expected_amount_milli`
+/// production) needs ⌈gap·1000 / its expected yield per run in thousandths⌉ runs, at least 1; one
+/// that yields nothing per run (its amount pending) adds nothing. Before, such a pool removed
+/// `run_cap` whole. #503 FIXV (register §1.550): a task with a fixed value makes no base-weight
+/// test: its base value is the fixed value alone, so its goals' runs bound `run_cap` whatever
+/// valuations its produced pools carry.
 fn goal_runs(
     task: &TaskSpec,
     pools: &[PoolSpec],
     gap: &impl Fn(&str) -> Option<u64>,
-) -> Option<Option<u64>> {
-    let base_weighted = task.produces.iter().any(|effect| {
-        pools
-            .iter()
-            .find(|pool| pool.id == effect.pool_id)
-            .and_then(|pool| pool.declared_valuation())
-            .is_some_and(|valuation| valuation.base_weight_milli > 0)
-    });
+) -> Option<u64> {
+    let base_weighted = task.benefit_fixed_value_milli.is_none()
+        && task.produces.iter().any(|effect| {
+            pools
+                .iter()
+                .find(|pool| pool.id == effect.pool_id)
+                .and_then(|pool| pool.declared_valuation())
+                .is_some_and(|valuation| valuation.base_weight_milli > 0)
+        });
     if base_weighted {
-        return Some(None);
+        return None;
     }
     let mut seen = BTreeSet::new();
     let mut needed = 0_u64;
@@ -4096,9 +5581,31 @@ fn goal_runs(
         let Some(gap) = gap(effect.pool_id.as_str()).filter(|gap| *gap > 0) else {
             continue;
         };
-        let per_run = declared_amount(&task.produces, &effect.pool_id)?;
-        needed = needed.max(gap.div_ceil(per_run));
+        // #455 RR3c (register §1.543): the production per run in thousandths, read by the one
+        // function the judgement of the production told under a gap reads; for an integer
+        // production ⌈gap·1000 / (amount·1000)⌉ is the ⌈gap / amount⌉ of before.
+        let per_run_milli = production_milli(&task.produces, &effect.pool_id);
+        if per_run_milli == 0 {
+            continue;
+        }
+        let runs = u64::try_from((u128::from(gap) * 1_000).div_ceil(per_run_milli))
+            .unwrap_or(u64::MAX)
+            .max(1);
+        needed = needed.max(runs);
     }
-    Some((needed > 0).then_some(needed))
+    (needed > 0).then_some(needed)
+}
+
+/// #455 RR3c (register §1.543): the task's production of `pool_id` per run in thousandths, as the
+/// goal term of `run_cap` divides a gap by it ([`goal_runs`]; #455 B1 ruling 10): the sum of its
+/// integer `amount`s on the pool times 1000 when every entry declares one ([`declared_amount`]),
+/// else its expected yield ([`per_run_yield`]); 0 when it yields nothing per run (its amount
+/// pending). The judgement of whether the production told under a pool's gap since its reading
+/// reaches that gap reads it too (`crate::HandedRuns`).
+pub(crate) fn production_milli(produces: &[ResourceEffectSpec], pool_id: &str) -> u128 {
+    declared_amount(produces, pool_id).map_or_else(
+        || per_run_yield(produces, pool_id),
+        |per_run| u128::from(per_run) * 1_000,
+    )
 }
 // ---- SS-6: end ----

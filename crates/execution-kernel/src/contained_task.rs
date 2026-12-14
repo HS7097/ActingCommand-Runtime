@@ -33,6 +33,10 @@ use actingcommand_contract::{TaskPhaseRefusal, validate_task_phases_located};
 // Workflow #392 DA-2a: the run's display declaration, the frame gate's scale frame.
 use actingcommand_contract::StandardPackDisplayLayout;
 use display_gate::{FramePixels, ScaleFrame};
+// Workflow #392 DA-5ab: the Lab's frames and inputs take the frame gate's own map and resample.
+pub use display_gate::{LabBaseScene, lab_display_map, lab_scene_on_base};
+// Workflow #392 DA-2b-C1: and, in the Runtime, under the rule a run of their instance takes.
+pub use display_gate::{lab_display_map_under, lab_found_box_on_base, lab_scene_under};
 // #411 A44: each candidate page's verdict (ledger revision 4, register §1.153 LR-8).
 use actingcommand_contract::{
     RecognitionCandidateScore, RecognitionCandidateScores, TASK_RECOGNITION_CANDIDATE_SCORE_LIMIT,
@@ -40,7 +44,10 @@ use actingcommand_contract::{
 use capture_cadence::{CaptureBackoff, MAX_DECLARED_INTERVAL_MS, StillLimitReached};
 use loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use observation_window::{InputRecheck, RecheckedInput};
-use sample_retry::{ExtraRounds, SampleRetries, is_geometry_change};
+use sample_retry::{
+    ExtraRounds, FirstCapture, ObservationFailure, SampleRetries, is_geometry_change,
+    is_turned_frame,
+};
 use still_wait::StillUnrecognised;
 use timing::PaceClock;
 use wait_step::{HeldFrame, HeldPage};
@@ -66,7 +73,8 @@ pub use actingcommand_recognition::color_digest::{
 };
 use actingcommand_recognition_pack::{
     OcrProviderExecutionEvidence, OcrTextEvidence, PackRect, PackRegion, RecognitionEvaluator,
-    RecognitionPackErrorCode, RecognitionTarget, TargetEvaluation, TargetKind, VisionProvider,
+    RecognitionPackErrorCode, RecognitionTarget, TargetEvaluation, TargetKind, TemplateAllowance,
+    VisionProvider,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -91,11 +99,53 @@ mod designated_effects;
 // #412 Lab B-3 S1: one declared operation run as the kernel runs it.
 mod declared_operation;
 mod linear;
+// Workflow #506 S1: a bounded loop of a linear step plan, each round decided on its own frame.
+mod linear_loop;
+// LINEAR-AGAIN: a block of a linear step plan gone through again from its start when it comes
+// back to its first page, at most a declared number of rounds.
+mod linear_again;
+// LINEAR-AGAIN: the kernel's gates of `again`.
+#[cfg(test)]
+mod gate_linear_again;
 // Workflow #428 S168-4: a list read from a page, written whole as a record-list fact.
 mod list_reading;
 // Workflow #428 S168-4: the list reading's named tests, the kernel's halves.
 #[cfg(test)]
 mod gate_428_s168_4;
+// Workflow #428 S168-LK: a step of a linear plan reads a list.
+#[cfg(test)]
+mod gate_428_s168_lk;
+// Workflow #503 LIST-A: a list reading that wants only the keys it declares passes over the rest.
+#[cfg(test)]
+mod gate_503_list_a;
+// Workflow #503 LIST-A3: the dry run of a list reading answers every position it read.
+#[cfg(test)]
+mod gate_503_list_a3;
+// Workflow #503 LIST-B: a list reading over cards identified by pictures.
+#[cfg(test)]
+mod gate_503_list_b;
+// Workflow #503 LIST-C: a scan's end may require that the list has stopped moving.
+#[cfg(test)]
+mod gate_503_list_c;
+// Workflow #503 LIST-D: a list reading over a layout that declares its own evaluation budget.
+#[cfg(test)]
+mod gate_503_list_d;
+// PASSED-CONF: a list whose column is a template's `passed` feature that did not pass.
+#[cfg(test)]
+mod gate_passed_conf;
+// Workflow #500 SEEK: a select step's paged scan seeks its page by a variable.
+#[cfg(test)]
+mod gate_500_seek;
+// Workflow #482 SC: the one window of a scan's step, from its declaration alone.
+#[cfg(test)]
+mod gate_482_sc;
+// Workflow #482 K1-S1: a select step passes over names outside its dictionary.
+#[cfg(test)]
+mod gate_482_k1s;
+// Workflow #482 K1-L and 6b: a list reading names where it passed over and the key its count is
+// written under, and may fail its run when its list gives no reading.
+#[cfg(test)]
+mod gate_482_k1l;
 // Workflow #450 FL-1a and FL-1b: a list grouped from fields read one position per frame.
 mod field_list;
 // Workflow #450 FL-1a and FL-1b: the field list's named tests, the kernel's halves.
@@ -113,12 +163,28 @@ mod gate_463_k1;
 // Workflow #463 K2: a linear task ends normally on a declared ending page.
 #[cfg(test)]
 mod gate_463_k2;
+// Workflow #463 KP-1: a linear step presses the back key.
+#[cfg(test)]
+mod gate_463_kp1;
+// Workflow #477 LR-1: a press step of a linear plan presses its count on its page.
+#[cfg(test)]
+mod gate_477_lr1;
+// A press step asks for its action seed once; each later press draws from it with its number.
+#[cfg(test)]
+mod gate_press_seed;
+// Workflow #506 S1: a bounded loop of a linear plan, each round decided on its own frame.
+#[cfg(test)]
+mod gate_506_loop;
 // Workflow #463 V1: a package's declared variables at kernel admission.
 #[cfg(test)]
 mod gate_463_v1;
 // Workflow #463 V2: a run reads its package's variables with their kinds' types.
 #[cfg(test)]
 mod gate_463_v2;
+// Workflow #455 TK-1: a run without a value of a variable only a rule gives is refused before
+// any input.
+#[cfg(test)]
+mod gate_455_tk1;
 // Workflow #469 K2: a page-graph step's end and a guard's refusal say why.
 #[cfg(test)]
 mod gate_469_k2;
@@ -126,6 +192,12 @@ mod gate_469_k2;
 // one.
 #[cfg(test)]
 mod gate_469_d4b;
+// Workflow #463 K-R3a: a scan select dry-run offline as far as its decision.
+#[cfg(test)]
+mod gate_463_r3a;
+// Workflow #463 K-b and K-c: a scan select run over screens with its moves; a scan without an end.
+#[cfg(test)]
+mod gate_463_kbc;
 // Workflow #390 EXEC-2.
 mod observation_window;
 // Workflow #384 D2-S2.
@@ -346,21 +418,55 @@ mod gate_load3;
 // with no limit refused at admission.
 #[cfg(test)]
 mod gate_load4;
+// MARK-LOUD ML8: the public checks of a task declaration against its control name their rule.
+#[cfg(test)]
+mod gate_mark_loud_ml8;
 // Workflow #392 DA-2a: the display adapter's frame gate.
 mod display_gate;
 // Workflow #392 DA-2a (model 392 v1.2 §13 rows DA2-T1 to T3, T6, T12, T14, T15, the identity
 // test): the gate at the six capture entries.
 #[cfg(test)]
 mod gate_392_da2a;
+// Workflow #392 DA-2b-A: a translated frame recognised at its placed regions (its scans were
+// refused before they started until DA-2b-S). Workflow #392 DA-2b-B: its inputs drawn in base
+// pixels, a found box's first brought back to its base box.
+#[cfg(test)]
+mod gate_392_da2b_a;
+// Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
+// tracking area and readable band placed by the dispatched frame's map.
+#[cfg(test)]
+mod gate_392_da2b_s;
+// Workflow #392 RM-1: on a resampled frame a template short of its bar is compared once more, both
+// sides smoothed; every other frame and comparison is judged as before.
+#[cfg(test)]
+mod gate_392_rm1;
 // #402 HS-5d (register §1.279): the arrival wait goes on across a display's change.
 #[cfg(test)]
 mod gate_hs5d;
+// Workflow #479 IOS-ENTRY (0.12.119): the arrival wait after a `launch` or a `restart` goes on
+// across frames of the other orientation; after an input such a frame still ends the run.
+#[cfg(test)]
+mod gate_479_turned_arrival;
+// Workflow #479 IOS-BLACK (since 0.12.135): the arrival wait after a start goes on across captures
+// that see no picture; a window of them ends the wait with its own code.
+#[cfg(test)]
+mod gate_479_ios_black;
+// #479 TPL-ALLOW: a task's guards and its pages judge under the one template allowance it was
+// prepared with.
+#[cfg(test)]
+mod gate_479_tpl_allow;
+// Workflow #392 DA-2b-R: an OCR observation's region evidence in device-frame pixels.
+mod ocr_region_device;
 pub use actingcommand_selection_policy::LoadedTable;
 use actingcommand_selection_policy::SelectionPolicy;
 pub use capture_cadence::CaptureCadence;
 pub use declared_operation::{DeclaredOperation, DeclaredOperationOutcome};
 pub use linear::linear_main_interface;
-pub use list_reading::{ListReadingDeclaration, ListReadingMiss, ListReadingRows};
+pub use list_reading::{
+    ListDryRunPosition, ListDryRunSummary, ListDryRunUnknown, ListPassedOverPosition,
+    ListPositionAnswer, ListPositionRead, ListReadingDeclaration, ListReadingDryRun,
+    ListReadingMiss, ListReadingRows, ListUnreadCause,
+};
 pub use loading::{LoadingEvent, LoadingMode, LoadingRecord};
 pub use readings::{
     ReadingMarks, ResourceAdjustmentAmountValue, ResourceAdjustmentResult, ResourceReadingMiss,
@@ -372,8 +478,10 @@ pub use remedies::{
 };
 pub use run_tables::{RunTableFailure, RunTableRead, RunTables};
 pub use scan::{
-    ScanDeclaration, ScanDryRun, ScanDryRunMember, ScanDryRunUnknown, ScanDryRunViewport,
-    dry_run_scan, dry_run_scan_with_tables, replay_scan, replay_scan_with_tables,
+    ScanDeclaration, ScanDryRun, ScanDryRunDecided, ScanDryRunMember, ScanDryRunUnknown,
+    ScanDryRunViewport, ScanOverlapGeometry, ScanOverlapWindow, dry_run_list_reading, dry_run_scan,
+    dry_run_scan_decide, dry_run_scan_with_tables, overlap_window, replay_scan,
+    replay_scan_with_tables,
 };
 pub use selection::{SelectionDryRun, SelectionState, SelectionStateRequest, dry_run_select};
 pub use settled_path::{SettledHolds, SettledPath};
@@ -505,6 +613,10 @@ pub struct ContainedTaskError {
     /// recognition short, so that recognition has no result; the observation's retry decision
     /// closes it as abandoned ([`SampleRetries::retry`]).
     recognition_abandoned: bool,
+    /// Workflow #463 U1b: a linear step's closing decision found a screen the package never
+    /// recorded, whichever code the run ends with; the runtime names the frame of the run's
+    /// `Failure` pin by this verdict, not by the code.
+    closing_unrecorded: bool,
 }
 
 impl ContainedTaskError {
@@ -523,6 +635,7 @@ impl ContainedTaskError {
             ppocr_diagnostics: Vec::new(),
             values: None,
             recognition_abandoned: false,
+            closing_unrecorded: false,
         }
     }
 
@@ -537,7 +650,22 @@ impl ContainedTaskError {
             ppocr_diagnostics: Vec::new(),
             values: None,
             recognition_abandoned: false,
+            closing_unrecorded: false,
         }
+    }
+
+    /// Workflow #463 U1b: the failure ends a run whose closing decision found a screen the
+    /// package never recorded.
+    fn with_closing_unrecorded(mut self) -> Self {
+        self.closing_unrecorded = true;
+        self
+    }
+
+    /// Workflow #463 U1b: whether a linear step's closing decision found a screen the package
+    /// never recorded and ended the run with this failure, whichever its code
+    /// ([`UnrecordedScreenEnd`]): the frame of the run's `Failure` pin is that decision's last.
+    pub fn closing_found_unrecorded(&self) -> bool {
+        self.closing_unrecorded
     }
 
     /// Workflow #386 SR-1: a failure of `code` whose outcome carries the values `values` adds to
@@ -582,6 +710,27 @@ impl ContainedTaskError {
     /// Workflow #386 SR-1: whether the kernel attached the values the code declares.
     pub fn has_values(&self) -> bool {
         self.values.is_some()
+    }
+
+    /// Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-binding.md`, "An iOS handset", "A
+    /// portrait frame at the entry"): this failure ends its run as `code` instead, its own
+    /// outcome (its code and every value it carries) kept whole as the cause (`caused_by`). Its
+    /// detail, timing and every other mark stay as they are.
+    pub fn end_as(&mut self, code: impl Into<Code>) {
+        let code = code.into();
+        let cause = self.outcome();
+        self.code = ContainedTaskCode::Registered(code);
+        self.values = Some(Box::new(Outcome::new(code).caused_by(cause)));
+    }
+
+    /// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+    /// picture"): `cause` becomes a further cause of this failure (`caused_by`); its code, every
+    /// value and cause it carries, its detail, its timing and every other mark stay as they are.
+    /// The runtime names so the capture that saw no picture last, when the run's wait ended while
+    /// its captures saw none.
+    pub fn add_caused_by(&mut self, cause: Outcome) {
+        let outcome = self.outcome().caused_by(cause);
+        self.values = Some(Box::new(outcome));
     }
 
     /// Workflow #411 B1 (follow-up BT-B1-FIX): the sampling timeout `self` cut its observation's
@@ -1363,18 +1512,25 @@ impl<'a> PostAdmissionOcrCollector<'a> {
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
-        self.observe_in_context_recorded(game, context, page_label, &mut |_, _| Ok(()))
+        let scene = context.scene();
+        let identity = display_gate::identity_for_test(scene.width(), scene.height());
+        self.observe_in_context_recorded(game, context, page_label, &identity, &mut |_, _| Ok(()))
     }
 
+    /// The OCR observation of one frame. Workflow #392 DA-2b-R: `map` is the frame's map, whose
+    /// device frame the observation's and its field records' region evidence names
+    /// ([`ocr_region_device::device_ocr_region`]); the observer sees each evaluation as
+    /// recognition made it on the scale frame.
     fn observe_in_context_recorded(
         &mut self,
         game: &str,
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
+        map: &actingcommand_display_adapter::DisplayMap,
         observer: &mut OcrEvaluationObserver<'_>,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
         if self.fields.is_some() {
-            return self.observe_fields(game, context, page_label, observer);
+            return self.observe_fields(game, context, page_label, map, observer);
         }
         let Some(prepared) = self.prepared else {
             return Ok(None);
@@ -1622,7 +1778,10 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                     ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code(),
                 )
             })?;
-            regions.insert(evaluated.target_id.clone(), evaluated.region.clone());
+            regions.insert(
+                evaluated.target_id.clone(),
+                ocr_region_device::device_ocr_region(map, &evaluated.region),
+            );
             target_observations.push(PostAdmissionOcrTargetObservation {
                 target_id: evaluated.target_id,
                 text: evaluated.text,
@@ -1697,11 +1856,16 @@ impl<'a> PostAdmissionOcrCollector<'a> {
         game: &str,
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
         page_label: &str,
+        map: &actingcommand_display_adapter::DisplayMap,
         observer: &mut OcrEvaluationObserver<'_>,
     ) -> Result<Option<(u32, PostAdmissionOcrObservation)>, ContainedTaskError> {
         let prepared = self
             .fields
             .ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::OcrFieldsMissing.code()))?;
+        // Workflow #392 DA-2b-R: the region evidence the observation and the records keep.
+        let device = |region: &actingcommand_contract::OcrRegionEvidence| {
+            ocr_region_device::device_ocr_region(map, region)
+        };
         let declaration = &prepared.declaration;
         if !declaration
             .page_ids
@@ -1741,8 +1905,9 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                     observer(&field.target_id, &evaluation)?;
                     match evaluation {
                         Ok(mut evaluated) => {
-                            result.region = Some(evaluated.region.clone());
-                            regions.insert(field.target_id.clone(), evaluated.region.clone());
+                            let region = device(&evaluated.region);
+                            result.region = Some(region.clone());
+                            regions.insert(field.target_id.clone(), region);
                             if lists_read {
                                 confidences.insert(field.id.as_str(), evaluated.confidence);
                             }
@@ -1844,14 +2009,15 @@ impl<'a> PostAdmissionOcrCollector<'a> {
                         }
                         Err(error) if error.code() == actingcommand_recognition_pack::RecognitionPackErrorCode::RegionUnresolved => {
                             result.reason = OcrFieldReason::RegionUnresolved;
-                            let region = error.region().ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code()))?.clone();
+                            let region = device(error.region().ok_or_else(|| ContainedTaskError::new(ExecutionKernelCode::ContainedTaskPostAdmissionOcrEvidenceMismatch.code()))?);
                             result.region = Some(region.clone());
                             regions.insert(field.target_id.clone(), region);
                         }
                         Err(error) => {
                             if let Some(region) = error.region() {
+                                let region = device(region);
                                 result.region = Some(region.clone());
-                                regions.insert(field.target_id.clone(),region.clone());
+                                regions.insert(field.target_id.clone(),region);
                             }
                             result.reason = OcrFieldReason::ProviderFailed;
                             let mut detail = error.to_string();
@@ -2408,6 +2574,31 @@ pub struct ResourceReadingValue {
     pub confidence_milli: u16,
 }
 
+impl ResourceReadingValue {
+    /// Workflow #506 S2, fix round 1 (ruling 5): the value and the expiry the fact record of this
+    /// reading holds when it is observed at `observed_at_unix_ms`: for a completion-time mark
+    /// (`timestamp_ms`, SCH-M CF-2) the capture time plus the countdown, in Unix ms, a
+    /// `timestamp_ms` value; for any other the integer itself; valid for the mark's `valid_for_ms`
+    /// after the capture. `None` for a value or a lifetime no fact record holds (an instant or an
+    /// expiry beyond `u64`, an integer beyond `i64`). The one conversion of a reading into a fact:
+    /// the runtime's record of it at the run's end and a loop round's entry for it both take it.
+    pub fn fact_value(
+        &self,
+        observed_at_unix_ms: u64,
+    ) -> Option<(actingcommand_contract::FactValue, u64)> {
+        use actingcommand_contract::FactValue;
+        let value = if self.declaration.value.is_timestamp() {
+            FactValue::TimestampMs(observed_at_unix_ms.checked_add(self.value.checked_mul(1_000)?)?)
+        } else {
+            FactValue::Integer(i64::try_from(self.value).ok()?)
+        };
+        Some((
+            value,
+            observed_at_unix_ms.checked_add(self.declaration.valid_for_ms)?,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ContainedTaskGuardOutcome {
@@ -2498,6 +2689,75 @@ pub enum ApplicationEffectSupport {
     Unsupported,
 }
 
+/// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): the key a `linear_steps` key
+/// step presses, the package's closed vocabulary of one word. The owner's ruling on board #463
+/// names the back key; the coordinator's: no other key and no text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKey {
+    /// `back`: the system back key.
+    Back,
+}
+
+impl StepKey {
+    /// Every key of the vocabulary.
+    pub const ALL: [Self; 1] = [Self::Back];
+
+    /// The word a package writes (`"key": {"key": "back"}`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Back => "back",
+        }
+    }
+
+    /// The key of the input request that presses it: Android's key code in decimal digits, the
+    /// form the Lab's `key back` sends (`KEYCODE_BACK`, 4) and MaaTouch's key command reads.
+    /// Workflow #463, the key train: the device layer's vocabulary decides the spelling, made here
+    /// from its one answer, the number [`actingcommand_device::DeviceKey::android_code`], so the
+    /// key a step sends is one its `DeviceKey::named` takes.
+    pub fn input_key(self) -> String {
+        self.device_key().android_code().to_string()
+    }
+
+    /// Workflow #463, the key train: the device layer's key this key is
+    /// ([`actingcommand_device::DeviceKey`]).
+    pub const fn device_key(self) -> actingcommand_device::DeviceKey {
+        match self {
+            Self::Back => actingcommand_device::DeviceKey::Back,
+        }
+    }
+
+    /// The key `word` names, when the vocabulary has it.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.as_str() == word)
+    }
+
+    /// The key `action` presses, when it presses one of the vocabulary's.
+    pub fn of_action(action: &InputAction) -> Option<Self> {
+        match action {
+            InputAction::Key { key } => Self::ALL.into_iter().find(|step| step.input_key() == *key),
+            _ => None,
+        }
+    }
+
+    /// The input action that presses it.
+    pub fn action(self) -> InputAction {
+        InputAction::Key {
+            key: self.input_key(),
+        }
+    }
+}
+
+/// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): whether the input of a run's
+/// instance sends a key step's key, as the instance's backends declare it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyInputSupport {
+    /// The input sends the key, or nothing the runtime knows says that it does not.
+    Supported,
+    /// The instance's capability table says its input does not implement keys (`input.key`).
+    Unsupported,
+}
+
 /// Workflow #373 NAV-6 (model M-373 v1.1 §6): what a runtime did with a frame that did not give
 /// the running package what it awaited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2507,6 +2767,23 @@ pub enum SharedInterruptVerdict {
     /// A shared interrupt page was handled and the run resumes: the package looks at a fresh
     /// frame, its wait budget paused for the time the handling took.
     Handled,
+}
+
+/// Workflow #463 U1, fix round 2 (rule 3), and Workflow #463 INT-1, fix round 1: what a runtime's
+/// shared interrupt pages say of a frame they only recognise, handling none
+/// ([`ContainedTaskRuntime::shared_interrupt_shown`]): a linear step's closing decision asks it.
+#[derive(Debug)]
+pub enum SharedInterruptShown<E> {
+    /// No shared interrupt page the running package does not declare itself is on the frame.
+    NotShown,
+    /// One or more are, none of them a page whose recognition alone ends the run: the decision's
+    /// verdict is `interrupt_shown`.
+    Shown,
+    /// The one page on the frame is a page whose recognition alone ends the run, with nothing
+    /// pressed and no layer run (Workflow #463 INT-1: an `end_run` entry that names no handler),
+    /// and this is that end, the one an offer of the frame ends the run with: the decision carries
+    /// it out as it is, never as a verdict and never as `check_failed`.
+    Ended(ContainedTaskRunError<E>),
 }
 
 /// Workflow #373 NAV-6: the frame a shared interrupt check looks at, and the package whose
@@ -2686,6 +2963,19 @@ pub trait ContainedTaskRuntime {
         ContainedTaskRuntimeErrorClass::Unknown
     }
 
+    /// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+    /// picture"): whether `error`, a failed [`Self::capture`], is a capture that saw no picture
+    /// this time: its backend refused the picture it took as no frame (an all-black picture),
+    /// nothing of it is unconfirmed and its session is kept. A wait for a page counts such a
+    /// capture, when the runtime also classifies it as nonfatal and it is its observation's first
+    /// (fix round 1, ruling 6), as a frame on which no awaited page passed and goes on in its own
+    /// window; every other capture failure, and every capture outside such a wait, ends the run as
+    /// before. A runtime whose captures never answer so
+    /// (offline simulation, fixtures) answers `false`.
+    fn capture_saw_no_picture(_error: &Self::Error) -> bool {
+        false
+    }
+
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error>;
 
     /// Workflow #392 DA-2a (model 392 v1.2 §4.1, §12.1 row DA-2a): the display declaration of the
@@ -2694,6 +2984,16 @@ pub trait ContainedTaskRuntime {
     /// adapter's frame gate under it. A runtime without a standard-pack root answers `None`; only
     /// the identity and a pure scale then map.
     fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {
+        None
+    }
+
+    /// Workflow #392 DA-2b-C1 fix round 1 (`contracts/display-adapter.md` section 11): the safe
+    /// area's insets the frame gate reads, under [`Self::display_layout`], for a frame whose
+    /// producer recorded no geometry (a frame read back from its picture). A Lab operation's
+    /// runtime answers the insets a run's frames of its instance take (an emulator that declares no
+    /// device model: 0). `None` by default: such a frame has none, and a declaration that measures
+    /// on the safe area refuses it (`safe_area_unavailable`).
+    fn read_back_safe_insets(&self) -> Option<actingcommand_contract::CaptureInsets> {
         None
     }
 
@@ -2774,6 +3074,15 @@ pub trait ContainedTaskRuntime {
         _action: ApplicationLifecycleAction,
     ) -> Result<ApplicationEffectSupport, Self::Error> {
         Ok(ApplicationEffectSupport::Unsupported)
+    }
+
+    /// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): whether this runtime's
+    /// instance sends `key`, asked once by a run of a package with a key step, after `RunStarted`
+    /// and before any capture, input or effect intent; `Unsupported` refuses the run there. The
+    /// host answers from the capability table the instance's backends declare (`input.key`); a
+    /// runtime without one (offline simulation, fixtures) answers `Supported`.
+    fn key_input_support(&mut self, _key: StepKey) -> Result<KeyInputSupport, Self::Error> {
+        Ok(KeyInputSupport::Supported)
     }
 
     /// Workflow #308: the instance fact snapshot and the evaluation instant of one select step.
@@ -2919,6 +3228,20 @@ pub trait ContainedTaskRuntime {
         )
     }
 
+    /// Workflow #503 LIST-B (`contracts/business-identity-consensus.md`, "A layout's pool"): the
+    /// template evaluations of the picture pool of the layout feature `feature` on one projection,
+    /// in aggregate: their time together, one evaluation of the run's timing. No row is written
+    /// for the templates that were evaluated (a failed one comes through
+    /// [`Self::record_candidate_evaluation`]). The default records nothing: a runtime without the
+    /// run's timing has nothing to add it to.
+    fn record_candidate_pool(
+        &mut self,
+        _feature: &str,
+        _timing: ContainedTaskEvaluationTiming,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// ACT-4 (Workflow #407, register §1.254): one evaluation of a target an operation's
     /// `expect_after` lists, on the frame it judges and with the time it took: the decision frame
     /// of the step's input before any frame after it is taken, or a frame right after its capture.
@@ -2969,6 +3292,20 @@ pub trait ContainedTaskRuntime {
         self.record_ocr_evaluation(target_id, result)
     }
 
+    /// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"):
+    /// one evaluation of a check of a reading mark's `when_seen`, recorded at the join, on the
+    /// frame handed to recognition at `captured_at`, before the mark's text's evaluation when the
+    /// mark read its text. A runtime that keeps the run's frames records it against that frame; a
+    /// package without the member records none.
+    fn record_reading_check(
+        &mut self,
+        _captured_at: SystemTime,
+        _target_id: &str,
+        _result: &actingcommand_recognition_pack::RecognitionPackResult<TargetEvaluation>,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Workflow #384 D2-S3: one adjustment amount's OCR evaluation, recorded at the join, on the
     /// frame its operation was confirmed on at `captured_at`. A runtime that keeps the run's
     /// frames records it against that frame.
@@ -3001,13 +3338,17 @@ pub trait ContainedTaskRuntime {
     /// Workflow #463 U1, fix round 2 (rule 3): whether `frame` shows one of the runtime's shared
     /// interrupt pages that the running package does not declare itself, recognised as
     /// [`Self::shared_interrupt`] recognises them, one or more, with nothing handled, pressed or
-    /// counted: a linear step's closing decision asks it and never presses. A runtime without
-    /// shared interrupt pages answers `false`.
+    /// counted: a linear step's closing decision asks it and never presses. Workflow #463 INT-1,
+    /// fix round 1: where the one page shown is a page whose recognition alone ends the run (no
+    /// package handles it), the answer is that end ([`SharedInterruptShown::Ended`]), the one an
+    /// offer of the frame would end the run with, and the decision carries it out; an error of the
+    /// check itself stays an error. A runtime without shared interrupt pages answers
+    /// [`SharedInterruptShown::NotShown`].
     fn shared_interrupt_shown(
         &mut self,
         _frame: SharedInterruptFrame<'_>,
-    ) -> Result<bool, ContainedTaskRunError<Self::Error>> {
-        Ok(false)
+    ) -> Result<SharedInterruptShown<Self::Error>, ContainedTaskRunError<Self::Error>> {
+        Ok(SharedInterruptShown::NotShown)
     }
 
     /// Workflow #463 U1, fix round 2 (rule 5): whether the run is one the runtime started itself
@@ -3015,6 +3356,16 @@ pub trait ContainedTaskRuntime {
     /// never recorded. A runtime that starts no run of its own answers `false`.
     fn host_started_run(&self) -> bool {
         false
+    }
+
+    /// Workflow #463 U1b (`contracts/linear-steps.md`, "A screen the package never recorded"):
+    /// the code a linear step's closing decision ends the run with when it finds a screen the
+    /// package never recorded, read once at the run's start as [`Self::host_started_run`] is. The
+    /// runtime decides it (a scheduled run past its package's break-in ends with
+    /// `page_confirmation_failed`); the decision itself does not change. A runtime that keeps no
+    /// break-in answers [`UnrecordedScreenEnd::Dedicated`].
+    fn unrecorded_screen_end(&self) -> UnrecordedScreenEnd {
+        UnrecordedScreenEnd::Dedicated
     }
 
     /// Workflow #463 U1, fix round 2 (rule 6): the runtime-clock time the run has left before the
@@ -3029,7 +3380,9 @@ pub trait ContainedTaskRuntime {
     /// failure of its own bookkeeping (a record it could not write), the failure that ends the
     /// runtime's work wherever it meets it. A linear step's closing decision passes only such a
     /// failure on; any other error of its capture, recognition or evaluation ends it with no
-    /// classification. A runtime that does not tell its failures apart answers `true`.
+    /// classification (Workflow #463 INT-1, fix round 1: the end of the run the shared interrupt
+    /// pages answer, [`SharedInterruptShown::Ended`], is no error of the decision and passes as
+    /// it is). A runtime that does not tell its failures apart answers `true`.
     fn is_bookkeeping_failure(_error: &Self::Error) -> bool {
         true
     }
@@ -3041,6 +3394,71 @@ pub trait ContainedTaskRuntime {
     fn standard_pack_table(&mut self, _path: &str) -> Option<Arc<LoadedTable>> {
         None
     }
+
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): whether the run is a
+    /// policy dispatch's, read once by a run of a package with a loop, before its first capture,
+    /// to choose its rounds in effect. A policy dispatch's rounds come from what the dispatch
+    /// carries; a run without one (a direct run, a Lab run, a trial) makes the rounds its package
+    /// asks for. A runtime that dispatches nothing (offline simulation, fixtures) answers `false`.
+    fn policy_dispatch(&self) -> bool {
+        false
+    }
+
+    /// Workflow #506 S1: a linear loop ended (`contained_task_loop_condition_not_met`,
+    /// `contained_task_loop_rounds_reached` or `contained_task_loop_time_short`, `outcome`), on the
+    /// frame the run captured last, the one the end was decided on. A runtime writes it into the
+    /// run's diagnostics; the default records nothing.
+    fn record_loop_exit(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #506 S2, fix round 1 (ruling 2; `contracts/linear-steps.md`, "What a round
+    /// reads"): the readings a round of a linear loop that declares `reads` judged on the frame the
+    /// run captured last, the one its opening select's layout is projected on
+    /// (`contained_task_loop_round_read`, `outcome`), before that select decides and so before the
+    /// round's first input. A runtime writes it into the run's diagnostics as it writes a loop's
+    /// end ([`Self::record_loop_exit`]); the default records nothing.
+    fn record_loop_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a round of a step plan's
+    /// `again` came back to its page (`contained_task_again_round_not_taken`, `outcome`), on the
+    /// frame the run captured last, the one that page passed on, and the run goes through the
+    /// block again. A runtime writes it into the run's diagnostics as it writes a loop's end
+    /// ([`Self::record_loop_exit`]); the default records nothing.
+    fn record_again_round(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #482 K1-S1 (`contracts/selection-graph.md`, "Passing over a name out of the
+    /// dictionary"): what a select step that declares `others: pass_over` passed over
+    /// (`selection_passed_over`, `outcome`), once its decision is recorded, on the frame the run
+    /// captured last. A runtime writes it into the run's diagnostics as it writes a loop's round
+    /// ([`Self::record_loop_round`]); the default records nothing.
+    fn record_select_passed_over(&mut self, _outcome: Outcome) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Workflow #482 6b (`contracts/resource-readings.md`, "List readings", "A list that must be
+    /// read whole"): asked once a `read_list` step's `ListReading` record carried its list whole (and,
+    /// READ-LOUD, a field list's), the miss this runtime found of that list itself and for which
+    /// it keeps nothing for the run's end (`list_bytes_exceeded`: only the runtime that writes the
+    /// list's record measures it), `None` when it keeps the list. The default keeps every list.
+    fn list_reading_unkept(&mut self) -> Option<ListReadingMiss> {
+        None
+    }
+}
+
+/// Workflow #463 U1b: which code a linear step's closing decision ends the run with when it finds
+/// a screen the package never recorded ([`ContainedTaskRuntime::unrecorded_screen_end`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnrecordedScreenEnd {
+    /// `contained_task_linear_unrecorded_screen` (Workflow #463 U1).
+    Dedicated,
+    /// `page_confirmation_failed`, with the detail, the values and the timing that code has for
+    /// the same end.
+    PageConfirmation,
 }
 
 /// Test plan E-3 (EXEC-I3): the time since `started` on the runtime's clock
@@ -3109,6 +3527,20 @@ enum EntryFrame {
     Unmatched(Scene),
 }
 
+/// LADDER-ANY (the coordinator's ruling of 12-10): what a run of a package that the host starts
+/// itself ([`PreparedContainedTask::run_host_package`]) recognises its entry by, as
+/// [`PreparedContainedTask::entry_pages_on_frame`] compares one frame with it.
+enum EntryRecognition {
+    /// The pages its entry lists ([`PreparedContainedTask::navigation_entry_pages`]): a frame
+    /// shows those of them it matches.
+    Listed(Vec<String>),
+    /// Every page of a page-graph package whose `entry_page` is `any` and whose run looks before it
+    /// acts: its first wait for any page of the package (`capture_until_page`) evaluates them all
+    /// in one scene evaluation, and a frame shows the one page it matches; more than one matched
+    /// page is that wait's `contained_task_recognition_conflict`.
+    AnyPage,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainedTaskOutcome {
     pub outcome: TaskOutcome,
@@ -3148,6 +3580,28 @@ pub struct SinglePointClick {
     pub width: i32,
     pub height: i32,
 }
+
+/// Workflow #482 SC: an operation's scan (a select step's or a list reading's) whose advance
+/// declares a largest step beyond the window of its step ([`overlap_window`];
+/// [`PreparedContainedTask::scan_steps_beyond_overlap`]): the operation and by how many pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanStepBeyondOverlap {
+    pub operation_id: String,
+    pub beyond_px: i64,
+}
+
+/// What `package check` reads of an admitted package
+/// ([`PreparedContainedTask::describe_path_with_single_point_clicks`]): its description, the clicks
+/// of one point, the loading set, (Workflow #482 SC) the scans whose step exceeds its window and
+/// (Workflow #392 V5b) how far its template variants cover its templates, `None` for a package
+/// without variants.
+pub type PackageCheckReading = (
+    crate::TaskPackageDescriptor,
+    Vec<SinglePointClick>,
+    Option<crate::PackageLoadingSet>,
+    Vec<ScanStepBeyondOverlap>,
+    Option<actingcommand_pack_containment::TemplateVariantCoverage>,
+);
 
 pub struct PreparedContainedTask {
     control: TaskControl,
@@ -3227,28 +3681,28 @@ impl PreparedContainedTask {
 
     /// Workflow #411 B34: [`Self::describe_path`]'s admission, returning also the clicks whose
     /// declared box is one point ([`Self::single_point_clicks`]), which `package check` warns
-    /// on, and (Workflow #407 LOAD-2) the loading set it answers ([`Self::loading_set`]). The
-    /// verdict is `describe_path`'s.
+    /// on, (Workflow #407 LOAD-2) the loading set it answers ([`Self::loading_set`]) and
+    /// (Workflow #482 SC) the scans whose step exceeds its window
+    /// ([`Self::scan_steps_beyond_overlap`]), which it warns on too. Workflow #392 V5b: and how far
+    /// the package's template variants cover its templates
+    /// (`LoadedBundle::template_variant_coverage`), which it answers. The verdict is
+    /// `describe_path`'s.
     pub fn describe_path_with_single_point_clicks(
         instance_label: &str,
         locator: &std::path::Path,
         deadline: std::time::Instant,
-    ) -> Result<
-        (
-            crate::TaskPackageDescriptor,
-            Vec<SinglePointClick>,
-            Option<crate::PackageLoadingSet>,
-        ),
-        ContainedTaskError,
-    > {
+    ) -> Result<PackageCheckReading, ContainedTaskError> {
         let bundle =
             ExternallyVerifiedBundle::load_metadata_path(instance_label, locator, deadline)
                 .map_err(contained_task_admission_error)?;
+        let template_variants = bundle.loaded_bundle().template_variant_coverage();
         let prepared = Self::from_bundle(bundle)?;
         Ok((
             prepared.package_descriptor(),
             prepared.single_point_clicks(),
             prepared.loading_set(),
+            prepared.scan_steps_beyond_overlap(),
+            template_variants,
         ))
     }
 
@@ -3286,23 +3740,26 @@ impl PreparedContainedTask {
     }
 
     /// Workflow #385 MEM-1 (ADD §1.6, register P8): `load_path`, with the bytes the admitted
-    /// package holds in memory (its entries as they were read).
+    /// package holds in memory (its entries as they were read). Workflow #463 CH-1 (register
+    /// §1.455): and the content hash its admission measured once on the bytes it read, by
+    /// containment's one measure (`Containment::load_path_measured`), which the run's admission
+    /// record carries; it is compared with nothing. The Runtime's runs admit their package so.
     pub fn load_path_with_resident_bytes(
         instance_label: &str,
         locator: &std::path::Path,
         vision_provider: Option<Arc<dyn VisionProvider>>,
         deadline: std::time::Instant,
-    ) -> Result<(Self, u64), ContainedTaskError> {
-        let bundle = ExternallyVerifiedBundle::load_path(
+    ) -> Result<(Self, u64, Option<String>), ContainedTaskError> {
+        let bundle = ExternallyVerifiedBundle::load_path_measured(
             instance_label,
             locator,
-            false,
             vision_provider,
             deadline,
         )
         .map_err(contained_task_admission_error)?;
         let resident_bytes = bundle.loaded_bundle().resident_bytes();
-        Ok((Self::from_bundle(bundle)?, resident_bytes))
+        let content_hash = bundle.loaded_bundle().content_hash().map(str::to_owned);
+        Ok((Self::from_bundle(bundle)?, resident_bytes, content_hash))
     }
 
     /// Workflow #336: `load_path` for a content table already in memory.
@@ -3600,7 +4057,10 @@ impl PreparedContainedTask {
     /// Workflow #384 D2-S2 (model §3.2, qualifications 1-3): the first declaration that keeps
     /// the package from being a recognition maintenance package, or `None`. A reader only
     /// navigates and reads: it is no `recognize_only` package, declares no stability
-    /// termination and no designated operation, and carries at least one reading mark.
+    /// termination and no designated operation, and carries at least one reading mark. Workflow
+    /// #455 TK-1 (register §1.532): last, it declares no variable only a rule gives
+    /// (`rule_given_variable`): a fact refresh runs it with no rule, so such a variable could never
+    /// be given its value, and it has no default.
     pub fn recognition_incompatibility(&self) -> Option<actingcommand_contract::ReaderProblem> {
         use actingcommand_contract::ReaderProblem;
         if self.control.execution_mode == "recognize_only" {
@@ -3617,6 +4077,19 @@ impl PreparedContainedTask {
             Some(ReaderProblem::DesignatedOperation)
         } else if self.program.resource_readings.is_none() {
             Some(ReaderProblem::NoMarks)
+        } else if self
+            .control
+            .variables
+            .iter()
+            .any(actingcommand_contract::PackageVariable::rule_given)
+        {
+            Some(ReaderProblem::RuleGivenVariable)
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1: a reader only navigates and reads; a loop buys round after round.
+            Some(ReaderProblem::LinearLoop)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does it go through a block of its steps again.
+            Some(ReaderProblem::LinearAgain)
         } else {
             None
         }
@@ -3653,6 +4126,16 @@ impl PreparedContainedTask {
         } else if self.program.declares_list_readings() {
             // Workflow #428 S168-4: a list reading is refused as readings are.
             Some(list_reading::READ_LIST_MEMBER)
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1: a host-scheduled run buys nothing.
+            Some(linear_loop::LINEAR_LOOP)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does it go through a block of its steps again.
+            Some(linear_again::LINEAR_AGAIN)
+        } else if self.presses_maximum() {
+            // Workflow #506 S4, fix round 1: nor does it press a dialog's maximum. It is no policy
+            // dispatch, so its rounds' source would read `requested` and the press would be made.
+            Some(linear::PRESSES_MAXIMUM)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program
@@ -3694,6 +4177,39 @@ impl PreparedContainedTask {
                     y: click.y?,
                     width,
                     height,
+                })
+            })
+            .collect()
+    }
+
+    /// Workflow #482 SC: the operations whose scan (a select step's or a list reading's) declares
+    /// an advance whose largest step exceeds the window of its step ([`overlap_window`]), from the
+    /// declaration alone, in declaration order. Admission does not judge it; `package check` warns
+    /// on each.
+    pub fn scan_steps_beyond_overlap(&self) -> Vec<ScanStepBeyondOverlap> {
+        self.program
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                let (layout_id, scan) = match (
+                    operation.prepared_select.as_deref(),
+                    operation.prepared_list.as_deref(),
+                ) {
+                    (Some(select), _) => (select.layout_id(), select.scan()?),
+                    (None, Some(list)) => (list.layout_id(), list.scan()),
+                    (None, None) => return None,
+                };
+                let instance = self.evaluator.candidate_layout(layout_id)?.instance_rect?;
+                let card = actingcommand_contract::CandidateRect {
+                    x: instance.x,
+                    y: instance.y,
+                    width: instance.width,
+                    height: instance.height,
+                };
+                let beyond_px = scan.step_beyond_overlap(card)?;
+                Some(ScanStepBeyondOverlap {
+                    operation_id: operation.id.clone(),
+                    beyond_px,
                 })
             })
             .collect()
@@ -3766,6 +4282,12 @@ impl PreparedContainedTask {
     /// operation (`scheduling_outcome_incompatibility`).
     pub fn is_entry_recovery_compatible(&self) -> bool {
         self.scheduling_outcome_incompatibility().is_none()
+            // Workflow #506 S1: nor is a package with a loop.
+            && self.program.linear_loop.is_none()
+            // LINEAR-AGAIN: nor one with `again`.
+            && self.program.again.is_none()
+            // Workflow #506 S4, fix round 1: nor one that presses a dialog's maximum.
+            && !self.presses_maximum()
             && self.control.stability_termination.is_none()
             && self.post_admission_ocr.is_none()
             && self.post_admission_fields.is_none()
@@ -3902,7 +4424,12 @@ impl PreparedContainedTask {
                     self.control.execution_mode != linear::LINEAR_STEPS
                         || operation.application.is_none()
                 })
-                .any(|operation| operation.click.is_some() || operation.select.is_some());
+                // Workflow #463 KP-1: a key step sends an input too.
+                .any(|operation| {
+                    operation.click.is_some()
+                        || operation.select.is_some()
+                        || operation.key.is_some()
+                });
         (capture, input)
     }
 
@@ -3949,9 +4476,32 @@ impl PreparedContainedTask {
             Some("stability_termination")
         } else if self.post_admission_ocr.is_some() || self.post_admission_fields.is_some() {
             Some("post_admission_ocr")
+        } else if self.program.linear_loop.is_some() {
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a loop buys round
+            // after round; a layer runs to its dependent package's entry and nothing more.
+            Some(linear_loop::LINEAR_LOOP)
+        } else if self.program.again.is_some() {
+            // LINEAR-AGAIN: nor does a layer go through a block of its steps again.
+            Some(linear_again::LINEAR_AGAIN)
+        } else if self.presses_maximum() {
+            // Workflow #506 S4, fix round 1 (`contracts/linear-steps.md`, "The maximum"): a layer
+            // runs to its dependent package's entry and spends nothing; the refusal before the
+            // run's first capture asks the run's own package only.
+            Some(linear::PRESSES_MAXIMUM)
         } else {
             self.scheduling_outcome_incompatibility()
         }
+    }
+
+    /// Workflow #506 S4, fix round 1: whether the task's step plan holds a press of a dialog's
+    /// maximum (`"presses": {"maximum": true}`).
+    fn presses_maximum(&self) -> bool {
+        self.program.operations.iter().any(|operation| {
+            operation
+                .presses
+                .as_ref()
+                .is_some_and(linear::TaskPresses::asks_maximum)
+        })
     }
 
     /// #433 RH-1 (board #433 A2, register §1.269): the one rule an entry layer's
@@ -4031,7 +4581,25 @@ impl PreparedContainedTask {
         if self.control.execution_mode == "recognize_only" || self.program.operations.is_empty() {
             0
         } else {
-            self.control.max_steps.unwrap_or(DEFAULT_MAX_STEPS)
+            // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a step plan with a
+            // loop dispatches its body again in each round after the first, at most the bound its
+            // admission held to 1000; every other package its declared `max_steps`.
+            // LINEAR-AGAIN: and a step plan with `again` its block again in each round after the
+            // first, at most the bound its admission held to 1000 too (admission refuses a plan
+            // that declares both).
+            let declared = self.control.max_steps.unwrap_or(DEFAULT_MAX_STEPS);
+            self.program
+                .linear_loop
+                .as_ref()
+                .and_then(|linear_loop| linear_loop.step_bound(&self.program.operations))
+                .or_else(|| {
+                    self.program
+                        .again
+                        .as_ref()
+                        .and_then(|again| again.step_bound(&self.program.operations))
+                })
+                .and_then(|bound| u32::try_from(bound).ok())
+                .unwrap_or(declared)
         }
     }
 
@@ -4155,13 +4723,21 @@ impl PreparedContainedTask {
                 ended: capture_ended,
                 succeeded: matched.is_ok(),
             });
-            let scene = match matched? {
-                EntryFrame::Matched(page) => return Ok(Some(page)),
-                EntryFrame::Unmatched(scene) => scene,
+            // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
+            // picture"): a capture that saw no picture (an all-black picture its backend refused
+            // as no frame) is a frame on which no page of the entry matched, with no scene to
+            // offer. Fix round 1 (ruling 6): the entry frame's own capture only.
+            let scene = match matched {
+                Ok(EntryFrame::Matched(page)) => return Ok(Some(page)),
+                Ok(EntryFrame::Unmatched(scene)) => Some(scene),
+                Err(observation) if observation.no_picture => None,
+                Err(observation) => return Err(observation.into()),
             };
             let mut elapsed = budget_elapsed_since(runtime, pace, started);
             if elapsed >= budget {
-                if self.offer_shared_interrupt(runtime, &scene)?.is_some() {
+                if let Some(scene) = &scene
+                    && self.offer_shared_interrupt(runtime, scene)?.is_some()
+                {
                     started = budget_now(runtime, pace);
                     timing = window(started, pace);
                     continue;
@@ -4367,9 +4943,14 @@ impl PreparedContainedTask {
                         unmatched: None,
                     });
                 }
-                Ok(EntryFrame::Unmatched(scene)) => scene,
-                Err(failure) => {
-                    retries.retry(runtime, failure, budget)?;
+                Ok(EntryFrame::Unmatched(scene)) => Some(scene),
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): a capture that saw no picture (an all-black picture its backend
+                // refused as no frame) is a frame on which no page of the entry matched, with no
+                // scene to offer. Fix round 1 (ruling 6): the observation's first capture only.
+                Err(observation) if observation.no_picture => None,
+                Err(observation) => {
+                    retries.retry(runtime, observation.into(), budget)?;
                     started = budget_now(runtime, pace);
                     window_started = budget_observation_now(runtime, pace);
                     timing = ContainedTaskTimingContext::new(
@@ -4383,7 +4964,11 @@ impl PreparedContainedTask {
             };
             // Workflow #373 NAV-6 (§6.2): the wait's budget is paused while a shared interrupt
             // page is handled.
-            if let Some(paused) = self.offer_shared_interrupt(runtime, &scene)? {
+            let paused = match &scene {
+                Some(scene) => self.offer_shared_interrupt(runtime, scene)?,
+                None => None,
+            };
+            if let Some(paused) = paused {
                 let paused = pace.budget_span(paused);
                 started += paused;
                 window_started += paused;
@@ -4461,41 +5046,58 @@ impl PreparedContainedTask {
         timing: ContainedTaskTimingContext,
     ) -> Result<EntryFrame, ContainedTaskRunError<R::Error>> {
         self.recognize_entry_pages_frame(runtime, &[page], timing)
+            .map_err(ContainedTaskRunError::from)
     }
 
     /// One entry frame evaluated against the required entry pages only (Workflow #373 NAV-3b):
     /// the one page that matched, the frame's scene when none did (Workflow #373 NAV-6), and
     /// `contained_task_recognition_conflict` when more than one did. A single page keeps the
-    /// single-page evaluation.
+    /// single-page evaluation. Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 6 of
+    /// 12-05): one observation, its failure marked when its first capture saw no picture
+    /// ([`FirstCapture`]).
     fn recognize_entry_pages_frame<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         pages: &[&str],
         timing: ContainedTaskTimingContext,
-    ) -> Result<EntryFrame, ContainedTaskRunError<R::Error>> {
+    ) -> Result<EntryFrame, ObservationFailure<R::Error>> {
         if !self.evaluator.pack().target_consensus.is_empty() {
             return self
-                .capture_frame_scene(
+                .capture_frame_gated(
                     runtime,
                     None,
                     None,
                     timing,
                     Some(PageCandidates::Exclusive(pages)),
                     Some(timing.deadline()),
+                    None,
+                    None,
                 )
                 .map(|observation| match observation {
                     Ok(observation) => EntryFrame::Matched(observation.page_label),
                     Err(scene) => EntryFrame::Unmatched(scene),
                 });
         }
-        let frame = runtime
-            .capture()
-            .map_err(ContainedTaskRunError::operation::<R>)?;
+        let mut first = FirstCapture::default();
+        let recognized = self.recognize_entry_single_frame(runtime, pages, &mut first);
+        recognized.map_err(|failure| first.failed(failure))
+    }
+
+    /// [`Self::recognize_entry_pages_frame`] of a pack without target consensus: one frame, its
+    /// capture made through `first`.
+    fn recognize_entry_single_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        pages: &[&str],
+        first: &mut FirstCapture,
+    ) -> Result<EntryFrame, ContainedTaskRunError<R::Error>> {
+        let frame = first.capture(runtime)?;
         self.note_capture(frame.captured_at);
-        let scale = self
-            .control
-            .resolution
-            .validate_frame(&frame, runtime.display_layout())?;
+        let scale = self.control.resolution.validate_frame_with(
+            &frame,
+            runtime.display_layout(),
+            runtime.read_back_safe_insets(),
+        )?;
         runtime
             .record(ContainedTaskTrace::CaptureCompleted {
                 width: frame.width,
@@ -4548,7 +5150,10 @@ impl PreparedContainedTask {
                 .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         let matched = evaluation.matched;
-        let targets = scale.device_targets(recognized_targets(&self.evaluator, &evaluation)?)?;
+        // Workflow #392 DA-2b-A: a declared region of the evidence is the one the scene was read
+        // at, placed by its layout under a translation.
+        let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
+        let targets = scale.device_targets(recognized_targets(&placed, &evaluation)?)?;
         let candidate_scores =
             recognition_candidate_scores(std::slice::from_ref(&evaluation), &candidate_pages);
         runtime
@@ -4622,8 +5227,10 @@ impl PreparedContainedTask {
             .into());
         }
         let page = matched_pages.into_iter().next();
+        // Workflow #392 DA-2b-A: declared regions as the scene was read at them.
+        let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
         let targets = scale.device_targets(recognized_page_targets(
-            &self.evaluator,
+            &placed,
             &evaluations,
             page.as_deref(),
             &candidate_pages,
@@ -4669,11 +5276,13 @@ impl PreparedContainedTask {
     /// interrupt pages that this package does not declare itself, offered as
     /// [`Self::offer_shared_interrupt`] offers it, but only recognised
     /// ([`ContainedTaskRuntime::shared_interrupt_shown`]): nothing is handled or pressed.
+    /// Workflow #463 INT-1, fix round 1: or the end of the run the one page shown gives by its
+    /// recognition alone ([`SharedInterruptShown::Ended`]).
     fn shown_shared_interrupt<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         scene: &Scene,
-    ) -> Result<bool, ContainedTaskRunError<R::Error>> {
+    ) -> Result<SharedInterruptShown<R::Error>, ContainedTaskRunError<R::Error>> {
         let own_pages = self.detector.page_ids().collect::<Vec<_>>();
         runtime.shared_interrupt_shown(SharedInterruptFrame {
             scene,
@@ -4715,26 +5324,71 @@ impl PreparedContainedTask {
             .collect())
     }
 
-    /// #411 A56 (P10): the pages of this package's entry ([`Self::navigation_entry_pages`]: its
+    /// #411 A56 (P10): the pages a run of this package that the host starts itself recognises at
+    /// its entry that `frame` shows: the pages of its entry ([`Self::navigation_entry_pages`]: its
     /// declared `entry_page`, one page or an entry page set, or a `linear_steps` package's first
-    /// step page) that `frame` shows. The frame goes through the display adapter's frame gate
-    /// under the game's declaration `layout` (`None` without one), as every frame the kernel
-    /// recognises, and the entry pages are evaluated on its scale frame in one scene evaluation
-    /// ([`Self::matching_pages_on_scene`]). Empty, the frame untouched, for a package whose entry
-    /// lists no page (an application entry, `any`, or no `entry_page`). A frame the gate refuses,
-    /// or an evaluation error, is its refusal.
+    /// step page) it matches; LADDER-ANY (the coordinator's ruling of 12-10): for a page-graph
+    /// package whose `entry_page` is `any` and whose run looks before it acts, the one page of the
+    /// package it matches, as that run's first wait for any page of the package recognises it
+    /// (every page of the package, in one scene evaluation; more than one matched page is that
+    /// wait's `contained_task_recognition_conflict`). The frame goes through the display adapter's
+    /// frame gate under the game's declaration `layout` (`None` without one), as every frame the
+    /// kernel recognises, and the pages are evaluated on its scale frame in one scene evaluation
+    /// ([`Self::matching_pages_on_scene`]). Empty, the frame untouched, for a package whose run
+    /// recognises no page before it acts or has no entry to recognise
+    /// ([`Self::recognises_entry_on_frame`]). A frame the gate refuses, or an evaluation error, is
+    /// its refusal.
     pub fn entry_pages_on_frame(
         &self,
         frame: &Frame,
         layout: Option<&StandardPackDisplayLayout>,
     ) -> Result<Vec<String>, ContainedTaskError> {
-        let Some(entry) = self.navigation_entry_pages() else {
+        let Some(entry) = self.entry_recognition() else {
             return Ok(Vec::new());
         };
         let scale = self.control.resolution.validate_frame(frame, layout)?;
         let scene = scale.scene()?;
-        let pages = entry.iter().map(String::as_str).collect::<Vec<_>>();
-        self.matching_pages_on_scene(&scene, &pages)
+        match entry {
+            EntryRecognition::Listed(pages) => {
+                let pages = pages.iter().map(String::as_str).collect::<Vec<_>>();
+                self.matching_pages_on_scene(&scene, &pages)
+            }
+            EntryRecognition::AnyPage => {
+                let matched = self.matching_pages_on_scene(&scene, &self.page_ids())?;
+                if matched.len() > 1 {
+                    return Err(ContainedTaskError::with_detail(
+                        ExecutionKernelCode::ContainedTaskRecognitionConflict.code(),
+                        matched.join(","),
+                    ));
+                }
+                Ok(matched)
+            }
+        }
+    }
+
+    /// LADDER-ANY (the coordinator's ruling of 12-10): whether [`Self::entry_pages_on_frame`]
+    /// compares a frame with this package at all: its entry lists a page, or it is a page-graph
+    /// package whose `entry_page` is `any` and whose run, started by the host, looks before it
+    /// acts. `false` for a package whose run acts before it looks (a `linear_steps` package whose
+    /// first step starts from `any`, a page-graph application entry, R24) and for a page-graph
+    /// package without `entry_page`.
+    pub fn recognises_entry_on_frame(&self) -> bool {
+        self.entry_recognition().is_some()
+    }
+
+    /// LADDER-ANY: what a run of this package that the host starts itself
+    /// ([`Self::run_host_package`]) recognises its entry by. A page-graph package whose
+    /// `entry_page` is `any` first waits for any page of the package (`capture_until_page`), unless
+    /// its first operation is a `from: "any"` application effect, which such a run takes before
+    /// any capture ([`Self::has_graph_application_entry`]).
+    fn entry_recognition(&self) -> Option<EntryRecognition> {
+        if let Some(pages) = self.navigation_entry_pages() {
+            return Some(EntryRecognition::Listed(pages));
+        }
+        (self.control.execution_mode != linear::LINEAR_STEPS
+            && self.has_application_entry()
+            && !self.has_graph_application_entry())
+        .then_some(EntryRecognition::AnyPage)
     }
 
     /// Workflow #373 NAV-5 (M-373 §5.2 item 1, §5.3 item 4): one new frame for a locate or a
@@ -4774,10 +5428,11 @@ impl PreparedContainedTask {
         let frame = runtime
             .capture()
             .map_err(ContainedTaskRunError::operation::<R>)?;
-        let scale = self
-            .control
-            .resolution
-            .validate_frame(&frame, runtime.display_layout())?;
+        let scale = self.control.resolution.validate_frame_with(
+            &frame,
+            runtime.display_layout(),
+            runtime.read_back_safe_insets(),
+        )?;
         runtime
             .record(ContainedTaskTrace::CaptureCompleted {
                 width: frame.width,
@@ -4856,6 +5511,55 @@ impl PreparedContainedTask {
 
     pub const fn task_count(&self) -> usize {
         self.task_count
+    }
+
+    /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the same task judging
+    /// every template comparison of its runs and its page reads under `allowance`, the template
+    /// allowance of the instance it is prepared for: its pages' targets (required and forbidden
+    /// alike), its checks, its guards, its waits and its scans' layouts, through its one
+    /// evaluator. The runtime that prepares the task for an instance sets it once, before the
+    /// task runs; [`TemplateAllowance::NONE`] judges as before, bit for bit.
+    pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
+        self.evaluator = self.evaluator.with_template_allowance(allowance);
+        self
+    }
+
+    /// #479 TPL-ALLOW: the template allowance this task judges under.
+    pub fn template_allowance(&self) -> TemplateAllowance {
+        self.evaluator.template_allowance()
+    }
+
+    /// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the same task
+    /// reading its templates for the instance it is prepared for, which names `variants` in order:
+    /// each template from the first variant of the package that holds an image of it, else from
+    /// its own path, through its one evaluator (its pages, checks, guards, waits and scans'
+    /// layouts alike). The runtime that prepares the task for an instance sets them once, before the
+    /// task runs; with none it reads as before, byte for byte.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        self.evaluator = self.evaluator.with_template_variants(variants);
+        self
+    }
+
+    /// Workflow #392 DA-V: the variant the template target `target_id` of this task's package is
+    /// read from; `None` for one read at its own path.
+    pub fn template_variant(&self, target_id: &str) -> Option<&str> {
+        self.evaluator.template_variant(target_id)
+    }
+
+    /// Workflow #392 RM-1 (`contracts/runtime-config.md`, "A second comparison on a resampled
+    /// frame"): the same task with the second comparison on a frame the gate resampled on
+    /// (`true`, the evaluator's default) or off, through its one evaluator
+    /// (`RecognitionEvaluator::with_smoothed_retry`). The runtime that prepares the task sets it
+    /// from the configuration in effect, before the task runs; off, it judges as before, byte for
+    /// byte.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.evaluator = self.evaluator.with_smoothed_retry(enabled);
+        self
+    }
+
+    /// Workflow #392 RM-1: whether this task compares a second time on a resampled frame.
+    pub fn smoothed_retry(&self) -> bool {
+        self.evaluator.smoothed_retry()
     }
 
     pub fn run<R: ContainedTaskRuntime>(
@@ -5138,6 +5842,13 @@ impl PreparedContainedTask {
             let plan = self
                 .program
                 .validate_linear(&self.control, &self.detector)?;
+            // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key the instance's
+            // input cannot send refuses the run here, before any capture, input or effect intent.
+            self.refuse_unsendable_key(runtime, &plan)?;
+            // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a press of a dialog's
+            // maximum in a run whose spending something may bound refuses the run here, before any
+            // capture, input or effect intent.
+            self.refuse_maximum_press(runtime)?;
             return self.run_linear_steps(
                 runtime,
                 ocr_collector,
@@ -5155,7 +5866,11 @@ impl PreparedContainedTask {
                     own_task_run: entry == ContainedTaskEntry::Ordinary
                         && options.application_entry == ApplicationEntryRun::AfterInitialFrame
                         && !runtime.host_started_run(),
+                    // Workflow #463 U1b: the code an unrecorded verdict ends with, as the
+                    // runtime tells it.
+                    unrecorded_end: runtime.unrecorded_screen_end(),
                     restart_segment: false,
+                    after_application: false,
                 },
             );
         }
@@ -5715,6 +6430,9 @@ impl PreparedContainedTask {
                                 pacing,
                                 ExecutionKernelLocation::ObservationBeforeInput,
                             );
+                            // One seed per step start: the attempt's first draw asks for it, a
+                            // draw made again after a sampling timeout below takes that draw.
+                            let mut step_draw = StepDraw::default();
                             let (guard, action, sampling, input_context, rechecked) = loop {
                                 let observed = observation.as_ref().ok_or_else(|| {
                                     ContainedTaskError::new(
@@ -5728,13 +6446,15 @@ impl PreparedContainedTask {
                                 // confirms it on a fresh frame, whose input context then binds
                                 // the tap; a click is guarded on the step's own frame.
                                 let pre_input = if operation.select.is_some() {
+                                    // Workflow #506 S2: a page graph has no loop, so no round's
+                                    // readings.
                                     match self.select_attempt(
                                         runtime,
                                         operation,
                                         observed,
-                                        step_index,
-                                        step_timing,
+                                        (step_index, step_timing),
                                         (&retries, step_timeout),
+                                        None,
                                     ) {
                                         Ok(selection::SelectAttempt::Selected(selected)) => {
                                             Ok((selected.guard.clone(), None, Some(*selected)))
@@ -5744,6 +6464,7 @@ impl PreparedContainedTask {
                                         Ok(selection::SelectAttempt::Empty {
                                             outcome_key,
                                             page_label,
+                                            ..
                                         }) => {
                                             return self.finish_keyed_end(
                                                 runtime,
@@ -5920,13 +6641,14 @@ impl PreparedContainedTask {
                                     };
                                 // Workflow #308 SEL-L4b: a scan select drew the step's seed for
                                 // its moves; its tap reuses it. Workflow #406 T12: with the touch
-                                // keys the scan was handed.
+                                // keys the scan was handed. Every other tap draws this start's
+                                // one draw.
                                 let draw = match selected
                                     .as_ref()
                                     .and_then(|selected| selected.draw)
                                 {
                                     Some(draw) => draw,
-                                    None => step_point_draw(runtime, step_index, &operation_id)?,
+                                    None => step_draw.draw(runtime, step_index, &operation_id)?,
                                 };
                                 let (action, sampling, input_context) = match selected {
                                     Some(selected) => {
@@ -5948,13 +6670,16 @@ impl PreparedContainedTask {
                                                     .code(),
                                             )
                                         })?;
-                                        let (action, sampling) = click.draw_input::<R::Error>(
+                                        let frame = rechecked.as_ref().unwrap_or(observed);
+                                        // Workflow #392 DA-2b-B: a target found on a translated
+                                        // frame goes back to its base box first.
+                                        let (action, sampling) = click.draw_input_on::<R::Error>(
                                             &self.control.resolution,
+                                            Some(&frame.display_map),
                                             target.as_ref(),
                                             draw,
                                             &mut runtime_touch_choice(runtime),
                                         )?;
-                                        let frame = rechecked.as_ref().unwrap_or(observed);
                                         (action, sampling, frame.input_context.clone())
                                     }
                                 };
@@ -6834,7 +7559,8 @@ impl PreparedContainedTask {
     /// template path `absent` when no entry passed), and a step that has not chosen in this run
     /// fails: all `selection_identity_mismatch`, after the step's `StepFinished`. No input
     /// occurs; only a poll of a destination page is read, and the last one becomes the step's
-    /// frame.
+    /// frame. A poll's frame is recognized against the whole page graph
+    /// ([`Self::expect_identity_on`] with no destination pages).
     fn expect_identity<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -6843,6 +7569,31 @@ impl PreparedContainedTask {
         observation: &mut Option<PageObservation>,
         chosen: &BTreeMap<String, String>,
         timing: ContainedTaskTimingContext,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        self.expect_identity_on(
+            runtime,
+            operation,
+            (step_index, operation_label),
+            observation,
+            chosen,
+            (timing, None),
+        )
+    }
+
+    /// [`Self::expect_identity`], each poll's frame recognized against `candidates`, the
+    /// ordered candidates a linear wait evaluates, where they are given (LINEAR-IDENTITY,
+    /// `contracts/linear-steps.md`, "Select steps": a select step's own `expect_identity` after
+    /// its arrival, `candidates` its one destination page), and against the whole page graph
+    /// where they are not. The reading, the comparison, the code, the states and the order are
+    /// the same either way.
+    fn expect_identity_on<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        (step_index, operation_label): (u32, &str),
+        observation: &mut Option<PageObservation>,
+        chosen: &BTreeMap<String, String>,
+        (timing, candidates): (ContainedTaskTimingContext, Option<&[&str]>),
     ) -> Result<(), ContainedTaskRunError<R::Error>> {
         let Some(expect) = operation
             .expect_after
@@ -6938,7 +7689,14 @@ impl PreparedContainedTask {
                 ended: wait_ended,
                 succeeded: true,
             });
-            *observation = self.capture_frame(runtime, None, None, timing, None, None)?;
+            *observation = self.capture_frame(
+                runtime,
+                None,
+                None,
+                timing,
+                candidates.map(PageCandidates::Ordered),
+                None,
+            )?;
         }
     }
 
@@ -7291,8 +8049,52 @@ impl PreparedContainedTask {
             let observation =
                 match self.capture_page_loading(runtime, ocr_collector, timing, &mut loading) {
                     Ok(observation) => observation,
-                    Err(failure) => {
-                        retries.retry(runtime, failure, timeout)?;
+                    // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`,
+                    // "The black picture"): a capture that saw no picture (an all-black picture
+                    // its backend refused as no frame) is a frame that gave no page of the
+                    // package, of which nothing is compared, offered or kept: the wait goes on in
+                    // its window after its pause, and a window it spends ends the wait as such
+                    // frames do. Fix round 1 (ruling 6): the observation's first capture only.
+                    Err(observation) if observation.no_picture => {
+                        missed = true;
+                        still.observation_ended(runtime);
+                        backoff.reset();
+                        let now = budget_now(runtime, pace);
+                        if now.saturating_duration_since(started) >= still.limit(runtime, timeout) {
+                            if !rounds.another(runtime, Some((pace, task_deadline))) {
+                                break;
+                            }
+                            started = now;
+                            window_started = budget_observation_now(runtime, pace);
+                            missed = false;
+                            still.new_window(runtime);
+                        }
+                        let limit = still.limit(runtime, timeout);
+                        let boundary =
+                            actingcommand_contract::TaskTimingBoundary::PageRecognitionWait;
+                        let identity = runtime.task_boundary_identity(boundary);
+                        let wait_started = runtime.monotonic_now();
+                        let now = pace.budget(wait_started);
+                        still.pause(
+                            runtime,
+                            backoff
+                                .interval()
+                                .min(limit.saturating_sub(now.saturating_duration_since(started))),
+                            task_deadline.saturating_duration_since(now),
+                        );
+                        let wait_ended = runtime.monotonic_now();
+                        runtime.observe_task_boundary(ContainedTaskBoundaryTiming {
+                            boundary,
+                            identity,
+                            context: timing,
+                            started: wait_started,
+                            ended: wait_ended,
+                            succeeded: true,
+                        });
+                        continue;
+                    }
+                    Err(observation) => {
+                        retries.retry(runtime, observation.into(), timeout)?;
                         started = budget_now(runtime, pace);
                         window_started = budget_observation_now(runtime, pace);
                         missed = false;
@@ -7525,9 +8327,15 @@ impl PreparedContainedTask {
                 window,
             ) {
                 Ok(Ok(observation)) => return Ok(observation),
-                Ok(Err(scene)) => scene,
-                Err(failure) => {
-                    retries.retry(runtime, failure, budget)?;
+                Ok(Err(scene)) => Some(scene),
+                // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The
+                // black picture"): in the bounded wait, a capture that saw no picture (an
+                // all-black picture its backend refused as no frame) is a frame on which the entry
+                // did not match, with no scene to offer. Fix round 1 (ruling 6): the observation's
+                // first capture only.
+                Err(observation) if waits && observation.no_picture => None,
+                Err(observation) => {
+                    retries.retry(runtime, observation.into(), budget)?;
                     window = entry_window(budget_observation_now(runtime, pace));
                     continue;
                 }
@@ -7540,7 +8348,9 @@ impl PreparedContainedTask {
                 // Workflow #373 NAV-6 (§4.4, §6.1 point 1): the entry's verdict is unmatched; its
                 // last frame is offered to the shared interrupt pages, and after a handled one
                 // the entry check starts again.
-                if self.offer_shared_interrupt(runtime, &scene)?.is_some() {
+                if let Some(scene) = &scene
+                    && self.offer_shared_interrupt(runtime, scene)?.is_some()
+                {
                     deadline = (budget_now(runtime, pace) + budget).min(timing.deadline());
                     continue;
                 }
@@ -7630,21 +8440,26 @@ impl PreparedContainedTask {
     ) -> Result<Option<PageObservation>, ContainedTaskRunError<R::Error>> {
         self.capture_page_scene(runtime, ocr_collector, required_entry, timing)
             .map(Result::ok)
+            .map_err(ContainedTaskRunError::from)
     }
 
     /// `capture_page` that keeps the scene of a frame that gave no page (Workflow #373 NAV-6).
+    /// Workflow #479 IOS-BLACK fix round 1 (ruling 6): its failure marked as the observation's
+    /// ([`Self::capture_frame_gated`]).
     fn capture_page_scene<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         ocr_collector: &mut PostAdmissionOcrCollector<'_>,
         required_entry: Option<RequiredEntry<'_>>,
         timing: ContainedTaskTimingContext,
-    ) -> Result<Result<PageObservation, Scene>, ContainedTaskRunError<R::Error>> {
-        self.capture_frame_scene(
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
+        self.capture_frame_gated(
             runtime,
             Some(ocr_collector),
             required_entry,
             timing,
+            None,
+            None,
             None,
             None,
         )
@@ -7696,17 +8511,19 @@ impl PreparedContainedTask {
             None,
             None,
         )
+        .map_err(ContainedTaskRunError::from)
     }
 
     /// LOAD-3: [`Self::capture_page_scene`] whose frame is also evaluated against `loading`'s
-    /// pages ([`Self::probe_loading`]).
+    /// pages ([`Self::probe_loading`]). Workflow #479 IOS-BLACK fix round 1 (ruling 6): its
+    /// failure marked as the observation's ([`Self::capture_frame_gated`]).
     fn capture_page_loading<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
         ocr_collector: &mut PostAdmissionOcrCollector<'_>,
         timing: ContainedTaskTimingContext,
         loading: &mut LoadingAllowance,
-    ) -> Result<Result<PageObservation, Scene>, ContainedTaskRunError<R::Error>> {
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
         self.capture_frame_gated(
             runtime,
             Some(ocr_collector),
@@ -7724,6 +8541,13 @@ impl PreparedContainedTask {
     /// step goes on does. Everything else about the frame is as for any other. LOAD-3: with
     /// `loading`, the frame is evaluated against its pages once its page recognition is recorded
     /// ([`Self::probe_loading`]), and under `on` a transition frame feeds nothing.
+    ///
+    /// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 6 of 12-05;
+    /// `contracts/device-binding.md`, "The black picture"): one observation, its captures made
+    /// through its own [`FirstCapture`]: the first sample when it samples, else its frame. Its
+    /// failure is marked only when that first capture saw no picture; a sample after it, its frame
+    /// after the samples and a reading's agreement frames ([`Self::hand_off_reading_frame`]) that
+    /// see none fail it unmarked, as every other failure does.
     #[allow(clippy::too_many_arguments)]
     fn capture_frame_gated<R: ContainedTaskRuntime>(
         &self,
@@ -7733,9 +8557,41 @@ impl PreparedContainedTask {
         timing: ContainedTaskTimingContext,
         candidates: Option<PageCandidates<'_>>,
         sampling_deadline: Option<Instant>,
+        feed_gate: Option<&mut settled_path::FeedGate<'_>>,
+        loading: Option<&mut LoadingAllowance>,
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
+        self.capture_frame_from(
+            runtime,
+            FirstCapture::default(),
+            ocr_collector,
+            required_entry,
+            timing,
+            candidates,
+            sampling_deadline,
+            feed_gate,
+            loading,
+        )
+    }
+
+    /// [`Self::capture_frame_gated`], its captures made through `first`. EMPTY-CONFIRM
+    /// (`contracts/selection-graph.md`, "Confirming a one-frame end"): a `first` that holds a frame
+    /// captured before ([`FirstCapture::holding`]) makes that frame the observation's first
+    /// capture, its first sample when it samples, else its frame, recorded and recognized here as
+    /// if captured here; its `CapturePage` timing boundary, and the frame's own start when it is
+    /// the frame, run from that capture's start.
+    #[allow(clippy::too_many_arguments)]
+    fn capture_frame_from<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        mut first: FirstCapture,
+        ocr_collector: Option<&mut PostAdmissionOcrCollector<'_>>,
+        required_entry: Option<RequiredEntry<'_>>,
+        timing: ContainedTaskTimingContext,
+        candidates: Option<PageCandidates<'_>>,
+        sampling_deadline: Option<Instant>,
         mut feed_gate: Option<&mut settled_path::FeedGate<'_>>,
         mut loading: Option<&mut LoadingAllowance>,
-    ) -> Result<Result<PageObservation, Scene>, ContainedTaskRunError<R::Error>> {
+    ) -> Result<Result<PageObservation, Scene>, ObservationFailure<R::Error>> {
         let (candidates, exclusive) = match candidates {
             None => (None, true),
             Some(PageCandidates::Ordered(pages)) => (Some(pages), false),
@@ -7746,7 +8602,10 @@ impl PreparedContainedTask {
         let ocr_collector = ocr_collector.unwrap_or(&mut unfed);
         let boundary = actingcommand_contract::TaskTimingBoundary::CapturePage;
         let identity = runtime.task_boundary_identity(boundary);
-        let capture_started = runtime.monotonic_now();
+        // EMPTY-CONFIRM: from the held frame's capture, when the observation holds one.
+        let capture_started = first
+            .held_since()
+            .unwrap_or_else(|| runtime.monotonic_now());
         // #385 P-k (performance model v1.4.2 §5.2–§5.3): the sample deadline is a budget instant,
         // the pauses between samples last their interval × f.
         let pace = timing.pace();
@@ -7797,14 +8656,13 @@ impl PreparedContainedTask {
                         )
                         .into());
                     }
-                    let sample = runtime
-                        .capture()
-                        .map_err(ContainedTaskRunError::operation::<R>)?;
+                    let sample = first.capture(runtime)?;
                     self.note_capture(sample.captured_at);
-                    let sample_scale = self
-                        .control
-                        .resolution
-                        .validate_frame(&sample, runtime.display_layout())?;
+                    let sample_scale = self.control.resolution.validate_frame_with(
+                        &sample,
+                        runtime.display_layout(),
+                        runtime.read_back_safe_insets(),
+                    )?;
                     runtime
                         .record(ContainedTaskTrace::CaptureCompleted {
                             width: sample.width,
@@ -7881,24 +8739,26 @@ impl PreparedContainedTask {
                 )
                 .into());
             }
-            let frame_started = runtime.monotonic_now();
-            let frame = runtime
-                .capture()
-                .map_err(ContainedTaskRunError::operation::<R>)?;
+            // EMPTY-CONFIRM: a held frame no sample took is the frame, started at its capture.
+            let frame_started = first
+                .held_since()
+                .unwrap_or_else(|| runtime.monotonic_now());
+            let frame = first.capture(runtime)?;
             // Workflow #450 FL-1b: the frame captured last, until the next capture.
             self.note_capture(frame.captured_at);
-            let scale = self
-                .control
-                .resolution
-                .validate_frame(&frame, runtime.display_layout())?;
+            let scale = self.control.resolution.validate_frame_with(
+                &frame,
+                runtime.display_layout(),
+                runtime.read_back_safe_insets(),
+            )?;
             // Workflow #392 DA-2a: the stability region is cut from the scale frame, in base
-            // pixels.
+            // pixels; Workflow #392 DA-2b-A: placed there as a positional box under a translation.
             let stability_sample = self
                 .control
                 .stability_termination
                 .as_ref()
                 .filter(|_| feeds_collectors)
-                .map(|declaration| stability_sample(&scale, declaration))
+                .map(|declaration| placed_stability_sample(&scale, declaration))
                 .transpose()?;
             runtime
                 .record(ContainedTaskTrace::CaptureCompleted {
@@ -8107,8 +8967,10 @@ impl PreparedContainedTask {
                 .into());
             }
             let page = matched_pages.into_iter().next();
+            // Workflow #392 DA-2b-A: declared regions as the scene was read at them.
+            let placed = display_gate::placed_evaluator(&self.evaluator, &scene)?;
             let targets = scale.device_targets(recognized_page_targets(
-                &self.evaluator,
+                &placed,
                 &evaluations,
                 page.as_deref(),
                 &candidate_pages,
@@ -8187,6 +9049,7 @@ impl PreparedContainedTask {
                 &self.control.game,
                 &context,
                 &page_label,
+                scale.map(),
                 &mut |target, result| {
                     runtime
                         .record_ocr_evaluation(target, result)
@@ -8255,7 +9118,7 @@ impl PreparedContainedTask {
             ended: capture_ended,
             succeeded: result.is_ok(),
         });
-        result
+        result.map_err(|failure: ContainedTaskRunError<R::Error>| first.failed(failure))
     }
 
     /// The wait for the step's destination after its input. Workflow #386 SR-1 (scheduling model
@@ -8389,7 +9252,18 @@ impl PreparedContainedTask {
                     // to the application's between them, HS-5a D3) ends as a frame that did not
                     // confirm the step, and the wait goes on in its window: the window's check
                     // and the pause before the next observation, as after any such frame.
-                    Err(failure) if is_geometry_change(&failure) => {
+                    // Workflow #479 IOS-ENTRY (0.12.119): so does, after a `launch` or a
+                    // `restart`, a frame the frame gate refused for its other orientation (a
+                    // phone's upright home screen while the application has not turned it yet).
+                    // Workflow #479 IOS-BLACK (since 0.12.135): and, after any effect, a capture
+                    // that saw no picture (an all-black picture its backend refused as no frame);
+                    // fix round 1 (ruling 6): the observation's first capture only.
+                    Err(observation)
+                        if is_geometry_change(&observation.failure)
+                            || (operation.starts_application()
+                                && is_turned_frame(&observation.failure))
+                            || observation.no_picture =>
+                    {
                         last_frame_page = None;
                         missed = true;
                         still.observation_ended(runtime);
@@ -8428,8 +9302,8 @@ impl PreparedContainedTask {
                         });
                         continue;
                     }
-                    Err(failure) => {
-                        retries.retry(runtime, failure, timeout)?;
+                    Err(observation) => {
+                        retries.retry(runtime, observation.into(), timeout)?;
                         started = budget_now(runtime, pace);
                         window_started = budget_observation_now(runtime, pace);
                         missed = false;
@@ -8979,6 +9853,42 @@ fn stability_sample<'a>(
     })
 }
 
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` section 4): the stability sample of a
+/// frame through the gate. Under a translation the declared region is a positional box of the
+/// scale frame, moved whole with the zone of its centre by the frame's map, its size kept; under
+/// the identity and a pure scale it is cut where it is declared, as before.
+fn placed_stability_sample(
+    scale: &ScaleFrame<'_>,
+    declaration: &StabilityTerminationDeclaration,
+) -> Result<StabilityFrameSample, ContainedTaskError> {
+    if scale.map().kind() != actingcommand_contract::DisplayMapKind::Translate {
+        return stability_sample(scale, declaration);
+    }
+    let region = declaration.region;
+    let placed = display_gate::positional_region(
+        scale.map(),
+        actingcommand_display_adapter::Rect::new(
+            i64::from(region.x),
+            i64::from(region.y),
+            i64::from(region.width),
+            i64::from(region.height),
+        ),
+    )?;
+    let narrow = |value: i64| {
+        u32::try_from(value).map_err(|_| {
+            ContainedTaskError::new(ExecutionKernelCode::ContainedTaskFrameInvalid.code())
+        })
+    };
+    let mut placed_declaration = declaration.clone();
+    placed_declaration.region = StabilityRegion {
+        x: narrow(placed.x)?,
+        y: narrow(placed.y)?,
+        width: narrow(placed.width)?,
+        height: narrow(placed.height)?,
+    };
+    stability_sample(scale, &placed_declaration)
+}
+
 fn compare_stability_samples(
     previous: &StabilityFrameSample,
     current: &StabilityFrameSample,
@@ -9406,6 +10316,15 @@ struct TaskProgram {
     #[serde(default)]
     defaults: TaskOperationDefaults,
     operations: Vec<TaskOperation>,
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a bounded loop of a
+    /// `linear_steps` task's operations; linear admission reads it (`TaskProgram::validate_linear`).
+    #[serde(default, rename = "loop")]
+    linear_loop: Option<linear_loop::TaskLoop>,
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a block of a `linear_steps`
+    /// task's operations gone through again from its start when the screen comes back to the
+    /// block's first page; linear admission reads it (`TaskProgram::validate_linear`).
+    #[serde(default)]
+    again: Option<linear_again::TaskAgain>,
 }
 
 impl TaskProgram {
@@ -9457,7 +10376,12 @@ impl TaskProgram {
         bundle: &LoadedBundle,
         detector: &PageDetector,
     ) -> Result<(), ContainedTaskError> {
-        let schema_valid = match self.schema() {
+        // MARK-LOUD ML8 (Workflow #411 A39's form): each public check of the task declaration
+        // against its schema and its control declaration refuses with
+        // `contained_task_program_invalid` naming its rule (`program_problem`), the task
+        // declaration's path and the refused member, in this order; what is refused is as before.
+        let path = bundle.operation_path();
+        let post_admission_ocr_valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.post_admission_ocr.is_none()
             }
@@ -9473,27 +10397,79 @@ impl TaskProgram {
             Some(TaskSchema::V0_9) => self.post_admission_ocr.as_ref().is_none_or(|value| {
                 serde_json::from_value::<OcrFieldsDeclaration>(value.clone()).is_ok()
             }),
-            None => false,
-        } && (self.schema_at_least(TaskSchema::V0_9)
-            || !matches!(self.entry_page, Some(EntryPageDeclaration::Set(_))));
-        if !schema_valid
-            || self.task_id != control.entry_task_id
-            || self.game != control.game
-            || (!self.server_scope.is_empty()
-                && !self
-                    .server_scope
-                    .iter()
-                    .any(|value| value == &control.server))
-            || self.coordinate_space.width != control.resolution.width
-            || self.coordinate_space.height != control.resolution.height
-            || self.error_pages.iter().any(|value| value.trim().is_empty())
-        {
-            return Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
+        };
+        if !post_admission_ocr_valid {
+            return Err(program_refusal(
+                ProgramProblem::PostAdmissionOcrInvalid,
+                path,
+                "/post_admission_ocr",
             ));
         }
-        self.validate_task_timeout(control)?;
-        self.validate_task_max_steps(control)?;
+        if !self.schema_at_least(TaskSchema::V0_9)
+            && matches!(self.entry_page, Some(EntryPageDeclaration::Set(_)))
+        {
+            return Err(program_refusal(
+                ProgramProblem::EntryPageSetUnsupported,
+                path,
+                "/entry_page",
+            ));
+        }
+        if self.task_id != control.entry_task_id {
+            return Err(program_refusal(
+                ProgramProblem::TaskIdMismatch,
+                path,
+                "/task_id",
+            ));
+        }
+        if self.game != control.game {
+            return Err(program_refusal(ProgramProblem::GameMismatch, path, "/game"));
+        }
+        if !self.server_scope.is_empty()
+            && !self
+                .server_scope
+                .iter()
+                .any(|value| value == &control.server)
+        {
+            return Err(program_refusal(
+                ProgramProblem::ServerOutOfScope,
+                path,
+                "/server_scope",
+            ));
+        }
+        if self.coordinate_space.width != control.resolution.width {
+            return Err(program_refusal(
+                ProgramProblem::CoordinateSpaceMismatch,
+                path,
+                "/coordinate_space/width",
+            ));
+        }
+        if self.coordinate_space.height != control.resolution.height {
+            return Err(program_refusal(
+                ProgramProblem::CoordinateSpaceMismatch,
+                path,
+                "/coordinate_space/height",
+            ));
+        }
+        if let Some(index) = self
+            .error_pages
+            .iter()
+            .position(|value| value.trim().is_empty())
+        {
+            return Err(program_refusal(
+                ProgramProblem::ErrorPageBlank,
+                path,
+                &format!("/error_pages/{index}"),
+            ));
+        }
+        self.validate_task_timeout(control, path)?;
+        self.validate_task_max_steps(control, path)?;
         self.validate_reading_marks()?;
         // Workflow #384 D2-S3: the adjustments follow the marks' declaration rules, each names
         // one of the task's operations, and one read after its operation has a mark of its key.
@@ -9536,6 +10512,28 @@ impl TaskProgram {
         if control.execution_mode == linear::LINEAR_STEPS {
             self.validate_loading(control, detector, bundle.operation_path())?;
             return self.validate_linear(control, detector).map(|_| ());
+        }
+        // Workflow #506 S1: a loop is a `linear_steps` declaration.
+        if self.linear_loop.is_some() {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+                format!(
+                    "{} requires {}",
+                    linear_loop::LOOP_MEMBER,
+                    linear::LINEAR_STEPS
+                ),
+            ));
+        }
+        // LINEAR-AGAIN: so is `again`.
+        if self.again.is_some() {
+            return Err(ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+                format!(
+                    "{} requires {}",
+                    linear_again::AGAIN_MEMBER,
+                    linear::LINEAR_STEPS
+                ),
+            ));
         }
         validate_stability_contract(control, self)?;
         // Workflow #373 NAV-3b: an entry page set is checked and resolved first.
@@ -9636,6 +10634,28 @@ impl TaskProgram {
                     ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
                     format!(
                         "operation={} optional requires {}",
+                        operation.id,
+                        linear::LINEAR_STEPS
+                    ),
+                ));
+            }
+            // Workflow #463 KP-1: a key step is a `linear_steps` declaration.
+            if operation.key.is_some() {
+                return Err(ContainedTaskError::with_detail(
+                    ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
+                    format!(
+                        "operation={} key requires {}",
+                        operation.id,
+                        linear::LINEAR_STEPS
+                    ),
+                ));
+            }
+            // Workflow #477 LR-1: so is a press count.
+            if operation.presses.is_some() {
+                return Err(ContainedTaskError::with_detail(
+                    ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
+                    format!(
+                        "operation={} presses requires {}",
                         operation.id,
                         linear::LINEAR_STEPS
                     ),
@@ -9993,6 +11013,7 @@ impl TaskProgram {
                     retryable: operation.retryable.unwrap_or(false),
                     may_be_passed_over: operation.may_be_passed_over(),
                     on_empty_key: operation.on_empty_key(),
+                    on_empty_passed_over_key: operation.on_empty_passed_over_key(),
                     max_runs: operation.phase_run_cap(),
                     on_guard_refused_key: operation.on_guard_refused_key(),
                     on_timeout_key: operation.wait_on_timeout_key(),
@@ -10001,7 +11022,14 @@ impl TaskProgram {
             .collect::<Result<Vec<_>, ContainedTaskError>>()
     }
 
-    fn validate_task_timeout(&self, control: &TaskControl) -> Result<(), ContainedTaskError> {
+    /// The task's `timeout_ms` against its control's: none before task schema 0.7, from 0.7 on
+    /// none or the control's own. MARK-LOUD ML8: a refusal names its rule (`timeout_mismatch`),
+    /// the task declaration's `path` and the member `/timeout_ms`.
+    fn validate_task_timeout(
+        &self,
+        control: &TaskControl,
+        path: &str,
+    ) -> Result<(), ContainedTaskError> {
         let valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.timeout_ms.is_none()
@@ -10009,18 +11037,33 @@ impl TaskProgram {
             Some(TaskSchema::V0_7 | TaskSchema::V0_8 | TaskSchema::V0_9) => self
                 .timeout_ms
                 .is_none_or(|timeout_ms| control.timeout_ms == Some(timeout_ms)),
-            None => false,
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
         };
         if valid {
             Ok(())
         } else {
-            Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            Err(program_refusal(
+                ProgramProblem::TimeoutMismatch,
+                path,
+                "/timeout_ms",
             ))
         }
     }
 
-    fn validate_task_max_steps(&self, control: &TaskControl) -> Result<(), ContainedTaskError> {
+    /// The task's `max_steps` against its control's: none before task schema 0.7, from 0.7 on
+    /// none or one within 1..=1000 that is the control's own. MARK-LOUD ML8: a refusal names its
+    /// rule (`max_steps_mismatch`), the task declaration's `path` and the member `/max_steps`.
+    fn validate_task_max_steps(
+        &self,
+        control: &TaskControl,
+        path: &str,
+    ) -> Result<(), ContainedTaskError> {
         let valid = match self.schema() {
             Some(TaskSchema::V0_3 | TaskSchema::V0_4 | TaskSchema::V0_5 | TaskSchema::V0_6) => {
                 self.max_steps.is_none()
@@ -10030,13 +11073,21 @@ impl TaskProgram {
                     (1..=MAX_STEPS).contains(&max_steps) && control.max_steps == Some(max_steps)
                 })
             }
-            None => false,
+            None => {
+                return Err(program_refusal(
+                    ProgramProblem::SchemaVersionUnknown,
+                    path,
+                    "/schema_version",
+                ));
+            }
         };
         if valid {
             Ok(())
         } else {
-            Err(ContainedTaskError::new(
-                ExecutionKernelCode::ContainedTaskProgramInvalid.code(),
+            Err(program_refusal(
+                ProgramProblem::MaxStepsMismatch,
+                path,
+                "/max_steps",
             ))
         }
     }
@@ -10327,6 +11378,23 @@ impl TaskProgram {
                     issue.field_path = format!("/resource_readings/{index}/page_id");
                 }
                 return Err(error);
+            }
+            // Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the
+            // number"): each check of `when_seen` is a target the declaration of the mark's page
+            // names, so it is judged on the very frame the mark reads, and one whose evaluation
+            // gives a confidence, which the reading then carries; (fix round 1) and one whose
+            // verdict can change the reading.
+            for entry in 0..reading.when_seen.as_ref().map_or(0, Vec::len) {
+                let refusal =
+                    seen_target_refusal(detector, evaluator, self.game.as_str(), reading, entry);
+                if let Some(refusal) = refusal {
+                    let mut error = invalid(refusal);
+                    if let Some(issue) = error.declaration_issue.as_mut() {
+                        issue.field_path =
+                            format!("/resource_readings/{index}/when_seen/{entry}/target_id");
+                    }
+                    return Err(error);
+                }
             }
         }
         // Workflow #384 D2-S3: an adjustment's amount is read from its own target as a mark is.
@@ -10737,6 +11805,80 @@ fn reading_target_refusal(
     }
 }
 
+/// Workflow #506 S5 (`contracts/resource-readings.md`, "A check that stands for the number"): why
+/// admission refuses the check at `entry` of `reading`'s `when_seen`, in this order, or `None`.
+/// Fix round 1, a reading that a check would make constant, or that no check would judge: a
+/// check an earlier entry names (`seen_target_repeated`); the mark's own target, whose read the
+/// check would stand beside (`seen_target_mark_target`). Then a target that the declaration of the
+/// mark's page names (as a required, an `any_of`, an optional or a forbidden target), else
+/// `seen_target_not_of_page`; fix round 1: one that every declaration of the page requires (in
+/// `required`, or alone in an `any_of` group), which passes on every frame of the page, so that
+/// the text would never be read (`seen_target_required`), and one that each forbids, which never
+/// passes (`seen_target_forbidden`); and exactly one template, OCR or NN target, the kinds whose
+/// evaluation gives a confidence, else `seen_target_no_confidence`.
+fn seen_target_refusal(
+    detector: &PageDetector,
+    evaluator: &RecognitionEvaluator,
+    game: &str,
+    reading: &ResourceReadingDeclaration,
+    entry: usize,
+) -> Option<&'static str> {
+    let seen = reading.when_seen.as_deref().unwrap_or_default();
+    let target_id = seen.get(entry)?.target_id.as_str();
+    if seen[..entry]
+        .iter()
+        .any(|earlier| earlier.target_id == target_id)
+    {
+        return Some("seen_target_repeated");
+    }
+    if target_id == reading.target_id {
+        return Some("seen_target_mark_target");
+    }
+    let pages = detector
+        .page_definitions()
+        .iter()
+        .filter(|page| crate::page_anchor_matches(game, &page.id, &reading.page_id))
+        .collect::<Vec<_>>();
+    let of_page = pages.iter().any(|page| {
+        page.required
+            .iter()
+            .chain(page.any_of.iter().flatten())
+            .chain(&page.optional)
+            .chain(&page.forbidden)
+            .any(|named| named == target_id)
+    });
+    if !of_page {
+        return Some("seen_target_not_of_page");
+    }
+    if pages.iter().all(|page| {
+        page.required.iter().any(|named| named == target_id)
+            || page
+                .any_of
+                .iter()
+                .any(|group| matches!(group.as_slice(), [only] if only == target_id))
+    }) {
+        return Some("seen_target_required");
+    }
+    if pages
+        .iter()
+        .all(|page| page.forbidden.iter().any(|named| named == target_id))
+    {
+        return Some("seen_target_forbidden");
+    }
+    let matching = evaluator
+        .pack()
+        .targets
+        .iter()
+        .filter(|target| recognition_target_id(target) == target_id)
+        .collect::<Vec<_>>();
+    match matching.as_slice() {
+        [RecognitionTarget::Template(_) | RecognitionTarget::Ocr(_) | RecognitionTarget::Nn(_)] => {
+            None
+        }
+        _ => Some("seen_target_no_confidence"),
+    }
+}
+
 fn validate_post_admission_ocr_target(
     control: &TaskControl,
     evaluator: &RecognitionEvaluator,
@@ -11035,14 +12177,15 @@ fn validate_scheduling_outcome_coverage(
             // Workflow #308 SEL-L4b (S0 §1.4 (d)): a select step that declares `on_empty` may end
             // the run here, on its own page, so this state is a terminal as well. #411 B16/B22
             // (B-train plan §2.11 item 3): so may a keyed `on_max_runs` and a keyed
-            // `on_guard_refused`, under the one keyed-terminal rule.
-            for (member, key) in operation.keyed_ends() {
+            // `on_guard_refused`, under the one keyed-terminal rule. Workflow #482 K1-S2: so may a
+            // select step's `passed_over_key`, an uncertain end, among the uncertain mappings.
+            for (member, key, uncertain) in operation.keyed_ends() {
                 keyed_end_coverage(
                     game,
                     declaration,
                     completed,
                     &page,
-                    (operation.id.as_str(), member, key),
+                    (operation.id.as_str(), member, key, uncertain),
                 )?;
             }
             let next_completed = member.map_or(completed, |member| {
@@ -11085,12 +12228,15 @@ fn validate_scheduling_outcome_coverage(
         }
     }
 
+    // Workflow #482 K1-S2: a target page is an ordinary end, mapped among the mappings that do not
+    // declare `uncertain`.
     for (condition, terminal_page) in reachable_terminals {
         let mapping_count = declaration
             .mappings()
             .iter()
             .filter(|mapping| {
                 mapping.effect() == condition
+                    && !mapping.uncertain()
                     && mapping.terminal_pages().iter().any(|mapped_page| {
                         crate::page_anchor_matches(game, &terminal_page, mapped_page)
                     })
@@ -11112,18 +12258,23 @@ fn validate_scheduling_outcome_coverage(
 /// a keyed end (`on_empty`, a keyed `on_max_runs` or `on_guard_refused`) adds at its state
 /// (`page`, the designated effects `completed` on the way), under the one keyed-terminal rule
 /// `actingcommand_contract::keyed_terminal_holds`: exactly one mapping has that state's effect
-/// condition and lists the page, and its outcome key is the key `member` declares.
+/// condition and lists the page, and its outcome key is the key `member` declares. Workflow #482
+/// K1-S2: among the mappings whose `uncertain` is the end's own, `uncertain`.
 fn keyed_end_coverage(
     game: &str,
     declaration: &SchedulingOutcomeDeclaration,
     completed: u16,
     page: &str,
-    (operation_id, member, key): (&str, &str, &str),
+    (operation_id, member, key, uncertain): (&str, &str, &str, bool),
 ) -> Result<(), ContainedTaskError> {
     let condition = DesignatedEffectReach::condition(completed);
-    if actingcommand_contract::keyed_terminal_holds(declaration, condition, key, &|mapped: &str| {
-        crate::page_anchor_matches(game, page, mapped)
-    }) {
+    if actingcommand_contract::keyed_terminal_holds(
+        declaration,
+        condition,
+        key,
+        uncertain,
+        &|mapped: &str| crate::page_anchor_matches(game, page, mapped),
+    ) {
         Ok(())
     } else {
         Err(ContainedTaskError::with_detail(
@@ -11481,6 +12632,15 @@ struct TaskApplicationEffect {
     action: ApplicationLifecycleAction,
 }
 
+/// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): the `key` effect of a
+/// `linear_steps` operation as the package writes it, `{"key": "back"}`. Its word is held to the
+/// vocabulary ([`StepKey`]) when the step plan is admitted (`key_unknown`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskKeyEffect {
+    key: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct TaskOperation {
     id: String,
@@ -11489,12 +12649,15 @@ struct TaskOperation {
     to: Option<PageDeclaration>,
     #[serde(default)]
     expect_after: Option<TaskOperationExpectation>,
-    /// Exactly one of `click`, `application`, `select` and (#411 B36/B19) `wait` carries the
-    /// effect.
+    /// Exactly one of `click`, `application`, `select`, (#411 B36/B19) `wait` and (Workflow #463
+    /// KP-1, `linear_steps` only) `key` carries the effect.
     #[serde(default)]
     click: Option<TaskClick>,
     #[serde(default)]
     application: Option<TaskApplicationEffect>,
+    /// Workflow #463 KP-1: a key step presses one key of the vocabulary on its page.
+    #[serde(default)]
+    key: Option<TaskKeyEffect>,
     /// A select step (Workflow #308): a candidate of a layout chosen by a policy document.
     #[serde(default)]
     select: Option<selection::TaskSelect>,
@@ -11524,6 +12687,11 @@ struct TaskOperation {
     /// admitted only under `linear_steps`.
     #[serde(default)]
     optional: Option<linear::TaskOptional>,
+    /// Workflow #477 LR-1: how often a click step whose page after its press is its page before
+    /// it presses there (a whole number, or the value of a fact cap's key less `minus`); admitted
+    /// only under `linear_steps`.
+    #[serde(default)]
+    presses: Option<linear::TaskPresses>,
     /// Workflow #390 EXEC-2: the screen is watched for a while after the operation's destination
     /// passed; task schema `0.9`, page-graph tasks only.
     #[serde(default)]
@@ -11564,11 +12732,31 @@ struct TaskOperation {
 }
 
 impl TaskOperation {
+    /// Workflow #479 IOS-ENTRY (0.12.119): whether the step's effect starts the application, a
+    /// `launch` or a `restart`: its arrival wait takes a frame of the other orientation as a frame
+    /// that did not confirm it ([`sample_retry::is_turned_frame`]).
+    fn starts_application(&self) -> bool {
+        self.application.as_ref().is_some_and(|effect| {
+            matches!(
+                effect.action,
+                ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart
+            )
+        })
+    }
+
     /// Workflow #308 SEL-L4b: the outcome key of the step's `on_empty`, when it declares one.
     fn on_empty_key(&self) -> Option<&str> {
         self.select
             .as_ref()
             .and_then(selection::TaskSelect::on_empty_key)
+    }
+
+    /// Workflow #482 K1-S2: the second key of the step's `on_empty`, `passed_over_key`, when it
+    /// declares one.
+    fn on_empty_passed_over_key(&self) -> Option<&str> {
+        self.select
+            .as_ref()
+            .and_then(selection::TaskSelect::passed_over_key)
     }
 
     /// Workflow #308 SEL-L4b (S0 §1.7): a scan select's own time limit, which replaces the step
@@ -11717,6 +12905,17 @@ impl TaskOperation {
                 match &self.guard {
                     Some(guard) => guard.validate(self, control),
                     None => Err(ContainedTaskError::new(
+                        ExecutionKernelCode::ContainedTaskGuardMissing.code(),
+                    )),
+                }
+            }
+            // Workflow #463 KP-1: a key step's page is recognised by its declared guard before the
+            // key is sent, as a click's is; it has no coordinate, so it is never a trusted one. Its
+            // word and its mode are the step plan's (`validate_linear`, the page-graph refusal).
+            (None, None, None) if self.key.is_some() => {
+                match (&self.guard, self.unguarded_trusted_coordinate) {
+                    (Some(guard), false) => guard.validate(self, control),
+                    _ => Err(ContainedTaskError::new(
                         ExecutionKernelCode::ContainedTaskGuardMissing.code(),
                     )),
                 }
@@ -12313,12 +13512,32 @@ impl TaskClick {
         .map_err(uniform_draw_error)
     }
 
-    /// The click's input and its sampling evidence. Workflow #406 T12: its box points are drawn
-    /// by `draw`; a single-region press with several candidates lands where `choose` (the
-    /// runtime's landing history) chooses.
+    /// Tests only: [`Self::draw_input_on`] on a frame of the base (no map: a target's box is
+    /// taken as it was found).
+    #[cfg(test)]
     fn draw_input<E>(
         &self,
         resolution: &Resolution,
+        target: Option<&TargetEvaluation>,
+        draw: PointDraw,
+        choose: &mut TouchChoice<'_, E>,
+    ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        self.draw_input_on(resolution, None, target, draw, choose)
+    }
+
+    /// The click's input and its sampling evidence. Workflow #406 T12: its box points are drawn
+    /// by `draw`; a single-region press with several candidates lands where `choose` (the
+    /// runtime's landing history) chooses. Workflow #392 DA-2b-B: `map` is the map of the frame
+    /// the target was recognised on; under a translation the target's box, found on the scale
+    /// frame, goes back to the base box the map places there (`display_gate::base_click_box`), and
+    /// a `target_center` tap is the base point placed at the centre of its box
+    /// (`display_gate::base_centre_tap`); under every other map, and without one, both are as
+    /// before. Fix round 1 (review item 2): the click's own offset is added to the box as found,
+    /// in the scale frame, before it goes back to the base.
+    fn draw_input_on<E>(
+        &self,
+        resolution: &Resolution,
+        map: Option<&actingcommand_display_adapter::DisplayMap>,
         target: Option<&TargetEvaluation>,
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
@@ -12434,6 +13653,10 @@ impl TaskClick {
                         ExecutionKernelCode::ContainedTaskGuardTargetMissing.code(),
                     )
                 })?;
+                // Workflow #392 DA-2b-B fix round 1 (review item 2): the click's offset is added
+                // where the box was found (an offset is a length, the same in the scale frame as
+                // in the base), and only then does the box go back to the base, so the click lands
+                // at the found position plus the offset whatever zone either lies in.
                 let (mut rect, located_text) = target_click_box(target)?;
                 if located_text && self.kind == "target_center" {
                     return Err(ContainedTaskError::new(
@@ -12463,15 +13686,16 @@ impl TaskClick {
                         height: offset.height,
                     };
                 }
+                if let Some(map) = map {
+                    rect = display_gate::base_click_box(map, rect)?;
+                }
                 rect.validate(resolution)?;
                 if self.kind == "target_center" {
-                    (
-                        InputAction::Tap {
-                            x: rect.x + rect.width / 2,
-                            y: rect.y + rect.height / 2,
-                        },
-                        None,
-                    )
+                    let (x, y) = match map {
+                        Some(map) => display_gate::base_centre_tap(map, rect)?,
+                        None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
+                    };
+                    (InputAction::Tap { x, y }, None)
                 } else {
                     drawn_tap(rect, draw, choose)?
                 }
@@ -12591,14 +13815,9 @@ fn target_click_box(target: &TargetEvaluation) -> Result<(ClickRect, bool), Cont
             false,
         ));
     }
-    let located = target
-        .ocr
-        .as_ref()
-        .and_then(|ocr| ocr.located)
-        .ok_or_else(|| {
-            ContainedTaskError::new(ExecutionKernelCode::ContainedTaskGuardTargetInvalid.code())
-        })?;
-    let rect = located.cell_rect.unwrap_or(located.rect);
+    let rect = located_text_box(target).ok_or_else(|| {
+        ContainedTaskError::new(ExecutionKernelCode::ContainedTaskGuardTargetInvalid.code())
+    })?;
     Ok((
         ClickRect {
             x: rect.x,
@@ -12608,6 +13827,20 @@ fn target_click_box(target: &TargetEvaluation) -> Result<(ClickRect, bool), Cont
         },
         true,
     ))
+}
+
+/// Workflow #396 REC-1: the box of the text a locate OCR target found, where a `target` or
+/// `offset` click that follows the text starts: the declared cell holding the found block, else
+/// the block; `None` when the evaluation located no text. #463 RG-1: the one computation of that
+/// box; `recognize` answers it as the target's `matched_rect` from here
+/// ([`crate::target_evaluation_response`]), and the Lab's recording takes the box of a click that
+/// follows a located-text mark from here.
+pub fn located_text_box(target: &TargetEvaluation) -> Option<PackRect> {
+    target
+        .ocr
+        .as_ref()
+        .and_then(|ocr| ocr.located)
+        .map(|located| located.cell_rect.unwrap_or(located.rect))
 }
 
 /// Workflow #396 REC-5: a click `offset` from a template that matched at a declared factor,
@@ -12872,6 +14105,32 @@ fn step_point_draw<R: ContainedTaskRuntime>(
         .touch_sampling()
         .map_err(ContainedTaskRunError::operation::<R>)?;
     Ok(PointDraw { action_seed, touch })
+}
+
+/// The draw of one start of a step (`contracts/resource-declarations.md`, "One seed per step"):
+/// its first draw asks the runtime for the step's action seed and touch keys
+/// ([`step_point_draw`]); a draw made again in the same start, after the observation before its
+/// input ran past its sampling deadline, takes that draw again and asks for nothing. That first
+/// draw was never sent. A package's retry and a page graph's new attempt record a new start, with
+/// a new holder, and ask again.
+#[derive(Debug, Default)]
+struct StepDraw(Option<PointDraw>);
+
+impl StepDraw {
+    /// The draw of this start of the step, asked of the runtime the first time only.
+    fn draw<R: ContainedTaskRuntime>(
+        &mut self,
+        runtime: &mut R,
+        step_index: u32,
+        operation_label: &str,
+    ) -> Result<PointDraw, ContainedTaskRunError<R::Error>> {
+        if let Some(draw) = self.0 {
+            return Ok(draw);
+        }
+        let draw = step_point_draw(runtime, step_index, operation_label)?;
+        self.0 = Some(draw);
+        Ok(draw)
+    }
 }
 
 /// Workflow #406 T12 (`center_hotspot_least_recent_v1`; Alice 2026-10-14: 「我们选择距离上一次
@@ -13510,6 +14769,9 @@ impl ClickRect {
     }
 }
 
+/// Workflow #392 DA-5ab: the frame gate takes a frame's pixels ([`display_gate`]), so only the
+/// tests build a scene from a whole frame.
+#[cfg(test)]
 fn scene_from_frame(frame: &Frame) -> Result<Scene, ContainedTaskError> {
     scene_from_pixels(frame.width, frame.height, &frame.pixels, frame.pixel_format)
 }
@@ -14194,7 +15456,9 @@ mod post_admission_ocr_tests {
                 control.step_timeout_ms = Some(1);
             }
             control.validate().unwrap();
-            program.validate_task_timeout(&control).unwrap();
+            program
+                .validate_task_timeout(&control, "task.json")
+                .unwrap();
             program.operations[0]
                 .validate(&control, program.defaults, &program.schema_version)
                 .unwrap();
@@ -15676,15 +16940,15 @@ mod post_admission_ocr_tests {
 
         let absent = program("0.7", None).expect("absent timeout program");
         absent
-            .validate_task_timeout(&control(Some(5_000)))
+            .validate_task_timeout(&control(Some(5_000)), "task.json")
             .expect("absence preserves the existing control timeout");
         let bounded = program("0.7", Some(json!(300_000))).expect("bounded timeout program");
         bounded
-            .validate_task_timeout(&control(Some(300_000)))
+            .validate_task_timeout(&control(Some(300_000)), "task.json")
             .expect("matching bounded timeout");
         assert_eq!(
             bounded
-                .validate_task_timeout(&control(Some(299_999)))
+                .validate_task_timeout(&control(Some(299_999)), "task.json")
                 .expect_err("timeout mismatch must fail closed")
                 .code()
                 .as_str(),
@@ -15694,7 +16958,7 @@ mod post_admission_ocr_tests {
         assert_eq!(
             program("0.6", Some(json!(300_000)))
                 .expect("legacy timeout parses for explicit validation")
-                .validate_task_timeout(&control(None))
+                .validate_task_timeout(&control(None), "task.json")
                 .expect_err("legacy schema cannot declare task timeout")
                 .code()
                 .as_str(),
@@ -15762,18 +17026,18 @@ mod post_admission_ocr_tests {
 
         program("0.7", None)
             .expect("absent max steps")
-            .validate_task_max_steps(&control(None))
+            .validate_task_max_steps(&control(None), "task.json")
             .expect("absence preserves default behavior");
         for max_steps in [1_u32, 61, 1_000] {
             program("0.7", Some(json!(max_steps)))
                 .expect("bounded max steps")
-                .validate_task_max_steps(&control(Some(max_steps)))
+                .validate_task_max_steps(&control(Some(max_steps)), "task.json")
                 .expect("matching bounded max steps");
         }
         assert_eq!(
             program("0.7", Some(json!(61)))
                 .expect("mismatch program")
-                .validate_task_max_steps(&control(Some(62)))
+                .validate_task_max_steps(&control(Some(62)), "task.json")
                 .expect_err("max-steps mismatch must fail closed")
                 .code()
                 .as_str(),
@@ -15786,7 +17050,7 @@ mod post_admission_ocr_tests {
             assert_eq!(
                 program("0.7", Some(json!(invalid)))
                     .expect("integer max steps")
-                    .validate_task_max_steps(&control(Some(invalid)))
+                    .validate_task_max_steps(&control(Some(invalid)), "task.json")
                     .expect_err("out-of-range max steps must fail closed")
                     .code()
                     .as_str(),
@@ -15796,7 +17060,7 @@ mod post_admission_ocr_tests {
         assert_eq!(
             program("0.6", Some(json!(61)))
                 .expect("legacy max steps parses for explicit validation")
-                .validate_task_max_steps(&control(Some(61)))
+                .validate_task_max_steps(&control(Some(61)), "task.json")
                 .expect_err("legacy schema cannot declare max steps")
                 .code()
                 .as_str(),
@@ -16581,6 +17845,8 @@ mod retry_wiring_tests {
             recovery: None,
             defaults: TaskOperationDefaults::default(),
             operations: vec![task_operation],
+            linear_loop: None,
+            again: None,
         };
         let pack: RecognitionPack = serde_json::from_value(json!({
             "schema_version": "0.3",
@@ -17150,7 +18416,7 @@ mod retry_wiring_tests {
         bounded.control.max_steps = Some(61);
         bounded
             .program
-            .validate_task_max_steps(&bounded.control)
+            .validate_task_max_steps(&bounded.control, "task.json")
             .expect("exact source/control max-steps binding");
         let mut bounded_runtime = ScriptedRuntime::new("home");
         assert_eq!(
@@ -17227,6 +18493,7 @@ mod retry_wiring_tests {
                 retryable: false,
                 may_be_passed_over: false,
                 on_empty_key: None,
+                on_empty_passed_over_key: None,
                 max_runs: None,
                 on_guard_refused_key: None,
                 on_timeout_key: None,
@@ -18173,6 +19440,8 @@ mod retry_wiring_tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,
@@ -18322,6 +19591,8 @@ mod retry_wiring_tests {
                 threshold: 0.9,
                 scale_milli: None,
                 luma: None,
+                allowance: None,
+                smoothed: None,
             }),
             color: None,
             ocr: None,

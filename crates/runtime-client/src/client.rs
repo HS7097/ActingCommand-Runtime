@@ -6,7 +6,6 @@ use crate::{RuntimeClientError, RuntimeClientResult};
 use actingcommand_contract::codes::{ContractLocation, RuntimeContractCode, SharedCode};
 use actingcommand_contract::outcome::{Code, Detail, Location, Outcome};
 use actingcommand_contract::{
-    AgentSessionContext, AgentSessionId, AgentSessionResponse, AgentSessionStatus, AgentWakeId,
     ApplicationLifecycleAction, ArtifactKind, ArtifactProducer, ArtifactRedactionState,
     CaptureSequenceSpec, CatalogProposal, ClientActionRecord, ContainedTaskCancellationReason,
     ContainedTaskCancellationStatus, ContainedTaskRequest, CorrelationId, DeclaredInitiator,
@@ -27,8 +26,9 @@ use actingcommand_contract::{
     RuntimeMonitorPolicy, RuntimeMonitorRegistryStatus, RuntimeOperation, RuntimePlanningDocument,
     RuntimePlanningDocumentKind, RuntimePolicyInputIdentity, RuntimeReceipt, RuntimeRequest,
     RuntimeResult, RuntimeStrategicReportRequest, RuntimeSubscriptionRequest,
-    SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS, SchedulingPauseExpectation, SchedulingPauseReason,
-    SchedulingPauseScope, TaskId, TaskOutcome, TaskPayload, TaskSemanticFact, TerminalEvent,
+    SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS, SchedulingPauseExpectation, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope, TaskId, TaskOutcome, TaskPayload,
+    TaskSemanticFact, TerminalEvent,
 };
 use actingcommand_policy::{
     EvaluationFacts, EvaluationResources, EvaluationTime, ForwardProjection,
@@ -103,7 +103,10 @@ const EMULATOR_CONTROL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(235);
 /// its turn (at most 5 s, Workflow #369 Q-2, W-3, S5 D1) is added once: 440 + 5 = 445 s. #411
 /// A50: between the two phases a restart may wait for its old VM to exit, at most
 /// `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s: 445 + 300 = 745 s.
-const EMULATOR_RESTART_RESPONSE_TIMEOUT: Duration = Duration::from_secs(745);
+/// #503 EMU-UNSTOP: still running at that bound, it may end the instance's own emulator process
+/// (a process read and a 1 s wait for its exit, 5 s allowed) and wait the same bound once more:
+/// 745 + 5 + 300 = 1050 s.
+const EMULATOR_RESTART_RESPONSE_TIMEOUT: Duration = Duration::from_secs(1050);
 
 /// The receipt wait of one `ControlEmulatorInstance` action (Workflow #381 B, test plan C-3).
 pub(crate) fn emulator_control_response_timeout(action: EmulatorInstanceAction) -> Duration {
@@ -436,6 +439,30 @@ pub struct StoppedRun {
     pub outcome: Outcome,
 }
 
+/// #480 PG-2c (register §1.472, `runtime-client` 12): what `pause_scheduling_as` answers: the
+/// `SchedulingPaused` result and its completed receipt's outcome, unchanged. A `stand` pause that
+/// answered before its instance was quiet carries `scheduling_pause_standing` (its stage and what
+/// is in the way) as the success code's cause, so the caller shows it without another read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulingPauseAnswer {
+    pub result: RuntimeResult,
+    pub outcome: Outcome,
+}
+
+/// #480 PG-2d (register §1.481; no wire change, `runtime-client` stays 12): what
+/// `resume_scheduling_as` and `resume_scheduling_expected_as` answer, in the shape of
+/// [`SchedulingPauseAnswer`]: the `SchedulingResumed` result and its completed receipt's outcome,
+/// unchanged. A resume that ran no reconnect carries one cause of two on its success code, so the
+/// caller can say "resumed; not reconnected" without another read: a person's pause that was not
+/// quiet yet, `scheduling_resume_without_reconnect`; or (Workflow #479 F-2) an instance whose
+/// device system has no backend in this build, an iOS handset, `scheduling_resume_without_backend`.
+/// An ordinary resume carries none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulingResumeAnswer {
+    pub result: RuntimeResult,
+    pub outcome: Outcome,
+}
+
 /// The result of `instance_fact_snapshot_by_prefix` (Workflow #428 S168-LB1a): the view, the
 /// read's state source, and the instance's records before the request's key prefix kept some of
 /// them (`None` for a read without one).
@@ -444,6 +471,25 @@ pub struct InstanceFactRead {
     pub snapshot: actingcommand_contract::InstanceFactView,
     pub source: actingcommand_contract::RuntimeStateSource,
     pub records_total: Option<u32>,
+}
+
+/// The result of `instance_fact_snapshot_page` (Workflow #503 FACT-P, `runtime-client` 16): the
+/// page as an `InstanceFactRead` of its records, how many records the view held when the page was
+/// read (after the key prefix), and the next page's cursor, `None` on the last page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceFactPageRead {
+    pub read: InstanceFactRead,
+    pub view_records: u32,
+    pub next: Option<actingcommand_contract::InstanceFactCursor>,
+}
+
+/// The result of `instance_fact_snapshot_whole` (Workflow #503 FACT-P fix round 1, ruling 4): the
+/// instance's facts whole, and whether its view changed while its pages were read (always `false`
+/// for a read answered in one frame, which is one instant's view).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceFactWholeRead {
+    pub read: InstanceFactRead,
+    pub view_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1212,12 +1258,14 @@ impl RuntimeClient {
             RuntimeOperation::InstanceFactSnapshot {
                 instance: instance_alias.to_owned(),
                 key_prefix: key_prefix.map(str::to_owned),
+                page: None,
             },
         )? {
             RuntimeResult::InstanceFactSnapshot {
                 snapshot,
                 source,
                 records_total,
+                page: None,
             } if snapshot.instance_alias == instance_alias
                 && records_total.is_some() == key_prefix.is_some() =>
             {
@@ -1229,6 +1277,152 @@ impl RuntimeClient {
             }
             _ => Err(self.unexpected_result(OPERATION)),
         }
+    }
+
+    /// Workflow #503 FACT-P (since 0.12.105, `runtime-client` 16; `contracts/instance-fact-store.md`,
+    /// "The frame bound with long lists"): one page of `instance_fact_snapshot_by_prefix`: the
+    /// records of the view's order (key, then scope) after `after` (`None`: from the first), as
+    /// many as one page holds and at least one while any remain, with how many records the view
+    /// held and the next page's cursor, absent on the last page. Each page reads the store as it is
+    /// then. An answer for another instance, without its page, or with a record that does not come
+    /// after `after` is an unexpected result. A Runtime that does not know the member drops the
+    /// connection, which this call reports as `runtime_operation_unsupported`, as `goal_page_view`
+    /// does; the whole read ([`Self::instance_fact_snapshot_whole`]) asks a page only after the read
+    /// without one was refused, and reports that refusal instead.
+    pub fn instance_fact_snapshot_page(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+        after: Option<actingcommand_contract::InstanceFactCursor>,
+    ) -> RuntimeClientResult<InstanceFactPageRead> {
+        self.instance_fact_page(instance_alias, key_prefix, after, None)
+    }
+
+    /// One page, as [`Self::instance_fact_snapshot_page`] answers it. A connection that ends
+    /// before the page's receipt is settled as `unsupported_after_drop` settles it: alone, or,
+    /// after `refusal` (the whole read's own refusal past the frame), as that refusal's related
+    /// failure (Workflow #503 FACT-P fix round 1, ruling 1).
+    fn instance_fact_page(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+        after: Option<actingcommand_contract::InstanceFactCursor>,
+        refusal: Option<&RuntimeClientError>,
+    ) -> RuntimeClientResult<InstanceFactPageRead> {
+        const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
+        let operation = RuntimeOperation::InstanceFactSnapshot {
+            instance: instance_alias.to_owned(),
+            key_prefix: key_prefix.map(str::to_owned),
+            page: Some(actingcommand_contract::InstanceFactPage {
+                after: after.clone(),
+            }),
+        };
+        match self.send_or_dropped(OPERATION, operation)? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::InstanceFactSnapshot {
+                    snapshot,
+                    source,
+                    records_total,
+                    page: Some(page),
+                } if snapshot.instance_alias == instance_alias
+                    && records_total.is_some() == key_prefix.is_some()
+                    && snapshot.records.iter().all(|record| {
+                        after.as_ref().is_none_or(|after| after.precedes(record))
+                    }) =>
+                {
+                    let page = *page;
+                    Ok(InstanceFactPageRead {
+                        read: InstanceFactRead {
+                            snapshot: *snapshot,
+                            source,
+                            records_total,
+                        },
+                        view_records: page.view_records,
+                        next: page.next,
+                    })
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => {
+                let settled = self.unsupported_after_drop(OPERATION, error);
+                Err(match refusal {
+                    Some(refusal) => refusal.clone().with_related(settled),
+                    None => settled,
+                })
+            }
+        }
+    }
+
+    /// Workflow #503 FACT-P (`runtime-client` 16; fix round 1, ruling 1): the instance's facts
+    /// whole. First the read without pages, `instance_fact_snapshot_by_prefix`, the request a
+    /// client of 15 sends: an answer that fits one frame is the view of one instant, and a Runtime
+    /// that does not know the member `page` never sees it unless that read failed there. Only when
+    /// that read is refused with its own refusal past the frame
+    /// (`instance_fact_snapshot_too_large_for_frame`) are the pages read, from the first to the
+    /// last after each page's `next`, with the same prefix: the pages' records in their order under
+    /// the first page's instance, server and game, with the last page's state source and
+    /// `records_total`. Each page reads the store as it is then: a record that stays in the store
+    /// while the pages are read is answered once, a record changed meanwhile is answered as its
+    /// page read it, and none is answered twice; `view_changed` says when the pages disagree (a
+    /// view count or `records_total` that differs from the first page's, or a record observed after
+    /// the first page's read began). A page of another server or game is an unexpected result.
+    /// When a page's connection ends before its receipt (a Runtime before 0.12.105, which cannot
+    /// decode the member), the answer is the read's own refusal, with that drop as its related
+    /// failure, settled as `instance_fact_snapshot_page` settles it; never
+    /// `runtime_operation_unsupported` on top. Every other failure of the read without pages is
+    /// answered as it is.
+    pub fn instance_fact_snapshot_whole(
+        &self,
+        instance_alias: &str,
+        key_prefix: Option<&str>,
+    ) -> RuntimeClientResult<InstanceFactWholeRead> {
+        const OPERATION: Location = ClientLocation::RuntimeInstanceFactSnapshot.location();
+        let refusal = match self.instance_fact_snapshot_by_prefix(instance_alias, key_prefix) {
+            Ok(read) => {
+                return Ok(InstanceFactWholeRead {
+                    read,
+                    view_changed: false,
+                });
+            }
+            // The read's own refusal past the frame, the host's code, which this crate does not
+            // link (`contracts/instance-fact-store.md`, "The frame bound with long lists").
+            Err(error)
+                if error.receipt_outcome().is_some_and(|outcome| {
+                    outcome.code().as_str() == "instance_fact_snapshot_too_large_for_frame"
+                }) =>
+            {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        let first = self.instance_fact_page(instance_alias, key_prefix, None, Some(&refusal))?;
+        let started_at = first.read.source.sampled_started_at_unix_ms;
+        let observed_after_start = |record: &FactRecord| record.observed_at_unix_ms > started_at;
+        let (view_records, records_total) = (first.view_records, first.read.records_total);
+        let mut view_changed = first.read.snapshot.records.iter().any(observed_after_start);
+        let mut whole = first.read;
+        let mut next = first.next;
+        while let Some(after) = next {
+            let page =
+                self.instance_fact_page(instance_alias, key_prefix, Some(after), Some(&refusal))?;
+            if page.read.snapshot.server_id != whole.snapshot.server_id
+                || page.read.snapshot.game_id != whole.snapshot.game_id
+            {
+                return Err(self.unexpected_result(OPERATION));
+            }
+            view_changed = view_changed
+                || page.view_records != view_records
+                || page.read.records_total != records_total
+                || page.read.snapshot.records.iter().any(observed_after_start);
+            whole.snapshot.records.extend(page.read.snapshot.records);
+            whole.source = page.read.source;
+            whole.records_total = page.read.records_total;
+            next = page.next;
+        }
+        Ok(InstanceFactWholeRead {
+            read: whole,
+            view_changed,
+        })
     }
 
     pub fn publish_fact(&self, record: FactRecord) -> RuntimeClientResult<EventId> {
@@ -1722,6 +1916,152 @@ impl RuntimeClient {
         }
     }
 
+    /// Reads one page of the part `part` of `instance_alias`'s goal page (`GoalPageView`, Workflow
+    /// #455 RR4b-1, register §1.557, `runtime-client` 15; the parts `needs`, `items` and `lines`,
+    /// Workflow #455 RR4b-2, §1.562, `runtime-client` 16): after `cursor` (the page before's
+    /// `next`; `None`: the first page), at most `limit` rows (`None`: the part's default).
+    /// Read-only. An answer for another instance is unexpected. A Runtime that does not know the
+    /// operation, or (one of 15) the part, drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`, as `goal_view` does: a client then shows the goal page of
+    /// revision 14, or of 15 without those parts.
+    pub fn goal_page_view(
+        &self,
+        instance_alias: &str,
+        part: actingcommand_contract::GoalPagePart,
+        cursor: Option<actingcommand_contract::GoalPageCursor>,
+        limit: Option<u32>,
+    ) -> RuntimeClientResult<actingcommand_contract::GoalPageView> {
+        const OPERATION: Location = ClientLocation::RuntimeGoalPageView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::GoalPageView {
+                instance_alias: instance_alias.to_owned(),
+                part,
+                cursor,
+                limit,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::GoalPageViewed { page } if page.instance_alias == instance_alias => {
+                    Ok(*page)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
+    /// Asks the Runtime which one instance a configuration file changes against the configuration
+    /// in use (`ApplyInstanceChange`, Workflow #513 B1-1a, `runtime-client` 21): with `dry_run`,
+    /// the candidate `part` (a file name beside the configuration file, never a path) whose sha256
+    /// is `config_sha256`, and nothing changes; without it the change is applied, which a Runtime
+    /// that applies no change refuses. A refusal (`instance_change_refused` with its
+    /// `instance_change_problem`) is the error with the receipt. An answer for another hash or
+    /// another `dry_run`, or one that does not hold together, is unexpected. A Runtime that does
+    /// not know the request drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
+    pub fn apply_instance_change(
+        &self,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
+        const OPERATION: Location = ClientLocation::RuntimeApplyInstanceChange.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: config_sha256.to_owned(),
+                part: part.map(str::to_owned),
+                dry_run,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::InstanceChangeApplied { change }
+                    if change.config_sha256 == config_sha256
+                        && change.dry_run == dry_run
+                        && change.is_well_formed() =>
+                {
+                    Ok(change)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
+    /// Asks how the Runtime's own frame gate judges a frame of `frame` size (width, height, device
+    /// pixels) on `instance_alias` for a package of `game` whose base is `base` (`DisplayRuleView`,
+    /// Workflow #392, `runtime-client` 22; `None`: the one coordinate space of the game's packages
+    /// the Runtime holds as admitted): where the display layout rule comes from (the game root's
+    /// declaration, the instance's rule, none) and the kind of the frame's map, or the gate's
+    /// refusal itself, an outcome (`display_map_unresolved` with its `display_problem`, `stage`
+    /// and sizes). `rotation` (the coordinator's rulings of 12-05, item 19) is the display's
+    /// rotation as a frame's capture geometry records it; `None` (or `not_provided_by_source`):
+    /// unknown, which an instance that declares a device model under a rule on the safe area is
+    /// answered `rotation_unknown` for. Read-only; the Runtime touches no device. An answer that
+    /// does not hold together is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 22 or later: one that does not know the request drops the connection,
+    /// which this call reports as `runtime_operation_unsupported`.
+    pub fn display_rule_view(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotationObservation>,
+    ) -> RuntimeClientResult<actingcommand_contract::DisplayRuleView> {
+        const OPERATION: Location = ClientLocation::RuntimeDisplayRuleView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::DisplayRuleView {
+                instance_alias: instance_alias.to_owned(),
+                game: game.to_owned(),
+                frame_width: frame.0,
+                frame_height: frame.1,
+                base_width: base.map(|base| base.0),
+                base_height: base.map(|base| base.1),
+                rotation,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::DisplayRuleViewed { view } if view.is_well_formed() => Ok(view),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
+    /// Reads the pools of the application `instance_alias` uses (`PoolView`, POOL-VIEW,
+    /// `runtime-client` 23): for each pool of the active catalog that covers it, its reading as it
+    /// stands now (or why there is none), where it comes from, its capacity, its regeneration rule
+    /// and the names its game root gives it, the rows cut past their bound with `pools_total` every
+    /// row. Read-only; the Runtime records nothing. An answer for another instance, or one that does
+    /// not hold together, is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 23 or later: one that does not know the request drops the connection, which
+    /// this call reports as `runtime_operation_unsupported`.
+    pub fn pool_view(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::PoolView> {
+        const OPERATION: Location = ClientLocation::RuntimePoolView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::PoolView {
+                instance_alias: instance_alias.to_owned(),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::PoolViewed { view }
+                    if view.instance_alias == instance_alias && view.is_well_formed() =>
+                {
+                    Ok(*view)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the
@@ -1796,30 +2136,64 @@ impl RuntimeClient {
     }
 
     /// Pauses scheduling (`PauseScheduling`, Workflow #191 ps1) and returns the
-    /// `RuntimeResult::SchedulingPaused` result verbatim. An instance pause answers only once
-    /// its in-flight runs drained, so the receipt wait is `drain_timeout_ms` plus the host's
-    /// checkpoint grace (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`) plus the IO margin.
+    /// `RuntimeResult::SchedulingPaused` result verbatim. An instance pause answers at the latest
+    /// once its drain and the host's checkpoint grace (`SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS`) have
+    /// passed, so the receipt wait is `drain_timeout_ms` plus that grace plus the IO margin. #480
+    /// PG-2c (`runtime-client` 12): the pause is a person's, `stand` ([`Self::pause_scheduling_as`]
+    /// sends another mode and returns the receipt's outcome too).
     pub fn pause_scheduling(
         &self,
         scope: SchedulingPauseScope,
         pause_reason: SchedulingPauseReason,
         drain_timeout_ms: u64,
     ) -> RuntimeClientResult<RuntimeResult> {
+        self.pause_scheduling_as(
+            scope,
+            pause_reason,
+            drain_timeout_ms,
+            SchedulingPauseMode::Stand,
+        )
+        .map(|answer| answer.result)
+    }
+
+    /// #480 PG-2c (register §1.472, `runtime-client` 12): pauses scheduling with `pause_mode`
+    /// (`stand` for a person's pause, `quiet_or_lift` for a tool's hold) and returns the
+    /// `RuntimeResult::SchedulingPaused` result with its receipt's outcome: the success code, with
+    /// `scheduling_pause_standing` (a `stand` pause that answered before its instance was quiet:
+    /// its stage and what is in the way), `scheduling_pause_kept_at_shutdown` or
+    /// `scheduling_pause_lifted_by_resume` as its cause when the Runtime gave one. The receipt
+    /// wait is [`Self::pause_scheduling`]'s. A Runtime of revision 11 or lower cannot decode the
+    /// request: it ends the connection without a receipt, and this call reports that.
+    pub fn pause_scheduling_as(
+        &self,
+        scope: SchedulingPauseScope,
+        pause_reason: SchedulingPauseReason,
+        drain_timeout_ms: u64,
+        pause_mode: SchedulingPauseMode,
+    ) -> RuntimeClientResult<SchedulingPauseAnswer> {
         let io_timeout = self
             .connection(ContractLocation::PauseScheduling.location())?
             .io_timeout;
         let response_timeout = pause_scheduling_response_timeout(drain_timeout_ms, io_timeout)?;
-        let result = self.execute_with_timeout(
+        let receipt = self.execute_receipt(
             ContractLocation::PauseScheduling.location(),
             RuntimeOperation::PauseScheduling {
                 scope: scope.clone(),
                 pause_reason,
                 drain_timeout_ms,
+                pause_mode,
             },
             Some(response_timeout),
         )?;
-        match &result {
-            RuntimeResult::SchedulingPaused { scope: paused, .. } if *paused == scope => Ok(result),
+        match receipt.result() {
+            Some(result @ RuntimeResult::SchedulingPaused { scope: paused, .. })
+                if *paused == scope =>
+            {
+                Ok(SchedulingPauseAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
+            }
             _ => Err(self.unexpected_result(ContractLocation::PauseScheduling.location())),
         }
     }
@@ -1829,23 +2203,87 @@ impl RuntimeClient {
     /// device, so its receipt wait is `CONNECTION_PREPARATION_WAIT_MS` (Workflow #191 h2) plus
     /// the reconnect claim's wait in the instance's queue, `CONNECTION_PREPARATION_CLAIM_WAIT_MS`
     /// (Workflow #369 W-3), plus the IO margin: 33 000 ms + IO; a global resume keeps the IO
-    /// timeout.
+    /// timeout. #480 PG-2d: [`Self::resume_scheduling_as`] returns the receipt's outcome too.
     pub fn resume_scheduling(
         &self,
         scope: SchedulingPauseScope,
     ) -> RuntimeClientResult<RuntimeResult> {
-        let result = self.execute(
+        self.resume_scheduling_as(scope).map(|answer| answer.result)
+    }
+
+    /// #480 PG-2d (register §1.481): [`Self::resume_scheduling`], the same request and receipt
+    /// wait, returning the `RuntimeResult::SchedulingResumed` result with its receipt's outcome
+    /// ([`SchedulingResumeAnswer`], the shape of [`Self::pause_scheduling_as`]): the success code,
+    /// with a cause when the Runtime ran no reconnect, one of two:
+    /// `scheduling_resume_without_reconnect` when it lifted a person's pause that was not quiet
+    /// yet, `scheduling_resume_without_backend` (Workflow #479 F-2) when the instance's device
+    /// system has no backend in this build (an iOS handset).
+    pub fn resume_scheduling_as(
+        &self,
+        scope: SchedulingPauseScope,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        self.resume_unconditional_as(scope, false)
+    }
+
+    /// #479 PERSON fix round 1 (`runtime-client` 19; `contracts/scheduling-pause.md`, "Resume"):
+    /// a person's resume of one instance that also says the page it waits on is dealt with
+    /// (`ResumeScheduling.person_dealt_with`): its wait for a person ends, and its pause with it
+    /// when one holds it. With `expected` it is [`Self::resume_scheduling_expected_as`]'s request,
+    /// with its reading after a dropped connection; without, [`Self::resume_scheduling_as`]'s. The
+    /// same receipt wait and answer. A Runtime of revision 18 or lower cannot decode the member.
+    pub fn resume_scheduling_dealt_with_as(
+        &self,
+        scope: SchedulingPauseScope,
+        expected: Option<SchedulingPauseExpectation>,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        match expected {
+            Some(expected) => self.resume_expected_with_as(scope, expected, true),
+            None => self.resume_unconditional_as(scope, true),
+        }
+    }
+
+    /// [`Self::resume_scheduling_as`], its request saying `person_dealt_with` (#479 PERSON fix
+    /// round 1; `false`: the request of revision 18 byte for byte).
+    fn resume_unconditional_as(
+        &self,
+        scope: SchedulingPauseScope,
+        person_dealt_with: bool,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        let receipt = self.execute_receipt(
             ContractLocation::ResumeScheduling.location(),
             RuntimeOperation::ResumeScheduling {
                 scope: scope.clone(),
                 expected: None,
+                person_dealt_with,
             },
+            None,
         )?;
-        match &result {
-            RuntimeResult::SchedulingResumed { scope: resumed, .. } if *resumed == scope => {
-                Ok(result)
+        self.resumed_answer(
+            &receipt,
+            &scope,
+            ContractLocation::ResumeScheduling.location(),
+        )
+    }
+
+    /// #480 PG-2d: the answer of a resume of `scope` from its completed `receipt`: its
+    /// `SchedulingResumed` result of that scope and its outcome; any other result is unexpected at
+    /// `operation`.
+    fn resumed_answer(
+        &self,
+        receipt: &RuntimeReceipt,
+        scope: &SchedulingPauseScope,
+        operation: Location,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        match receipt.result() {
+            Some(result @ RuntimeResult::SchedulingResumed { scope: resumed, .. })
+                if resumed == scope =>
+            {
+                Ok(SchedulingResumeAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
             }
-            _ => Err(self.unexpected_result(ContractLocation::ResumeScheduling.location())),
+            _ => Err(self.unexpected_result(operation)),
         }
     }
 
@@ -1859,22 +2297,49 @@ impl RuntimeClient {
     /// (nothing was lifted); anything else is the uncertain
     /// `runtime_scheduling_resume_unconfirmed`. Every other failure, a connection already failed
     /// before this call or a receipt that timed out included, is returned unchanged. It never
-    /// falls back to an unconditional resume.
+    /// falls back to an unconditional resume. #480 PG-2d: [`Self::resume_scheduling_expected_as`]
+    /// returns the receipt's outcome too.
     pub fn resume_scheduling_expected(
         &self,
         scope: SchedulingPauseScope,
         expected: SchedulingPauseExpectation,
     ) -> RuntimeClientResult<RuntimeResult> {
+        self.resume_scheduling_expected_as(scope, expected)
+            .map(|answer| answer.result)
+    }
+
+    /// #480 PG-2d (register §1.481): [`Self::resume_scheduling_expected`], the same request, the
+    /// same reading after a dropped connection and the same failures, returning the
+    /// `RuntimeResult::SchedulingResumed` result with its receipt's outcome
+    /// ([`SchedulingResumeAnswer`]): `scheduling_resume_without_reconnect` as the success code's
+    /// cause when no reconnect ran.
+    pub fn resume_scheduling_expected_as(
+        &self,
+        scope: SchedulingPauseScope,
+        expected: SchedulingPauseExpectation,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
+        self.resume_expected_with_as(scope, expected, false)
+    }
+
+    /// [`Self::resume_scheduling_expected_as`], its request saying `person_dealt_with` (#479
+    /// PERSON fix round 1; `false`: the request of revision 18 byte for byte).
+    fn resume_expected_with_as(
+        &self,
+        scope: SchedulingPauseScope,
+        expected: SchedulingPauseExpectation,
+        person_dealt_with: bool,
+    ) -> RuntimeClientResult<SchedulingResumeAnswer> {
         const OPERATION: Location = ContractLocation::ResumeScheduling.location();
-        let result = match self.send_or_dropped(
+        let receipt = match self.send_or_dropped_receipt(
             OPERATION,
             RuntimeOperation::ResumeScheduling {
                 scope: scope.clone(),
                 expected: Some(expected),
+                person_dealt_with,
             },
         )? {
-            SentOutcome::Answered(result) => *result,
-            SentOutcome::Dropped(error) => {
+            SentReceipt::Answered(receipt) => receipt,
+            SentReceipt::Dropped(error) => {
                 let status = match self
                     .reconnect_in_owner_epoch(OPERATION)
                     .and_then(|()| self.status())
@@ -1911,12 +2376,7 @@ impl RuntimeClient {
                 .with_related(error));
             }
         };
-        match &result {
-            RuntimeResult::SchedulingResumed { scope: resumed, .. } if *resumed == scope => {
-                Ok(result)
-            }
-            _ => Err(self.unexpected_result(OPERATION)),
-        }
+        self.resumed_answer(&receipt, &scope, OPERATION)
     }
 
     /// Reads what one instance can target and the resource target policy it holds now
@@ -1966,6 +2426,23 @@ impl RuntimeClient {
         operation_name: Location,
         operation: RuntimeOperation,
     ) -> RuntimeClientResult<SentOutcome> {
+        match self.send_or_dropped_receipt(operation_name, operation)? {
+            SentReceipt::Answered(receipt) => match receipt.result().cloned() {
+                Some(result) => Ok(SentOutcome::Answered(Box::new(result))),
+                None => Err(self.unexpected_result(operation_name)),
+            },
+            SentReceipt::Dropped(error) => Ok(SentOutcome::Dropped(error)),
+        }
+    }
+
+    /// #480 PG-2d: [`Self::send_or_dropped`] that keeps the Runtime's whole receipt, its outcome
+    /// included, for a caller that answers that outcome too; the connection is let go before it
+    /// returns.
+    fn send_or_dropped_receipt(
+        &self,
+        operation_name: Location,
+        operation: RuntimeOperation,
+    ) -> RuntimeClientResult<SentReceipt> {
         let mut connection = self.connection(operation_name)?;
         let request = connection.request(operation_name, operation.clone(), self.correlation)?;
         let request_id = request.request_id();
@@ -1978,15 +2455,12 @@ impl RuntimeClient {
         ) {
             Ok(receipt) => receipt,
             Err(error) if dropped_before_receipt(&error, request_id) => {
-                return Ok(SentOutcome::Dropped(error));
+                return Ok(SentReceipt::Dropped(error));
             }
             Err(error) => return Err(error),
         };
         drop(connection);
-        match receipt.result().cloned() {
-            Some(result) => Ok(SentOutcome::Answered(Box::new(result))),
-            None => Err(self.unexpected_result(operation_name)),
-        }
+        Ok(SentReceipt::Answered(Box::new(receipt)))
     }
 
     /// Replaces this handle's connection after a send whose receipt never arrived and checks
@@ -2816,63 +3290,9 @@ impl RuntimeClient {
         Ok(receipt)
     }
 
-    pub fn start_agent_session(
-        &self,
-        wake_id: AgentWakeId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ContractLocation::StartAgentSession.location(),
-            RuntimeOperation::StartAgentSession { wake_id },
-        )? {
-            RuntimeResult::AgentSessionOpened { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ContractLocation::StartAgentSession.location())),
-        }
-    }
-
-    pub fn resume_agent_session(
-        &self,
-        session_id: AgentSessionId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ContractLocation::ResumeAgentSession.location(),
-            RuntimeOperation::ResumeAgentSession { session_id },
-        )? {
-            RuntimeResult::AgentSessionObserved { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ContractLocation::ResumeAgentSession.location())),
-        }
-    }
-
-    pub fn agent_session_status(
-        &self,
-        session_id: AgentSessionId,
-    ) -> RuntimeClientResult<AgentSessionContext> {
-        match self.execute(
-            ClientLocation::AgentSessionStatus.location(),
-            RuntimeOperation::AgentSessionStatus { session_id },
-        )? {
-            RuntimeResult::AgentSessionObserved { context } => Ok(*context),
-            _ => Err(self.unexpected_result(ClientLocation::AgentSessionStatus.location())),
-        }
-    }
-
-    pub fn record_agent_response(
-        &self,
-        response: AgentSessionResponse,
-    ) -> RuntimeClientResult<AgentSessionStatus> {
-        response.validate().map_err(|_| {
-            RuntimeClientError::fatal(
-                ClientCode::AgentResponseInvalid,
-                ContractLocation::RecordAgentResponse.location(),
-            )
-        })?;
-        match self.execute(
-            ContractLocation::RecordAgentResponse.location(),
-            RuntimeOperation::RecordAgentResponse { response },
-        )? {
-            RuntimeResult::AgentResponseRecorded { status } => Ok(status),
-            _ => Err(self.unexpected_result(ContractLocation::RecordAgentResponse.location())),
-        }
-    }
+    // Workflow #513 A3 (0.12.137, `runtime-client` 22): `start_agent_session`,
+    // `resume_agent_session`, `agent_session_status` and `record_agent_response` are retired with
+    // the agent dispatcher's request kinds.
 
     pub fn prepare_strategic_report(
         &self,
@@ -5100,6 +5520,19 @@ fn official_ocr_marker_expected(
     Ok(expected)
 }
 
+/// #479 TPL-ALLOW (ledger revision 12): whether an anchor's recorded comparison is one the
+/// template allowance rule makes: a passed anchor reaches the bar of the allowance it records (its
+/// threshold without one), and recorded allowance evidence names an allowance above 0 and the
+/// reach that rule gives its score.
+fn anchor_comparison_holds(anchor: &actingcommand_contract::OcrAnchorMatch) -> bool {
+    let allowance = actingcommand_contract::TemplateAllowance::of_evidence(anchor.allowance);
+    (!anchor.passed || allowance.admits(anchor.score, anchor.threshold))
+        && anchor.allowance.is_none_or(|used| {
+            used.allowance_milli > 0
+                && used.reached == allowance.reach(anchor.score, anchor.threshold)
+        })
+}
+
 fn validate_ocr_region_evidence(
     region: &actingcommand_contract::OcrRegionEvidence,
 ) -> RuntimeClientResult<()> {
@@ -5145,7 +5578,7 @@ fn validate_ocr_region_evidence(
                 || !(0.0..=1.0).contains(&anchor.score)
                 || !anchor.threshold.is_finite()
                 || !(0.0..=1.0).contains(&anchor.threshold)
-                || (anchor.passed && anchor.score < anchor.threshold)
+                || !anchor_comparison_holds(anchor)
             {
                 return Err(invalid());
             }
@@ -6832,9 +7265,34 @@ pub(super) fn receipt_response_timeout(
                 None => Ok(io_timeout),
             }
         }
+        // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 32): a change of one instance
+        // waits its own bound, a dry run's or an apply's, plus the IO margin. A receipt that does
+        // not come in time is `runtime_receipt_timeout`, an unconfirmed result.
+        RuntimeOperation::ApplyInstanceChange { dry_run, .. } => {
+            Duration::from_millis(if *dry_run {
+                INSTANCE_CHANGE_DRY_RUN_WAIT_MS
+            } else {
+                INSTANCE_CHANGE_APPLY_WAIT_MS
+            })
+            .checked_add(io_timeout)
+            .ok_or_else(|| {
+                RuntimeClientError::fatal(
+                    ClientCode::RuntimeReceiptTimeoutOverflow,
+                    ClientLocation::RuntimeApplyInstanceChange.location(),
+                )
+            })
+        }
         _ => Ok(io_timeout),
     }
 }
+
+/// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 32; `contracts/runtime-interface.md`,
+/// "Changing one instance while the Runtime runs"): the receipt wait of an `ApplyInstanceChange`
+/// before the IO margin. A dry run reads, assembles and judges the candidate; an apply also
+/// discovers the one instance (a process listing of up to 60 s), waits for an evaluation in
+/// progress to let the policy's lock go and writes its records.
+const INSTANCE_CHANGE_DRY_RUN_WAIT_MS: u64 = 30_000;
+const INSTANCE_CHANGE_APPLY_WAIT_MS: u64 = 180_000;
 
 /// The receipt wait of a request the Runtime answers after `wait_ms` and a device reset of its
 /// own (Workflow #429 R-0c: `RunInstanceTask`, `StopInstanceRun`): `wait_ms` plus the reset's
@@ -6867,6 +7325,13 @@ fn run_instance_task_deadline_ms(response_deadline_ms: Option<u64>) -> u64 {
 /// receipt of the frame this call wrote.
 enum SentOutcome {
     Answered(Box<RuntimeResult>),
+    Dropped(RuntimeClientError),
+}
+
+/// #480 PG-2d: the result of `send_or_dropped_receipt`: the Runtime's receipt, or the connection
+/// ending before the receipt of the frame this call wrote.
+enum SentReceipt {
+    Answered(Box<RuntimeReceipt>),
     Dropped(RuntimeClientError),
 }
 
@@ -7101,6 +7566,8 @@ mod run_summary_package_tests {
                     package_label: package_label.to_string(),
                     task_label: "task".to_string(),
                     response_deadline_monotonic_ms: Some(60_000),
+                    content_hash: None,
+                    variables: None,
                 },
                 AuditInput::new(),
             )
@@ -7256,6 +7723,7 @@ mod run_summary_settlement_tests {
                 profile_id: "profile:settlement".to_owned(),
                 local_day: 1,
                 window_id: "window:settlement".to_owned(),
+                window_until_unix_ms: None,
                 admitted_at_unix_ms: 1,
                 seed: 7,
                 interval_ms: 1_000,

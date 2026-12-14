@@ -1,0 +1,11 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.130",
+  "codes": {
+    "policy_monitor_config_invalid": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}},
+    "policy_monitor_request_retried": {"category": "warning", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"attempts": {"type": "integer", "required": true}, "io_kind": {"type": "vocab:io_kind", "required": true}, "limit_count": {"type": "integer", "required": true}, "operation": {"type": "location", "required": true}, "os_error": {"type": "integer", "required": false}, "retry_after_ms": {"type": "duration_ms", "required": true}}},
+    "policy_monitor_retries_exhausted": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"attempts": {"type": "integer", "required": true}, "io_kind": {"type": "vocab:io_kind", "required": true}, "limit_count": {"type": "integer", "required": true}, "operation": {"type": "location", "required": true}, "os_error": {"type": "integer", "required": false}}},
+    "policy_monitor_runtime_identity_changed": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}}
+  },
+  "locations": {}
+}

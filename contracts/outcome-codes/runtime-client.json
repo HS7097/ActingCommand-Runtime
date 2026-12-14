@@ -733,11 +733,12 @@
         "operation": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A runtime client call failed: agent response invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): RuntimeClient::record_agent_response, which checked the response before sending it, is retired with its request. Was: a runtime client call failed: agent response invalid.",
+      "common_causes": "None since 0.12.137: nothing emits it.",
+      "handling": "None in 0.12.137 and later: the code is no longer emitted."
     },
     "strategic_report_request_invalid": {
       "category": "error",
@@ -3651,9 +3652,10 @@
       "owner": "runtime-client",
       "layer": "client",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A runtime client operation: agent session status."
+      "retired_in": "0.12.137",
+      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind AgentSessionStatus and RuntimeClient::agent_session_status. Was: a runtime client operation: agent session status."
     },
     "summarize_run": {
       "owner": "runtime-client",
@@ -3974,6 +3976,38 @@
       "status": "active",
       "since": "0.12.61",
       "description": "A runtime client operation: set or clear one value of an application's goal page by its name (EditGoal, Workflow #463 V3)."
+    },
+    "runtime_goal_page_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.104",
+      "description": "A runtime client operation: read one page of one part of an application's goal page, its records with their positions, a table's options or one ladder's positions (GoalPageView, Workflow #455 RR4b-1)."
+    },
+    "runtime_apply_instance_change": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.131",
+      "description": "A runtime client operation: ask the Runtime which one instance a configuration file changes against the configuration in use, as a dry run, or apply that change (ApplyInstanceChange, Workflow #513 B1-1a)."
+    },
+    "runtime_display_rule_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.137",
+      "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game, of a base given or the one of the game's packages the Runtime admitted, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
+    },
+    "runtime_pool_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.158",
+      "description": "A runtime client operation: read an application's pools as the Runtime reads them now, each with its reading or why there is none, its capacity, its regeneration rule and the names its game root gives it (PoolView, POOL-VIEW)."
     }
   }
 }

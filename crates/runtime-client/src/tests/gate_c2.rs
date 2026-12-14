@@ -566,6 +566,8 @@ fn status_after_the_drop(
             pause_reason: reason.clone(),
             since_unix_ms: PAUSED_SINCE_UNIX_MS,
             stage: InstancePauseStage::Paused,
+            pause_mode: None,
+            in_the_way: Vec::new(),
         }))
         .expect("instance pause")
     };
@@ -670,6 +672,7 @@ fn gate_a_conditional_resume_dropped_before_its_receipt_reads_status_in_the_same
                         owner_epoch,
                         revision: SEEN_REVISION,
                     }),
+                    person_dealt_with: false,
                 };
                 // The connection the resume is written on ends before its receipt, as an older
                 // Runtime's decoder leaves it.
@@ -994,6 +997,8 @@ impl RunLedger {
             package_label: PACKAGE.to_owned(),
             task_label: TASK_LABEL.to_owned(),
             response_deadline_monotonic_ms: None,
+            content_hash: None,
+            variables: None,
         })
     }
 
@@ -1262,6 +1267,111 @@ fn f1_a_run_terminal_carries_the_values_codes_mode_keeps_of_its_outcome() {
     }
 }
 
+// Workflow #463 S3-3 (register §1.410): the terminal of a run's status, brief and full, names the
+// business end the run finished on as `outcome_key`, the key of the package's mapping the host
+// wrote on the terminal fact (`scheduling_disposition`): a run completed on its target page has
+// the target mapping's key, one completed on an ending page the ending's key. A failed or
+// cancelled run, and a completed run of a package without mappings, carry no disposition: their
+// terminal has no such member, never an empty text.
+#[test]
+fn s3_3_a_run_terminal_names_the_outcome_key_of_the_end_it_finished_on() {
+    let running = || RunLedger::new().cli_command().admitted().step_started();
+    // A completed run the host keyed by the mapping of the page it finished on.
+    let keyed = |final_page: &str, outcome_key: &str| {
+        let disposition = actingcommand_contract::SchedulingDisposition::new(
+            outcome_key,
+            actingcommand_contract::SchedulingEffectEvidence::NoDesignatedEffect,
+        )
+        .expect("scheduling disposition");
+        running().fact(TaskSemanticFact::TerminalCommitted {
+            task_result: TaskOutcome::Success,
+            final_page: Some(final_page.to_owned()),
+            executed_steps: Some(1),
+            outcome: None,
+            failure_severe: false,
+            scheduling_disposition: Some(disposition),
+            task_timing: None,
+        })
+    };
+    for (row, final_page, outcome_key) in [
+        ("the target page", "neutral/target", "task_done"),
+        ("an ending page", "neutral/ending", "task_short"),
+    ] {
+        for mode in [RunStatusMode::Brief, RunStatusMode::Full] {
+            let status = keyed(final_page, outcome_key).by_request(mode);
+            assert_eq!(
+                status.state,
+                ContainedRunState::Succeeded,
+                "{row}, {mode:?}"
+            );
+            let terminal = status
+                .terminal
+                .as_ref()
+                .unwrap_or_else(|| panic!("{row}, {mode:?}: the run's terminal"));
+            assert_eq!(
+                terminal.final_page.as_deref(),
+                Some(final_page),
+                "{row}, {mode:?}"
+            );
+            assert_eq!(
+                terminal.outcome_key.as_deref(),
+                Some(outcome_key),
+                "{row}, {mode:?}"
+            );
+            let value = serde_json::to_value(&status).expect("run status JSON");
+            assert_eq!(
+                value["terminal"]["outcome_key"],
+                serde_json::json!(outcome_key),
+                "{row}, {mode:?}"
+            );
+        }
+    }
+
+    let failure = SharedCode::ContainedTaskHomeEntryNotMatched.code();
+    let cancelled = RuntimeErrorCode::ContainedTaskCancelled.code();
+    for (row, task_result, outcome, state) in [
+        (
+            "failed",
+            TaskOutcome::Failure,
+            Some(Outcome::new(failure)),
+            ContainedRunState::Failed,
+        ),
+        (
+            "cancelled",
+            TaskOutcome::Cancelled,
+            Some(Outcome::new(cancelled)),
+            ContainedRunState::Cancelled,
+        ),
+        (
+            "completed, a package without mappings",
+            TaskOutcome::Success,
+            None,
+            ContainedRunState::Succeeded,
+        ),
+    ] {
+        for mode in [RunStatusMode::Brief, RunStatusMode::Full] {
+            let status = running()
+                .terminal(task_result, outcome.clone())
+                .by_request(mode);
+            assert_eq!(status.state, state, "{row}, {mode:?}");
+            let terminal = status
+                .terminal
+                .as_ref()
+                .unwrap_or_else(|| panic!("{row}, {mode:?}: the run's terminal"));
+            assert!(
+                terminal.outcome_key.is_none(),
+                "{row}, {mode:?}: {:?}",
+                terminal.outcome_key
+            );
+            let value = serde_json::to_value(&status).expect("run status JSON");
+            assert!(
+                value["terminal"].get("outcome_key").is_none(),
+                "{row}, {mode:?}: {value}"
+            );
+        }
+    }
+}
+
 // G9 (R7): Workflow #338 R1. A run without a terminal whose admission a later Runtime start
 // or takeover follows is `interrupted_unterminated` (the two targeted queries the model names
 // find it: neither event links a request); a terminal recorded after the restart decides the
@@ -1300,6 +1410,60 @@ fn gate_a_run_without_a_terminal_after_a_runtime_start_or_takeover_is_interrupte
         )
         .by_request(RunStatusMode::Full);
     assert_eq!(status.state, ContainedRunState::Cancelled);
+}
+
+// RUN-LEASE-END (O2): a run without a terminal whose lease was released or expired is
+// `interrupted_unterminated` with no later Runtime start or takeover, brief and full; a run
+// whose lease is still held stays `running`, and a terminal before its lease's release still
+// decides the state.
+#[test]
+fn run_lease_end_t5_a_run_whose_lease_ended_without_a_terminal_is_interrupted_unterminated() {
+    let running = || RunLedger::new().cli_command().admitted().step_started();
+    for mode in [RunStatusMode::Brief, RunStatusMode::Full] {
+        for (row, ledger, lease_terminal) in [
+            (
+                "released",
+                running().lease_released(),
+                ContainedTaskLeaseTerminal::Released,
+            ),
+            (
+                "expired",
+                running().lease_expired(),
+                ContainedTaskLeaseTerminal::Expired,
+            ),
+        ] {
+            let status = ledger.by_request(mode);
+            assert_eq!(
+                status.state,
+                ContainedRunState::InterruptedUnterminated,
+                "{row}, {mode:?}"
+            );
+            assert!(status.terminal.is_none(), "{row}, {mode:?}");
+            assert!(
+                !status.evidence.restarted_after_admission,
+                "{row}, {mode:?}: no Runtime start or takeover"
+            );
+            assert_eq!(
+                status.lease.and_then(|lease| lease.terminal),
+                Some(lease_terminal),
+                "{row}, {mode:?}"
+            );
+        }
+        assert_eq!(
+            running().by_request(mode).state,
+            ContainedRunState::Running,
+            "the lease still held, {mode:?}"
+        );
+        let status = running()
+            .terminal(TaskOutcome::Success, None)
+            .lease_released()
+            .by_request(mode);
+        assert_eq!(
+            status.state,
+            ContainedRunState::Succeeded,
+            "a terminal, then the release, {mode:?}"
+        );
+    }
 }
 
 // G9 (R7): a run the ledger does not hold is `not_found`. Its status always has the

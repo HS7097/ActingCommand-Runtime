@@ -44,7 +44,7 @@ answers above) wins wherever it differs from its earlier sections; coordinator w
 | LAB-6S3 | Runtime | the UI list on `ui` (section 3, `ui_allows`; section 2.3 step 5): a `ui` connection is refused, `channel_request_refused`, every kind off the list and a setting outside the console's tiers; every other connection as before. Way back: yes |
 | LAB-6S4a | Runtime | the five kinds deleted; `install-control` [0, 0]. Built, 0.12.63 (register §1.287, "Slice LAB-6S4a"): `DeclareGovernanceIdentity`, `RecordApprovalDecision`, `InstallTransition`, `UpgradeState` and `UpgradeStateStatus` with their results, the host's handlers, the client's methods and the codes only they emitted (retired in 0.12.63); `actingctl install-transition` and actingd's `--install-held` start; the identity card and the client action the two MCP servers sent before a write, and the card of `evidence read` (the coordinator's ruling N8 on board #434: the initiator the binding carries replaces them; the client action after a capture stays). A request of a deleted kind does not decode: the connection is dropped without a receipt and `runtime_protocol_invalid` recorded once. Way back: yes |
 | LAB-6S4b | Runtime | `cli`, `mcp` and a `lab` without a word refused; `via` off the wire; `runtime-client` [8, 8]; `actingd-config` 30. Way back: yes |
-| LAB-6S5 | Runtime | the initiator in the ledger and in the settings rows; `ledger` 9. Way back: **no** |
+| LAB-6S5 | Runtime | the initiator in the ledger and in the settings rows; the next free `ledger` revision when it ships (9 went to Workflow #463 CH-1, Runtime 0.12.71). Way back: **no** |
 | LAB-6S2-E | Runtime | the envelope becomes the channel's (section 2.4: `lab` → `(Lab, Lab)`), and the map M and the receipt rule R end; with it the host's evidence-read confirmation and its index take `(Lab, Lab)`, the senders' identity card step having gone with LAB-6S4a, and the kept frames of CLI and MCP reads are decided. What a person then sees change comes with it, each the owner's to accept: the console's ledger page and Lab tab show the requests of `actingctl` and of both MCP servers as the Lab's, its settings page says "via Lab" for the rows they set, the runs they start have the origin `lab`, and the frames they read are kept as Lab frames. LAB-6S4b, which takes `via` off the wire, ends M's `via` cell with it. Way back: settled with the slice |
 | UI-L1 | UI | the console on `runtime-client` 8: Lab children instead of actingctl, refusals shown, no second press (the stop note stays beside the button, section 6); the settings page shows a row's initiator, else its channel (section 4.3); the READMEs' install line names the rescue module's command |
 | LAB-7 | Runtime | `apps/actingctl` deleted; `install-cli` 2 |
@@ -262,6 +262,9 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `ApplyResourceTargets` | write | on the list since Workflow #455 T1-R (0.12.60; `v012-register.md` §1.351), before the console sends it: the whole resource target document of one instance, the one `ResourceTargetView` reads ([resource-targets.md](resource-targets.md), "Entry and receipts"), a compare-and-swap with `expected_version` (the view's `active.version`, `0` without `active`; another version is `fact_observation_version_conflict` with `current_version`, nothing written). The owner asked that the console set an application's goals as the Lab does (board #455, step 1); the coordinator's ruling on board #455, not the owner's words, reverses LAB-6S3's decision that refused the kind here |
 | `GoalView` | read | on the list since Workflow #463 V3 (0.12.61; `v012-register.md` §1.383), before the console reads it: one application's goal page, every entry with its value, its default and whether it is in effect, from the Runtime's memory ([runtime-interface.md](runtime-interface.md), "Goal request kinds") |
 | `EditGoal` | write | on the list since Workflow #463 V3 (0.12.61), before the console sends it: one value of the goal page set or cleared by its name, a compare-and-swap with `expected_version`, then checked under the fact write gate against the record it changes (`goal_value_invalid`) |
+| `GoalPageView` | read | on the list since Workflow #455 RR4b-1 (0.12.104; `v012-register.md` §1.557), before the console reads it: one page of one part of the goal page, the records with their positions, a table's options or one ladder's positions, from the Runtime's memory and fact store ([runtime-interface.md](runtime-interface.md), "Goal request kinds", "The goal page in pages"); since Workflow #455 RR4b-2 (0.12.105; §1.562) also the last evaluation's needs by pool with the tasks they lifted, the items they name and which stored targets are lines, from what the Runtime keeps of that evaluation and its fact store ("The goal page's needs and lines") |
+| `DisplayRuleView` | read | on the list since Workflow #392 (0.12.137; `runtime-client` 22; the coordinator's rulings of 12-05), its first reader the console: how the Runtime's own frame gate judges a frame of a size on an instance for a game, read from the configuration and the game root, recording nothing and touching no device ([runtime-interface.md](runtime-interface.md), "The rule a frame is judged under") |
+| `PoolView` | read | on the list since POOL-VIEW (`runtime-client` 23; the coordinator's rulings P1 to P8), its first reader the console's resource bar: one application's pools as the Runtime reads them at the request, each reading or why there is none, its capacity, its regeneration rule and the names its game root gives it, recording nothing and storing nothing; the Lab's row `pools` sends it too ([runtime-interface.md](runtime-interface.md), "The pools of an application") |
 | `RunInstanceTask`, `EditResourceTarget`, `AcquirePlayerHold`, `ReleasePlayerHold` | write | on the list before they are built (#429 R-5, R-13c, R-7b); until then the Runtime answers them `not_implemented` |
 | `RecordClientAction` | write | transitional: the console's button trace, until UI-L1 ships; LAB-7 takes it off the list, since the G14 record's initiator replaces it |
 
@@ -305,7 +308,8 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   (open point 1).
 - From LAB-6S1a the six words are a closed vocabulary of `runtime-client` 8, written once, in the
   contract crate (`Initiator`, which `crates/lab-ops` converts its own type to, so the recordings
-  and the installation journal write the same strings); from LAB-6S5 also of `ledger` 9. Adding or
+  and the installation journal write the same strings); from LAB-6S5 also of the `ledger`
+  revision it takes (the next free one; 9 went to Workflow #463 CH-1). Adding or
   renaming one later raises both (open point 2); until LAB-6S1a is released a rename changes one
   line of that type, this text and the table.
 
@@ -407,7 +411,7 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
 
 ## 5 Irreversible operations
 
-- **The list** is the table's `irreversible: true` rows: `deploy`, `rollback`, `convert`, `clean`,
+- **The list** is the table's `irreversible: true` rows: `deploy`, `rollback`,
   `undo`, `config replace`, `config restore`, `config file commit`, `instance add` (Workflow #421
   INST-5: its first slice commits the configuration it composes, as `config replace` does),
   `place`, `pack remove`, `pack restore`, `unlock`, `state-root claim` (Workflow #453 S12: it
@@ -423,7 +427,7 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   - `--plan <id>` for apply: `deploy`, `rollback`, `config file commit`, `pack remove` and
     `place` plan and apply in one call, and `--plan` (a switch) asks for the plan only;
   - `--accept-ledger-one-way`: a one-way update records `one_way: true` in its journal;
-  - `install clean --ui-confirmed <selection> --via ui|cli`;
+  - `--ui-confirmed <selection>` and `--via ui|cli`;
   - `--known-pause`: every pause found on an instance is a known pause, kept, and listed in the
     answer and the journal; `release-hold` hands back only the operation's own hold;
   - `--ack-guard` (section 6).
@@ -432,10 +436,10 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   `unlock-owner` is the confirmation, and the flag is refused as an unknown option
   ([actingd-unlock-owner.md](actingd-unlock-owner.md)), so a console that still passes it must
   stop doing so at that deploy.
-- **Through MCP**, `deploy`, `rollback` and `convert` always run detached: they replace the
+- **Through MCP**, `deploy` and `rollback` always run detached: they replace the
   programs MCP itself runs. Since Workflow #434 LAB-6S0 (0.12.58; the coordinator's ruling of
   2026-11-13 on board #434, not the owner's words) `actinglab-mcp` serves `ac_deploy` and
-  `ac_rollback` on Windows (`convert` is not offered: its source is not built). The front gives
+  `ac_rollback` on Windows. The front gives
   the row's `detach` true, and the module starts the `actinglab.exe` beside the server (one that
   is not there is refused before the start, with its path) with the
   row's words, the initiator `Lab-MCP` and the marker of section 4.2, and answers at once:
@@ -503,11 +507,12 @@ Alice's answer 4. From LAB-3, in the rescue module:
   "The Lab's rescue module"): the module is `crates/lab-rescue`, which actingctl answers
   `install`, `start`, `restart`, `mcp-entry` and `agent-channel` from, unchanged, until LAB-7;
   actinglab runs from `<root>\tools\` until LAB-7 moves it, and the default location takes both;
-  a row whose source command is not built yet (`convert`, `clean`, `prepare`,
-  `config file …`, `instance remove`, `pack remove` and `restore`) is not offered until the
+  a row whose source command is not built yet (`config file …`, `pack remove` and `restore`) is
+  not offered until the
   slice that builds the source (Workflow #421 INST-5 opened `instance add` with the module's own
   command first, [install-cli.md](install-cli.md), "Configuration, instances, packs and a fresh
-  root", and Workflow #453 S4 `new` the same way, "Fresh root"); until LAB-6S2 the module's
+  root", Workflow #453 S4 `new` the same way, "Fresh root", and Workflow #513 B1-3b `instance
+  remove`, "Removing an instance", 0.12.139); until LAB-6S2 the module's
   requests to a running Runtime go on the CLI channel, as `actingctl install`'s do: the Runtime refused a pause, a resume and a shutdown from a Lab
   envelope until LAB-6S1b deleted those origin gates (§2.4), and LAB-6S2 moves the module to the
   Lab channel with its word.
@@ -776,12 +781,13 @@ sentence fails that test.
   whose next positional is not required (`targets set <inst> [<file>]`) a lone word beside the
   flag is that positional (`targets set <file> --instance <inst>`), and the two spellings are
   refused when the file is given too. A line without `--instance` is read as before; a line
-  with `--via` that begins with `--instance` stays actinglab's own, as before. The 22 rows
+  with `--via` that begins with `--instance` stays actinglab's own, as before. The 23 rows
   actinglab's own
   command serves under the row's own name (`tap`, `swipe`, `long-tap`, `key`, `text`,
   `touch-probe`, `do`, `ensure`, `wait`, `tap-target`, `navigate`, `observe`, the nine `record`
   rows that take an instance, `record archive` and `record reopen` among them since Workflow #449
-  REC-ARCH, and `locate`) take the instance on the command line only as `--instance`, as before (their
+  REC-ARCH, `locate`, and `standard-pack trial` since Workflow #463 S3-10) take the instance on the
+  command line only as `--instance`, as before (their
   note: "on the command line only --instance <x> …"); none gains a positional instance (for `do`,
   `ensure`, `wait` and `text` it would be read as the target, the page or the text). `remedy set`
   and `wake-test` declare `instance` as an option of their own and read `--instance` as that
@@ -1017,9 +1023,10 @@ sentence fails that test.
       failed hook its failure (`agent_channel_failed`, refused). The server records no provenance
       for it (no identity card, no client action): the module makes its own connection on its own
       channel until LAB-6 (section 7) and records the initiator in its journal (section 4.3). The
-      budget is the core rows' (below). Each call runs as a job, as a core row's does since
-      LAB-5G3 (below): a start, a stop or a placement that outlasts the call budget answers its
-      job's handle.
+      module keeps no budget of its own: since Workflow #434 PP-1 (0.12.72; register §1.465) the
+      server answers its rows within the server's budget (`calls::Service::rescue`; "The budget",
+      below). Each call runs as a job, as a core row's does since LAB-5G3 (below): a start, a stop
+      or a placement that outlasts the call budget answers its job's handle.
     - *The answer* is the line `actinglab --json` prints for the same row and parameters (its
       members, `outcome`, `warnings`): the text content and, from 2025-06-18 on,
       `structuredContent`; `isError` is true exactly when the command line would exit non-zero
@@ -1048,7 +1055,25 @@ sentence fails that test.
       directory (`%TEMP%\actingcommand-mcp\materials`, `answer_exported`); a line that does not
       fit, of a row without shaping too, is sent once in `structuredContent` beside a summary
       text where the version has it, else answered `output_budget_exceeded` with the bytes it
-      takes and the limit: never cut silently, never sent over the limit.
+      takes and the limit: never cut silently, never sent over the limit. A rescue row's success
+      (exit code 0) that can be sent neither way (Workflow #434 PP-1, 0.12.72; register §1.465;
+      `rescue_export`) is written whole by the server's export writer (`<sha256>.json` in that
+      directory) and answered its header: the parts the header table names for its row
+      (`rescue_export::HEADERS`: `place` the plan's `schedule_changes` and the line's `next`;
+      `undo` and `op resume` `reverses` and `schedule_changes`, where the line carries them; `op
+      status` `unfinished`, `last_operations` and `journal`; every other row none), each whole
+      while the header fits, else without its rows (`packages`, counted `packages_total`), else
+      every list counted (`<name>_total`), else left to the file; `truncated`, JSON pointers into
+      the file of every member of the line the header does not hold as the line does (each
+      member left out, at the top and beside a kept part on the way to it, and what a reduced
+      part left), but for the line's own `warnings` and `outcome`, which every header carries
+      (its `warnings` begin with `answer_exported`, or `material_export_failed`) and `truncated`
+      never names, so that nothing is in the file that the header neither holds nor names;
+      `export` (`{path, sha256, size}`); `warnings`, `answer_exported` first and the line's own
+      after it; the line's `outcome`. When the file cannot be written, the header with
+      `material_export_failed` first and no `export`; a header that does not fit even so answers
+      `output_budget_exceeded` with its job's handle. A refusal of a rescue row, and every line of
+      one that fits, is answered as before.
     - *The front's own members* (one table, `tools::SUPPLIED`): `material` and `frame` take no
       `out`, the front gives its export directory; `material` takes the boolean `export` (true:
       the whole material is written there and the answer names the file; else its text is read)
@@ -1056,6 +1081,16 @@ sentence fails that test.
       always true through MCP (section 5), and since LAB-6S0 run detached as `Lab-MCP`. Since
       Workflow #467 RPT-1 (0.12.61) `report export` takes no `out` either: its archive is always
       written into the export directory (the coordinator's ruling Q7).
+    - *Closed word lists* (Workflow #434 LW-1, 0.12.67; register §1.435; one table,
+      `tools::WORDS`): where a row's operation takes only the words of a closed list for a
+      parameter the table types as text, the schema lists them (`enum`; for a list its items'
+      `enum`) and a call with another word is refused before anything is sent (`arguments_invalid`,
+      `not_recognised`), as a table enum is: `status`'s `sections` (the overview's blocks,
+      `lab_ops::overview::Section::ALL`) and `events`' `type`, `event_type` and
+      `exclude_event_types` (the catalog's vocabulary `event_type`) and `origin_module` (the
+      vocabulary `origin_module`). Before, the schema offered any text and the operation's parser
+      refused a word outside its list as `actingctl_usage_invalid` `not_recognised`, naming neither
+      the word nor the list.
     - *Refused before anything is sent or written,* with the argument as the call names it: as
       `arguments_invalid`, a member the row does not declare and a parameter the front gives
       itself (`unknown`), a member of the wrong type (`wrong_type`; text that is none of its
@@ -1106,6 +1141,16 @@ sentence fails that test.
       Runtime request id, which outlives the process (with the row's `wait`, the call waits as
       long, within the budget, for the run's end). After an interrupted call a caller reads first
       (`ac_status`, `ac_run_show`) and never sends the write again, as the instructions say.
+    - *A run's line* (Workflow #434 LW-1, 0.12.67; register §1.435). The line of a run's job, the
+      line `run start` gives (its receipt, every ledger record of the run's correlation as
+      `events` with payloads, its official OCR reads, its outcome), is never sent whole: the
+      answer of `ac_run_start` with `wait` and the job's `line` that `ac_run_show` carries are it
+      without `events`, counted (`events_total`), with `truncated` (JSON pointers of what was left
+      out: `/events`, and the OCR reads where they do not fit beside the rest) and `rest` (the calls
+      that read it: `ac_run_evidence` with the run's request id, `ac_events` with its correlation id
+      and `detail` `payload`). Before, `ac_run_show` carried the whole line as the job's `line`,
+      and a run that went far (100 KB to 500 KB) answered `output_budget_exceeded` there and with
+      `wait`.
     - *A line that does not fit after its work was done* (the work order's point 10) is never cut
       and never lost: the call answers `output_budget_exceeded` (`actual_bytes`, `limit_bytes`)
       with its job's `handle`, the job keeps the line unread, and `ac_run_show` of the handle
@@ -1135,12 +1180,17 @@ sentence fails that test.
     - *Which.* A row the server gives neither to `lab_ops::core_ops` nor to the rescue module, and
       that is not refused for a reason of its own (a rescue row where the module does not run,
       which is not offered), is served by a child: one rule (`tools::serving`, `Serving::Child`),
-      no list of row names. On Windows all 160 offered rows are served (54 by `core_ops`, the four
+      no list of row names. On Windows all 170 offered rows are served (54 by `core_ops`, the four
       `goals` rows among them since Workflow #463 V3, and 39 by the rescue module in the server's
-      process, `deploy` and `rollback` among them since LAB-6S0, 67 by children, `standard-pack
+      process, `deploy` and `rollback` among them since LAB-6S0, 77 by children, `standard-pack
       adopt` among them since Workflow #464 P1, `standard-pack build` since Workflow #464 P2,
-      `standard-pack ready` since Workflow #464 P3 and `package variables` since Workflow #463
-      V3); elsewhere all 121 are served (54 and 67).
+      `standard-pack ready` since Workflow #464 P3, `package variables` since Workflow #463 V3,
+      `standard-pack trial` since Workflow #463 S3-10, `record ready` since #463 S2-1, `record
+      frames` since #463 S2-13, `standard-pack catalog` since Workflow #477 PC-1, `standard-pack
+      status` since #463 S3-14, `record review` since #463 S2-2, `resource regression` since
+      #463 RC-1, `layout probe` since Workflow #392 DA-L0, `package fix-select` since #463 SEL-F
+      and `package list-check` since Workflow #503 LIST-A3); elsewhere all 131 are served (54 and
+      77).
     - *The children.* `actinglab.exe` beside the server's own file, started as `actinglab.exe
       serve --stdio --front mcp` (section 8.2) with the environment today's server gives its Lab
       child: `ACTINGCOMMAND_RUNTIME_STATE_ROOT` set to the server's state root when it is known,
@@ -1261,7 +1311,7 @@ sentence fails that test.
     whether it writes, is irreversible and needs the Runtime; each parameter with its form, type,
     whether it is required or repeats, its default and its note. The instance is written as the
     first rule of this section says: `<instance>` (`[<instance>]` when optional) on a row of the
-    CLI module or of an own command under other words, `--instance <instance>` on the 20 rows
+    CLI module or of an own command under other words, `--instance <instance>` on the 23 rows
     actinglab's own command serves under the row's name and on the two that take it as an option.
     Words beyond a command's own (its positionals) are left out; words that begin no command are
     refused as `help`'s unknown word (`validation_failed`, `argument_problem` `unknown`).
@@ -1318,7 +1368,7 @@ sentence fails that test.
     The global options a person gives are those `help` lists but `--via`, `--instances`,
     `--profile` and `--quiet`.
   - An instance, wherever a row's parameter is one (the positional, `--instance` before or after
-    the words, or the instance option of `remedy set` and `wake-test`; on the 20 rows actinglab's
+    the words, or the instance option of `remedy set` and `wake-test`; on the 23 rows actinglab's
     own command serves under the row's name only `--instance`, never in a positional's place):
     the aliases of the running Runtime, asked with `Status`, the read that resolves `<instance>`
     today, on one Lab connection whose every exchange ends by the wait (`--wait-ms`, default 500
@@ -1327,6 +1377,57 @@ sentence fails that test.
     record nothing; no configuration key is read for the wait.
   - Not completed: a file, path, directory, key, id, number, duration, JSON or free text, and an
     own command's own flags.
+
+#### A look (#517 LOOK)
+
+- **What.** `tap`, `swipe` and `long-tap` with `look` (`--look`; never with `record` or a dry run,
+  `validation_failed` `conflicting`) press as without it and, once the press was sent, take the
+  screen after it until it is still by the recording's own loop with no recording: `after_ms`
+  (default 100), `interval_ms` (200), `still_ms` (300), `still_max_ms` (3000), in the recording's
+  ranges. A press that was not sent answers as without `look`: nothing is captured, no image is
+  made. A press that was sent always answers it; a look that could not be taken is
+  `look.failure`, beside `frames_released` and `warnings`.
+- **Without a press** (#517 LOOK-2). The row `look` (`look --instance <x>` on the command line,
+  `ac_look` through MCP; the debugging module's, writing, as it releases pins and writes its
+  image) takes the same look of an instance now, nothing pressed and no lease taken: one capture
+  at once, untested (`still` null and `still_ms` 0, as a recorded screen that was not tested says
+  it), or with `still_ms` the screen until it is still (`interval_ms` 200 and `still_max_ms` 3000
+  by default, each only beside `still_ms`, else `validation_failed` with reason `still_only`). It
+  answers `{instance, look}`, the block below but `after_ms`. A first capture that cannot be
+  taken is its failure, the capture's own code, with `details.look` (`frames_released`, and
+  `pins_kept` with a pin kept) when the call took a frame; a refusal of the Runtime's, such as
+  another member of a device group holding the device, is answered as it is, neither retried nor
+  queued. It has no dry run (`dry_run_unsupported`); `frame` stays the read-only frame.
+- **The answer.** The command's own, with `look {path, bytes, width, height, device_width,
+  device_height, scale, halved, still, waited_ms, captures, after_ms, interval_ms, still_ms,
+  still_max_ms, frames_released, warnings}`: the image is a JPEG (quality 75) whose long edge is
+  `look_edge` (320 to 1280, default 960; a smaller frame keeps its size), `scale` the device pixels
+  per image pixel; `warnings` holds `after_not_still` when the screen was not still at the bound,
+  `look_frame_pin_kept` (with `pins_kept`) when a frame's Lab pin was not released, and
+  `look_files_not_pruned` (with `prune_error`) when old files of the `look` folder could not be
+  removed.
+- **The image.** Written into the `look` folder of the Lab frame directory, which keeps the newest
+  200 files the look wrote (a file that cannot be removed is passed over, the others removed);
+  nothing of it enters the ledger. The Lab's MCP server attaches it to the call's result beside
+  the line, one content block `{type: "image", mimeType: "image/jpeg", data}`, never inside the
+  line: not in `structuredContent`, not in the summary text, not in an answer written whole to the
+  export directory, and outside the 24 KiB budget. It reads only a file of the look (an absolute
+  path directly in that folder, links followed, with the look's name). Its own bound is the
+  server's start option `--look-image-max-bytes` (default 204800), which its children carry so
+  that an image over it is encoded once more at half its long edge (`halved`); one still over it,
+  unreadable, or no file of the look is not attached: `mcp_look_image_not_attached`, the path
+  kept.
+- **The frames.** Each capture is one `ObserveReadonly` read, a ledger record and a frame like any
+  Lab capture; its Lab pin is released at once (`ReleaseLabPin`, the pin the observation's own
+  records name; for a capture that failed after the Runtime committed it, read again by its
+  correlation, `QueryEvents`), so a look's frames take the ordinary retention of frames. On an
+  input that presses only on a frame, the frame the press is sent on is the call's too: its pin is
+  released once the press answered, and a press that was not sent says so in `details.look`.
+- **Privacy and the scheduler.** The image is the screen, the account's on it: it goes only to the
+  caller on this machine (the MCP server's standard output and the file), never into the ledger or
+  a public projection. The press holds its instance only while it is sent, and `look` not at
+  all: between calls the scheduler may dispatch a task to it, whose screen a look then shows.
+  Pause the instance before playing it by hand.
 
 ### 9.4 Changing the table
 
@@ -1344,7 +1445,8 @@ initiator of section 2.2 on `BindChannel`, `ChannelBound` and the receipt
 the same file, "Planned: Workflow #434". The numbers this contract first planned for LAB-6
 (`runtime-client` 7, `ledger` 8, `actingd-config` 28) were taken by other slices: LAB-6S4a
 declares `install-control` [0, 0] (Runtime 0.12.63, in force), LAB-6S4b raises `runtime-client`'s `min` to 8 and
-`actingd-config` to 30, LAB-6S5 `ledger` to 9; LAB-7 `install-cli` to 2. `install-control`
+`actingd-config` to 30, LAB-6S5 `ledger` to the next free revision (9 went to Workflow #463
+CH-1, Runtime 0.12.71); LAB-7 `install-cli` to 2. `install-control`
 retires, `tools-layout` becomes 5 as that section plans it,
 `install-selection` does not move, and the MCP entry's second generation, a program of its own
 (section 8.1), speaks `entry_protocol` 2 while the first keeps 1 (LAB-5). `actinglab-mcp.exe` and
@@ -1429,14 +1531,11 @@ the five kinds emitted (register §1.287, "Slice LAB-6S4a"). `invalid_client_ori
    reports the row (`guard_failed`); dropping it later changes only that wait.
 5. **`install-root`.** The journal's `initiator` and `one_way` are members of the installers'
    private documents; whether they raise `install-root` (the A/B journal v2) is LAB-3's to judge by
-   the bump rule. Settled by LAB-3: no raise. `install-root` 1 covers the A/B root's private files
-   (`install-operation.v2`, the slot documents), which no build writes yet and no build declares
-   (component-interfaces.md: every build reads as `install-root` [0, 0]); the members go into the
+   the bump rule. Settled by LAB-3: no raise. The members go into the
    single-location journal `install-operation.v1`, which that interface does not cover; both are
    optional members written only by the rescue module, so `actingctl install` writes the journal
    byte for byte as before; an older installer refusing a journal the new one wrote is the old-
-   version compatibility testing does not keep (Alice, 2026-10-11). The A/B journal v2 takes them
-   when R-15c builds it, inside `install-root` 1.
+   version compatibility testing does not keep (Alice, 2026-10-11).
 6. **Recordings' initiator.** Settled (the coordinator's ruling, 2026-11-09): LAB-2 writes it,
    section 4.3 "Recordings"; the format changes without compatibility.
 7. **actinglab's own `config get` and `config set`** (its user configuration file) collide with

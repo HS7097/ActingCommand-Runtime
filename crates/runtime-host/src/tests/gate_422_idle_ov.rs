@@ -74,7 +74,7 @@ fn idle_ov_i5_a_budget_overrun_on_query_events_answers_ledger_read_failure() {
     let host = RuntimeHost::start(
         config(&root)
             .with_config_manifest(manifest())
-            .with_frame_retention_enabled(false)
+            .with_frame_cleaner_held_for_test()
             .with_ledger_read_budget_for_test(Duration::from_millis(READ_BUDGET_MS), clock),
         Arc::new(FakeProvider::one(
             "node.a",

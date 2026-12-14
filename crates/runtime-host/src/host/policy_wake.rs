@@ -19,6 +19,13 @@
 //! synchronization, approval decisions (`governance.rs`), catalog transitions
 //! (`policy_catalog.rs`), the lease critical executions that end a lease (`lease.rs`, through
 //! [`PolicyWakingLedger`]) and the capacity monitor's records (`performance/capacity.rs`).
+//!
+//! #503 CYC-2 (register §1.528, ruling 3): a record of the performance thread wakes the driver
+//! only when it changes an input of the evaluation. A `perf.stutter_detected` (an instance's frames
+//! stalling) and a `perf.summary` change none by their type: a summary wakes the driver only when
+//! its capacity sample changes what the disk gate decides on, which the capacity monitor raises
+//! itself ([`PolicyWakeSignal::raise_change`]); every other performance record (pacing, dispatch
+//! share, run hold, balance, pressure, monitor health) still wakes it at once.
 
 use super::*;
 use actingcommand_contract::{EventFamily, SanitizedEventDraft};
@@ -29,8 +36,17 @@ use std::sync::PoisonError;
 /// each at most once. There is one consumer: the daemon's policy monitor.
 #[derive(Default)]
 pub(crate) struct PolicyWakeSignal {
-    pending: Mutex<Vec<PolicyTrigger>>,
+    pending: Mutex<RaisedWakes>,
     raised: Condvar,
+}
+
+/// The wakes raised and not taken yet: each trigger once, and (#486 ASLEEP-5, register §1.524) how
+/// many committed records of each type raised one, which the daemon's line of the cycle they
+/// cause names.
+#[derive(Default)]
+struct RaisedWakes {
+    triggers: Vec<PolicyTrigger>,
+    records: Vec<(EventType, u64)>,
 }
 
 impl PolicyWakeSignal {
@@ -39,29 +55,45 @@ impl PolicyWakeSignal {
         let Some(trigger) = policy_trigger_for_event(event_type) else {
             return;
         };
+        self.raise_change(event_type, trigger);
+    }
+
+    /// #503 CYC-2 (register §1.528, ruling 3): raises `trigger` for a record of `event_type` the
+    /// host has just committed and found to change an input of the evaluation, whether or not its
+    /// type wakes the driver by itself (a `perf.summary` whose capacity sample changed what the disk
+    /// gate decides on); the line of the cycle counts it under its type.
+    pub(crate) fn raise_change(&self, event_type: EventType, trigger: PolicyTrigger) {
         let mut pending = self.pending();
-        if !pending.contains(&trigger) {
-            pending.push(trigger);
+        if !pending.triggers.contains(&trigger) {
+            pending.triggers.push(trigger);
+        }
+        match pending
+            .records
+            .iter_mut()
+            .find(|(raised_by, _)| *raised_by == event_type)
+        {
+            Some((_, count)) => *count = count.saturating_add(1),
+            None => pending.records.push((event_type, 1)),
         }
         self.raised.notify_all();
     }
 
-    fn take(&self, wait: Duration) -> Vec<PolicyTrigger> {
+    fn take(&self, wait: Duration) -> RaisedWakes {
         let pending = self.pending();
         let (mut pending, _) = self
             .raised
-            .wait_timeout_while(pending, wait, |pending| pending.is_empty())
+            .wait_timeout_while(pending, wait, |pending| pending.triggers.is_empty())
             .unwrap_or_else(PoisonError::into_inner);
         std::mem::take(&mut *pending)
     }
 
     fn clear(&self) {
-        self.pending().clear();
+        *self.pending() = RaisedWakes::default();
     }
 
-    /// The guarded sections only push to, take or clear the list and never panic, so a poisoned
-    /// lock still holds a consistent list.
-    fn pending(&self) -> MutexGuard<'_, Vec<PolicyTrigger>> {
+    /// The guarded sections only push to, take or clear the lists and never panic, so a poisoned
+    /// lock still holds consistent lists.
+    fn pending(&self) -> MutexGuard<'_, RaisedWakes> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -76,7 +108,15 @@ impl PolicyWakes {
     /// The wakes raised since the last take, each once; waits at most `wait` for the first.
     /// Empty when none was raised in time.
     pub fn take(&self, wait: Duration) -> Vec<PolicyTrigger> {
-        self.signal.take(wait)
+        self.signal.take(wait).triggers
+    }
+
+    /// #486 ASLEEP-5 (register §1.524, the coordinator's ruling 4): [`Self::take`], with how many
+    /// committed records of each type raised them since the last take, in the order each type
+    /// first raised one.
+    pub fn take_counted(&self, wait: Duration) -> (Vec<PolicyTrigger>, Vec<(EventType, u64)>) {
+        let raised = self.signal.take(wait);
+        (raised.triggers, raised.records)
     }
 }
 
@@ -115,12 +155,16 @@ impl HostShared {
 /// The policy driver's wake for a committed record of type `event_type`, as the daemon's
 /// monitor mapped the ledger's events before AO-7. Workflow #369 W-1: a lease end returns a
 /// key, so the driver wakes on `lease.released`, `lease.transferred` and `lease.expired`, and
-/// on no other lease, scheduler, capture or runtime record.
+/// on no other lease, scheduler, capture or runtime record. #503 CYC-2 (register §1.528, ruling
+/// 3): nor on a stutter or a summary of the performance thread, which change no input of the
+/// evaluation by their type (a summary that changes the disk gate's input is raised by the
+/// capacity monitor, `PolicyWakeSignal::raise_change`).
 pub fn policy_trigger_for_event(event_type: EventType) -> Option<PolicyTrigger> {
     match event_type {
         EventType::LeaseReleased | EventType::LeaseTransferred | EventType::LeaseExpired => {
             Some(PolicyTrigger::ResourcesChanged)
         }
+        EventType::PerformanceStutterDetected | EventType::PerformanceSummary => None,
         other => policy_trigger_for_family(other.family()),
     }
 }

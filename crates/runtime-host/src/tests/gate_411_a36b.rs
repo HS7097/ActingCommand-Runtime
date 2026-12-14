@@ -85,6 +85,26 @@ fn staging_files(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+// #503 SEAL-KEEP: the files the artifact store's seal quarantine holds below `root`.
+fn quarantined_files(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if directory.file_name() == Some(std::ffi::OsStr::new("seal-quarantine")) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 // The byte counts an outcome says the seal compared: `expected_bytes` (the written stream) and
 // `actual_bytes` (the staged file).
 fn compared_counts(outcome: &actingcommand_contract::outcome::Outcome) -> (u64, u64) {
@@ -101,7 +121,8 @@ fn compared_counts(outcome: &actingcommand_contract::outcome::Outcome) -> (u64, 
 // bytes of its open diagnostic stream. The run's seal finds the mismatch: the receipt is `Failed`
 // with `artifact_hash_mismatch`, not fatal; the run's one `task.failed` terminal carries it at
 // `seal_artifact_stream` with the two equal counts; nothing of the stream is published and its
-// staging file is gone; the run's lease is released once. The host is not latched: B's direct
+// staging file is gone (#503 SEAL-KEEP: kept in the store's quarantine, its size and digest the
+// terminal's); the run's lease is released once. The host is not latched: B's direct
 // run is accepted and completes, and the host closes normally.
 #[test]
 fn a36b_a_run_whose_diagnostic_seal_mismatches_fails_only_itself_and_the_host_keeps_serving() {
@@ -199,6 +220,20 @@ fn a36b_a_run_whose_diagnostic_seal_mismatches_fails_only_itself_and_the_host_ke
         .collect::<Vec<_>>();
     assert!(from_stream.is_empty(), "{from_stream:#?}");
     assert_eq!(staging_files(root.path()), Vec::<PathBuf>::new());
+    // #503 SEAL-KEEP: the staging file is kept in the store's quarantine, and the terminal's
+    // size and digest are that file's.
+    let [kept]: [PathBuf; 1] = quarantined_files(root.path())
+        .try_into()
+        .expect("one quarantined staging file");
+    let kept_bytes = fs::read(&kept).expect("the kept bytes");
+    assert_eq!(kept_bytes.len() as u64, staged);
+    assert_eq!(
+        outcome.value("actual_sha256"),
+        Some(&JsonValue::from(format!(
+            "sha256:{:x}",
+            Sha256::digest(kept_bytes.as_slice())
+        )))
+    );
     let lease = terminal
         .links()
         .lease_id()

@@ -25,6 +25,8 @@ fn matched(scale_milli: Option<u32>) -> TargetEvaluation {
             threshold: 0.9,
             scale_milli,
             luma: None,
+            allowance: None,
+            smoothed: None,
         }),
         color: None,
         ocr: None,

@@ -9,6 +9,9 @@
 #![allow(clippy::result_large_err)]
 
 pub mod agent;
+// Workflow #479 APP-SYS (since 0.12.116): a game root's applications table, a server's application
+// per device system.
+pub mod applications;
 pub mod backend_open;
 pub mod candidate_projection;
 pub mod capture_geometry;
@@ -37,6 +40,9 @@ pub mod primitive;
 pub mod project;
 pub mod proposal;
 pub mod resource_declaration;
+// Workflow #477 CV-1 (since 0.12.79): a V2 task's resource effect, the one definition the policy
+// crate's compiler and a version 2 `pack-catalog.json` share; not re-exported at the root.
+pub mod resource_effect;
 pub mod resource_targets;
 // #422 P32 B-1 (since 0.12.27): a contained run's status folded by one commutative accumulator.
 pub mod run_summary;
@@ -44,8 +50,14 @@ pub mod runtime;
 pub mod runtime_fact;
 pub mod runtime_observation;
 pub mod standard_pack;
+// Workflow #477 PC-1 (since 0.12.68): a game root's package declaration `pack-catalog.json`, which
+// replaced Workflow #429 R-11's `ui.json`.
+pub mod standard_pack_catalog;
 // Workflow #392 DA-4: a game root's display declaration `display-layout.json` (model 392 §4.1).
 pub mod standard_pack_display;
+// Workflow #455 RR1 (since 0.12.92): a game root's table of the game's rules for raising,
+// `goal-tables.json`, which a `records` entry of `goals.json` names.
+pub mod standard_pack_goal_tables;
 // Workflow #455 G-R1 (since 0.12.60): a game root's goal declaration `goals.json`.
 pub mod standard_pack_goals;
 // Workflow #407 LOAD-1 (since 0.12.37): a game's `loading.json` and a pack's loading copy.
@@ -56,17 +68,23 @@ pub mod standard_pack_notices;
 pub mod standard_pack_schedule;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root (M-357a v1.1 §2).
 pub mod standard_pack_table;
-// Workflow #429 R-11: a game root's display metadata for clients, `ui.json`.
-pub mod standard_pack_ui;
 pub mod state;
 // STORE-FG-1 (since 0.12.29): a package's `control.json` `store_update` declaration.
 pub mod store_update;
 // Workflow #392 DA-5a: the ordered task schema of a `task.json`.
 pub mod task_schema;
 pub mod taskflow;
+// #479 TPL-ALLOW (since 0.12.116): an instance's template score allowance and its one rule.
+pub mod template_allowance;
+// Workflow #392 RM-1 (since 0.12.141): the evidence of a match found by a template's second
+// comparison on a resampled frame, both sides smoothed.
+pub mod template_smoothing;
+// Workflow #392 DA-V (since 0.12.138): an instance's template variants, their names and places.
+pub mod template_variants;
 pub mod types;
 
 pub use agent::*;
+pub use applications::*;
 pub use backend_open::*;
 pub use candidate_projection::*;
 pub use capture_geometry::*;
@@ -93,17 +111,24 @@ pub use runtime::*;
 pub use runtime_fact::*;
 pub use runtime_observation::*;
 pub use standard_pack::*;
+pub use standard_pack_catalog::*;
 pub use standard_pack_display::*;
+pub use standard_pack_goal_tables::*;
 pub use standard_pack_goals::*;
 pub use standard_pack_loading::*;
 pub use standard_pack_notices::*;
 pub use standard_pack_schedule::*;
 pub use standard_pack_table::*;
-pub use standard_pack_ui::*;
 pub use state::*;
 pub use store_update::*;
 pub use task_schema::TaskSchema;
 pub use taskflow::*;
+pub use template_allowance::{TemplateAllowance, TemplateAllowanceEvidence, TemplateReach};
+pub use template_smoothing::TemplateSmoothingEvidence;
+pub use template_variants::{
+    MAX_INSTANCE_TEMPLATE_VARIANTS, MAX_TEMPLATE_VARIANT_NAME_BYTES, TEMPLATE_VARIANTS_DIRECTORY,
+    template_variant_name, template_variant_path,
+};
 pub use types::{
     AcquisitionCapture, ContractResult, DurationMillis, ENGINE_DELEGATED, ENGINE_NATIVE,
     EngineKind, GameKey, LogEvent, Metadata, ProfileId, ProfileSummary, RUNTIME_DEGRADED,

@@ -79,7 +79,9 @@ crate::outcome_vocabulary! {
     /// declared variables, `variable_conflict`, `variable_out_of_limits` and `variable_cap_range`;
     /// its fix round 1, the root check's fourth, `variable_irreversible_by_root`, and a bundle zip
     /// whose packs declare variables `variable_undeclared`; its fix round 3, the file's sixteenth,
-    /// `goal_version_retired`, of a version 1 file, the file being version 2 since.
+    /// `goal_version_retired`, of a version 1 file, the file being version 2 since. Workflow #455
+    /// G-SLx (since 0.12.78): `goal_governs_irreversible` and `variable_irreversible_by_root` are
+    /// given no more and stay registered.
     pub enum StandardPackProblem: "standard_pack_problem" {
         /// The file is not JSON of the file's shape and version (for a table: not canonical
         /// JSON either, that is with a floating point number, an unsafe integer or a duplicate
@@ -91,7 +93,8 @@ crate::outcome_vocabulary! {
         BundleInvalid => "bundle_invalid",
         /// The game root holds `interrupts.json`, `navigation.json`, `pages.json`, (Workflow
         /// #392 DA-4) `display-layout.json`, (Workflow #357 DB-1) a `tables/` directory or, for
-        /// the readers of `ui.json` (Workflow #429 R-11), `ui.json` but no `bundle.json`.
+        /// the readers of `pack-catalog.json` (Workflow #477 PC-1), `pack-catalog.json` but no
+        /// `bundle.json`.
         BundleMissing => "bundle_missing",
         /// The game root holds `interrupts.json` or `navigation.json` but no `pages.json`.
         PagesMissing => "pages_missing",
@@ -124,12 +127,18 @@ crate::outcome_vocabulary! {
         InterruptPageUnlisted => "interrupt_page_unlisted",
         /// Two interrupts name the same page.
         InterruptDuplicate => "interrupt_duplicate",
-        /// An interrupt's `handlers` or `then.run` names no package, or more than 8.
+        /// An interrupt's `handlers` or `then.run` names no package, or more than 8. Workflow #463
+        /// INT-1 (since 0.12.73): an empty `handlers` is this word only where `then` is not
+        /// `end_run`.
         PackagesCount => "packages_count",
         /// An interrupt's `max_per_run` is outside 1..=8.
         MaxPerRunInvalid => "max_per_run_invalid",
         /// UPD-1 (0.12.30): an interrupt declares `result` but its `then` is not `end_run`.
         InterruptResultInvalid => "interrupt_result_invalid",
+        /// Workflow #463 INT-1 (since 0.12.73): an interrupt that names no handler declares
+        /// `limit_cause`, which says what a page met once more than `max_per_run` says, while such
+        /// a page ends the run the first time it is met.
+        InterruptLimitCauseInvalid => "interrupt_limit_cause_invalid",
         /// Workflow #373 NAV-5: `edges` holds more than 1024 edges.
         EdgesCount => "edges_count",
         /// Workflow #373 NAV-5: an edge's `from` or `to` is no page id: `any`, a draft's
@@ -169,18 +178,53 @@ crate::outcome_vocabulary! {
         /// Workflow #392 DA-4: `display-layout.json` breaks one of its rules: its
         /// `correction.radius_px` is above 64 (model 392 v1.2 §4.1).
         DisplayLayoutInvalid => "display_layout_invalid",
-        /// Workflow #429 R-11 (since 0.12.36): `ui.json` is larger than 256 KiB, or one of its
-        /// lists, maps, words or texts is outside its limit.
-        UiOutOfLimits => "ui_out_of_limits",
-        /// R-11: `ui.json` lists a group id, a pack's `package_id`, a risk word of one pack or an
-        /// aspect ratio twice.
-        UiDuplicate => "ui_duplicate",
-        /// R-11: a pack's `group` in `ui.json` is not an id of its `groups`.
-        UiGroupUnknown => "ui_group_unknown",
-        /// R-11: a name under a pack's `parameters` in `ui.json` is not a parameter the package
-        /// declares. Workflow #463 V1 superseded R-10: a package's variables carry their own
-        /// texts, so `parameters` names nothing and every name is this word.
-        UiParameterUndeclared => "ui_parameter_undeclared",
+        /// Workflow #477 PC-1 (since 0.12.68; [`crate::standard_pack_catalog`]): `pack-catalog.json`
+        /// is larger than 1 MiB, or one of its lists, texts, locales, words or pool ids is outside
+        /// its limit (an error in the business part and the file as a whole, a warning in the
+        /// display part). It replaced R-11's `ui_out_of_limits` with the file it was of.
+        CatalogOutOfLimits => "catalog_out_of_limits",
+        /// PC-1: `pack-catalog.json` lists a `package_id` twice or a pool twice on one side of an
+        /// entry (errors), or a group id, a risk word of one package or an aspect ratio twice
+        /// (warnings).
+        CatalogDuplicate => "catalog_duplicate",
+        /// PC-1: a pool of a package's `consumes` or `produces` is not a pool the game root's
+        /// `schedule.json` declares (an error).
+        CatalogPoolUndeclared => "catalog_pool_undeclared",
+        /// PC-1: a package's `group` is not an id of the file's `groups` (a warning).
+        CatalogGroupUnknown => "catalog_group_unknown",
+        /// PC-1: a group without `title`, or a package that writes a display member without
+        /// `title` or `summary` (a warning).
+        CatalogTextMissing => "catalog_text_missing",
+        /// Workflow #477 PC-2 fix round 1 (since 0.12.71): a group of the display file
+        /// `standard-pack catalog --displays` reads has the id of a group of the catalog with
+        /// another title (an error: the line adds a group and never renames one).
+        CatalogGroupTitleDiffers => "catalog_group_title_differs",
+        /// Workflow #477 CV-1 (since 0.12.79): a business part of a version 2 `pack-catalog.json`
+        /// (or an item of the values file `standard-pack catalog --values` reads) writes a fixed
+        /// value beside the realization mark, which the compiler refuses beside a rule's (an
+        /// error). #503 FIXV (since 0.12.101): not beside a production of a pool whose valuation
+        /// `schedule.json` declares or leaves pending, which a value stands beside.
+        CatalogValueConflict => "catalog_value_conflict",
+        /// CV-1: a per-rule business part of a version 2 `pack-catalog.json` (or an item of the
+        /// values file) names a `rule_id` that is no rule of `schedule.json` running the entry's
+        /// package (an error of the reader; the writer leaves such a part out and warns).
+        CatalogRuleUnknown => "catalog_rule_unknown",
+        /// CV-1: an item of the values file names a business part the catalog does not write: an
+        /// entry's own part where the entry writes none, or a rule's part where the entry writes
+        /// neither it nor an own part (an error).
+        CatalogPartAbsent => "catalog_part_absent",
+        /// Workflow #477 CV-2 (since 0.12.80): a rule of a `schedule.json` whose `requires` names
+        /// `catalog_business` writes a member of its business part (`consumes`, `produces`,
+        /// `limited`, `realization`, `fixed_value_origin`, `fixed_value_milli`), which belongs to
+        /// its package's entry of `pack-catalog.json` (an error, at the member).
+        CatalogBusinessMember => "catalog_business_member",
+        /// CV-2: a game root whose `schedule.json` names `catalog_business` in `requires` holds no
+        /// `pack-catalog.json` (an error of that file, the whole document).
+        CatalogMissing => "catalog_missing",
+        /// CV-2: a game root whose `schedule.json` names `catalog_business` in `requires` holds a
+        /// `pack-catalog.json` of version 1, which carries no business part a rule can take (an
+        /// error, at its `schema_version`).
+        CatalogVersion1 => "catalog_version_1",
         /// Workflow #407 LOAD-1 (since 0.12.37): a target of `loading.json` or of a pack's loading
         /// copy has an id that is not `loading/<name>` or that the file declares twice, or a
         /// template target's `template` is not `loading/<file>.png`.
@@ -240,15 +284,19 @@ crate::outcome_vocabulary! {
         GoalBlockMismatch => "goal_block_mismatch",
         /// G-R1: a `resource` entry's pool is not a pool of the composed schedule.
         GoalPoolUnknown => "goal_pool_unknown",
-        /// G-R1: a `resource` entry's pool has no `valuation` with `scale` and `gap`.
+        /// G-R1: a `resource` entry's pool has no `valuation` with `scale` and `gap` and (#455
+        /// B3-P), as a pool without a valuation, no `target_defaults` with both numbers, nor (#455
+        /// SL2) `spend_line`, on which the goal is the pool's line.
         GoalPoolUnvalued => "goal_pool_unvalued",
         /// G-R1: a governed package is not a package of `bundle.json`; Workflow #463 V1: the
         /// package a governed rule runs, or one that declares a placed variable, is not.
         GoalPackageUnknown => "goal_package_unknown",
-        /// G-R1: a governed package, or (fix round 1) the package a governed rule runs, provides a
-        /// capability that a package of the game root marks `irreversible: true` in its control
-        /// declaration's `provides[]`; no goal entry governs such a package or rule. Workflow #463
-        /// V1: nor places a variable such a package declares.
+        /// G-R1, until 0.12.77: a governed package, or (fix round 1) the package a governed rule
+        /// runs, provided a capability that a package of the game root marks `irreversible: true`
+        /// in its control declaration's `provides[]`; Workflow #463 V1: or a placed variable was
+        /// such a package's. Workflow #455 G-SLx (since 0.12.78, register §1.501): a goal entry
+        /// governs such a package as any other, and nothing gives this word; it stays registered
+        /// for what earlier releases printed.
         GoalGovernsIrreversible => "goal_governs_irreversible",
         /// G-R1: a `tier` entry's rule is not a rule of `schedule.json`.
         GoalRuleUnknown => "goal_rule_unknown",
@@ -260,8 +308,9 @@ crate::outcome_vocabulary! {
         /// G-R1: an entry's `default` is not a value of its declaration.
         GoalDefaultInvalid => "goal_default_invalid",
         /// G-R1: an `ordered` entry's table is no table of the game root, or a key under its
-        /// `names` no key of that table. Workflow #463 V1 replaced the `ordered` entry, and no
-        /// entry or variable takes a table in it, so nothing gives this word.
+        /// `names` no key of that table. Workflow #463 V1 replaced the `ordered` entry, and
+        /// nothing gave this word until Workflow #455 RR1 (since 0.12.92): a `records` entry's
+        /// table is no table of the root's accepted `goal-tables.json`, at its `table`.
         GoalTableUnknown => "goal_table_unknown",
         /// G-R1: a `resource` entry's `rate` has its ceiling below its floor.
         GoalRateInvalid => "goal_rate_invalid",
@@ -278,7 +327,8 @@ crate::outcome_vocabulary! {
         GoalVariableUnknown => "goal_variable_unknown",
         /// Workflow #463 V1 fix round 3 (since 0.12.61): `goals.json` is version 1, which this
         /// build reads no more (it reads version 2), at its `schema_version`; the file is read no
-        /// further. A version this build does not know yet is `malformed` there.
+        /// further. A version this build does not know yet is `malformed` there. Workflow #455
+        /// RR1 (since 0.12.92): or version 2; the build reads version 3.
         GoalVersionRetired => "goal_version_retired",
         /// Workflow #463 V1: a variable two packages of the root declare with declarations that
         /// are not byte-identical (at each declaration), or whose name an entry of `goals.json`
@@ -294,15 +344,79 @@ crate::outcome_vocabulary! {
         /// below 0 (at its `min`), or a variable of another type is read as a cap (at its `type`:
         /// a cap is read from an `integer` variable only); it does not apply.
         VariableCapRange => "variable_cap_range",
-        /// Workflow #463 V1 fix round 1: a variable a package declares that counts as able to do
-        /// something irreversible by the whole game root (it provides, unmarked, a capability
-        /// another package marks irreversible, or its remedies list one; the rule of
-        /// [`crate::IrreversiblePackages`]), at the declaration; no variable of that name applies.
+        /// Workflow #463 V1 fix round 1, until 0.12.77: a variable a package declared that
+        /// counted as able to do something irreversible by the whole game root, at the
+        /// declaration; no variable of that name applied. Workflow #455 G-SLx (since 0.12.78,
+        /// register §1.501): such a variable applies as any other, and nothing gives this word;
+        /// it stays registered for what earlier releases printed.
         VariableIrreversibleByRoot => "variable_irreversible_by_root",
         /// Workflow #463 V1 fix round 1: a bundle zip whose packs declare `variables` declares a
         /// `package` interface maximum below 14. Refused by the installer's `place` at
         /// `interfaces.json`, as `goal_undeclared` is.
         VariableUndeclared => "variable_undeclared",
+        /// Workflow #455 TK-1 (since 0.12.89): a `variable` entry of `goals.json` places a
+        /// variable only a rule gives (`given_by: "rule"` in its declaration), which is no
+        /// person's to set, at the entry's `name`.
+        GoalVariableRuleGiven => "goal_variable_rule_given",
+        /// Workflow #455 RR1 (since 0.12.92; [`crate::standard_pack_goal_tables`]):
+        /// `goal-tables.json` is larger than 4 MiB, or one of its lists, maps, names, positions or
+        /// counts is outside its limit (a count of 0 too), at what exceeds.
+        TableOutOfLimits => "table_out_of_limits",
+        /// RR1: a table of `goal-tables.json`, or a column of a table, has a name an earlier one
+        /// of its list has, at the later `name`.
+        TableNameDuplicate => "table_name_duplicate",
+        /// RR1: a recipe, a step or a key's `own` names an item `goal-tables.json` does not
+        /// declare, at the name.
+        TableItemUnknown => "table_item_unknown",
+        /// RR1: a step names a role (`@<role>`) that a key which takes the step does not declare
+        /// in its `own`, at the step's member.
+        TableRoleUnknown => "table_role_unknown",
+        /// RR1: a key's `class` is no class of its table, at the `class`.
+        TableClassUnknown => "table_class_unknown",
+        /// RR1: a column's `read`, a sub's reading columns, a class, a key or a prerequisite name
+        /// a column (a reading column of the table's progress lists, a column of the table, or a
+        /// sub of a column) the table does not declare, at the name.
+        TableColumnUnknown => "table_column_unknown",
+        /// RR1: a ladder of fewer than two positions, with a position written twice or not of its
+        /// column's width, or with a count of steps other than one fewer than its positions; a
+        /// class's ladder of a column that is not `per: "class"`; a key's override of a ladder
+        /// its class does not have or of a step that ladder does not have; at the member.
+        TableLadderInvalid => "table_ladder_invalid",
+        /// RR1: an item reaches itself through the recipes (what it is made from and what making
+        /// it costs), at each such item's `recipe`.
+        TableRecipeCycle => "table_recipe_cycle",
+        /// RR1: a column reaches itself through its prerequisites, at each such column's
+        /// `requires`.
+        TableRequiresCycle => "table_requires_cycle",
+        /// RR1: a prerequisite the table cannot hold: it names a column of `per: "sub"` (at its
+        /// `column`), or its position (`at_least`) or its `from` is no position of the ladder it
+        /// speaks of, for a class or a key that has steps in the requiring column (at it).
+        TableRequiresInvalid => "table_requires_invalid",
+        /// RR1: an item with a recipe names no pool (its holding is what taking it apart
+        /// subtracts), at the item.
+        TableRecipeWithoutPool => "table_recipe_without_pool",
+        /// RR1: a progress list's `fact_key` is no key of a list reading (under
+        /// `inventory.list.`, a valid fact key), at it.
+        TableListKeyInvalid => "table_list_key_invalid",
+        /// RR1 fix round 1: a progress list's `fact_key` is the `fact_key` of an earlier list of
+        /// its table, at the later's `fact_key`.
+        TableListKeyDuplicate => "table_list_key_duplicate",
+        /// RR1: a reading column listed twice among a table's progress lists, or twice in one
+        /// `read` or sub, at the later; fix round 1: or a progress list's `key_column` listed
+        /// among its own `columns`, at it there.
+        TableReadingColumnDuplicate => "table_reading_column_duplicate",
+        /// RR1: an item's pool is no pool of the composed `schedule.json`, at its `pool`.
+        TablePoolUnknown => "table_pool_unknown",
+        /// RR1: the pool of an item without a recipe (the one a need lands on) gives a goal no
+        /// step and importance, as `goal_pool_unvalued` judges a pool, at its `pool`; #455 SL2: a
+        /// pool that writes `spend_line` gives none either, though a `resource` entry governs it.
+        TablePoolUnvalued => "table_pool_unvalued",
+        /// RR1 fix round 1: an item names a pool an earlier item of `goal-tables.json` names (a
+        /// holding has one name in the file), at the later item's `pool`.
+        TablePoolDuplicate => "table_pool_duplicate",
+        /// RR1: a bundle zip carries `goal-tables.json` and declares a `package` maximum below
+        /// 28. Refused by the installer's `place` at `interfaces.json`, as `goal_undeclared` is.
+        GoalTablesUndeclared => "goal_tables_undeclared",
     }
 }
 
@@ -375,10 +489,11 @@ crate::outcome_vocabulary! {
 pub struct StandardPackRootIssue {
     /// One of [`STANDARD_PACK_BUNDLE_FILE`], [`STANDARD_PACK_PAGES_FILE`],
     /// [`STANDARD_PACK_INTERRUPTS_FILE`], [`STANDARD_PACK_NAVIGATION_FILE`], (Workflow #392
-    /// DA-4) [`crate::STANDARD_PACK_DISPLAY_LAYOUT_FILE`], (Workflow #429 R-11)
-    /// [`crate::STANDARD_PACK_UI_FILE`], (Workflow #407 LOAD-1)
+    /// DA-4) [`crate::STANDARD_PACK_DISPLAY_LAYOUT_FILE`], (Workflow #477 PC-1)
+    /// [`crate::STANDARD_PACK_CATALOG_FILE`], (Workflow #407 LOAD-1)
     /// [`crate::STANDARD_PACK_LOADING_FILE`] and a pack's [`crate::PACK_LOADING_FILE`], or
-    /// (Workflow #455 G-R1) [`crate::STANDARD_PACK_GOALS_FILE`].
+    /// (Workflow #455 G-R1) [`crate::STANDARD_PACK_GOALS_FILE`], or (Workflow #455 RR1)
+    /// [`crate::STANDARD_PACK_GOAL_TABLES_FILE`].
     pub file: &'static str,
     pub problem: StandardPackProblem,
     pub pointer: String,
@@ -461,6 +576,9 @@ pub struct StandardPackInterrupts {
 #[serde(deny_unknown_fields)]
 pub struct StandardPackInterrupt {
     pub page: String,
+    /// Workflow #463 INT-1 (since 0.12.73): empty only beside `then: end_run`, an entry that
+    /// presses nothing and acts for the runs of every server: the first meeting of its page ends
+    /// the run.
     pub handlers: Vec<String>,
     pub then: InterruptThen,
     pub max_per_run: u8,
@@ -485,6 +603,23 @@ pub enum InterruptResult {
     /// fact `health.application.update_required` true, which holds the instance's other tasks
     /// until a `store_update` package's run succeeds there.
     ApplicationUpdateRequired,
+    /// Workflow #463 INT-1 (since 0.12.73): the page says the environment took the game out of
+    /// the task (a session that ended, an account signed in elsewhere, a day that rolled over),
+    /// back to a screen from which the next run's entry gate goes on: the run ends with
+    /// `contained_task_environment_reset`, which is rerun only.
+    EnvironmentReset,
+    /// #479 PERSON (since 0.12.116): the page is one only a person can deal with (a sign-in box, a
+    /// confirmation the system lays over the game): the run ends with
+    /// `contained_task_person_required`, and the Runtime records the instance fact
+    /// [`PERSON_REQUIRED_FACT_KEY`] with the page, which holds every task of the instance until a
+    /// person's resume of the instance with `person_dealt_with` lets it go (fix round 1).
+    PersonRequired,
+    /// MAINT-HOLD (since 0.12.153, `package` 44): the page says the game is closed for
+    /// maintenance: the run ends with `contained_task_maintenance`, and the Runtime records the
+    /// instance fact [`MAINTENANCE_FACT_KEY`] one higher and stops the instance's application;
+    /// the instance's tasks wait for a time that grows with the count, and the next run starts the
+    /// game cold.
+    Maintenance,
 }
 
 /// UPD-1: the instance fact the Runtime records for [`InterruptResult::ApplicationUpdateRequired`]
@@ -492,6 +627,19 @@ pub enum InterruptResult {
 /// and no timeline event of a game root's `schedule.json` may invalidate it: the composer refuses
 /// such an event (fix round 5).
 pub const APPLICATION_UPDATE_REQUIRED_FACT_KEY: &str = "health.application.update_required";
+
+/// #479 PERSON: the instance fact the Runtime records for [`InterruptResult::PersonRequired`]
+/// (`contracts/instance-fact-store.md`, "Person required facts"): the page that waits for a person,
+/// or the empty text once a person let the instance go. Only the Runtime writes it, and no timeline
+/// event of a game root's `schedule.json` may invalidate it: the composer refuses such an event.
+pub const PERSON_REQUIRED_FACT_KEY: &str = "health.application.person_required";
+
+/// MAINT-HOLD: the instance fact the Runtime records for [`InterruptResult::Maintenance`]
+/// (`contracts/instance-fact-store.md`, "Maintenance facts"): an integer, how many runs in a row
+/// met a maintenance page on the instance (0: none since a run of its tasks succeeded). Only the
+/// Runtime writes it, and no timeline event of a game root's `schedule.json` may invalidate it: the
+/// composer refuses such an event.
+pub const MAINTENANCE_FACT_KEY: &str = "health.application.maintenance";
 
 /// Workflow #411 B43: what an interrupt page met once more than its `max_per_run` says
 /// (`limit_cause`). The data names the cause; the Runtime names no page.
@@ -727,8 +875,14 @@ pub fn parse_standard_pack_pages(
 /// once, 1..=8 handlers, 1..=8 `then.run` packages, and `max_per_run` within 1..=8. Workflow
 /// #411 B43: an optional `limit_cause` that is not `"pack_logic"` or `"environment"` is
 /// `malformed`, as every member of another type is. UPD-1: an optional `result` that is not
-/// `"application_update_required"` is `malformed` too, and one on an entry whose `then` is not
-/// `end_run` is `interrupt_result_invalid` at `/interrupts/<i>/result`.
+/// `"application_update_required"` (Workflow #463 INT-1: or `"environment_reset"`; #479 PERSON: or
+/// `"person_required"`; MAINT-HOLD: or `"maintenance"`) is `malformed` too, and one on an entry
+/// whose `then` is not `end_run` is
+/// `interrupt_result_invalid` at `/interrupts/<i>/result`. Workflow #463 INT-1 (since 0.12.73):
+/// an entry whose `then` is `end_run` may name no handler (0..=8); with another `then` an empty
+/// `handlers` stays `packages_count` at `/interrupts/<i>/handlers`; and `limit_cause` beside an
+/// empty `handlers` is `interrupt_limit_cause_invalid` at `/interrupts/<i>/limit_cause`, as
+/// `result` beside another `then` is refused: a member that cannot apply.
 pub fn parse_standard_pack_interrupts(
     bytes: &[u8],
     game: Option<&str>,
@@ -767,7 +921,11 @@ pub fn parse_standard_pack_interrupts(
                 at("page"),
             ));
         }
-        if interrupt.handlers.is_empty() || interrupt.handlers.len() > MAX_INTERRUPT_PACKAGES {
+        // Workflow #463 INT-1: a page that ends the run need not be acted on first; one that is
+        // resumed or run on from would be met again at once.
+        let handlers_empty_refused =
+            interrupt.handlers.is_empty() && interrupt.then != InterruptThen::EndRun;
+        if handlers_empty_refused || interrupt.handlers.len() > MAX_INTERRUPT_PACKAGES {
             return Err(StandardPackRootIssue::new(
                 file,
                 StandardPackProblem::PackagesCount,
@@ -796,6 +954,15 @@ pub fn parse_standard_pack_interrupts(
                 file,
                 StandardPackProblem::InterruptResultInvalid,
                 at("result"),
+            ));
+        }
+        // Workflow #463 INT-1: without a handler the first meeting ends the run, so no meeting is
+        // ever one more than `max_per_run`, and `limit_cause` has nothing to say.
+        if interrupt.limit_cause.is_some() && interrupt.handlers.is_empty() {
+            return Err(StandardPackRootIssue::new(
+                file,
+                StandardPackProblem::InterruptLimitCauseInvalid,
+                at("limit_cause"),
             ));
         }
     }
@@ -1124,9 +1291,11 @@ pub enum BundleRevisionNeed {
     /// The notices directory `notices/` (Workflow #444 NOTICES-2): revision 10,
     /// `notice_undeclared`.
     Notices,
-    /// `goals.json` (Workflow #455 G-R1; version 2, the version this build reads, since Workflow
-    /// #463 V1 fix round 3): revision 14, `goal_undeclared`.
+    /// `goals.json` (Workflow #455 G-R1; version 2 since Workflow #463 V1 fix round 3; version 3,
+    /// the version this build reads, since Workflow #455 RR1): revision 28, `goal_undeclared`.
     Goals,
+    /// Workflow #455 RR1: `goal-tables.json`: revision 28, `goal_tables_undeclared`.
+    GoalTables,
     /// A pack whose control declaration declares variables (Workflow #463 V1 fix round 1;
     /// [`control_declares_variables`]): revision 14, `variable_undeclared`.
     Variables,
@@ -1134,11 +1303,13 @@ pub enum BundleRevisionNeed {
 
 impl BundleRevisionNeed {
     /// The `package` revision that brought what it names: [`crate::NOTICES_PACKAGE_REVISION`],
-    /// [`crate::GOALS_PACKAGE_REVISION`] or [`crate::VARIABLES_PACKAGE_REVISION`].
+    /// [`crate::GOALS_PACKAGE_REVISION`], [`crate::GOAL_TABLES_PACKAGE_REVISION`] or
+    /// [`crate::VARIABLES_PACKAGE_REVISION`].
     pub const fn revision(self) -> u64 {
         match self {
             Self::Notices => crate::NOTICES_PACKAGE_REVISION,
             Self::Goals => crate::GOALS_PACKAGE_REVISION,
+            Self::GoalTables => crate::GOAL_TABLES_PACKAGE_REVISION,
             Self::Variables => crate::VARIABLES_PACKAGE_REVISION,
         }
     }
@@ -1148,6 +1319,7 @@ impl BundleRevisionNeed {
         match self {
             Self::Notices => StandardPackProblem::NoticeUndeclared,
             Self::Goals => StandardPackProblem::GoalUndeclared,
+            Self::GoalTables => StandardPackProblem::GoalTablesUndeclared,
             Self::Variables => StandardPackProblem::VariableUndeclared,
         }
     }
@@ -1436,6 +1608,48 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    /// MAINT-HOLD test 9 (the shared static check of the Runtime, `package bundle` and
+    /// `standard-pack check`): an entry may declare `result: "maintenance"` with `then: "end_run"`,
+    /// with a handler or none, and it serializes back as written; on an entry whose `then` is
+    /// `resume` or `{"run": [...]}` it is `interrupt_result_invalid` at `/interrupts/<i>/result`.
+    #[test]
+    fn maint_hold_an_interrupt_s_result_maintenance_is_read_only_with_end_run() {
+        let mut named = interrupts();
+        named["interrupts"][2]["result"] = json!("maintenance");
+        let read = read_interrupts(&named).expect("the word on end_run");
+        assert_eq!(
+            read.interrupts[2].result,
+            Some(InterruptResult::Maintenance)
+        );
+        assert_eq!(
+            serde_json::to_value(&read.interrupts[2]).expect("an interrupt")["result"],
+            json!("maintenance")
+        );
+        let mut bare = named.clone();
+        bare["interrupts"][2]["handlers"] = json!([]);
+        assert_eq!(
+            read_interrupts(&bare)
+                .expect("the word on end_run with no handler")
+                .interrupts[2]
+                .result,
+            Some(InterruptResult::Maintenance)
+        );
+        for index in [0_usize, 1] {
+            let mut misplaced = interrupts();
+            misplaced["interrupts"][index]["result"] = json!("maintenance");
+            assert_eq!(
+                read_interrupts(&misplaced).map(|_| ()),
+                Err(issue(
+                    STANDARD_PACK_INTERRUPTS_FILE,
+                    StandardPackProblem::InterruptResultInvalid,
+                    &format!("/interrupts/{index}/result")
+                )),
+                "entry {index}"
+            );
+        }
+        assert_eq!(MAINTENANCE_FACT_KEY, "health.application.maintenance");
     }
 
     #[test]

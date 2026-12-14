@@ -156,6 +156,7 @@ The rule is decided by the requester kind of the instance's one queue (`ClaimKin
 | Emulator autostart (`autostart` claim: the daemon start's, also after a watchdog start; the emulator watch's restart of a configured emulator it found stopped; IDLE-1's wake after `stop_emulator`) | Held: no key, no emulator start; it stays queued with a bounded wait. The watch's polls go on (a status read starts nothing) and it requests no second claim while one waits, so its restart counts once | Starts the emulator; the startup package follows |
 | IDLE-1's idle action and wake | No action starts (as under a scheduling pause); a wake due inside the blackout queues its claims, which wait as above | The wake's claims are granted; the action is planned again |
 | A #403 fence's periodic recheck (a self-check the Runtime queues) | Not queued | Due again at once |
+| The start preparation a member of a device group of several owes once another member's hold of the device has ended (Workflow #437 G1, [device-group.md](device-group.md) "A failure stays where it belongs": a self-check claim the lease sweep queues) | Not queued; the member stays owed | Queued at the first lease sweep tick after it on an idle device |
 | Instance monitor probe | Takes no frame; a failed take is not recorded | Probes again when due |
 
 A lost connection is not handled: a failed startup or connection preparation inside a blackout
@@ -278,6 +279,56 @@ its code is the decision's reason:
 4. a blackout is active (`blackout_active`; SR-4a2: judged once per instance as the cycle
    starts, wake at the blackout's end);
 
+**The person's wait** (#479 PERSON, since 0.12.116; before 4a): the instance waits for a person
+(`person_required_pending`, values `instance_id`, `fact_key`, `page_id` and `observed_at_unix_ms`,
+the page and since when): its `health.application.person_required` names a page in the
+evaluation's facts ([instance-fact-store.md](instance-fact-store.md), "Person required facts").
+Every candidate of the instance waits, a store update task, an owed rerun, an immediate rerun, a
+remedy request and a chain's successor included, with no wake of its own, whatever its rank (the
+evaluator's `InstanceHolds`, which replaces 4a's and 4b's hold of the instance); the fact
+refresh's deferral names the code as its `gate_code`. Other instances are not held; the other
+members of the instance's device wait with `device_group_waiting` (`device_group_wait`
+`person_required`, [device-group.md](device-group.md)). Nothing ends it by time or count: a
+person's resume of the instance with the word that the page is dealt with does (fix round 1:
+`person_dealt_with`, [scheduling-pause.md](scheduling-pause.md), "Resume"; a resume without it, a
+tool's release of its own hold included, ends none). Admission does not judge it again (an intent
+evaluated before the fact changed is `policy_facts_stale`). Fix round 1 (the coordinator's rulings
+3 and 4): beside the evaluation the Runtime treats the wait as a scheduling pause of the instance
+and of every other member of its device: the routine gate holds their routine entries (a
+dispatch, a ladder's claim, a startup package after an emulator start, an idle wake or a ladder's
+hand-off); no ladder is admitted or climbs on (A6, `recovery_admission_denied`; a recovery the
+cool-down kept, or an unavailable instance's probe held, is let go with its record; an entry
+block's held recovery waits; [emulator-control.md](emulator-control.md), "A page for a person");
+no automatic emulator start starts its emulator (`emulator_autostart_skipped` `person_required`);
+the idle check takes no action and no rest on it. The idle plan counts a decision the wait holds
+neither due nor a wake, as 4a's, so no wake runs a startup package for it; relief alone may stop a
+waiting instance's emulator ([emulator-control.md](emulator-control.md), "Relief below the start
+gate"), which then stays stopped until a person's word. The look ahead behind a hold does not read
+it. For the clock-slot records it is a waiting gate;
+
+**The maintenance deferral** (MAINT-HOLD, since 0.12.153; after the person's wait, before 4a):
+runs on the instance met a maintenance page lately (`maintenance_pending`, values `instance_id`,
+`fact_key`, `count`, `observed_at_unix_ms` and `next_eligible_unix_ms`): its
+`health.application.maintenance` holds a count *n* above 0 in the evaluation's facts
+([instance-fact-store.md](instance-fact-store.md), "Maintenance facts") and the evaluation's time is
+before its observation plus `scheduling.unavailable_probe`'s interval for *n* (the AVAIL-1
+intervals, [runtime-config.md](runtime-config.md)). Every candidate of the instance waits until
+that time, its wake: a store update task, an owed rerun, an immediate rerun, a remedy request and a
+chain's successor included (the evaluator's `InstanceHolds` too, which replaces 4a's and 4b's hold
+of the instance; such a candidate's reason names the time, its decision none); the fact refresh's
+deferral names the code as its `gate_code`. The time is computed from the fact at each
+evaluation, so a restart keeps it and a changed interval takes effect at once; nothing else ends
+it, and nothing acts when it ends: the next candidate dispatched starts the game cold (the
+instance's application was stopped at the page) and is the try. An instance that declares no
+startup package keeps its application at the page (nothing would start it again), so the candidate
+dispatched then sees what was left on screen and is the try all the same
+([package-reference.md](package-reference.md), `interrupts.json` `result`). Other instances, the
+other members of its device among them, are not held. The look ahead behind a hold lets a
+candidate through at that time; the idle plan counts a decision it holds due at that time, as one a
+blackout or a closed activity window holds back, so the idle check may act meanwhile and a wake
+comes at that time less the action's lead. For the clock-slot records it is a waiting gate; it is
+no held record's code (it ends by itself);
+
 **4a.** the instance waits for its game's client update (`application_update_pending`, values
 `instance_id` and `fact_key`; UPD-1, since 0.12.30, design `rd-1029/design-upd1.md` §4): its
 `health.application.update_required` is `true` (confidence above zero) in the evaluation's facts
@@ -310,11 +361,96 @@ store update task that ranks first never leaves the instance's other candidates 
 unselected. A candidate the closure is asked about is answered by positions 1 to 4 first, as
 above;
 
+**4b.** the instance is entry-blocked (`instance_entry_blocked`, values `instance_id`, `task_id`,
+`decision_id`, `failure_code` and `observed_at_unix_ms`; Workflow #490 ENTRY-A, since 0.12.77,
+register §1.494; [policy-suspension.md](policy-suspension.md), "A failure at the entry"): a
+scheduled run there failed at its entry (`task_id`, `decision_id`, its failure `failure_code`, a
+code of class `pack_logic_mismatch`, since `observed_at_unix_ms`) and blocked it (since 0.12.144,
+the owner's ruling of 12-08: only when another task failed at its entry there within
+`scheduling.unavailable_probe.attention_after_ms` before it and no run was let in since that
+failure, when its own recovery did not recover, or while it was blocked already; "One failure
+holds its pair, not the instance"), and no recovery or run of the
+instance has succeeded since, no resume lifted a pause of it, no blackout covered it at the lease
+sweep's tick and no fence took it, and the Runtime did not restart. Every candidate of the instance waits, an owed rerun, an immediate rerun, a remedy
+request or retry and a chain's successor included, with no wake of its own: the block's end is
+followed by a lease end (the ladder's, the run's, the resume's reconnect), which wakes the
+evaluation. A store update package's task passes, as it passes 4a (fix round 1: an instance whose
+game asks for an update fails every entry, and only that task can end it; its success ends the
+block as any run's does). The fact refresh's deferral names this code as its `gate_code`. Other
+instances are not held. As for 4a, the round's candidates settled before it asks the closure wait
+with this reason too (`InstanceHolds`, the store update tasks let through); an instance 4a holds
+keeps 4a's hold. The evaluation reads the blocks under
+the policy outcome gate a settlement blocks under, so no evaluation sees the run's settlement
+without its block; admission does not judge it again. The idle plan counts such a decision due
+(eligible, no wake): an idle action never closes a blocked instance, whose recovery is coming,
+and its look ahead does not read the block (it reads the pairs' waits below: #486 ASLEEP-1 fix
+round 2, "The idle plan behind a hold"). The not-running row of the schedule explanation
+names it, since the first evaluation that deferred the instance so. Then (fix round 4, rulings 2
+and 3; [policy-suspension.md](policy-suspension.md), "A pair that keeps failing at its entry"), on
+an instance not blocked or for a store update task that passes the block, a candidate whose pair
+(instance, catalog task) failed at its entry n times in a row waits `instance_entry_task_waiting`
+(`count`, `next_eligible_unix_ms`) until `scheduling.unavailable_probe`'s interval for n has passed
+since the end of the block that failure set and of any later block of the instance (since its
+settlement until a block ends; after a failure that blocked nothing, at least until the end of the
+cool-down window it met the ladder in, read again at each evaluation as #503 LADDER-HOLD reads its
+pair below, which the activity window's end does not cut), and one set aside for its window waits
+`instance_entry_task_set_aside` (`count`, `limit_count`, `window_end_unix_ms`) until the window's
+end; each wakes at its end and neither holds past the window's end (but for that wait for the
+ladder); a fact refresh names the code as its `gate_code`. Only that task waits: the instance's other candidates are not held, and no rule
+that orders tasks changes. Right after it (#503 PACE, since 0.12.100, register §1.545;
+[policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing"), on an instance
+not blocked, a candidate ENTRY-A's pair gate does not hold whose pair (instance, catalog task) has
+failed n times in a row in its window, n of 2 or more (failures no condition settled that left it
+unpaused), waits `instance_task_failure_waiting` (`instance_id`, `task_id`, `decision_id`,
+`failure_code`, `observed_at_unix_ms`, `count`, `next_eligible_unix_ms`) until
+`scheduling.unavailable_probe`'s interval for n − 1 has passed since that failure's settlement, and
+one set aside for its window (its failures whose wait is the longest interval that came although
+another scheduled run succeeded on the instance reached its rule's `escalation_threshold`) waits
+`instance_task_failure_set_aside` (`count`, `limit_count`, `window_end_unix_ms`) until the
+window's end; each wakes at its end,
+neither holds past the window's end, and a fact refresh names the code as its `gate_code`. Every
+candidate of the pair waits, whatever makes it one; only that pair; a store update task never has
+such a pair. Admission does not judge it again, and a wait writes no record at an evaluation (the
+settlement that sets it writes its one record);
+
 5. the task package is not loaded (`pack_registry_not_loaded`, Workflow #389), then the pack
    schedule closes it (`pack_schedule_closed`, `instance-fact-store.md`, "Pack schedule facts";
    built by Workflow #429 R-8, since 0.12.55: every candidate of the closed package, an owed
    rerun, an immediate rerun and a chain's successor included, with the covering row's end as
    its wake, none for an open-ended row);
+
+**5a.** a value set on the application excludes the task's rule (`goal_value_excludes_rule`, info,
+values `instance_id`, `task_id` and `variable_name`; Workflow #500 SV-2, since 0.12.81, register
+§1.511; [package-variables.md](package-variables.md), "A value set on the application decides which
+rules run"): the candidate's task carries a value for a variable of its package (its rule's
+`variables`) while the application holds another value set for it, the first such variable in
+declaration order. Every candidate of the pair waits, an owed rerun, an immediate rerun, a remedy
+request or retry and a chain's successor included, with no wake of its own: clearing or changing
+the set value is a change of facts, which wakes the evaluation. Nothing fails and no budget is
+taken. The fact refresh's candidate carries no rule value and never waits here. The look ahead
+behind a hold reads it after position 5, and the idle plan counts such a candidate held back with
+no time (#486 ASLEEP-3, "A later position that names no time": `hold_back_untimed`), as it counts
+one a closed pack schedule's row with no end holds. A rule that carries the set value, or does not
+carry the variable, is not held. Fix round 1 (register §1.511; package-variables.md, "Carried by
+the rule"), first at this position: the declaration in force of the candidate's package no longer
+takes a value its task's rule carries (a package replaced since the generation in force was
+composed; the composer's judgement, `judge_rule_variable_value`, run again at each evaluation):
+`goal_value_rule_refused` (warning, values `instance_id`, `task_id`, `package_id`,
+`variable_name` and `variable_problem`, the first such variable in declaration order), held as
+above, every candidate of the pair, with no wake of its own and no time for the idle plan;
+nothing is dispatched; repairing the package (read again at the workbench's next check) ends it.
+Workflow #455 TK-1 (since 0.12.89, register §1.532; package-variables.md, "A variable a rule
+gives"), first of all at this position: the declaration in force of the candidate's package
+declares a variable only a rule gives (`given_by: "rule"`) and the task's rule carries no value for
+it (a package changed since the generation in force was composed, whose composition is then
+refused): `goal_value_rule_missing` (warning, values `instance_id`, `task_id`, `package_id` and
+`variable_name`, the first such variable in declaration order), held as above, every candidate of
+the pair, with no wake of its own and no time for the idle plan; nothing is dispatched; the
+workbench's next check that reads a package without such a variable, or a generation whose rule
+carries the value, ends it. A stored value never excludes a rule by such a variable (no stored
+value is read for it). None of the three codes is a gate the clock-slot planning records of
+Workflow #372 K2 name (below), so a due clock slot any of them holds writes no clock-slot record;
+
 6. performance pacing pauses the instance or its run interval has not passed
    (`perf_scheduling_paused`, `perf_pacing_gap`, Workflow #385), an owed rerun waits for the
    pacing stage (`policy_rerun_waiting`), or an entry-cost task waits for it
@@ -325,7 +461,11 @@ above;
 
 **8a.** a remedy round holds the task (`policy_remedy_waiting`) or stopped it for a person
 (`policy_remedy_unchosen`, `policy_remedy_unavailable`, `policy_remedy_exhausted`; Workflow #411
-B15, [remedies.md](remedies.md); written ahead of slice R4);
+B15, [remedies.md](remedies.md); written ahead of slice R4); #503 PLACE-R fix round 1 (since
+0.12.107): or a value stored for one of the task's parameters names no option its package
+declares, which withholds its dispatch by its own rule (`policy_remedy_parameter_invalid`,
+[remedies.md](remedies.md) section 3.3 item 2, no wake); this code is none of the clock-slot
+gates below, so a clock slot it holds is not recorded as refused or deferred;
 
 8. availability: budgets, activity window, interval, backoff, task pause (as today);
 9. the random delay (`dispatch_random_delay_waiting`; Workflow #405 D1): on an instance whose
@@ -352,6 +492,62 @@ B15, [remedies.md](remedies.md); written ahead of slice R4);
    their retries, immediate failure retries and fact refresh reads included; direct runs, Lab
    operations, ladders, startup packages and emulator autostart do not pass through this
    evaluation.
+
+**The idle plan behind a hold** (#484 IDLE-W2, since 0.12.75; register §1.488). Positions 1 and 2
+defer a candidate with no wake of its own (but a cooldown's), and the decision names only them. The
+idle check's plan ([runtime-config.md](runtime-config.md), "What wakes an idle instance") counts a
+candidate due only when it can be dispatched now, so for a candidate positions 1 or 2 defer the
+policy host reads positions 3 to 8 as well, in this order and each by its own reading, read only
+(positions 3 and 8 without their lift checks, so a suspended package and a paused task count as
+standing; nothing copied, drawn or noted for a clock slot; position 9 not read): the first that would hold the candidate back makes it not due for the idle plan, with that
+position's release as its wake (a candidate a cooldown defers is not due before the cooldown's end
+in any case: its wake is the later of the cooldown's end and that release, none when either names
+none). A reading that fails leaves the candidate due, as before, and is said: a failure that stops
+the Runtime ends the evaluation, any other goes to the daemon's log as a skipped background step
+([runtime-config.md](runtime-config.md)). This look ahead serves the idle plan alone: the order above, the
+reason and wake each deferral answers, the not-run explanation, the clock-slot records of Workflow
+#372 K2 and the budgets' accounting are what they were. A position added to the order is added to
+the look ahead (`PolicyHost::evaluate`, `look_ahead`). Of position 4b (Workflow #490 ENTRY-A) the
+look ahead reads, after 4a, a pair's wait and its being set aside, on an instance not blocked or
+for a store update task that passes the block, with its end as the release (#486 ASLEEP-1 fix
+round 2: otherwise a plan made while the idle action's own claim held the key counted the waiting
+task due, and the instance, its emulator just stopped, was woken at once for a task that could
+not be dispatched until the wait's end); not the block itself, whose candidate counts due. Right
+after them it reads #503 PACE's pairs the same way (since 0.12.100, register §1.545): a pair's wait
+after its failures in a row and its being set aside for its window, with the wait's end and the
+window's end as the release. A
+candidate that the evaluation blocks
+before this order because its instance is unavailable (`instance_unavailable`: a start withholds
+the availability until its self-check, and a pause a start restored keeps it withheld until the
+resume's reconnect) reaches no position, so on an instance the idle action closed, while positions
+1 or 2 hold the instance as well, the idle plan counts it as held back with no time: not due and
+no wake (fix round 2), and no task wakes such an instance before that hold ends (fix round 3, the
+coordinator's ruling; which holds withdraw the availability: [runtime-config.md](runtime-config.md),
+"What wakes an idle instance"). Once no hold of positions 1 or 2 stands, the plan reads the
+candidate as before fix round 2, whether or not the instance is available again: an instance the
+idle action closed that is unavailable and under no hold is still woken for a task that cannot be
+dispatched, a spent budget included, as the look ahead never reads a candidate the placement
+blocks (what this slice leaves, an issue of its own).
+
+**An asleep instance** (#486 ASLEEP-1, since 0.12.77; register §1.497;
+[scheduling/README.md](scheduling/README.md), "An asleep instance"). An instance whose emulator its
+idle action stops or holds stopped, and whose availability nothing but that stop withdrew, is not
+blocked at placement: its candidates go through the rest of placement and through this order as an
+available instance's do, positions 1 to 9 included (the closure is asked; a pause, a held key, a
+blackout, a budget, a backoff or the activity interval defers them with its own code and wake, and
+the look ahead above reads positions 3 to 8 behind a hold as for any instance). Only the
+candidate the round would then select is not selected: it waits with `instance_asleep_wake_due`
+and no wake of its own (#486 ASLEEP-5, since 0.12.83, register §1.524; before, the evaluation's
+time, so the evaluation's own wake was now), and takes the instance (and its device) for the round,
+so a candidate behind it waits as behind a selected one; no intent is made for it, so nothing of
+admission runs. When the driver looks again for it is the host's to say after the cycle's idle
+check ([scheduling/README.md](scheduling/README.md), "An asleep instance"). Every position of
+this order that defers a candidate with a time keeps its wake as before; one that names no time
+holds no candidate of an asleep instance that this pick could be, since the pick is a candidate
+every position let through. The clock-slot trace writes no record for it either (fix round 1, ruling 8): its
+deferral is the allocation's, after the closure let it through, so no closure deferral is captured
+for it, it is no placement block, and it has no intent to be owed. An instance unavailable for any
+other cause is blocked at placement as before.
 
 **Admission** (SR-4a2) judges positions 4 and 7 again, at its own time, under the admission
 lock, after the intent's own checks (catalog, shape, ledger position, reason chain, approvals,

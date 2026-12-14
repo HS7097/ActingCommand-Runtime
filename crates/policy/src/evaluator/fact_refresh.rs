@@ -17,12 +17,18 @@
 //!   candidates it unlocks (their catalog rank and manual offset) and competes with the other
 //!   candidates of its instance (§3.4).
 //! - Its gates: the minimum interval between two of its dispatches, the backoff after a failed
-//!   one, the pause for the rest of the day after `max_consecutive_failures` failures in a row,
-//!   its daily limit, placement, the host budget and the Runtime's admission preview (§3.4,
-//!   §3.9). Each affected candidate takes the first row of §3.7 that matches.
+//!   one, the rest after `max_consecutive_failures` failures in a row (Workflow #490 FR-1: a rest
+//!   that grows with the row, ends by itself and ends at once when another task's scheduled run
+//!   on the instance succeeds after the latest failure), its daily limit, placement, the host
+//!   budget and the Runtime's admission preview (§3.4, §3.9). Each affected candidate takes the
+//!   first row of §3.7 that matches.
 //! - IDLE-1P (#405): R_I on an instance the idle action closed waits for the instance's next
 //!   wake unless a candidate it unlocks is due ([`IdleClosed`]); its own gates' wakes stay on R_I
 //!   and never become its candidates' wakes there (review M-1).
+//! - #503 REFRESH-MISS (the coordinator's rulings of 12-05): a key R_I's successful runs in a row
+//!   left unknown waits a time of its own before R_I is requested for it again, twice as long
+//!   after each such run, at most two hours ([`RefreshRun`], `key_wait`); the key's candidates
+//!   wait under `fact_refresh_unresolved` until then, and every other key keeps its own pace.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -32,9 +38,9 @@ use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_selection_policy::UnknownReason;
 
 use super::{
-    DecisionReason, DetectionSuggestion, EligibilityState, EvaluationFacts, EvaluationTime,
-    HostView, InstanceSnapshot, LeftOutFacts, ObservedFact, PlacementCandidate,
-    PolicyEvaluationError, PolicyEvaluationResult, RankRecord, ResourceLoad,
+    ActivityWindowOccurrence, DecisionReason, DetectionSuggestion, EligibilityState,
+    EvaluationFacts, EvaluationTime, HostView, InstanceSnapshot, LeftOutFacts, ObservedFact,
+    PlacementCandidate, PolicyEvaluationError, PolicyEvaluationResult, RankRecord, ResourceLoad,
     SchedulingDecisionState, TaskRank, TaskRuntimeSnapshot, TaskWork, TieKey, UnknownReasonToken,
     activity_window_at, deterministic_tie_breaker, min_wake, reason, reason_with,
     select_activity_profile, snapshot_expected_runtime, unknown_token,
@@ -65,6 +71,9 @@ pub const FACT_REFRESH_EXPECTED_DURATION_MS: u64 = 60_000;
 /// The task runtime a fact refresh may reserve in one activity window: high enough never to bind,
 /// since the fact refresh settings, not the task's loop budget, limit how often R_I runs.
 const FACT_REFRESH_WINDOW_RUNTIME_MS: u64 = u32::MAX as u64;
+/// Workflow #490 FR-1 (the coordinator's ruling 1 on board #490): the longest rest after failed
+/// runs in a row, two hours, whatever `failure_backoff_ms` and the row's length give.
+const FAILURE_REST_MAX_MS: u64 = 7_200_000;
 
 /// The `scheduling.fact_refresh.*` settings an evaluation reads (D2 model §3.4), as in effect
 /// when the cycle starts: a change applies from the next round on.
@@ -76,9 +85,11 @@ pub struct FactRefreshSettings {
     pub min_interval_ms: u64,
     /// The most R_I dispatches on one instance in one activity day.
     pub daily_limit: u32,
-    /// The least time from a failed R_I run to the next R_I dispatch.
+    /// The least time from a failed R_I run to the next R_I dispatch; Workflow #490 FR-1: also
+    /// the unit of the rest after failed runs in a row (twice it at the threshold).
     pub failure_backoff_ms: u64,
-    /// The failed R_I runs in a row after which R_I rests for the rest of the activity day.
+    /// The failed R_I runs in a row from which R_I rests (Workflow #490 FR-1: a rest that grows
+    /// with the row and ends by itself, `failure_rest_until`).
     pub max_consecutive_failures: u32,
     /// SCH-M ED-2 (§3.4 D-12): the declared duration D of an R_I dispatch
     /// (`scheduling.fact_refresh.expected_duration_ms`); the snapshot's E replaces it.
@@ -100,6 +111,26 @@ pub struct FactRefreshReader {
     /// Why the binding cannot serve now (its marks could not be read): every key it would read
     /// is `fact_refresh_unbound` with this reader problem.
     pub problem: Option<ReaderProblem>,
+    /// #503 REFRESH-MISS: R_I's settled runs on the instance, in the order of their admission, as
+    /// the host's dispatch journal holds them at the evaluation's ledger position (the pair's
+    /// latest admitted dispatches), but those admitted before the latest check of the scheduler
+    /// workbench that found a game in use's package files changed. Memory only.
+    pub runs: Vec<RefreshRun>,
+}
+
+/// #503 REFRESH-MISS (the coordinator's rulings of 12-05): one settled run of an instance's R_I,
+/// as the host's dispatch journal holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshRun {
+    /// Its dispatch's admission instant (what the pair's task snapshot names as
+    /// `last_dispatched_unix_ms` while it is the latest).
+    pub dispatched_at_unix_ms: u64,
+    /// When its run ended (its execution's observation).
+    pub ended_at_unix_ms: u64,
+    /// Whether it settled as a success; a failed or stopped run is no miss of any key.
+    pub succeeded: bool,
+    /// The keys its reason chain requested (`fact_refresh_requested`).
+    pub requested_keys: BTreeSet<String>,
 }
 
 /// What keeps the scheduler from an instance as a cycle starts: the closure's positions 1-2 (an
@@ -143,7 +174,9 @@ pub struct FactRefreshInputs {
 /// every instance. Its loop budget never binds: the scheduler applies the fact refresh
 /// settings before admission (so a setting changed while the Runtime runs never makes a
 /// recorded admission disagree with the spec). Its failures never retry or pause: the
-/// scheduler backs off and rests R_I by the settings (D2 model §3.9 item 1).
+/// scheduler backs off and rests R_I by the settings (D2 model §3.9 item 1). Workflow #490 FR-1:
+/// a severe failure still settles as a pause, as any task's does, but the Runtime's admission
+/// never holds a pair of this task by it (`contracts/policy-suspension.md`, "Lifting (R19)").
 pub fn fact_refresh_task() -> &'static TaskSpec {
     static TASK: OnceLock<TaskSpec> = OnceLock::new();
     TASK.get_or_init(|| TaskSpec {
@@ -207,6 +240,8 @@ pub fn fact_refresh_task() -> &'static TaskSpec {
         // Workflow #455 G-R2s: the Runtime's own reading task runs no package of a game root's
         // bundle, so no composer marks it.
         irreversible_reach: None,
+        // Workflow #500 SV-2: nor does it carry a rule's variable values.
+        variables: None,
     })
 }
 
@@ -230,6 +265,11 @@ pub(super) struct AffectedCandidate {
     /// It read the keys through a catalog predicate, so it never reached the closure: on a held
     /// instance it keeps its state and gains the hold's reason after its own (ruling 77 A).
     pub(super) predicate: bool,
+    /// #455 RR3e fix round 1 (register §1.560, ruling 2): the net-benefit gate held it as not
+    /// positive (`policy_benefit_nonpositive`) while a goal that covers it waits on a pool a run
+    /// left unread. It is not due, though its trigger is true and its feedback stop false: on an
+    /// instance the idle action closed it lets R_I go on no more than an undecided predicate does.
+    pub(super) held_not_positive: bool,
 }
 
 /// What kept R_I from a dispatch this round, by the class the table of model §3.7 reads.
@@ -409,10 +449,35 @@ pub(super) fn plan(
                             .reasons
                             .push(unbound_reason(&instance_id, key, Some(problem)))
                     }
-                    None => {
-                        requested.entry(key.fact_key.as_str()).or_insert(key);
-                        read.push(key.clone());
-                    }
+                    None => match reader.and_then(|reader| {
+                        key_wait(context, reader, key).map(|until| (reader, until))
+                    }) {
+                        // #503 REFRESH-MISS rule 4 (the coordinator's rulings of 12-05, fix
+                        // round 1): the key's own wait after runs that left it unknown holds it
+                        // back. R_I is not requested for it before the wait's end: the candidate
+                        // waits under `fact_refresh_unresolved` (a reading ran and the key is still
+                        // unknown, §3.7 row 5) naming that end, and wakes at it; on an instance the
+                        // idle action closed only a due candidate takes the wake (IDLE-1P), so the
+                        // key alone never wakes a closed game.
+                        Some((reader, until)) => {
+                            entry.reasons.push(unresolved_reason(
+                                &instance_id,
+                                &reader.package_id,
+                                key,
+                                Some(until),
+                            ));
+                            let due = entry.eligibility == EligibilityState::True
+                                && !candidate.held_not_positive;
+                            if due || !context.inputs.idle_closed.contains_key(&instance_id) {
+                                entry.next_wake_unix_ms =
+                                    min_wake(entry.next_wake_unix_ms, Some(until));
+                            }
+                        }
+                        None => {
+                            requested.entry(key.fact_key.as_str()).or_insert(key);
+                            read.push(key.clone());
+                        }
+                    },
                 }
             }
             if !read.is_empty() {
@@ -449,11 +514,25 @@ pub(super) fn plan(
             entry.reasons.push(requested_reason(&instance_id, key));
         }
         let keys = requested.keys().copied().collect::<Vec<_>>();
+        // #455 RR3e fix round 1 (register §1.560, ruling 2): the planned candidates held as not
+        // positive, which are not due.
+        let not_due = affected
+            .iter()
+            .filter(|candidate| candidate.held_not_positive)
+            .map(|candidate| candidate.work_index)
+            .collect::<BTreeSet<_>>();
         // IDLE-1P (#405, review M-1): the idle hold is decided whatever R_I's own gates say, so
         // a minimum interval, a failure backoff or a limit keeps its reasons and its wake on R_I
         // alone and never becomes a wake of the candidates on a closed instance.
         let own = own_gate(context, instance, reader, state, &keys, &mut entry)?;
-        let held = idle_gate(context.inputs, &instance_id, &planned, work, &mut entry);
+        let held = idle_gate(
+            context.inputs,
+            &instance_id,
+            &planned,
+            &not_due,
+            work,
+            &mut entry,
+        );
         let idle_held = held.is_some();
         let gate = own.or(held);
         match gate {
@@ -495,9 +574,10 @@ pub(super) fn plan(
 }
 
 /// R_I's own gates before the allocation (§3.4 step 3, §3.9 item 1), each with the reason its
-/// decision carries: placement without an activity profile, the failure pause and the daily
-/// limit (limits); an unavailable instance, a host that cannot take its load and the minimum
-/// interval or failure backoff (for now).
+/// decision carries: placement without an activity profile, the rest after failed runs in a row
+/// (Workflow #490 FR-1, [`failure_rest_until`]) and the daily limit (limits); an unavailable
+/// instance, a host that cannot take its load and the minimum interval or failure backoff (for
+/// now).
 fn own_gate(
     context: &PlanContext<'_>,
     instance: &InstanceSnapshot,
@@ -525,30 +605,17 @@ fn own_gate(
     // The activity day the Runtime counts the daily limit in; outside every window the
     // admission preview reports the closed window.
     if let Some(window) = activity_window_at(profile, now)? {
-        let paused = match state {
-            Some(state)
-                if state.terminal_state == Some(TaskTerminalState::Failed)
-                    && state.failure_streak.is_some_and(|streak| {
-                        u32::from(streak) >= settings.max_consecutive_failures
-                    }) =>
-            {
-                match state.last_dispatched_unix_ms {
-                    Some(at) => activity_window_at(profile, at)?
-                        .is_some_and(|run| run.local_day == window.local_day),
-                    None => false,
-                }
+        // Workflow #490 FR-1: the rest after failed runs in a row wakes at its own end; the daily
+        // limit at the window's end.
+        let limited = match failure_rest_until(context, profile, &window, instance, state)? {
+            Some(until) => Some((RefreshLimit::FailurePause, until)),
+            None if reader.dispatched_today >= settings.daily_limit => {
+                Some((RefreshLimit::DailyLimit, window.until_unix_ms))
             }
-            _ => false,
+            None => None,
         };
-        let limit = if paused {
-            Some(RefreshLimit::FailurePause)
-        } else if reader.dispatched_today >= settings.daily_limit {
-            Some(RefreshLimit::DailyLimit)
-        } else {
-            None
-        };
-        if let Some(limit) = limit {
-            let wake = Some(window.until_unix_ms);
+        if let Some((limit, until)) = limited {
+            let wake = Some(until);
             for key in keys {
                 entry.reasons.push(exhausted_reason(
                     &instance.instance_id,
@@ -628,19 +695,21 @@ fn own_gate(
 /// limit), that gate stays the one named and keeps its wake on R_I alone. Either way the plan is
 /// idle-held: its candidates take no wake from R_I (`finish`). A due candidate (its trigger
 /// true, its feedback stop false) needs the reading now: R_I goes on, and the idle check wakes
-/// the instance for that candidate before R_I's dispatch is admitted.
+/// the instance for that candidate before R_I's dispatch is admitted. #455 RR3e fix round 1
+/// (register §1.560, ruling 2): one the net-benefit gate held as not positive (`not_due`, by work
+/// index) is not due: a reading alone never brings a closed game back for it.
 fn idle_gate(
     inputs: &FactRefreshInputs,
     instance_id: &str,
     planned: &[(usize, Vec<RefreshKey>)],
+    not_due: &BTreeSet<usize>,
     work: &[TaskWork],
     entry: &mut TaskWork,
 ) -> Option<RefreshGate> {
     let closed = inputs.idle_closed.get(instance_id)?;
-    if planned
-        .iter()
-        .any(|(work_index, _)| work[*work_index].eligibility == EligibilityState::True)
-    {
+    if planned.iter().any(|(work_index, _)| {
+        work[*work_index].eligibility == EligibilityState::True && !not_due.contains(work_index)
+    }) {
         return None;
     }
     entry.reasons.push(closed.reason.clone());
@@ -684,6 +753,143 @@ fn next_eligible(
     Ok(match (interval, backoff) {
         (Some(left), Some(right)) => Some(left.max(right)),
         (one, other) => one.or(other),
+    })
+}
+
+/// Workflow #490 FR-1 (`contracts/scheduling/README.md`, "Fact refresh", "Its own gates"): the end
+/// of R_I's rest after failed runs in a row, while it lasts at the evaluation's instant. R_I rests
+/// when its latest run failed, its failed runs in a row since its last success reach
+/// `max_consecutive_failures` and its latest dispatch lies in the current activity day (`window`):
+/// a failure of an earlier activity day rests nothing. With `k` the failures beyond the threshold
+/// (0 at it), the rest lasts `failure_backoff_ms × 2^(k+1)`, at most [`FAILURE_REST_MAX_MS`],
+/// counted from that latest dispatch (the snapshot's `last_dispatched_unix_ms`, the admission
+/// instant of the pair's latest dispatch, the instant this gate reads for its latest run), and
+/// never past `window`'s end; the arithmetic saturates, and a `failure_backoff_ms` of 0 gives no
+/// rest. A scheduled run of another task on the instance dispatched after that latest dispatch that
+/// succeeded ends the rest at once ([`succeeded_since`]); what holds R_I then is its minimum
+/// interval and its failure backoff (`next_eligible`).
+fn failure_rest_until(
+    context: &PlanContext<'_>,
+    profile: &ActivityProfile,
+    window: &ActivityWindowOccurrence,
+    instance: &InstanceSnapshot,
+    state: Option<&TaskRuntimeSnapshot>,
+) -> PolicyEvaluationResult<Option<u64>> {
+    let settings = &context.inputs.settings;
+    let Some(state) = state else {
+        return Ok(None);
+    };
+    let (Some(TaskTerminalState::Failed), Some(streak), Some(failed_at)) = (
+        state.terminal_state,
+        state.failure_streak,
+        state.last_dispatched_unix_ms,
+    ) else {
+        return Ok(None);
+    };
+    let Some(beyond) = u32::from(streak).checked_sub(settings.max_consecutive_failures) else {
+        return Ok(None);
+    };
+    let same_day = activity_window_at(profile, failed_at)?
+        .is_some_and(|run| run.local_day == window.local_day);
+    if !same_day || succeeded_since(context.task_states, &instance.instance_id, failed_at) {
+        return Ok(None);
+    }
+    let length = rest_length(settings.failure_backoff_ms, beyond);
+    let until = failed_at.saturating_add(length).min(window.until_unix_ms);
+    Ok((length > 0 && context.time.unix_ms < until).then_some(until))
+}
+
+/// Workflow #490 FR-1: how long R_I rests after failed runs in a row, `beyond` of them past the
+/// threshold: `failure_backoff_ms × 2^(beyond+1)`, saturating, at most [`FAILURE_REST_MAX_MS`].
+fn rest_length(failure_backoff_ms: u64, beyond: u32) -> u64 {
+    let shift = beyond.saturating_add(1);
+    let factor = 1_u64.checked_shl(shift).unwrap_or(u64::MAX);
+    failure_backoff_ms
+        .saturating_mul(factor)
+        .min(FAILURE_REST_MAX_MS)
+}
+
+/// #503 REFRESH-MISS rules 1 to 3 and 6 (the coordinator's rulings of 12-05, fix round 1;
+/// `contracts/scheduling/README.md`, "Fact refresh", "A key a reading left unknown"): when R_I
+/// may next be requested for `key` on the reader's instance, while that lies after the
+/// evaluation's instant. One of the reader's runs missed the key when it settled as a success,
+/// its reason chain requested the key, it was dispatched at or after L (`None`: every run is one
+/// of this Runtime's) and the instance holds no usable reading of the key since that dispatch:
+/// the run left the key unknown (rule 1), in the sense of §3.7 row 5 ([`unresolved`]). A usable
+/// reading is the instance's record of the key observed at or after the run's dispatch,
+/// whichever run wrote it: no run before it counts, so the count starts again from none once the
+/// key is read (rule 3), and a key that was read and has expired since is no miss (rule 6). A
+/// record recognition could not make usable ([`unusable`]: the key is unknown for too little
+/// confidence, not a scalar or another type) is no reading at all: every run since L that
+/// requested the key counts. With `n` such runs (rule 2), the key may next be requested
+/// `min_interval_ms × 2^(n−1)` after the end of the latest of them, at most
+/// [`FAILURE_REST_MAX_MS`] ([`miss_wait_length`]). A failed or stopped run neither counts nor
+/// ends the count: its rest and backoff are R_I's own gates (FR-1). A run dispatched before L
+/// belongs to an earlier Runtime (rule 3: a restart starts the count again), and the host gives
+/// no run admitted before the latest check that found the package files changed
+/// ([`FactRefreshReader::runs`]). `None` when no run missed the key, or its wait has ended.
+fn key_wait(
+    context: &PlanContext<'_>,
+    reader: &FactRefreshReader,
+    key: &RefreshKey,
+) -> Option<u64> {
+    let fact_key = key.fact_key.as_str();
+    let loaded_at = context.inputs.instance_facts_loaded_at_unix_ms;
+    let read_at = instance_record(context.facts, &reader.instance_id, fact_key)
+        .filter(|_| !unusable(key.unknown_reason))
+        .map(|record| record.observed_at_unix_ms);
+    let mut misses = 0_u32;
+    let mut last_end = None::<u64>;
+    for run in &reader.runs {
+        let missed = run.succeeded
+            && run.requested_keys.contains(fact_key)
+            && loaded_at.is_none_or(|loaded_at| run.dispatched_at_unix_ms >= loaded_at)
+            && read_at.is_none_or(|read_at| read_at < run.dispatched_at_unix_ms);
+        if missed {
+            misses = misses.saturating_add(1);
+            last_end = last_end.max(Some(run.ended_at_unix_ms));
+        }
+    }
+    let until = last_end?.saturating_add(miss_wait_length(
+        context.inputs.settings.min_interval_ms,
+        misses,
+    ));
+    (context.time.unix_ms < until).then_some(until)
+}
+
+/// #503 REFRESH-MISS rule 2: how long a key waits after `misses` (at least one) successful runs in
+/// a row left it unknown: `min_interval_ms × 2^(misses−1)`, saturating, at most
+/// [`FAILURE_REST_MAX_MS`]. With the shipped minimum interval 5, 10, 20, 40 and 80 minutes after
+/// the first to the fifth miss and two hours from the sixth on; a minimum interval of 0 gives no
+/// wait.
+fn miss_wait_length(min_interval_ms: u64, misses: u32) -> u64 {
+    let factor = 1_u64
+        .checked_shl(misses.saturating_sub(1))
+        .unwrap_or(u64::MAX);
+    min_interval_ms
+        .saturating_mul(factor)
+        .min(FAILURE_REST_MAX_MS)
+}
+
+/// Workflow #490 FR-1 (the coordinator's ruling 2 on board #490): whether a scheduled run of
+/// another task of the catalogue on `instance_id` was dispatched after `failed_at` and succeeded,
+/// as the evaluation's task snapshots show it: the latest admitted dispatch of a pair of the
+/// instance other than the fact refresh's own, later than `failed_at`, settled as a success. The
+/// Runtime projects into these snapshots its scheduled dispatches alone (a direct run, a recovery
+/// ladder's rung and its return-home run are none of them), each pair's latest; no other input is
+/// read.
+fn succeeded_since(
+    task_states: &BTreeMap<(&str, &str), &TaskRuntimeSnapshot>,
+    instance_id: &str,
+    failed_at: u64,
+) -> bool {
+    task_states.values().any(|state| {
+        state.instance_id == instance_id
+            && state.task_id != FACT_REFRESH_TASK_ID
+            && state.terminal_state == Some(TaskTerminalState::Succeeded)
+            && state
+                .last_dispatched_unix_ms
+                .is_some_and(|dispatched_at| dispatched_at > failed_at)
     })
 }
 
@@ -769,6 +975,9 @@ fn refresh_candidate(
 /// neither as its decision's wake nor as `next_eligible_unix_ms`: the candidate waits for the
 /// instance's next natural wake, which the idle check plans from the instance's tasks, so a
 /// reading alone never cold-starts a closed game.
+///
+/// #503 REFRESH-MISS: a key its own wait holds back ([`plan`], `key_wait`) is none of R_I's keys:
+/// its reason was given when the round was planned.
 pub(super) fn finish(
     plans: &[RefreshPlan],
     gates: &BTreeMap<usize, RefreshGate>,
@@ -811,7 +1020,10 @@ pub(super) fn finish(
                     Some(RefreshGate::Temporary { gate, wake }) => {
                         if unresolved(plan, key, inputs, facts) {
                             let wake = wake.or(next_eligible);
-                            (unresolved_reason(plan, key, wake), wake)
+                            (
+                                unresolved_reason(&plan.instance_id, &plan.package_id, key, wake),
+                                wake,
+                            )
                         } else {
                             (
                                 pending_reason(plan, key, gate, plan.last_failure_code, wake),
@@ -860,13 +1072,20 @@ fn unresolved(
     match instance_record(facts, &plan.instance_id, &key.fact_key) {
         None => true,
         Some(record) if record.observed_at_unix_ms < dispatched_at => true,
-        Some(_) => matches!(
-            key.unknown_reason,
-            UnknownReason::FactLowConfidence
-                | UnknownReason::FactNotScalar
-                | UnknownReason::TypeMismatch
-        ),
+        Some(_) => unusable(key.unknown_reason),
     }
+}
+
+/// §3.7 row 5 (#503 REFRESH-MISS: and a key's misses, `key_wait`): whether a key unknown for
+/// `unknown_reason` has a record recognition could not make usable (too little confidence, not a
+/// scalar, another type), so the record is no reading of the key.
+const fn unusable(unknown_reason: UnknownReason) -> bool {
+    matches!(
+        unknown_reason,
+        UnknownReason::FactLowConfidence
+            | UnknownReason::FactNotScalar
+            | UnknownReason::TypeMismatch
+    )
 }
 
 /// The instance's own record of `fact_key`, the only scope a reading writes (RR:158).
@@ -961,19 +1180,23 @@ fn pending_reason(
     reason_with(outcome, detail)
 }
 
-/// `fact_refresh_unresolved` (§3.7 row 5).
-fn unresolved_reason(plan: &RefreshPlan, key: &RefreshKey, wake: Option<u64>) -> DecisionReason {
+/// `fact_refresh_unresolved` (§3.7 row 5; #503 REFRESH-MISS: and the key's own wait) of
+/// `instance_id`'s reader `package_id`.
+fn unresolved_reason(
+    instance_id: &str,
+    package_id: &str,
+    key: &RefreshKey,
+    wake: Option<u64>,
+) -> DecisionReason {
     let mut outcome = Outcome::new(PolicyCode::FactRefreshUnresolved)
-        .instance_id(plan.instance_id.as_str())
+        .instance_id(instance_id)
         .fact_key(key.fact_key.as_str())
         .unknown_reason(UnknownReasonToken(key.unknown_reason))
-        .package_id(plan.package_id.as_str());
+        .package_id(package_id);
     let mut detail = format!(
-        "instance_id={} fact_key={} unknown_reason={} package_id={}",
-        plan.instance_id,
+        "instance_id={instance_id} fact_key={} unknown_reason={} package_id={package_id}",
         key.fact_key,
         unknown_token(key.unknown_reason),
-        plan.package_id
     );
     if let Some(wake) = wake {
         outcome = outcome.next_eligible_unix_ms(wake);

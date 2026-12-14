@@ -43,7 +43,7 @@ fn start_host(root: &TempDir) -> Arc<RuntimeHost> {
     Arc::new(
         RuntimeHost::start(
             RuntimeHostConfig::new(root.path(), b"gate-383-test-salt")
-                .with_frame_retention_enabled(false),
+                .with_frame_cleaner_held_for_test(),
             Arc::new(provider),
         )
         .expect("runtime host"),

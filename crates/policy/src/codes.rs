@@ -312,9 +312,10 @@ actingcommand_contract::outcome_codes! {
         /// decision's other reasons, whatever the gate then decides (keys `benefit_milli`,
         /// `fixed_value_milli`, `expected_duration_ms`).
         BenefitFixedValue => "benefit_fixed_value": info / none,
-        /// Error (catalog compile diagnostic). A task's `benefit_fixed_value_milli` beside a
-        /// `produces` entry on a pool whose valuation is declared or pending, or beside
-        /// `benefit_realization: true`: the task would have two values.
+        /// Error (catalog compile diagnostic). A task's `benefit_fixed_value_milli` beside
+        /// `benefit_realization: true`: the task would have two values. #503 FIXV (register
+        /// §1.550): no longer beside a `produces` entry on a pool whose valuation is declared or
+        /// pending, which stands beside the fixed value.
         FixedValueConflict => "fixed_value_conflict": error / none,
         // ---- SCHED-C1a: end ----
         // ---- SCHED-C1c (a pool its lines cannot spend, `contracts/scheduling/README.md`, "Pool
@@ -351,12 +352,8 @@ actingcommand_contract::outcome_codes! {
         // ---- Workflow #437 MAPP-1: end ----
         // ---- Workflow #455 G-R2s (`contracts/resource-targets.md`, "A task that can do
         // something irreversible"): begin ----
-        /// Info. The candidate's task carries the composer's mark `irreversible_reach` (its
-        /// package, or a rule that follows it by a chain link, can do something irreversible, or
-        /// a package of its game root could not be read) and its instance holds a resource target
-        /// record: the record's targets are left out for this candidate, which is weighed exactly
-        /// as on an instance without a record (no keys).
-        ResourceTargetPackageIrreversible => "resource_target_package_irreversible": info / none,
+        // (`resource_target_package_irreversible` is retired in 0.12.77, Workflow #455 G-R2x,
+        // register §1.499: a task's irreversible mark no longer leaves a record out.)
         /// Info. Round 2: the Runtime's scheduler workbench cannot compose the root of the
         /// candidate's game (its metadata cannot be read, it is damaged, or the composition is
         /// refused as a whole) and the instance holds a resource target record: the record's
@@ -364,6 +361,103 @@ actingcommand_contract::outcome_codes! {
         /// without a record, until a composition of its game succeeds (no keys).
         ResourceTargetRootUncomposed => "resource_target_root_uncomposed": info / none,
         // ---- Workflow #455 G-R2s: end ----
+        // ---- #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep
+        // instance"): begin ----
+        /// Info. The candidate the round would select on an asleep instance (its emulator stands
+        /// stopped by its idle action, and nothing but that stop withdrew its availability): the
+        /// task the instance is woken for. It is not selected and has no dispatch; its wake is the
+        /// evaluation's time (key `instance_id` the candidate's alias).
+        InstanceAsleepWakeDue => "instance_asleep_wake_due": info / none,
+        // ---- #486 ASLEEP-1: end ----
+        // ---- #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "An asleep instance",
+        // "Below a pool's trigger line"): begin ----
+        /// Info. A judged consumer that would pass on an asleep instance while a regenerating pool
+        /// it consumes reads below its trigger line, with no capped episode under way: it is no
+        /// reason to wake the instance before `next_eligible_unix_ms` (the earlier of the time the
+        /// pool's projection reaches the line and the end of the task's chance less its expected
+        /// duration). It is not selected and has no dispatch; it is judged again then, or as soon
+        /// as the instance is awake for anything else (keys `instance_id`, `pool_id` the pool whose
+        /// line comes first, `pool_reading`, `trigger_line`, `next_eligible_unix_ms`,
+        /// `lines_source`).
+        InstanceAsleepBelowTriggerLine => "instance_asleep_below_trigger_line": info / none,
+        // ---- #503 WAKE: end ----
+        // ---- #455 RR3e (register §1.560; `contracts/scheduling/README.md`, "The list's reader"):
+        // begin ----
+        /// Info. The task whose scheduled run published the list `fact_key` is treated as
+        /// triggered once on the instance: runs left the pool `pool_id`, read from rows of that
+        /// list, unread, and a candidate there waits on it. It passes no gate (not promoted, not
+        /// past its cooldown); its own limits, window and budget and the Runtime's gates decide
+        /// when it runs (keys `fact_key`, `pool_id`). Fix round 1: where its own trigger is true
+        /// already, or its cooldown holds it, its decision only carries this reason.
+        ListReadingOwed => "list_reading_owed": info / none,
+        // ---- #455 RR3e: end ----
+        // ---- Workflow #455 RR3 (register §1.538; `contracts/resource-targets.md`, "Needs
+        // computed from the records"): begin ----
+        /// Info. A pool has a need computed from the instance's stored records, and its stacked
+        /// goal covers the candidate (key `pool_id` the pool as the root's files write it): what
+        /// the characters need, the stock its stored goal asks, the holding, how much of it goes
+        /// to the characters, the gap and the tables' sha256 are in its text.
+        GoalRecordsNeed => "goal_records_need": info / none,
+        /// Warning. A stored record the root in force does not declare, which adds nothing (key
+        /// `goal_problem` the word a goal edit of it would be refused with now: `name_unknown` for
+        /// an entry that applies no table, `not_an_option` for a key, `out_of_range` or
+        /// `wrong_type` for its target, `record_unreadable` for a stored record the reader does
+        /// not read), or, fix round 1, a record whose table and key an earlier stored record
+        /// names already under another entry (`key_repeated`: a key is walked once).
+        GoalRecordsNotApplied => "goal_records_not_applied": warning / none,
+        /// Info. The table's `held_by` list, read whole, holds no row of a record's key: the
+        /// character is not held, and the record adds nothing (no keys).
+        GoalRecordsNotHeld => "goal_records_not_held": info / none,
+        /// Info. A list a record's column reads, or the table's `held_by` list, gives no reading
+        /// (keys `fact_key` the list, `unknown_reason`: `fact_missing`, `fact_expired`,
+        /// `fact_low_confidence` or `type_mismatch`): that column, or the whole record, adds
+        /// nothing until it is read.
+        GoalRecordsProgressUnknown => "goal_records_progress_unknown": info / none,
+        /// Info (fix round 1: its own cause). A list a record's column reads, other than the
+        /// table's `held_by` list, is known and holds no row of the key: its reading has not
+        /// covered the character (key `fact_key`); that column adds nothing until a reading holds
+        /// the row.
+        GoalRecordsRowMissing => "goal_records_row_missing": info / none,
+        /// Info. A list a record's column reads holds the key's row without the column's reading
+        /// column: the package that reads the list does not write it, which no later reading of
+        /// the same package mends (key `fact_key`); that column adds nothing.
+        GoalRecordsReadingMissing => "goal_records_reading_missing": info / none,
+        /// Info. A record's column reads a position its ladder does not hold (a reading that is
+        /// neither a whole number nor, since 0.12.96, a truth value, which reads as 0 or 1; or a
+        /// tuple equal to no position); that column adds nothing (no keys).
+        GoalRecordsPositionUnknown => "goal_records_position_unknown": info / none,
+        /// Info. The holding of an item with a recipe is not known (key `pool_id` its pool;
+        /// `unknown_reason` the observation's, absent when the pool names no pool of the
+        /// instance): nothing below it is taken apart.
+        GoalRecordsHoldingUnknown => "goal_records_holding_unknown": info / none,
+        /// Info. An item without a recipe and without a pool that the characters need: shown,
+        /// weighing nothing (no keys).
+        GoalRecordsItemUnweighed => "goal_records_item_unweighed": info / none,
+        /// Info. A step the walk takes is asked a condition that is no column's, which asks for
+        /// nothing countable (no keys).
+        GoalRecordsCondition => "goal_records_condition": info / none,
+        /// Warning. The instance's stored target record is a v1 policy, which weighs its named
+        /// tasks alone: the needs its stored records compute are not stacked on it (no keys).
+        GoalRecordsNotStacked => "goal_records_not_stacked": warning / none,
+        // ---- Workflow #455 RR3: end ----
+        // ---- #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending
+        // a line governs"): begin ----
+        /// Info. A judged candidate's run would leave a pool whose spending a line governs below
+        /// the line in effect on its instance: its net benefit was charged the pressing for the
+        /// units it takes from below the line, at a price that rises with the shortfall; carried
+        /// before the decision's other reasons, whatever the gate then decides (keys `pool_id`,
+        /// `line_at_least`, `pool_reading`, `consumption`, `line_shortfall`, `pressing_milli`).
+        SpendLinePressed => "spend_line_pressed": info / none,
+        // ---- #455 SL3: end ----
+        // ---- #503 PLACE-R fix round 1 (register §1.569; `contracts/remedies.md` sections 3.3
+        // and 7.1): begin ----
+        /// Warning. A provider's dispatch by its own rule is withheld at position 8a: a value
+        /// stored for one of its parameters (the target record's or a configuration row) names
+        /// no option its package declares for it, so its run would read the declared default
+        /// instead. No wake of its own; it ends at the first evaluation where the value resolves
+        /// (keys `task_id`, `remedy_source`, `capability`, `parameter_name`).
+        PolicyRemedyParameterInvalid => "policy_remedy_parameter_invalid": warning / none,
+        // ---- #503 PLACE-R fix round 1: end ----
     }
 }
 
@@ -380,6 +474,13 @@ actingcommand_contract::outcome_vocabulary! {
         PlayerHold => "player_hold",
         /// The other member is fenced.
         Fenced => "fenced",
+        /// Workflow #437 G1 (since 0.12.67): the other member is fenced with its close not
+        /// confirmed, and the device is held for it until its fence is lifted.
+        CloseUnconfirmed => "close_unconfirmed",
+        /// #479 PERSON (since 0.12.116): the other member waits for a person (its
+        /// `health.application.person_required` names a page), and the device is left as it is
+        /// until a person lets that member go.
+        PersonRequired => "person_required",
     }
 }
 // ---- Workflow #437 MAPP-1: end ----
@@ -459,7 +560,8 @@ actingcommand_contract::outcome_vocabulary! {
         ValuationPending => "valuation_pending",
         /// A pool the task touches has no valuation for the instance.
         ValuationMissing => "valuation_missing",
-        /// A regenerating pool the task consumes has a reading that is unknown or expired.
+        /// A regenerating pool the task consumes has a reading that is unknown or expired; #455
+        /// SL3 (register §1.559): or a pool whose spending a line in effect governs.
         ReadingUnknown => "reading_unknown",
     }
 }

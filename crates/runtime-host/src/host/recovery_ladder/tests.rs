@@ -1029,3 +1029,100 @@ fn d4b_a_vision_provider_failure_counts_toward_the_burst_and_starts_no_ladder_at
         );
     }
 }
+
+// FG-LOST (the coordinator's ruling of 12-11, G2 and G3; contracts/emulator-control.md,
+// "Triggers"): the shipped item `foreground_lost` stands before `stability_burst` and takes
+// `application_foreground_unknown` by its code alone at the stage `stability_warnings`: three
+// failures of one instance within 1 800 000 ms, the climb from rung 2. Direction ① counts the
+// code's records whoever wrote them, so the foreground gate's refusal of an input (one failure of
+// its request, or of its run), which `stability_burst` counted until then (three within 600 000 ms,
+// from rung 1), goes there too, as the switch's lost read does since FG-LOST. Three such failures
+// twelve minutes apart, each a request of its own as a gate's refusal is, register one burst of
+// the item with its count, window, start rung and code; two register none; and a capture backend's
+// open failure, of the same class `environment_fault`, still goes to `stability_burst` by its
+// class (D4b's vision provider failure is pinned above).
+#[test]
+fn fg_lost_t3_the_foreground_code_goes_to_foreground_lost_by_code_before_stability_burst() {
+    use actingcommand_contract::outcome::LadderClass;
+
+    let foreground = HostCode::ApplicationForegroundUnknown.as_str();
+    let defaults = ladder(serde_json::json!({}));
+    assert_eq!(
+        ladder_class_of(foreground),
+        Some(LadderClass::EnvironmentFault)
+    );
+    let position = |id: &str| {
+        defaults
+            .triggers
+            .iter()
+            .position(|item| item.id == id)
+            .unwrap_or_else(|| panic!("the shipped item {id}"))
+    };
+    assert!(
+        position("foreground_lost") < position("stability_burst"),
+        "foreground_lost stands before stability_burst"
+    );
+    match defaults.classify(RecoveryTriggerStage::StabilityWarnings, foreground) {
+        TriggerVerdict::Matched { item, by } => {
+            assert_eq!(item.id, "foreground_lost");
+            assert_eq!(by, MatchedBy::Code);
+            assert_eq!(item.start_rung, 2);
+            assert_eq!(
+                item.burst.map(|burst| (burst.count, burst.window_ms)),
+                Some((3, 1_800_000))
+            );
+        }
+        other => panic!("no burst item counts the foreground code: {other:?}"),
+    }
+    let node = instance();
+    let refusals = |times: &[u64]| {
+        times
+            .iter()
+            .map(|at_unix_ms| CountedRecord {
+                request_id: Some(request_id()),
+                ..record(node, *at_unix_ms, foreground)
+            })
+            .collect::<Vec<_>>()
+    };
+    let counted = bursts(
+        Arc::clone(&defaults),
+        &refusals(&[1_000, 721_000, 1_441_000]),
+    );
+    let [burst] = counted.as_slice() else {
+        panic!("one burst: {}", counted.len());
+    };
+    let item = &burst.config.triggers[burst.item];
+    assert_eq!(
+        (
+            burst.instance_id,
+            item.id.as_str(),
+            item.start_rung,
+            burst.count,
+            burst.window_ms,
+            burst.first_unix_ms,
+            burst.last_unix_ms,
+            burst.failure_code.as_str(),
+        ),
+        (
+            node,
+            "foreground_lost",
+            2,
+            3,
+            1_800_000,
+            1_000,
+            1_441_000,
+            foreground
+        )
+    );
+    assert!(
+        bursts(Arc::clone(&defaults), &refusals(&[1_000, 721_000])).is_empty(),
+        "two register none"
+    );
+    match defaults.classify(RecoveryTriggerStage::StabilityWarnings, OPEN_FAILED) {
+        TriggerVerdict::Matched { item, by } => {
+            assert_eq!(item.id, "stability_burst");
+            assert_eq!(by, MatchedBy::Class(LadderClass::EnvironmentFault));
+        }
+        other => panic!("{OPEN_FAILED} reaches no burst item: {other:?}"),
+    }
+}

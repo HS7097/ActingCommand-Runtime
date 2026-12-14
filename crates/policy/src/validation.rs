@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use actingcommand_contract::MAX_STRATEGIC_WEIGHT_MILLI;
+use actingcommand_contract::{
+    MAX_STRATEGIC_WEIGHT_MILLI, MAX_VARIABLE_VALUE_JSON_BYTES, remedy_token_valid,
+    variable_value_json,
+};
 
 use crate::source::SourceMap;
 use crate::{
@@ -14,7 +17,7 @@ use crate::{
     MAX_FACT_MAX_AGE_MS, MAX_FACT_TIME_OFFSET_MS, MAX_GOALS_PER_PROFILE, MAX_ID_BYTES,
     MAX_INSTANCE_OVERRIDES_PER_TASK, MAX_MISSED_GRACE_MS, MAX_POOLS, MAX_PREDICATE_DEPTH,
     MAX_PREDICATE_NODES, MAX_PRIORITY_PERCENTILE, MAX_QUEUE_WAIT_MS, MAX_REFERENCES_PER_TASK,
-    MAX_TASKS, MAX_TEXT_BYTES, MAX_TIMELINE_EVENTS, MAX_UTC_OFFSET_MINUTES,
+    MAX_TASK_VARIABLES, MAX_TASKS, MAX_TEXT_BYTES, MAX_TIMELINE_EVENTS, MAX_UTC_OFFSET_MINUTES,
     MAX_VALUATION_BASE_WEIGHT_MILLI, MAX_VALUATION_GAP_WEIGHT_MILLI, MAX_VALUATION_NAME_BYTES,
     MAX_VALUATION_UNIT_BYTES, MAX_VALUE_MILLI, MAX_WINDOWS_PER_PROFILE, MIN_CANONICAL_INTEGER,
     MIN_DST_OFFSET_MINUTES, MIN_FACT_TIME_OFFSET_MS, MIN_MISSED_GRACE_MS, MIN_QUEUE_WAIT_MS,
@@ -400,17 +403,14 @@ fn validate_tasks(
             diagnostics,
         );
         validate_limited(task, &path, map, descriptor, diagnostics);
-        validate_fixed_value(
-            task,
-            &path,
-            map,
-            &bundle.pools.pools,
-            descriptor,
-            diagnostics,
-        );
+        validate_fixed_value(task, &path, map, descriptor, diagnostics);
         validate_queue_wait(task, &path, map, descriptor, diagnostics);
+        // Workflow #500 SV-2 (register §1.511): the values a rule carries for its package's
+        // variables.
+        validate_task_variables(task, &path, map, descriptor, diagnostics);
         // Workflow #455 G-R2s (register §1.369): the composer's irreversible mark is a V2
-        // member; a V1 document that names it is refused as an unknown member.
+        // member; a V1 document that names it is refused as an unknown member. G-R2x (register
+        // §1.499): withdrawn, it stays a readable V2 member without effect.
         if task.irreversible_reach.is_some()
             && map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2)
         {
@@ -554,18 +554,18 @@ fn validate_limited(
 
 /// SCHED-C1a (register §1.299; `contracts/scheduling/README.md`, "Fixed values written in the
 /// pack", "Refused at compile time"): a task's `benefit_fixed_value_milli`. It is a V2 member (a
-/// V1 document that names it is refused as an unknown member). Its value lies in
-/// `1..=MAX_CANONICAL_INTEGER` (`limit_exceeded` at the member; a value of 0 is no value); it
-/// requires `benefit_judged: true` (`missing_required_field` at `benefit_judged`). Beside it,
-/// each a `fixed_value_conflict` at the member, since the task would then have two values and
-/// neither may silently win: (a) a `produces` entry on a pool whose `valuation` is a declared
-/// block or the pending marker, (b) `benefit_realization: true`, whose zero tier reads a modelled
-/// value's rounding.
+/// V1 document that names it is refused as an unknown member). #503 FIXV (register §1.550): its
+/// value lies in `MIN_CANONICAL_INTEGER..=MAX_CANONICAL_INTEGER`, of either sign, 0 included
+/// (`limit_exceeded` at the member outside it); it requires `benefit_judged: true`
+/// (`missing_required_field` at `benefit_judged`). Beside `benefit_realization: true`, whose zero
+/// tier reads a modelled value's rounding, it is a `fixed_value_conflict` at the member. A
+/// `produces` entry on a pool whose `valuation` is a declared block or the pending marker stands
+/// beside it: the task's base value is the fixed value alone, and its productions feed only its
+/// goal terms (the evaluator's benefit, "A fixed value").
 fn validate_fixed_value(
     task: &TaskSpec,
     path: &str,
     map: &SourceMap,
-    pools: &[PoolSpec],
     descriptor: Option<(&str, u64)>,
     diagnostics: &mut Vec<CatalogDiagnostic>,
 ) {
@@ -582,11 +582,14 @@ fn validate_fixed_value(
         ));
         return;
     }
-    if !(1..=MAX_CANONICAL_INTEGER).contains(&value) {
+    if !(MIN_CANONICAL_INTEGER..=MAX_CANONICAL_INTEGER).contains(&value) {
         diagnostics.push(map.diagnostic(
             CatalogDiagnosticCode::LimitExceeded,
             &member,
-            format!("benefit_fixed_value_milli must be within 1..={MAX_CANONICAL_INTEGER}"),
+            format!(
+                "benefit_fixed_value_milli must be within \
+                 {MIN_CANONICAL_INTEGER}..={MAX_CANONICAL_INTEGER}"
+            ),
             descriptor,
         ));
     }
@@ -595,22 +598,6 @@ fn validate_fixed_value(
             CatalogDiagnosticCode::MissingRequiredField,
             format!("{path}/benefit_judged"),
             "benefit_fixed_value_milli requires benefit_judged: true",
-            descriptor,
-        ));
-    }
-    if let Some(effect) = task.produces.iter().find(|effect| {
-        pools
-            .iter()
-            .any(|pool| pool.id == effect.pool_id && pool.valuation.is_some())
-    }) {
-        diagnostics.push(map.diagnostic(
-            CatalogDiagnosticCode::FixedValueConflict,
-            &member,
-            format!(
-                "benefit_fixed_value_milli beside a production of the priced pool `{}`: remove the \
-                 fixed value or the pool's valuation",
-                effect.pool_id
-            ),
             descriptor,
         ));
     }
@@ -656,6 +643,82 @@ fn validate_queue_wait(
             format!("max_queue_wait_ms must be within {MIN_QUEUE_WAIT_MS}..={MAX_QUEUE_WAIT_MS}"),
             descriptor,
         ));
+    }
+}
+
+/// Workflow #500 SV-2 (register §1.511; `contracts/scheduling/v2/README.md`): a task's
+/// `variables`, the values its rule carries for its package's variables. It is a V2 member (a V1
+/// document that names it is refused as an unknown member); it holds 1 to [`MAX_TASK_VARIABLES`]
+/// values (`limit_exceeded` at the member), each under a name of a variable's form (the parameter
+/// grammar, `type_mismatch` at the value) and of a variable's kind (a string, a whole number of the
+/// safe range, a boolean, or a list of strings; `type_mismatch` at the value), its compact text at
+/// most [`MAX_VARIABLE_VALUE_JSON_BYTES`] bytes, the longest a dispatch's record carries
+/// (`limit_exceeded` at the value). Whether the task's package declares the name and takes the
+/// value is the standard-pack composer's check, which has the package's declaration
+/// (`contracts/standard-pack-schedule.md`, "A rule's variable values").
+fn validate_task_variables(
+    task: &TaskSpec,
+    path: &str,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    let Some(carried) = &task.variables else {
+        return;
+    };
+    let member = format!("{path}/variables");
+    if map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::UnknownField,
+            member,
+            "variables requires actingcommand.scheduling.v2",
+            descriptor,
+        ));
+        return;
+    }
+    if !(1..=MAX_TASK_VARIABLES).contains(&carried.len()) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::LimitExceeded,
+            &member,
+            format!("variables holds 1..={MAX_TASK_VARIABLES} values"),
+            descriptor,
+        ));
+    }
+    for (name, value) in carried {
+        let at = format!("{member}/{}", name.replace('~', "~0").replace('/', "~1"));
+        if !remedy_token_valid(name) || !variable_kind_value(value) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::TypeMismatch,
+                at,
+                "a variable's value is named [a-z][a-z0-9_]{0,63} and is a string, a whole \
+                 number, a boolean or a list of strings",
+                descriptor,
+            ));
+        } else if variable_value_json(value).len() > MAX_VARIABLE_VALUE_JSON_BYTES {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                at,
+                format!(
+                    "a variable's value is at most {MAX_VARIABLE_VALUE_JSON_BYTES} bytes of \
+                     compact JSON"
+                ),
+                descriptor,
+            ));
+        }
+    }
+}
+
+/// Workflow #500 SV-2: whether `value` is of a variable's kind: a `choice`'s string, an
+/// `integer`'s whole number of the safe range, a `switch`'s boolean or an `ordered` variable's list
+/// of strings.
+fn variable_kind_value(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(_) | serde_json::Value::Bool(_) => true,
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .is_some_and(|whole| (MIN_CANONICAL_INTEGER..=MAX_CANONICAL_INTEGER).contains(&whole)),
+        serde_json::Value::Array(items) => items.iter().all(serde_json::Value::is_string),
+        serde_json::Value::Null | serde_json::Value::Object(_) => false,
     }
 }
 
@@ -1212,7 +1275,9 @@ fn validate_effects(
                     "the pending amount requires actingcommand.scheduling.v2",
                     descriptor,
                 ));
-            } else if effect.expected_amount_milli.is_some() || effect.confidence_milli > 1000 {
+            } else if effect.expected_amount_milli.is_some()
+                || effect.confidence_milli > crate::MAX_EFFECT_CONFIDENCE_MILLI
+            {
                 diagnostics.push(map.diagnostic(
                     CatalogDiagnosticCode::LimitExceeded,
                     effect_path.clone(),
@@ -1231,7 +1296,8 @@ fn validate_effects(
             }
             _ => None,
         };
-        if quantity_milli.is_none() || effect.confidence_milli > 1000 {
+        if quantity_milli.is_none() || effect.confidence_milli > crate::MAX_EFFECT_CONFIDENCE_MILLI
+        {
             diagnostics.push(map.diagnostic(
                 CatalogDiagnosticCode::LimitExceeded,
                 effect_path.clone(),
@@ -1302,7 +1368,9 @@ fn validate_consumption_fact(
         ));
         return;
     }
-    if effect.expected_amount_milli.is_some() || effect.confidence_milli > 1000 {
+    if effect.expected_amount_milli.is_some()
+        || effect.confidence_milli > crate::MAX_EFFECT_CONFIDENCE_MILLI
+    {
         diagnostics.push(map.diagnostic(
             CatalogDiagnosticCode::LimitExceeded,
             effect_path,
@@ -2233,6 +2301,17 @@ fn validate_schedule(
                 && (1..=7).contains(weekday)
                 && *minute_of_day <= 1439
         }
+        // #477 CK-1 (register §1.510): as the weekly kind, a day every month has in its place.
+        ClockSchedule::Monthly {
+            clock_source,
+            day_of_month,
+            minute_of_day,
+        } => {
+            validate_clock_source(clock_source, path, map, descriptor, diagnostics);
+            !matches!(clock_source, ClockSource::Local)
+                && (1..=crate::MAX_CLOCK_DAY_OF_MONTH).contains(day_of_month)
+                && *minute_of_day <= 1439
+        }
     };
     if !valid {
         diagnostics.push(map.diagnostic(
@@ -2374,16 +2453,33 @@ fn validate_pools(
                 descriptor,
             ));
         }
+        // #455 P1 (register §1.504): a `list_rows` observation is read as a ledger pool reads its
+        // fact, so it stands beside `ledger_fact` as a `fact` observation does.
         if let crate::PoolValueSource::LedgerFact {
             minimum_confidence_milli,
         } = pool.value_source
             && (!(1..=1_000).contains(&minimum_confidence_milli)
-                || !matches!(pool.observation, ObservationRef::Fact { .. }))
+                || !matches!(
+                    pool.observation,
+                    ObservationRef::Fact { .. } | ObservationRef::ListRows { .. }
+                ))
         {
             diagnostics.push(map.diagnostic(
                 CatalogDiagnosticCode::LimitExceeded,
                 path.clone(),
                 "ledger fact pools require a fact observation and confidence in 1..=1000",
+                descriptor,
+            ));
+        }
+        // #455 P1: beside `static_snapshot` the pool would take the caller's fixed value and never
+        // its rows, so the pairing is refused as a ledger pool without a fact observation is.
+        if pool.value_source.is_static()
+            && matches!(pool.observation, ObservationRef::ListRows { .. })
+        {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                path.clone(),
+                "a list_rows observation requires a ledger_fact value source",
                 descriptor,
             ));
         }
@@ -2415,6 +2511,13 @@ fn validate_pools(
                     diagnostics,
                 );
             }
+            ObservationRef::ListRows { .. } => validate_list_rows(
+                pool,
+                &format!("{path}/observation"),
+                map,
+                descriptor,
+                diagnostics,
+            ),
         }
         if let Some(delay) = &pool.group_delay
             && delay.minimum_delay_ms > delay.maximum_delay_ms
@@ -2456,6 +2559,320 @@ fn validate_pools(
             descriptor,
             diagnostics,
         );
+        // #455 B3-P (register §1.522): so is the step and importance a goal on the pool takes.
+        validate_target_defaults(pool, &path, map, descriptor, diagnostics);
+        // #455 SL1 (register §1.540): so is the declaration that a line governs its spending.
+        validate_spend_line(pool, &path, map, descriptor, diagnostics);
+        // #455 RR3b (register §1.542): so are the two parts a goal's gap on it is weighed in.
+        validate_goal_tiers(pool, &path, map, descriptor, diagnostics);
+    }
+}
+
+/// #455 RR3b (register §1.542; `contracts/scheduling/README.md`, "A goal's gap in two parts"): a
+/// pool's `goal_tiers` at `<path>/goal_tiers`. It is a V2 member: a V1 document is refused as
+/// `unknown_field` at it, and nothing else is checked. Then, each at its pointer:
+/// - beside `spend_line`, `type_mismatch` at the member, the diagnostic `spend_line` gets beside
+///   `target_defaults` (on such a pool a goal is a line, it weighs no producer);
+/// - its `need_importance_milli` outside `1..=1 000 000` (a target's own `importance_milli`'s
+///   bound) and its `stock_cap_milli` outside `0..=1 000 000` (the bound of a gap weight), both
+///   [`crate::MAX_RESOURCE_TARGET_MILLI`], `limit_exceeded` at each.
+///
+/// It may stand beside a valuation, beside `target_defaults` or alone. A missing member is the
+/// reader's `missing_required_field`, an unknown one its `unknown_field`.
+fn validate_goal_tiers(
+    pool: &PoolSpec,
+    path: &str,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    let Some(tiers) = &pool.goal_tiers else {
+        return;
+    };
+    let member = format!("{path}/goal_tiers");
+    if map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::UnknownField,
+            member,
+            "a pool's goal_tiers requires actingcommand.scheduling.v2",
+            descriptor,
+        ));
+        return;
+    }
+    if pool.spend_line.is_some() {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            member.clone(),
+            "a pool writes goal_tiers only without spend_line: on such a pool a goal is a line, it \
+             weighs no producer",
+            descriptor,
+        ));
+    }
+    let bound = crate::MAX_RESOURCE_TARGET_MILLI;
+    for (field, value, least) in [
+        ("need_importance_milli", tiers.need_importance_milli, 1),
+        ("stock_cap_milli", tiers.stock_cap_milli, 0),
+    ] {
+        if !(least..=bound).contains(&value) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                format!("{member}/{field}"),
+                format!("a pool's goal_tiers {field} must be within {least}..={bound}"),
+                descriptor,
+            ));
+        }
+    }
+}
+
+/// #455 SL1 (register §1.540; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs"): a pool's `spend_line` at `<path>/spend_line`. It is a V2 member: a V1 document is
+/// refused as `unknown_field` at it, and nothing else is checked. Then, each at its pointer:
+/// - beside a `valuation` (a block or the pending marker) or `target_defaults`, `type_mismatch` at
+///   the member, the diagnostic `target_defaults` gets beside a valuation: one reading per pool of
+///   a goal on it (on such a pool a goal will be the line, never a weight on its producers);
+/// - its `price_milli` and `scale` outside `1..=2^53 − 1` and its `income_floor_milli_per_day`
+///   outside `0..=2^53 − 1` (the bounds of a task's fixed value and of a valuation's `scale`,
+///   [`MAX_CANONICAL_INTEGER`]), `limit_exceeded` at each.
+///
+/// A missing member is the reader's `missing_required_field`, an unknown one its `unknown_field`.
+fn validate_spend_line(
+    pool: &PoolSpec,
+    path: &str,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    let Some(line) = &pool.spend_line else {
+        return;
+    };
+    let member = format!("{path}/spend_line");
+    if map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::UnknownField,
+            member,
+            "a pool's spend_line requires actingcommand.scheduling.v2",
+            descriptor,
+        ));
+        return;
+    }
+    if pool.valuation.is_some() || pool.target_defaults.is_some() {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            member.clone(),
+            "a pool writes spend_line only without a valuation and without target_defaults: one \
+             reading per pool of a goal on it",
+            descriptor,
+        ));
+    }
+    let bound = MAX_CANONICAL_INTEGER as u64;
+    for (field, value, least) in [
+        ("price_milli", line.price_milli, 1),
+        ("scale", line.scale, 1),
+        (
+            "income_floor_milli_per_day",
+            line.income_floor_milli_per_day,
+            0,
+        ),
+    ] {
+        if !(least..=bound).contains(&value) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                format!("{member}/{field}"),
+                format!("a pool's spend_line {field} must be within {least}..={bound}"),
+                descriptor,
+            ));
+        }
+    }
+}
+
+/// #455 B3-P (register §1.522; `contracts/scheduling/README.md`, "A goal's step and importance on
+/// a pool without a valuation"): a pool's `target_defaults` at `<path>/target_defaults`. It is a V2
+/// member: a V1 document is refused as `unknown_field` at it, and nothing else is checked. Then,
+/// each at its pointer:
+/// - beside a `valuation`, a block or the pending marker, `type_mismatch` at the member: one source
+///   per pool for a goal's step and importance;
+/// - its `scale` outside `1..=2^53 − 1` and its `importance_milli` outside `1..=1 000 000`, the goal
+///   document's bounds of a target's own, `limit_exceeded` at each.
+///
+/// A missing member is the reader's `missing_required_field`, an unknown one its `unknown_field`.
+fn validate_target_defaults(
+    pool: &PoolSpec,
+    path: &str,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    let Some(defaults) = &pool.target_defaults else {
+        return;
+    };
+    let member = format!("{path}/target_defaults");
+    if map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::UnknownField,
+            member,
+            "a pool's target_defaults requires actingcommand.scheduling.v2",
+            descriptor,
+        ));
+        return;
+    }
+    if pool.valuation.is_some() {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            member.clone(),
+            "a pool writes target_defaults only without a valuation: one source per pool for a \
+             goal's step and importance",
+            descriptor,
+        ));
+    }
+    let amount_bound = crate::resource_targets::MAX_RESOURCE_TARGET_AMOUNT;
+    if !(1..=amount_bound).contains(&defaults.scale) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::LimitExceeded,
+            format!("{member}/scale"),
+            format!("a pool's target_defaults scale must be within 1..={amount_bound}"),
+            descriptor,
+        ));
+    }
+    let milli_bound = crate::MAX_RESOURCE_TARGET_MILLI;
+    if !(1..=milli_bound).contains(&defaults.importance_milli) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::LimitExceeded,
+            format!("{member}/importance_milli"),
+            format!("a pool's target_defaults importance_milli must be within 1..={milli_bound}"),
+            descriptor,
+        ));
+    }
+}
+
+/// #455 P1 (register §1.504; `contracts/scheduling/README.md`, "A pool read from rows of a list"):
+/// the pool's `list_rows` observation at `member` (`/pools/<i>/observation`). It is V2 only: a V1
+/// document is refused as `unknown_field` at `<member>/kind`, and nothing else is checked. Then,
+/// each at its pointer:
+/// - a pool whose scope is not an instance (a list reading is a fact of one instance only):
+///   `type_mismatch` at `<member>/kind`;
+/// - `fact_key` a bounded identifier and a list reading's key, under `inventory.list.`:
+///   `type_mismatch` at `<member>/fact_key`. It is the one member of a catalog that may name that
+///   prefix ([`validate_read_fact_key`] refuses it everywhere else), and it may name no other;
+/// - `key_column` and `value_column` each a row member's name as a list reading declares its
+///   columns (`^[a-z][a-z0-9_]{0,31}$`), `type_mismatch` at the column; the two the same,
+///   `type_mismatch` at `value_column`;
+/// - 1 to [`crate::MAX_POOL_LIST_ROWS`] `rows`, `limit_exceeded` at `<member>/rows`; each row's
+///   `key` a text of 1 to [`MAX_TEXT_BYTES`] bytes without a control character, a fact text's
+///   bound (`type_mismatch` when empty or with one, `limit_exceeded` when longer, at
+///   `<member>/rows/<j>/key`), never the key of an earlier row (`duplicate_id` there); its
+///   `factor` within `1..=`[`crate::MAX_POOL_LIST_ROW_FACTOR`] (`limit_exceeded` at
+///   `<member>/rows/<j>/factor`).
+///
+/// That the sum stays within the canonical integers is checked where it is computed.
+fn validate_list_rows(
+    pool: &PoolSpec,
+    member: &str,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    let ObservationRef::ListRows {
+        fact_key,
+        key_column,
+        value_column,
+        rows,
+    } = &pool.observation
+    else {
+        return;
+    };
+    if map.schema_version.as_deref() != Some(SCHEDULING_SCHEMA_VERSION_V2) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::UnknownField,
+            format!("{member}/kind"),
+            "a list_rows observation requires actingcommand.scheduling.v2",
+            descriptor,
+        ));
+        return;
+    }
+    if !matches!(pool.scope, ScopeSelector::Instance { .. }) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            format!("{member}/kind"),
+            "a list_rows observation reads a list reading, a fact of one instance only",
+            descriptor,
+        ));
+    }
+    let key_path = format!("{member}/fact_key");
+    validate_identifier(map, &key_path, fact_key, descriptor, diagnostics);
+    if !actingcommand_contract::list_reading_fact_key_valid(fact_key) {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            key_path,
+            format!("`{fact_key}` is no list reading's key under inventory.list."),
+            descriptor,
+        ));
+    }
+    for (name, column) in [("key_column", key_column), ("value_column", value_column)] {
+        if !actingcommand_contract::list_reading_column_valid(column) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::TypeMismatch,
+                format!("{member}/{name}"),
+                format!("`{column}` is no name of a list's column"),
+                descriptor,
+            ));
+        }
+    }
+    if key_column == value_column {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::TypeMismatch,
+            format!("{member}/value_column"),
+            "a list_rows observation reads its value from another column than its key",
+            descriptor,
+        ));
+    }
+    if rows.is_empty() || rows.len() > crate::MAX_POOL_LIST_ROWS {
+        diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::LimitExceeded,
+            format!("{member}/rows"),
+            format!(
+                "a list_rows observation names 1..={} rows",
+                crate::MAX_POOL_LIST_ROWS
+            ),
+            descriptor,
+        ));
+    }
+    let mut keys = HashSet::new();
+    for (index, row) in rows.iter().enumerate() {
+        let row_path = format!("{member}/rows/{index}");
+        if row.key.is_empty() || row.key.chars().any(char::is_control) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::TypeMismatch,
+                format!("{row_path}/key"),
+                "a row's key is a text of at least one byte without a control character",
+                descriptor,
+            ));
+        } else if row.key.len() > MAX_TEXT_BYTES {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                format!("{row_path}/key"),
+                format!("a row's key holds at most {MAX_TEXT_BYTES} bytes"),
+                descriptor,
+            ));
+        }
+        if !keys.insert(row.key.as_str()) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::DuplicateId,
+                format!("{row_path}/key"),
+                "a list_rows observation names each row's key once",
+                descriptor,
+            ));
+        }
+        if !(1..=crate::MAX_POOL_LIST_ROW_FACTOR).contains(&row.factor) {
+            diagnostics.push(map.diagnostic(
+                CatalogDiagnosticCode::LimitExceeded,
+                format!("{row_path}/factor"),
+                format!(
+                    "a row's factor must be within 1..={}",
+                    crate::MAX_POOL_LIST_ROW_FACTOR
+                ),
+                descriptor,
+            ));
+        }
     }
 }
 
@@ -3346,8 +3763,8 @@ fn validate_reference(
     }
 }
 
+/// Workflow #477 CV-1 (register §1.507): the identifier's grammar is the contract crate's one
+/// definition, which a version 2 `pack-catalog.json` holds its rule ids and fact keys to.
 fn is_identifier_byte(index: usize, byte: u8) -> bool {
-    byte.is_ascii_lowercase()
-        || byte.is_ascii_digit()
-        || (index > 0 && matches!(byte, b'.' | b'_' | b':' | b'-'))
+    actingcommand_contract::resource_effect::scheduling_identifier_byte(index, byte)
 }

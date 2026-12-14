@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 22] = [
+pub static READ_HERE: [Reads; 24] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -53,9 +53,47 @@ pub static READ_HERE: [Reads; 22] = [
             "capture_backend",
             // Workflow #452: optional; without it the id the game's root declares.
             "application_id",
+            // Workflow #479 INST-H: the handset's form, in place of the emulator's three.
+            "handset",
+            "like",
+            "device_group",
+            "device_key",
+            "key_salt_env",
         ],
     ),
-    reads("place", &["bundle", "sums", "facts", "plan"]),
+    // Workflow #479 INST-H: what device drives an instance: a handset's form or an emulator's.
+    reads(
+        "instance device",
+        &[
+            "alias",
+            "handset",
+            "application_id",
+            "device_group",
+            "device_key",
+            "key_salt_env",
+            "mumu_index",
+            "touch_backend",
+            "capture_backend",
+            // Fix round 1: the emulator's entry put back as it was, alone.
+            "restore",
+        ],
+    ),
+    // Workflow #513 B1-3b: the instance taken out while the Runtime runs.
+    reads("instance remove", &["alias"]),
+    // Workflow #463 S3-2: and the authorization a placement names, with the packages it enables.
+    // C2 (the coordinator's ruling of 12-08 on the Lab's gaps): and the switch that only checks.
+    reads(
+        "place",
+        &[
+            "bundle",
+            "sums",
+            "facts",
+            "plan",
+            "check",
+            "authorization",
+            "enables",
+        ],
+    ),
     // Workflow #453 S4: the new root and its state root under names the module does not refuse.
     reads(
         "new",
@@ -126,7 +164,12 @@ pub static INSTALLER: [Handed; 11] = [
     handed("up", &["start"], &[Part::Root]),
     // The hold's reason is the module's own when the caller names none (`rescue::down`).
     handed("down", &["stop"], &[Part::Root, flag("reason", "--hold")]),
-    handed("undo", &["undo"], &[Part::Root, OPERATION, Part::Further]),
+    // Workflow #463 S3-18: `plan`, the plan form of the undo of a placement.
+    handed(
+        "undo",
+        &["undo"],
+        &[Part::Root, OPERATION, each("plan", "--plan"), Part::Further],
+    ),
     // Workflow #453 S12 fix round 1: `state_root_installation` is read by the module itself
     // (`rescue::op_status`), never handed on.
     handed(

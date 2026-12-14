@@ -2863,3 +2863,904 @@ test = "actingcommand-actingctl::bin:actingctl::mcp::tests::gate_469_f1::f1_the_
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl that Workflow #469 F1 added on main after LAB-7's base, merged into LAB-7, which deletes the program: it ran on actingctl's own fake Runtime (A42's) and MCP tools, both gone (row: Workflow #469 F1 (0.12.62; register §1.387): the run reads show failure_values beside the code)."
 covered_by = "actingcommand-runtime-client::lib::tests::gate_c2::f1_a_run_terminal_carries_the_values_codes_mode_keeps_of_its_outcome (the brief status's terminal carries failure_values), which the diagnosis's runs rows hold verbatim; that runs_grouped keeps grouping by the code alone is actingcommand-lab-ops::lib::diagnose::f1_tests::f1_runs_grouped_groups_by_the_code_and_not_by_the_terminal_values (two failed runs of one code whose failure_values differ are one group without the member), in the apps.toml #469 F1 row."
+covered_by = "actingcommand-actingctl::gate::lab6s2b2::lab6s2b2_request_shutdown_receipt_decodes_as_the_released_helper_decodes, in the same apps.toml row: the cold path's receipt, decoded as the helper decodes it."
+
+# host.toml, the row of Workflow #392 DA-3 fix 1, work order point 1.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da3::da3_fix1_a_lab_declared_operation_sends_its_base_point_only_on_a_frame_of_its_package"
+ruling = "Workflow #392 DA-5ab (0.12.67; register §1.436; contracts/display-adapter.md section 11; the coordinator's work order of 11-16 on board #392, which names this refusal as the one DA-5ab replaces)"
+reason = "Renamed: the test pinned that a Lab declared operation's input on a frame of another size than its package (32x18 for 16x9) is refused display_map_unresolved (input_scale_unsupported) and nothing is sent. DA-5ab sends that input under the frame's map through the run's own exit, so the refusal it pinned no longer exists; its identity half (the literal tap (1, 0) on a 16x9 device, confirmed) is kept."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da3::da3_fix1_a_lab_declared_operation_sends_its_base_point_under_its_frames_map, in the same host.toml row: on 16x9 the tap (1, 0), on 48x27 the tap (3, 0), both confirmed; the refusal that remains for a scale whose double is not whole is actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing (a declared operation of a 1280x720 package on a 1600x900 device, the row of DA-5ab fix round 1 in host.toml) and, for a coordinate press, actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing."
+
+# exec.toml, the row of Workflow #392 DA-5ab fix round 1.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_392_da5ab::da5ab_fix1_a_recorded_press_takes_a_recording_of_its_packages_base_only"
+ruling = "Workflow #392 DA-5, the train of DA-5ab and DA-5cd (0.12.67; register §1.436 and §1.437, \"Train\"; the coordinator's work order rd-1116/brief-392-train-lab-display.md, rule R4)"
+reason = "Removed with the function it tested: DA-5ab's check of a recorded press, which refused a recording whose size is not the Lab operation's package base record_frame_size_mismatch. Rule R4 replaces it with the one judgement record stop makes of the recording (record_size_not_base) and the judgement of the frame captured before the press (record_display_not_base, record_frame_size_mismatch), so the refusal it pinned no longer exists."
+covered_by = "actingcommand-lab::lib::gate_392_da5ab::da5_train_a_frame_a_recording_path_took_is_judged_before_anything_is_written and actingcommand-lab::lib::gate_392_da5ab::da5_train_a_recorded_press_on_a_recording_not_at_the_base_sends_nothing, in the exec.toml row of the train; end to end, actingcommand-actinglab::runtime_input_proxy::da5_train_recorded_do_and_observe_after_the_display_changed_send_and_write_nothing."
+
+# exec.toml, the row of Workflow #392 DA-5ab fix round 1.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_392_da5ab::da5ab_fix1_a_recorded_observation_takes_a_frame_of_its_packages_base_only"
+ruling = "Workflow #392 DA-5, the train of DA-5ab and DA-5cd (0.12.67; register §1.436 and §1.437, \"Train\"; the coordinator's work order rd-1116/brief-392-train-lab-display.md, rule R4)"
+reason = "Removed with the function it tested: DA-5ab's check of a recorded observation's device frame against the package's base (record_frame_size_mismatch). Rule R4 judges that frame as a frame that enters the recording: record_display_not_base for a recording without a frame, record_frame_size_mismatch only for a frame of another size than the recording already has, record_size_not_base for a recording not at the base size."
+covered_by = "actingcommand-lab::lib::gate_392_da5ab::da5_train_a_frame_a_recording_path_took_is_judged_before_anything_is_written, in the exec.toml row of the train; end to end, actingcommand-actinglab::runtime_input_proxy::da5ab_fix1_a_recorded_observation_on_a_mapped_display_is_refused_and_nothing_is_recorded (record_display_not_base) and actingcommand-actinglab::runtime_input_proxy::da5_train_recorded_do_and_observe_after_the_display_changed_send_and_write_nothing (record_frame_size_mismatch)."
+
+# apps.toml, the row of Workflow #429 R-11 (ui.json), and the row of Workflow #464 P2 fix round 1.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-contract::lib::standard_pack_ui::tests::r11_t1_a_valid_ui_json_reads_back_exactly_as_written"
+ruling = "Workflow #477 PC-1 (0.12.68; register §1.438; the coordinator's brief rd-1116/brief-477-pc1-pack-catalog.md; the owner's answer 1 of 11-16 on board #477: pack-catalog.json replaces ui.json outright)"
+reason = "Removed with the reader of ui.json (standard_pack_ui.rs became standard_pack_catalog.rs): nothing reads ui.json any more, a root that still holds it gets standard_pack_ui_retired."
+covered_by = "actingcommand-contract::lib::standard_pack_catalog::tests::pc1_a_full_catalog_reads_with_both_parts and pc1_display_defects_are_warnings_with_the_fallback, in the apps.toml row of #477 PC-1: the display part of pack-catalog.json, which holds what ui.json held, reads back as written and falls back by package."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-contract::lib::standard_pack_ui::tests::r11_t2_each_ui_json_violation_is_reported_at_its_place"
+ruling = "Workflow #477 PC-1 (0.12.68; register §1.438; the coordinator's brief rd-1116/brief-477-pc1-pack-catalog.md; the owner's answer 1 of 11-16 on board #477: pack-catalog.json replaces ui.json outright)"
+reason = "Removed with the reader of ui.json and its four words ui_out_of_limits, ui_duplicate, ui_group_unknown and ui_parameter_undeclared; the catalog's words replace the first three, and the catalog has no parameters member (a package's variables carry their own texts since Workflow #463 V1)."
+covered_by = "actingcommand-contract::lib::standard_pack_catalog::tests::pc1_each_business_refusal_is_an_error_at_its_pointer, pc1_an_unknown_member_and_a_value_member_are_errors and pc1_display_defects_are_warnings_with_the_fallback, in the apps.toml row of #477 PC-1: each error and each display defect of pack-catalog.json at its pointer."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actinglab::bin:actinglab::tests::gate_464_p2::p2_ui_json_is_carried_and_a_refused_one_fails_the_build"
+ruling = "Workflow #477 PC-1 (0.12.68; register §1.438; the coordinator's brief rd-1116/brief-477-pc1-pack-catalog.md, item 7; the owner's answer 1 of 11-16 on board #477: pack-catalog.json replaces ui.json outright)"
+reason = "Replaced: standard-pack build carries pack-catalog.json instead of ui.json, which it carries no more."
+covered_by = "actingcommand-actinglab::bin:actinglab::tests::gate_464_p2::p2_pack_catalog_is_carried_and_one_wrong_in_its_business_part_fails_the_build, in the apps.toml row of #477 PC-1: the file goes into the zip byte for byte and one wrong in its business part fails the build."
+
+# host.toml, gate 86 (Workflow #369 S6c), tests (5) and (6).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_369_s6c::s6c_5_under_a_restored_pause_the_claim_is_granted_at_once_and_starts"
+ruling = "#480 PG-1 (0.12.72; register §1.468; the owner's requirement on board #480 of 11-17: after pause all the Runtime starts no emulator and launches no game by itself; the coordinator's work order rd-1118/brief-480-pg1-pause-holds-automatic-starts.md, ruling 1)"
+reason = "Removed: the test pinned that the configured start at daemon start is granted under a restored global pause and starts the emulator (emu-watch, ruling 35). Under the global pause, a restored one included, no automatic emulator start is requested any more; the daemon start records a skip instead."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg1::pg1_2_a_daemon_start_under_a_restored_global_pause_requests_no_configured_start, in the host.toml row of #480 PG-1: no claim, no Start and one skip global_paused per instance."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_369_s6c::s6c_6_a_pause_during_the_wait_does_not_hold_the_start"
+ruling = "#480 PG-1 (0.12.72; register §1.468; the owner's requirement on board #480 of 11-17: after pause all the Runtime starts no emulator and launches no game by itself; the coordinator's work order rd-1118/brief-480-pg1-pause-holds-automatic-starts.md, ruling 1)"
+reason = "Removed: the test pinned that a global pause that arrives while the configured start's claim waits for the network lets it start the emulator. The global pause now ends such a claim at its next tick without a Start, as the instance's own pause does (PAUSE-AUTO)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg1::pg1_3_a_watch_restart_requested_before_the_global_pause_ends_on_its_key_refunded, in the host.toml row of #480 PG-1 (the same hold on the claim's key, for the watch's claim, with its refund); for the daemon start's claim on its key, the shared check autostart_hold_ends that actingcommand-runtime-host::lib::tests::gate_pause_auto::pause_auto_3_a_configured_start_queued_before_the_pause_is_skipped_on_its_key pins for the instance's own pause."
+
+# host.toml, the row of #480 PG-1, test (9).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_480_pg1::pg1_9_an_automatic_start_that_outlasts_its_own_deadline_fails_the_pause_naming_it"
+ruling = "#480 PG-1 fix round 1 (0.12.72; register §1.468, Fix round 1; the coordinator's work order rd-1118/brief-480-pg1-fix1.md, R4′: a person's pause is never lifted because of the Runtime's own automatic claim; no upper bound of the pause's own)"
+reason = "Replaced: the test pinned the first round's bound on an instance pause's wait for an automatic emulator start (the claim's key lapse plus 30 s), past which the pause failed with scheduling_pause_release_busy and holder_kind autostart and was lifted. R4′ removes that bound and the holder_kind: the hand-back waits for the claim as long as it is there."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg1::pg1_fix1_r4_an_instance_pause_waits_for_an_automatic_start_past_every_bound, in the host.toml row of #480 PG-1 fix round 1: with the clock ten minutes past that bound and the sweep held, the pause stays paused with nothing lifted, and answers success once the claim ends."
+
+# exec.toml, the row of #463 SEL-2L-a, test (5).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_463_sel2l_a::sel2l_blocks_and_line_merge_come_together_and_not_on_rows"
+ruling = "#463 SEL-2L-rows (0.12.74; register §1.484; the coordinator's work order rd-1119/brief-463-sel2l-rows-generator.md, item 3: the refusal blocks_with_rows goes, a scrolling select's read takes blocks and line_merge)"
+reason = "Renamed and narrowed: the test pinned that blocks on a select with rows is refused record_select_invalid blocks_with_rows, which is no longer produced; its other part, blocks and line_merge together or neither, stays under the new name."
+covered_by = "actingcommand-lab::lib::gate_463_sel2l_a::sel2l_blocks_and_line_merge_come_together, in the exec.toml row of #463 SEL-2L-a (one member without the other is validation_failed naming the missing one); actingcommand-lab::lib::gate_463_sel2l_rows::sel2l_rows_every_card_the_band_holds_is_read_through_the_shared_read_and_a_cut_card_is_not and sel2l_rows_blocks_with_rows_is_gone_from_the_vocabulary, in the exec.toml row of #463 SEL-2L-rows (a select with rows and blocks is marked and generated; the word is gone)."
+
+# host.toml, the row of #480 PG-2c (ruling 4, the status a reader of runtime-client 11 reads).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_480_pg2c::pg2c_the_status_of_a_standing_pause_carries_only_revision_11s_members"
+ruling = "#480 PG-2e (0.12.75; register §1.485; the coordinator's work order rd-1119/brief-480-pg2e-status-answers-the-pause.md, items 2 to 4: the status answers pause_mode and in_the_way, runtime-client min 12)"
+reason = "Renamed and adapted: the test pinned that the status of a standing pause carries only revision 11's four members, since no Runtime of 0.12.73 answered pause_mode or in_the_way. Since 0.12.75 the Runtime answers both, so the name said the opposite of what is true."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg2c::pg2c_the_status_of_a_standing_pause_carries_revision_12s_members, in the host.toml row of #480 PG-2c (the four members and revision 12's two, pause_mode stand and in_the_way lease); actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_1_a_standing_pause_answers_stand_and_the_receipts_reading_then_nothing_once_released, in the host.toml row of #480 PG-2e."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client floor).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_at_three_or_four_pairs_and_one_whose_max_is_two_is_refused"
+ruling = "#480 PG-2e (0.12.75; register §1.485; the coordinator's work order rd-1119/brief-480-pg2e-status-answers-the-pause.md, item 4: runtime-client min 12)"
+reason = "Renamed and adapted: the test pinned that a console speaking at most 3, 4, 9, 10 or 11 pairs with this build, the floor being 3. The floor is 12 since 0.12.75, so such a console no longer pairs and the name said the opposite."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused, in the apps.toml row of Workflow #429 R-0b: a console of [3, 12] or [12, 12] pairs, one of [3, 11] or [2, 2] fails ui_meets_next alone."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; #480 PG-2e fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_three_to_four"
+ruling = "#480 PG-2e fix round 1 (0.12.75; register §1.485; the coordinator's work order rd-1119/brief-480-pg2e-fix1.md, item 5, after the review of #1842)"
+reason = "Renamed: the name gave the range [3, 4] the build declared at R-0b, while the test asserts [12, 12] since #480 PG-2e (runtime-client min 12), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_12, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 12]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; #479 F-3b fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_12"
+ruling = "#479 F-3b fix round 1 (0.12.75; register §1.487; the coordinator's work order rd-1119/brief-479-f3b-fix1.md, item 1, after the review of #1843: runtime-client 13, declared [12, 13])"
+reason = "Renamed: the name gave the range [12, 12] the build declared at #480 PG-2e, while the test asserts [12, 13] since #479 F-3b (runtime-client max 13), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_13, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 13]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; #479 F-3b fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_12_and_its_row_says_so"
+ruling = "#479 F-3b fix round 1 (0.12.75; register §1.487; the coordinator's work order rd-1119/brief-479-f3b-fix1.md, item 1, after the review of #1843: runtime-client 13, declared [12, 13])"
+reason = "Renamed: the name gave the range [12, 12] and one row, while the test asserts the declaration [12, 13] and two rows of the interfaces document (revision 12 its floor 12, revision 13 the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_13_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 13], the row of revision 12 says min is 12 and the row of revision 13 declares [12, 13]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #489 AVAIL-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_13"
+ruling = "Workflow #489 AVAIL-1 (0.12.76; register §1.493; the coordinator's work order of 11-20, item 4: the status member RuntimeInstanceStatus.unavailable takes the runtime-client revision the registry asks for, 14, declared [12, 14])"
+reason = "Renamed: the name gave the range [12, 13] the build declared at #479 F-3b, while the test asserts [12, 14] since Workflow #489 AVAIL-1 (runtime-client max 14), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_14, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 14]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #489 AVAIL-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_13_and_its_rows_say_so"
+ruling = "Workflow #489 AVAIL-1 (0.12.76; register §1.493; the coordinator's work order of 11-20, item 4: the status member RuntimeInstanceStatus.unavailable takes the runtime-client revision the registry asks for, 14, declared [12, 14])"
+reason = "Renamed: the name gave the range [12, 13] and the row of revision 13, while the test asserts the declaration [12, 14] and the rows of revision 12 (its floor 12) and 14 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_14_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 14], the row of revision 12 says min is 12 and the row of revision 14 declares [12, 14]."
+
+# policy.toml, the row of Workflow #455 G-R2s (the withdrawn rule's policy half; Workflow #455 G-R2x).
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t1_a_marked_candidate_under_each_record_equals_it_without_a_record"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 1: G-R2s is withdrawn, the evaluator weighs every candidate alike)"
+reason = "Removed: it pinned that a candidate whose task carries irreversible_reach is weighed under each record as without one, with resource_target_package_irreversible; the ruling withdraws that and retires the code."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t1_a_task_that_carried_the_mark_is_weighed_as_without_it, in the policy.toml row of #455 G-R2x: under a v2 and a v3 record such a candidate has the decision and dispatch reasons of the task without the mark."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t2_every_unmarked_candidate_keeps_its_numbers"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 1 and its test 3)"
+reason = "Renamed and adapted: it also asserted that the marked task's numbers differ from the unmarked catalog's, which the ruling withdraws; the unmarked task's half is kept."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t3_every_other_candidate_keeps_its_numbers, in the policy.toml row of #455 G-R2x: task B's numbers equal those of the catalog without the mark under v1, v2 and v3, and task A's too."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t3_named_tasks_and_an_override_are_void_for_the_marked_task_only"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 1 and its test 2)"
+reason = "Removed: it pinned that a target's named tasks and its override are void for a marked task; the ruling withdraws that."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t2_a_v1_record_that_names_a_task_that_carried_the_mark_applies_to_it, in the policy.toml row of #455 G-R2x: a v1 adjust and override naming such a task apply to it as to the task without the mark."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t4_the_composer_marks_irreversible_packages_and_the_chain_heads_they_ride_with"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 2: the composer writes no mark)"
+reason = "Removed: it pinned the composer's mark on irreversible packages and the chain heads they ride with; the ruling withdraws the mark."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t4_the_composer_writes_no_mark_and_composes_what_it_composed_without_one, in the policy.toml row of #455 G-R2x: the same fixture composes no member and the documents, hash and digest of the root without an irreversible package; the refusal of a rule that writes the member is kept."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t5_an_unreadable_package_marks_every_task_of_its_game_and_warns_once"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, rulings 2 and 4)"
+reason = "Removed: it pinned that an unreadable package marks every task of its game; the ruling withdraws the mark and keeps the warning."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t4_the_composer_writes_no_mark_and_composes_what_it_composed_without_one, in the policy.toml row of #455 G-R2x: an unreadable package composes no member and warns standard_pack_package_unreadable once naming it."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t6_the_forward_projection_reads_the_mark"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 1)"
+reason = "Removed: it pinned that the forward projection does not lift a marked task; the ruling withdraws that."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t1_a_task_that_carried_the_mark_is_weighed_as_without_it, in the policy.toml row of #455 G-R2x: the projection's first step runs the task carrying the mark that a strong goal lifts."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t7_the_mark_follows_every_chain_link_the_evaluator_reads"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 2: the walk that spread the mark is no longer run for the composer)"
+reason = "Removed: it pinned which chain heads the composer marks; the ruling withdraws the mark. The goal check's half of the same chain links stays in actingcommand-resource-tooling::lib::gate_455_gr2s::gr2s_t7_the_goal_check_reads_the_same_chain_links, unchanged."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t4_the_composer_writes_no_mark_and_composes_what_it_composed_without_one, in the policy.toml row of #455 G-R2x: a chain head whose follower is irreversible carries no member."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t8_the_run_caps_goal_term_reads_the_mark"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 1: the dispatch's values)"
+reason = "Removed: it pinned that a marked task's run cap has no goal term; the ruling withdraws that."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t1_a_task_that_carried_the_mark_is_weighed_as_without_it, in the policy.toml row of #455 G-R2x: gate_ss6's goal-driven task carrying the mark gets gap_remaining 55 and run_cap 6 as without it."
+
+[[retired]]
+fragment = "policy"
+test = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2s_t9_a_remedy_that_lists_an_irreversible_capability_marks_its_package_and_its_chain"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 2)"
+reason = "Removed: it pinned the composer's mark on a package whose remedy lists an irreversible capability; the ruling withdraws the mark. The rule itself (IrreversiblePackages) stays for the goal check and the variables' judgement, pinned by the resource tools' gr2s_r3 test, unchanged."
+covered_by = "actingcommand-policy::lib::tests::gate_455_gr2s::gr2x_t4_the_composer_writes_no_mark_and_composes_what_it_composed_without_one, in the policy.toml row of #455 G-R2x: a package irreversible by its remedy composes no member."
+
+# host.toml, the row of Workflow #455 G-R2s (the withdrawn rule's host half; Workflow #455 G-R2x).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2s_host_the_marks_follow_the_declaration_files_with_bundle_json_unchanged"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, rulings 2 and 4)"
+reason = "Removed: it pinned that the workbench's composition marks the tasks of an irreversible or unreadable package; the ruling withdraws the mark and keeps the warning."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2x_host_an_unreadable_package_is_warned_and_no_package_marks_a_task, in the host.toml row of #455 G-R2x: the root is read again on a changed declaration file, no task carries the member, and an unreadable package is recorded once with its cause."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2s_host_check_config_composes_the_mark"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, ruling 2)"
+reason = "Renamed and inverted: check-config's composition marks no task any more."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2x_host_check_config_composes_no_mark, in the host.toml row of #455 G-R2x."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2s_host_a_declaration_file_whose_metadata_fails_marks_its_game_and_the_check_goes_on"
+ruling = "Workflow #455 G-R2x (0.12.77; register §1.499; the coordinator's work order rd-1121/brief-455-gr2x.md, rulings 2 and 4)"
+reason = "Renamed and adapted: the package whose metadata fails no longer marks its game; the warning and the check that goes on are kept."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_455_gr2s::gr2x_host_a_declaration_file_whose_metadata_fails_is_warned_and_the_check_goes_on, in the host.toml row of #455 G-R2x."
+
+# contract.toml, the rows of Workflow #455 G-R1 and Workflow #463 V1 (the lifted locks' contract half; Workflow #455 G-SLx).
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::standard_pack_goals::tests::goals_references_judge_packages_and_rules_by_the_capabilities_of_the_root"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, ruling 2: goal_governs_irreversible is produced nowhere)"
+reason = "Renamed and inverted: it pinned goal_governs_irreversible for the package that marks a capability and the one that provides it unmarked; the references are made of the root's package ids alone now, and only goal_package_unknown of the untold package is kept."
+covered_by = "actingcommand-contract::lib::standard_pack_goals::tests::gslx_goals_references_hold_rules_and_placements_to_the_packages_of_the_root, in the contract.toml row of #455 G-SLx: the same tier and placements are goal_package_unknown at the untold package alone."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::package_variables::tests::v1_root_check_holds_a_variable_of_a_package_irreversible_by_the_root"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, ruling 1: no variable_irreversible_by_root)"
+reason = "Renamed and inverted: it pinned variable_irreversible_by_root and the not_applying listing; the root check takes no judgement of irreversibility now and the listing has no such member."
+covered_by = "actingcommand-contract::lib::package_variables::tests::gslx_root_check_applies_a_variable_of_a_package_irreversible_by_the_root, in the contract.toml row of #455 G-SLx: on the same root every variable applies and nothing is listed as not applying."
+
+# exec.toml, the rows of Workflow #455 G-R1 and G-R2s fix round 3 (the lifted locks' Tools half; Workflow #455 G-SLx).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_455_gr1::gr1_governs_irreversible_is_refused_by_the_check_and_the_bundle"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, ruling 1: admission no longer refuses variables_on_irreversible)"
+reason = "Renamed and inverted: it pinned that the package of the irreversible capability that declares a variable fails the check and the bundle with variables_on_irreversible; such a package declares variables now."
+covered_by = "actingcommand-resource-tooling::lib::gate_455_gr1::gslx_a_package_that_marks_its_capability_irreversible_declares_a_variable_a_goal_places, in the exec.toml row of #455 G-SLx: the same package declares a variable a goal places, the check and the bundle take the root."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_455_gr1::gr1_a_tier_over_a_rule_of_an_irreversible_package_is_refused"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, ruling 2)"
+reason = "Renamed and inverted: it pinned goal_governs_irreversible of a tier over the irreversible package's rule; the goal check accepts it now."
+covered_by = "actingcommand-resource-tooling::lib::gate_455_gr1::gslx_a_tier_over_a_rule_of_an_irreversible_package_is_accepted, in the exec.toml row of #455 G-SLx: the same tier is accepted by the check and the bundle, every other refusal unchanged."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_455_gr1::gr1_a_package_that_provides_unmarked_an_irreversible_capability_is_refused"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, rulings 1 and 2)"
+reason = "Renamed and inverted: it pinned variable_irreversible_by_root of the unmarked provider's variable and goal_governs_irreversible of its placement; the variable applies and the placement is accepted now."
+covered_by = "actingcommand-resource-tooling::lib::gate_455_gr1::gslx_an_unmarked_provider_of_an_irreversible_capability_is_governed_and_its_variable_applies, in the exec.toml row of #455 G-SLx."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_455_gr1::gr1_a_tier_over_a_chain_head_whose_follower_runs_an_irreversible_package_is_refused"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, rulings 2 and 3: the walk over followers is removed)"
+reason = "Renamed and inverted: it pinned goal_governs_irreversible of a tier over a chain head whose follower runs the irreversible package; the goal check reads no followers now."
+covered_by = "actingcommand-resource-tooling::lib::gate_455_gr1::gslx_a_tier_over_a_chain_head_whose_follower_runs_an_irreversible_package_is_accepted, in the exec.toml row of #455 G-SLx: the composition lists both followers as before and the tier is accepted."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_455_gr2s::gr2s_t7_the_goal_check_reads_the_same_chain_links"
+ruling = "Workflow #455 G-SLx (0.12.78; register §1.501; the coordinator's work order rd-1121/brief-455-locks.md, rulings 2 and 3: the walk over followers is removed)"
+reason = "Renamed and inverted: it pinned goal_governs_irreversible at three chain heads whose followers run irreversible packages; the goal check reads no chain links now."
+covered_by = "actingcommand-resource-tooling::lib::gate_455_gr2s::gslx_t7_a_tier_over_the_heads_of_irreversible_followers_is_accepted, in the exec.toml row of #455 G-SLx: the same tier, and one over the followers, are accepted."
+
+# contract.toml, the row of Workflow #429 R-15b (install selection v2 and the slot document; Workflow #429 AB-1 removes them).
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_a_selection_v2_round_trips_and_names_its_slot"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1: the A/B installation is abolished, the owner's words of 11-21 on board #429)"
+reason = "Removed with what it tested: InstallSelectionV2 and the slot document (the contract crate's installation/selection_v2.rs), which nothing read and nothing wrote."
+covered_by = "none: the A/B layout's selection v2 is withdrawn; the version 1 selection it was to replace keeps its own tests (contract.toml row K8 and the v1 reader's callers' rows)."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_each_rule_of_the_selection_refuses_with_its_code"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, rulings 1 and 4)"
+reason = "Removed with what it tested: the rules of selection v2 and their codes (install_selection_v2_invalid, install_slot_document_mismatch, install_member_identity_invalid), which left the catalogue with it."
+covered_by = "none: nothing reads a selection v2 any more; install_selection_json_invalid and install_selection_size_invalid stay the v1 reader's, tested by its own rows."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_the_selection_takes_16_kib_and_not_one_byte_more"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1)"
+reason = "Removed with what it tested: the bound of a selection v2 read (MAX_INSTALL_SELECTION_BYTES, which the v1 reader keeps)."
+covered_by = "none for v2, which is withdrawn; the v1 reader reads the same bound."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_a_runtime_paired_with_the_tools_of_another_build_is_refused"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, rulings 1 and 4)"
+reason = "Removed with what it tested: the members' pairing of selection v2 (install_member_pairing_mismatch), which left the catalogue with it."
+covered_by = "none: a single-location root pairs its Runtime and Tools by their manifests' one commit, checked by the update plan's own rows."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_a_selection_follows_its_baseline_by_one_generation"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1)"
+reason = "Removed with what it tested: the generation rule of selection v2 (validate_successor), which no writer ever called."
+covered_by = "none: selection v2 is withdrawn."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_a_slot_document_round_trips_and_refuses_each_rule"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, rulings 1 and 4)"
+reason = "Removed with what it tested: the slot document SLOT.json (InstallSlotDocument) and install_slot_document_invalid, which left the catalogue with it."
+covered_by = "none: the slot document is withdrawn with the A/B layout."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_a_slot_document_matches_only_the_selection_of_its_slot_and_members"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1)"
+reason = "Removed with what it tested: InstallSlotDocument::matches_selection, which no reader ever called."
+covered_by = "none: the slot document is withdrawn with the A/B layout."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::installation::selection_v2::gate_r15b_selection::r15b_the_environment_names_and_bounds_are_fixed"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1)"
+reason = "Removed with what it pinned: the fixed entries' two variables (INSTALL_OPERATION_ENV, ENTRY_NO_DIALOG_ENV) and the bounds of selection v2 and the slot document, all removed with the A/B layout."
+covered_by = "none: the fixed entries and their variables are withdrawn; the v1 selection's own variables stay with the v1 reader."
+
+# apps.toml, the row of Workflow #429 R-15b (the release reader's UI side and the registry; Workflow #429 AB-1 removes the registry).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_r15b_registry::r15b_every_code_and_word_of_the_contracts_is_registered"
+ruling = "Workflow #429 AB-1 (0.12.78; register §1.502; the coordinator's work order rd-1121/brief-429-ab1.md, ruling 1: the test reads two sections of contract text the slice removes and goes with them)"
+reason = "Removed: it checked the registry sections \"Registered codes and words (Workflow #429 R-15b)\" of install-cli.md and stable-entry.md against the catalogue; the first section and the whole of stable-entry.md are removed, and the codes and words they listed left the catalogue with them."
+covered_by = "The outcome guard: G7 holds the enums that keep R-15b words (install_guard's player_holds, release_check's selection_schema_mismatch) to their catalogue vocabularies, and G1 every registry entry to its fragment; the four tests of gate_r15b_release stay in the same apps.toml row."
+
+# apps.toml, the row of #455 P1 (actingd's half), whose one test #455 P2 adapts and renames.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_455_p1::p1_this_runtime_names_no_pool_list_rows_and_refuses_a_file_that_requires_it"
+ruling = "#455 P2 (0.12.79; register §1.505; the coordinator's work order rd-1122/brief-455-p2.md, ruling 10: the Runtime names pool_list_rows and accepts a schedule.json that requires it)"
+reason = "Its requirement changed on purpose: it pinned that this build named no pool_list_rows and refused such a file with schedule_requires_missing; from P2 on the build names it, so the test asserts the opposite under a name that says so."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_455_p1::p2_this_runtime_names_pool_list_rows_and_composes_a_file_that_requires_it (apps.toml, row #455 P2); a Runtime that does not name the subsystem still refuses the file at /requires/0, which the policy gate p1_t4 pins."
+
+# host.toml, the row of #405 IDLE-1P (review N-1); #486 ASLEEP-3 fix round 2 renames one test.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_idle1p::idle1p_n1_an_unknown_start_wakes_an_instance_whose_work_waits_for_an_expired_reading"
+ruling = "#486 ASLEEP-3 (0.12.79; register §1.512; the coordinator's rulings 1 and 4 of fix rounds 1 and 2: a reading alone wakes no instance at a start, and the ordinary check of a restored instance leaves its readings out)"
+reason = "Renamed: its name said the start wakes the instance for a reading alone, which the rulings withdraw; the test now asserts that the start stops the running emulator and wakes nothing."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_idle1p::idle1p_n1_an_unknown_start_stops_a_running_instance_whose_work_waits_for_an_expired_reading, in the same host.toml row."
+
+# host.toml, the row of #455 SL1 (the host's half), whose one test #455 SL2 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_455_sl1::sl1_host_a_pool_whose_spending_a_line_governs_takes_no_goal_by_at_least"
+ruling = "#455 SL2 (0.12.101; register §1.547; the coordinator's work order rd-1123/brief-455-sl2.md, ruling 2: a stored target on a pool that writes spend_line is that pool's line, which the goal page's set takes by at_least alone)"
+reason = "Its requirement changed on purpose: it pinned that the targetable list required both terms on such a pool and that {at_least} on it was pool_unvalued; from SL2 on the list requires neither and the same values are SetTarget, so the test asserts that under a name that says so."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_455_sl1::sl1_host_a_pool_whose_spending_a_line_governs_takes_its_line_by_at_least, in the same host.toml row; the whole set, its row and the page's entry in gate_455_sl2::sl2_host_a_line_is_set_by_at_least_alone_and_shown_as_a_goal_is (host.toml, row #455 SL2), and what an older page answers in gate_455_sl2::sl2_host_an_older_page_refuses_to_set_a_line_and_clears_a_stored_one."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #455 RR4b-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_14"
+ruling = "Workflow #455 RR4b-1 (0.12.104; register §1.557; the coordinator's work order rd-1123/brief-455-rr4b1.md: the request kind GoalPageView takes runtime-client 15, declared [12, 15])"
+reason = "Renamed: the name gave the range [12, 14] the build declared at Workflow #489 AVAIL-1, while the test asserts [12, 15] since Workflow #455 RR4b-1 (runtime-client max 15), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_15, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 15]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #455 RR4b-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_14_and_its_rows_say_so"
+ruling = "Workflow #455 RR4b-1 (0.12.104; register §1.557; the coordinator's work order rd-1123/brief-455-rr4b1.md: the request kind GoalPageView takes runtime-client 15, declared [12, 15])"
+reason = "Renamed: the name gave the range [12, 14] and the row of revision 14, while the test asserts the declaration [12, 15] and the rows of revision 12 (its floor 12) and 15 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_15_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 15], the row of revision 12 says min is 12 and the row of revision 15 declares [12, 15]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #455 RR4b-2 and Workflow #503 FACT-P, which share revision 16).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_15"
+ruling = "Workflow #455 RR4b-2 and Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the coordinator's work orders rd-1123/brief-455-rr4b2.md and rd-1123/brief-503-fact-p.md: the parts needs, items and lines of GoalPageView and the request member InstanceFactSnapshot.page take runtime-client 16 together, declared [12, 16])"
+reason = "Renamed: the name gave the range [12, 15] the build declared at Workflow #455 RR4b-1, while the test asserts [12, 16] since Workflow #455 RR4b-2 and Workflow #503 FACT-P (runtime-client max 16), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_16, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 16]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #455 RR4b-2 and Workflow #503 FACT-P, which share revision 16).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_15_and_its_rows_say_so"
+ruling = "Workflow #455 RR4b-2 and Workflow #503 FACT-P (0.12.105; register §1.562 and §1.563; the coordinator's work orders rd-1123/brief-455-rr4b2.md and rd-1123/brief-503-fact-p.md: the parts needs, items and lines of GoalPageView and the request member InstanceFactSnapshot.page take runtime-client 16 together, declared [12, 16])"
+reason = "Renamed: the name gave the range [12, 15] and the row of revision 15, while the test asserts the declaration [12, 16] and the rows of revision 12 (its floor 12) and 16 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_16_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 16], the row of revision 12 says min is 12 and the row of revision 16 declares [12, 16]."
+
+# host.toml, the row of #503 MEM, whose third test #503 MEM-3 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_mem::mem_3_a_persons_start_a_stop_and_the_ladders_rung_are_never_held_with_the_headroom_short"
+ruling = "#503 MEM-3 (0.12.108; register §1.573; the coordinator's work order rd-1123/brief-503-mem3.md, rulings 1, 2 and 5: the recovery ladder's emulator-restart rung asks the start gate, held while an automatic start holds the start turn)"
+reason = "Its requirement changed on purpose: it pinned that a device drill's emulator-restart rung is never held while an automatic start waits short at the gate; from MEM-3 on that rung is held there (the waiting claim holds the turn), so the drill part leaves this test and the test keeps its two person's controls under a name that says so."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_mem::mem_3_a_persons_start_and_stop_are_never_held_with_the_headroom_short, in the same host.toml row (a person's Stop and Start of one instance and a person's Start of the waiting one, never held, each stamping the spacing, the claim yielding as today); the rung behind a claim that holds the turn in gate_503_mem3::mem3_2_a_rung_never_starts_while_an_automatic_start_holds_the_turn and the drill's rung skipped before its Stop in gate_503_mem3::mem3_4_an_instance_no_wake_can_bring_back_is_skipped_before_its_stop (host.toml, row #503 MEM-3)."
+
+# exec.toml, the row of #463 S2-10, two of whose tests #482 CROP changes and renames into its own row.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_463_s210::s210_a_page_told_apart_by_another_pages_forbidden_target_passes"
+ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads, and another page that passes on the narrowed scene takes the existing ambiguity rule)"
+reason = "Its requirement changed on purpose: it pinned that step 1's case holds the region of a mark another page forbids, so that the other page does not pass there and the case keeps its observe; from CROP on that region is not on step 1's scene, the other page passes beside step 1's, and the case is written without observe and named record_case_page_ambiguous, so the name said what no longer holds."
+covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_page_told_apart_only_by_another_pages_forbidden_target_is_ambiguous, in the exec.toml row of #482 CROP: the same recording, step 1's case written without observe with its two targets, named record_case_page_ambiguous with step 2's page, passing from disk; step 2's case holding the forbidden mark's region and keeping its observe."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-lab::lib::gate_463_s210::s210_a_target_that_reads_the_whole_frame_makes_each_scene_the_whole_frame_and_names_it"
+ruling = "#482 CROP (0.12.110; the coordinator's work order rd-1123/brief-onestep-crop.md: a regression case's scene pastes only the regions its own page reads)"
+reason = "Its requirement changed on purpose: it pinned that a mark over the whole frame on one page makes every case's scene the whole frame and names every case record_case_whole_frame; from CROP on only the case of the page that reads the whole frame is so, so the name said what no longer holds."
+covered_by = "actingcommand-lab::lib::gate_463_s210::crop_a_target_that_reads_the_whole_frame_makes_only_its_pages_scene_the_whole_frame, in the exec.toml row of #482 CROP: the same recording, the final case's scene its whole frame and named record_case_whole_frame with whole_4 alone, the other cases holding their squares alone, every case passing."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_16"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] the build declared at Workflow #455 RR4b-2 and Workflow #503 FACT-P, while the test asserts [12, 17] since Workflow #482 T (runtime-client max 17), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_17, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 17]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #482 T).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_16_and_its_rows_say_so"
+ruling = "Workflow #482 T (0.12.110; the coordinator's work order rd-1123/brief-onestep-t.md: a direct run's request member ContainedTaskRequest.prerequisite_paths takes runtime-client 17, declared [12, 17])"
+reason = "Renamed: the name gave the range [12, 16] and the row of revision 16, while the test asserts the declaration [12, 17] and the rows of revision 12 (its floor 12) and 17 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_17_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 17], the row of revision 12 says min is 12 and the row of revision 17 declares [12, 17]."
+
+# host.toml, the row of Workflows #456 and #458, whose third test Workflow #456's 0.12.110 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_458_close_isolates::close456_a_keyless_observations_close_lease_refused_for_its_own_key_fences_only_its_instance"
+ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close.md; the coordinator's work order rd-1123/brief-456-close-ahead.md: a capture failure of an instance without a lease of its own closes its session under the session close ahead; a queued claim the pause holds back and the takeover cooldown fence no longer, a lease that holds the device still does)"
+reason = "Its requirement changed on purpose: it pinned that a keyless observation's dedicated close lease, refused in the takeover cooldown (lease_cooldown) and by the instance's own claim its pause holds back (lease_busy), fences the instance. That observation now asks for no dedicated close lease: its session is closed under the session close ahead, which neither refuses, so the fence it pinned no longer exists; the name said the opposite of what the test now asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_458_close_isolates::close456_a_keyless_capture_failure_without_a_lease_closes_its_session_ahead_and_fences_nothing, in the same host.toml row (the same two holds, a paired open that fails: nothing fenced, no refusal recorded, the session closed once, the held claim waiting, the next observation completing); what still fences, a lease of another member holding the device, in gate_mapp1d::close456_a_members_capture_failure_while_another_members_lease_holds_the_device_still_fences_it (the same row), and the lapsed lease the close reuses in gate_411_a52::a52_t2_a_close_under_a_lapsed_lease_fences_only_its_instance (host key 172)."
+
+# host.toml, the row of #411 A52 with key 171, whose test Workflow #456's 0.12.110 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_close_lease_the_queue_refuses_fails_only_the_observe_and_the_next_holder_closes"
+ruling = "Workflow #456 (Runtime 0.12.110; contracts/read-session-resource-close.md; the coordinator's work order rd-1123/brief-456-close-ahead.md: a capture failure of an instance without a lease of its own closes its session under the session close ahead, which no waiting entry refuses)"
+reason = "Its requirement changed on purpose: it pinned that a claim waiting behind a failing keyless observe refuses the observe's dedicated close lease (lease_transfer_not_safe, recorded once) and that the claim's own lease end closes the session. The observe now asks for no dedicated close lease and closes the session ahead of the waiting claim, so the refusal and the hand-over of the close it pinned no longer exist; the name said what the test no longer asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_411_a52::a52_t1_a_failing_observe_closes_its_session_ahead_of_the_claim_that_waits, in the same host.toml row (key 171): the same claim waiting behind the same failing observe; the observe fails capture_failed, not fatal, no refusal is recorded, nothing is fenced, the session is closed once under a fenced close before the claim is granted, and the next observe completes."
+
+# Workflow #392 DA-NEAREST (0.12.111): the input side sends under every pure scale, a point that
+# rounds outside its device box going to the box's nearest pixel, so the tests that pinned the
+# refusal of the pure scales whose double is not whole (input_scale_unsupported) are renamed.
+
+# exec.toml, the row of Workflow #392 DA-3 fix 1 (the scales the input side sends under).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-display-adapter::lib::gate_392_da3::da3_fix1_the_input_side_sends_under_a_scale_only_when_its_double_is_whole"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md section 10, \"Points\"; the coordinator's work order rd-1123/brief-392-da-nearest.md: a point that rounds outside its device box moves into it, only within its own box and at most one device pixel, and admit_input no longer asks that the double of a factor be whole)"
+reason = "Its requirement changed on purpose: it pinned that the input side sends only under a scale whose double is whole, that at 4/3, 5/4, 8/5 and 9/4 some point is refused outside its device box, and that at 5/4 every point is refused input_scale_unsupported up front. Every pure scale is now admitted and such a point moves into its device box, so the refusals it pinned no longer exist; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-display-adapter::lib::gate_392_nearest::nearest_under_a_scale_whose_double_is_whole_every_point_is_sent_as_before (its first half, by hand over the same 8x4 base and the same seven scales, extended to points drawn in no box and to both brake drags) and nearest_under_any_other_scale_a_point_moves_at_most_one_pixel_into_its_device_box (the same four other scales: every point sent within one device pixel of its rounding, inside its device box), in the same exec.toml row."
+
+# host.toml, the row of Workflow #392 DA-3 fix 1 (a run at 5/4).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da3::da3_fix1_a_scale_whose_double_is_not_whole_refuses_the_first_input_up_front"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md section 10; the coordinator's work order rd-1123/brief-392-da-nearest.md: admit_input no longer asks that the double of a factor be whole)"
+reason = "Its requirement changed on purpose: it pinned that a run of a 16x12 package on a 20x15 device (s = 5/4) ends display_map_unresolved (input_scale_unsupported) at its first input with nothing sent. The input side now sends under that scale, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da3::nearest_a_run_at_a_scale_whose_double_is_not_whole_sends_its_input, in the same host.toml row: the same package on the same device recognises its page, its tap (1, 0) is sent at (1, 0), the run completes, the effect intent keeps the base tap and the geometry record names 5/4."
+
+# host.toml, the row of Workflow #392 DA-5ab's test "presses" at 5/4.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_a_lab_press_on_a_device_five_quarters_the_base_sends_nothing"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that a Lab operation's press on a 1600x900 device for a 1280x720 package fails at its input display_map_unresolved (input_scale_unsupported) with nothing sent. The input side now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_lab_press_on_a_device_five_quarters_the_base_leaves_at_its_device_point, in the same host.toml row: on the same device the presses (640, 360) and (1279, 719) are sent at (800, 450) and (1599, 899), the records keeping the base inputs."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-display-adapter::lib::gate_392_da5ab::da5ab_an_input_at_five_quarters_is_refused_before_anything_is_converted"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that at the adapter's one exit every input at 5/4 is refused input_scale_unsupported before anything is converted. The exit now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-display-adapter::lib::gate_392_da5ab::nearest_an_input_at_five_quarters_leaves_inside_its_device_box, in the same host.toml row: the same three inputs are sent at their device points, and every point of the box (1, 1, 2, 2) at (2, 2), moved into its device box."
+
+# host.toml, the row of Workflow #392 DA-5ab fix round 1 (a declared operation at 5/4).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::da5ab_fix1_a_declared_operation_on_a_device_five_quarters_the_base_sends_nothing"
+ruling = "Workflow #392 DA-NEAREST (Runtime 0.12.111; contracts/display-adapter.md sections 10 and 11; the coordinator's work order rd-1123/brief-392-da-nearest.md)"
+reason = "Its requirement changed on purpose: it pinned that a declared operation of a 1280x720 package on a 1600x900 device fails at its input display_map_unresolved (input_scale_unsupported), end failed, nothing sent. The input side now sends under 5/4, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da5ab::nearest_a_declared_operation_on_a_device_five_quarters_the_base_is_sent_into_its_device_box, in the same host.toml row: on the same device a declared operation whose click is the box (1, 1, 2, 2) draws its point from a seed, is confirmed, and the device receives (2, 2), the drawn point moved into its device box."
+# host.toml, the row of Workflow #479 F-2, whose two tests Workflow #479 IOS-APP's 0.12.111 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_a_capture_an_input_and_an_application_request_are_refused_before_anything_opens"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that the registry refuses an iOS handset's application launch before anything opens (device_system_backend_missing). The registry now runs it through acib, so the application part leaves the test, which keeps the input's refusal under a name that says so (its capture had left it in F-3a)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens, in the same host.toml row (#479 F-2): the input of a bound and an unbound iOS handset refused by the registry with device_system_backend_missing; the application commands through the registry in gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib and gate_479_ios_app::ios_app_h5_an_android_handsets_application_command_takes_the_adb_path_as_before (host.toml, row #479 IOS-APP)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_a_swipe_a_capture_and_a_launch_are_refused_at_the_hosts_front"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that the host's front denies a bound iOS handset's application launch (application_backend_operation_failed caused by device_system_backend_missing). The front now admits it and the registry runs it through acib, so the launch leaves the test, which keeps the tap, the keys and the swipe under a name that says so (its capture had left it in F-3a)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front, in the same host.toml row (#479 F-2): the same inputs denied at the front, nothing reaching the stand-in; the launch through the front in gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands (host.toml, row #479 IOS-APP), with the input still denied."
+
+# host.toml, the row of Workflow #479 F-3a, whose second test Workflow #479 IOS-APP's 0.12.111 adapts and renames.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_inputs_applications_a_self_check_and_a_drill_stay_refused"
+ruling = "Workflow #479 IOS-APP (Runtime 0.12.111; contracts/device-binding.md, An iOS handset, The application commands; the coordinator's work order rd-1123/brief-479-ios-app.md: an iOS handset's application commands run through acib, its input stays refused)"
+reason = "Its requirement changed on purpose: it pinned that a bound iOS handset's application launch is denied with device_system_backend_missing and starts no acib child. The launch now runs through acib, so it leaves the test, which keeps the tap, the self-check and the drill under a name that says so."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused, in the same host.toml row (#479 F-3a): the tap, the self-check and the drill still denied with no child started; the launch through acib in gate_479_ios_app::ios_app_h1_a_bound_ios_handsets_launch_stop_and_restart_complete_through_acib (host.toml, row #479 IOS-APP)."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #511 HOSTDESK-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_17"
+ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
+reason = "Renamed: the name gave the range [12, 17] the build declared at Workflow #482 T, while the test asserts [12, 18] since Workflow #511 HOSTDESK-1 (runtime-client max 18), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_18, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 18]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #511 HOSTDESK-1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_17_and_its_rows_say_so"
+ruling = "Workflow #511 HOSTDESK-1 (Runtime 0.12.114; contracts/component-interfaces.md, the runtime-client row of revision 18: the status member emulator_host takes runtime-client 18, declared [12, 18])"
+reason = "Renamed: the name gave the range [12, 17] and the row of revision 17, while the test asserts the declaration [12, 18] and the rows of revision 12 (its floor 12) and 18 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 18], the row of revision 12 says min is 12 and the row of revision 18 declares [12, 18]."
+
+# contract.toml, the row of Workflow #479 F-3a fix round 1, whose two tests Workflow #479 IOS-RUN's 0.12.116 adapts and renames.
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_geometry_record_naming_acib_is_refused_by_the_writer"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/component-interfaces.md, the ledger row of revision 12; the coordinator's work order rd-1123/brief-479-ios-input.md: a run's frames are taken through acib, with their geometry)"
+reason = "Its requirement changed on purpose: it pinned that the writer refuses a geometry record that names acib_screen_capture. Ledger 12 admits it, with the source acib_screenshot, so the writer now writes such a record; the test pins that, and the writer's refusal of a source that disagrees with its display, under names that say so."
+covered_by = "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back and ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused, in the same contract.toml row (#479 F-3a, #479 IOS-RUN)."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::event::tests::gate_479_f3a::f3a_a_stored_geometry_record_naming_acib_is_refused_by_the_reader"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/component-interfaces.md, the ledger row of revision 12)"
+reason = "Its requirement changed on purpose: it pinned that the reader refuses a stored geometry record whose frame names acib_screen_capture. Ledger 12 admits it; the reader now refuses only an acib_screenshot source that disagrees with its display, which the adapted test pins."
+covered_by = "actingcommand-contract::lib::event::tests::gate_479_f3a::ios_run_an_acib_screenshot_that_disagrees_with_its_display_is_refused (the reader's refusal) and ios_run_a_geometry_record_of_an_ios_handsets_run_frame_is_written_and_read_back (the record read back), in the same contract.toml row."
+
+# host.toml, the row of Workflow #479 F-2, whose tests that pinned an iOS handset inert Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_ios_handset_is_never_available_and_its_facts_say_its_system_and_binding"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset; the coordinator's work order rd-1123/brief-479-ios-input.md, ruling 5: with its input, a run's capture, its self-check and its foreground gate, an iOS handset is no longer inert)"
+reason = "Its requirement changed on purpose: it pinned that an iOS handset is never available to policy (device_system:ios) whatever its self-check says. It is now available after a passing self-check, as any instance."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available (host.toml, row #479 IOS-RUN): no device_system:ios availability, available after its self-check, its fact device.system ios."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that the registry refuses an iOS handset's input before anything opens (device_system_backend_missing). Its coordinate inputs and reset now run through acib; only a key and a text stay refused, at the host's front."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the key and the text) and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame (the input through acib), host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_tap_a_key_and_a_swipe_are_refused_at_the_hosts_front"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that a tap, a key and a swipe of an iOS handset are denied at the host's front with device_system_backend_missing. The tap and the swipe now pass to the foreground gate (a frame named) or are denied input_ios_frame_required; the key stays denied as before."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix1_a_start_attempts_no_ios_handset_and_the_emulator_beside_them_starts_as_alone"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5: an iOS handset with all four of its backends is scheduled)"
+reason = "Its requirement changed on purpose: it pinned that a start attempts no iOS handset. The start now prepares it as any instance (its input's acib hid-probe, one frame)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_self_check_and_a_drill_are_refused_at_their_entry"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset)"
+reason = "Its requirement changed on purpose: it pinned that a person's self-check of an iOS handset is refused at its entry. The self-check now runs (its preparation probes the touch and takes a frame); the drill stays refused."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the drill) and ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available (the preparation), host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_stand_pause_of_an_ios_handset_is_quiet_at_once_and_its_resume_reconnects_nothing"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an inert iOS handset's pause is quiet at once and its resume reconnects nothing (scheduling_resume_without_backend). The handset is no longer inert: its pause and its resume are an ordinary instance's, which the scheduling pause's own gates pin."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN): the predicate that made it inert no longer holds for it; an ordinary instance's pause and resume in the rows of #480 PG-2a to PG-2e."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_tools_hold_over_an_emulator_and_an_ios_handset_is_quiet_and_both_resume"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that a tool's hold over an emulator and an inert iOS handset is quiet and both resume without a reconnect of the handset. The handset is no longer inert, so the hold treats it as any instance."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN); a tool's hold over instances in the rows of #480 PG-2a to PG-2e."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix4_an_unbound_ios_handsets_pause_and_resume_answer_as_a_bound_ones"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an unbound iOS handset's pause and resume answer as an inert bound one's. Neither is inert now: an unbound iOS handset is an unbound handset, whose pause and resume are an unbound Android handset's."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h9_an_unbound_ios_handset_answers_what_an_unbound_handset_answers (host.toml row #479 F-3a): the unbound iOS handset prepared and refused as the unbound Android one; an unbound handset's pause in the rows of #398 RD-1b."
+
+# host.toml, the row of #480 PG-2e, whose iOS handset's test Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_an_ios_handsets_pause_answers_its_mode_and_nothing_in_its_way"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an inert iOS handset's pause is released at once in both modes. The handset is no longer inert, so its pause is an ordinary instance's."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_480_pg2e::pg2e_2_a_pause_held_at_a_first_start_answers_stand_and_nothing_in_its_way and the other tests of (2) in the same host.toml row (#480 PG-2e)."
+
+# host.toml, the row of Workflow #479 F-3a, whose second test and fix round 1's sixth Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
+reason = "Its requirement changed on purpose: it pinned that a bound iOS handset's tap and self-check are denied with device_system_backend_missing. Both have their backends now; its drill stays refused."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame, host.toml row #479 IOS-RUN."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_fix1_h6_a_runs_capture_on_a_bound_ios_handset_is_refused"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; ledger 12; contracts/device-binding.md, An iOS handset, A run's frames)"
+reason = "Its requirement changed on purpose: it pinned that a run's capture of a bound iOS handset is refused before it is requested. A run now captures from it, its geometry record holding acib_screen_capture (ledger 12)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h6_a_runs_capture_on_a_bound_ios_handset_is_no_longer_refused, host.toml row #479 IOS-RUN."
+
+# host.toml, the row of Workflow #479 IOS-APP, whose fourth test Workflow #479 IOS-RUN's 0.12.116 retires.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_ios_app::ios_app_h4_an_ios_handset_stays_unscheduled_after_its_application_commands"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
+reason = "Its requirement changed on purpose: it pinned that an iOS handset stays unscheduled after its application commands (its tap denied, its availability withdrawn under device_system:ios). It is scheduled now."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h1_a_bound_ios_handset_is_prepared_self_checked_and_available, host.toml row #479 IOS-RUN."
+
+# host.toml, the row of #503 FACT-R, whose test k Workflow #479 IOS-RUN's 0.12.116 adapts and renames for the declared ledger range.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_declaration_and_the_ledger_row_say_3_to_11"
+ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/component-interfaces.md, the ledger row of revision 12)"
+reason = "Its requirement changed on purpose: it pinned that the declaration says ledger [3, 11]. The declaration says [3, 12] now; the row of revision 11 still says [3, 11], which the renamed test keeps, beside the row of revision 12."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12, in the same host.toml row (#503 FACT-R)."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; #479 PERSON fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_18"
+ruling = "#479 PERSON fix round 1 (Runtime 0.12.116; contracts/component-interfaces.md, the runtime-client row of revision 19: the request member ResumeScheduling.person_dealt_with takes runtime-client 19, declared [12, 19])"
+reason = "Renamed: the name gave the range [12, 18] the build declared at Workflow #511 HOSTDESK-1, while the test asserts [12, 19] since #479 PERSON fix round 1 (runtime-client max 19), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_19, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 19]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; #479 PERSON fix round 1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_18_and_its_rows_say_so"
+ruling = "#479 PERSON fix round 1 (Runtime 0.12.116; contracts/component-interfaces.md, the runtime-client row of revision 19: the request member ResumeScheduling.person_dealt_with takes runtime-client 19, declared [12, 19])"
+reason = "Renamed: the name gave the range [12, 18] and the row of revision 18, while the test asserts the declaration [12, 19] and the rows of revision 12 (its floor 12) and 19 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_19_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 19], the row of revision 12 says min is 12 and the row of revision 19 declares [12, 19]."
+
+# exec.toml, the row of Workflow #392 DA-2a DA2-T3, whose test Workflow #392 DA-2b-A's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_waits_for_da_2b_and_sends_nothing"
+ruling = "Workflow #392 DA-2b-A (Runtime 0.12.123; the owner's ruling of 2026-12-03; contracts/display-adapter.md section 8, Translations)"
+reason = "Its requirement changed on purpose: it pinned that the frame gate refuses a translation translation_unsupported until DA-2b and that a run on it ends there with no input. The gate now passes a translation of an uncropped frame onto its scale frame; the input such a run would draw is refused before it is drawn."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2a::da2a_t3_a_translation_passes_the_gate_onto_its_scale_frame (the same frame, in the same exec.toml row) and gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn (a run on a translated frame sends no input), exec.toml row #392 DA-2b-A."
+
+# exec.toml, the first row of Workflow #392 DA-2b-A, whose test Workflow #392 DA-2b-B's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_run_on_a_translated_frame_refuses_its_input_before_it_is_drawn"
+ruling = "Workflow #392 DA-2b-B (Runtime 0.12.123; the owner's ruling of 2026-12-03: the special resolutions first; contracts/display-adapter.md section 10)"
+reason = "Its requirement changed on purpose: it pinned that a run on a translated frame refuses its tap translation_unsupported at display_input_map before it is drawn. The kernel now draws the tap in base pixels on such a frame and the host sends it under the frame's map."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_run_on_a_translated_frame_draws_its_tap_in_base_pixels (the same run on 1560x720 and 1334x750, in the same exec.toml row), and the host's gate_392_da2b_b tests, host.toml row #392 DA-2b-B, for the device points sent."
+
+# exec.toml, the fix round 1 row of Workflow #392 DA-2b-A, whose test Workflow #392 DA-2b-B's 0.12.123 adapts and renames.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_linear_step_on_a_translated_frame_refuses_its_tap_before_it_is_drawn"
+ruling = "Workflow #392 DA-2b-B (Runtime 0.12.123; the owner's ruling of 2026-12-03: the special resolutions first; contracts/display-adapter.md section 10)"
+reason = "Its requirement changed on purpose: it pinned that a linear_steps run on a translated frame refuses its tap translation_unsupported at display_input_map before it is drawn. The kernel now draws the tap in base pixels on such a frame and the host sends it under the frame's map."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_b_a_linear_step_on_a_translated_frame_taps_in_base_pixels (the same linear run on 1560x720 and 1334x750, in the same exec.toml row)."
+
+# apps.toml, row 4 (Policy monitor): the two tests of Workflow #397 MON-1, which Workflow #513 A2 (0.12.130) retires with policy.monitor and the retry they pinned.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_397::gate_receipt_header_timeouts_under_the_bound_are_warnings_and_the_monitor_goes_on"
+ruling = "Workflow #513 A2 (Runtime 0.12.130; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path; actingd-config revision 45)"
+reason = "Its feature is retired: it pinned that the policy monitor retried a receipt-header timeout of its own request to its Runtime with the warning policy_monitor_request_retried, within policy.monitor's bound and backoff. Since Workflow #383 AO-7 the monitor sends no request to its Runtime, so only this test ran the retry (apps/actingd/src/monitor_retry.rs); the retry, policy.monitor and the code go with it."
+covered_by = "None: there is no request of the monitor's own left to retry. The monitor's loop is covered by gate_383 (AO-7) and row 4's remaining test; a configuration that still names policy.monitor is refused by config::tests::a2_a_configuration_naming_policy_monitor_is_refused_as_unknown (apps.toml row #513 A2)."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_397::gate_past_the_bound_or_after_an_owner_change_the_monitor_still_ends"
+ruling = "Workflow #513 A2 (Runtime 0.12.130; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path; actingd-config revision 45)"
+reason = "Its feature is retired: it pinned that the policy monitor's retry gave up with policy_monitor_retries_exhausted past policy.monitor.retry_limit and failed at once for a request that reached another Runtime. Since Workflow #383 AO-7 the monitor sends no request to its Runtime, so only this test ran the retry (apps/actingd/src/monitor_retry.rs); the retry, policy.monitor and the code go with it."
+covered_by = "None: there is no request of the monitor's own left to retry or give up. The monitor's loop is covered by gate_383 (AO-7) and row 4's remaining test; a configuration that still names policy.monitor is refused by config::tests::a2_a_configuration_naming_policy_monitor_is_refused_as_unknown (apps.toml row #513 A2)."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #512).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_19"
+ruling = "Workflow #512 (Runtime 0.12.130; contracts/component-interfaces.md, the runtime-client row of revision 20: the query member EventQuery.policy_task_prefix takes runtime-client 20, declared [12, 20])"
+reason = "Renamed: the name gave the range [12, 19] the build declared at #479 PERSON fix round 1, while the test asserts [12, 20] since Workflow #512 (runtime-client max 20), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_20, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 20]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #512).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_19_and_its_rows_say_so"
+ruling = "Workflow #512 (Runtime 0.12.130; contracts/component-interfaces.md, the runtime-client row of revision 20: the query member EventQuery.policy_task_prefix takes runtime-client 20, declared [12, 20])"
+reason = "Renamed: the name gave the range [12, 19] and the row of revision 19, while the test asserts the declaration [12, 20] and the rows of revision 12 (its floor 12) and 20 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_20_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 20], the row of revision 12 says min is 12 and the row of revision 20 declares [12, 20]."
+
+# apps.toml, the row of Workflow #429 R-0b (the build's runtime-client range; Workflow #513 B1-1a).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_20"
+ruling = "Workflow #513 B1-1a (Runtime 0.12.131; contracts/component-interfaces.md, the runtime-client row of revision 21: the request kind ApplyInstanceChange takes runtime-client 21, declared [12, 21])"
+reason = "Renamed: the name gave the range [12, 20] the build declared at Workflow #512, while the test asserts [12, 21] since Workflow #513 B1-1a (runtime-client max 21), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_21, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 21]."
+
+# apps.toml, the row of #480 PG-2e (the build's runtime-client range and the rows that state it; Workflow #513 B1-1a).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_20_and_its_rows_say_so"
+ruling = "Workflow #513 B1-1a (Runtime 0.12.131; contracts/component-interfaces.md, the runtime-client row of revision 21: the request kind ApplyInstanceChange takes runtime-client 21, declared [12, 21])"
+reason = "Renamed: the name gave the range [12, 20] and the row of revision 20, while the test asserts the declaration [12, 21] and the rows of revision 12 (its floor 12) and 21 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_21_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 21], the row of revision 12 says min is 12 and the row of revision 21 declares [12, 21]."
+
+# host.toml, the row of Workflow #513 B1-1a (the dry run of ApplyInstanceChange; Workflow #513 B1-1b).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_an_apply_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read"
+ruling = "Workflow #513 B1-1b (Runtime 0.12.132; the coordinator's work order on board #513: the apply of one instance added is served)"
+reason = "Renamed: the test also pinned that an apply (dry_run false) was refused unsupported_change with no record; since B1-1b an apply is served and recorded as its class records it, so that case left the test and its name."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1a::b1_1a_3_no_part_a_hash_out_of_form_and_no_reader_are_refused_before_any_read, in the host.toml row of Workflow #513 B1-1a (the dry run's own refusals before any read), and gate_513_b1_1b in the host.toml row of Workflow #513 B1-1b (the apply and its refusals)."
+
+# apps.toml, the row of Workflow #513 B1-1a (the daemon's reader of its own configuration; Workflow #513 B1-H1).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_a_handset_and_two_entries_of_one_alias_or_id_are_refused"
+ruling = "Workflow #513 B1-H1 (Runtime 0.12.134; the coordinator's rulings of 12-05: an Android handset the private binding file binds is added while the Runtime runs)"
+reason = "Renamed: the name said a handset's entry added is refused, while since B1-H1 only an iOS handset's is (an Android handset's is its add); the test now adds an iOS handset, whose refusal is unsupported_change naming it, beside the two duplicates as before."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused, in the apps.toml row of Workflow #513 B1-1a; the Android handset's add is in the apps.toml row of Workflow #513 B1-H1."
+
+# apps.toml, the row of Workflow #479 INST-HA (an Android handset in a device group; Workflow #437 AG-2).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_479_inst_h::instha_a4_an_android_handset_in_a_device_group_is_refused"
+ruling = "Workflow #437 AG-2 (Runtime 0.12.135; the coordinator's rulings of 12-05: an Android handset joins a device group, the refusal device_group_unsupported retired with no compatibility)"
+reason = "The behaviour it pinned is gone: the rescue module's instance add and instance device no longer refuse --device-group beside --handset android, and the word device_group_unsupported left the install_refusal vocabulary."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_437_ag2, in the apps.toml row of Workflow #437 AG-2: ag2_t1 (the first member added without a restart), ag2_t2 (a second member on the restart path), ag2_t3 (a phone bound outside the group refused before anything is written), ag2_t4 (an older check-config's refusal writes nothing) and ag2_t5 (instance device into a group and out of it)."
+
+# host.toml, row 46 (startup recovery reads bounded pages) and the row of Workflow #422 LN-4; the row of Workflow #422 LN-3 (Workflow #513 A3).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::startup_recovery_reads_bounded_pages_and_no_whole_ledger_query"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Moved: agent_sessions.rs went with the agent dispatcher, so the test moved to tests/startup_recovery.rs; the start it reads has no agent dispatcher's step and the test no longer configures one, and its bound (no whole-ledger query, no read above one recovery page) is unchanged."
+covered_by = "actingcommand-runtime-host::lib::tests::startup_recovery::startup_recovery_reads_bounded_pages_and_no_whole_ledger_query, in host.toml row 46."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::agent_dispatcher_paged_recovery_matches_the_whole_ledger_fold"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that the agent dispatcher's paged recovery equals its whole-ledger fold. The agent dispatcher, its state and its start-up recovery are retired; no start reads the agent.* records any more."
+covered_by = "None: there is no agent dispatcher state left to recover. The start's bounded reads stay covered by host.toml row 46 (tests::startup_recovery), and the agent.* records stay readable through the contract's payload tests."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::ln4_d_the_agent_maps_are_pruned_at_session_end"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that the agent dispatcher's seven maps leave an ended session behind (StartAgentSession, RecordAgentResponse). The dispatcher, its maps and the two requests are retired."
+covered_by = "None: there is no agent dispatcher state left to prune. The LN-4 row keeps the decision memory, the dispatch journal and the monitor registry (gate_422_ln4)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::agent_sessions::ln4_e_an_agent_ledger_failure_keeps_the_ledgers_failure_as_its_native_detail"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned the native detail of agent_ledger_failure, the agent dispatcher's recovery failure. The dispatcher's recovery and the code are retired."
+covered_by = "None: no start reads the agent.* records any more, so no agent_ledger_failure is emitted. A ledger read failure of the start's other recoveries keeps the ledger's own failure as before (#411 A65 R2, ledger_error_caused_by)."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_422_ln3::ln3_a_each_wake_obligation_writes_one_value_record_its_state_row_names"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; the coordinator's work order on board #513, under the owner's approach that a retirement checks each side effect first and writes no compatibility path)"
+reason = "Its feature is retired: it pinned that a timeline signal, with the agent_dispatcher section configured, wrote one agent.wake_obligation_recorded whose wake/ row names it. The agent dispatcher and its section are retired, so no signal wakes it and nothing writes a wake obligation; a ledger's earlier records stay readable."
+covered_by = "None: nothing writes a wake obligation any more. The LN-3 row keeps the decision memory's value records (gate_422_ln3) and the monitor registry's (monitor::tests)."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (the build's runtime-client range; Workflow #513 A3).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_21"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; contracts/component-interfaces.md, the runtime-client row of revision 22: the agent dispatcher's request kinds removed, declared [12, 22])"
+reason = "Renamed: the name gave the range [12, 21] the build declared at Workflow #513 B1-1a, while the test asserts [12, 22] since Workflow #513 A3 (runtime-client max 22), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_22, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 22]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_21_and_its_rows_say_so"
+ruling = "Workflow #513 A3 (Runtime 0.12.137; contracts/component-interfaces.md, the runtime-client row of revision 22: the agent dispatcher's request kinds removed, declared [12, 22])"
+reason = "Renamed: the name gave the range [12, 21] and the row of revision 21, while the test asserts the declaration [12, 22] and the rows of revision 12 (its floor 12) and 22 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_22_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 22], the row of revision 12 says min is 12 and the row of revision 22 declares [12, 22]."
+
+# host.toml, the row of #503 FACT-R (the declared ledger range; Workflow #392 RM-1).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_12"
+ruling = "Workflow #392 RM-1 (Runtime 0.12.141; the coordinator's rulings of 12-06, item 7; contracts/component-interfaces.md, the ledger row of revision 13: the optional member smoothed of a template row, declared [3, 13])"
+reason = "Renamed: the name gave the range [3, 12] the build declared at #479 IOS-RUN and #479 TPL-ALLOW, while the test asserts the declaration [3, 13] since Workflow #392 RM-1 (ledger max 13), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 13], the row of revision 11 still says [3, 11], the row of revision 12 [3, 12] and the row of revision 13 [3, 13]."
+
+# exec.toml, the rows of Workflow #463 V1, S3-6 and S2b-1: three tests that held the root check of variables as warnings of a checked root, which D1 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice) turns into a refusal; each is adapted and renamed in its row.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_reports_each_problem_at_the_package_and_lists_what_applies"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: it pinned that standard-pack check warns of variable_conflict at each declaration and checks the root with the variable listing. The check now refuses such a root, standard_pack_root_invalid with every problem in details.issues, so the name no longer says what the test asserts."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_v1::v1_check_refuses_each_problem_at_the_package (the same root, the same three problems in the same order, now as the refusal's issues), in the same exec.toml row of #463 V1."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_is_listed_on_the_declaring_pack_s_row"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: it pinned that the readiness lists the check's variable_conflict warning on the declaring packs' rows. The check now refuses the root, so the readiness carries the refusal on S7 of every pack (it names no package) and lists no warning."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_s36::s36_a_variable_that_does_not_apply_refuses_every_pack_s_root_check (the same root: the check's refusal and S7 check_refused on each row), in the same exec.toml row of #463 S3-6."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_root_check_that_warns_answers_as_the_readiness_function_with_its_own_check"
+ruling = "D1 of the coordinator's ruling of 12-08 on the Lab's gaps, second slice (Runtime 0.12.145; contracts/package-variables.md, \"Shared names and the root check\")"
+reason = "Its requirement changed on purpose: its warning of the root check was the variable two packages declare differently, which the check now refuses, so the adoption stops in root_check. No other warning of the check names a package by its control.json, so the adopted pack's own warnings against the other packages' counted have no case left in this fixture."
+covered_by = "actingcommand-resource-tooling::lib::gate_463_s2b1::s2b1_a_variable_declared_differently_refuses_the_adoption_in_the_root_check (the same adoption, refused in root_check, nothing written), in the same exec.toml row of #463 S2b-1; the readiness taken from the adoption's own check stays covered by s2b1_a_readiness_not_judged_answers_as_the_readiness_function_refuses."
+
+# host.toml, the row of Workflow #437 MAPP-2b (the lone instance's test; SWITCH-LONE).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_the_group_check_is_the_only_entry_and_a_lone_instance_never_takes_it"
+ruling = "SWITCH-LONE (Runtime 0.12.146; the coordinator's ruling of 12-08, A1 and A5; contracts/device-group.md, \"An instance alone that declares a startup package\")"
+reason = "Renamed: the name said that a lone instance never takes the switch and that the group check is its only entry, while since SWITCH-LONE a lone instance that declares a startup package takes it; the test now pins that a lone instance that declares none never takes it, its records, lease, switch time and cooldown table those of a host with the switch off."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2b_a_lone_instance_without_a_startup_package_never_takes_the_switch, in the same host.toml row (#437 MAPP-2b), with the same assertions on C, which declares no startup package, and on B; the lone instance that declares one is the SWITCH-LONE row's."
+
+# host.toml, the row of Workflow #437 MAPP-2d (its test 3; SWITCH-LONE fix round 1).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_the_startup_run_takes_what_is_left_and_too_little_fails_the_switch_at_its_step"
+ruling = "SWITCH-LONE fix round 1 (Runtime 0.12.146; the review's M1 and the coordinator's ruling on it, 12-08; contracts/device-group.md, step 3, \"The key's time\")"
+reason = "Renamed: the name said that a startup run with less than its own deadline left on the key takes what is left, while since SWITCH-LONE fix round 1 the key is renewed to the startup run's lease time before the startup run, which then has its whole own deadline; the test now pins that renewal and the second one after the startup run, and keeps its second half (a key with no more than the reserve left fails the switch at startup_package before any stop)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_mapp2b::mapp2d_a_key_short_of_the_startup_run_is_renewed_for_it_and_too_little_fails_the_switch, in the same host.toml row (#437 MAPP-2d), with the same fixture, the same 570 000 ms and 600 000 ms reads and the same assertions on the run, the failed switch, the cooldown and the ladder."
+
+# host.toml, the row of #503 PACE (its test 8 (a); SETASIDE-KEEP).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_activation_and_a_restart_clear_every_pair"
+ruling = "SETASIDE-KEEP (the coordinator's ruling of 12-10; contracts/policy-suspension.md, \"A pair whose runs keep failing\", *Released, its evidence kept*)"
+reason = "Renamed: the name said that a catalogue's activation clears every pair, while since SETASIDE-KEEP an activation keeps a pair whose task it binds as before, releases one whose task it binds otherwise (its failures in a row kept) and drops one whose task it holds no more; the test now pins those three, and keeps its second half (a restart starts with no pair)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_p8_a_an_activation_releases_only_a_pair_whose_task_it_binds_anew_and_a_restart_clears_every_pair, in the same host.toml row (#503 PACE), with the same fixture and the same restart half."
+
+# exec.toml, the row of Workflow #482 K1-L (its test 2; READ-LOUD).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_on_unresolved_takes_only_fail"
+ruling = "READ-LOUD (the coordinator's ruling L2 and its test T5; package 46; contracts/resource-readings.md, \"A list that must be read whole\")"
+reason = "Renamed: the name said that on_unresolved takes the one word fail, and the test refused warn as its other word, while since READ-LOUD the member takes fail and warn; the test now admits both and refuses other words."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_482_k1l::k1l_on_unresolved_takes_fail_or_warn, in the exec.toml row of READ-LOUD: fail, warn and null admitted beside others or not, skip and Warn InvalidValue and a number InvalidType at the member's pointer."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (the build's runtime-client range; POOL-VIEW).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_22"
+ruling = "POOL-VIEW (the coordinator's ruling P8; contracts/component-interfaces.md, the runtime-client row of revision 23: the request kind PoolView with its result, declared [12, 23])"
+reason = "Renamed: the name gave the range [12, 22] the build declared at Workflow #513 A3 with Workflow #392, while the test asserts [12, 23] since POOL-VIEW (runtime-client max 23), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_23, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 23]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_22_and_its_rows_say_so"
+ruling = "POOL-VIEW (the coordinator's ruling P8; contracts/component-interfaces.md, the runtime-client row of revision 23: the request kind PoolView with its result, declared [12, 23])"
+reason = "Renamed: the name gave the range [12, 22] and the row of revision 22, while the test asserts the declaration [12, 23] and the rows of revision 12 (its floor 12) and 23 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_23_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 23], the row of revision 12 says min is 12 and the row of revision 23 declares [12, 23]."
+
+# apps.toml, the row of WD-MT D (FOREIGN-WRITE).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_saved_standard_duplicates_are_not_inheritable"
+ruling = "FOREIGN-WRITE (the coordinator's ruling of 12-13, FW3: no vendor call redirects the standard streams any more; contracts/nemu-owned-resource-close.md, \"Vendor output\")"
+reason = "The vendor stdio session no longer duplicates the process's stdout and stderr: no call redirects them, so the saved duplicates the test read are gone. The handle the process now gives a vendor library is the vendor sink's write handle."
+covered_by = "actingcommand-device::lib::vendor_stdio::tests::wd_mt_the_vendor_sink_handle_is_not_inheritable, in the same apps.toml row (WD-MT D): the vendor sink's write handle, the one a library's load puts into both standard slots, is not inheritable."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (HOLD-WAIT, runtime-client 24).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_23"
+ruling = "HOLD-WAIT (the coordinator's ruling HW8; contracts/component-interfaces.md, the runtime-client row of revision 24: a tool's hold that asks no run to stop and PauseScheduling.drain_timeout_ms up to 3600000, declared [12, 24])"
+reason = "Renamed: the name gave the range [12, 23] the build declared at POOL-VIEW, while the test asserts [12, 24] since HOLD-WAIT (runtime-client max 24), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_24, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [12, 24]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_23_and_its_rows_say_so"
+ruling = "HOLD-WAIT (the coordinator's ruling HW8; contracts/component-interfaces.md, the runtime-client row of revision 24: a tool's hold that asks no run to stop and PauseScheduling.drain_timeout_ms up to 3600000, declared [12, 24])"
+reason = "Renamed: the name gave the range [12, 23] and the row of revision 23, while the test asserts the declaration [12, 24] and the rows of revision 12 (its floor 12) and 24 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 24], the row of revision 12 says min is 12 and the row of revision 24 declares [12, 24]."

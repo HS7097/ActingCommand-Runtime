@@ -803,6 +803,30 @@
       "description": "A post-admission OCR field declaration has no scheduling outcome declaration (the message of a package_invalid refusal).",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "package_template_variant_invalid": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "pack-containment",
+      "layer": "kernel",
+      "uncertain": false,
+      "values": {
+        "template_variant_problem": "required",
+        "path": "required",
+        "template_variant": "optional",
+        "package_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.138",
+      "description": "Workflow #392 DA-V (contracts/package-reference.md \"Template variants\"; the coordinator's rulings of 12-06): the package carries template variants, files below its resource root's template_variants/<name>/, and one of them breaks a rule of variants, so the package is not admitted, whichever instance it is prepared for and whether or not that instance names the variant. template_variant_problem says which rule: name_invalid (the directory is no variant name), shadows_nothing (the path below it is no template of the package) or size_differs (the image is not its template's size); path is the file's path inside the package, template_variant the directory's name when it is one the key table takes, package_id the package's when its control declares one. The files are checked in path order and the first that breaks a rule is the one named. A variant image that keeps these rules and breaks a rule of the template admission that reads pixels (a mask, the flat-field floor, scales) is refused with that rule's own code, as its template would be. A package without template_variants/ is admitted as before.",
+      "common_causes": "A variant directory named with capitals or a dot, a variant image left behind after its template was renamed or removed, or an image cut from a device frame at another size than the template.",
+      "handling": "Rename the directory, remove or move the image to the template's own path below its variant, or cut it again from a frame brought to the package's base with the template's own box, then prepare the package again."
     }
   }
 }

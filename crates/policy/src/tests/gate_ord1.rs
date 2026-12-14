@@ -642,6 +642,7 @@ fn ord1b_t9_a_waiting_members_fact_refresh_takes_the_default() {
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }];
         let evaluation = world.round().0;
         assert_eq!(dispatched(&evaluation), [(A1, A)], "{default_ms:?}");
@@ -1080,6 +1081,7 @@ fn earlier_run(task_id: &str, alias: &str) -> TaskRuntimeSnapshot {
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -1099,6 +1101,7 @@ fn lead_state() -> TaskRuntimeSnapshot {
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -1469,6 +1472,7 @@ fn compose(
             root: &root,
             maintenance: &maintenance,
             irreversible: &irreversible,
+            catalog: None,
         },
     )]);
     let instances = BTreeMap::from([(

@@ -10,6 +10,40 @@
 //   UI's v0.12.0 and v0.12.1 declare) and [4, 4];
 // - a console whose `max` is 2 does not: the existing refusal, the failed `ui_meets_next` row
 //   naming both sides with their source and range, the only failed edge.
+// Workflow #437 G1 fix round 2 (register §1.433, 0.12.67) raises `max` to 10 and keeps the floor:
+// a console that speaks at most 9 ([3, 9], the revision before) still meets this build's [3, 10].
+// Workflow #463 S3-8 (register §1.444, 0.12.68) raises `max` to 11 and keeps the floor: a console
+// that speaks at most 10 ([3, 10], the revision before) still meets this build's [3, 11]. #480
+// PG-2c (register §1.472, 0.12.73) raises `max` to 12 and keeps the floor: the console of today,
+// pinned to v0.12.71 ([3, 11]), still meets this build's [3, 12]. #480 PG-2e (register §1.485,
+// 0.12.75) raises the floor this file is about to 12: the Runtime answers the instance pause's
+// `pause_mode` and `in_the_way`, which a reader below 12 refuses, so [12, 12]; a console that reads
+// 12 pairs, one whose `max` is below 12 fails `ui_meets_next` alone (the second test, renamed; fix
+// round 1 renamed the first for the range it asserts). #479 F-3b fix round 1 (register §1.487,
+// 0.12.75) raises `max` to 13 and keeps the floor: [12, 13]; the first test, renamed for the range
+// it asserts, and the second's refused row, whose R* is that range. Workflow #489 AVAIL-1 (register
+// §1.493, 0.12.76) raises `max` to 14 and keeps the floor: [12, 14]; the first test, renamed for
+// the range it asserts, and the second's refused row, whose R* is that range. Workflow #455 RR4b-1
+// (register §1.557, 0.12.104) raises `max` to 15 and keeps the floor: [12, 15]; the first test,
+// renamed for the range it asserts, and the second's refused row, whose R* is that range. Workflow
+// #455 RR4b-2 with #503 FACT-P (register §1.562 and §1.563, 0.12.105) raises `max` to 16 and keeps the floor: [12, 16]; the
+// first test, renamed for the range it asserts, and the second's refused row, whose R* is that
+// range. Workflow #482 T (0.12.110) raises `max` to 17 and keeps the floor: [12, 17]; the first
+// test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #511 HOSTDESK-1 (0.12.114) raises `max` to 18 and keeps the floor: [12, 18]; the first
+// test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// #479 PERSON fix round 1 (0.12.116) raises `max` to 19 and keeps the floor: [12, 19]; the first
+// test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #512 (0.12.130) raises `max` to 20 and keeps the floor: [12, 20]; the first test,
+// renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #513 B1-1a (0.12.131) raises `max` to 21 and keeps the floor: [12, 21]; the first
+// test, renamed for the range it asserts, and the second's refused row, whose R* is that range.
+// Workflow #513 A3 with Workflow #392 (0.12.137) raises `max` to 22 and keeps the floor: [12, 22];
+// the first test, renamed for the range it asserts, and the second's refused row, whose R* is that
+// range. POOL-VIEW raises `max` to 23 and keeps the floor: [12, 23]; the first test, renamed for
+// the range it asserts, and the second's refused row, whose R* is that range. HOLD-WAIT raises
+// `max` to 24 and keeps the floor: [12, 24]; the first test, renamed for the range it asserts, and
+// the second's refused row, whose R* is that range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -48,28 +82,40 @@ fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn r0b_the_build_declares_runtime_client_three_to_four() {
+fn r0b_the_build_declares_runtime_client_12_to_24() {
     // Workflow #432 AGT-1b (register §1.246) raises `max` to 5, #407 PERF-READ (§1.280) to 6,
-    // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8 and #463 V3 (§1.383) to 9; the
-    // floor this test is about stays.
-    assert_eq!(own_speaks().get("runtime-client"), Some(&[3, 9]));
+    // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8, #463 V3 (§1.383) to 9, #437
+    // G1 fix round 2 (§1.433) to 10, #463 S3-8 (§1.444) to 11, #480 PG-2c (§1.472) to 12,
+    // #479 F-3b fix round 1 (§1.487) to 13, Workflow #489 AVAIL-1 (§1.493) to 14, Workflow
+    // #455 RR4b-1 (§1.557) to 15, Workflow #455 RR4b-2 with #503 FACT-P (§1.562, §1.563) to 16,
+    // Workflow #482 T to 17, Workflow #511 HOSTDESK-1 to 18, #479 PERSON fix round 1 to 19 and
+    // Workflow #512 to 20, then Workflow #513 B1-1a to 21, Workflow #513 A3 with Workflow #392
+    // to 22, POOL-VIEW to 23 and HOLD-WAIT to 24; the floor this test is about stayed at 3 until
+    // #480 PG-2e (§1.485) raised it to 12.
+    assert_eq!(own_speaks().get("runtime-client"), Some(&[12, 24]));
 }
 
 #[test]
-fn r0b_a_console_at_three_or_four_pairs_and_one_whose_max_is_two_is_refused() {
-    for range in [[3, 3], [3, 4], [4, 4]] {
+fn r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused() {
+    // #480 PG-2e: a console that reads revision 12 pairs ([3, 12], the console pinned to v0.12.73
+    // or later, and [12, 12]); one whose `max` is below the floor ([3, 11], the console pinned to
+    // v0.12.71, and [2, 2], the one R-0b refused) fails `ui_meets_next`, the only failed edge.
+    for range in [[3, 12], [12, 12]] {
         let edges = edges_with(range);
         assert!(
             failed(&edges).is_empty(),
             "a console at {range:?}: {edges:?}"
         );
     }
-    let refused = edges_with([2, 2]);
-    assert_eq!(
-        failed(&refused),
-        [("runtime-client", "ui_meets_next")],
-        "{refused:?}"
-    );
+    for range in [[3, 11], [2, 2]] {
+        let refused = edges_with(range);
+        assert_eq!(
+            failed(&refused),
+            [("runtime-client", "ui_meets_next")],
+            "a console at {range:?}: {refused:?}"
+        );
+    }
+    let refused = edges_with([3, 11]);
     let row = refused
         .iter()
         .find(|edge| edge.interface == "runtime-client" && edge.check == "ui_meets_next")
@@ -81,8 +127,8 @@ fn r0b_a_console_at_three_or_four_pairs_and_one_whose_max_is_two_is_refused() {
             "check": "ui_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "U*", "source": "manifest", "range": [2, 2]},
-                {"party": "R*", "source": "manifest", "range": [3, 9]},
+                {"party": "U*", "source": "manifest", "range": [3, 11]},
+                {"party": "R*", "source": "manifest", "range": [12, 24]},
             ],
         })
     );

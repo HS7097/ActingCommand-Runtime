@@ -8,22 +8,28 @@
 //!   standard pack the host's scheduler workbench builds it ([`VariableTable::of_roots`]) from the
 //!   judgement of each game root it read ([`RootVariableJudgement`]): the contract crate's
 //!   [`judge_root_variables`] over every package of the registry, held ones included, against the
-//!   root's `goals.json` as its reader read it, with [`IrreversiblePackages`] of what every
-//!   package provides and what its remedies list; it is built again at each check of the
+//!   root's `goals.json` as its reader read it (Workflow #455 G-SLx, register §1.501: no longer
+//!   with the root's judgement of irreversibility); it is built again at each check of the
 //!   workbench. Fix round 2: a game whose root no check judges now (its root failed its check or
 //!   its composition is refused) reads every variable at its default with `root_unchecked`, and a
 //!   dispatched package the workbench could not read is named ([`VariablePlan::unread`]). Without
 //!   a composed standard pack the host's remedy table builds it once per table
 //!   ([`VariableTable::build`]), as before: the catalog's bound packages, with each game's root
 //!   judged once over the packages the table read for the tasks of that game's instances (a
-//!   package the table could not read counts as unreadable). Each variable's declaration sha256 is
-//!   computed when the table is built.
+//!   package the table could not read declares nothing the judgement reads). Each variable's
+//!   declaration sha256 is computed when the table is built.
 //! - **The resolution** ([`plan_variable_values`]): per (task, instance) pair whose package
 //!   declares variables, per variable: the application's entry row of the variable's name in its
 //!   `session.resource_targets` v3 record, as the evaluation's facts hold it, judged at use by
 //!   [`resolve_variable`] (fix round 2: public, the one function a view calls too); else the
 //!   package default. A variable the root's judgement keeps from applying is handed no value from
-//!   outside. There is no third source: nothing here computes or rewrites a value.
+//!   outside. Nothing here computes or rewrites a value. Workflow #500 SV-2 (register §1.511): a
+//!   third source, `rule`: a variable the pair's task carries a value for (its `variables`, a
+//!   `schedule.json` rule's) is handed that value; a pair whose task carries a value the
+//!   application holds another value for is held back by the host ([`VariablePlan::excluded_by`]),
+//!   and (fix round 1) so is one whose value the package's declaration in force no longer takes
+//!   ([`VariablePlan::rule_value_refused`]). A variable the task carries no value for resolves as
+//!   before.
 //! - **The record** ([`RemedyPlan::with_variable_values`]): the pair's
 //!   `policy_dispatch_parameters` gains `variable_values`, one record per variable of the
 //!   package, which the evaluator attaches to a selected dispatch only. A pair whose package
@@ -39,15 +45,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use actingcommand_contract::outcome::{ENVELOPE_BODY_BUDGET, Outcome, Record};
 use actingcommand_contract::{
-    DeclaredCapabilities, IrreversiblePackages, MAX_VARIABLE_VALUE_JSON_BYTES, PackageVariable,
-    RootGoalDocument, RootPackageVariables, RootVariableVerdict, RootVariablesJudged,
-    RuntimeChannel, VariableProblem, VariableSource, judge_root_variables, variable_value_json,
+    MAX_VARIABLE_VALUE_JSON_BYTES, PackageVariable, RootGoalDocument, RootPackageVariables,
+    RootVariableVerdict, RootVariablesJudged, RuntimeChannel, VariableProblem, VariableSource,
+    judge_root_variables, variable_value_json,
 };
 use sha2::{Digest, Sha256};
 
 use crate::codes::PolicyCode;
 use crate::evaluator::scope_matches_instance;
-use crate::resource_targets::{StoredEntry, set_channel, stored_v3_entries};
+use crate::resource_targets::{StoredEntry, goal_entry_value_fits, set_channel, stored_v3_entries};
 use crate::{
     CompiledCatalog, DecisionReason, EvaluationFacts, RemedyPlan, STANDARD_PACK_PROCEDURE_PREFIX,
     TaskSpec,
@@ -74,8 +80,6 @@ pub struct VariablePackage {
     pub variables: Vec<PackageVariable>,
     /// The fact keys its designated effects read their caps from.
     pub cap_fact_keys: Vec<String>,
-    /// What it provides and what its remedies list, for the rule of irreversibility.
-    pub capabilities: DeclaredCapabilities,
 }
 
 /// One variable as the table holds it: its declaration and (fix round 1) that declaration's
@@ -235,11 +239,10 @@ impl VariableTable {
     /// (in catalog order): per task whose package declares variables, its package and variables;
     /// per game any task covers, the judgement of the packages read for that game's tasks (each
     /// package once, in catalog order), with no `goals.json` (fix round 2: the contract crate's
-    /// [`judge_root_variables`] with [`RootGoalDocument::Absent`]) and with
-    /// [`IrreversiblePackages`] of every such package, a task whose package could not be read
-    /// counting as an unreadable package of the game: one word per name that does not apply (fix
-    /// round 1: `package_unreadable` where only an unreadable package makes the root count a
-    /// package irreversible).
+    /// [`judge_root_variables`] with [`RootGoalDocument::Absent`]): one word per name that does
+    /// not apply. A task whose package could not be read adds nothing to its game's judgement
+    /// (Workflow #455 G-SLx, register §1.501: until 0.12.77 it counted as an unreadable package of
+    /// the game, which kept every name of the game from applying, `package_unreadable`).
     pub fn build(tasks: &[VariableTableTask]) -> Self {
         let games = tasks
             .iter()
@@ -248,34 +251,23 @@ impl VariableTable {
         let mut judged = BTreeMap::new();
         for game in games {
             let mut root = Vec::<RootPackageVariables>::new();
-            let mut declared = BTreeMap::<String, Option<DeclaredCapabilities>>::new();
+            let mut read = BTreeSet::<&str>::new();
             for task in tasks.iter().filter(|task| task.games.contains(game)) {
-                match &task.package {
-                    Some(package) => {
-                        if declared.contains_key(&package.package_id) {
-                            continue;
-                        }
-                        declared.insert(
-                            package.package_id.clone(),
-                            Some(package.capabilities.clone()),
-                        );
-                        root.push(RootPackageVariables {
-                            package_id: package.package_id.clone(),
-                            variables: package.variables.clone(),
-                            cap_fact_keys: package.cap_fact_keys.clone(),
-                        });
-                    }
-                    // A package the table could not read leaves every capability of the game
-                    // unknown: the safe side of the one rule.
-                    None => {
-                        declared.insert(format!("unread:{}", task.task_id), None);
-                    }
+                let Some(package) = &task.package else {
+                    continue;
+                };
+                if !read.insert(package.package_id.as_str()) {
+                    continue;
                 }
+                root.push(RootPackageVariables {
+                    package_id: package.package_id.clone(),
+                    variables: package.variables.clone(),
+                    cap_fact_keys: package.cap_fact_keys.clone(),
+                });
             }
-            let irreversible = IrreversiblePackages::new(declared);
             judged.insert(
                 game.to_owned(),
-                judge_root_variables(&root, RootGoalDocument::Absent, &irreversible).not_applying(),
+                judge_root_variables(&root, RootGoalDocument::Absent).not_applying(),
             );
         }
         let tasks = tasks
@@ -448,11 +440,13 @@ pub struct ResolvedVariable {
 
 impl ResolvedVariable {
     /// Fix round 1: why a value set on the application was not applied, the run reading the
-    /// default; `None` when it was applied, whole or in part, or none is set.
+    /// default; `None` when it was applied, whole or in part, or none is set. Workflow #500 SV-2:
+    /// `None` for a rule's value, which the run reads whatever is set (a set value that differs
+    /// holds the rule's candidate back instead).
     pub fn not_applied(&self) -> Option<VariableProblem> {
         match self.source {
             VariableSource::Default => self.problem,
-            VariableSource::Set => None,
+            VariableSource::Set | VariableSource::Rule => None,
         }
     }
 }
@@ -470,11 +464,52 @@ pub struct NotAppliedValue {
     pub problem: VariableProblem,
 }
 
+/// Workflow #455 TK-1 (register §1.532; `contracts/package-variables.md`, "A variable a rule
+/// gives"): a variable only a rule gives (`given_by: "rule"`) that the declaration in force of the
+/// pair's package declares and the pair's task carries no value for: a package changed since the
+/// generation in force was composed. The task's candidate is held back; nothing is handed to a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingRuleValue {
+    pub package_id: String,
+    pub variable_name: String,
+}
+
 /// The variables of one (task, instance) pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PairVariables {
+    /// What a dispatch of the pair hands its run, in declaration order (Workflow #500 SV-2: the
+    /// rule's value, source `rule`, of a variable its task carries one for).
     values: Vec<ResolvedVariable>,
+    /// Workflow #500 SV-2: each variable resolved from the value set on the application and the
+    /// package default alone, in declaration order, whether or not its task carries a value.
+    resolved: Vec<ResolvedVariable>,
     not_applied: Vec<NotAppliedValue>,
+    /// Workflow #500 SV-2: the variables the pair's task carries a value for, by name.
+    carried: BTreeSet<String>,
+    /// Workflow #500 SV-2: the first variable, in declaration order, the pair's task carries a
+    /// value for while the application holds another value for it.
+    excluded_by: Option<String>,
+    /// Workflow #500 SV-2 fix round 1: the first variable, in declaration order, the pair's task
+    /// carries a value for that the package's declaration in force does not take.
+    refused: Option<RefusedRuleValue>,
+    /// Workflow #455 TK-1: the first variable, in declaration order, that only a rule gives and
+    /// that the pair's task carries no value for.
+    missing: Option<MissingRuleValue>,
+}
+
+/// Workflow #500 SV-2 fix round 1 (register §1.511; `contracts/package-variables.md`, "Carried by
+/// the rule"): a value a task carries for a variable of its package that the package's
+/// declaration in force (the table's) does not take, by the composer's own judgement
+/// ([`judge_rule_variable_value`]): a package replaced since the generation in force was
+/// composed. The task's candidate is held back; nothing is handed to a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedRuleValue {
+    pub package_id: String,
+    pub variable_name: String,
+    /// The judgement's word; `None` when the declaration takes the value and only the goal store
+    /// would not keep its text, which no compiled task carries (the compiler holds a task's value
+    /// to 1024 bytes).
+    pub problem: Option<VariableProblem>,
 }
 
 /// The variable values of one evaluation, per (task, instance) pair whose package declares
@@ -492,11 +527,71 @@ impl VariablePlan {
     }
 
     /// The values a dispatch of `task_id` on `instance_id` hands its run, in declaration order;
-    /// `None` when its package declares no variable.
+    /// `None` when its package declares no variable. Workflow #500 SV-2: a variable the task
+    /// carries a value for is handed that value, source `rule`.
     pub fn values(&self, task_id: &str, instance_id: &str) -> Option<&[ResolvedVariable]> {
         self.pairs
             .get(&(task_id.to_owned(), instance_id.to_owned()))
             .map(|pair| pair.values.as_slice())
+    }
+
+    /// Workflow #500 SV-2 (`contracts/package-variables.md`, "Reading and setting a value by
+    /// name"): each variable of the package of `task_id` resolved on `instance_id` from the value
+    /// set on the application and the package default alone, in declaration order, whether or not
+    /// the task carries a value for it: what the goal page shows of the application's own value.
+    /// `None` when its package declares no variable.
+    pub fn resolutions(&self, task_id: &str, instance_id: &str) -> Option<&[ResolvedVariable]> {
+        self.pairs
+            .get(&(task_id.to_owned(), instance_id.to_owned()))
+            .map(|pair| pair.resolved.as_slice())
+    }
+
+    /// Workflow #500 SV-2 (`contracts/package-variables.md`, "A value set on the application
+    /// decides which rules run"): the first variable, in declaration order, that the task
+    /// `task_id` carries a value for while `instance_id` holds another value set for it: the
+    /// task's candidate there is held back. `None` when no such variable is.
+    pub fn excluded_by(&self, task_id: &str, instance_id: &str) -> Option<&str> {
+        self.pairs
+            .get(&(task_id.to_owned(), instance_id.to_owned()))
+            .and_then(|pair| pair.excluded_by.as_deref())
+    }
+
+    /// Workflow #500 SV-2 fix round 1 (`contracts/package-variables.md`, "Carried by the rule"):
+    /// the first variable, in declaration order, that the task `task_id` carries a value for which
+    /// its package's declaration in force does not take: the task's candidate on `instance_id` is
+    /// held back. `None` when every value it carries is taken.
+    pub fn rule_value_refused(
+        &self,
+        task_id: &str,
+        instance_id: &str,
+    ) -> Option<&RefusedRuleValue> {
+        self.pairs
+            .get(&(task_id.to_owned(), instance_id.to_owned()))
+            .and_then(|pair| pair.refused.as_ref())
+    }
+
+    /// Workflow #455 TK-1 (`contracts/package-variables.md`, "A variable a rule gives"): the first
+    /// variable, in declaration order, that the declaration in force of the package of `task_id`
+    /// says only a rule gives and that the task carries no value for: the task's candidate on
+    /// `instance_id` is held back. `None` when the task carries every such value.
+    pub fn rule_value_missing(
+        &self,
+        task_id: &str,
+        instance_id: &str,
+    ) -> Option<&MissingRuleValue> {
+        self.pairs
+            .get(&(task_id.to_owned(), instance_id.to_owned()))
+            .and_then(|pair| pair.missing.as_ref())
+    }
+
+    /// Workflow #500 SV-2: the names of the variables that a task of a pair of `instance_id`
+    /// carries a value for.
+    pub fn carried(&self, instance_id: &str) -> BTreeSet<&str> {
+        self.pairs
+            .iter()
+            .filter(|((_, instance), _)| instance.as_str() == instance_id)
+            .flat_map(|(_, pair)| pair.carried.iter().map(String::as_str))
+            .collect()
     }
 
     /// The values set on `instance_id` that a dispatch of `task_id` there does not hand its run.
@@ -521,7 +616,15 @@ impl VariablePlan {
 /// the instance's entry row of its name (its v3 record's, [`stored_v3_entries`]) and the word
 /// that keeps it from applying in the instance's game ([`VariableTable::root_word`]). A value not
 /// applied is also one [`NotAppliedValue`] of the pair. Fix round 2: a pair whose package the
-/// workbench could not read is [`VariablePlan::unread`] instead.
+/// workbench could not read is [`VariablePlan::unread`] instead. Workflow #500 SV-2 (register
+/// §1.511): a variable the task carries a value for (its `variables`) is handed that value, source
+/// `rule`, with who set the application's value when it holds one and no word, and is no value not
+/// applied; when the application holds a value for it that is not the task's, the pair is held
+/// back by that variable ([`VariablePlan::excluded_by`]), the first in declaration order. A name
+/// the task carries that its package does not declare is not read. Fix round 1: each value the
+/// task carries is judged by the composer's judgement ([`judge_rule_variable_value`]) under the
+/// declaration the table holds now; the first one it refuses holds the pair back
+/// ([`VariablePlan::rule_value_refused`]).
 pub fn plan_variable_values(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
@@ -563,23 +666,82 @@ pub(crate) fn plan_with_entries(
             let stored = entries.get_or_insert_with(|| entries_of(instance.instance_id.as_str()));
             let mut variables = PairVariables {
                 values: Vec::with_capacity(declared.variables.len()),
+                resolved: Vec::with_capacity(declared.variables.len()),
                 not_applied: Vec::new(),
+                carried: BTreeSet::new(),
+                excluded_by: None,
+                refused: None,
+                missing: None,
             };
             for declared_variable in &declared.variables {
                 let variable = &declared_variable.variable;
                 let root = table.root_word(&instance.game_id, &variable.name);
                 let entry = stored.get(&variable.name);
+                // Workflow #455 TK-1: `None` for a variable only a rule gives, of which no stored
+                // value is read and which has no default: the rule's value is its one source.
                 let resolved = resolve_variable(variable, entry, root);
-                if let (Some(problem), Some(entry)) = (resolved.not_applied(), entry) {
-                    variables.not_applied.push(NotAppliedValue {
-                        package_id: declared.package_id.clone(),
-                        variable_name: variable.name.clone(),
-                        declaration_sha256: declared_variable.declaration_sha256.clone(),
-                        value_sha256: value_sha256(&entry.value),
-                        problem,
-                    });
+                // Workflow #500 SV-2: the value the task's rule carries for the variable, if any.
+                match (
+                    task.variables
+                        .as_ref()
+                        .and_then(|rule_values| rule_values.get(&variable.name)),
+                    resolved,
+                ) {
+                    (Some(rule_value), resolved) => {
+                        // Workflow #455 TK-1: a stored value decides nothing of a variable only a
+                        // rule gives: no stored value is read for it.
+                        if variables.excluded_by.is_none()
+                            && !variable.rule_given()
+                            && entry.is_some_and(|held| held.value != *rule_value)
+                        {
+                            variables.excluded_by = Some(variable.name.clone());
+                        }
+                        // Fix round 1: judged against the declaration in force, as the composer
+                        // judged it against the one it read: a package replaced since keeps its
+                        // rule from running rather than its run reading the default unsaid.
+                        if variables.refused.is_none()
+                            && let Err(problem) = judge_rule_variable_value(variable, rule_value)
+                        {
+                            variables.refused = Some(RefusedRuleValue {
+                                package_id: declared.package_id.clone(),
+                                variable_name: variable.name.clone(),
+                                problem,
+                            });
+                        }
+                        variables.carried.insert(variable.name.clone());
+                        variables.values.push(ResolvedVariable {
+                            variable_name: variable.name.clone(),
+                            value: rule_value.clone(),
+                            source: VariableSource::Rule,
+                            set_by: resolved.as_ref().and_then(|resolved| resolved.set_by),
+                            problem: None,
+                        });
+                        variables.resolved.extend(resolved);
+                    }
+                    (None, Some(resolved)) => {
+                        if let (Some(problem), Some(entry)) = (resolved.not_applied(), entry) {
+                            variables.not_applied.push(NotAppliedValue {
+                                package_id: declared.package_id.clone(),
+                                variable_name: variable.name.clone(),
+                                declaration_sha256: declared_variable.declaration_sha256.clone(),
+                                value_sha256: value_sha256(&entry.value),
+                                problem,
+                            });
+                        }
+                        variables.values.push(resolved.clone());
+                        variables.resolved.push(resolved);
+                    }
+                    // Workflow #455 TK-1: a variable only a rule gives that the task's rule
+                    // carries no value for: nothing is handed, and the pair is held back.
+                    (None, None) => {
+                        if variables.missing.is_none() {
+                            variables.missing = Some(MissingRuleValue {
+                                package_id: declared.package_id.clone(),
+                                variable_name: variable.name.clone(),
+                            });
+                        }
+                    }
                 }
-                variables.values.push(resolved);
             }
             plan.pairs.insert(pair, variables);
         }
@@ -613,21 +775,32 @@ fn text_sha256(text: &str) -> String {
 ///   judgement's word.
 ///
 /// A record that holds a value names who set it, applied or not.
+///
+/// Workflow #455 TK-1 (register §1.532; `contracts/package-variables.md`, "A variable a rule
+/// gives"): `None` for a variable only a rule gives (`given_by: "rule"`), which has no default and
+/// of which no stored value is read, whatever `entry` and `root` say: its one source is the
+/// dispatched task's rule (or the value a run nobody dispatched is given), which each caller
+/// reads itself.
 pub fn resolve_variable(
     variable: &PackageVariable,
     entry: Option<&StoredEntry>,
     root: Option<VariableProblem>,
-) -> ResolvedVariable {
+) -> Option<ResolvedVariable> {
+    if variable.rule_given() {
+        return None;
+    }
+    // Every variable a person may set has a default (the reader requires one).
+    let default_value = variable.default_value()?;
     let set_by = entry.and_then(|entry| entry.set_by);
     let default = |problem| ResolvedVariable {
         variable_name: variable.name.clone(),
-        value: variable.default_value(),
+        value: default_value.clone(),
         source: VariableSource::Default,
         set_by,
         problem,
     };
     let Some(entry) = entry else {
-        return default(None);
+        return Some(default(None));
     };
     let judged = match (root, entry.set_by) {
         (Some(problem), _) => Err(problem),
@@ -636,7 +809,7 @@ pub fn resolve_variable(
         (None, None) => Err(VariableProblem::EntryUnreadable),
         (None, Some(_)) => variable.judge(&entry.value),
     };
-    match judged {
+    Some(match judged {
         Ok(value) => {
             // Fix round 1: an `ordered` value applied in part is marked; it was applied.
             let problem = variable
@@ -651,7 +824,30 @@ pub fn resolve_variable(
             }
         }
         Err(problem) => default(Some(problem)),
+    })
+}
+
+/// Workflow #500 SV-2 (register §1.511; `contracts/standard-pack-schedule.md`, "A rule's variable
+/// values"): whether `variable`'s declaration takes `value`, a value a rule of `schedule.json`
+/// carries for it, by the check a value set on the application passes (`EditGoal`'s, and a direct
+/// run's values'): the judgement [`resolve_variable`] gives a stored entry whose setter is known,
+/// with no word of the root, takes it whole (the contract crate's one judgement,
+/// `PackageVariable::judge`; an `ordered` value it would take only in part is `keys_left_out`),
+/// and the goal store keeps its text ([`goal_entry_value_fits`], `value_too_large`). `Ok` when it
+/// is taken; `Err` with the judgement's word, else (fix round 1: the judgement first, so every
+/// value the declaration refuses has its word) with `None` when only the store would not keep its
+/// text. The composer calls it, and (fix round 1) so does a dispatch, under the declaration in
+/// force ([`VariablePlan::rule_value_refused`]).
+pub fn judge_rule_variable_value(
+    variable: &PackageVariable,
+    value: &serde_json::Value,
+) -> Result<(), Option<VariableProblem>> {
+    // Workflow #455 TK-1: the contract crate's one check of a value taken whole.
+    variable.takes_whole(value).map_err(Some)?;
+    if goal_entry_value_fits(value).is_err() {
+        return Err(None);
     }
+    Ok(())
 }
 
 /// The `variable_values` record of one value: its name, its source, `value_json` when its text

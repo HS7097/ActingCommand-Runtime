@@ -77,6 +77,9 @@ launcher `actingwatch.exe` (see "Runtime watchdog"), the Lab's MCP server
 manifest binds all eleven payload files (paths use `/`); the first MCP entry
 `actingcommand-mcp-entry.exe` is no file of it from v0.12.64 (Workflow #434 LAB-7). The OCR engine is linked
 into `actingcommand-actingd.exe`, so no vision provider DLL ships (Workflow #360).
+Since 0.12.111 the root also holds `acib.exe`, the iOS device bridge the Runtime
+and the Lab run as `<install root>\tools\acib.exe`, and its third-party notices
+`acib-third-party-notices.md`, both in the manifest.
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold

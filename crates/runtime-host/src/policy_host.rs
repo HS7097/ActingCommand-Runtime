@@ -10,6 +10,8 @@ pub(crate) use blackout::{
 };
 mod catalog_preview;
 pub(crate) mod clock_slot;
+#[cfg(test)]
+pub(crate) use catalog_preview::PREVIEW_BETWEEN_READS_FOR_TEST;
 pub use catalog_preview::{
     CatalogPreview, CatalogPreviewPhases, CatalogPreviewRequest, preview_policy_catalog_transition,
 };
@@ -46,7 +48,7 @@ use actingcommand_contract::{
     IssuedCorrelationId, IssuedRunId, IssuedTaskId, LeaseId, LeaseToken, OwnerEpoch,
     PerformanceContext, PolicyAdmissionRecord, PolicyConditionSettlement,
     PolicyDetectionBudgetRecord, PolicyDispatchEventData, PolicyExecutionEventData,
-    PolicyExecutionOutcome, PolicyJournalDispatchRecord, PolicyPayload,
+    PolicyExecutionOutcome, PolicyFailureDisposition, PolicyJournalDispatchRecord, PolicyPayload,
     PolicyPlanningSignalEventData, PolicyPlanningSignalKind, PolicyRandomDelay, PolicyReasonRecord,
     ProjectDecisionPageRequest, RequestId, RunId, RuntimeErrorCode, RuntimeRequest, TaskId,
 };
@@ -57,11 +59,11 @@ use actingcommand_policy::{
     DetectionSuggestion, DispatchIntent, DispatchPrerequisites, EligibilityState, EvaluationFacts,
     EvaluationResources, EvaluationTime, FACT_REFRESH_TASK_ID, FactRefreshInputs,
     FactRefreshReader, InstanceSnapshot, KeptEpisode, MAX_EVALUATION_INSTANCES,
-    MAX_TASK_FAILURE_STREAK, MAX_TASK_LAST_DURATION_MS, NoProgressMemory, PolicyEvaluation,
-    REMEDY_JOURNAL_MAX_RUNS, RemedyInputs, RemedyJournal, RemedyPlan, RemedyRun, RemedySettlement,
-    RunSlots, SchedulingDecisionState, ScopeSelector, TaskDecision, TaskRuntimeSnapshot,
-    TaskTerminalState, activity_window_at, compile_catalog, evaluate_with_device_groups,
-    instance_valued_pool_ids, plan_remedies,
+    MAX_TASK_FAILURE_STREAK, MAX_TASK_LAST_DURATION_MS, NoProgressMemory, OutcomeKeyReference,
+    PolicyEvaluation, REMEDY_JOURNAL_MAX_RUNS, RemedyInputs, RemedyJournal, RemedyPlan, RemedyRun,
+    RemedySettlement, RunSlots, SchedulingDecisionState, ScopeSelector, TaskDecision,
+    TaskRuntimeSnapshot, TaskTerminalState, activity_window_at, compile_catalog,
+    evaluate_with_goal_needs, instance_valued_pool_ids, plan_remedies,
 };
 use actingcommand_runtime_state::{PlanningQuotaUsage as DetectionQuotaUsage, RuntimeStateStore};
 use serde::{Deserialize, Serialize};
@@ -78,7 +80,9 @@ const CATALOG_STATE_SCHEMA: &str = "actingcommand.catalog-state.v1";
 const LEGACY_CATALOG_POINTER_SCHEMA: &str = "actingcommand.catalog-pointer-file.v1";
 const ACTIVE_POINTER_FILE: &str = "active.json";
 const ACTIVE_POINTER_STATE_KEY: &str = "policy.catalog.active";
-const GENERATIONS_DIR: &str = "generations";
+// Workflow #453 S5b fix round 1: the layout of the catalog store is the contract crate's, which the
+// rescue module's check after a placement reads by too.
+const GENERATIONS_DIR: &str = actingcommand_contract::CATALOG_GENERATIONS_DIRECTORY;
 const MAX_POINTER_BYTES: usize = 16 * 1024;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 // Published generations are immutable, so verified compiled catalogs are memoised by hash.
@@ -86,7 +90,11 @@ const MAX_CATALOG_MEMO_GENERATIONS: usize = 8;
 /// ROUT-L RL-1b (frozen model v1.0 §3.3): a composed generation's directory holds each game's
 /// `schedule.json` as composed under `fragments/`, and the composition record.
 const FRAGMENTS_DIR: &str = "fragments";
-const COMPOSITION_RECORD_FILE: &str = "standard-packs.json";
+/// Workflow #477 CV-2 (register §1.508): a composed generation's directory of the
+/// `pack-catalog.json` each switched `schedule.json` (one that names `catalog_business`) was
+/// composed with, `<game>.json`, so that its game keeps its last good rules with them.
+const FRAGMENT_CATALOGS_DIR: &str = "fragment-catalogs";
+const COMPOSITION_RECORD_FILE: &str = actingcommand_contract::STANDARD_PACK_COMPOSITION_RECORD_FILE;
 const DEFAULT_DEBOUNCE_MS: u64 = 250;
 const DEFAULT_COOLDOWN_MS: u64 = 1_000;
 const DEFAULT_RECONCILIATION_INTERVAL_MS: u64 = 60_000;
@@ -191,7 +199,13 @@ pub enum PolicyTrigger {
     CatalogChanged,
     Reconciliation,
     Recovery,
-    ClockObserved { previous_unix_ms: u64 },
+    /// The policy driver looked at the clock: a time it waited for came, or (`jumped`) the wall
+    /// clock disagreed with the monotonic clock by more than `clock_jump_threshold_ms`, or went
+    /// backwards. #503 CYC-1 (register §1.526, ruling 3): the driver judges the jump with both
+    /// clocks and the cadence reads its word; the time a cycle took is no jump.
+    ClockObserved {
+        jumped: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +261,377 @@ pub struct PolicyEvaluationMeasurement {
     pub requested_recompute: PolicyRecomputeKind,
     pub execution: PolicyEvaluationExecution,
     pub cost: PolicyEvaluationCost,
+    /// #486 ASLEEP-5 (register §1.524, ruling 4): the cycle's number, as the fact refresh's
+    /// recorder counts evaluated cycles (`cycle_seq`); the host sets it once the recorder observed
+    /// the cycle.
+    pub cycle_seq: u64,
+    /// #486 ASLEEP-5: the projection of the cycle's inputs, the finished runs' outcomes among
+    /// them, in microseconds.
+    pub projection_micros: u64,
+    /// #486 ASLEEP-5: the clock slots' preview.
+    pub clock_slots: ClockSlotPreviewCost,
+    /// #486 ASLEEP-5: the observation of the holds for the held records (`held.observe`), in
+    /// microseconds.
+    pub held_observe_micros: u64,
+    /// #486 ASLEEP-5: from the start of the host's cycle to the end of its capped record, in
+    /// microseconds; the daemon's line counts what follows it up to the cycle's end.
+    pub until_capped_micros: u64,
+    /// #503 CYC-1 (register §1.526, ruling 1): every other stretch of that time, so that with the
+    /// projection, the evaluation, the clock slots' preview and the held observation they cover
+    /// it; what none of them covers is the daemon line's `unattributed_ms`.
+    pub stretches: PolicyCycleStretches,
+}
+
+/// #503 CYC-1 (register §1.526, ruling 1; `contracts/scheduling/README.md`, "The policy driver's
+/// clock and the line of a cycle"): the stretches of the host's cycle beside the four the
+/// measurement names itself, in microseconds on the cycle's lap clock (`lap_instant`), each
+/// from the end of the stretch before it, in the cycle's order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PolicyCycleStretches {
+    /// From the cycle's start to its first gate: the idle action's instances, the scheduler
+    /// workbench's check and its tables (a reconciliation's pending settlements first).
+    pub before_gates_micros: u64,
+    /// The waits to take the detection write gate, the procedure manifest, the outcome gate, the
+    /// policy lock the outcome keys are read under and the fact write gate.
+    pub gates_wait_micros: u64,
+    /// The work done under those gates, the projection apart: the manifest's copy, the entry
+    /// blocks, the eligibility and queue-wait verdicts, the outcome keys, the clock sample and the
+    /// dispatches the projection counted.
+    pub gates_held_micros: u64,
+    /// From the gates' release to the wait for the evaluation's policy lock: the left-out lists,
+    /// the run limits and the resource overlay, the pauses and fences, the asleep instances, the
+    /// queues, device groups and switch cooldowns, the lift view and the configuration in effect.
+    pub cycle_inputs_micros: u64,
+    /// The wait to take the policy lock the evaluation runs under.
+    pub policy_lock_wait_micros: u64,
+    /// Under that lock, up to the evaluation proper: the outcome keys' validation, the blackouts,
+    /// the handed runs, and the evaluation's own inputs (the remedy table and plan, the fact
+    /// refresh's readers, the variable plan, the run slots, the owed reruns, the no-progress
+    /// observation).
+    pub evaluation_setup_micros: u64,
+    /// #503 CYC-2 (register §1.528, ruling 1): that stretch call by call, with the waits for the
+    /// catalog store's memo and its reads of a generation's files apart from the calls that made
+    /// them; `evaluation_setup_micros` still covers the whole stretch.
+    pub evaluation_setup_calls: SetupCallTimes,
+    /// From the evaluation's end through the no-progress guards' capture of the new intents.
+    pub no_progress_micros: u64,
+    /// The detection planning signals' preview.
+    pub detection_preview_micros: u64,
+    /// That preview's reads of the planning-signal store, its quota windows' among them.
+    pub detection_preview_store_reads: u64,
+    /// From the clock slots' preview to the held observation: the eligibility ages, the queue
+    /// waits, the random delays, the not-run explanation and the idle plan's inputs.
+    pub explanation_micros: u64,
+    /// From the held observation through the evaluation's last bookkeeping and, under the policy
+    /// lock still, the reads that follow it.
+    pub after_held_micros: u64,
+    /// The capped record (`keep_capped_episodes`).
+    pub capped_record_micros: u64,
+}
+
+/// #503 CYC-2 (register §1.528, ruling 1; `contracts/scheduling/README.md`, "The policy driver's
+/// clock and the line of a cycle"): each call of the evaluation's setup (`evaluation_setup_ms`), in
+/// the cycle's order, and the two waits a call of it can make that are timed apart from the call:
+/// for the lock of the catalog store's memo of compiled generations, and for a generation read
+/// from the catalog store's files when the memo does not hold it. The words are the daemon line's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SetupCall {
+    /// The outcome keys' validation against the projection's.
+    OutcomeKeys,
+    /// The instances a blackout covers.
+    Blackouts,
+    /// The pairs whose latest dispatch handed its run a cap (#455 RR3c and RR3d: and every dispatch
+    /// handed a goal's gap), given to the evaluation; since #455 RR3c the list is read with the
+    /// needs, under the gates.
+    HandedRuns,
+    /// The cadence's judgement of the trigger.
+    Cadence,
+    /// The instances waiting for a client update, and the remedy table when it is due.
+    RemedyTable,
+    /// The catalog in effect and the evaluation's cost.
+    EvaluationCost,
+    /// The random delays no longer kept.
+    RandomDelays,
+    /// The pairs rerun at once.
+    ImmediateRetries,
+    /// The fact refresh's readers and holds.
+    FactRefreshInputs,
+    /// The remedy journal and plan.
+    RemedyPlan,
+    /// The variable values and the plan's parameters.
+    VariablePlan,
+    /// The dispatches admitted or running.
+    RunSlots,
+    /// The owed reruns.
+    RerunPlan,
+    /// The holds of the instances (update, entry block, switch cooldown, asleep).
+    InstanceHolds,
+    /// The pack schedules.
+    PackSchedule,
+    /// The no-progress observation and the capped episodes taken out.
+    NoProgress,
+    /// The waits for the lock of the catalog store's memo, apart from the call that waited.
+    CatalogMemoWait,
+    /// The reads of a generation from the catalog store's files, apart from the call that read.
+    CatalogReads,
+}
+
+/// #503 CYC-2: how many [`SetupCall`]s there are.
+const SETUP_CALL_COUNT: usize = 18;
+
+/// #503 CYC-2 (ruling 1): how many of the slowest calls the daemon's line names.
+const SLOWEST_SETUP_CALLS: usize = 3;
+
+impl SetupCall {
+    /// Every call, in the cycle's order, the two waits last.
+    pub const ALL: [Self; SETUP_CALL_COUNT] = [
+        Self::OutcomeKeys,
+        Self::Blackouts,
+        Self::HandedRuns,
+        Self::Cadence,
+        Self::RemedyTable,
+        Self::EvaluationCost,
+        Self::RandomDelays,
+        Self::ImmediateRetries,
+        Self::FactRefreshInputs,
+        Self::RemedyPlan,
+        Self::VariablePlan,
+        Self::RunSlots,
+        Self::RerunPlan,
+        Self::InstanceHolds,
+        Self::PackSchedule,
+        Self::NoProgress,
+        Self::CatalogMemoWait,
+        Self::CatalogReads,
+    ];
+
+    /// The call's word on the daemon's line.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::OutcomeKeys => "outcome_keys",
+            Self::Blackouts => "blackouts",
+            Self::HandedRuns => "handed_runs",
+            Self::Cadence => "cadence",
+            Self::RemedyTable => "remedy_table",
+            Self::EvaluationCost => "evaluation_cost",
+            Self::RandomDelays => "random_delays",
+            Self::ImmediateRetries => "immediate_retries",
+            Self::FactRefreshInputs => "fact_refresh_inputs",
+            Self::RemedyPlan => "remedy_plan",
+            Self::VariablePlan => "variable_plan",
+            Self::RunSlots => "run_slots",
+            Self::RerunPlan => "rerun_plan",
+            Self::InstanceHolds => "instance_holds",
+            Self::PackSchedule => "pack_schedule",
+            Self::NoProgress => "no_progress",
+            Self::CatalogMemoWait => "catalog_memo_wait",
+            Self::CatalogReads => "catalog_reads",
+        }
+    }
+}
+
+/// #503 CYC-2 (ruling 1): the microseconds of each [`SetupCall`] of one cycle, or the sums of
+/// several.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetupCallTimes {
+    micros: [u64; SETUP_CALL_COUNT],
+}
+
+impl SetupCallTimes {
+    /// Adds `micros` to `call`'s time.
+    pub fn add(&mut self, call: SetupCall, micros: u64) {
+        let time = &mut self.micros[call as usize];
+        *time = time.saturating_add(micros);
+    }
+
+    /// The time of `call`, in microseconds.
+    pub const fn micros(&self, call: SetupCall) -> u64 {
+        self.micros[call as usize]
+    }
+
+    /// Adds every call's time of `other`.
+    pub fn add_all(&mut self, other: &Self) {
+        for call in SetupCall::ALL {
+            self.add(call, other.micros(call));
+        }
+    }
+
+    /// The three slowest calls with their times, the slowest first, of the ones that took any
+    /// time; of two that took as long, the earlier in the cycle's order first.
+    pub fn slowest(&self) -> Vec<(SetupCall, u64)> {
+        let mut timed = SetupCall::ALL
+            .into_iter()
+            .map(|call| (call, self.micros(call)))
+            .filter(|(_, micros)| *micros > 0)
+            .collect::<Vec<_>>();
+        timed.sort_by_key(|(_, micros)| std::cmp::Reverse(*micros));
+        timed.truncate(SLOWEST_SETUP_CALLS);
+        timed
+    }
+}
+
+/// #503 CYC-2 (ruling 1): what the catalog store's memo waits and generation reads took since the
+/// store was opened, in microseconds on the lap clock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CatalogCosts {
+    memo_wait_micros: u64,
+    read_micros: u64,
+}
+
+/// #503 CYC-2 (ruling 1): times the calls of the evaluation's setup on the cycle's lap clock, each
+/// from the end of the one before; what the catalog store's memo waits and generation reads took
+/// meanwhile is counted apart from the call.
+pub(crate) struct SetupTimer {
+    lapped: Instant,
+    costs: CatalogCosts,
+    times: SetupCallTimes,
+}
+
+impl SetupTimer {
+    /// A timer whose first call starts now, the catalog store having taken `costs` so far.
+    pub(crate) fn start(costs: CatalogCosts) -> Self {
+        Self {
+            lapped: lap_instant(),
+            costs,
+            times: SetupCallTimes::default(),
+        }
+    }
+
+    /// `call` ends now, the catalog store having taken `costs` so far. Tests: the delay planned
+    /// for the call is taken first.
+    pub(crate) fn lap(&mut self, call: SetupCall, costs: CatalogCosts) {
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::SetupCall(call));
+        let now = lap_instant();
+        let waited = costs
+            .memo_wait_micros
+            .saturating_sub(self.costs.memo_wait_micros);
+        let read = costs.read_micros.saturating_sub(self.costs.read_micros);
+        self.times.add(SetupCall::CatalogMemoWait, waited);
+        self.times.add(SetupCall::CatalogReads, read);
+        self.times.add(
+            call,
+            micros_between(self.lapped, now)
+                .saturating_sub(waited)
+                .saturating_sub(read),
+        );
+        self.lapped = now;
+        self.costs = costs;
+    }
+
+    /// The calls timed so far.
+    pub(crate) const fn times(&self) -> SetupCallTimes {
+        self.times
+    }
+}
+
+/// #503 CYC-1 (register §1.526, ruling 1): the instant every stretch of a policy cycle is timed
+/// by, the process's monotonic clock; in test builds plus what a test added to this thread's lap
+/// clock ([`advance_lap_clock_for_test`]), so a gate test puts a delay into a stretch without a
+/// sleep and without reading a clock.
+pub(crate) fn lap_instant() -> Instant {
+    Instant::now() + lap_clock_offset()
+}
+
+/// #503 CYC-1: what the lap clock is ahead of the monotonic clock: nothing outside test builds.
+#[cfg(not(test))]
+const fn lap_clock_offset() -> std::time::Duration {
+    std::time::Duration::ZERO
+}
+
+/// #503 CYC-1, tests: what this thread's lap clock is ahead of the monotonic clock.
+#[cfg(test)]
+fn lap_clock_offset() -> std::time::Duration {
+    LAP_CLOCK_OFFSET_FOR_TEST.with(std::cell::Cell::get)
+}
+
+/// #503 CYC-1: the microseconds from `from` to `to` on the lap clock; none when `to` is not
+/// later, a time too long for the type as its largest value.
+pub(crate) fn micros_between(from: Instant, to: Instant) -> u64 {
+    u64::try_from(to.saturating_duration_since(from).as_micros()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #503 CYC-1, tests: what this thread's lap clock is ahead of the monotonic clock.
+    static LAP_CLOCK_OFFSET_FOR_TEST: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    /// #503 CYC-1, tests: the delay each stretch of the next cycle on this thread takes, once.
+    static CYCLE_STRETCH_DELAYS_FOR_TEST: std::cell::RefCell<
+        BTreeMap<CycleStretch, std::time::Duration>,
+    > = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// #503 CYC-1, tests: the stretches a test puts a delay into where no older hook stands.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CycleStretch {
+    GatesWait,
+    GatesHeld,
+    PolicyLockWait,
+    EvaluationSetup,
+    NoProgress,
+    DetectionPreview,
+    Explanation,
+    AfterHeld,
+    CappedRecord,
+    /// #503 CYC-2: one call of the evaluation's setup.
+    SetupCall(SetupCall),
+    /// #503 CYC-2: a wait for the lock of the catalog store's memo.
+    CatalogMemoWait,
+    /// #503 CYC-2: a read of a generation from the catalog store's files.
+    CatalogRead,
+}
+
+/// #503 CYC-1, tests: moves this thread's lap clock forward by `delay`, as if that much time had
+/// passed where it is called.
+#[cfg(test)]
+pub(crate) fn advance_lap_clock_for_test(delay: std::time::Duration) {
+    LAP_CLOCK_OFFSET_FOR_TEST.with(|offset| offset.set(offset.get() + delay));
+}
+
+/// #503 CYC-1, tests: the next cycle on this thread takes `delay` in `stretch`.
+#[cfg(test)]
+pub(crate) fn plan_cycle_stretch_delay_for_test(stretch: CycleStretch, delay: std::time::Duration) {
+    CYCLE_STRETCH_DELAYS_FOR_TEST.with_borrow_mut(|delays| {
+        delays.insert(stretch, delay);
+    });
+}
+
+/// #503 CYC-1, tests: the delay planned for `stretch`, taken once, on this thread's lap clock.
+#[cfg(test)]
+pub(crate) fn delay_cycle_stretch_for_test(stretch: CycleStretch) {
+    if let Some(delay) =
+        CYCLE_STRETCH_DELAYS_FOR_TEST.with_borrow_mut(|delays| delays.remove(&stretch))
+    {
+        advance_lap_clock_for_test(delay);
+    }
+}
+
+/// #503 CYC-2, tests: the delay still planned for `stretch` on this thread, taken out; none when
+/// the stretch took it.
+#[cfg(test)]
+pub(crate) fn take_cycle_stretch_delay_for_test(
+    stretch: CycleStretch,
+) -> Option<std::time::Duration> {
+    CYCLE_STRETCH_DELAYS_FOR_TEST.with_borrow_mut(|delays| delays.remove(&stretch))
+}
+
+/// #486 ASLEEP-5 (register §1.524, ruling 4): what one evaluation's clock slots' preview cost: its
+/// time in microseconds, the task pairs with a dispatch history it read for their lapsed
+/// occurrences, its calls of `clock_slot_live`, and its reads of the planning-signal store.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClockSlotPreviewCost {
+    pub micros: u64,
+    pub pairs: u64,
+    pub live_calls: u64,
+    pub store_reads: u64,
+}
+
+/// #486 ASLEEP-5: the microseconds since `started`, for the daemon's line of a cycle; a time too
+/// long for the type reads as its largest value. #503 CYC-1: on the lap clock.
+pub(crate) fn micros_since(started: Instant) -> u64 {
+    micros_between(started, lap_instant())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,6 +650,14 @@ pub struct PolicyCycle {
     /// cycle's yield point, in memory only: actingd writes them as daemon lines, and no
     /// decision reads them. Empty for a deferred cycle.
     pub fact_refresh_transitions: Vec<crate::FactRefreshTransition>,
+    /// #486 ASLEEP-5 (register §1.524, ruling 2; `contracts/scheduling/README.md`, "An asleep
+    /// instance"): when the policy driver looks again, beside the evaluation's own wake, for the
+    /// instances the cycle's idle check left asleep: the earliest time the idle plan of one of
+    /// them holds its tasks back to, when it woke none of them for a task due; none while every
+    /// such instance is being woken, its action is under way, or what holds it names no time.
+    /// The task an asleep instance is woken for names no wake in the evaluation. Set by the host
+    /// after the idle check of an evaluated cycle; none for any other cycle.
+    pub idle_wake_unix_ms: Option<u64>,
 }
 
 pub(crate) struct PolicyEvaluationContext<'a> {
@@ -350,6 +743,31 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// projection resolved; set on the evaluator's own `instance_unavailable` reasons before the
     /// not-run explanation reads them.
     pub(crate) availability_withdrawals: &'a AvailabilityWithdrawals,
+    /// #486 ASLEEP-1 (register §1.497): the instances asleep as the cycle's inputs were projected,
+    /// by alias (`HostShared::asleep_for_policy`): the evaluation judges each as if it were
+    /// available and selects nothing on it (`InstanceHolds::mark_asleep`). #486 ASLEEP-2 (register
+    /// §1.506): with them, the instances whose application their idle action closed or is closing,
+    /// whose snapshot holds them available; the idle plan counts no candidate of such an instance
+    /// due through the look ahead.
+    pub(crate) asleep: &'a BTreeSet<String>,
+    /// #486 ASLEEP-1 fix round 1 (register §1.497): the instances whose idle action in effect can
+    /// stop their emulator (#486 ASLEEP-2, ruling 2: or close their application), by alias
+    /// (`HostShared::idle_sleepers_for_policy`): their idle plan takes no wake from a decision a
+    /// gate without a time holds. Only the plan reads it.
+    pub(crate) idle_sleepers: &'a BTreeSet<String>,
+    /// Workflow #490 ENTRY-A (`scheduling-blackout.md`, "Order of the deferrals", position 4b):
+    /// each instance a scheduled run's failure at its entry blocked, by alias, as the host held them
+    /// when the cycle's inputs were read; every candidate of such an instance waits.
+    pub(crate) entry_blocked: &'a crate::entry_block::EntryBlockGates,
+    /// #503 PACE (`scheduling-blackout.md`, "Order of the deferrals", position 4b, after the
+    /// entry's pairs): each pair whose scheduled runs keep failing, by alias and catalog task, as
+    /// the host held them when the cycle's inputs were read; such a pair waits or is set aside.
+    pub(crate) failure_paced: &'a crate::failure_pacing::FailurePacingGates,
+    /// MAINT-HOLD (`scheduling-blackout.md`, "Order of the deferrals", after the person's wait):
+    /// `scheduling.unavailable_probe` in effect as the cycle starts, whose interval for an
+    /// instance's `health.application.maintenance` count tells how long it waits from that fact's
+    /// observation.
+    pub(crate) maintenance_probe: actingcommand_runtime_config::UnavailableProbeConfig,
 }
 
 /// Workflow #469 H1 (register §1.397; the design's place 3): who withdrew an application's
@@ -869,12 +1287,11 @@ impl PolicyCadenceState {
         if self.full_recompute_required || trigger == PolicyTrigger::Recovery {
             return self.full(now_unix_ms, PolicyRecomputeReason::StartupOrRecovery);
         }
-        if let PolicyTrigger::ClockObserved { previous_unix_ms } = trigger {
-            let forward_delta = now_unix_ms.saturating_sub(previous_unix_ms);
-            if now_unix_ms < previous_unix_ms || forward_delta > self.config.clock_jump_threshold_ms
-            {
-                return self.full(now_unix_ms, PolicyRecomputeReason::ClockJump);
-            }
+        // #503 CYC-1 (register §1.526, ruling 3): a clock jump is the driver's word, judged on its
+        // wall and monotonic clocks; until 0.12.84 the wall clock alone, so a cycle that took
+        // longer than the threshold made the next observation one.
+        if trigger == (PolicyTrigger::ClockObserved { jumped: true }) {
+            return self.full(now_unix_ms, PolicyRecomputeReason::ClockJump);
         }
         if trigger == PolicyTrigger::CatalogChanged {
             return self.full(now_unix_ms, PolicyRecomputeReason::CatalogActivation);
@@ -1098,6 +1515,15 @@ thread_local! {
     /// keeps no queue wait and notes no member in front. The comparison of a host without a device
     /// of several runs its host beside one with it set.
     pub(crate) static QUEUE_ORDER_OFF_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #484 IDLE-W2 fix round 1, test builds only: while set on this thread, the idle plan's look
+    /// ahead behind a hold fails before it reads a position, as a position that cannot answer
+    /// fails (`policy_evaluation_rejected`, not fatal), so a test sees where that failure goes.
+    pub(crate) static LOOK_AHEAD_FAILS_FOR_TEST: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
@@ -1549,6 +1975,190 @@ fn daily_remaining(budget: &actingcommand_contract::PolicyBudgetReceipt) -> Opti
     [task, activity].into_iter().flatten().min()
 }
 
+/// #484 IDLE-W2: the release of a deferral a position after a hold of the instance answers, as the
+/// idle plan's look ahead reads it (none: it names none); an eligible answer, which no such
+/// position gives, names none either.
+fn deferred_wake(eligibility: &CandidateEligibility) -> Option<u64> {
+    match eligibility {
+        CandidateEligibility::Deferred {
+            next_wake_unix_ms, ..
+        }
+        | CandidateEligibility::Refresh {
+            next_wake_unix_ms, ..
+        } => *next_wake_unix_ms,
+        CandidateEligibility::Eligible
+        | CandidateEligibility::EligibleWithDailyRemaining { .. } => None,
+    }
+}
+
+/// #486 ASLEEP-3 fix round 2 (register §1.512, ruling 2; `runtime-config.md`, "What wakes an idle
+/// instance"): of the dispatches the journal holds (`admissions`: each one's instance, task and
+/// ledger sequence of its admission, when admitted), the latest admission of a scheduled task's run
+/// on `alias`, which answers an idle wake; the fact refresh's reading runs are left out, so the
+/// reading an awake instance refreshes answers no wake for a task that was not dispatched. None
+/// when there is none.
+pub(crate) fn latest_task_admission<'a>(
+    admissions: impl IntoIterator<Item = (&'a str, &'a str, Option<u64>)>,
+    alias: &str,
+) -> Option<u64> {
+    admissions
+        .into_iter()
+        .filter(|&(instance_id, task_id, _)| {
+            instance_id == alias && task_id != FACT_REFRESH_TASK_ID
+        })
+        .filter_map(|(_, _, admitted)| admitted)
+        .max()
+}
+
+/// #486 ASLEEP-3 (register §1.512, ruling 3; `runtime-config.md`, "What wakes an idle instance"):
+/// for the idle plan alone, a task candidate that a later position of the order of the deferrals
+/// defers with no time of its own while no hold of its instance defers it (`eligibility`: a
+/// suspended package, a closed pack schedule's row with no end, Workflow #500 SV-2's value set on
+/// the application that excludes the task's rule or, fix round 1, a rule's value its package
+/// refuses, an owed rerun's pacing, a remedy
+/// round, a denial with no release) counts as held back by a later
+/// position that names no time (`held_ahead`, `None`), as #484's look ahead counts such a candidate
+/// behind a hold: not due, no wake of its own. Before, the plan counted an eligible decision with no
+/// wake due, and so woke a sleeping instance for a task the next evaluation would hold back again
+/// (production v0.12.78 on 11-22: a closed pack schedule) and kept an awake one from its action.
+/// Fix round 1 (ruling 3): on every instance whose idle action can put it to sleep
+/// (`idle_sleepers`), awake or not, and on every instance asleep (`asleep`); "eligible with no wake
+/// is due" stays for a hold of the instance itself (positions 1 and 2). The decision, the not-run
+/// explanation and every dispatch are unchanged; a candidate the closure lets through, one a
+/// time-bound position defers, the fact refresh and an instance whose idle action is `none` (or one
+/// it cannot take) are left as they were. #486 ASLEEP-4 (register §1.520, ruling 1): the judgement
+/// is [`names_no_time`] and [`hold_back_with_no_time`], which the look ahead before a candidate's
+/// time asks too (`PolicyHost::evaluate`).
+fn hold_back_untimed(
+    held_ahead: &mut crate::schedule_explanation::IdleHeldAhead,
+    sleepers: (&BTreeSet<String>, &BTreeSet<String>),
+    intent: &DispatchIntent,
+    eligibility: &CandidateEligibility,
+) {
+    if names_no_time(eligibility) {
+        hold_back_with_no_time(held_ahead, sleepers, &intent.task_id, &intent.instance_id);
+    }
+}
+
+/// #486 ASLEEP-3 (ruling 3) and ASLEEP-4 (register §1.520, ruling 1): whether a position's answer
+/// defers the candidate with no time of its own (a fact refresh's deferral, which names its gate,
+/// is not such an answer).
+fn names_no_time(eligibility: &CandidateEligibility) -> bool {
+    matches!(
+        eligibility,
+        CandidateEligibility::Deferred {
+            next_wake_unix_ms: None,
+            ..
+        }
+    )
+}
+
+/// #486 ASLEEP-3 fix round 1 (ruling 3) and ASLEEP-4: whether the idle plan of `instance_id` counts a
+/// candidate that a later position holds back with no time: an instance asleep (`sleepers.0`) or
+/// one whose idle action can put it to sleep (`sleepers.1`).
+fn sleeps_for_idle(sleepers: (&BTreeSet<String>, &BTreeSet<String>), instance_id: &str) -> bool {
+    let (asleep, idle_sleepers) = sleepers;
+    asleep.contains(instance_id) || idle_sleepers.contains(instance_id)
+}
+
+/// #486 ASLEEP-3 (ruling 3) and ASLEEP-4 (register §1.520, ruling 1): counts the candidate
+/// `task_id` on `instance_id` held back by a later position that names no time
+/// (`held_ahead`, `None`) when the instance's idle plan counts one ([`sleeps_for_idle`]); the fact
+/// refresh's reading is never counted so.
+fn hold_back_with_no_time(
+    held_ahead: &mut crate::schedule_explanation::IdleHeldAhead,
+    sleepers: (&BTreeSet<String>, &BTreeSet<String>),
+    task_id: &str,
+    instance_id: &str,
+) {
+    if task_id != FACT_REFRESH_TASK_ID && sleeps_for_idle(sleepers, instance_id) {
+        held_ahead
+            .entry(instance_id.to_owned())
+            .or_default()
+            .insert(task_id.to_owned(), None);
+    }
+}
+
+/// Workflow #500 SV-2 (register §1.511; `scheduling-blackout.md`, "Order of the deferrals",
+/// position 5a; `package-variables.md`, "Carried by the rule", "A value set on the application
+/// decides which rules run"): the deferral of a candidate whose task's rule values keep it from
+/// running, with no wake of its own. Fix round 1, first: a value the package's declaration in
+/// force does not take (`plan`'s `rule_value_refused`, a package replaced since the generation in
+/// force was composed): the warning `goal_value_rule_refused` naming the application, the task,
+/// the package, the variable and the judgement's word; repairing or replacing the package wakes
+/// the next check. Then a value the application holds another value set for (`plan`'s
+/// `excluded_by`, the first such variable in declaration order): the info
+/// `goal_value_excludes_rule` naming the application, the task and the variable; clearing or
+/// changing the set value is a change of facts, which wakes the evaluation. `None` for every other
+/// candidate, the fact refresh's included. #486 ASLEEP-4: read for the pair (`task_id` on
+/// `instance_id`), so the look ahead before a candidate's time asks it as the closure does.
+/// Workflow #455 TK-1 (register §1.532; `package-variables.md`, "A variable a rule gives"), first
+/// of all: a variable the package's declaration in force says only a rule gives and the task's
+/// rule carries no value for (`plan`'s `rule_value_missing`, a package changed since the
+/// generation in force was composed): the warning `goal_value_rule_missing` naming the
+/// application, the task, the package and the variable, with no wake of its own; the workbench's
+/// next check that reads a mended package or a rule that carries the value lifts it.
+pub(crate) fn rule_value_deferral(
+    plan: &actingcommand_policy::VariablePlan,
+    task_id: &str,
+    instance_id: &str,
+) -> Option<CandidateEligibility> {
+    if let Some(missing) = plan.rule_value_missing(task_id, instance_id) {
+        let outcome = Outcome::new(crate::codes::GoalValueCode::RuleMissing)
+            .instance_id(instance_id)
+            .task_id(task_id)
+            .package_id(missing.package_id.as_str())
+            .variable_name(missing.variable_name.as_str());
+        return Some(CandidateEligibility::Deferred {
+            reason: DecisionReason {
+                outcome,
+                detail: format!(
+                    "the declaration in force of the package {} declares {}, which only a rule \
+                     gives, and this task's rule carries no value for it",
+                    missing.package_id, missing.variable_name
+                ),
+            },
+            next_wake_unix_ms: None,
+        });
+    }
+    if let Some(refused) = plan.rule_value_refused(task_id, instance_id) {
+        let mut outcome = Outcome::new(crate::codes::GoalValueCode::RuleRefused)
+            .instance_id(instance_id)
+            .task_id(task_id)
+            .package_id(refused.package_id.as_str())
+            .variable_name(refused.variable_name.as_str());
+        if let Some(problem) = refused.problem {
+            outcome = outcome.variable_problem(problem);
+        }
+        return Some(CandidateEligibility::Deferred {
+            reason: DecisionReason {
+                outcome,
+                detail: format!(
+                    "the declaration in force of the package {} does not take the value this \
+                     task's rule carries for {}",
+                    refused.package_id, refused.variable_name
+                ),
+            },
+            next_wake_unix_ms: None,
+        });
+    }
+    let variable_name = plan.excluded_by(task_id, instance_id)?;
+    let outcome = Outcome::new(crate::codes::GoalValueCode::ExcludesRule)
+        .instance_id(instance_id)
+        .task_id(task_id)
+        .variable_name(variable_name);
+    Some(CandidateEligibility::Deferred {
+        reason: DecisionReason {
+            outcome,
+            detail: format!(
+                "the value set on the application for {variable_name} is not the one this task's \
+                 rule carries"
+            ),
+        },
+        next_wake_unix_ms: None,
+    })
+}
+
 /// Per instance, the highest `effective_milli` and the longest `aging_ms` over the ranked
 /// Eligible or Selected decisions of one evaluation; an instance without one is absent.
 fn instance_arbitration_ranks(
@@ -1618,6 +2228,13 @@ pub(crate) struct PolicyHost {
     dispatch_order: BTreeMap<u64, String>,
     pinned_dispatches: BTreeMap<String, CatalogGeneration>,
     detection_quota: DetectionQuotaState,
+    /// #503 CYC-1 (register §1.526, ruling 2): the planning-signal store's answer for each signal
+    /// id the last detection preview asked about, and for each signal recorded since. Memory only.
+    /// The store's planning signals are written by this host alone and never removed, so an answer
+    /// that names a signal stays true, and one that names none holds until this host records a
+    /// signal of that id ([`Self::note_planning_signal_recorded`]). Each preview replaces it with
+    /// the answers it used, so it holds one preview's ids at most.
+    detection_signal_answers: BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
     control: PolicyControlState,
     eligibility: EligibilityAges,
     /// Workflow #437 ORD-1c: the queue waits of the members of a device of several, memory only.
@@ -1665,6 +2282,9 @@ pub(crate) struct PolicyHost {
     /// Workflow #386 SR-2b-1: the `policy_rerun_exhausted` records of settled runs not recorded
     /// yet (`take_rerun_signals`). Memory only.
     rerun_signals: Vec<PolicyPlanningSignalEventData>,
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause signals of the
+    /// execution records committed since they were last taken (`take_pause_signals`). Memory only.
+    pause_signals: Vec<PolicyPlanningSignalEventData>,
     /// Workflow #386 SR-2b-2: the owed reruns' exhaustions, stage watches and recorded
     /// `policy_rerun_*` records. Memory only.
     reruns: rerun::RerunState,
@@ -1698,10 +2318,56 @@ pub(crate) struct PolicyHost {
     /// `goal_value_package_unreadable` ones) the last evaluations decided and the cycle's recorder
     /// has not taken yet ([`Self::take_variable_warnings`]).
     variable_warnings: Vec<Outcome>,
+    /// #484 IDLE-W2 fix round 1 (review-1845): the failures of the idle plan's look ahead that do
+    /// not stop the Runtime, which the evaluations since the last call met and the cycle has not
+    /// taken yet ([`Self::take_idle_look_ahead_failures`]); the candidate each was read for was
+    /// counted as before, due. Memory only.
+    idle_look_ahead_failures: Vec<Outcome>,
     /// Workflow #463 V3 (register §1.383): the remedy parameters the last evaluation's remedy plan
     /// resolved, its `policy_dispatch_parameters` per (task, instance) before the variable values
     /// joined it, which the goal page shows read-only. Memory only; none before an evaluation.
     resolved_parameters: BTreeMap<(String, String), DecisionReason>,
+    /// #503 CYC-2 (register §1.528, ruling 2): the end of the activity window each run of the
+    /// remedy journal was admitted in, by its decision, read from its own catalog generation the
+    /// first time the journal holds it. A run's generation and admission never change, so neither
+    /// does the end; the journal's last build keeps the runs it holds. Memory only.
+    remedy_window_ends: Mutex<BTreeMap<String, u64>>,
+    /// #455 RR3e ruling 2 (register §1.560; `contracts/scheduling/README.md`, "The list's
+    /// reader"): by instance alias and list key, the task whose scheduled run published the list's
+    /// latest record this start saw published by such a run, with that record's
+    /// `source_snapshot_id` ([`Self::note_list_reader`]). Memory only, nothing on disk: after a
+    /// start a list has no reader until a scheduled run publishes it again.
+    list_readers: BTreeMap<(String, String), NotedListReader>,
+    /// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+    /// lines"): what the latest evaluated cycle's evaluation handed out of the needs it was given,
+    /// replaced with its explanation ([`Self::kept_goal_needs`]). Memory only; a host starts with
+    /// none.
+    goal_needs: Option<crate::goal_page_needs::KeptGoalNeeds>,
+    /// #503 REFRESH-MISS (the coordinator's rulings of 12-05, rule 3): the ledger sequence of the
+    /// latest admission the dispatch journal held when the scheduler workbench's check last found
+    /// a game in use's package files changed ([`Self::note_package_files_changed`]); the fact
+    /// refresh runs admitted at or before it are none of the runs a key's wait counts
+    /// ([`Self::refresh_runs`]). Memory only; a host starts with none.
+    refresh_files_changed_through: Option<u64>,
+}
+
+/// #455 RR3e ruling 2: the task a scheduled run of which published a list record, and that
+/// record's `source_snapshot_id`, which names the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NotedListReader {
+    task_id: String,
+    source_snapshot_id: String,
+}
+
+/// #455 RR3e fix round 1 (register §1.560, ruling 5): what a scheduled run's note of a list's
+/// reader replaced, which a refused publication of the list puts back
+/// ([`PolicyHost::restore_list_reader`]).
+#[derive(Debug)]
+pub(crate) struct ListReaderNote {
+    /// The list's instance alias and key.
+    list: (String, String),
+    /// The note the list had before, if any.
+    previous: Option<NotedListReader>,
 }
 
 /// SCHED-C1d (register §1.299 SC1-11): what the host recorded of the capped episodes as
@@ -1857,7 +2523,10 @@ fn failures_through(
             .map(|execution| &execution.outcome),
         Some(PolicyExecutionOutcome::Failed { .. })
     );
-    let stopped = is_stopped(dispatch);
+    // MAINT-HOLD (H7 points 2 and 5): a run a maintenance page ended, settled by a condition, is
+    // no failure of its pair in a row either (a fact refresh's rest reads this count): it keeps
+    // the previous dispatch's count, as a stopped run does.
+    let stopped = is_stopped(dispatch) || settled_by_maintenance(dispatch);
     if !failed && !stopped {
         return 0;
     }
@@ -1877,6 +2546,21 @@ fn failures_through(
     } else {
         previous.saturating_add(1)
     }
+}
+
+/// MAINT-HOLD (H7): whether `dispatch`'s execution record is a failure a maintenance page ended
+/// that its settlement settled by a condition (`crate::policy_control::maintenance_end`), read
+/// from the record alone.
+fn settled_by_maintenance(dispatch: &SeenDispatch) -> bool {
+    matches!(
+        dispatch
+            .execution
+            .as_ref()
+            .map(|execution| &execution.outcome),
+        Some(PolicyExecutionOutcome::Failed { failure })
+            if failure.condition.is_some()
+                && crate::policy_control::maintenance_end(&failure.outcome)
+    )
 }
 
 /// Workflow #429 R-6b (register §1.314 R6B-3): whether `dispatch`'s execution record is the
@@ -2202,6 +2886,56 @@ fn load_decision_memory(ledger: &GlobalLedger) -> RuntimeHostResult<LoadedDecisi
     Ok(loaded)
 }
 
+/// Workflow #463 U1b fix round 2 (`contracts/ledger-observer.md` §11.5, "Without the marker"):
+/// each pair's break-in as the latest value record the index names for it holds it, by (task,
+/// instance); a pair whose record holds none is left out. A replay of the dispatch records
+/// rebuilds no break-in (a success does not name the content it ran), so a start that seeds and a
+/// re-alignment before the seeding take it from here, as a loading start loads it.
+fn recorded_break_ins(
+    ledger: &GlobalLedger,
+) -> RuntimeHostResult<BTreeMap<(String, String), actingcommand_contract::PolicyBreakInRecord>> {
+    let rows = crate::tagged_state::index_records(
+        ledger,
+        LedgerIndexRole::State,
+        &[DECISION_MEMORY_PREFIXES[0]],
+    )?;
+    let mut break_ins = BTreeMap::new();
+    for row in rows.records {
+        let EventPayload::Policy(PolicyPayload::ControlStateRecorded(payload)) =
+            row.event.payload()
+        else {
+            return Err(fatal(
+                HostCode::PolicyRecoveryFailed,
+                HostLocation::RecoverPolicyControl,
+            ));
+        };
+        let state = payload.state();
+        if let Some(break_in) = &state.break_in {
+            break_ins.insert(
+                (state.task_id.clone(), state.instance_id.clone()),
+                break_in.clone(),
+            );
+        }
+    }
+    Ok(break_ins)
+}
+
+/// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): a pair the decision memory
+/// holds paused, as a start reads it to tell its pause ([`PolicyHost::held_pauses`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldPause {
+    pub(crate) task_id: String,
+    /// The instance's alias.
+    pub(crate) instance_id: String,
+    /// The dispatch whose settlement paused the pair.
+    pub(crate) decision_id: String,
+    /// The pause's `signal:task_pause:held:` id, from the three above.
+    pub(crate) signal_id: String,
+    /// The signal the execution record of the paused dispatch makes; `None` when the dispatch
+    /// journal holds no such record of the same pair.
+    pub(crate) signal: Option<PolicyPlanningSignalEventData>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DetectionQuotaState {
     windows: BTreeMap<(String, String), DetectionQuotaUsage>,
@@ -2232,6 +2966,7 @@ impl PolicyHost {
             dispatch_order: BTreeMap::new(),
             pinned_dispatches: BTreeMap::new(),
             detection_quota: DetectionQuotaState::default(),
+            detection_signal_answers: BTreeMap::new(),
             control: PolicyControlState::default(),
             eligibility: EligibilityAges::default(),
             queue_waits: QueueWaits::default(),
@@ -2248,6 +2983,7 @@ impl PolicyHost {
             values_through: 0,
             pruned_pairs: BTreeSet::new(),
             rerun_signals: Vec::new(),
+            pause_signals: Vec::new(),
             reruns: rerun::RerunState::default(),
             no_progress: NoProgressMemory::default(),
             capped: CappedMemory::default(),
@@ -2257,7 +2993,12 @@ impl PolicyHost {
             variable_warned: BTreeSet::new(),
             unread_variables_warned: BTreeSet::new(),
             variable_warnings: Vec::new(),
+            idle_look_ahead_failures: Vec::new(),
             resolved_parameters: BTreeMap::new(),
+            remedy_window_ends: Mutex::new(BTreeMap::new()),
+            list_readers: BTreeMap::new(),
+            goal_needs: None,
+            refresh_files_changed_through: None,
         };
         match tagged {
             // Workflow #422 LN-4 (§11.6): no record counts as written, so the start's
@@ -2630,6 +3371,96 @@ pub(crate) fn journal_keeps_a_late_completion_for_test(
     (seen.contains_key("decision-0"), seen.len())
 }
 
+/// #455 RR3d (register §1.548), tests: one synthetic admitted dispatch of the journal: its pair,
+/// its recorded reasons and, once its run ended, the instant its execution was observed with its
+/// outcome.
+#[cfg(test)]
+pub(crate) struct SyntheticHandedDispatch {
+    pub(crate) task_id: &'static str,
+    pub(crate) instance_id: &'static str,
+    pub(crate) reasons: Vec<Outcome>,
+    pub(crate) ended: Option<(u64, PolicyExecutionOutcome)>,
+}
+
+/// #455 RR3d (register §1.548), tests: the handed runs the host gives at the ledger position
+/// `through` ([`handed_runs_of`]) for `dispatches`, admitted one after another in the order given
+/// (dispatch `i` its intent at the sequence 4·i + 1, its admission at 4·i + 2 and, when its run
+/// ended, its completion at 4·i + 4) and kept by the journal's rule after each one
+/// ([`prune_journal`]); their tasks are the ids they name.
+#[cfg(test)]
+pub(crate) fn synthetic_handed_runs_for_test(
+    dispatches: Vec<SyntheticHandedDispatch>,
+    through: u64,
+) -> actingcommand_policy::HandedRuns {
+    let mut seen = BTreeMap::new();
+    let mut order = BTreeMap::new();
+    let mut pruned = BTreeSet::new();
+    for (index, dispatch) in (0_u64..).zip(dispatches) {
+        let decision_id = format!("decision-{index}");
+        let intent_sequence = index * 4 + 1;
+        let data = PolicyDispatchEventData {
+            decision_id: decision_id.clone(),
+            task_id: dispatch.task_id.to_owned(),
+            instance_id: dispatch.instance_id.to_owned(),
+            operation_id: "operation-synthetic".to_owned(),
+            procedure_binding_digest: format!("sha256:{}", "0".repeat(64)),
+            reason_chain_id: format!("chain-{index}"),
+            reasons: dispatch
+                .reasons
+                .into_iter()
+                .map(PolicyReasonRecord)
+                .collect(),
+            catalog_hash: format!("sha256:{}", "1".repeat(64)),
+            catalog_version: 1,
+            input_ledger_position: intent_sequence - 1,
+            fact_snapshot_id: format!("snapshot-{index}"),
+            approval_fact_ids: Vec::new(),
+            urgency_milli: 0,
+        };
+        let execution =
+            dispatch
+                .ended
+                .map(|(observed_at_unix_ms, outcome)| PolicyExecutionEventData {
+                    decision_id: decision_id.clone(),
+                    task_id: data.task_id.clone(),
+                    instance_id: data.instance_id.clone(),
+                    observed_at_unix_ms,
+                    outcome,
+                });
+        let completed = execution.is_some();
+        order.insert(intent_sequence, decision_id.clone());
+        seen.insert(
+            decision_id,
+            SeenDispatch {
+                data,
+                admission: None,
+                execution,
+                completed_run: None,
+                intent_sequence,
+                admitted_sequence: Some(intent_sequence + 1),
+                rejected_sequence: None,
+                completed_sequence: completed.then_some(intent_sequence + 3),
+                lifecycle: if completed {
+                    DispatchLifecycle::Completed
+                } else {
+                    DispatchLifecycle::Admitted
+                },
+                failures: None,
+                expected_duration_ms: None,
+                settled_late: false,
+            },
+        );
+        prune_journal(&mut seen, &mut order, &mut pruned, None);
+    }
+    let tasks = seen
+        .values()
+        .map(|dispatch| dispatch.data.task_id.clone())
+        .collect::<BTreeSet<_>>();
+    handed_runs_of(seen.values(), through, |task_id| {
+        tasks.get(task_id).map(String::as_str)
+    })
+}
+
 /// Workflow #429 R-6b1, tests (register §1.314 R6B-6): what the projections read of one (task,
 /// instance) pair's runs ([`pair_projection_for_test`]): each run's failure count through it,
 /// the pair's settlement (the four settlement facts and the task snapshot's `last_duration_ms`
@@ -2687,6 +3518,7 @@ pub(crate) fn pair_projection_for_test(
                 profile_id: "activity-synthetic".to_owned(),
                 local_day: 1,
                 window_id: "window-synthetic".to_owned(),
+                window_until_unix_ms: None,
                 admitted_at_unix_ms,
                 seed: 1,
                 interval_ms: 1_000,
@@ -2867,14 +3699,18 @@ impl PolicyHost {
     /// ROUT-L RL-1b (frozen model v1.0 §3.3): stages a composed generation: its four documents,
     /// `fragments/<game>.json` (each game's `schedule.json` as composed) and the composition
     /// record beside its manifest. The compiled catalog is the composition's own; no source byte
-    /// is kept in memory.
+    /// is kept in memory. Workflow #477 CV-2 (register §1.508): and
+    /// `fragment-catalogs/<game>.json`, the `pack-catalog.json` each switched `schedule.json` was
+    /// composed with (`catalogs`; the directory only when there is one).
     pub(crate) fn stage_composed(
         &self,
         composition: &actingcommand_policy::StandardPackComposition,
         fragments: &BTreeMap<String, Vec<u8>>,
+        catalogs: &BTreeMap<String, Vec<u8>>,
         record: &[u8],
     ) -> RuntimeHostResult<LoadedCatalog> {
-        self.store.stage_composed(composition, fragments, record)
+        self.store
+            .stage_composed(composition, fragments, catalogs, record)
     }
 
     /// ROUT-L RL-1b: the composition record of the generation `hash`, `None` when it has none
@@ -2892,6 +3728,18 @@ impl PolicyHost {
     ) -> RuntimeHostResult<Option<Vec<u8>>> {
         self.store
             .read_composed_file(hash, &format!("{FRAGMENTS_DIR}/{game}.json"))
+    }
+
+    /// Workflow #477 CV-2 (register §1.508): the `pack-catalog.json` the generation `hash`
+    /// composed `game`'s switched `schedule.json` with, `None` when it composed none (a file that
+    /// does not name `catalog_business`, or no file).
+    pub(crate) fn composed_fragment_catalog(
+        &self,
+        hash: &str,
+        game: &str,
+    ) -> RuntimeHostResult<Option<Vec<u8>>> {
+        self.store
+            .read_composed_file(hash, &format!("{FRAGMENT_CATALOGS_DIR}/{game}.json"))
     }
 
     /// ROUT-L RL-1b (`standard_packs.cached_generations`): the memo keeps the active generation
@@ -2919,9 +3767,15 @@ impl PolicyHost {
     /// one (or without an active catalog).
     pub(crate) fn task_packages(&self) -> Option<BTreeMap<String, String>> {
         let active = self.active.as_ref()?;
+        // #503 PLACE-R (register §1.569): not a table whose packages' files changed since it was
+        // built (Workflow #513 B1-1b: nor one an instance was added since); the next evaluation
+        // builds it again.
         self.remedies
             .table()
-            .filter(|table| table.catalog_hash() == active.generation.catalog_hash())
+            .filter(|table| {
+                table.catalog_hash() == active.generation.catalog_hash()
+                    && !table.changed_since_built()
+            })
             .map(|table| table.task_packages().clone())
     }
 
@@ -3226,6 +4080,11 @@ impl PolicyHost {
                         HostLocation::ProjectPolicyTaskState,
                     )
                 })?;
+                // #477 CK-2 (register §1.516): whether the latest dispatch left the clock
+                // occurrence it answered owed, until the activity day its admission was counted in
+                // ends; every other snapshot is as before.
+                let clock_owed = clock_owed_through(dispatch, ledger_position)
+                    && in_admission_day(&active.compiled, admission, eligibility_as_of_unix_ms)?;
                 let (terminal_state, completed_window) = if dispatch
                     .completed_sequence
                     .is_some_and(|sequence| sequence <= ledger_position)
@@ -3270,6 +4129,7 @@ impl PolicyHost {
                         // SCH-M ED-1: filled from the instance's samples by ED-2.
                         expected_runtime_ms: None,
                         expected_runtime_runs: None,
+                        clock_owed,
                     },
                 ))
             })
@@ -3292,6 +4152,7 @@ impl PolicyHost {
                         failure_streak: None,
                         expected_runtime_ms: None,
                         expected_runtime_runs: None,
+                        clock_owed: false,
                     })
                     .eligible_since_unix_ms = Some(*since);
             }
@@ -3446,6 +4307,49 @@ impl PolicyHost {
         crate::policy_control::runtime_budget_allowance_ms(&intent, admission)
     }
 
+    /// Workflow #463 U1b (`contracts/policy-suspension.md`, "A failure that pauses at its first
+    /// occurrence"): the break-in of the pair the dispatch `decision_id` dispatched to, as the
+    /// decision memory holds it.
+    pub(crate) fn pair_break_in(
+        &self,
+        decision_id: &str,
+    ) -> RuntimeHostResult<Option<actingcommand_contract::PolicyBreakInRecord>> {
+        let dispatch = self.seen_dispatches.get(decision_id).ok_or_else(|| {
+            fatal(
+                HostCode::PolicyDispatchUnknown,
+                HostLocation::RunScheduledContainedTask,
+            )
+        })?;
+        Ok(self
+            .control
+            .break_in(&dispatch.data.task_id, &dispatch.data.instance_id)
+            .cloned())
+    }
+
+    /// Workflow #463 U1b: the run of the dispatch `decision_id`, prepared with the package
+    /// content `content`, settled now as a success or a failure, at `settled_at_unix_ms`: its
+    /// pair's break-in counts it. The pair's next value record carries the change.
+    pub(crate) fn note_break_in_run(
+        &mut self,
+        decision_id: &str,
+        content: &str,
+        settled_at_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let dispatch = self.seen_dispatches.get(decision_id).ok_or_else(|| {
+            fatal(
+                HostCode::PolicyDispatchUnknown,
+                HostLocation::RecordPolicyDispatchOutcome,
+            )
+        })?;
+        let (task_id, instance_id) = (
+            dispatch.data.task_id.clone(),
+            dispatch.data.instance_id.clone(),
+        );
+        self.control
+            .note_break_in_run(&task_id, &instance_id, content, settled_at_unix_ms);
+        Ok(())
+    }
+
     pub(crate) fn pending_dispatch_completions(&self) -> Vec<String> {
         self.seen_dispatches
             .iter()
@@ -3555,6 +4459,12 @@ impl PolicyHost {
         self.explanation.idle_plan(alias)
     }
 
+    /// #484 IDLE-W2: the task the latest plan for `alias` counts due, which a wake for it names;
+    /// none when none is due or before the first evaluated cycle.
+    pub(crate) fn idle_due_task(&self, alias: &str) -> Option<String> {
+        self.explanation.idle_due_task(alias).map(str::to_owned)
+    }
+
     /// IDLE-3 (#447, register §1.332): the policy's own dispatches as an evaluation reads its
     /// inputs at the ledger position `through`, under the guard it projects them under: the
     /// instances on which a dispatch is still open, from its intent until its completion (or its
@@ -3580,6 +4490,114 @@ impl PolicyHost {
         }
     }
 
+    /// #477 LF-1 (register §1.509; `contracts/scheduling/README.md`, "Pool lines", "At each
+    /// evaluation"): the pairs whose latest admitted dispatch at or before the ledger position
+    /// `through` carried a `run_cap` on its recorded `policy_dispatch_parameters`, keyed as the
+    /// pair's task snapshot is ([`Self::task_runtime_snapshots`]: the task's own id in the active
+    /// catalog, else the one its `continues_from` gives, Workflow #372 K5), each with the instant
+    /// its run ended (its execution's observation, once completed at or before `through`), or
+    /// none while it has not. The evaluation holds a pool such a run's task consumes unknown until
+    /// a reading observed at or after that end. Read from the resident journal: a pair whose
+    /// latest dispatch it no longer holds is not noted. #455 RR3c (register §1.543): a dispatch
+    /// whose recorded `policy_dispatch_parameters` carry `gaps_remaining` is noted too, with the
+    /// gaps and its `run_cap` ([`actingcommand_policy::HandedRuns::note_dispatch`]); the same
+    /// recorded reasons, no other read. #455 RR3d (register §1.548): every admitted dispatch the
+    /// journal holds at `through` is noted, in the order of their admission
+    /// ([`handed_runs_of`]), so the production told under a pool's gap adds up over the pair's
+    /// dispatches and those of other pairs, and a run that failed at its entry is passed over.
+    pub(crate) fn handed_runs(&self, through: u64) -> actingcommand_policy::HandedRuns {
+        let Some(active) = self.active.as_ref() else {
+            return actingcommand_policy::HandedRuns::default();
+        };
+        let task_ids = active
+            .compiled
+            .catalog()
+            .tasks
+            .tasks
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect::<BTreeSet<_>>();
+        let accounting = accounting_tasks(&active.compiled);
+        handed_runs_of(self.seen_dispatches.values(), through, |task_id| {
+            task_ids
+                .get(task_id)
+                .copied()
+                .or_else(|| accounting.get(task_id).copied())
+        })
+    }
+
+    /// #455 RR3e ruling 2 (register §1.560; `contracts/scheduling/README.md`, "The list's
+    /// reader"): the scheduled run of the dispatch `decision_id` publishes the list `fact_key` of
+    /// the instance `instance_alias` as the record whose `source_snapshot_id` is
+    /// `source_snapshot_id`: the dispatch's task, as the journal holds it, is noted, in memory, as
+    /// that list's reader while the list's record in force is that one. A dispatch the journal no
+    /// longer holds notes nothing. Fix round 1 (ruling 5): what the note replaced, for a refused
+    /// publication to put back; `None` when nothing was noted.
+    pub(crate) fn note_list_reader(
+        &mut self,
+        decision_id: &str,
+        instance_alias: &str,
+        fact_key: &str,
+        source_snapshot_id: &str,
+    ) -> Option<ListReaderNote> {
+        let dispatch = self.seen_dispatches.get(decision_id)?;
+        let noted = NotedListReader {
+            task_id: dispatch.data.task_id.clone(),
+            source_snapshot_id: source_snapshot_id.to_owned(),
+        };
+        let list = (instance_alias.to_owned(), fact_key.to_owned());
+        let previous = self.list_readers.insert(list.clone(), noted);
+        Some(ListReaderNote { list, previous })
+    }
+
+    /// #455 RR3e fix round 1 (register §1.560, ruling 5): a publication of the list that `note`'s
+    /// note was made for was refused: the list has the note it had before it again (none, if it had
+    /// none), so the record still in force keeps the reader it had.
+    pub(crate) fn restore_list_reader(&mut self, note: ListReaderNote) {
+        match note.previous {
+            Some(previous) => {
+                self.list_readers.insert(note.list, previous);
+            }
+            None => {
+                self.list_readers.remove(&note.list);
+            }
+        }
+    }
+
+    /// #455 RR3e ruling 2: the reader of the list `fact_key` of the instance `instance_alias`
+    /// whose record in force names `source_snapshot_id`: the task noted for it, keyed as the
+    /// pair's task snapshot is (its own id in the active catalog, else the task that continues
+    /// it), when that record is the one the task's scheduled run published; `None` for a list
+    /// another run published since, for one this start saw no scheduled run publish, and for a
+    /// task the active catalog does not hold.
+    pub(crate) fn list_reader(
+        &self,
+        instance_alias: &str,
+        fact_key: &str,
+        source_snapshot_id: &str,
+    ) -> Option<String> {
+        let noted = self
+            .list_readers
+            .get(&(instance_alias.to_owned(), fact_key.to_owned()))?;
+        if noted.source_snapshot_id != source_snapshot_id {
+            return None;
+        }
+        let active = self.active.as_ref()?;
+        if active
+            .compiled
+            .catalog()
+            .tasks
+            .tasks
+            .iter()
+            .any(|task| task.id == noted.task_id)
+        {
+            return Some(noted.task_id.clone());
+        }
+        accounting_tasks(&active.compiled)
+            .get(noted.task_id.as_str())
+            .map(|task_id| (*task_id).to_owned())
+    }
+
     /// IDLE-3 (#447, register §1.332): whether the latest evaluated cycle's plan for `alias`
     /// ([`Self::idle_plan`]) counts the end of every run the policy dispatched on the instance:
     /// as that evaluation read its inputs no dispatch of the instance was open, and none has been
@@ -3602,6 +4620,38 @@ impl PolicyHost {
             through: read.through,
         }
         .counts_every_run(latest_intent)
+    }
+
+    /// #486 ASLEEP-1 (register §1.497, ruling 6): the ledger sequence of the latest admission of
+    /// a scheduled run on `alias` the dispatch journal holds (it keeps every open dispatch and each
+    /// pair's latest intent); none when it holds none. The idle check reads one later than a
+    /// wake's as that wake answered. #486 ASLEEP-3 fix round 2 (register §1.512, ruling 2): a
+    /// scheduled task's run only, never the fact refresh's reading ([`latest_task_admission`]).
+    pub(crate) fn idle_latest_admission(&self, alias: &str) -> Option<u64> {
+        latest_task_admission(
+            self.seen_dispatches.values().map(|dispatch| {
+                (
+                    dispatch.data.instance_id.as_str(),
+                    dispatch.data.task_id.as_str(),
+                    dispatch.admitted_sequence,
+                )
+            }),
+            alias,
+        )
+    }
+
+    /// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+    /// lines"): what the latest evaluated cycle handed out of `instance_id`'s needs, for the goal
+    /// page's parts `needs` and `items`: a copy, read under the policy's lock alone.
+    pub(crate) fn kept_goal_needs(&self, instance_id: &str) -> crate::goal_page_needs::KeptNeeds {
+        crate::goal_page_needs::KeptNeeds::of(self.goal_needs.as_ref(), instance_id)
+    }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): what the latest evaluated cycle judged of
+    /// `instance_id`'s lines in effect and the tasks it pressed below them, for the goal page's part
+    /// `lines`: a copy, read under the policy's lock alone.
+    pub(crate) fn kept_goal_lines(&self, instance_id: &str) -> crate::goal_page_needs::KeptLines {
+        crate::goal_page_needs::KeptLines::of(self.goal_needs.as_ref(), instance_id)
     }
 
     /// Workflow #386 SR-6b, MCP-19a (register §1.143): the latest evaluated cycle's not-run
@@ -3746,6 +4796,11 @@ impl PolicyHost {
         resources: &EvaluationResources,
         context: PolicyEvaluationContext<'_>,
     ) -> RuntimeHostResult<PolicyCycle> {
+        // #503 CYC-1 (register §1.526, ruling 1): the evaluation's own inputs are timed from here
+        // to its `started`, as part of `evaluation_setup_ms`. #503 CYC-2 (register §1.528, ruling
+        // 1): call by call, the catalog store's memo waits and generation reads apart.
+        let entered = lap_instant();
+        let mut setup = SetupTimer::start(self.store.cost_totals());
         let PolicyEvaluationContext {
             procedure_manifest,
             time,
@@ -3774,6 +4829,11 @@ impl PolicyHost {
             dispatches_read,
             standard_pack_variables,
             availability_withdrawals,
+            asleep,
+            idle_sleepers,
+            entry_blocked,
+            failure_paced,
+            maintenance_probe,
         } = context;
         let directive = self.cadence.observe(trigger, time.unix_ms)?;
         if directive.kind == PolicyRecomputeKind::Deferred {
@@ -3788,17 +4848,28 @@ impl PolicyHost {
                 task_held_signals: Vec::new(),
                 measurement: None,
                 fact_refresh_transitions: Vec::new(),
+                idle_wake_unix_ms: None,
             });
         }
+        setup.lap(SetupCall::Cadence, self.store.cost_totals());
         // UPD-1 (design §4.2, `scheduling-blackout.md` position 4a): the instances whose
         // `health.application.update_required` is true in this evaluation's facts.
         let update_pending = crate::application_update::pending_instances(facts);
+        // #479 PERSON (the person's wait, before position 4a): the instances whose
+        // `health.application.person_required` names a page in this evaluation's facts.
+        let person_pending = crate::person_required::pending_instances(facts);
+        // MAINT-HOLD (after the person's wait, before position 4a): the instances whose
+        // `health.application.maintenance` count defers them at this evaluation's time, each with
+        // the time its deferral ends.
+        let maintenance_pending =
+            crate::maintenance::pending_instances(facts, time.unix_ms, &maintenance_probe);
         // Workflow #411 B15 R4 (model-b15 §9.1): the remedy table of the active catalog, built at
         // the first evaluation under it, and again at most once per interval while a round is
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
         // so a store update package placed in place is known as one at the next interval.
         // Workflow #442 REM-1: and at once when the procedure manifest of this evaluation is not
-        // the one the table was built from.
+        // the one the table was built from. #503 PLACE-R (register §1.569): and at once after a
+        // check of the scheduler workbench found the packages' files changed.
         if let Some(active) = &self.active
             && self.remedies.table_due(
                 active.generation.catalog_hash(),
@@ -3816,6 +4887,7 @@ impl PolicyHost {
             );
             self.remedies.set_table(table);
         }
+        setup.lap(SetupCall::RemedyTable, self.store.cost_totals());
         let active = self.active.as_ref().ok_or_else(|| {
             request(
                 SharedCode::PolicyCatalogUnavailable,
@@ -3823,6 +4895,7 @@ impl PolicyHost {
             )
         })?;
         let cost = policy_evaluation_cost(&active.compiled, facts, resources)?;
+        setup.lap(SetupCall::EvaluationCost, self.store.cost_totals());
         // Workflow #405 D1: the random delays this evaluation no longer keeps end before its
         // closure reads them.
         self.random_delays.prune(
@@ -3831,6 +4904,7 @@ impl PolicyHost {
             &facts.tasks,
             time.unix_ms,
         );
+        setup.lap(SetupCall::RandomDelays, self.store.cost_totals());
         // Workflow #336 R22: the pairs a failure identity schedules for an immediate rerun. RR-1
         // (register §1.221): only those the admission's own predicate admits on the terms this
         // evaluation gives their intents (profile, expected duration E), so a round whose terms
@@ -3838,6 +4912,7 @@ impl PolicyHost {
         let mut immediate_retries =
             self.control
                 .offered_immediate_retries(&active.compiled, facts, time.unix_ms)?;
+        setup.lap(SetupCall::ImmediateRetries, self.store.cost_totals());
         // Workflow #384 D2-S4: the fact refresh's readers, holds and settings for this cycle.
         let refresh_inputs = self.fact_refresh_inputs(
             &active.compiled,
@@ -3850,6 +4925,7 @@ impl PolicyHost {
             blackout_holds,
             time.unix_ms,
         )?;
+        setup.lap(SetupCall::FactRefreshInputs, self.store.cost_totals());
         // Workflow #386 SR-4a2: the instance each candidate is judged on at positions 4 and 7.
         let instances: BTreeMap<&str, &InstanceSnapshot> = facts
             .instances
@@ -3860,6 +4936,7 @@ impl PolicyHost {
         // bound package declares a remedy or remedies are off.
         let (remedy_plan, remedy_decisions) =
             self.remedy_plan(&active.compiled, facts, time, remedy)?;
+        setup.lap(SetupCall::RemedyPlan, self.store.cost_totals());
         // Workflow #463 V3: the remedy parameters it resolved, for the goal page's read-only list.
         self.resolved_parameters
             .clone_from(&remedy_plan.run_parameters);
@@ -3887,9 +4964,11 @@ impl PolicyHost {
                 .unwrap_or_default(),
         };
         let remedy_plan = remedy_plan.with_variable_values(&variable_plan);
+        setup.lap(SetupCall::VariablePlan, self.store.cost_totals());
         // Workflow #427-B: the dispatches admitted or running and the limit of concurrent runs
         // (Workflow #429 R-2: the configuration's value in effect as the cycle starts).
         let run_slots = self.run_slots(max_concurrent_runs)?;
+        setup.lap(SetupCall::RunSlots, self.store.cost_totals());
         // Workflow #386 SR-2b-2: the owed reruns let in, their stage gate's waits, and the
         // expiries and first waits to record.
         let store = &self.store;
@@ -3904,6 +4983,7 @@ impl PolicyHost {
         // SR-2b-2 review M1: a pair that owes a rerun in the occurrence it was exhausted in is
         // not rerun at once by R22 either; it waits for its own trigger and cooldown.
         immediate_retries.retain(|pair| !rerun_plan.exhausted.contains(pair));
+        setup.lap(SetupCall::RerunPlan, self.store.cost_totals());
         // UPD-1: the catalog tasks whose bound package declares `store_update`, as the remedy
         // table read them; a package the table could not read is no store task.
         let store_tasks = self
@@ -3917,6 +4997,23 @@ impl PolicyHost {
         // is left eligible and unselected.
         let mut instance_holds =
             crate::application_update::instance_holds(&update_pending, &store_tasks);
+        // Workflow #490 ENTRY-A (position 4b): every candidate of an entry-blocked instance the
+        // round settles before it asks the closure waits with the block's reason as well; fix
+        // round 1: but a store update task's.
+        crate::entry_block::hold(
+            &mut instance_holds,
+            entry_blocked,
+            &update_pending,
+            &store_tasks,
+        );
+        // MAINT-HOLD: every candidate of an instance a maintenance page defers the round settles
+        // before it asks the closure waits with that reason as well, a store update task's too; it
+        // replaces the holds of positions 4a and 4b above, and the person's wait below replaces it.
+        crate::maintenance::hold(&mut instance_holds, &maintenance_pending);
+        // #479 PERSON: every candidate of an instance that waits for a person the round settles
+        // before it asks the closure waits with that reason as well, a store update task's too;
+        // it replaces the holds of positions 4a and 4b above.
+        crate::person_required::hold(&mut instance_holds, &person_pending);
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The member's switch cooldown"): a
         // member in its switch cooldown is held whole at position 2, so every candidate of it the
         // round settles before asking the closure below (behind another member's winner of the
@@ -3927,6 +5024,13 @@ impl PolicyHost {
                 crate::fact_refresh::switch_cooldown_hold(alias, *until_unix_ms).reason_and_gate();
             instance_holds.hold(alias.clone(), reason, gate, BTreeSet::new());
         }
+        // #486 ASLEEP-1 (register §1.497; `scheduling/README.md`, "An asleep instance"): each
+        // instance asleep is judged as if it were available, and the candidate the round would
+        // select there waits as the task the instance is woken for (`instance_asleep_wake_due`).
+        for alias in asleep {
+            instance_holds.mark_asleep(alias.clone());
+        }
+        setup.lap(SetupCall::InstanceHolds, self.store.cost_totals());
         // Workflow #429 R-8 (`scheduling-blackout.md`, "Order of the deferrals", position 5;
         // `instance-fact-store.md`, "Pack schedule facts"): each instance's pack schedule as this
         // evaluation's facts hold it, and the package each catalog task runs as the remedy table
@@ -3938,26 +5042,169 @@ impl PolicyHost {
                 .map(crate::remedy::BuiltTable::task_packages),
             time.unix_ms,
         );
+        setup.lap(SetupCall::PackSchedule, self.store.cost_totals());
         // SS-4 (register §1.231; `scheduling/README.md`, "No-progress guard"): an instance with
         // the guard off keeps none, and every guard a basis reading of another value released is
-        // gone; the armed ones hold their pairs in this evaluation.
+        // gone; the armed ones hold their pairs in this evaluation. #455 P2 fix round 1 (register
+        // §1.505): with the readings given the pools read from rows of a list, so a list read
+        // again with another sum releases a guard whose basis holds its key.
         let no_progress_on = |alias: &str| no_progress_enabled.get(alias).copied().unwrap_or(false);
-        self.no_progress
-            .observe(&active.compiled, facts, time, no_progress_on)?;
+        self.no_progress.observe_with_readings(
+            &active.compiled,
+            facts,
+            fact_refresh.left_out.pool_readings(),
+            time,
+            no_progress_on,
+        )?;
         let no_progress_guards = self.no_progress.guards();
         // SS-2h (register §1.289; `scheduling/README.md`, "Capped spending order"): the capped
         // episodes the evaluation reads and updates, taken out for the call and put back after it,
         // whatever its result.
         let mut capped = std::mem::take(&mut self.capped);
         let deferrals = clock_slot::Deferrals::default();
-        let started = Instant::now();
+        setup.lap(SetupCall::NoProgress, self.store.cost_totals());
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::EvaluationSetup);
+        let started = lap_instant();
+        let evaluation_setup_micros = micros_between(entered, started);
+        let evaluation_setup_calls = setup.times();
         // #428 SCHED-C1e (register §1.299 SC1-12): with the lines each instance's
         // `scheduling.pool_lines` in effect gives its pools as the cycle starts; #428 S168-LB1a:
         // with the keys the projection left out for their record list's rows.
         let left_out = fact_refresh.left_out;
+        // #484 IDLE-W2 (register §1.488; `runtime-config.md`, "What wakes an idle instance"): for
+        // the idle plan alone, what positions 3 to 8 of the order of the deferrals would answer a
+        // candidate that a hold of its instance (positions 1 and 2) defers, each position's own
+        // reading, read only: no lift check of a suspended package or a paused task, nothing
+        // copied, drawn or noted for a clock slot. `Some(through)`: the first later position that would hold the
+        // candidate back, with the time it lets it through (none: it names none); `None`: none
+        // would, so the candidate could be dispatched once the hold ends. The evaluation, its
+        // decisions and the not-run explanation do not read it. Fix round 1 (review-1845): the
+        // outcomes of its failures that do not stop the Runtime (`look_ahead_failures`), which the
+        // cycle says in the daemon's log.
+        let mut held_ahead = crate::schedule_explanation::IdleHeldAhead::new();
+        let mut look_ahead_failures = Vec::new();
+        // #486 ASLEEP-3 (register §1.512, ruling 3; fix round 1): the instances on which a later
+        // position that names no time holds a candidate back for the idle plan, outside any hold
+        // (`hold_back_untimed`): the asleep ones and every one whose idle action can sleep.
+        let sleepers = (asleep, idle_sleepers);
+        let look_ahead = |intent: &DispatchIntent| -> RuntimeHostResult<Option<Option<u64>>> {
+            // Fix round 1, tests: the look ahead fails as a position that cannot answer fails.
+            #[cfg(test)]
+            if LOOK_AHEAD_FAILS_FOR_TEST.with(std::cell::Cell::get) {
+                return Err(request(
+                    HostCode::PolicyEvaluationRejected,
+                    HostLocation::EvaluatePolicyCycle,
+                ));
+            }
+            // Position 3, without its lift check (which may lift, copy or record).
+            if pack_admission.suspends(suspension_lift, &intent.procedure_ref)? {
+                return Ok(Some(None));
+            }
+            // Position 4.
+            if let Some(covering) = blackout_holds.get(&intent.instance_id) {
+                return Ok(Some(deferred_wake(
+                    &BlackoutGate::Active(covering.clone()).eligibility(&intent.instance_id, false),
+                )));
+            }
+            // MAINT-HOLD (after the person's wait): let through at the deferral's end.
+            if let Some(held) = maintenance_pending.get(&intent.instance_id) {
+                return Ok(Some(Some(held.until_unix_ms)));
+            }
+            // Position 4a.
+            if update_pending.contains(&intent.instance_id)
+                && !store_tasks.contains(&intent.task_id)
+            {
+                return Ok(Some(None));
+            }
+            // Position 4b's pair (Workflow #490 ENTRY-A fix round 4; #486 ASLEEP-1 fix round 2,
+            // `scheduling-blackout.md`, "The idle plan behind a hold"): on an instance not blocked,
+            // or for a store update task that passes the block, a task that waits after its
+            // failures at the entry, or is set aside for its window, is let through at that end.
+            // The block itself is not read: a blocked instance's candidate counts due.
+            if (entry_blocked.get(&intent.instance_id).is_none()
+                || store_tasks.contains(&intent.task_id))
+                && let Some(waiting) = entry_blocked.pair_deferral(
+                    &intent.instance_id,
+                    &intent.task_id,
+                    time.unix_ms,
+                    false,
+                )
+            {
+                return Ok(Some(deferred_wake(&waiting)));
+            }
+            // #503 PACE (register §1.545, ruling 6): then, as at position 4b, a task whose
+            // scheduled runs keep failing waits from its second failure in a row on, or is set
+            // aside for its window, and is let through at that end.
+            if (entry_blocked.get(&intent.instance_id).is_none()
+                || store_tasks.contains(&intent.task_id))
+                && let Some(waiting) = failure_paced.deferral(
+                    &intent.instance_id,
+                    &intent.task_id,
+                    time.unix_ms,
+                    false,
+                )
+            {
+                return Ok(Some(deferred_wake(&waiting)));
+            }
+            // Positions 5 and 6, and between them (Workflow #500 SV-2) position 5a: the package's
+            // declaration in force refuses a value the task's rule carries (fix round 1), or a
+            // value set on the application excludes the rule, with no time of its own.
+            if let Some(deferral) =
+                pack_schedule.deferral(&intent.task_id, &intent.instance_id, false)
+            {
+                return Ok(Some(deferred_wake(&deferral)));
+            }
+            if rule_value_deferral(&variable_plan, &intent.task_id, &intent.instance_id).is_some() {
+                return Ok(Some(None));
+            }
+            if let Some(deferral) = rerun_plan.deferral(&intent.task_id, &intent.instance_id) {
+                return Ok(Some(deferred_wake(&deferral)));
+            }
+            // Position 7.
+            let instance = instances
+                .get(intent.instance_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    request(
+                        HostCode::PolicyEvaluationRejected,
+                        HostLocation::EvaluatePolicyCycle,
+                    )
+                })?;
+            if let Some(gate) = blackout.quiet_gate(
+                &active.compiled,
+                instance,
+                intent,
+                time,
+                evaluation_deadline_ms(intent),
+            )? {
+                return Ok(Some(deferred_wake(
+                    &gate.eligibility(&intent.instance_id, false),
+                )));
+            }
+            // Position 8a.
+            if let Some(deferral) = remedy_plan.deferral(&intent.task_id, &intent.instance_id) {
+                return Ok(Some(deferral.next_wake_unix_ms));
+            }
+            // Position 8: budgets, the activity window and interval, the backoff, a task pause;
+            // the denial's release is its own next eligible time. Without the lift view, whose
+            // check measures packages into its memory: a paused task counts as still paused.
+            match self.control.preview_admission_lifted(
+                &active.compiled,
+                intent,
+                time.unix_ms,
+                None,
+            ) {
+                Ok(_) => Ok(None),
+                Err(error) if is_availability_denial(&error) => {
+                    Ok(Some(error.policy_rejection().next_eligible_unix_ms))
+                }
+                Err(error) => Err(error),
+            }
+        };
         // Workflow #437 MAPP-1: with one pick per device, each member of a group of several
-        // keyed by its device.
-        let evaluation = evaluate_with_device_groups::<RuntimeHostError>(
+        // keyed by its device. #455 RR4b-2 (register §1.562): with what it gives of the needs.
+        let evaluation = evaluate_with_goal_needs::<RuntimeHostError>(
             &active.compiled,
             facts,
             resources,
@@ -3999,22 +5246,90 @@ impl PolicyHost {
                     device_group_holds.get(&intent.instance_id),
                     instance_occupancy(&intent.instance_id),
                 ) {
+                    // #484 IDLE-W2: what the later positions would answer, for the idle plan
+                    // alone; the decision is the hold's, as before. Fix round 1 (review-1845): a
+                    // later position that cannot answer here leaves the candidate counted as
+                    // before (due), and its failure is said: one that stops the Runtime ends this
+                    // evaluation, as it ends the evaluation that reads that position itself; any
+                    // other goes to the cycle, which writes it to the daemon's log as a skipped
+                    // background step is written.
+                    if !refresh {
+                        let answer = match look_ahead(intent) {
+                            Ok(answer) => answer,
+                            Err(error) if error.halts_runtime() => return Err(error),
+                            Err(error) => {
+                                look_ahead_failures.push(error.outcome());
+                                None
+                            }
+                        };
+                        // #486 ASLEEP-2 (register §1.506, ruling 1; `scheduling/README.md`, "An
+                        // asleep instance"): on an instance asleep with its application closed or
+                        // closing (named asleep while the projection holds it available), no
+                        // candidate is due through the look ahead, which reads no benefit gate, no
+                        // pool line and no no-progress guard: one no later position holds back, or
+                        // whose later positions cannot answer, counts as held back by a later
+                        // position that names no time (not due, no wake of its own). Once the hold
+                        // ends, the evaluation judges it, and the candidate it would select there
+                        // is the task the instance is woken for.
+                        let closed = asleep.contains(&intent.instance_id)
+                            && instances
+                                .get(intent.instance_id.as_str())
+                                .is_some_and(|instance| instance.available);
+                        let counted = if answer.is_none() && closed {
+                            Some(None)
+                        } else {
+                            answer
+                        };
+                        if let Some(through) = counted {
+                            held_ahead
+                                .entry(intent.instance_id.clone())
+                                .or_default()
+                                .insert(intent.task_id.clone(), through);
+                        }
+                    }
                     return Ok(hold.eligibility(refresh));
                 }
                 // Workflow #386 SR-3 (scheduling model §2.4 item 3; `scheduling-blackout.md`,
                 // "Order of the deferrals", position 3): the task package is suspended.
                 if let Some(reason) = pack_admission.deferral(suspension_lift, intent, time.unix_ms)?
                 {
-                    return Ok(CandidateEligibility::Deferred {
+                    let suspended = CandidateEligibility::Deferred {
                         reason,
                         next_wake_unix_ms: None,
-                    });
+                    };
+                    // #486 ASLEEP-3 (register §1.512, ruling 3): on an asleep instance, for the
+                    // idle plan alone, held back with no time (`hold_back_untimed`).
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &suspended);
+                    return Ok(suspended);
                 }
                 // Workflow #386 SR-4a2 (`scheduling-blackout.md`, "Order of the deferrals",
                 // position 4): a blackout covers the instance; the candidate wakes at its end.
                 if let Some(covering) = blackout_holds.get(&intent.instance_id) {
                     return Ok(BlackoutGate::Active(covering.clone())
                         .eligibility(&intent.instance_id, refresh));
+                }
+                // #479 PERSON (`scheduling-blackout.md`, "Order of the deferrals", the person's
+                // wait, before position 4a): the instance waits for a person; every candidate (a
+                // store update package's task, an owed rerun, an immediate rerun, a remedy
+                // request, the fact refresh) waits with no wake of its own.
+                if let Some(wait) = person_pending.get(&intent.instance_id) {
+                    return Ok(crate::person_required::deferral(
+                        &intent.instance_id,
+                        wait,
+                        refresh,
+                    ));
+                }
+                // MAINT-HOLD (`scheduling-blackout.md`, "Order of the deferrals", after the
+                // person's wait, before position 4a): a run on the instance met a maintenance page
+                // lately; every candidate (a store update package's task, an owed rerun, an
+                // immediate rerun, a remedy request, the fact refresh) waits until the deferral's
+                // end, its wake.
+                if let Some(held) = maintenance_pending.get(&intent.instance_id) {
+                    return Ok(crate::maintenance::deferral(
+                        &intent.instance_id,
+                        held,
+                        refresh,
+                    ));
                 }
                 // UPD-1 (`scheduling-blackout.md`, "Order of the deferrals", position 4a): the
                 // instance waits for its client update; only a store update package's task
@@ -4028,15 +5343,73 @@ impl PolicyHost {
                         refresh,
                     ));
                 }
+                // Workflow #490 ENTRY-A (`scheduling-blackout.md`, "Order of the deferrals",
+                // position 4b): a scheduled run's failure at its entry blocked the instance; every
+                // candidate (an owed rerun, an immediate rerun, a remedy request, the fact refresh)
+                // waits with no wake of its own until a recovery or a run of the instance
+                // succeeds, a resume lifts a pause of it, or the Runtime restarts. Fix round 1: a
+                // store update package's task passes (as at 4a): an instance whose game asks for
+                // an update fails every entry, and only that task can end it.
+                if let Some(gate) = entry_blocked.get(&intent.instance_id)
+                    && !store_tasks.contains(&intent.task_id)
+                {
+                    return Ok(crate::entry_block::deferral(
+                        &intent.instance_id,
+                        gate,
+                        refresh,
+                    ));
+                }
+                // Workflow #490 ENTRY-A fix round 4 (rulings 2 and 3; position 4b): the task's
+                // scheduled runs keep failing at their entry on the instance: it waits there after
+                // each failure, or is set aside until its activity window ends; each wakes at its
+                // end. The instance's other tasks are not held.
+                if let Some(waiting) = entry_blocked.pair_deferral(
+                    &intent.instance_id,
+                    &intent.task_id,
+                    time.unix_ms,
+                    refresh,
+                ) {
+                    return Ok(waiting);
+                }
+                // #503 PACE (register §1.545; position 4b, after the entry's pairs): the task's
+                // scheduled runs keep failing on the instance: from its second failure in a row on
+                // it waits there after each, or is set aside until its activity window ends; each
+                // wakes at its end. Every candidate of the pair is held, whatever makes it one;
+                // the instance's other tasks are not.
+                if let Some(waiting) = failure_paced.deferral(
+                    &intent.instance_id,
+                    &intent.task_id,
+                    time.unix_ms,
+                    refresh,
+                ) {
+                    return Ok(waiting);
+                }
                 // Workflow #429 R-8 (position 5, after `pack_registry_not_loaded`, which #389 U-3
                 // adds): the instance's pack schedule closes the package the candidate's task
                 // runs; it wakes when the covering row ends.
-                if let Some(closed) = pack_schedule.deferral(intent, refresh) {
+                if let Some(closed) =
+                    pack_schedule.deferral(&intent.task_id, &intent.instance_id, refresh)
+                {
+                    // #486 ASLEEP-3 (ruling 3): a row with no end names no time.
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &closed);
                     return Ok(closed);
+                }
+                // Workflow #500 SV-2 (register §1.511; `scheduling-blackout.md`, "Order of the
+                // deferrals", position 5a): the task's rule carries a value the package's
+                // declaration in force does not take (fix round 1), or one for a variable the
+                // application holds another value set for, which decides which rules run; the
+                // candidate waits with no wake of its own and, for the idle plan, is held back with
+                // no time as any untimed later position (#486 ASLEEP-3, `hold_back_untimed`).
+                if let Some(excluded) =
+                    rule_value_deferral(&variable_plan, &intent.task_id, &intent.instance_id)
+                {
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &excluded);
+                    return Ok(excluded);
                 }
                 // Workflow #386 SR-2b-2 (`scheduling-blackout.md`, "Order of the deferrals",
                 // position 6): an owed rerun waits for the instance's pacing stage.
-                if let Some(waiting) = rerun_plan.deferral(intent) {
+                if let Some(waiting) = rerun_plan.deferral(&intent.task_id, &intent.instance_id) {
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &waiting);
                     return Ok(waiting);
                 }
                 let instance = instances
@@ -4060,10 +5433,12 @@ impl PolicyHost {
                 // position 8a): a remedy round holds the task, or stopped it for a person, after
                 // positions 1 to 7 and before availability.
                 if let Some(deferral) = remedy_plan.deferral(&intent.task_id, &intent.instance_id) {
-                    return Ok(CandidateEligibility::Deferred {
+                    let held = CandidateEligibility::Deferred {
                         reason: deferral.reason.clone(),
                         next_wake_unix_ms: deferral.next_wake_unix_ms,
-                    });
+                    };
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &held);
+                    return Ok(held);
                 }
                 match self.control.preview_admission_lifted(
                     &active.compiled,
@@ -4130,10 +5505,16 @@ impl PolicyHost {
                                 reason,
                                 rejection.next_eligible_unix_ms,
                             )),
-                            None => Ok(CandidateEligibility::Deferred {
-                                reason,
-                                next_wake_unix_ms: rejection.next_eligible_unix_ms,
-                            }),
+                            None => {
+                                // #486 ASLEEP-3 (ruling 3): a denial with no release names no
+                                // time (a paused task, a budget with no next eligible time).
+                                let denied = CandidateEligibility::Deferred {
+                                    reason,
+                                    next_wake_unix_ms: rejection.next_eligible_unix_ms,
+                                };
+                                hold_back_untimed(&mut held_ahead, sleepers, intent, &denied);
+                                Ok(denied)
+                            }
                         }
                     }
                     Err(error) => Err(error),
@@ -4145,7 +5526,10 @@ impl PolicyHost {
         // evaluation released because its pair was due for another cause is forgotten, whatever
         // the evaluation's result, so it stays released.
         self.no_progress.forget_released(&no_progress_guards);
-        let mut evaluation = evaluation?;
+        // #484 IDLE-W2 fix round 1: the look ahead's failures are kept for the cycle whatever the
+        // evaluation's result, so none is lost behind a failed evaluation.
+        self.idle_look_ahead_failures.extend(look_ahead_failures);
+        let (mut evaluation, mut taken_needs) = evaluation?;
         procedure_manifest.bind_evaluation(&mut evaluation)?;
         // Workflow #411 B15 R4 (model-b15 §7.5 to §7.7): the stops, lifts and expiries the plan
         // and the evaluation decided, each checked against the planning-signal projection before
@@ -4163,7 +5547,11 @@ impl PolicyHost {
         let remedy_active = !remedy_plan.overrides.is_empty()
             || !remedy_plan.deferrals.is_empty()
             || !remedy_signals.is_empty();
-        let elapsed_micros = u64::try_from(started.elapsed().as_micros()).map_err(|_| {
+        let evaluated = lap_instant();
+        let elapsed_micros = u64::try_from(
+            evaluated.saturating_duration_since(started).as_micros(),
+        )
+        .map_err(|_| {
             fatal(
                 HostCode::PolicyEvaluationMeasurementOverflow,
                 HostLocation::MeasurePolicyEvaluation,
@@ -4218,25 +5606,9 @@ impl PolicyHost {
                 );
             }
         }
-        // SS-4: the basis of each new intent, as this evaluation read its facts; its admission
-        // arms the pair's guard (`commit_admission`).
-        self.no_progress.capture(
-            &active.compiled,
-            facts,
-            resources,
-            time,
-            &pending_dispatch_intents,
-            no_progress_on,
-        )?;
-        let detection_planning_signals = preview_detection_planning_signals(
-            &self.store,
-            &self.detection_quota,
-            &active.compiled,
-            facts,
-            &evaluation,
-            &pending_dispatch_intents,
-            time.unix_ms,
-        )?;
+        // #503 CYC-1 (register §1.526, ruling 1): read here, before the no-progress capture and
+        // the detection preview, which change nothing it reads, so that no untimed stretch is left
+        // between the detection preview and the clock slots' preview.
         let in_flight = self
             .seen_dispatches
             .values()
@@ -4253,17 +5625,59 @@ impl PolicyHost {
                 )
             })
             .collect::<BTreeSet<_>>();
-        let clock_slot_signals = clock_slot::preview(
+        // SS-4: the basis of each new intent, as this evaluation read its facts; its admission
+        // arms the pair's guard (`commit_admission`). #455 P2 fix round 1: and the readings given
+        // the pools read from rows of a list, as this evaluation read them.
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::NoProgress);
+        self.no_progress.capture_with_readings(
+            &active.compiled,
+            facts,
+            resources,
+            left_out.pool_readings(),
+            time,
+            &pending_dispatch_intents,
+            no_progress_on,
+        )?;
+        // #503 CYC-1 (ruling 1): from the evaluation's end through the capture above, then the
+        // detection preview with its reads of the store (ruling 2: none the host already knows the
+        // answer to, `preview_detection_planning_signals`).
+        let detection_started = lap_instant();
+        let no_progress_micros = micros_between(evaluated, detection_started);
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::DetectionPreview);
+        let (detection_planning_signals, detection_preview_store_reads) =
+            preview_detection_planning_signals(
+                &self.store,
+                &mut self.detection_quota,
+                &mut self.detection_signal_answers,
+                &active.compiled,
+                facts,
+                left_out,
+                &evaluation,
+                &pending_dispatch_intents,
+                time.unix_ms,
+            )?;
+        // #486 ASLEEP-5 (register §1.524, ruling 4): the preview timed and counted for the daemon's
+        // line of the cycle.
+        let clock_slots_started = lap_instant();
+        let detection_preview_micros = micros_between(detection_started, clock_slots_started);
+        let (clock_slot_signals, mut clock_slots) = clock_slot::preview(
             &self.store,
             &active.compiled,
             facts,
             resources,
+            left_out.pool_readings(),
             &evaluation,
             &pending_dispatch_intents,
             &in_flight,
             deferrals,
             time,
         )?;
+        let clock_slots_ended = lap_instant();
+        clock_slots.micros = micros_between(clock_slots_started, clock_slots_ended);
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::Explanation);
         self.eligibility
             .stage(&evaluation, time.unix_ms, &in_flight);
         // Workflow #437 ORD-1c: the queue waits of the members of a device of several, staged as
@@ -4314,7 +5728,150 @@ impl PolicyHost {
                 HostLocation::ResolveActivityWindow,
             )
         })?;
-        self.explanation.record_held_back(
+        // #484 IDLE-W2 fix round 2 (the host test of a restart; production 0.12.74 on 11-19 at
+        // 08:36, the deploy's restart, where the first cycle under a restored pause woke an
+        // application closed as idle): a start withholds the availability of each instance it
+        // prepares until its self-check passes and prepares none whose restored pause released
+        // it, which stays unavailable until the resume's reconnect proves it again. The
+        // evaluation blocks each candidate of an unavailable instance past its trigger at
+        // placement, before the order of the deferrals, so the look ahead above never read it,
+        // and the idle plan counted it due (no wake of its own) or took its trigger's next time
+        // as its wake. On an instance the idle action closed, while a hold of it (positions 1
+        // and 2) holds it too, such a candidate cannot be dispatched before that hold ends and
+        // the availability is proven again, a time nothing names: for the idle plan alone it
+        // counts as held back by a later position that names no time (not due, no wake of its
+        // own). Once no such hold stands the evaluation reads it as before, whether or not the
+        // instance is available again; nothing a dispatch decides reads this. Fix round 3: the
+        // decision is blocked because the instance is unavailable (its `instance_unavailable`
+        // reason, read as `set_availability_words` reads it), so another block the placement
+        // gains is not taken for this one.
+        for decision in &evaluation.decisions {
+            let Some(alias) = decision.instance_id.as_deref() else {
+                continue;
+            };
+            if decision.task_id != FACT_REFRESH_TASK_ID
+                && decision.state == SchedulingDecisionState::Blocked
+                && decision.eligibility == EligibilityState::True
+                && decision.reasons.iter().any(|reason| {
+                    reason
+                        .outcome
+                        .is(actingcommand_policy::PolicyCode::InstanceUnavailable)
+                })
+                && fact_refresh.idle_closed.contains_key(alias)
+                && instances
+                    .get(alias)
+                    .is_some_and(|instance| !instance.available)
+                && crate::fact_refresh::member_hold(
+                    alias,
+                    &control_gates(alias),
+                    switch_cooldowns.get(alias).copied(),
+                    device_group_holds.get(alias),
+                    instance_occupancy(alias),
+                )
+                .is_some()
+            {
+                held_ahead
+                    .entry(alias.to_owned())
+                    .or_default()
+                    .insert(decision.task_id.clone(), None);
+            }
+        }
+        // #486 ASLEEP-4 (register §1.520, rulings 1 and 2; `scheduling/README.md`, "A later
+        // position that names no time"; `runtime-config.md`, "What wakes an idle instance"): for
+        // the idle plan alone, a decision whose own wake is a time that has not come (its trigger's
+        // next time, a cooldown's end, a time-bound position's release), on an instance asleep or
+        // one whose idle action can put it to sleep, counts as held back by a later position that
+        // names no time (`held_ahead`, `None`: not due, no wake of its own) when such a position
+        // would hold it once that time has come. Production 0.12.81 on 11-23: an instance asleep
+        // since 00:07 was woken at 03:34:40 for a reading task due at 03:39:40, which its closed
+        // pack schedule then held back; fifteen minutes awake for nothing. The look ahead asks
+        // ASLEEP-3's positions for the candidate as if its earlier position had let it through,
+        // each through the reader the closure above asks and judged as `hold_back_untimed` judges
+        // an eligible candidate (`names_no_time`, `hold_back_with_no_time`): position 3 without its
+        // lift check (as #484's look ahead), 5, 5a, 6 and 8a, all of them, since such a position
+        // holds the candidate whatever a time-bound one does before it. It reads nothing the time
+        // that has not come decides: not position 8 (the admission preview judges budgets, the
+        // activity window and interval, a backoff and a pause on the dispatch the evaluation
+        // builds for a candidate, none here), no benefit gate, pool line or no-progress guard. A
+        // candidate it cannot tell (no task of the catalog, a reader that fails) keeps its wake,
+        // the failure said as the look ahead behind a hold says its own; one that stops the
+        // Runtime ends this cycle. A decision already counted (behind a hold, or held back at an
+        // untimed position) is left as it is. Its trigger's time stays the evaluation's own wake,
+        // so the evaluation at that time judges the candidate again; the decisions and the not-run
+        // explanation do not read this.
+        let untimed_ahead = |task_id: &str, alias: &str| -> RuntimeHostResult<bool> {
+            // Tests: the look ahead fails as a position that cannot answer fails.
+            #[cfg(test)]
+            if LOOK_AHEAD_FAILS_FOR_TEST.with(std::cell::Cell::get) {
+                return Err(request(
+                    HostCode::PolicyEvaluationRejected,
+                    HostLocation::EvaluatePolicyCycle,
+                ));
+            }
+            let Some(task) = active.compiled.dispatch_task(task_id) else {
+                return Ok(false);
+            };
+            if pack_admission.suspends(suspension_lift, &task.procedure_ref)? {
+                return Ok(true);
+            }
+            let remedy_round = remedy_plan.deferral(task_id, alias).map(|deferral| {
+                CandidateEligibility::Deferred {
+                    reason: deferral.reason.clone(),
+                    next_wake_unix_ms: deferral.next_wake_unix_ms,
+                }
+            });
+            Ok([
+                pack_schedule.deferral(task_id, alias, false),
+                rule_value_deferral(&variable_plan, task_id, alias),
+                rerun_plan.deferral(task_id, alias),
+                remedy_round,
+            ]
+            .iter()
+            .flatten()
+            .any(names_no_time))
+        };
+        for decision in &evaluation.decisions {
+            let Some(alias) = decision.instance_id.as_deref() else {
+                continue;
+            };
+            if decision.task_id == FACT_REFRESH_TASK_ID
+                || decision.state == SchedulingDecisionState::Selected
+                || decision
+                    .next_wake_unix_ms
+                    .is_none_or(|wake| wake <= time.unix_ms)
+                || !sleeps_for_idle(sleepers, alias)
+                || held_ahead
+                    .get(alias)
+                    .is_some_and(|tasks| tasks.contains_key(&decision.task_id))
+            {
+                continue;
+            }
+            match untimed_ahead(&decision.task_id, alias) {
+                Ok(true) => {
+                    hold_back_with_no_time(&mut held_ahead, sleepers, &decision.task_id, alias);
+                }
+                Ok(false) => {}
+                Err(error) if error.halts_runtime() => return Err(error),
+                Err(error) => self.idle_look_ahead_failures.push(error.outcome()),
+            }
+        }
+        // #486 ASLEEP-2 (register §1.506, ruling 7): the next projection step of each regenerating
+        // pool this evaluation read, as the evaluator finds them, for the idle plan of the
+        // instances whose idle action can put them to sleep; none is read while there is no such
+        // instance.
+        let pool_steps = if idle_sleepers.is_empty() {
+            BTreeSet::new()
+        } else {
+            // #455 P2 (register §1.505): with the readings the evaluation was given.
+            actingcommand_policy::pool_projection_steps(
+                &active.compiled,
+                facts,
+                resources,
+                left_out.pool_readings(),
+                time,
+            )?
+        };
+        self.explanation.record_stopping(
             &evaluation,
             active.compiled.catalog_hash(),
             time.unix_ms,
@@ -4335,24 +5892,51 @@ impl PolicyHost {
                     .dispatch_task(task_id)
                     .map(|task| (task.expected_duration_ms, "declared".to_owned())),
             },
-            &held_back,
-            // UPD-1 fix round 1 (review M1): the waiting instances and the store update tasks
-            // position 4a judged this evaluation by, so the idle plan wakes a waiting instance
-            // only for its store update task.
-            crate::application_update::IdleUpdateHold {
-                pending: &update_pending,
-                store_tasks: &store_tasks,
+            crate::schedule_explanation::IdleGates {
+                held_back: &held_back,
+                // #484 IDLE-W2: the candidates a hold of their instance deferred while a later
+                // position would hold them back, so the idle plan wakes an idle instance only for
+                // a task that can be dispatched now.
+                held_ahead: &held_ahead,
+                // UPD-1 fix round 1 (review M1): the waiting instances and the store update tasks
+                // position 4a judged this evaluation by, so the idle plan wakes a waiting instance
+                // only for its store update task.
+                update_hold: crate::application_update::IdleUpdateHold {
+                    pending: &update_pending,
+                    store_tasks: &store_tasks,
+                },
+            },
+            // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7): the instances whose idle
+            // plan takes no wake from a decision a gate without a time holds, nor from one whose
+            // wake is only a regenerating pool's next step.
+            crate::schedule_explanation::IdleSleepers {
+                instances: idle_sleepers,
+                pool_steps: &pool_steps,
             },
         );
         // IDLE-3 (#447, register §1.332): what this evaluation's inputs counted of the policy's own
         // dispatches, replaced with the explanation it belongs to.
         self.idle_read = Some(dispatches_read);
+        // #455 RR4b-2 (register §1.562): what this evaluation handed out of the needs it was given,
+        // replaced likewise; the goal page's parts `needs` and `items` read it. Fix round 1: with
+        // the tasks pressed below each line in effect it judged by, read from its decisions as they
+        // stand (after a second judgement, as the needs are), none of them changed; `lines` reads
+        // them.
+        taken_needs.note_pressed(&active.compiled, &evaluation.decisions);
+        self.goal_needs = Some(crate::goal_page_needs::KeptGoalNeeds {
+            evaluated_at_unix_ms: time.unix_ms,
+            taken: taken_needs,
+        });
         // Workflow #438 HELD-1 (register §1.322 HELD-R6; `scheduling/README.md`, "Held records"):
         // after the evaluation and its explanation, the ends of the holds it found ended, then the
         // held records of the rows held past the threshold, each checked against the
         // planning-signal projection first. Nothing above reads them, and nothing after does
         // either: the cycle's recorder only appends them.
         let projection = &self.store;
+        // #486 ASLEEP-5 (ruling 4): timed for the daemon's line of the cycle. #503 CYC-1 (ruling 1):
+        // with what precedes it since the clock slots' preview.
+        let held_started = lap_instant();
+        let explanation_micros = micros_between(clock_slots_ended, held_started);
         let task_held_signals = self.held.observe(
             &self.explanation,
             &evaluation,
@@ -4363,6 +5947,10 @@ impl PolicyHost {
             },
             time.unix_ms,
         )?;
+        let held_ended = lap_instant();
+        let held_observe_micros = micros_between(held_started, held_ended);
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::AfterHeld);
         if let Some(decisions) = &remedy_decisions {
             self.remedies.retain_keys(decisions);
         }
@@ -4372,6 +5960,8 @@ impl PolicyHost {
         // this evaluation could not read, each reported once (a decision of no instance).
         evaluation.decisions.extend(pack_schedule.into_notes());
         let requested_recompute = directive.kind;
+        // #503 CYC-1 (ruling 1): the host adds what follows under the policy lock.
+        let after_held_micros = micros_since(held_ended);
         Ok(PolicyCycle {
             directive,
             evaluation: Some(evaluation),
@@ -4385,9 +5975,30 @@ impl PolicyHost {
                 requested_recompute,
                 execution: PolicyEvaluationExecution::FullCatalogScan,
                 cost,
+                // #486 ASLEEP-5: the host sets the number, the projection's time and the time up
+                // to the capped record once it knows them (`evaluate_policy_cycle_authoritative`).
+                cycle_seq: 0,
+                projection_micros: 0,
+                clock_slots,
+                held_observe_micros,
+                until_capped_micros: 0,
+                // #503 CYC-1: the stretches inside the evaluation; the host sets the others and
+                // adds its own parts of `evaluation_setup` and `after_held`.
+                stretches: PolicyCycleStretches {
+                    evaluation_setup_micros,
+                    evaluation_setup_calls,
+                    no_progress_micros,
+                    detection_preview_micros,
+                    detection_preview_store_reads,
+                    explanation_micros,
+                    after_held_micros,
+                    ..PolicyCycleStretches::default()
+                },
             }),
             // The yield point adds the transitions (`evaluate_policy_cycle_authoritative`).
             fact_refresh_transitions: Vec::new(),
+            // The host sets it after the cycle's idle check (`HostShared::evaluate_policy_cycle`).
+            idle_wake_unix_ms: None,
         })
     }
 
@@ -4413,6 +6024,7 @@ impl PolicyHost {
         let profiles = &catalog.catalog().activity.profiles;
         let mut readers = Vec::new();
         let mut instance_holds = BTreeMap::new();
+        let mut refresh_runs = self.refresh_runs(facts.ledger_position)?;
         for instance in &facts.instances {
             // Workflow #437 MAPP-1b: a member another member keeps from its device is held too;
             // MAPP-2b: and a member in its switch cooldown (position 2, no fact refresh demand).
@@ -4466,6 +6078,10 @@ impl PolicyHost {
                 last_failure_code: self
                     .control
                     .latest_failure_code(FACT_REFRESH_TASK_ID, &instance.instance_id),
+                // #503 REFRESH-MISS: its settled runs, which tell the keys they left unknown.
+                runs: refresh_runs
+                    .remove(&instance.instance_id)
+                    .unwrap_or_default(),
             });
         }
         Ok(FactRefreshInputs {
@@ -4475,6 +6091,69 @@ impl PolicyHost {
             instance_holds,
             idle_closed: context.idle_closed.clone(),
         })
+    }
+
+    /// #503 REFRESH-MISS (the coordinator's rulings of 12-05; `contracts/scheduling/README.md`,
+    /// "Fact refresh", "A key a reading left unknown"): by instance alias, the settled runs of the
+    /// instance's recognition maintenance package the dispatch journal holds at the ledger
+    /// position `through` (each pair's latest admitted dispatches), in the order of their admission
+    /// ([`admission_order`]): each one's admission instant, its run's end (its execution's
+    /// observation), whether it succeeded, and the keys its recorded reasons requested
+    /// (`fact_refresh_requested`). A dispatch admitted at or before the latest check of the
+    /// scheduler workbench that found a game in use's package files changed
+    /// ([`Self::note_package_files_changed`]) ran the files of before and is left out: the keys
+    /// such runs left unknown are read again at the reading's own pace. Memory only; nothing is
+    /// recorded. A completed dispatch without its admission or execution stops the Runtime, as
+    /// the task snapshots' projection does.
+    fn refresh_runs(
+        &self,
+        through: u64,
+    ) -> RuntimeHostResult<BTreeMap<String, Vec<actingcommand_policy::RefreshRun>>> {
+        let mut settled = self
+            .seen_dispatches
+            .values()
+            .filter(|dispatch| {
+                dispatch.data.task_id == FACT_REFRESH_TASK_ID
+                    && dispatch
+                        .completed_sequence
+                        .is_some_and(|sequence| sequence <= through)
+                    && dispatch.admitted_sequence.is_some_and(|sequence| {
+                        self.refresh_files_changed_through
+                            .is_none_or(|changed| sequence > changed)
+                    })
+            })
+            .map(|dispatch| (admission_order(dispatch), dispatch))
+            .collect::<Vec<_>>();
+        settled.sort_by_key(|(order, _)| *order);
+        let mut runs = BTreeMap::<String, Vec<actingcommand_policy::RefreshRun>>::new();
+        for (_, dispatch) in settled {
+            let admission = dispatch.admission.as_ref().ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyDispatchAdmissionMissing,
+                    HostLocation::ProjectPolicyTaskState,
+                )
+            })?;
+            let execution = dispatch.execution.as_ref().ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyExecutionOutcomeMissing,
+                    HostLocation::ProjectPolicyTaskState,
+                )
+            })?;
+            runs.entry(dispatch.data.instance_id.clone())
+                .or_default()
+                .push(actingcommand_policy::RefreshRun {
+                    dispatched_at_unix_ms: admission.activity.admitted_at_unix_ms,
+                    ended_at_unix_ms: execution.observed_at_unix_ms,
+                    succeeded: matches!(
+                        execution.outcome,
+                        PolicyExecutionOutcome::Succeeded { .. }
+                    ),
+                    requested_keys: crate::fact_refresh::keys_requested(
+                        dispatch.data.reasons.iter().map(|reason| &reason.0),
+                    ),
+                });
+        }
+        Ok(runs)
     }
 
     /// Workflow #411 B15 R4 (model-b15 §9.2): the remedy plan at `time` on `facts` (an
@@ -4568,6 +6247,14 @@ impl PolicyHost {
                 runs,
             });
         }
+        // #503 CYC-2 (register §1.528, ruling 2): the window ends of the runs the journal no
+        // longer holds are dropped.
+        let journal_runs = journals
+            .iter()
+            .flat_map(|journal| journal.runs.iter().map(|run| run.decision_id.as_str()))
+            .collect::<BTreeSet<_>>();
+        self.lock_remedy_window_ends()?
+            .retain(|decision_id, _| journal_runs.contains(decision_id.as_str()));
         Ok(journals)
     }
 
@@ -4610,33 +6297,8 @@ impl PolicyHost {
             )
         })?;
         let admitted_at_unix_ms = admission.activity.admitted_at_unix_ms;
-        let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
-        let profile = catalog
-            .compiled
-            .catalog()
-            .activity
-            .profiles
-            .iter()
-            .find(|profile| profile.id == admission.activity.profile_id)
-            .ok_or_else(|| {
-                fatal(
-                    HostCode::PolicyActivityProfileMissing,
-                    HostLocation::ResolveActivityWindow,
-                )
-            })?;
-        let window = activity_window_at(profile, admitted_at_unix_ms)
-            .map_err(|_| {
-                fatal(
-                    HostCode::PolicyActivityDayOverflow,
-                    HostLocation::ResolveActivityWindow,
-                )
-            })?
-            .ok_or_else(|| {
-                fatal(
-                    HostCode::PolicyActivityWindowClosed,
-                    HostLocation::ResolveActivityWindow,
-                )
-            })?;
+        let activity_window_end_unix_ms =
+            self.remedy_window_end(decision_id, dispatch, admission)?;
         let settled = remedy_settlement(
             dispatch
                 .execution
@@ -4647,7 +6309,7 @@ impl PolicyHost {
         Ok(RemedyRun {
             decision_id: decision_id.to_owned(),
             admitted_at_unix_ms,
-            activity_window_end_unix_ms: window.until_unix_ms,
+            activity_window_end_unix_ms,
             remedy_reasons: dispatch
                 .data
                 .reasons
@@ -4662,6 +6324,120 @@ impl PolicyHost {
                 .as_ref()
                 .map(|execution| execution.observed_at_unix_ms),
         })
+    }
+
+    /// #503 CYC-2 (register §1.528, ruling 2): the end of the activity window the journal's run
+    /// `decision_id` was admitted in. Until 0.12.85 it was read from the run's catalog generation
+    /// at every evaluation, for every run the journal holds; a generation the catalog store's memo
+    /// did not hold (the memo keeps the active one and `standard_packs.cached_generations` more) was
+    /// read from its files and compiled again each time. It is read once per run now: the run's
+    /// generation and admission never change, so neither does the end. #503 CYC-3 (register
+    /// §1.529, ruling 2): the end the run's admission record carries, when it carries one (every
+    /// admission since 0.12.86), with nothing read and nothing kept; only a run admitted before
+    /// has it read from its generation once and kept.
+    fn remedy_window_end(
+        &self,
+        decision_id: &str,
+        dispatch: &SeenDispatch,
+        admission: &PolicyAdmissionRecord,
+    ) -> RuntimeHostResult<u64> {
+        recorded_window_end_or(admission, || {
+            let known = self.lock_remedy_window_ends()?.get(decision_id).copied();
+            if let Some(end) = known {
+                return Ok(end);
+            }
+            let end = admitted_window_end(&self.store, dispatch, admission)?;
+            self.lock_remedy_window_ends()?
+                .insert(decision_id.to_owned(), end);
+            Ok(end)
+        })
+    }
+
+    /// #503 CYC-2: the remedy journal's window ends, under their own lock (taken under the policy
+    /// lock, and nothing is locked while it is held).
+    fn lock_remedy_window_ends(
+        &self,
+    ) -> RuntimeHostResult<std::sync::MutexGuard<'_, BTreeMap<String, u64>>> {
+        self.remedy_window_ends.lock().map_err(|_| {
+            fatal(
+                HostCode::RuntimeStatePoisoned,
+                HostLocation::EvaluatePolicyCycle,
+            )
+        })
+    }
+
+    /// #503 CYC-2, tests: each window end the remedy journal keeps, by its run's decision, beside
+    /// the one read from the run's catalog generation now.
+    #[cfg(test)]
+    pub(crate) fn remedy_window_ends_for_test(&self) -> RuntimeHostResult<Vec<(String, u64, u64)>> {
+        let kept = self.lock_remedy_window_ends()?.clone();
+        kept.into_iter()
+            .map(|(decision_id, end)| {
+                let dispatch = self.seen_dispatches.get(&decision_id).ok_or_else(|| {
+                    fatal(
+                        HostCode::PolicyDispatchUnknown,
+                        HostLocation::EvaluatePolicyCycle,
+                    )
+                })?;
+                let admission = dispatch.admission.as_ref().ok_or_else(|| {
+                    fatal(
+                        HostCode::PolicyDispatchAdmissionMissing,
+                        HostLocation::EvaluatePolicyCycle,
+                    )
+                })?;
+                let read = admitted_window_end(&self.store, dispatch, admission)?;
+                Ok((decision_id, end, read))
+            })
+            .collect()
+    }
+
+    /// #503 CYC-3, tests: each run of the remedy journal by its decision, in the journal's order,
+    /// with the end of the activity window the journal gives it and the end the run's own catalog
+    /// generation gives now (read from the generation's files when the memo does not hold it).
+    #[cfg(test)]
+    pub(crate) fn remedy_journal_window_ends_for_test(
+        &self,
+    ) -> RuntimeHostResult<Vec<(String, u64, u64)>> {
+        let Some(table) = self.remedies.table() else {
+            return Ok(Vec::new());
+        };
+        let journals = self.remedy_journal(table)?;
+        let mut ends = Vec::new();
+        for run in journals.iter().flat_map(|journal| journal.runs.iter()) {
+            let dispatch = self.seen_dispatches.get(&run.decision_id).ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyDispatchUnknown,
+                    HostLocation::EvaluatePolicyCycle,
+                )
+            })?;
+            let admission = dispatch.admission.as_ref().ok_or_else(|| {
+                fatal(
+                    HostCode::PolicyDispatchAdmissionMissing,
+                    HostLocation::EvaluatePolicyCycle,
+                )
+            })?;
+            ends.push((
+                run.decision_id.clone(),
+                run.activity_window_end_unix_ms,
+                admitted_window_end(&self.store, dispatch, admission)?,
+            ));
+        }
+        Ok(ends)
+    }
+
+    /// #503 CYC-2, tests: how many catalog generations the catalog store's memo keeps.
+    #[cfg(test)]
+    pub(crate) fn set_catalog_memo_capacity_for_test(
+        &self,
+        generations: usize,
+    ) -> RuntimeHostResult<()> {
+        self.store.set_memo_capacity(generations)
+    }
+
+    /// #503 CYC-2 (register §1.528, ruling 1): what the catalog store's memo waits and generation
+    /// reads took so far, for the timer of the evaluation's setup.
+    pub(crate) fn catalog_costs(&self) -> CatalogCosts {
+        self.store.cost_totals()
     }
 
     /// Workflow #411 B15 R4 (model-b15 §7.9): an intent whose chain names a remedy round
@@ -4732,6 +6508,29 @@ impl PolicyHost {
         }
     }
 
+    /// #503 PLACE-R (register §1.569, ruling 2): the scheduler workbench's check found the files of
+    /// a game in use's packages changed, the catalogue activated or not, so the remedy table is
+    /// built again by the next evaluation (`RemedyState::note_package_files_changed`). #503
+    /// REFRESH-MISS (rule 3): and every fact refresh run admitted so far ran the files of before,
+    /// so no key's wait counts it any more ([`Self::refresh_runs`]).
+    pub(crate) fn note_package_files_changed(&mut self) {
+        self.remedies.note_package_files_changed();
+        self.refresh_files_changed_through = self
+            .seen_dispatches
+            .values()
+            .filter_map(|dispatch| dispatch.admitted_sequence)
+            .max()
+            .max(self.refresh_files_changed_through);
+    }
+
+    /// Workflow #513 B1-1b (the coordinator's ruling): an instance was added while the Runtime
+    /// runs and the policy inputs now name `instances`, so the remedy table, with its variable
+    /// table, is built again by the next evaluation over them
+    /// (`RemedyState::note_instances_changed`).
+    pub(crate) fn note_instances_changed(&mut self, instances: &[InstanceSnapshot]) {
+        self.remedies.note_instances_changed(instances);
+    }
+
     /// Workflow #411 B15 R4: whether `task_id`'s package declares a remedy, so its settled run's
     /// terminal key is read (model-b15 §7.8).
     pub(crate) fn declares_remedies(&self, task_id: &str) -> bool {
@@ -4780,6 +6579,13 @@ impl PolicyHost {
     /// start, for the cycle's recorder.
     pub(crate) fn take_variable_warnings(&mut self) -> Vec<Outcome> {
         std::mem::take(&mut self.variable_warnings)
+    }
+
+    /// #484 IDLE-W2 fix round 1 (review-1845): the failures of the idle plan's look ahead that the
+    /// evaluations since the last call met and that do not stop the Runtime, each as its outcome,
+    /// for the cycle, which says them in the daemon's log.
+    pub(crate) fn take_idle_look_ahead_failures(&mut self) -> Vec<Outcome> {
+        std::mem::take(&mut self.idle_look_ahead_failures)
     }
 
     /// Workflow #411 B15 R4 (model-b15 §7.8, at start): per pair of a task that declares a
@@ -4886,6 +6692,13 @@ impl PolicyHost {
     /// catalog built one.
     pub(crate) fn built_table(&self) -> Option<crate::remedy::BuiltTable> {
         self.remedies.table().cloned()
+    }
+
+    /// #455 RR4b-2 fix round 1 (register §1.562): the same table where it is kept, for the goal
+    /// page's parts `needs`, `items` and `lines` to judge under the policy's lock whether the page
+    /// is in memory, without a copy.
+    pub(crate) fn remedy_table(&self) -> Option<&crate::remedy::BuiltTable> {
+        self.remedies.table()
     }
 
     /// Workflow #463 V3: the `policy_dispatch_parameters` the last evaluation's remedy plan gave
@@ -5460,6 +7273,20 @@ impl PolicyHost {
         &self,
         context: &PolicyRunContext,
     ) -> RuntimeHostResult<BTreeSet<String>> {
+        Ok(self
+            .outcome_key_references(context)?
+            .into_iter()
+            .map(|reference| reference.outcome_key)
+            .collect())
+    }
+
+    /// #503 SPC-1 (register §1.567): every place the catalog pinned for `context`'s dispatch names
+    /// an outcome key of its task, by the policy crate's one collector; the dispatch holds them to
+    /// what the run's package declares by the one comparison (`undeclared_outcome_keys`).
+    pub(crate) fn outcome_key_references(
+        &self,
+        context: &PolicyRunContext,
+    ) -> RuntimeHostResult<Vec<OutcomeKeyReference>> {
         self.validate_run_context(context)?;
         let loaded = self.store.load_generation(context.catalog.catalog_hash())?;
         if loaded.generation() != &context.catalog {
@@ -5470,7 +7297,7 @@ impl PolicyHost {
         }
         Ok(loaded
             .compiled()
-            .referenced_outcome_keys(context.catalog_task_id()))
+            .outcome_key_references(Some(context.catalog_task_id())))
     }
 
     pub(crate) fn referenced_outcome_keys_for_completed_run(
@@ -5975,6 +7802,139 @@ impl PolicyHost {
             .decide_condition(&catalog.compiled, &intent, admission, input, rule)
     }
 
+    /// Workflow #490 ENTRY-A: the condition the first settlement of `decision_id`'s run settles by
+    /// when the run failed at its entry (`PolicyControlState::entry_condition`). A dispatch that is
+    /// unknown, not admitted or already has its record settles by nothing here, as
+    /// [`Self::decide_condition`].
+    pub(crate) fn entry_condition(
+        &self,
+        decision_id: &str,
+        input: &PolicyExecutionInput,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
+            return Ok(None);
+        };
+        let (None, DispatchLifecycle::Admitted, Some(admission)) = (
+            &dispatch.execution,
+            dispatch.lifecycle,
+            dispatch.admission.as_ref(),
+        ) else {
+            return Ok(None);
+        };
+        let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
+        let intent = control_intent(
+            &dispatch.data,
+            dispatch.expected_duration_ms,
+            &catalog.compiled,
+            admission,
+        )?;
+        self.control
+            .entry_condition(&catalog.compiled, &intent, admission, input)
+    }
+
+    /// MAINT-HOLD (H7): the condition the first settlement of `decision_id`'s run settles by when
+    /// a maintenance page ended it (`PolicyControlState::maintenance_condition`; `main_started`:
+    /// the run's main package started). A dispatch that is unknown, not admitted or already has its
+    /// record settles by nothing here, as [`Self::decide_condition`].
+    pub(crate) fn maintenance_condition(
+        &self,
+        decision_id: &str,
+        input: &PolicyExecutionInput,
+        rule: &ConditionRule,
+        main_started: bool,
+    ) -> RuntimeHostResult<Option<PolicyConditionSettlement>> {
+        // Any other run reads nothing more here.
+        if !matches!(
+            input,
+            PolicyExecutionInput::Failed { outcome, .. }
+                if crate::policy_control::maintenance_end(outcome)
+        ) {
+            return Ok(None);
+        }
+        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
+            return Ok(None);
+        };
+        let (None, DispatchLifecycle::Admitted, Some(admission)) = (
+            &dispatch.execution,
+            dispatch.lifecycle,
+            dispatch.admission.as_ref(),
+        ) else {
+            return Ok(None);
+        };
+        let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
+        let intent = control_intent(
+            &dispatch.data,
+            dispatch.expected_duration_ms,
+            &catalog.compiled,
+            admission,
+        )?;
+        self.control.maintenance_condition(
+            &catalog.compiled,
+            &intent,
+            admission,
+            input,
+            rule,
+            main_started,
+        )
+    }
+
+    /// Workflow #490 ENTRY-A: the end of the activity window `decision_id`'s admission was
+    /// committed in (`PolicyControlState::admission_window_end`, the end a condition of its run
+    /// expires at), the window of its pair's count of failures at the entry (fix round 4, rulings 2
+    /// and 3); `None` for a dispatch that is unknown, not admitted or already has its record, as
+    /// [`Self::entry_condition`]. #503 CYC-3 (register §1.529, ruling 2): the end the admission
+    /// record carries, when it carries one, with no generation read.
+    pub(crate) fn dispatch_window_end(&self, decision_id: &str) -> RuntimeHostResult<Option<u64>> {
+        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
+            return Ok(None);
+        };
+        let (None, DispatchLifecycle::Admitted, Some(admission)) = (
+            &dispatch.execution,
+            dispatch.lifecycle,
+            dispatch.admission.as_ref(),
+        ) else {
+            return Ok(None);
+        };
+        recorded_window_end_or(admission, || {
+            let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
+            let intent = control_intent(
+                &dispatch.data,
+                dispatch.expected_duration_ms,
+                &catalog.compiled,
+                admission,
+            )?;
+            self.control
+                .admission_window_end(&catalog.compiled, &intent, admission)
+        })
+        .map(Some)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 4 (ruling 3): the `on_failure.escalation_threshold` of
+    /// `decision_id`'s task in the dispatch's catalog generation, the count of failures at the
+    /// entry that sets its pair aside for its window; `u16::MAX` for a dispatch this host does not
+    /// know or a task the generation does not hold, so nothing is set aside then.
+    pub(crate) fn dispatch_escalation_threshold(
+        &self,
+        decision_id: &str,
+    ) -> RuntimeHostResult<u16> {
+        let Some(dispatch) = self.seen_dispatches.get(decision_id) else {
+            return Ok(u16::MAX);
+        };
+        let catalog = self.store.load_generation(&dispatch.data.catalog_hash)?;
+        Ok(catalog
+            .compiled
+            .dispatch_task(&dispatch.data.task_id)
+            .map_or(u16::MAX, |task| task.on_failure.escalation_threshold))
+    }
+
+    /// Workflow #490 ENTRY-A fix round 4 (ruling 5): whether `task_id` is a store update package's
+    /// task, as UPD-1's remedy table reads it (a table not built holds none).
+    pub(crate) fn is_store_task(&self, task_id: &str) -> bool {
+        self.remedies
+            .table()
+            .is_some_and(|table| table.store_tasks().contains(task_id))
+    }
+
     /// Workflow #386 SR-2b-1: after the record of `data` is committed with the decision
     /// `decision`, an exhausted one queues its `policy_rerun_exhausted` record
     /// (`policy.planning_signal_observed`, kind `goal_missed`) for [`Self::take_rerun_signals`].
@@ -6142,7 +8102,52 @@ impl PolicyHost {
         )?;
         dispatch.execution = Some(data.clone());
         dispatch.settled_late = late;
+        // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): a record that holds
+        // its pair queues its pause signal for the settlement's recorder; a late settlement
+        // changes nothing of the decision memory and holds nothing. A replay never passes here.
+        if !late && let Some(signal) = crate::policy_control::pause_held_signal(data) {
+            self.pause_signals.push(signal);
+        }
         Ok(())
+    }
+
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause signals queued
+    /// since the last call ([`Self::commit_execution`]), for their recorder (the start, the live
+    /// settlement and the policy evaluation), which tells each one it records anew.
+    pub(crate) fn take_pause_signals(&mut self) -> Vec<PolicyPlanningSignalEventData> {
+        std::mem::take(&mut self.pause_signals)
+    }
+
+    /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): each pair the decision
+    /// memory holds paused ([`PolicyControlState::held_pauses`]), with its pause's `signal_id`
+    /// and the signal the execution record of its paused dispatch makes, when the dispatch
+    /// journal holds that record and it holds the same pair. What a start tells when the
+    /// planning-signal projection lacks the pause's record.
+    pub(crate) fn held_pauses(&self) -> Vec<HeldPause> {
+        self.control
+            .held_pauses()
+            .into_iter()
+            .map(|(task_id, instance_id, decision_id)| {
+                let signal_id = crate::policy_control::pause_held_signal_id(
+                    &task_id,
+                    &instance_id,
+                    &decision_id,
+                );
+                let signal = self
+                    .seen_dispatches
+                    .get(&decision_id)
+                    .and_then(|dispatch| dispatch.execution.as_ref())
+                    .and_then(crate::policy_control::pause_held_signal)
+                    .filter(|signal| signal.signal_id == signal_id);
+                HeldPause {
+                    task_id,
+                    instance_id,
+                    decision_id,
+                    signal_id,
+                    signal,
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn planning_signal(
@@ -6152,6 +8157,16 @@ impl PolicyHost {
         self.store
             .load_planning_signal(signal_id)
             .map(|entry| entry.map(|(_, data)| data))
+    }
+
+    /// #503 CYC-1 (register §1.526, ruling 2): `signal` is in the planning-signal store, recorded
+    /// now or found there by the recorder; an answer of the last detection preview that named no
+    /// signal of its id names it now, so the next preview reads it as recorded without asking the
+    /// store. The one thing that ends an answer naming no signal.
+    pub(crate) fn note_planning_signal_recorded(&mut self, signal: &PolicyPlanningSignalEventData) {
+        if let Some(answer) = self.detection_signal_answers.get_mut(&signal.signal_id) {
+            *answer = Some(signal.clone());
+        }
     }
 
     fn stage_planning_signal(
@@ -6278,6 +8293,10 @@ impl PolicyHost {
             )?;
         }
         journal.prune(None);
+        // Workflow #463 U1b fix round 2: the pairs' break-ins, which no dispatch record holds,
+        // from their latest value records (a root's second start seeds, so without this its
+        // break-ins were lost there and in every record the seeding wrote).
+        control.restore_break_ins(recorded_break_ins(ledger)?);
         self.pinned_dispatches = self.pinned_of(&journal.seen)?;
         self.seen_dispatches = journal.seen;
         self.dispatch_order = journal.order;
@@ -6496,6 +8515,62 @@ pub(crate) fn remedy_settlement(
             RemedySettlement::Failed
         }
     }
+}
+
+/// #503 CYC-3 (register §1.529, ruling 2): the end of the activity window a dispatch was admitted
+/// in, for each reader that asks for it: the end its admission record `admission` carries (every
+/// admission since 0.12.86, ledger revision 10), else what `read` gives from the dispatch's own
+/// catalog generation, for a record written before. The two are one value: the admission resolved
+/// the window it records under that generation (the active one, which an admission must find its
+/// intent's), at its own time, by the profile it names.
+fn recorded_window_end_or(
+    admission: &PolicyAdmissionRecord,
+    read: impl FnOnce() -> RuntimeHostResult<u64>,
+) -> RuntimeHostResult<u64> {
+    match admission.activity.window_until_unix_ms {
+        Some(end) => Ok(end),
+        None => read(),
+    }
+}
+
+/// Workflow #411 B15 R4 (model-b15 §7.8): the end of the activity window `dispatch` was admitted
+/// in, read from its own catalog generation by the activity profile `admission` names. #503 CYC-2
+/// (register §1.528, ruling 2): read once per run of the remedy journal
+/// ([`PolicyHost::remedy_window_end`]); #503 CYC-3 (register §1.529): only for a run whose
+/// admission record carries no window end ([`recorded_window_end_or`]).
+fn admitted_window_end(
+    store: &CatalogStore,
+    dispatch: &SeenDispatch,
+    admission: &PolicyAdmissionRecord,
+) -> RuntimeHostResult<u64> {
+    let catalog = store.load_generation(&dispatch.data.catalog_hash)?;
+    let profile = catalog
+        .compiled
+        .catalog()
+        .activity
+        .profiles
+        .iter()
+        .find(|profile| profile.id == admission.activity.profile_id)
+        .ok_or_else(|| {
+            fatal(
+                HostCode::PolicyActivityProfileMissing,
+                HostLocation::ResolveActivityWindow,
+            )
+        })?;
+    let window = activity_window_at(profile, admission.activity.admitted_at_unix_ms)
+        .map_err(|_| {
+            fatal(
+                HostCode::PolicyActivityDayOverflow,
+                HostLocation::ResolveActivityWindow,
+            )
+        })?
+        .ok_or_else(|| {
+            fatal(
+                HostCode::PolicyActivityWindowClosed,
+                HostLocation::ResolveActivityWindow,
+            )
+        })?;
+    Ok(window.until_unix_ms)
 }
 
 /// UNSET-2 (register §1.296): whether `outcome` records a run settled as interrupted
@@ -6839,21 +8914,50 @@ fn apply_dispatch_event(
 }
 
 impl DetectionQuotaState {
+    /// The usage of the window, from the cache, else from the store, counted in `store_reads`,
+    /// and cached either way. #503 CYC-1 (register §1.526, ruling 2): a window the store holds no
+    /// usage for is cached with none (what every reader of the cache takes a window it does not
+    /// hold for), so it is not asked of the store again; this host's next record of usage for it
+    /// replaces that (`commit_signal`, `stage_planning_signal`), and no one else records usage.
     fn ensure_loaded(
         &mut self,
         store: &CatalogStore,
         instance_id: &str,
         window_id: &str,
+        store_reads: &mut u64,
+    ) -> RuntimeHostResult<DetectionQuotaUsage> {
+        let key = (instance_id.to_owned(), window_id.to_owned());
+        if let Some(usage) = self.windows.get(&key).copied() {
+            self.touch(&key);
+            return Ok(usage);
+        }
+        *store_reads = store_reads.saturating_add(1);
+        let usage = store
+            .load_detection_quota(instance_id, window_id)?
+            .map(|(_, usage)| usage)
+            .unwrap_or_default();
+        self.cache_usage(key, usage)?;
+        Ok(usage)
+    }
+
+    /// #503 CYC-1: the window in this staged copy of `state`: as it holds it (a reservation staged
+    /// earlier in the same preview), else as `state` holds it or reads it
+    /// ([`Self::ensure_loaded`]), so what the store answered stays known after the copy is dropped.
+    fn ensure_staged(
+        &mut self,
+        state: &mut Self,
+        store: &CatalogStore,
+        instance_id: &str,
+        window_id: &str,
+        store_reads: &mut u64,
     ) -> RuntimeHostResult<()> {
         let key = (instance_id.to_owned(), window_id.to_owned());
         if self.windows.contains_key(&key) {
             self.touch(&key);
             return Ok(());
         }
-        if let Some((_, usage)) = store.load_detection_quota(instance_id, window_id)? {
-            self.cache_usage(key, usage)?;
-        }
-        Ok(())
+        let usage = state.ensure_loaded(store, instance_id, window_id, store_reads)?;
+        self.cache_usage(key, usage)
     }
 
     fn preview(
@@ -7027,15 +9131,30 @@ impl DetectionQuotaState {
     }
 }
 
+/// The detection planning signals of `evaluation`: per suggestion of a decision on an instance
+/// with no ordinary intent, a `planning_fact_unknown` reservation of the instance's detection
+/// budget. #455 P2 fix round 1 (register §1.505): none for a key `left_out` covers for the
+/// instance (a list a pool's reading is computed from, or a record list left out for its rows):
+/// no probe reads it, so no allowance is taken and nothing is written for it.
+///
+/// #503 CYC-1 (register §1.526, ruling 2): with the number of its reads of the store. It asks the
+/// store nothing the host already knows the answer to: a signal id this preview or the last one
+/// asked about (`known`, replaced at the end with this preview's answers; an answer that named no
+/// signal ends when the host records one of that id, `PolicyHost::note_planning_signal_recorded`),
+/// and a quota window `state` holds, one with no usage among them (`ensure_loaded`). The signals it
+/// returns, and their order, are what asking the store each time gives.
+#[allow(clippy::too_many_arguments)]
 fn preview_detection_planning_signals(
     store: &CatalogStore,
-    state: &DetectionQuotaState,
+    state: &mut DetectionQuotaState,
+    known: &mut BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
+    left_out: &actingcommand_policy::LeftOutFacts,
     evaluation: &PolicyEvaluation,
     pending_dispatch_intents: &[DispatchIntent],
     now_unix_ms: u64,
-) -> RuntimeHostResult<Vec<PolicyPlanningSignalEventData>> {
+) -> RuntimeHostResult<(Vec<PolicyPlanningSignalEventData>, u64)> {
     if now_unix_ms == 0 {
         return Err(fatal(
             HostCode::PolicyDetectionTimeInvalid,
@@ -7049,6 +9168,8 @@ fn preview_detection_planning_signals(
     let mut staged = state.clone();
     let mut emitted_ids = BTreeSet::new();
     let mut signals = Vec::new();
+    let mut answers = BTreeMap::new();
+    let mut store_reads = 0_u64;
     for decision in &evaluation.decisions {
         let Some(instance_id) = decision.instance_id.as_deref() else {
             continue;
@@ -7074,6 +9195,9 @@ fn preview_detection_planning_signals(
                 )
             })?;
         for suggestion in &decision.detection_suggestions {
+            if left_out.covers(instance_id, &suggestion.fact_key) {
+                continue;
+            }
             let reservation_id = detection_signal_id(
                 "reserved",
                 &[
@@ -7086,7 +9210,14 @@ fn preview_detection_planning_signals(
                     &suggestion.reason,
                 ],
             );
-            if store.load_planning_signal(&reservation_id)?.is_some()
+            if detection_signal_answer(
+                store,
+                known,
+                &mut answers,
+                &mut store_reads,
+                &reservation_id,
+            )?
+            .is_some()
                 || emitted_ids.contains(&reservation_id)
             {
                 continue;
@@ -7101,7 +9232,7 @@ fn preview_detection_planning_signals(
                 }
                 Err(error) => return Err(error),
             };
-            staged.ensure_loaded(store, instance_id, &window_id)?;
+            staged.ensure_staged(state, store, instance_id, &window_id, &mut store_reads)?;
             let (kind, budget) =
                 match staged.preview(profile, catalog.catalog_hash(), instance_id, now_unix_ms) {
                     Ok(value) => value,
@@ -7123,9 +9254,8 @@ fn preview_detection_planning_signals(
             } else {
                 reservation_id
             };
-            let existing = store
-                .load_planning_signal(&signal_id)?
-                .map(|(_, data)| data);
+            let existing =
+                detection_signal_answer(store, known, &mut answers, &mut store_reads, &signal_id)?;
             if kind == PolicyPlanningSignalKind::DetectionQuotaExhausted
                 && let Some(existing) = existing.as_ref()
             {
@@ -7150,7 +9280,32 @@ fn preview_detection_planning_signals(
             signals.push(signal);
         }
     }
-    Ok(signals)
+    *known = answers;
+    Ok((signals, store_reads))
+}
+
+/// #503 CYC-1 (register §1.526, ruling 2): the planning-signal store's answer for `signal_id`, as
+/// this preview had it (`answers`), else as the host knew it (`known`), else as the store gives it,
+/// counted in `store_reads`; kept in `answers` either way.
+fn detection_signal_answer(
+    store: &CatalogStore,
+    known: &BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
+    answers: &mut BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
+    store_reads: &mut u64,
+    signal_id: &str,
+) -> RuntimeHostResult<Option<PolicyPlanningSignalEventData>> {
+    if let Some(answer) = answers.get(signal_id) {
+        return Ok(answer.clone());
+    }
+    let answer = match known.get(signal_id) {
+        Some(answer) => answer.clone(),
+        None => {
+            *store_reads = store_reads.saturating_add(1);
+            store.load_planning_signal(signal_id)?.map(|(_, data)| data)
+        }
+    };
+    answers.insert(signal_id.to_owned(), answer.clone());
+    Ok(answer)
 }
 
 /// The outcome of a detection planning signal (Workflow #378 A2-P): `planning_fact_unknown`
@@ -7497,6 +9652,70 @@ fn accounting_tasks(catalog: &CompiledCatalog) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// #477 LF-1, #455 RR3c and #455 RR3d (register §1.509, §1.543, §1.548;
+/// `contracts/scheduling/README.md`, "Pool lines", "At each evaluation"): the handed runs of the
+/// dispatch journal's `dispatches` at the ledger position `through`. Each dispatch admitted at or
+/// before it, of a task `accounted` gives an id for (the task's own id in the active catalog, else
+/// the one its `continues_from` gives), is noted from its recorded reasons in the order of their
+/// admission ([`admission_order`]), so each pair's latest is noted last, with the instant its run
+/// ended (its execution's observation, once completed at or before `through`), or none while it
+/// has not. RR3d ruling 1: a dispatch whose run failed at its entry by `through`
+/// ([`settled_at_entry`]) is passed over, before its pair's latest is chosen and in the sum of
+/// what the runs were told; its pair's previous admitted dispatch then stands.
+fn handed_runs_of<'d, 'a>(
+    dispatches: impl IntoIterator<Item = &'d SeenDispatch>,
+    through: u64,
+    accounted: impl Fn(&str) -> Option<&'a str>,
+) -> actingcommand_policy::HandedRuns {
+    let mut admitted = dispatches
+        .into_iter()
+        .filter_map(|dispatch| {
+            let task_id = accounted(dispatch.data.task_id.as_str())?;
+            let noted = dispatch
+                .admitted_sequence
+                .is_some_and(|sequence| sequence <= through)
+                && !settled_at_entry(dispatch, through);
+            noted.then_some((task_id, dispatch))
+        })
+        .collect::<Vec<_>>();
+    admitted.sort_by_key(|(_, dispatch)| admission_order(dispatch));
+    let mut handed = actingcommand_policy::HandedRuns::default();
+    for (task_id, dispatch) in admitted {
+        let ended_at_unix_ms = dispatch
+            .completed_sequence
+            .filter(|sequence| *sequence <= through)
+            .and(dispatch.execution.as_ref())
+            .map(|execution| execution.observed_at_unix_ms);
+        handed.note_dispatch(
+            task_id,
+            &dispatch.data.instance_id,
+            ended_at_unix_ms,
+            dispatch.data.reasons.iter().map(|reason| &reason.0),
+        );
+    }
+    handed
+}
+
+/// #455 RR3d ruling 1 (register §1.548; `contracts/policy-suspension.md`, "A failure at the
+/// entry"): whether `dispatch`'s run, completed at or before the ledger position `through`, failed
+/// at its entry: its recorded execution is a failure its settlement settled as one its run met at
+/// its entry, the mark ENTRY-A writes into the failure identity, read from the record alone
+/// ([`crate::policy_control::entry_blocked`]). Its main package executed no step, so it consumed
+/// and produced nothing. Every other end (a success, any other failure, a stop, an interrupted
+/// settlement) may have done some turns, and nothing the host holds says how many.
+fn settled_at_entry(dispatch: &SeenDispatch, through: u64) -> bool {
+    dispatch
+        .completed_sequence
+        .is_some_and(|sequence| sequence <= through)
+        && dispatch.execution.as_ref().is_some_and(|execution| {
+            matches!(
+                &execution.outcome,
+                PolicyExecutionOutcome::Failed { failure }
+                    if crate::policy_control::entry_blocked(failure)
+            )
+        })
+}
+
 /// The terminal state a completed dispatch's execution shows in its pair's task snapshot, or
 /// `None` while it is hidden. Workflow #386 SR-2b-2 (`policy-suspension.md`, "Settlement"):
 /// while the rerun a condition termination owes is owed (its window has not ended by the
@@ -7522,6 +9741,72 @@ fn snapshot_terminal(
         PolicyExecutionOutcome::Failed { .. } => TaskTerminalState::Failed,
         PolicyExecutionOutcome::Stopped { .. } => TaskTerminalState::Cancelled,
     })
+}
+
+/// #477 CK-2 (register §1.516; `contracts/scheduling/README.md`, "Clock Sources"): whether a
+/// settled dispatch's `outcome` left the clock occurrence it answered owed. Only a failure of a
+/// task that is not sensitive does, and one whose run did not report its success
+/// (`reported_success`: a run over its runtime budget that did its work): its dispatch settled as
+/// interrupted, whether its run had started or not ([`settled_as_interrupted`]), or its failure
+/// paused the pair, whatever the failure's class (a screen the package never recorded, a streak
+/// at `escalation_threshold`, retries used up under `on_failure` `pause`): a package update lifts
+/// such a pause, and the task then runs on that occurrence. Every other settlement served it, as
+/// before: a success, a stop, a run a condition ended, a failure scheduled for a retry or
+/// continued, and a sensitive task's failure.
+fn leaves_clock_owed(outcome: &PolicyExecutionOutcome) -> bool {
+    matches!(
+        outcome,
+        PolicyExecutionOutcome::Failed { failure }
+            if !failure.sensitive
+                && !failure.reported_success
+                && (failure.disposition == PolicyFailureDisposition::PausedTask
+                    || settled_as_interrupted(outcome))
+    )
+}
+
+/// #477 CK-2 (the review's ruling; register §1.516): whether an evaluation at `as_of` is still in
+/// the activity day `admission` was counted in: the activity window of its profile open at
+/// `as_of` belongs to that local day, or none is open (the day's next window, or the next day's
+/// first, has not opened). Without an instant (a projection bound to a ledger position alone) it
+/// is, as a hidden condition terminal is ([`snapshot_terminal`]); a profile the active catalog no
+/// longer holds has no day, and an occurrence is then served as before.
+fn in_admission_day(
+    catalog: &CompiledCatalog,
+    admission: &PolicyAdmissionRecord,
+    as_of: Option<u64>,
+) -> RuntimeHostResult<bool> {
+    let Some(now) = as_of else {
+        return Ok(true);
+    };
+    let Some(profile) = catalog
+        .catalog()
+        .activity
+        .profiles
+        .iter()
+        .find(|profile| profile.id == admission.activity.profile_id)
+    else {
+        return Ok(false);
+    };
+    let window = activity_window_at(profile, now).map_err(|_| {
+        fatal(
+            HostCode::PolicyActivityDayOverflow,
+            HostLocation::ProjectPolicyTaskState,
+        )
+    })?;
+    Ok(window.is_none_or(|open| open.local_day == admission.activity.local_day))
+}
+
+/// #477 CK-2: whether `dispatch` settled through `ledger_position` and its settlement left the
+/// clock occurrence it answered owed ([`leaves_clock_owed`]); a dispatch not settled yet serves it,
+/// as before.
+fn clock_owed_through(dispatch: &SeenDispatch, ledger_position: u64) -> bool {
+    dispatch
+        .completed_sequence
+        .is_some_and(|sequence| sequence <= ledger_position)
+        && dispatch
+            .execution
+            .as_ref()
+            .is_some_and(|execution| leaves_clock_owed(&execution.outcome))
 }
 
 /// Folds the executed runs among `runs`, in admission order per (task, instance) pair, into
@@ -7616,8 +9901,8 @@ fn fold_settlements_by<'a>(
                     .and_then(|run| run.failures)
                     .unwrap_or(0);
                 // UNSET-2 (register §1.296, ruling L2): a late settlement is not a failure of
-                // its pair (`failures_through`).
-                if dispatch.settled_late {
+                // its pair (`failures_through`); MAINT-HOLD: nor a run a maintenance page ended.
+                if dispatch.settled_late || settled_by_maintenance(dispatch) {
                     previous
                 } else {
                     previous.saturating_add(1)
@@ -7726,6 +10011,16 @@ struct CatalogStore {
     legacy_active_pointer: PathBuf,
     state: Arc<RuntimeStateStore>,
     memo: Mutex<CatalogMemo>,
+    /// #503 CYC-2 (register §1.528, ruling 1): what the waits for `memo` and the reads of a
+    /// generation's files took since the store was opened, for the line of a cycle.
+    costs: CatalogCostCounters,
+}
+
+/// #503 CYC-2: [`CatalogCosts`] as the store counts them.
+#[derive(Default)]
+struct CatalogCostCounters {
+    memo_wait_micros: AtomicU64,
+    read_micros: AtomicU64,
 }
 
 /// Bounded least-recently-used memo of verified, compiled generations keyed by
@@ -7777,9 +10072,18 @@ impl CatalogMemo {
     }
 }
 
+/// Workflow #453 S5b fix round 1: the catalog store below `state_root`, by the contract crate's
+/// [`actingcommand_contract::CATALOG_STORE_PATH`], the layout the rescue module's check after a
+/// placement reads a composed generation's record by.
+fn catalog_store_root(state_root: &Path) -> PathBuf {
+    actingcommand_contract::CATALOG_STORE_PATH
+        .iter()
+        .fold(state_root.to_path_buf(), |path, part| path.join(part))
+}
+
 impl CatalogStore {
     fn open(state_root: &Path, state: Arc<RuntimeStateStore>) -> RuntimeHostResult<Self> {
-        let root = state_root.join("policy").join("catalogs");
+        let root = catalog_store_root(state_root);
         let generations = root.join(GENERATIONS_DIR);
         fs::create_dir_all(&generations).map_err(|_| {
             fatal(
@@ -7793,6 +10097,7 @@ impl CatalogStore {
             generations,
             state,
             memo: Mutex::new(CatalogMemo::default()),
+            costs: CatalogCostCounters::default(),
         };
         Ok(store)
     }
@@ -7800,13 +10105,14 @@ impl CatalogStore {
     /// Workflow #361 C3: the same store over an existing state root, read only: no directory
     /// is created and nothing is staged or migrated.
     fn open_read_only(state_root: &Path, state: Arc<RuntimeStateStore>) -> Self {
-        let root = state_root.join("policy").join("catalogs");
+        let root = catalog_store_root(state_root);
         Self {
             legacy_active_pointer: root.join(ACTIVE_POINTER_FILE),
             generations: root.join(GENERATIONS_DIR),
             root,
             state,
             memo: Mutex::new(CatalogMemo::default()),
+            costs: CatalogCostCounters::default(),
         }
     }
 
@@ -7873,6 +10179,7 @@ impl CatalogStore {
         &self,
         composition: &actingcommand_policy::StandardPackComposition,
         fragments: &BTreeMap<String, Vec<u8>>,
+        catalogs: &BTreeMap<String, Vec<u8>>,
         record: &[u8],
     ) -> RuntimeHostResult<LoadedCatalog> {
         let sources = composition.sources();
@@ -7908,6 +10215,20 @@ impl CatalogStore {
             })?;
             for (game, bytes) in fragments {
                 write_new_file(&fragments_dir.join(format!("{game}.json")), bytes)?;
+            }
+            // Workflow #477 CV-2: the catalogs of switched files, only when there is one, so a
+            // generation without one holds what it held before.
+            if !catalogs.is_empty() {
+                let catalogs_dir = temporary.join(FRAGMENT_CATALOGS_DIR);
+                fs::create_dir(&catalogs_dir).map_err(|_| {
+                    fatal(
+                        HostCode::CatalogGenerationCreateFailed,
+                        HostLocation::StageCatalogGeneration,
+                    )
+                })?;
+                for (game, bytes) in catalogs {
+                    write_new_file(&catalogs_dir.join(format!("{game}.json")), bytes)?;
+                }
             }
             write_new_file(&temporary.join(COMPOSITION_RECORD_FILE), record)?;
             let manifest = serde_json::to_vec_pretty(&generation).map_err(|_| {
@@ -8020,22 +10341,48 @@ impl CatalogStore {
         if let Some(loaded) = self.memoised_generation(hash)? {
             return Ok(loaded);
         }
-        let loaded = Arc::new(self.read_generation(hash)?);
+        // #503 CYC-2 (register §1.528, ruling 1): the read of the generation's files, timed for
+        // the line of a cycle. Tests: the delay planned for a read is taken here.
+        let reading = lap_instant();
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::CatalogRead);
+        let generation = self.read_generation(hash);
+        self.costs
+            .read_micros
+            .fetch_add(micros_since(reading), Ordering::Relaxed);
+        let loaded = Arc::new(generation?);
         self.memoise_generation(hash, Arc::clone(&loaded))?;
         Ok(loaded)
     }
 
+    /// #503 CYC-2 (register §1.528, ruling 1): the memo's lock, its wait timed for the line of a
+    /// cycle. Tests: the delay planned for the wait is taken while it is waited for.
+    fn lock_memo(&self) -> RuntimeHostResult<std::sync::MutexGuard<'_, CatalogMemo>> {
+        let waiting = lap_instant();
+        #[cfg(test)]
+        delay_cycle_stretch_for_test(CycleStretch::CatalogMemoWait);
+        let guard = self.memo.lock().map_err(|_| {
+            fatal(
+                HostCode::RuntimeStatePoisoned,
+                HostLocation::LoadCatalogGeneration,
+            )
+        })?;
+        self.costs
+            .memo_wait_micros
+            .fetch_add(micros_since(waiting), Ordering::Relaxed);
+        Ok(guard)
+    }
+
+    /// #503 CYC-2: what the memo's waits and the generations' reads took so far.
+    fn cost_totals(&self) -> CatalogCosts {
+        CatalogCosts {
+            memo_wait_micros: self.costs.memo_wait_micros.load(Ordering::Relaxed),
+            read_micros: self.costs.read_micros.load(Ordering::Relaxed),
+        }
+    }
+
     fn memoised_generation(&self, hash: &str) -> RuntimeHostResult<Option<Arc<LoadedCatalog>>> {
-        let loaded = self
-            .memo
-            .lock()
-            .map_err(|_| {
-                fatal(
-                    HostCode::RuntimeStatePoisoned,
-                    HostLocation::LoadCatalogGeneration,
-                )
-            })?
-            .get(hash);
+        let loaded = self.lock_memo()?.get(hash);
         let Some(loaded) = loaded else {
             return Ok(None);
         };
@@ -8051,15 +10398,7 @@ impl CatalogStore {
     }
 
     fn memoise_generation(&self, hash: &str, loaded: Arc<LoadedCatalog>) -> RuntimeHostResult<()> {
-        self.memo
-            .lock()
-            .map_err(|_| {
-                fatal(
-                    HostCode::RuntimeStatePoisoned,
-                    HostLocation::LoadCatalogGeneration,
-                )
-            })?
-            .insert(hash.to_owned(), loaded);
+        self.lock_memo()?.insert(hash.to_owned(), loaded);
         Ok(())
     }
 

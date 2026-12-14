@@ -22,6 +22,57 @@
 //!   starts of one instance's stopped emulator by the watch within that window.
 //!
 //! The watch reads them at every tick, so an instruction may change each while the Runtime runs.
+//!
+//! #503 MEM (`contracts/emulator-control.md`, "Commit headroom and spacing"; register §1.556;
+//! `actingd-config` revision 36) adds the start gate of the automatic emulator starts:
+//!
+//! - `start_commit_reserve_bytes` (default 17 179 869 184, 16 GiB; `0` turns the headroom check
+//!   off): an automatic start whose turn has come waits while the host's available commit is below
+//!   it;
+//! - `start_spacing_ms` (default 30 000; `0..=600000`, `0` no spacing): an automatic start waits
+//!   until this long after the latest emulator Start of any kind returned.
+//!
+//! The claim that holds the start turn reads both at every tick of its wait, so an instruction
+//! changes each while the Runtime runs. No per-instance form.
+//!
+//! #503 MEM-R (`contracts/emulator-control.md`, "Relief below the start gate"; register §1.561;
+//! `actingd-config` revision 37) adds the relief line under the reserve:
+//!
+//! - `relief_commit_bytes` (default 6 442 450 944, 6 GiB; `0` turns relief off): when the host's
+//!   available commit has stayed below the line in effect (the lesser of this key and
+//!   `start_commit_reserve_bytes`; relief is off while either is `0`) at every sample for
+//!   `relief_confirm_ms`, the Runtime stops one emulator that runs nothing, by the idle plan's stop;
+//! - `relief_confirm_ms` (default 30 000; `0..=600000`): how long.
+//!
+//! The performance monitor's sample reads both at every sample, so an instruction changes each
+//! while the Runtime runs. No per-instance form.
+//!
+//! #503 MEM-4 (`contracts/emulator-control.md`, "Commit headroom and spacing"; `actingd-config`
+//! revision 41) adds the share of the emulators just started to the start gate's reserve:
+//!
+//! - `start_ramp_ms` (default 300 000; `0..=3600000`, `0` counts none): how long after an
+//!   emulator's Start of any kind returned the gate still counts it, unless a Stop has returned it
+//!   stopped (a failed Stop leaves it counted);
+//! - `start_ramp_reserve_bytes` (default 6 442 450 944, 6 GiB; `0` adds none): what the gate adds
+//!   to `start_commit_reserve_bytes` for each emulator it counts, of another instance than the
+//!   asker's.
+//!
+//! The gate reads both at every ask, as the other two; either `0`, or the reserve `0`, turns the
+//! share off. No per-instance form.
+//!
+//! #503 EMU-UNSTOP (`contracts/emulator-control.md`, "Restart"; `actingd-config` revision 43) adds
+//! the end of an instance's own emulator process that the vendor's stop could not stop:
+//!
+//! - `end_unstoppable_instance` (default `true`): a restart whose old emulator still runs at
+//!   `restart_exit_wait_ms` ends the instance's one own emulator process and waits again, and every
+//!   Stop reads the instance's own processes first; `false` leaves both out, as before 0.12.128.
+//!   EMU-HANG H1 (0.12.139; the coordinator's rulings of 12-06): an automatic single Stop (the idle
+//!   action's `stop_emulator`, relief's among them) whose readiness wait expired waits and ends the
+//!   same way; with `false` it still waits, ends nothing, and fails with `unread`. A person's, an
+//!   agent's or the Lab's single `stop` never ends a process.
+//!
+//! Read at every Stop and at every such restart or automatic Stop, so an instruction changes it
+//! while the Runtime runs. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -43,11 +94,34 @@ pub const WATCH_INTERVAL_MS: &str = "emulator_control.watch_interval_ms";
 pub const RESTART_ATTEMPTS: &str = "emulator_control.restart_attempts";
 /// emu-watch: the window `restart_attempts` counts in, in milliseconds.
 pub const RESTART_WINDOW_MS: &str = "emulator_control.restart_window_ms";
+/// #503 MEM: the commit, in bytes, the host must have available before an automatic emulator start
+/// goes on; `0` checks nothing.
+pub const START_COMMIT_RESERVE_BYTES: &str = "emulator_control.start_commit_reserve_bytes";
+/// #503 MEM: how long after the latest emulator Start of any kind returned an automatic start may
+/// go on, in milliseconds; `0` spaces nothing.
+pub const START_SPACING_MS: &str = "emulator_control.start_spacing_ms";
+/// #503 MEM-R: the relief line, in bytes: below the lesser of it and the reserve for the confirm
+/// time, the Runtime stops one emulator that runs nothing; `0` turns relief off.
+pub const RELIEF_COMMIT_BYTES: &str = "emulator_control.relief_commit_bytes";
+/// #503 MEM-R: how long the available commit stays below the relief line at every sample before
+/// relief acts, in milliseconds.
+pub const RELIEF_CONFIRM_MS: &str = "emulator_control.relief_confirm_ms";
+/// #503 MEM-4: how long after an emulator's Start returned the start gate counts its share, in
+/// milliseconds; `0` counts none.
+pub const START_RAMP_MS: &str = "emulator_control.start_ramp_ms";
+/// #503 MEM-4: the share, in bytes, the start gate adds to the reserve for each emulator it counts;
+/// `0` adds none.
+pub const START_RAMP_RESERVE_BYTES: &str = "emulator_control.start_ramp_reserve_bytes";
+/// #503 EMU-UNSTOP: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends
+/// the instance's one own emulator process, and every Stop reads the instance's processes first.
+/// EMU-HANG H1: also an automatic single Stop (the idle action's `stop_emulator`) whose readiness
+/// wait expired.
+pub const END_UNSTOPPABLE_INSTANCE: &str = "emulator_control.end_unstoppable_instance";
 
 /// The smallest `restart_exit_wait_ms`: one second.
 pub const RESTART_EXIT_WAIT_MIN_MS: i64 = 1_000;
 /// The largest `restart_exit_wait_ms`: five minutes. The client's receipt wait of a restart
-/// adds it (`runtime-client`, `EMULATOR_RESTART_RESPONSE_TIMEOUT`).
+/// adds it, twice since #503 EMU-UNSTOP (`runtime-client`, `EMULATOR_RESTART_RESPONSE_TIMEOUT`).
 pub const RESTART_EXIT_WAIT_MAX_MS: i64 = 300_000;
 /// The bounds of `restart_exit_wait_ms`. Schema.
 pub const RESTART_EXIT_WAIT_RANGE: KeyRange = KeyRange::Integer {
@@ -66,6 +140,40 @@ const RESTART_ATTEMPTS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 100 };
 const RESTART_WINDOW_RANGE: KeyRange = KeyRange::Integer {
     min: 60_000,
     max: 86_400_000,
+};
+/// #503 MEM: the bounds of `start_commit_reserve_bytes`, none (`0`) to one tebibyte. Schema, not a
+/// threshold.
+const START_COMMIT_RESERVE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
+};
+/// #503 MEM: the bounds of `start_spacing_ms`, none (`0`) to ten minutes. Schema, not a threshold.
+const START_SPACING_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 600_000,
+};
+/// #503 MEM-R: the bounds of `relief_commit_bytes`, none (`0`) to one tebibyte, as the reserve's.
+/// Schema, not a threshold.
+const RELIEF_COMMIT_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
+};
+/// #503 MEM-R: the bounds of `relief_confirm_ms`, none (`0`, the first sample below the line) to
+/// ten minutes. Schema, not a threshold.
+const RELIEF_CONFIRM_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 600_000,
+};
+/// #503 MEM-4: the bounds of `start_ramp_ms`, none (`0`) to one hour. Schema, not a threshold.
+const START_RAMP_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 3_600_000,
+};
+/// #503 MEM-4: the bounds of `start_ramp_reserve_bytes`, none (`0`) to one tebibyte, as the
+/// reserve's. Schema, not a threshold.
+const START_RAMP_RESERVE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
 };
 
 /// The section as the configuration file and the defaults file write it: every member may be
@@ -89,6 +197,32 @@ pub struct EmulatorControlFile {
     restart_attempts: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restart_window_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 36 (contracts/component-interfaces.md; #503 MEM):
+    // a Runtime before #503 MEM refuses a file that names either member, because the section
+    // denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_commit_reserve_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_spacing_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 37 (contracts/component-interfaces.md; #503
+    // MEM-R): a Runtime before #503 MEM-R refuses a file that names either member, because the
+    // section denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relief_commit_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relief_confirm_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 41 (contracts/component-interfaces.md; #503
+    // MEM-4): a Runtime before #503 MEM-4 refuses a file that names either member, because the
+    // section denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ramp_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ramp_reserve_bytes: Option<Value>,
+    // Interface anchor `actingd-config` revision 43 (contracts/component-interfaces.md; #503
+    // EMU-UNSTOP): a Runtime before #503 EMU-UNSTOP refuses a file that names the member, because
+    // the section denies unknown members; a file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_unstoppable_instance: Option<Value>,
 }
 
 /// emu-watch: a key of the watch, read at every tick of the watch, so an instruction takes
@@ -103,6 +237,51 @@ const fn watch_row(name: &'static str, value_type: ValueType, range: KeyRange) -
         settable: Settable::Yes,
         reader: "EMU-W",
         since: "0.12.12",
+    }
+}
+
+/// #503 MEM: a key of the start gate, read at every tick of an automatic start's claim that holds
+/// the start turn, so an instruction takes effect at the next one.
+const fn start_gate_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM",
+        since: "0.12.102",
+    }
+}
+
+/// #503 MEM-R: a key of the relief below the start gate, read at every sample of the performance
+/// monitor, so an instruction takes effect at the next one.
+const fn relief_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM-R",
+        since: "0.12.105",
+    }
+}
+
+/// #503 MEM-4: a key of the share of the emulators just started, read at every ask of the start
+/// gate, so an instruction takes effect at the next one.
+const fn ramp_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM-4",
+        since: "0.12.120",
     }
 }
 
@@ -131,6 +310,36 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::DurationMs,
         RESTART_WINDOW_RANGE,
     ),
+    start_gate_row(
+        START_COMMIT_RESERVE_BYTES,
+        ValueType::Integer,
+        START_COMMIT_RESERVE_RANGE,
+    ),
+    start_gate_row(START_SPACING_MS, ValueType::DurationMs, START_SPACING_RANGE),
+    relief_row(RELIEF_COMMIT_BYTES, ValueType::Integer, RELIEF_COMMIT_RANGE),
+    relief_row(
+        RELIEF_CONFIRM_MS,
+        ValueType::DurationMs,
+        RELIEF_CONFIRM_RANGE,
+    ),
+    ramp_row(START_RAMP_MS, ValueType::DurationMs, START_RAMP_RANGE),
+    ramp_row(
+        START_RAMP_RESERVE_BYTES,
+        ValueType::Integer,
+        START_RAMP_RESERVE_RANGE,
+    ),
+    KeyRow {
+        name: KeyName::Exact(END_UNSTOPPABLE_INSTANCE),
+        file_path: FilePath::Key,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::File,
+        // Read at every Stop and at every restart whose old emulator still runs at its bound, so
+        // an instruction takes effect at the next one.
+        settable: Settable::Yes,
+        reader: "EMU-UNSTOP",
+        since: "0.12.128",
+    },
 ];
 
 /// `restart_exit_wait_ms` in effect, within its range; `config_value_invalid` otherwise.
@@ -152,6 +361,20 @@ pub(crate) fn restart_exit_wait_ms(
         return Err(invalid(ConfigValueProblem::OutOfRange));
     }
     u64::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
+}
+
+/// #503 EMU-UNSTOP: `end_unstoppable_instance` in effect; `config_value_invalid` (`wrong_type`)
+/// when it is no boolean.
+pub(crate) fn end_unstoppable_instance(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<bool, ConfigFailure> {
+    match value(END_UNSTOPPABLE_INSTANCE) {
+        Some(FactScalar::Boolean(end)) => Ok(end),
+        _ => Err(ConfigFailure::invalid_value(
+            END_UNSTOPPABLE_INSTANCE,
+            ConfigValueProblem::WrongType,
+        )),
+    }
 }
 
 /// emu-watch: the emulator watch's keys of the section in effect.
@@ -191,6 +414,71 @@ impl EmulatorWatchConfig {
             })?,
             restart_window_ms: bounded(value, RESTART_WINDOW_MS, RESTART_WINDOW_RANGE)?,
         })
+    }
+}
+
+/// #503 MEM: the start gate's keys of the section in effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmulatorStartGateConfig {
+    /// The commit, in bytes, the host must have available before an automatic emulator start goes
+    /// on (`0..=1099511627776`; `0` checks nothing).
+    pub commit_reserve_bytes: u64,
+    /// How long after the latest emulator Start of any kind returned an automatic start may go on,
+    /// in milliseconds (`0..=600000`; `0` spaces nothing).
+    pub spacing_ms: u64,
+    /// #503 MEM-R: the relief line, in bytes (`0..=1099511627776`; `0` turns relief off).
+    pub relief_commit_bytes: u64,
+    /// #503 MEM-R: how long the available commit stays below the line in effect at every sample
+    /// before relief acts, in milliseconds (`0..=600000`).
+    pub relief_confirm_ms: u64,
+    /// #503 MEM-4: how long after an emulator's Start returned the gate counts its share, in
+    /// milliseconds (`0..=3600000`; `0` counts none).
+    pub ramp_ms: u64,
+    /// #503 MEM-4: the share, in bytes, the gate adds to the reserve for each emulator it counts
+    /// (`0..=1099511627776`; `0` adds none).
+    pub ramp_reserve_bytes: u64,
+}
+
+impl EmulatorStartGateConfig {
+    /// The start gate's keys from `value` (the configuration in effect), each of its type and
+    /// within its range; `config_value_invalid` for the first key that is not.
+    pub(crate) fn parse(value: &dyn Fn(&str) -> Option<FactScalar>) -> Result<Self, ConfigFailure> {
+        Ok(Self {
+            commit_reserve_bytes: bounded(
+                value,
+                START_COMMIT_RESERVE_BYTES,
+                START_COMMIT_RESERVE_RANGE,
+            )?,
+            spacing_ms: bounded(value, START_SPACING_MS, START_SPACING_RANGE)?,
+            relief_commit_bytes: bounded(value, RELIEF_COMMIT_BYTES, RELIEF_COMMIT_RANGE)?,
+            relief_confirm_ms: bounded(value, RELIEF_CONFIRM_MS, RELIEF_CONFIRM_RANGE)?,
+            ramp_ms: bounded(value, START_RAMP_MS, START_RAMP_RANGE)?,
+            ramp_reserve_bytes: bounded(value, START_RAMP_RESERVE_BYTES, START_RAMP_RESERVE_RANGE)?,
+        })
+    }
+
+    /// #503 MEM-4: the window and the share of each emulator the gate counts in it, in effect: the
+    /// gate requires `commit_reserve_bytes` plus `ramp_reserve_bytes` for each emulator of another
+    /// instance than the asker's whose Start returned within `ramp_ms` and that no Stop has
+    /// returned stopped since. None (the share off, the gate the reserve alone) while either key
+    /// or the reserve is `0`.
+    pub fn ramp_in_effect(&self) -> Option<(u64, u64)> {
+        if self.ramp_ms == 0 || self.ramp_reserve_bytes == 0 || self.commit_reserve_bytes == 0 {
+            None
+        } else {
+            Some((self.ramp_ms, self.ramp_reserve_bytes))
+        }
+    }
+
+    /// #503 MEM-R: the relief line in effect, in bytes: the lesser of `relief_commit_bytes` and
+    /// `commit_reserve_bytes`; none (relief off) while either is `0`, since without the start gate
+    /// an emulator relief stopped would be started again at once.
+    pub fn relief_line_bytes(&self) -> Option<u64> {
+        if self.relief_commit_bytes == 0 || self.commit_reserve_bytes == 0 {
+            None
+        } else {
+            Some(self.relief_commit_bytes.min(self.commit_reserve_bytes))
+        }
     }
 }
 

@@ -25,7 +25,7 @@ use crate::{
     ActivityProfile, ClockSchedule, ClockSource, Comparison, CompiledCatalog, FactComparand,
     FactReference, FactScalar, FactUnknownRule, FactValue, LoadProfile, MAX_PRIORITY_OFFSET_MILLI,
     MAX_TEXT_BYTES, ManualOffset, MissedSlotRule, ObservationRef, PoolCapacity, PoolProjection,
-    PoolSpec, PredicateSpec, PrioritySelection, ProjectionComparand, RemedyPlan,
+    PoolSpec, PredicateSpec, PrioritySelection, ProjectionComparand, RecordNeeds, RemedyPlan,
     ResourceEffectSpec, ScopeSelector, TargetMode, TaskSpec, TaskTerminalState, TimelineEvent,
 };
 
@@ -57,6 +57,10 @@ mod capped;
 mod consumption;
 // Workflow #437 ORD-1b (register §1.352): the selection among the members of one device.
 mod device_order;
+// #455 RR3e (register §1.560): the reading a run left owed to the task that reads a list.
+mod list_reading;
+// #506 S3 (register §1.565): whether anything of the evaluation bounds what a dispatch may spend.
+mod spend_bounded;
 
 use benefit::KnownBenefit;
 pub(crate) use benefit::manual_request;
@@ -81,8 +85,9 @@ use fact_refresh::{AffectedCandidate, RefreshGate, RefreshKey};
 pub use fact_refresh::{
     FACT_REFRESH_EXPECTED_DURATION_MS, FACT_REFRESH_OPERATION_ID, FACT_REFRESH_PROCEDURE_REF,
     FACT_REFRESH_TASK_ID, FactRefreshInputs, FactRefreshReader, FactRefreshSettings, IdleClosed,
-    InstanceHold, fact_refresh_task,
+    InstanceHold, RefreshRun, fact_refresh_task,
 };
+use list_reading::{ListWaits, OwedListReadings};
 use no_progress::Decision as NoProgressDecision;
 pub use no_progress::{
     BasisReading, MAX_NO_PROGRESS_BASIS_KEYS, NoProgressBasis, NoProgressGuard, NoProgressGuards,
@@ -178,6 +183,22 @@ pub struct TaskRuntimeSnapshot {
     /// SCH-M ED-1: how many samples E is the mean of; absent with `expected_runtime_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_runtime_runs: Option<u8>,
+    /// #477 CK-2 (register §1.516; `contracts/scheduling/README.md`, "Clock Sources"): `true`
+    /// when the pair's latest dispatch did not serve the clock occurrence it answered: it never
+    /// ran (it settled as interrupted) or its failure paused the pair of a task that is not
+    /// sensitive. Absent (`false`), a clock reads `last_dispatched_unix_ms` as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clock_owed: bool,
+}
+
+impl TaskRuntimeSnapshot {
+    /// #477 CK-2: when the pair's latest dispatch was admitted, as a clock reads it: a clock's
+    /// occurrence at or before it is served. `None` when the pair has no dispatch, or when its
+    /// latest one left its occurrence owed (`clock_owed`): every occurrence is then unserved, as
+    /// for a pair never dispatched.
+    pub fn clock_served_unix_ms(&self) -> Option<u64> {
+        self.last_dispatched_unix_ms.filter(|_| !self.clock_owed)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,22 +257,348 @@ pub struct EvaluationFacts {
 /// shorten a list, so a refresh would be asked for at every evaluation and never served. Memory
 /// only: none of it enters a snapshot or decision identity.
 ///
-/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A task that
-/// can do something irreversible"): also the instances whose resource target record the Runtime
+/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A game whose
+/// root cannot be composed"): also the instances whose resource target record the Runtime
 /// leaves out whole, because the scheduler workbench cannot compose their game's root
-/// ([`LeftOutFacts::void_targets`]): every candidate of such an instance is computed as a marked
-/// candidate is, as on an instance without a target record, with the reason
+/// ([`LeftOutFacts::void_targets`]): every candidate of such an instance is computed as on an
+/// instance without a target record, with the reason
 /// `resource_target_root_uncomposed`. Fix round 3: the void is part of the decision identity
 /// (`targets_void_decision_id`) of such a candidate on an instance that holds a target record
 /// (fix round 4: only there, where it changes the decision); it enters no snapshot.
+///
+/// #455 P2 (register §1.505; `contracts/scheduling/README.md`, "A pool read from rows of a
+/// list"): also the readings the host computed for the pools read from rows of a list
+/// ([`LeftOutFacts::give_pool_readings`]), whose lists the projection leaves out; each list's key
+/// is left out for its pool's instance with them.
+///
+/// #477 LF-1 (register §1.509): also the pairs whose latest scheduled dispatch carried a
+/// `run_cap`, with when that run ended ([`LeftOutFacts::give_handed_runs`], [`HandedRuns`]); #455
+/// RR3c (register §1.543) and RR3d (register §1.548): and every dispatch that carried
+/// `gaps_remaining`, with what it was told.
+///
+/// Workflow #455 RR3 (register §1.538; `contracts/resource-targets.md`, "Needs computed from the
+/// records"): also what the host computed, for each instance that holds stored records, of what
+/// the recorded characters still need ([`LeftOutFacts::give_record_needs`], [`RecordNeeds`]). The
+/// evaluator stacks it on the instance's stored goals and hashes its identity into the decision
+/// identity of every candidate of the instance; it enters no snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeftOutFacts {
     keys: BTreeMap<String, BTreeSet<String>>,
     /// G-R2s round 2: the instances whose target record is left out whole, by alias.
     void_targets: BTreeSet<String>,
+    /// #455 P2: the readings given to the pools read from rows of a list, by pool id.
+    pool_readings: GivenPoolReadings,
+    /// #477 LF-1: the pairs whose latest scheduled dispatch carried a `run_cap`; #455 RR3d: and
+    /// every dispatch that carried `gaps_remaining`.
+    handed_runs: HandedRuns,
+    /// Workflow #455 RR3: the needs computed from each instance's stored records.
+    record_needs: RecordNeeds,
+}
+
+/// #477 LF-1 (register §1.509; `contracts/scheduling/README.md`, "Pool lines"): the pairs whose
+/// latest scheduled dispatch carried a `run_cap` on its `policy_dispatch_parameters`, by instance
+/// alias and then task id, each with the time that run ended, `None` while it has not. A pool
+/// such a run's task consumes is not believed until it is read after that run's end: while one
+/// of them has not ended, or ended after the pool's reading was observed, the pool's reading is
+/// unknown (`fact_stale`) for every reader of the evaluation ([`PoolValues`]). The host notes them
+/// from the dispatches' recorded reasons ([`HandedRuns::note_dispatch`]) and gives them beside the
+/// left-out facts. Memory only: none of it enters a snapshot or decision identity.
+///
+/// #455 RR3c (register §1.543; `contracts/scheduling/README.md`, "Pool lines"): also the
+/// dispatches whose recorded `policy_dispatch_parameters` carried `gaps_remaining`, each with the
+/// turns it was told (its `run_cap`, 1 without one) and the gaps it was handed. A pool the
+/// production told under its gap has reached that gap is not believed either until it is read
+/// after those runs' end: for every reader of the evaluation, a resource target's observation of
+/// its pool and the holdings of the needs computed from the records ([`produced_unread`], the one
+/// judgement they read).
+///
+/// #455 RR3d (register §1.548; `contracts/scheduling/README.md`, "Pool lines"): the host notes
+/// every admitted dispatch it holds at the inputs' ledger position, in the order of their
+/// admission, but one whose run failed at its entry, which consumed and produced nothing. Each
+/// pair's latest noted dispatch decides the pools its task consumes (LF-1, unchanged), and every
+/// noted dispatch that carried `gaps_remaining` is kept beside it, so a later dispatch of the pair
+/// no longer erases what an earlier one was told: the production told under a pool's gap adds up
+/// since the pool's reading ([`HandedRuns::produced_unshown`]). Bounded by what the host's journal
+/// keeps of a pair (its latest admitted dispatches); an older one is not counted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandedRuns {
+    /// #477 LF-1: by instance alias and then task id, the pairs whose latest noted dispatch carried
+    /// a `run_cap`, each with the time that run ended, `None` while it has not.
+    capped: BTreeMap<String, BTreeMap<String, Option<u64>>>,
+    /// #455 RR3c and RR3d: every noted dispatch that carried `gaps_remaining` with a gap of at
+    /// least 1, in the order noted (their admission's).
+    told: Vec<ToldRun>,
+    /// #455 RR3e (register §1.560): by instance alias and then task id, the place of each pair's
+    /// latest noted dispatch in the order noted (the first noted is 1), which the owed reading of
+    /// a list compares with the place of the dispatches that leave a pool unread.
+    latest: BTreeMap<String, BTreeMap<String, u64>>,
+    /// #455 RR3e: how many dispatches were noted.
+    noted: u64,
+}
+
+/// #455 RR3c and RR3d: one noted dispatch that carried `gaps_remaining`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToldRun {
+    /// #455 RR3e (register §1.560): its place in the order noted.
+    place: u64,
+    /// Its task's id, as the pair's task snapshot is keyed.
+    task_id: String,
+    /// When its run ended, `None` while it has not.
+    ended_at_unix_ms: Option<u64>,
+    /// The turns it was told: its `run_cap`, 1 without one.
+    turns: u64,
+    /// Its `gaps_remaining` records of a gap of at least 1, `(effect_index, gap)`.
+    gaps: Vec<(usize, u64)>,
+}
+
+impl ToldRun {
+    /// #455 RR3c ruling 1 (register §1.543): the gap this dispatch was told on `pool_id`, for one
+    /// of its records `{effect_index: j, gap_remaining: g}` whose entry `j` of the `produces` of
+    /// `task`, as the catalogue in force declares it, is on the pool; the least of them where
+    /// several are. `None` when it was told none there: an entry the task no longer has is passed
+    /// over.
+    fn gap_on(&self, task: &TaskSpec, pool_id: &str) -> Option<u64> {
+        self.gaps
+            .iter()
+            .filter_map(|&(index, gap)| {
+                task.produces
+                    .get(index)
+                    .is_some_and(|effect| effect.pool_id == pool_id)
+                    .then_some(gap)
+            })
+            .min()
+    }
+}
+
+impl HandedRuns {
+    /// Notes a scheduled dispatch of `task_id` on `instance_id`, whose run ended at
+    /// `ended_at_unix_ms` (`None` while it runs), from its recorded `reasons`. #455 RR3d (register
+    /// §1.548): the host notes the dispatches in the order of their admission, so each one noted is
+    /// its pair's latest so far. #477 LF-1: one that carries a `run_cap` on
+    /// `policy_dispatch_parameters` becomes the pair's capped run; any other takes its place, so
+    /// the pair has none (a later dispatch handed no `run_cap` takes the place of the one that
+    /// was). #455 RR3c: one that carries `gaps_remaining` there with a gap of at least 1 is kept
+    /// too, with the turns it was told (its `run_cap`, 1 without one) and those gaps, after every
+    /// such dispatch noted before it, of its pair or another.
+    pub fn note_dispatch<'r>(
+        &mut self,
+        task_id: &str,
+        instance_id: &str,
+        ended_at_unix_ms: Option<u64>,
+        reasons: impl IntoIterator<Item = &'r Outcome>,
+    ) {
+        // #455 RR3e (register §1.560): its place in the order noted, the pair's latest.
+        self.noted = self.noted.saturating_add(1);
+        let place = self.noted;
+        self.latest
+            .entry(instance_id.to_owned())
+            .or_default()
+            .insert(task_id.to_owned(), place);
+        let mut run_cap = None;
+        let mut gaps = Vec::new();
+        for reason in reasons {
+            if !reason.is(PolicyCode::PolicyDispatchParameters) {
+                continue;
+            }
+            run_cap =
+                run_cap.or_else(|| reason.value("run_cap").map(|cap| cap.as_u64().unwrap_or(1)));
+            gaps.extend(
+                reason
+                    .value("gaps_remaining")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| {
+                        let index = usize::try_from(record.get("effect_index")?.as_u64()?).ok()?;
+                        let gap = record.get("gap_remaining")?.as_u64()?;
+                        (gap >= 1).then_some((index, gap))
+                    }),
+            );
+        }
+        if run_cap.is_some() {
+            self.capped
+                .entry(instance_id.to_owned())
+                .or_default()
+                .insert(task_id.to_owned(), ended_at_unix_ms);
+        } else if let Some(pairs) = self.capped.get_mut(instance_id) {
+            pairs.remove(task_id);
+            if pairs.is_empty() {
+                self.capped.remove(instance_id);
+            }
+        }
+        if !gaps.is_empty() {
+            self.told.push(ToldRun {
+                place,
+                task_id: task_id.to_owned(),
+                ended_at_unix_ms,
+                turns: run_cap.unwrap_or(1),
+                gaps,
+            });
+        }
+    }
+
+    /// #477 LF-1: whether a reading of `pool_id` observed at `observed_at_unix_ms` misses a pair's
+    /// latest noted run that carried a `run_cap` (one that has not ended, or ended after the
+    /// reading), of a task of `tasks` that consumes the pool.
+    fn consumed_unshown(
+        &self,
+        tasks: &[TaskSpec],
+        pool_id: &str,
+        observed_at_unix_ms: u64,
+    ) -> bool {
+        self.capped
+            .values()
+            .flatten()
+            .any(|(task_id, &ended_at_unix_ms)| {
+                ended_at_unix_ms.is_none_or(|ended| ended > observed_at_unix_ms)
+                    && tasks.iter().any(|task| {
+                        task.id == *task_id
+                            && task.consumes.iter().any(|effect| effect.pool_id == pool_id)
+                    })
+            })
+    }
+
+    /// #455 RR3c ruling 1 and RR3d ruling 2 (register §1.543, §1.548): whether a reading of
+    /// `pool_id` observed at `observed_at_unix_ms` misses the production told under the pool's gap
+    /// since it. Of the noted dispatches whose run has not ended or ended after the reading, of a
+    /// task of `tasks` (the catalogue in force) that produces the pool, and that were told a gap on
+    /// it ([`ToldRun::gap_on`]), in the order noted (their admission's): whether for one of them
+    /// the sum over it and those before it of `n·y` reaches the gap it was told times 1000, `n`
+    /// each one's turns and `y` its task's production of the pool per run in thousandths, read as
+    /// the goal term of `run_cap` reads it ([`crate::resource_targets::production_milli`]; a task
+    /// that yields nothing per run, its amount pending, is passed over). Checked: an overflow
+    /// counts as reached. With one such dispatch this is RR3c's `n·y ≥ g·1000`.
+    fn produced_unshown(
+        &self,
+        tasks: &[TaskSpec],
+        pool_id: &str,
+        observed_at_unix_ms: u64,
+    ) -> bool {
+        if self.told.is_empty() {
+            return false;
+        }
+        let producers = tasks
+            .iter()
+            .filter_map(|task| {
+                let produced = crate::resource_targets::production_milli(&task.produces, pool_id);
+                (produced > 0).then_some((task.id.as_str(), (task, produced)))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut sum = Some(0_u128);
+        self.told.iter().any(|run| {
+            if run
+                .ended_at_unix_ms
+                .is_some_and(|ended| ended <= observed_at_unix_ms)
+            {
+                return false;
+            }
+            let Some(&(task, produced)) = producers.get(run.task_id.as_str()) else {
+                return false;
+            };
+            let Some(gap) = run.gap_on(task, pool_id) else {
+                return false;
+            };
+            sum = sum.and_then(|total| {
+                u128::from(run.turns)
+                    .checked_mul(produced)
+                    .and_then(|part| total.checked_add(part))
+            });
+            sum.is_none_or(|total| total >= u128::from(gap) * 1_000)
+        })
+    }
+
+    /// #455 RR3e ruling 3 (register §1.560): the place in the order noted of the latest noted
+    /// dispatch of the pair (`task_id`, `instance_id`); `None` when none of it was noted.
+    fn latest_noted(&self, task_id: &str, instance_id: &str) -> Option<u64> {
+        self.latest
+            .get(instance_id)
+            .and_then(|pairs| pairs.get(task_id))
+            .copied()
+    }
+
+    /// #455 RR3e ruling 3 (register §1.560): the place in the order noted of the latest of the
+    /// dispatches that leave a reading of `pool_id` observed at `observed_at_unix_ms` unread, of the
+    /// tasks of `tasks`: each pair LF-1 reads for it ([`Self::consumed_unshown`]: its latest
+    /// dispatch carried a `run_cap`, its task consumes the pool, its run has not ended or ended
+    /// after the reading), and, once the production told under the pool's gap reaches the gap
+    /// ([`Self::produced_unshown`]), every dispatch that sum counts. `None` when none leaves it
+    /// unread. An unread episode of the pool is what these dispatches leave: it lasts until a
+    /// reading observed at or after their end, and a dispatch admitted after the latest of them is
+    /// after the episode began.
+    fn unread_since(
+        &self,
+        tasks: &[TaskSpec],
+        pool_id: &str,
+        observed_at_unix_ms: u64,
+    ) -> Option<u64> {
+        let mut since = None::<u64>;
+        for (instance_id, pairs) in &self.capped {
+            for (task_id, &ended_at_unix_ms) in pairs {
+                let consumes = tasks.iter().any(|task| {
+                    task.id == *task_id
+                        && task.consumes.iter().any(|effect| effect.pool_id == pool_id)
+                });
+                if consumes && ended_at_unix_ms.is_none_or(|ended| ended > observed_at_unix_ms) {
+                    since = since.max(self.latest_noted(task_id, instance_id));
+                }
+            }
+        }
+        if self.produced_unshown(tasks, pool_id, observed_at_unix_ms) {
+            for run in &self.told {
+                let counted = run
+                    .ended_at_unix_ms
+                    .is_none_or(|ended| ended > observed_at_unix_ms)
+                    && tasks.iter().any(|task| {
+                        task.id == run.task_id
+                            && crate::resource_targets::production_milli(&task.produces, pool_id)
+                                > 0
+                            && run.gap_on(task, pool_id).is_some()
+                    });
+                if counted {
+                    since = since.max(Some(run.place));
+                }
+            }
+        }
+        since
+    }
 }
 
 impl LeftOutFacts {
+    /// #477 LF-1 (register §1.509): gives the evaluation the pairs whose latest scheduled dispatch
+    /// carried a `run_cap` (#455 RR3c, register §1.543, and RR3d, register §1.548: and every
+    /// dispatch that carried `gaps_remaining`).
+    pub fn give_handed_runs(&mut self, runs: HandedRuns) {
+        self.handed_runs = runs;
+    }
+
+    /// #455 P2 (register §1.505, rulings 6 and 8): gives the evaluation the readings the host
+    /// computed for the pools read from rows of a list. Each reading's list key is noted as left
+    /// out for its pool's instance, so a pool whose reading is unknown raises no fact refresh
+    /// demand: the refresh asks the instance's recognition maintenance package, whose marks never
+    /// name a list's key, and the package that reads the list is scheduled by its own rule.
+    pub fn give_pool_readings(&mut self, readings: GivenPoolReadings) {
+        for reading in readings.readings.values() {
+            self.insert(&reading.instance_id, &reading.fact_key);
+        }
+        self.pool_readings = readings;
+    }
+
+    /// #455 P2: the readings given to the pools read from rows of a list.
+    pub fn pool_readings(&self) -> &GivenPoolReadings {
+        &self.pool_readings
+    }
+
+    /// Workflow #455 RR3 (register §1.538, ruling 6): gives the evaluation the needs the host
+    /// computed from each instance's stored records, for this evaluation alone.
+    pub fn give_record_needs(&mut self, needs: RecordNeeds) {
+        self.record_needs = needs;
+    }
+
+    /// Workflow #455 RR3: the needs computed from each instance's stored records.
+    pub fn record_needs(&self) -> &RecordNeeds {
+        &self.record_needs
+    }
+
     /// Workflow #455 G-R2s round 2: leaves out the resource target record of the instance
     /// `instance_id` for every candidate of it, as long as its game's root cannot be composed.
     pub fn void_targets(&mut self, instance_id: &str) {
@@ -281,6 +628,210 @@ impl LeftOutFacts {
     /// Whether nothing was left out.
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty() && self.void_targets.is_empty()
+    }
+}
+
+/// #455 P2 (register §1.505; `contracts/scheduling/README.md`, "A pool read from rows of a list"):
+/// what the host computed, before one evaluation, for each pool whose observation is `list_rows`,
+/// by pool id. The evaluator is given these readings and reads no list: the number goes where a
+/// fact pool's projected reading goes ([`project_fact_pools_with_readings`]), and every reader of
+/// a pool's reading takes the reading's freshness, or its reason, from here. Memory only: none of
+/// it enters a snapshot or decision identity beyond that number.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GivenPoolReadings {
+    readings: BTreeMap<String, GivenPoolReading>,
+    /// #455 RR3e ruling 2 (register §1.560; `contracts/scheduling/README.md`, "A pool read from
+    /// rows of a list", "The list's reader"): by instance alias and then list key, the catalog task
+    /// whose scheduled run published the list record the readings were computed from, as the host
+    /// noted it in memory when that run published it; none for a list another run published.
+    readers: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// #455 P2: the reading the host computed for one pool read from rows of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenPoolReading {
+    /// The instance of the pool's scope, by alias.
+    pub instance_id: String,
+    /// The list's key, under `inventory.list.`.
+    pub fact_key: String,
+    pub state: GivenReadingState,
+}
+
+/// #455 P2: a pool's reading computed from a list's rows, or why there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GivenReadingState {
+    /// The sum of the declared rows, from the list observed at `observed_at_unix_ms`, fresh until
+    /// the list's own expiry.
+    Read {
+        value: u64,
+        observed_at_unix_ms: u64,
+        expires_at_unix_ms: Option<u64>,
+    },
+    /// No number, and why.
+    Unknown(ListRowsUnknown),
+}
+
+/// #455 P2 (register §1.505, ruling 3): why a pool read from rows of a list has no reading, each
+/// the reason a fact reading has for it (a list past its expiry is the evaluation's to judge, by
+/// the expiry given with the reading: `fact_expired`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListRowsUnknown {
+    /// The instance holds no list under the key, or a timeline reset invalidated it:
+    /// `fact_missing`.
+    FactMissing,
+    /// The list's confidence is below the pool's `ledger_fact` minimum: `fact_low_confidence`.
+    FactLowConfidence,
+    /// A named row's value is no non-negative integer, the sum exceeds 2^53 − 1, or (fix round 1)
+    /// the list is not keyed as the pool declares it (a row without a text under its key column,
+    /// or no row with its value column): `type_mismatch`.
+    TypeMismatch,
+}
+
+impl ListRowsUnknown {
+    /// The fact reading's reason it is.
+    pub(crate) const fn reason(self) -> UnknownReason {
+        match self {
+            Self::FactMissing => UnknownReason::FactMissing,
+            Self::FactLowConfidence => UnknownReason::FactLowConfidence,
+            Self::TypeMismatch => UnknownReason::TypeMismatch,
+        }
+    }
+}
+
+/// #455 P2: a reading the host gave, read: its value, its observation time and its expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GivenRead {
+    pub(crate) value: u64,
+    pub(crate) observed_at_unix_ms: u64,
+    pub(crate) expires_at_unix_ms: Option<u64>,
+}
+
+impl GivenPoolReadings {
+    /// Gives the pool `pool_id` its reading; a later one for the same pool replaces it.
+    pub fn give(&mut self, pool_id: impl Into<String>, reading: GivenPoolReading) {
+        self.readings.insert(pool_id.into(), reading);
+    }
+
+    /// The reading given to the pool `pool_id`.
+    pub fn get(&self, pool_id: &str) -> Option<&GivenPoolReading> {
+        self.readings.get(pool_id)
+    }
+
+    /// Whether no pool was given a reading.
+    pub fn is_empty(&self) -> bool {
+        self.readings.is_empty()
+    }
+
+    /// #455 RR3e ruling 2 (register §1.560): binds each list the readings were computed from (by
+    /// its instance and key) to the catalog task `reader_of` names for it, the task whose scheduled
+    /// run published its record; a list it names none for has no reader.
+    pub fn bind_readers(&mut self, mut reader_of: impl FnMut(&str, &str) -> Option<String>) {
+        let lists = self
+            .readings
+            .values()
+            .map(|reading| (reading.instance_id.clone(), reading.fact_key.clone()))
+            .collect::<BTreeSet<_>>();
+        for (instance_id, fact_key) in lists {
+            if let Some(task_id) = reader_of(&instance_id, &fact_key) {
+                self.readers
+                    .entry(instance_id)
+                    .or_default()
+                    .insert(fact_key, task_id);
+            }
+        }
+    }
+
+    /// #455 RR3e ruling 2: the catalog task bound to the list `fact_key` of the instance
+    /// `instance_id` ([`Self::bind_readers`]).
+    pub fn reader(&self, instance_id: &str, fact_key: &str) -> Option<&str> {
+        self.readers
+            .get(instance_id)
+            .and_then(|lists| lists.get(fact_key))
+            .map(String::as_str)
+    }
+
+    /// #455 RR3e ruling 2: whether any list is bound to a reader.
+    pub(crate) fn has_readers(&self) -> bool {
+        !self.readers.is_empty()
+    }
+
+    /// #455 P2 fix round 1: each pool read from rows of the list `fact_key` of the instance
+    /// `instance_id` that the host computed a number for, with that reading, in the order of the
+    /// pools' ids.
+    pub(crate) fn list_reads<'s>(
+        &'s self,
+        instance_id: &'s str,
+        fact_key: &'s str,
+    ) -> impl Iterator<Item = (&'s str, GivenRead)> + 's {
+        self.readings.iter().filter_map(move |(pool_id, reading)| {
+            if reading.instance_id != instance_id || reading.fact_key != fact_key {
+                return None;
+            }
+            match reading.state {
+                GivenReadingState::Read {
+                    value,
+                    observed_at_unix_ms,
+                    expires_at_unix_ms,
+                } => Some((
+                    pool_id.as_str(),
+                    GivenRead {
+                        value,
+                        observed_at_unix_ms,
+                        expires_at_unix_ms,
+                    },
+                )),
+                GivenReadingState::Unknown(_) => None,
+            }
+        })
+    }
+
+    /// `pool`'s reading when the host computed a number for it.
+    pub(crate) fn read(&self, pool: &PoolSpec) -> Option<GivenRead> {
+        match self.readings.get(&pool.id)?.state {
+            GivenReadingState::Read {
+                value,
+                observed_at_unix_ms,
+                expires_at_unix_ms,
+            } => Some(GivenRead {
+                value,
+                observed_at_unix_ms,
+                expires_at_unix_ms,
+            }),
+            GivenReadingState::Unknown(_) => None,
+        }
+    }
+
+    /// Why the `ledger_fact` pool `pool`, read from rows of a list, has no value at `time`, in the
+    /// order [`live_pool_unknown_reason`] gives a fact pool's: no reading given (`fact_missing`),
+    /// the reason the host gave, a list past its expiry (`fact_expired`), or a number above a
+    /// constant capacity (`type_mismatch`). `None` for a usable reading, and for a pool of another
+    /// value source.
+    pub(crate) fn unknown_reason(
+        &self,
+        pool: &PoolSpec,
+        time: EvaluationTime,
+    ) -> Option<UnknownReason> {
+        if pool.value_source.is_static() {
+            return None;
+        }
+        let Some(reading) = self.readings.get(&pool.id) else {
+            return Some(UnknownReason::FactMissing);
+        };
+        let (value, expires_at_unix_ms) = match reading.state {
+            GivenReadingState::Unknown(unknown) => return Some(unknown.reason()),
+            GivenReadingState::Read {
+                value,
+                expires_at_unix_ms,
+                ..
+            } => (value, expires_at_unix_ms),
+        };
+        if expires_at_unix_ms.is_some_and(|expiry| time.unix_ms > expiry) {
+            Some(UnknownReason::FactExpired)
+        } else if !usable_pool_value(pool, value) {
+            Some(UnknownReason::TypeMismatch)
+        } else {
+            None
+        }
     }
 }
 
@@ -366,9 +917,14 @@ pub struct RunSlots {
 /// of a held instance but an exempt task is ever left eligible and unselected. The Runtime passes
 /// them when it evaluates a cycle ([`evaluate_with_instance_holds`]); every other entry point has
 /// none. Memory only: none of it enters a snapshot or a decision identity.
+///
+/// #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep instance"): beside
+/// the holds, the instances the Runtime names asleep ([`InstanceHolds::mark_asleep`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InstanceHolds {
     holds: BTreeMap<String, WholeInstanceHold>,
+    /// #486 ASLEEP-1: the instances asleep, by alias.
+    asleep: BTreeSet<String>,
 }
 
 /// One held instance of [`InstanceHolds`] (named apart from the fact refresh's [`InstanceHold`]).
@@ -404,6 +960,36 @@ impl InstanceHolds {
         self.holds
             .get(instance_id)
             .filter(|hold| !hold.exempt_tasks.contains(task_id))
+    }
+
+    /// #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep instance"):
+    /// names `instance_id` asleep: its emulator stands stopped by its idle action, and nothing but
+    /// that stop withdrew its availability. While its snapshot holds it unavailable, an evaluation
+    /// judges it as if it were available, through every gate an available instance's candidates
+    /// go through, and selects nothing on it: the candidate the round would select there carries
+    /// `instance_asleep_wake_due`, and no dispatch is made. #486 ASLEEP-5 (register §1.524): with
+    /// no wake of its own (until 0.12.83 the evaluation's time).
+    /// #486 ASLEEP-2 (register §1.506): so is an instance whose application its idle action closed
+    /// or is closing, whose snapshot holds it available: it is judged as it is, and nothing is
+    /// selected on it either.
+    pub fn mark_asleep(&mut self, instance_id: impl Into<String>) {
+        self.asleep.insert(instance_id.into());
+    }
+
+    /// #486 ASLEEP-1: the instances of `instances` named asleep, each whose snapshot holds it
+    /// unavailable held available in `instances` (the evaluation's own projection of its input,
+    /// never the input) so that the evaluation judges it as an available instance; every other
+    /// snapshot is left as it is. #486 ASLEEP-2: a named instance whose snapshot holds it available
+    /// is asleep as well, its snapshot unchanged.
+    fn judge_asleep_as_available(&self, instances: &mut [InstanceSnapshot]) -> BTreeSet<String> {
+        let mut judged = BTreeSet::new();
+        for instance in instances {
+            if self.asleep.contains(&instance.instance_id) {
+                instance.available = true;
+                judged.insert(instance.instance_id.clone());
+            }
+        }
+        judged
     }
 }
 
@@ -932,12 +1518,40 @@ pub fn project_fact_pools(
     facts: &EvaluationFacts,
     resources: &EvaluationResources,
 ) -> EvaluationResources {
+    project_fact_pools_with_readings(catalog, facts, resources, &GivenPoolReadings::default())
+}
+
+/// #455 P2 (register §1.505, ruling 5): [`project_fact_pools`] with the readings the host
+/// computed for the pools read from rows of a list. Such a pool's number goes where a fact pool's
+/// projected reading goes: a snapshot of the number, observed when the list was, for a reading the
+/// host computed and the pool can hold (as a fact reading's value must be: within a constant
+/// capacity), none otherwise; a caller's snapshot of the pool is dropped as every `ledger_fact`
+/// pool's. Without such a pool the projection is [`project_fact_pools`]'s, byte for byte.
+pub fn project_fact_pools_with_readings(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    readings: &GivenPoolReadings,
+) -> EvaluationResources {
     let mut projected = resources.clone();
     for pool in &catalog.catalog().pools.pools {
         if pool.value_source.is_static() {
             continue;
         }
         projected.pools.retain(|value| value.pool_id != pool.id);
+        if let ObservationRef::ListRows { .. } = &pool.observation {
+            if let Some(read) = readings
+                .read(pool)
+                .filter(|read| usable_pool_value(pool, read.value))
+            {
+                projected.pools.push(PoolValueSnapshot {
+                    pool_id: pool.id.clone(),
+                    value: read.value,
+                    observed_at_unix_ms: read.observed_at_unix_ms,
+                });
+            }
+            continue;
+        }
         if let Some(observation) = pool_fact(pool, facts)
             && let FactValue::Integer(value) = observation.value
             && usable_pool_reading(pool, value)
@@ -963,6 +1577,8 @@ fn pool_fact<'a>(pool: &PoolSpec, facts: &'a EvaluationFacts) -> Option<&'a Obse
     else {
         return None;
     };
+    // #455 P1 (register §1.504): a `list_rows` pool reads no fact of its own; #455 P2: the host
+    // gives it its reading ([`GivenPoolReadings`]), and a caller's snapshot of it is not read.
     let ObservationRef::Fact { fact_key } = &pool.observation else {
         return None;
     };
@@ -973,15 +1589,36 @@ fn pool_fact<'a>(pool: &PoolSpec, facts: &'a EvaluationFacts) -> Option<&'a Obse
     })
 }
 
+/// The observation time and the expiry of the record a `ledger_fact` pool's value is read from:
+/// its own fact's ([`pool_fact`]); #455 P2: for a pool read from rows of a list, the list's, as
+/// the host gave them (`given`). `None` without one (and for a static pool).
+fn pool_record_times(
+    pool: &PoolSpec,
+    facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+) -> Option<(u64, Option<u64>)> {
+    match &pool.observation {
+        ObservationRef::ListRows { .. } => given
+            .read(pool)
+            .map(|read| (read.observed_at_unix_ms, read.expires_at_unix_ms)),
+        ObservationRef::Fact { .. } | ObservationRef::Outcome { .. } => {
+            pool_fact(pool, facts).map(|fact| (fact.observed_at_unix_ms, fact.expires_at_unix_ms))
+        }
+    }
+}
+
 /// Whether the integer `value` read for `pool` is a usable pool value: within `0..=capacity`
 /// for a constant capacity, and (#386 CF-5) any non-negative integer for a capacity read from a
 /// fact, since a reading above it stays as read.
 fn usable_pool_reading(pool: &PoolSpec, value: i64) -> bool {
-    u64::try_from(value).is_ok_and(|value| {
-        pool.capacity
-            .constant()
-            .is_none_or(|capacity| value <= capacity)
-    })
+    u64::try_from(value).is_ok_and(|value| usable_pool_value(pool, value))
+}
+
+/// [`usable_pool_reading`] of a non-negative `value` (#455 P2: a sum the host computed).
+fn usable_pool_value(pool: &PoolSpec, value: u64) -> bool {
+    pool.capacity
+        .constant()
+        .is_none_or(|capacity| value <= capacity)
 }
 
 /// #386 CF-5: the capacity a pool's value is held to at one evaluation.
@@ -1068,27 +1705,88 @@ pub(crate) struct PoolReading<'a> {
     pub(crate) bound: PoolBound,
 }
 
+/// The pool values an evaluation reads ([`evaluation_pool_values`]), by pool id, and (#455 P2)
+/// the readings the host gave the pools read from rows of a list, as the timeline's resets leave
+/// them, which every reader of such a pool's freshness or unknown reason reads.
+pub(crate) struct PoolValues<'a> {
+    values: BTreeMap<&'a str, PoolReading<'a>>,
+    given: &'a GivenPoolReadings,
+    /// #477 LF-1 (register §1.509): the pools whose current reading a run handed a `run_cap` does
+    /// not show ([`HandedRuns`]): unknown, `fact_stale`. #455 RR3c (register §1.543): and those the
+    /// production told under a goal's gap since their reading left unread (#455 RR3d, register
+    /// §1.548: summed over the dispatches since the reading).
+    unread: BTreeSet<&'a str>,
+    /// #455 RR3c: the pools the production told under a goal's gap since their reading left
+    /// unread ([`produced_unread`]), which a resource target's observation of its pool reads too.
+    produced: BTreeSet<String>,
+}
+
+impl<'a> PoolValues<'a> {
+    /// The value of the pool `pool_id`, when the evaluation reads one.
+    pub(crate) fn get(&self, pool_id: &str) -> Option<&PoolReading<'a>> {
+        self.values.get(pool_id)
+    }
+
+    /// Why the pool `pool` has no value at `time`, as every reader names it: #477 LF-1,
+    /// `fact_stale` while a run handed a `run_cap` that its reading does not show makes it
+    /// unknown; otherwise its observation's own reason (a fact pool's record, Workflow #390
+    /// POOL-1; #455 P2, the reading the host gave a pool read from rows of a list). `None` for a
+    /// pool observed through an outcome and for a usable record.
+    pub(crate) fn unknown_reason(
+        &self,
+        pool: &PoolSpec,
+        facts: &EvaluationFacts,
+        time: EvaluationTime,
+    ) -> Option<UnknownReason> {
+        if self.unread.contains(pool.id.as_str()) {
+            return Some(UnknownReason::FactStale);
+        }
+        match &pool.observation {
+            ObservationRef::Fact { fact_key } => {
+                live_pool_unknown_reason(pool, fact_key, facts, time)
+            }
+            ObservationRef::ListRows { .. } => self.given.unknown_reason(pool, time),
+            ObservationRef::Outcome { .. } => None,
+        }
+    }
+
+    /// Every pool value, by pool id.
+    fn iter(&self) -> impl Iterator<Item = (&&'a str, &PoolReading<'a>)> {
+        self.values.iter()
+    }
+
+    /// #455 P2: the readings given to the pools read from rows of a list.
+    pub(crate) fn given(&self) -> &'a GivenPoolReadings {
+        self.given
+    }
+
+    /// #455 RR3c (register §1.543): the pools the production told under a goal's gap since their
+    /// reading left unread, by pool id ([`produced_unread`]).
+    pub(crate) fn produced(&self) -> &BTreeSet<String> {
+        &self.produced
+    }
+}
+
 /// The pool values an evaluation reads: a static pool's, or a live pool's while the record it
 /// reads is current. #386 CF-5: each with the capacity it is held to; a pool whose capacity fact
 /// gives no capacity has no value, and its `resource_projection` is Unknown with that fact's
-/// reason ([`resource_suggestion`]).
+/// reason ([`resource_suggestion`]). #455 P2: a pool read from rows of a list is current while the
+/// list its reading was computed from is (`given`, as the timeline's resets leave it).
 fn evaluation_pool_values<'a>(
     pool_specs: &BTreeMap<&str, &PoolSpec>,
     resources: &'a EvaluationResources,
     facts: &EvaluationFacts,
+    given: &'a GivenPoolReadings,
     time: EvaluationTime,
-) -> BTreeMap<&'a str, PoolReading<'a>> {
-    resources
+) -> PoolValues<'a> {
+    let values = resources
         .pools
         .iter()
         .filter_map(|snapshot| {
             let pool = pool_specs.get(snapshot.pool_id.as_str())?;
             let current = pool.value_source.is_static()
-                || pool_fact(pool, facts).is_some_and(|fact| {
-                    fact.observed_at_unix_ms <= time.unix_ms
-                        && fact
-                            .expires_at_unix_ms
-                            .is_none_or(|expiry| time.unix_ms <= expiry)
+                || pool_record_times(pool, facts, given).is_some_and(|(observed, expiry)| {
+                    observed <= time.unix_ms && expiry.is_none_or(|expiry| time.unix_ms <= expiry)
                 });
             if !current {
                 return None;
@@ -1096,7 +1794,136 @@ fn evaluation_pool_values<'a>(
             let bound = pool_bound(pool, facts, time).ok()?;
             Some((snapshot.pool_id.as_str(), PoolReading { snapshot, bound }))
         })
+        .collect();
+    PoolValues {
+        values,
+        given,
+        unread: BTreeSet::new(),
+        produced: BTreeSet::new(),
+    }
+}
+
+impl<'a> PoolValues<'a> {
+    /// #477 LF-1 (register §1.509; `contracts/scheduling/README.md`, "Pool lines", "At each
+    /// evaluation"): these values less every pool read from a fact or from rows of a list whose
+    /// current reading misses a run that was handed a `run_cap` (`handed`, of a task of `tasks`
+    /// that consumes the pool: not ended, or ended after the reading was observed). Such a pool is
+    /// unknown, `fact_stale`, for every reader of the evaluation ([`Self::unknown_reason`]), until
+    /// a reading observed at or after that run's end. #455 RR3c (register §1.543): less every pool
+    /// the production told under a goal's gap since its reading left unread ([`produced_unread`],
+    /// kept as [`Self::produced`]); a pool both name is unread once.
+    fn without_unshown(
+        mut self,
+        pool_specs: &BTreeMap<&str, &PoolSpec>,
+        facts: &EvaluationFacts,
+        tasks: &[TaskSpec],
+        handed: &HandedRuns,
+    ) -> Self {
+        let produced = produced_unread(
+            pool_specs.values().copied(),
+            facts,
+            self.given,
+            tasks,
+            handed,
+        );
+        let unshown = self
+            .values
+            .keys()
+            .copied()
+            .filter(|pool_id| {
+                produced.contains(*pool_id)
+                    || pool_specs.get(pool_id).is_some_and(|pool| {
+                        read_pool(pool)
+                            && pool_record_times(pool, facts, self.given).is_some_and(
+                                |(observed, _)| handed.consumed_unshown(tasks, &pool.id, observed),
+                            )
+                    })
+            })
+            .collect::<Vec<_>>();
+        for pool_id in unshown {
+            self.values.remove(pool_id);
+            self.unread.insert(pool_id);
+        }
+        self.produced = produced;
+        self
+    }
+}
+
+/// #477 LF-1 and #455 RR3c: whether `pool` is read from a fact or from rows of a list, not a
+/// static value: the pools a run can leave unread.
+fn read_pool(pool: &PoolSpec) -> bool {
+    !pool.value_source.is_static()
+        && matches!(
+            pool.observation,
+            ObservationRef::Fact { .. } | ObservationRef::ListRows { .. }
+        )
+}
+
+/// #455 RR3c (register §1.543; `contracts/scheduling/README.md`, "Pool lines", "At each
+/// evaluation"): the pools of `pools` read from a fact or from rows of a list whose current
+/// reading, in `facts` and `given` as an evaluation projects them, misses the production told
+/// under a goal's gap on the pool by the runs noted in `handed` (#455 RR3d, register §1.548:
+/// summed over those that have not ended, or ended after the reading was observed, in the order
+/// of their admission, [`HandedRuns::produced_unshown`]), by pool id. The one judgement its
+/// readers take: the evaluation's pool values ([`PoolValues::without_unshown`]), a resource
+/// target's observation of its pool (`crate::resource_targets::resolve_instance_targets`) and the
+/// holdings of the needs computed from the records ([`crate::NeedsProjection`]).
+pub(crate) fn produced_unread<'p>(
+    pools: impl IntoIterator<Item = &'p PoolSpec>,
+    facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    tasks: &[TaskSpec],
+    handed: &HandedRuns,
+) -> BTreeSet<String> {
+    pools
+        .into_iter()
+        .filter(|pool| {
+            read_pool(pool)
+                && pool_record_times(pool, facts, given)
+                    .is_some_and(|(observed, _)| handed.produced_unshown(tasks, &pool.id, observed))
+        })
+        .map(|pool| pool.id.clone())
         .collect()
+}
+
+/// #486 ASLEEP-2 (register §1.506, ruling 7): the next projection step of each regenerating pool
+/// an evaluation of `facts` and `resources` at `time` reads (the step a pool below its capacity
+/// gains its next amount at), as the evaluation itself finds them: from the pool values it reads
+/// (`evaluation_pool_values`, over the facts as the timeline's resets leave them). A
+/// `resource_projection` predicate names that step as its wake, and so does the benefit of a
+/// judged candidate that consumes such a pool: it is when the evaluation reads the pool again, no
+/// time a task is due. The Runtime's idle plan reads them to tell such a wake from one a time
+/// names. Empty when no pool the evaluation reads regenerates. #455 P2: with the readings the
+/// host gave the pools read from rows of a list (`readings`), as the evaluation reads them.
+pub fn pool_projection_steps(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    readings: &GivenPoolReadings,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<BTreeSet<u64>> {
+    let effective = project_time_validity(catalog, facts, time)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    let pool_specs: BTreeMap<&str, &PoolSpec> = catalog
+        .catalog()
+        .pools
+        .pools
+        .iter()
+        .map(|pool| (pool.id.as_str(), pool))
+        .collect();
+    let mut steps = BTreeSet::new();
+    let values = evaluation_pool_values(&pool_specs, resources, &effective, &given, time);
+    for (pool_id, reading) in values.iter() {
+        let Some(spec) = pool_specs.get(pool_id) else {
+            continue;
+        };
+        if let Some(step) =
+            next_pool_projection_change(spec, reading.bound, reading.snapshot, time.unix_ms)?
+        {
+            steps.insert(step);
+        }
+    }
+    Ok(steps)
 }
 
 /// The facts as the timeline's resets leave them at `time`: an observation of a key an event
@@ -1104,33 +1931,17 @@ fn evaluation_pool_values<'a>(
 /// removed, and a task whose settled run is that old loses its `terminal_state` and
 /// `completed_window` here. Workflow #411 P19: the task's own last result stays in the input; the
 /// evaluation reads it there for the task's own edges (`evaluate_predicate`'s `task_state`).
+/// #503 RST-C (0.12.107; register §1.568): an outcome or a settled run of an instance's composed
+/// copy is matched by its key and by its key in the file's id ([`copy_file_id`]); a fact by its
+/// key alone, as before.
 pub(crate) fn project_time_validity(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
     time: EvaluationTime,
 ) -> PolicyEvaluationResult<EvaluationFacts> {
-    let resets = catalog
-        .catalog()
-        .timeline
-        .events
-        .iter()
-        .filter(|event| !event.invalidates_fact_prefixes.is_empty())
-        .map(|event| Ok((event, invalidation_occurrences(event, time)?)))
-        .collect::<PolicyEvaluationResult<Vec<_>>>()?;
+    let resets = timeline_resets(catalog, time)?;
     let validity = |scope: &ScopeSelector, key: &str, observed: u64, expiry: &mut Option<u64>| {
-        for (event, (latest, next)) in &resets {
-            // Workflow #411 P19: a key below one of the event's `excludes_fact_prefixes` keeps
-            // its observation through the event.
-            if !scope_covers(&event.scope, scope, &facts.instances) || !event.invalidates_key(key) {
-                continue;
-            }
-            // Millisecond timestamps cannot order an observation at the reset instant.
-            if latest.is_some_and(|at| observed <= at) {
-                return false;
-            }
-            *expiry = min_wake(*expiry, next.and_then(|at| at.checked_sub(1)));
-        }
-        true
+        survives_resets(&resets, &facts.instances, scope, key, observed, expiry)
     };
     let mut projected = facts.clone();
     projected.facts.retain_mut(|fact| {
@@ -1142,28 +1953,189 @@ pub(crate) fn project_time_validity(
         )
     });
     projected.outcomes.retain_mut(|outcome| {
-        validity(
+        let file_key = copy_file_id(
+            catalog,
+            &facts.instances,
+            &outcome.task_id,
+            &outcome.instance_id,
+        )
+        .map(|file_id| format!("outcome.{file_id}.{}", outcome.outcome_key));
+        survives_resets_in_forms(
+            &resets,
+            &facts.instances,
             &ScopeSelector::Instance {
                 instance_id: outcome.instance_id.clone(),
             },
             &format!("outcome.{}.{}", outcome.task_id, outcome.outcome_key),
+            file_key.as_deref(),
             outcome.observed_at_unix_ms,
             &mut outcome.expires_at_unix_ms,
         )
     });
     for state in &mut projected.tasks {
         if state.completed_window.as_ref().is_some_and(|completed| {
-            !validity(
+            let file_key = copy_file_id(
+                catalog,
+                &facts.instances,
+                &state.task_id,
+                &state.instance_id,
+            )
+            .map(|file_id| format!("task.{file_id}.terminal_state"));
+            !survives_resets_in_forms(
+                &resets,
+                &facts.instances,
                 &ScopeSelector::Instance {
                     instance_id: state.instance_id.clone(),
                 },
                 &format!("task.{}.terminal_state", state.task_id),
+                file_key.as_deref(),
                 completed.completed_at_unix_ms,
                 &mut None,
             )
         }) {
             state.completed_window = None;
             state.terminal_state = None;
+        }
+    }
+    Ok(projected)
+}
+
+/// #503 RST-C (0.12.107; register §1.568; `contracts/scheduling/README.md`, "Runtime
+/// Enforcement"): the id the game root's files give the task `task_id` of an outcome or a settled
+/// run observed on the instance `instance_id`, when the task is that instance's composed copy
+/// `<id>@<instance_id>`: `<id>`, by which a reset's key prefix names the rule. `None` for every
+/// other task: an id without `@`, a copy of another instance, and an `@` id beside a task `<id>`
+/// of `catalog` that runs on the same instance (the composer never puts a copy beside the item it
+/// copies; there the file's id names that task, as a target's resource names the pool of that
+/// id, #503 GOAL-1).
+fn copy_file_id<'a>(
+    catalog: &CompiledCatalog,
+    instances: &[InstanceSnapshot],
+    task_id: &'a str,
+    instance_id: &str,
+) -> Option<&'a str> {
+    let file_id = task_id
+        .strip_suffix(instance_id)?
+        .strip_suffix('@')
+        .filter(|id| !id.is_empty())?;
+    let observed = ScopeSelector::Instance {
+        instance_id: instance_id.to_owned(),
+    };
+    let beside = catalog
+        .catalog()
+        .tasks
+        .tasks
+        .iter()
+        .any(|task| task.id == file_id && scope_covers(&task.scope, &observed, instances));
+    (!beside).then_some(file_id)
+}
+
+/// The timeline events that invalidate fact prefixes, each with its latest occurrence at or
+/// before an evaluation's time and its next one (`invalidation_occurrences`).
+pub(crate) type TimelineResets<'a> = Vec<(&'a TimelineEvent, (Option<u64>, Option<u64>))>;
+
+/// The resets of `catalog`'s timeline at `time` ([`TimelineResets`]). Workflow #455 RR3: a
+/// progress list's freshness reads them too (`NeedsProjection::list_freshness`).
+pub(crate) fn timeline_resets(
+    catalog: &CompiledCatalog,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<TimelineResets<'_>> {
+    catalog
+        .catalog()
+        .timeline
+        .events
+        .iter()
+        .filter(|event| !event.invalidates_fact_prefixes.is_empty())
+        .map(|event| Ok((event, invalidation_occurrences(event, time)?)))
+        .collect::<PolicyEvaluationResult<TimelineResets<'_>>>()
+}
+
+/// Whether an observation of `key` in `scope` made at `observed` survives `resets`: a reset that
+/// covers the scope and invalidates the key, at or after the observation, removes it; the next
+/// occurrence of every such reset bounds its `expiry`. The one rule [`project_time_validity`]
+/// applies to a fact, an outcome and a task's settled run, and (#455 P2) [`project_given_validity`]
+/// to a list a pool's reading was computed from; Workflow #455 RR3: and to a progress list
+/// (`NeedsProjection::list_freshness`).
+pub(crate) fn survives_resets(
+    resets: &TimelineResets<'_>,
+    instances: &[InstanceSnapshot],
+    scope: &ScopeSelector,
+    key: &str,
+    observed: u64,
+    expiry: &mut Option<u64>,
+) -> bool {
+    survives_resets_in_forms(resets, instances, scope, key, None, observed, expiry)
+}
+
+/// [`survives_resets`] of an observation known by `key` and, when given, by `file_key` too: #503
+/// RST-C (0.12.107; register §1.568), an instance copy's outcome or settled run, keyed by the
+/// file's id ([`copy_file_id`]). An event covers it when one of its invalidated prefixes is a
+/// prefix of either key, and keeps it when one of its excluded prefixes is
+/// (`TimelineEvent::invalidates_either_key`); the event's scope is judged as for every
+/// observation.
+fn survives_resets_in_forms(
+    resets: &TimelineResets<'_>,
+    instances: &[InstanceSnapshot],
+    scope: &ScopeSelector,
+    key: &str,
+    file_key: Option<&str>,
+    observed: u64,
+    expiry: &mut Option<u64>,
+) -> bool {
+    for (event, (latest, next)) in resets {
+        // Workflow #411 P19: a key below one of the event's `excludes_fact_prefixes` keeps
+        // its observation through the event.
+        if !scope_covers(&event.scope, scope, instances)
+            || !event.invalidates_either_key(key, file_key)
+        {
+            continue;
+        }
+        // Millisecond timestamps cannot order an observation at the reset instant.
+        if latest.is_some_and(|at| observed <= at) {
+            return false;
+        }
+        *expiry = min_wake(*expiry, next.and_then(|at| at.checked_sub(1)));
+    }
+    true
+}
+
+/// #455 P2 (register §1.505, ruling 3): the readings the host gave the pools read from rows of a
+/// list as the timeline's resets leave them at `time`, by the rule a fact obeys
+/// ([`survives_resets`], the list's key in its pool's scope, at the list's observation time): a
+/// reading whose list a reset invalidated is gone, and the pool reads as one whose list is missing
+/// (`fact_missing`); a reset still to come bounds its expiry.
+pub(crate) fn project_given_validity(
+    catalog: &CompiledCatalog,
+    readings: &GivenPoolReadings,
+    instances: &[InstanceSnapshot],
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<GivenPoolReadings> {
+    let mut projected = readings.clone();
+    if projected.is_empty() {
+        return Ok(projected);
+    }
+    let resets = timeline_resets(catalog, time)?;
+    for reading in projected.readings.values_mut() {
+        let scope = ScopeSelector::Instance {
+            instance_id: reading.instance_id.clone(),
+        };
+        let GivenReadingState::Read {
+            observed_at_unix_ms,
+            expires_at_unix_ms,
+            ..
+        } = &mut reading.state
+        else {
+            continue;
+        };
+        if !survives_resets(
+            &resets,
+            instances,
+            &scope,
+            &reading.fact_key,
+            *observed_at_unix_ms,
+            expires_at_unix_ms,
+        ) {
+            reading.state = GivenReadingState::Unknown(ListRowsUnknown::FactMissing);
         }
     }
     Ok(projected)
@@ -1202,6 +2174,40 @@ pub fn evaluate(
     evaluate_with_eligibility(catalog, facts, resources, time, seed, |_| {
         Ok(CandidateEligibility::Eligible)
     })
+}
+
+/// #455 P2 (register §1.505): [`evaluate`] with the readings the host gave the pools read from
+/// rows of a list, inside `left_out` ([`LeftOutFacts::give_pool_readings`]); what the forward
+/// projection evaluates each of its steps with. With nothing left out it is [`evaluate`].
+pub(crate) fn evaluate_with_given_readings(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    time: EvaluationTime,
+    seed: u64,
+    left_out: &LeftOutFacts,
+) -> PolicyEvaluationResult<PolicyEvaluation> {
+    evaluate_scheduling(
+        catalog,
+        facts,
+        resources,
+        time,
+        seed,
+        &BTreeSet::new(),
+        None,
+        None,
+        None,
+        &RunSlots::default(),
+        &OwedReruns::default(),
+        &InstanceHolds::default(),
+        &NoProgressGuards::default(),
+        &mut CappedMemory::default(),
+        &InstancePoolLines::default(),
+        left_out,
+        &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
+        |_| Ok(CandidateEligibility::Eligible),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1284,6 +2290,7 @@ pub fn evaluate_with_immediate_retries<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -1323,6 +2330,7 @@ pub fn evaluate_with_fact_refresh<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -1368,6 +2376,7 @@ pub fn evaluate_with_remedies<E: From<PolicyEvaluationError>>(
         &InstancePoolLines::default(),
         &LeftOutFacts::default(),
         &DeviceGroups::default(),
+        &mut crate::EvaluatedNeeds::default(),
         eligibility,
     )
 }
@@ -1770,11 +2779,67 @@ pub fn evaluate_with_device_groups<E: From<PolicyEvaluationError>>(
     instance_lines: &InstancePoolLines,
     left_out: &LeftOutFacts,
     device_groups: &DeviceGroups,
-    mut entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
+    entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
     eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
 ) -> Result<PolicyEvaluation, E> {
+    evaluate_with_goal_needs(
+        catalog,
+        facts,
+        resources,
+        time,
+        seed,
+        immediate_retries,
+        fact_refresh,
+        remedies,
+        chain_handover,
+        run_slots,
+        owed_reruns,
+        instance_holds,
+        no_progress,
+        capped,
+        instance_lines,
+        left_out,
+        device_groups,
+        entry_holds,
+        eligibility,
+    )
+    .map(|(evaluation, _)| evaluation)
+}
+
+/// #455 RR4b-2 (register §1.562; `contracts/runtime-interface.md`, "The goal page's needs and
+/// lines"): `evaluate_with_device_groups` with what it gave of the needs of the instances' stored
+/// records ([`crate::EvaluatedNeeds`]): for each instance whose set it stacked, the set and the
+/// numbers of each goal's `goal_records_need` with the tasks whose term carried it, as the
+/// resolution of the instance's goals computed them for its decisions. The evaluation is the one
+/// `evaluate_with_device_groups` gives, byte for byte; nothing more is computed for what is handed
+/// out, which the host keeps for the goal page's parts `needs` and `items`. Fix round 1: and the
+/// lines in effect its benefit gate judged by, on which the host notes the tasks the standing
+/// decisions say were pressed (`EvaluatedNeeds::note_pressed`), for the part `lines`.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_with_goal_needs<E: From<PolicyEvaluationError>>(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    time: EvaluationTime,
+    seed: u64,
+    immediate_retries: &BTreeSet<(String, String)>,
+    fact_refresh: &FactRefreshInputs,
+    remedies: &RemedyPlan,
+    chain_handover: &ChainHandoverInputs,
+    run_slots: &RunSlots,
+    owed_reruns: &OwedReruns,
+    instance_holds: &InstanceHolds,
+    no_progress: &NoProgressGuards,
+    capped: &mut CappedMemory,
+    instance_lines: &InstancePoolLines,
+    left_out: &LeftOutFacts,
+    device_groups: &DeviceGroups,
+    mut entry_holds: impl FnMut(&TaskSpec, &str, &str) -> Result<bool, E>,
+    eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
+) -> Result<(PolicyEvaluation, crate::EvaluatedNeeds), E> {
     let entry_holds: &mut ChainEntryHolds<'_, E> = &mut entry_holds;
-    evaluate_scheduling(
+    let mut taken = crate::EvaluatedNeeds::default();
+    let evaluation = evaluate_scheduling(
         catalog,
         facts,
         resources,
@@ -1792,12 +2857,131 @@ pub fn evaluate_with_device_groups<E: From<PolicyEvaluationError>>(
         instance_lines,
         left_out,
         device_groups,
+        &mut taken,
         eligibility,
-    )
+    )?;
+    Ok((evaluation, taken))
 }
 
+/// #455 RR3e ruling 2 (register §1.560; `contracts/scheduling/README.md`, "The list's reader"):
+/// what one judgement of a round gives: its evaluation, or the readings it found owed, with which
+/// the round is judged again.
+enum Round {
+    Evaluated(PolicyEvaluation),
+    Owed(OwedListReadings),
+}
+
+/// The evaluation every entry point gives ([`evaluate_round`]). #455 RR3e ruling 2 (register
+/// §1.560; `contracts/scheduling/README.md`, "The list's reader"): while a list the host gave
+/// readings of is bound to its reader, the round is judged first as before; where that judgement
+/// finds a candidate held by a pool read from rows of the list that the runs left unread, and the
+/// list's reader owed its reading in the pool's unread episode ([`list_reading::owed`]), the round
+/// is judged again from the same inputs with that reader treated as triggered, and the first
+/// judgement is dropped with the capped episodes it changed. Otherwise the first judgement is the
+/// evaluation, byte for byte as without the binding; without a bound list there is one judgement.
+/// Fix round 1 (rulings 3 and 6): the round is judged again only for a reader the override can
+/// change the dispatch of (one whose trigger is undecided or false, and that its own cooldown does
+/// not hold); and the no-progress guards' released pairs are restored with the capped episodes,
+/// so nothing of the first judgement is seen after the second. #455 RR4b-2 (register §1.562):
+/// `taken` holds what the judgement that is the evaluation gave of the needs (the second one's,
+/// when the round is judged again).
 #[allow(clippy::too_many_arguments)]
 fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    resources: &EvaluationResources,
+    time: EvaluationTime,
+    seed: u64,
+    immediate_retries: &BTreeSet<(String, String)>,
+    refresh_inputs: Option<&FactRefreshInputs>,
+    remedies: Option<&RemedyPlan>,
+    mut chain: Option<(&ChainHandoverInputs, &mut ChainEntryHolds<'_, E>)>,
+    run_slots: &RunSlots,
+    owed_reruns: &OwedReruns,
+    instance_holds: &InstanceHolds,
+    no_progress: &NoProgressGuards,
+    capped: &mut CappedMemory,
+    instance_lines: &InstancePoolLines,
+    left_out: &LeftOutFacts,
+    device_groups: &DeviceGroups,
+    taken: &mut crate::EvaluatedNeeds,
+    mut eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
+) -> Result<PolicyEvaluation, E> {
+    let probing = left_out.pool_readings().has_readers();
+    let kept = probing.then(|| (capped.clone(), no_progress.released_pairs()));
+    let first = evaluate_round(
+        catalog,
+        facts,
+        resources,
+        time,
+        seed,
+        immediate_retries,
+        refresh_inputs,
+        remedies,
+        chain
+            .as_mut()
+            .map(|(inputs, holds)| (*inputs, &mut **holds)),
+        run_slots,
+        owed_reruns,
+        instance_holds,
+        no_progress,
+        capped,
+        instance_lines,
+        left_out,
+        device_groups,
+        &OwedListReadings::default(),
+        probing,
+        taken,
+        &mut eligibility,
+    )?;
+    let owed = match first {
+        Round::Evaluated(evaluation) => return Ok(evaluation),
+        Round::Owed(owed) => owed,
+    };
+    // Fix round 1 (ruling 6, review F8): the second judgement starts from what the first found.
+    if let Some((kept_capped, kept_released)) = kept {
+        *capped = kept_capped;
+        no_progress.restore_released(kept_released);
+    }
+    // #455 RR4b-2: nothing of the first judgement is handed out either.
+    *taken = crate::EvaluatedNeeds::default();
+    match evaluate_round(
+        catalog,
+        facts,
+        resources,
+        time,
+        seed,
+        immediate_retries,
+        refresh_inputs,
+        remedies,
+        chain,
+        run_slots,
+        owed_reruns,
+        instance_holds,
+        no_progress,
+        capped,
+        instance_lines,
+        left_out,
+        device_groups,
+        &owed,
+        false,
+        taken,
+        eligibility,
+    )? {
+        Round::Evaluated(evaluation) => Ok(evaluation),
+        Round::Owed(_) => Err(E::from(PolicyEvaluationError::invalid(
+            "a round judged with its owed list readings asked for a judgement again",
+        ))),
+    }
+}
+
+/// One judgement of a round. #455 RR3e ruling 2 (register §1.560): each pair of `owed_readings`
+/// is treated as triggered, with its reason (`list_reading_owed`); with `probing`, the judgement
+/// stops before the fact refresh and the allocation when it finds a reading owed, and gives it.
+/// Fix round 1 (ruling 3): a reading owed to a pair the override changes nothing for is no stop;
+/// the pair's decision carries the reason, in either judgement, at the same place.
+#[allow(clippy::too_many_arguments)]
+fn evaluate_round<E: From<PolicyEvaluationError>>(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
     resources: &EvaluationResources,
@@ -1815,13 +2999,30 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     instance_lines: &InstancePoolLines,
     left_out: &LeftOutFacts,
     device_groups: &DeviceGroups,
+    owed_readings: &OwedListReadings,
+    probing: bool,
+    taken: &mut crate::EvaluatedNeeds,
     mut eligibility: impl FnMut(&DispatchIntent) -> Result<CandidateEligibility, E>,
-) -> Result<PolicyEvaluation, E> {
+) -> Result<Round, E> {
     validate_inputs(catalog, facts, resources, time)?;
     validate_run_slots(run_slots)?;
     // Stored resource target policies are read before the time-validity projection, so a
-    // timeline reset never silently withdraws one (Workflow #308 RT-S1b).
-    let target_policies = crate::resource_targets::instance_target_policies(facts, time)?;
+    // timeline reset never silently withdraws one (Workflow #308 RT-S1b). Workflow #455 RR3
+    // (register §1.538, ruling 5): the needs the host computed from each instance's stored
+    // records are stacked on them, in memory, for this evaluation alone. #455 SL2 (register
+    // §1.547): each record is read without its lines, which weigh nothing, before the needs are
+    // stacked. #455 SL3 (register §1.559): the lines in effect, read from the same records, go to
+    // the benefit gate through the placement context.
+    let (weighed, stored_lines) =
+        crate::resource_targets::weighed_policies_and_lines(catalog, facts, time)?;
+    // #455 RR4b-2 fix round 1 (register §1.562): the lines in effect it judges by are handed out
+    // too, for the host to note the tasks they pressed once the decisions stand.
+    taken.give_lines(&stored_lines);
+    let target_policies = crate::resource_targets::stack_record_needs(
+        weighed,
+        left_out.record_needs(),
+        &facts.instances,
+    );
     // Workflow #411 P19: each task's own last result, as the input holds it: no timeline reset
     // clears it. A task's own edges read it (`evaluate_predicate`'s `task_state`).
     let last_results: BTreeMap<(&str, &str), &TaskRuntimeSnapshot> = facts
@@ -1830,7 +3031,14 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         .map(|state| ((state.task_id.as_str(), state.instance_id.as_str()), state))
         .collect();
 
-    let effective_facts = project_time_validity(catalog, facts, time)?;
+    let mut effective_facts = project_time_validity(catalog, facts, time)?;
+    // #455 P2 (register §1.505): the readings the host gave the pools read from rows of a list,
+    // as the same resets leave them.
+    let given = project_given_validity(catalog, left_out.pool_readings(), &facts.instances, time)?;
+    // #486 ASLEEP-1 (register §1.497): an asleep instance is judged as if it were available
+    // (placement, the order of the deferrals, the benefit gate, the pool lines, the no-progress
+    // guard, the ranking, its fact refresh's own gates); the round selects nothing on it below.
+    let asleep = instance_holds.judge_asleep_as_available(&mut effective_facts.instances);
     let facts = &effective_facts;
 
     let catalog_bundle = catalog.catalog();
@@ -1845,7 +3053,18 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         .iter()
         .map(|pool| (pool.id.as_str(), pool))
         .collect();
-    let pool_values = evaluation_pool_values(&pool_specs, resources, facts, time);
+    // #477 LF-1 (register §1.509): a pool whose reading misses a run that was handed a `run_cap`
+    // is unknown for every reader of the evaluation. #455 RR3c (register §1.543): so is one the
+    // production told under a goal's gap since its reading has reached that gap (#455 RR3d,
+    // register §1.548: summed over the dispatches since the reading), a resource target's
+    // observation of it included (`PoolValues::produced`).
+    let pool_values = evaluation_pool_values(&pool_specs, resources, facts, &given, time)
+        .without_unshown(
+            &pool_specs,
+            facts,
+            &catalog_bundle.tasks.tasks,
+            &left_out.handed_runs,
+        );
     // #428 SCHED-C1f1 (register §1.303 SC1F-2): every consumption read from a fact, resolved once
     // from the facts this evaluation pins, for each task and instance its scope covers; every
     // reader of a consumption reads these amounts.
@@ -1859,14 +3078,15 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         .collect();
 
     // #386 CF-5: a capacity read from its fact wakes the evaluation when that reading expires,
-    // as the pool's own reading does.
+    // as the pool's own reading does. #455 P2 (ruling 9): so does the list a pool read from its
+    // rows was computed from, at the expiry the host gave.
     let pool_fresh_until = catalog_bundle
         .pools
         .pools
         .iter()
         .flat_map(|pool| {
             [
-                pool_fact(pool, facts).and_then(|fact| fact.expires_at_unix_ms),
+                pool_record_times(pool, facts, &given).and_then(|(_, expiry)| expiry),
                 pool_bound(pool, facts, time)
                     .ok()
                     .and_then(PoolBound::fresh_until),
@@ -1940,13 +3160,19 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         timeline_events: &timeline_events,
         turns: &turns,
         instance_lines,
+        stored_lines: &stored_lines,
         amounts: &amounts,
         left_out,
+        asleep: &asleep,
     };
     let mut work = Vec::new();
     let mut candidates = Vec::new();
     // Workflow #384 D2-S4: the candidates deferred for unknown realistic keys they read.
     let mut affected = Vec::new();
+    // #455 RR3e fix round 1 (register §1.560, ruling 3): with `probing`, the pairs whose trigger is
+    // true here, the Runtime's own overrides included: an owed reading changes nothing for them but
+    // a reason.
+    let mut triggered = BTreeSet::new();
 
     for task in &catalog_bundle.tasks.tasks {
         let referenced_outcome_keys = catalog.referenced_outcome_keys(&task.id);
@@ -2026,7 +3252,20 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
                 trigger.suggestions.clear();
                 task_work.reasons.push(owed_rerun.reason.clone());
             }
+            if probing && matches!(trigger.truth, PredicateTruth::True) {
+                triggered.insert((task.id.clone(), instance.instance_id.clone()));
+            }
+            // #455 RR3e ruling 2 (register §1.560): the reader of a list owed its reading is
+            // treated as triggered too, with the Runtime's reason (`list_reading_owed`), but not
+            // past its cooldown, nor exempt from the no-progress guard: every later gate holds it
+            // as it holds any candidate.
+            if let Some(owed_reading) = owed_readings.get(&task.id, &instance.instance_id) {
+                trigger.truth = PredicateTruth::True;
+                trigger.suggestions.clear();
+                task_work.reasons.push(owed_reading.clone());
+            }
             task_work.next_wake_unix_ms = trigger.next_wake_unix_ms;
+            task_work.chance_end_unix_ms = trigger.end_unix_ms;
             if let Some(not_before_unix_ms) = trigger.next_wake_unix_ms {
                 consider_preload_hint(
                     &mut preload_hint,
@@ -2135,14 +3374,10 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
                             .min();
                         stop.fresh_until_unix_ms =
                             min_wake(stop.fresh_until_unix_ms, result_expiry);
-                        stop.next_wake_unix_ms = min_wake(
-                            stop.next_wake_unix_ms,
-                            result_expiry.and_then(|expiry| expiry.checked_add(1)),
-                        );
+                        stop.wake_at(result_expiry.and_then(|expiry| expiry.checked_add(1)));
                     }
                     if let Some(window) = window.filter(|_| has_window_result) {
-                        stop.next_wake_unix_ms =
-                            min_wake(stop.next_wake_unix_ms, Some(window.until_unix_ms));
+                        stop.wake_at(Some(window.until_unix_ms));
                         stop.fresh_until_unix_ms = min_wake(
                             stop.fresh_until_unix_ms,
                             window.until_unix_ms.checked_sub(1),
@@ -2150,6 +3385,8 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
                     }
                     task_work.next_wake_unix_ms =
                         min_wake(task_work.next_wake_unix_ms, stop.next_wake_unix_ms);
+                    task_work.chance_end_unix_ms =
+                        min_wake(task_work.chance_end_unix_ms, stop.end_unix_ms);
                     match stop.truth {
                         PredicateTruth::True => {
                             task_work.eligibility = EligibilityState::False;
@@ -2289,6 +3526,10 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         }
     }
 
+    // #455 RR3e ruling 2 (register §1.560): the readings the benefit gate's held candidates wait
+    // for, by instance and key; fix round 1 (ruling 4): and those the pools' lines and the reserve
+    // gate hold.
+    let mut list_waits = ListWaits::default();
     let (mut candidates, scored_affected, spends) = apply_priority_selection(
         catalog,
         facts,
@@ -2298,6 +3539,8 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         &target_policies,
         refresh_inputs.is_some(),
         &mut *capped,
+        &mut list_waits,
+        taken,
     )?;
     affected.extend(scored_affected);
     // Workflow #411 B15 R2: a remedy request or retry ranks among the promoted candidates.
@@ -2326,6 +3569,36 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
                 record.promoted = true;
             }
         }
+    }
+    // #455 RR3e ruling 2 (register §1.560): the first judgement of a round in which a list is bound
+    // to its reader looks, before the fact refresh and the allocation, for a candidate held by a
+    // pool read from rows of the list that the runs left unread, whose reader is owed its reading
+    // in the pool's unread episode; with one, the round is judged again (`evaluate_scheduling`).
+    // Fix round 1 (ruling 3): only for a reader the override can change the dispatch of; a reading
+    // owed to any other is noted on its decision here, in the first judgement or the second.
+    if probing {
+        let owed = list_reading::owed(
+            &list_reading::Probe {
+                tasks: &catalog_bundle.tasks.tasks,
+                pool_specs: &pool_specs,
+                pool_values: &pool_values,
+                facts,
+                bindings: left_out.pool_readings(),
+                handed: &left_out.handed_runs,
+                idle_closed: refresh_inputs.map(|inputs| &inputs.idle_closed),
+                triggered: &triggered,
+                task_states: &task_states,
+                now_unix_ms: time.unix_ms,
+            },
+            &work,
+            list_waits,
+        );
+        if owed.judges_again() {
+            return Ok(Round::Owed(owed));
+        }
+        owed.note(&mut work);
+    } else {
+        owed_readings.note(&mut work);
     }
     // Workflow #384 D2-S4: every instance's recognition maintenance package joins the allocation
     // for the keys its affected candidates read, unless its own gates hold it back.
@@ -2386,6 +3659,9 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     let mut reason_chains = Vec::new();
     // (reason chain index, work index) of every selected candidate, for its decision record.
     let mut selected = Vec::new();
+    // #486 ASLEEP-1: the (task, instance) of each candidate the round would have selected on an
+    // asleep instance, which its capped block does not pass for its round.
+    let mut woken_for = BTreeSet::<(String, String)>::new();
 
     // Workflow #437 ORD-1b (`contracts/scheduling/README.md`, "Order within one device"): with the
     // order inputs, a device of several selects among its contenders by the order within one
@@ -2614,6 +3890,13 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         } else {
             decision_id
         };
+        // Workflow #455 RR3 (register §1.538, ruling 6): the needs computed from the instance's
+        // stored records are part of what the identity covers ([`record_needs_decision_id`]);
+        // an instance without stored records keeps its identity.
+        let decision_id = match left_out.record_needs().get(&candidate.instance_id) {
+            Some(needs) => record_needs_decision_id(&decision_id, needs.identity()),
+            None => decision_id,
+        };
         let reason_chain_id = format!("reason:{decision_id}");
         let intent = DispatchIntent {
             decision_id,
@@ -2713,9 +3996,52 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
             }
             continue;
         }
+        // #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep
+        // instance"): the candidate the round would select on an asleep instance is the task the
+        // instance is woken for. It is not selected: it waits with `instance_asleep_wake_due`, and
+        // nothing a dispatch alone causes happens (no intent, no reason chain and no decision
+        // record, no shared run slot, no chain step, no capped spend and no pass of its capped
+        // block). It takes its instance and its device for the round as a selected candidate does,
+        // so every candidate behind it waits as behind one; a fact refresh's names it as its gate,
+        // with no wake. #486 ASLEEP-5 (register §1.524, ruling 1): it names no wake of its own
+        // either. Until 0.12.83 its wake was the evaluation's time, so the evaluation's own wake was
+        // now, and a round whose idle plan did not wake the instance was followed by the next at
+        // once, with nothing changed. When the driver looks again for it is the host's to say, from
+        // what its idle plan did with it (`PolicyCycle::idle_wake_unix_ms`).
+        if asleep.contains(candidate.instance_id.as_str()) {
+            let task_work = &mut work[candidate.work_index];
+            task_work.state = SchedulingDecisionState::Deferred;
+            task_work
+                .reasons
+                .push(asleep_reason(&candidate.instance_id));
+            task_work.next_wake_unix_ms = None;
+            if refresh {
+                refresh_gates.insert(
+                    candidate.work_index,
+                    RefreshGate::Temporary {
+                        gate: Some(PolicyCode::InstanceAsleepWakeDue.code()),
+                        wake: None,
+                    },
+                );
+            }
+            if let Some(slot) = &candidate.capped {
+                selected_blocks.insert(
+                    candidate.instance_id.clone(),
+                    (slot.pool_id.clone(), candidate.task_id.clone()),
+                );
+            }
+            selected_devices.insert(
+                device_groups.device(&candidate.instance_id).to_owned(),
+                (candidate.instance_id.clone(), candidate.task_id.clone()),
+            );
+            woken_for.insert((candidate.task_id.clone(), candidate.instance_id.clone()));
+            selected_instances.insert(candidate.instance_id);
+            continue;
+        }
         let mut reasons = work[candidate.work_index].reasons.clone();
         // Workflow #411 B15 R2: the read-only parameters the run receives; Workflow #411 B8: a
-        // task that opts in adds its schedule values to the same reason, with or without one.
+        // task that opts in adds its schedule values to the same reason, with or without one;
+        // #506 S3 (register §1.565): `spend_bounded` among them, from the score stage's answer.
         let remedy_parameters = remedies
             .and_then(|plan| plan.dispatch_parameters(&candidate.task_id, &candidate.instance_id));
         let schedule = catalog_bundle
@@ -2736,6 +4062,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
                         .find(|profile| profile.id == intent.prerequisites.activity_profile_id),
                     time,
                     daily_remaining,
+                    spends.bounded(candidate.work_index),
                 )
             })
             .transpose()?;
@@ -2743,7 +4070,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
         if let Some(parameters) = dispatch_parameters_reason(
             remedy_parameters,
             schedule,
-            spends.get(&candidate.work_index),
+            spends.values.get(&candidate.work_index),
         ) {
             reasons.push(parameters);
         }
@@ -2794,7 +4121,9 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     }
     // SS-2h fix 1 (b): a capped block's candidate that a gate of its own refused is passed for its
     // round; a whole-instance hold as the cycle starts (the Runtime's positions 1-2 and 4, UPD-1's
-    // hold), the Runtime's random delay and a chain step pass none.
+    // hold), the Runtime's random delay and a chain step pass none. #486 ASLEEP-1: nor does the
+    // candidate an asleep instance is woken for: no gate of its own refused it, and it is not
+    // dispatched, so its episode does not advance past it.
     capped::settle(
         capped,
         &work,
@@ -2802,6 +4131,7 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
             instance_holds.held(task_id, instance_id).is_some()
                 || refresh_inputs
                     .is_some_and(|inputs| inputs.instance_holds.contains_key(instance_id))
+                || woken_for.contains(&(task_id.to_owned(), instance_id.to_owned()))
         },
         &successor_waits,
     );
@@ -2832,13 +4162,13 @@ fn evaluate_scheduling<E: From<PolicyEvaluationError>>(
     for task_work in &work {
         next_wake = min_wake(next_wake, task_work.next_wake_unix_ms);
     }
-    Ok(PolicyEvaluation {
+    Ok(Round::Evaluated(PolicyEvaluation {
         decisions: work.into_iter().map(TaskDecision::from).collect(),
         next_wake_unix_ms: next_wake,
         preload_hint,
         dispatch_intents,
         reason_chains,
-    })
+    }))
 }
 
 #[derive(Debug)]
@@ -2851,6 +4181,12 @@ struct TaskWork {
     suggestions: Vec<DetectionSuggestion>,
     reasons: Vec<DecisionReason>,
     next_wake_unix_ms: Option<u64>,
+    /// #503 WAKE fix round 1 (register §1.549; `contracts/scheduling/README.md`, "Below a pool's
+    /// trigger line"): the earliest time its trigger's and its feedback stop's own boundaries end
+    /// what lets it run now, their `PredicateEvaluation::end_unix_ms`: their part of
+    /// `next_wake_unix_ms` with every regenerating pool's projection step left out by where it
+    /// comes from, whatever its value. Only the asleep release reads it; never serialized.
+    chance_end_unix_ms: Option<u64>,
     /// The score breakdown of a candidate that reached the ranking; never serialized.
     record: Option<RankRecord>,
 }
@@ -2866,6 +4202,7 @@ impl TaskWork {
             suggestions: Vec::new(),
             reasons: Vec::new(),
             next_wake_unix_ms: None,
+            chance_end_unix_ms: None,
             record: None,
         }
     }
@@ -2880,6 +4217,7 @@ impl TaskWork {
             suggestions: Vec::new(),
             reasons: vec![blocked_reason],
             next_wake_unix_ms: None,
+            chance_end_unix_ms: None,
             record: None,
         }
     }
@@ -3033,7 +4371,8 @@ fn finish_remedy_holds(plan: &RemedyPlan, work: &mut [TaskWork]) {
 /// Workflow #411 B8 (`contracts/remedies.md` section 4; `contracts/scheduling/v2/README.md`):
 /// the schedule values one selected dispatch of a task that opts in to `dispatch_parameters`
 /// hands its run. A value that cannot be known is absent, so the run's policy reads it as
-/// unknown and its `on_unknown` decides.
+/// unknown and its `on_unknown` decides. #506 S3 (register §1.565): `spend_bounded` is always
+/// known, so every such dispatch carries at least it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DispatchSchedule {
     /// The least next occurrence of the task's counted clocks (as `clock_slot_view` counts
@@ -3047,17 +4386,20 @@ struct DispatchSchedule {
     last_daily_slot: Option<bool>,
     /// The runs the daily budgets still allow today after this one.
     daily_remaining: Option<u32>,
+    /// #506 S3: whether anything of the evaluation bounds what the dispatch may spend.
+    spend_bounded: bool,
 }
 
 /// The [`DispatchSchedule`] of a selected dispatch of `task` at `time`, `profile` the activity
-/// profile its intent names and `daily_remaining` what the eligibility callback counted (none
-/// when it counted nothing).
+/// profile its intent names, `daily_remaining` what the eligibility callback counted (none
+/// when it counted nothing) and `spend_bounded` the score stage's answer for the candidate.
 fn dispatch_schedule(
     task: &TaskSpec,
     state: Option<&TaskRuntimeSnapshot>,
     profile: Option<&ActivityProfile>,
     time: EvaluationTime,
     daily_remaining: Option<u32>,
+    spend_bounded: bool,
 ) -> PolicyEvaluationResult<DispatchSchedule> {
     // `None` without a counted clock; `Some(None)` when no counted clock occurs again.
     let next_occurrence = clock_slot_view(task, state, time)?.map(|view| view.next_occurrence);
@@ -3075,25 +4417,20 @@ fn dispatch_schedule(
         last_in_window,
         last_daily_slot: daily_remaining.map(|remaining| remaining == 0),
         daily_remaining,
+        spend_bounded,
     })
 }
 
 /// The `policy_dispatch_parameters` reason of a selected dispatch: the remedy plan's (Workflow
 /// #411 B15 R2) with the schedule values of Workflow #411 B8 and the spend values of SS-6 added,
-/// or a reason of those values alone when the plan gives none. A schedule with no known value
-/// and an empty spend add nothing, so the reason is then exactly the plan's, or none.
+/// or a reason of those values alone when the plan gives none. Without a schedule (a task that
+/// does not opt in) an empty spend adds nothing, so the reason is then exactly the plan's, or
+/// none. #506 S3 (register §1.565): a schedule always adds its `spend_bounded`, after B8's values.
 fn dispatch_parameters_reason(
     parameters: Option<&DecisionReason>,
     schedule: Option<DispatchSchedule>,
     spend: Option<&crate::resource_targets::SpendValues>,
 ) -> Option<DecisionReason> {
-    let schedule = schedule.filter(|schedule| {
-        schedule.next_occurrence_unix_ms.is_some()
-            || schedule.window_end_unix_ms.is_some()
-            || schedule.last_in_window.is_some()
-            || schedule.last_daily_slot.is_some()
-            || schedule.daily_remaining.is_some()
-    });
     let spend = spend.filter(|spend| !spend.is_empty());
     if schedule.is_none() && spend.is_none() {
         return parameters.cloned();
@@ -3118,6 +4455,7 @@ fn dispatch_parameters_reason(
         if let Some(remaining) = schedule.daily_remaining {
             outcome = outcome.daily_remaining(remaining);
         }
+        outcome = outcome.spend_bounded(schedule.spend_bounded);
     }
     if let Some(spend) = spend {
         outcome = spend.add_to(outcome);
@@ -3844,7 +5182,7 @@ enum PlacementResult {
 struct PlacementContext<'a> {
     profiles: &'a [ActivityProfile],
     pool_specs: &'a BTreeMap<&'a str, &'a PoolSpec>,
-    pool_values: &'a BTreeMap<&'a str, PoolReading<'a>>,
+    pool_values: &'a PoolValues<'a>,
     hosts: &'a BTreeMap<&'a str, HostView>,
     time: EvaluationTime,
     seed: u64,
@@ -3865,12 +5203,22 @@ struct PlacementContext<'a> {
     /// gives its pools, read before the catalog's ([`capped`]); none outside the Runtime's
     /// cycle.
     instance_lines: &'a InstancePoolLines,
+    /// #455 SL3 (register §1.559): the lines in effect on each instance's pools whose spending a
+    /// line governs, read from the stored records by the walk that leaves them out of what is
+    /// weighed ([`crate::resource_targets::weighed_policies_and_lines`]); the benefit gate presses
+    /// their spenders below them ([`benefit`]).
+    stored_lines: &'a crate::resource_targets::StoredSpendLines,
     /// #428 SCHED-C1f1 (register §1.303 SC1F-2): the amounts in effect of the consumptions read
     /// from a fact, resolved once for the evaluation ([`consumption::resolve`]).
     amounts: &'a ConsumptionAmounts,
     /// #428 S168-LB1a: the keys the Runtime's projection left out for each instance; they raise
     /// no fact refresh demand ([`LeftOutFacts`]). None outside the Runtime's cycle.
     left_out: &'a LeftOutFacts,
+    /// #503 WAKE (register §1.549): the instances the Runtime names asleep that the evaluation
+    /// judges as available ([`InstanceHolds::judge_asleep_as_available`]), which the pools' lines and
+    /// the benefit gate read for a consumer below a regenerating pool's trigger line. None outside
+    /// the Runtime's cycle.
+    asleep: &'a BTreeSet<String>,
 }
 
 impl PlacementContext<'_> {
@@ -4361,17 +5709,17 @@ struct StagedCandidate {
     target: TargetEffect,
     /// SS-1: the base term without an active v2 policy (Alice's ruling 100).
     base: Option<crate::resource_targets::ResourceTerm>,
-    /// Workflow #455 G-R2s: the instance's target record is left out for this candidate (its
-    /// task carries the irreversible mark, or, round 2, its game's root cannot be composed), and
-    /// why: it reads its instance resolved without a record.
+    /// Workflow #455 G-R2s round 2: the instance's target record is left out for this candidate
+    /// (its game's root cannot be composed), and why: it reads its instance resolved without a
+    /// record. Workflow #455 G-R2x (register §1.499): a task's irreversible mark leaves nothing
+    /// out any more.
     left_out: Option<LeftOutWhy>,
 }
 
-/// Workflow #455 G-R2s: why a candidate's instance's target record is left out for it.
+/// Workflow #455 G-R2s round 2: why a candidate's instance's target record is left out for it.
+/// G-R2x (register §1.499) withdrew the other why, the task's irreversible mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeftOutWhy {
-    /// Its task carries the composer's irreversible mark.
-    Irreversible,
     /// Round 2: the Runtime cannot compose its game's root ([`LeftOutFacts::targets_void`]).
     RootUncomposed,
 }
@@ -4380,7 +5728,6 @@ impl LeftOutWhy {
     /// The candidate's one reason that says so.
     fn reason(self) -> DecisionReason {
         match self {
-            Self::Irreversible => irreversible_left_out_reason(),
             Self::RootUncomposed => uncomposed_left_out_reason(),
         }
     }
@@ -4405,11 +5752,26 @@ impl LeftOutWhy {
 /// SS-6 (register §1.218): the third item holds, by work index, the spend values of every
 /// candidate the stage keeps that has any: its reserves' allowances, read from the reserve
 /// gate's own views and pending consumption, and its goals' gaps; a selected dispatch hands them
-/// its run.
+/// its run. #506 S3 (register §1.565): and, for every candidate the stage keeps of a task that opts
+/// in, whether anything of the evaluation bounds what its dispatch may spend, from the one answer
+/// that decides whether it carries spend values ([`spend_bounded::spend_bounds`]); a selected
+/// dispatch hands it its run as `spend_bounded`.
 ///
 /// SS-2h (register §1.289): the benefit gate reads and updates the capped episodes `memory`;
 /// SCHED-C1d (register §1.299): an episode is kept by its pool's consumers, not by the catalog
 /// generation.
+///
+/// #455 RR3e (register §1.560): the gate is given, for each judged candidate, the pools on which
+/// a goal that covers it waits for a reading the production told under the goal's gap left
+/// unread, and a candidate it holds as not positive asks the fact refresh for them. #455 RR3e
+/// ruling 2: the gate adds to `waits` the readings, by instance and key, that each candidate it
+/// holds waits for (a reading its unknown net benefit needs, or one of those pools); fix round 1
+/// (ruling 4): so do the pools' lines and the reserve gate for a list whose pool the runs left
+/// unread.
+///
+/// #455 RR4b-2 (register §1.562): `taken` is given, for each instance whose needs were stacked,
+/// its set and what its goals' resolution gave each `goal_records_need` (its numbers and the tasks
+/// whose term carried it), as resolved here for the candidates; nothing more is computed for it.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_priority_selection(
     catalog: &CompiledCatalog,
@@ -4420,10 +5782,12 @@ fn apply_priority_selection(
     target_policies: &BTreeMap<String, InstanceTargetPolicy>,
     refreshing: bool,
     memory: &mut CappedMemory,
+    waits: &mut ListWaits,
+    taken: &mut crate::EvaluatedNeeds,
 ) -> PolicyEvaluationResult<(
     Vec<PlacementCandidate>,
     Vec<AffectedCandidate>,
-    BTreeMap<usize, crate::resource_targets::SpendValues>,
+    CandidateSpends,
 )> {
     let time = context.time;
     let policy = catalog.selection_policy();
@@ -4466,11 +5830,42 @@ fn apply_priority_selection(
             candidates,
             work,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             refreshing,
             &mut affected,
             memory,
+            waits,
         )?;
-        return Ok((ranked, affected, BTreeMap::new()));
+        // #455 SL3 (register §1.559, as corrected on 11-29): no spend values here, a line in
+        // effect or not: the line's turns are a term only among other terms, and with no reserve
+        // and no valued pool there is none; a run is one turn, counted by the amount's reading.
+        // #506 S3 (register §1.565): whether anything bounds the spending of a candidate of a task
+        // that opts in is still answered, by the one function the spend values read; of its list
+        // only a line in effect and a pool whose valuation is the pending marker can hold here (no
+        // reserve, no declared valuation, no goal record). Fix round 1 (ruling 4): nothing for a
+        // task that does not opt in.
+        let mut spends = CandidateSpends::default();
+        for candidate in &ranked {
+            let Some((_, task)) = context.tasks.get(candidate.task_id.as_str()) else {
+                continue;
+            };
+            if !spend_bounded::opts_in(task) {
+                continue;
+            }
+            let bounds = spend_bounded::spend_bounds(
+                task,
+                &candidate.instance_id,
+                facts,
+                context,
+                None,
+                |_| None,
+                None,
+            );
+            if let Some(bounded) = bounds.bounded() {
+                spends.bounded.insert(candidate.work_index, bounded);
+            }
+        }
+        return Ok((ranked, affected, spends));
     }
     // Each instance's stored policy is resolved once: every target's pool and named tasks
     // against the catalog, its inventory in the time-validity projected facts; with a valued
@@ -4497,6 +5892,8 @@ fn apply_priority_selection(
         let resolved = crate::resource_targets::resolve_instance_targets(
             catalog,
             facts,
+            context.pool_values.given(),
+            context.pool_values.produced(),
             instance,
             target_policy,
             time,
@@ -4504,15 +5901,33 @@ fn apply_priority_selection(
         .map_err(PolicyEvaluationError::invalid)?;
         instance_targets.insert(instance_id.as_str(), resolved);
     }
-    // Workflow #455 G-R2s (register §1.369; `contracts/resource-targets.md`, "A task that can do
-    // something irreversible"): a goal never raises the weight of a task whose package can do
-    // something irreversible. A candidate whose task carries the composer's mark, on an instance
-    // that holds a target record, reads its instance resolved once more as without the record
-    // (its server- or game-scoped note kept), so every number of it is the one of an instance
-    // without a record; the record's own resolution, which every other candidate reads, is left
-    // as it is. Round 2: every candidate of an instance whose game's root the Runtime cannot
-    // compose ([`LeftOutFacts::targets_void`]) is computed the same way, with its own reason; it
-    // takes that reason even when its task carries the mark too.
+    // #455 RR4b-2 (register §1.562): what each instance's stacked needs gave, handed out as the
+    // resolution above computed it.
+    for (instance_id, target_policy) in target_policies {
+        let Some(stacked) = target_policy.needs.as_deref() else {
+            continue;
+        };
+        let goals = instance_targets
+            .get(instance_id.as_str())
+            .map(crate::resource_targets::InstanceTargets::taken_needs)
+            .unwrap_or_default()
+            .to_vec();
+        taken.give(
+            instance_id,
+            crate::InstanceNeedsTaken {
+                set: stacked.needs.clone(),
+                goals,
+            },
+        );
+    }
+    // Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A game
+    // whose root cannot be composed"): every candidate of an instance whose game's root the
+    // Runtime cannot compose ([`LeftOutFacts::targets_void`]), on an instance that holds a target
+    // record, reads its instance resolved once more as without the record (its server- or
+    // game-scoped note kept), so every number of it is the one of an instance without a record;
+    // the record's own resolution, which every other candidate reads, is left as it is. Workflow
+    // #455 G-R2x (register §1.499): the task's irreversible mark (`irreversible_reach`) is read
+    // no more; such a candidate reads the record's own resolution as every candidate does.
     let mut left_out = BTreeMap::<usize, LeftOutWhy>::new();
     let mut unrecorded = BTreeMap::<&str, crate::resource_targets::InstanceTargets>::new();
     for candidate in &candidates {
@@ -4524,8 +5939,6 @@ fn apply_priority_selection(
         };
         let why = if context.left_out.targets_void(&candidate.instance_id) {
             LeftOutWhy::RootUncomposed
-        } else if catalog_task(catalog, &candidate.task_id)?.is_irreversible_reach() {
-            LeftOutWhy::Irreversible
         } else {
             continue;
         };
@@ -4543,13 +5956,18 @@ fn apply_priority_selection(
         if unrecorded.contains_key(instance.instance_id.as_str()) {
             continue;
         }
+        // Workflow #455 RR3: the needs computed from its records are goals in effect too, and are
+        // left out with the record.
         let without_record = InstanceTargetPolicy {
             state: None,
             ignored: recorded.ignored,
+            needs: None,
         };
         let resolved = crate::resource_targets::resolve_instance_targets(
             catalog,
             facts,
+            context.pool_values.given(),
+            context.pool_values.produced(),
             instance,
             &without_record,
             time,
@@ -4589,8 +6007,9 @@ fn apply_priority_selection(
     let mut staged = Vec::with_capacity(candidates.len());
     let mut affected = Vec::new();
     // SS-2b: the effective weight of each pool a judged candidate's resource term weighs, by work
-    // index, for its net benefit.
-    let mut weights = BTreeMap::<usize, BTreeMap<String, u64>>::new();
+    // index, for its net benefit; #455 B1 (register §1.518): with the step its term divides by.
+    let mut weights =
+        BTreeMap::<usize, BTreeMap<String, crate::resource_targets::PoolWeight>>::new();
     for (mut candidate, score) in candidates.into_iter().zip(scores) {
         let (score_milli, unknown_rule, known_until_unix_ms) = match score {
             None => (None, None, None),
@@ -4629,6 +6048,7 @@ fn apply_priority_selection(
                         ),
                         keys,
                         predicate: false,
+                        held_not_positive: false,
                     });
                 } else {
                     task_work.reasons.extend(keys.iter().map(|key| {
@@ -5014,6 +6434,25 @@ fn apply_priority_selection(
             ScoreDisposition::Neutral => ranked.push(candidate),
         }
     }
+    // #455 RR3e ruling 1 (register §1.560): by work index, the pools on which a goal that covers a
+    // judged candidate waits for a reading because the production told under its gap left the pool
+    // unread ([`produced_unread`]); the gate asks for their readings for a candidate it holds as not
+    // positive. Empty while no pool is so unread.
+    let unread_produced = context.pool_values.produced();
+    let unread_goals = if unread_produced.is_empty() {
+        BTreeMap::new()
+    } else {
+        ranked
+            .iter()
+            .filter(|candidate| candidate.judged)
+            .filter_map(|candidate| {
+                let (_, task) = context.tasks.get(candidate.task_id.as_str())?;
+                let pools = targets_for(candidate.work_index, candidate.instance_id.as_str())?
+                    .unread_goal_pools(task, unread_produced, context.pool_specs);
+                (!pools.is_empty()).then_some((candidate.work_index, pools))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
     // SS-2b (register §1.225): a judged candidate whose net benefit is unknown or not positive
     // takes no part in the allocation, so it holds no reserve room from another candidate.
     let mut ranked = benefit::gate(
@@ -5022,33 +6461,72 @@ fn apply_priority_selection(
         ranked,
         work,
         &weights,
+        &unread_goals,
         refreshing,
         &mut affected,
         memory,
+        waits,
     )?;
+    // LF-1 (register §1.509): the consumed pools whose lines take part in each judged candidate's
+    // spend values, read once the capped order has given its blocks.
+    let lines = spend_lines(catalog, facts, context, &ranked)?;
     // The consumption the reserved pools' readings do not show yet: the gate's step 3 and, SS-6,
-    // the allowances read the same entries.
+    // the allowances read the same entries (LF-1: a pool whose lines take part takes the lines'
+    // gate's own reading instead).
     let unshown = if reserves_declared {
         reserve_unshown(catalog, facts, context, &reserves)?
     } else {
         crate::resource_targets::UnshownConsumption::new()
     };
     if reserves_declared {
-        ranked = apply_reserves(catalog, context, ranked, work, &reserves, &unshown)?;
+        ranked = apply_reserves(catalog, context, ranked, work, &reserves, &unshown, waits)?;
     }
     // SS-6: the spend values of the candidates the gate admitted, from the same reserve views and
     // pending consumption (the gate's own available amount, at the same instant) and each
-    // instance's resolved goals.
-    let mut spends = BTreeMap::new();
+    // instance's resolved goals; LF-1: and the lines of the pools they consume; #455 SL3 (register
+    // §1.559): and the lines in effect on the pools whose spending a line governs.
+    let line_views = line_allowances(catalog, facts, context, &ranked)?;
+    let mut spends = CandidateSpends::default();
     for candidate in &ranked {
         let task = catalog_task(catalog, &candidate.task_id)?;
         // G-R2s: a left-out candidate's gaps are those of an instance without a record.
         let targets = targets_for(candidate.work_index, candidate.instance_id.as_str());
-        let spend = crate::resource_targets::spend_values(
+        let candidate_lines = lines.get(&candidate.work_index);
+        let candidate_line_views = line_views.get(&candidate.work_index).map(Vec::as_slice);
+        // SCHED-C1f1: the views hold the candidate's consumption in effect on its instance, which
+        // `run_cap` reads as one run's amount.
+        let views = reserves.get(&candidate.work_index).map(Vec::as_slice);
+        let line_view = |pool_id: &str| {
+            candidate_lines
+                .and_then(|taking_part| taking_part.iter().find(|(id, _)| *id == pool_id))
+                .map(|(_, view)| *view)
+        };
+        // #506 S3 (register §1.565): one answer says whether the dispatch carries spend values
+        // and, for a task that opts in, whether anything of the evaluation bounds what it may
+        // spend; fix round 1 (ruling 2): a candidate whose goals were left out is in doubt.
+        let mut bounds = spend_bounded::spend_bounds(
             task,
-            // SCHED-C1f1: the views hold the candidate's consumption in effect on its instance,
-            // which `run_cap` reads as one run's amount.
-            reserves.get(&candidate.work_index).map(Vec::as_slice),
+            &candidate.instance_id,
+            facts,
+            context,
+            views,
+            line_view,
+            targets,
+        );
+        if left_out.contains_key(&candidate.work_index) {
+            bounds = bounds.goals_left_out();
+        }
+        if let Some(bounded) = bounds.bounded() {
+            spends.bounded.insert(candidate.work_index, bounded);
+        }
+        if !bounds.carries_spend_values() {
+            continue;
+        }
+        let spend = crate::resource_targets::spend_values_with_lines(
+            task,
+            views,
+            line_view,
+            |pool_id| line_allowance_of(candidate_line_views, pool_id),
             |pool_id| {
                 crate::resource_targets::pending_total(
                     &unshown,
@@ -5061,10 +6539,29 @@ fn apply_priority_selection(
             |pool_id| targets.and_then(|targets| targets.goal_gap(task, pool_id)),
         );
         if !spend.is_empty() {
-            spends.insert(candidate.work_index, spend);
+            spends.values.insert(candidate.work_index, spend);
         }
     }
     Ok((ranked, affected, spends))
+}
+
+/// What the score stage hands the selection of each candidate it keeps (SS-6, register §1.218;
+/// #506 S3, register §1.565).
+#[derive(Debug, Default)]
+struct CandidateSpends {
+    /// SS-6: by work index, the spend values of every candidate that has any.
+    values: BTreeMap<usize, crate::resource_targets::SpendValues>,
+    /// #506 S3: by work index, for every candidate of a task that opts in, whether anything of the
+    /// evaluation bounds what its dispatch may spend ([`spend_bounded::SpendBounds::bounded`]).
+    bounded: BTreeMap<usize, bool>,
+}
+
+impl CandidateSpends {
+    /// #506 S3: `spend_bounded` of the candidate `work_index` of a task that opts in; true for one
+    /// the stage did not answer for, since only a `false` lets a run spend without a bound.
+    fn bounded(&self, work_index: usize) -> bool {
+        self.bounded.get(&work_index).copied().unwrap_or(true)
+    }
 }
 
 /// Workflow #411 B16 part 2: the reserve views of every candidate whose task declares
@@ -5123,6 +6620,137 @@ fn catalog_task<'a>(
         })
 }
 
+/// LF-1 (register §1.509): by work index, the pools whose lines take part in a candidate's spend
+/// values, each with its [`crate::resource_targets::LineView`] ([`spend_lines`]).
+type SpendLines<'a> = BTreeMap<usize, Vec<(&'a str, crate::resource_targets::LineView)>>;
+
+/// #455 SL3 (register §1.559): by work index, the pools whose spending a line in effect governs
+/// that a judged candidate consumes on net, each with its
+/// [`crate::resource_targets::LineAllowance`] ([`line_allowances`]).
+type LineAllowances<'a> = BTreeMap<usize, Vec<(&'a str, crate::resource_targets::LineAllowance)>>;
+
+/// #455 SL3 (register §1.559; `contracts/scheduling/README.md`, "A pool whose spending a line
+/// governs", "The turns"): by work index, for each judged candidate of `candidates` (the gate's,
+/// past it), each pool it consumes that writes `spend_line`, has a line `L` in effect on its
+/// instance and is consumed on net (`c ≥ 1`), read as the pressing reads it
+/// ([`benefit::line_read`]), each once in its `consumes` order, with what the line lets its run
+/// spend: `max(r − L, c)`. A candidate without such a pool, and every candidate the gate does not
+/// judge, has no entry; a pool whose amount is not known gives none (such a candidate is no
+/// candidate past the gate).
+fn line_allowances<'a>(
+    catalog: &'a CompiledCatalog,
+    facts: &EvaluationFacts,
+    context: &PlacementContext<'_>,
+    candidates: &[PlacementCandidate],
+) -> PolicyEvaluationResult<LineAllowances<'a>> {
+    let mut allowances = LineAllowances::new();
+    for candidate in candidates.iter().filter(|candidate| candidate.judged) {
+        let task = catalog_task(catalog, &candidate.task_id)?;
+        let instance = facts
+            .instances
+            .iter()
+            .find(|instance| instance.instance_id == candidate.instance_id)
+            .ok_or_else(|| {
+                PolicyEvaluationError::invalid(format!(
+                    "judged candidate's instance '{}' is missing from the snapshot",
+                    candidate.instance_id
+                ))
+            })?;
+        let mut views: Vec<(&str, crate::resource_targets::LineAllowance)> = Vec::new();
+        for effect in &task.consumes {
+            let pool_id = effect.pool_id.as_str();
+            if views.iter().any(|(seen, _)| *seen == pool_id) {
+                continue;
+            }
+            let Some(pool) = benefit::spend_line_pool(pool_id, instance, context) else {
+                continue;
+            };
+            if let benefit::LineRead::Read {
+                line,
+                reading,
+                spent,
+                ..
+            } = benefit::line_read(task, instance, context, facts, pool)?
+            {
+                let above = reading.saturating_sub(i128::from(line));
+                views.push((
+                    pool_id,
+                    crate::resource_targets::LineAllowance {
+                        allowance: u64::try_from(above.max(i128::from(spent))).unwrap_or(u64::MAX),
+                        consumes: spent,
+                    },
+                ));
+            }
+        }
+        if !views.is_empty() {
+            allowances.insert(candidate.work_index, views);
+        }
+    }
+    Ok(allowances)
+}
+
+/// #455 SL3: the [`crate::resource_targets::LineAllowance`] of `pool_id` among `views`.
+fn line_allowance_of(
+    views: Option<&[(&str, crate::resource_targets::LineAllowance)]>,
+    pool_id: &str,
+) -> Option<crate::resource_targets::LineAllowance> {
+    views
+        .and_then(|views| views.iter().find(|(id, _)| *id == pool_id))
+        .map(|(_, view)| *view)
+}
+
+/// LF-1 (register §1.509; `contracts/scheduling/README.md`, "Task Reserves", "Capped spending
+/// order"): by work index, the pools each judged candidate consumes whose lines take part in its
+/// spend values ([`capped::line_view`]), each once, in its `consumes` order; a candidate of a
+/// capped block reads its block's pool as the head of the episode, the candidate the order
+/// dispatches with `capped_spend`. A candidate without such a pool, and every candidate the lines
+/// do not constrain (one that is not judged: a manual request, a chain rider, an unmarked task),
+/// has no entry.
+fn spend_lines<'a>(
+    catalog: &'a CompiledCatalog,
+    facts: &EvaluationFacts,
+    context: &PlacementContext<'_>,
+    candidates: &[PlacementCandidate],
+) -> PolicyEvaluationResult<SpendLines<'a>> {
+    let mut lines = SpendLines::new();
+    for candidate in candidates.iter().filter(|candidate| candidate.judged) {
+        let task = catalog_task(catalog, &candidate.task_id)?;
+        let instance = facts
+            .instances
+            .iter()
+            .find(|instance| instance.instance_id == candidate.instance_id)
+            .ok_or_else(|| {
+                PolicyEvaluationError::invalid(format!(
+                    "judged candidate's instance '{}' is missing from the snapshot",
+                    candidate.instance_id
+                ))
+            })?;
+        let mut views: Vec<(&str, crate::resource_targets::LineView)> = Vec::new();
+        for effect in &task.consumes {
+            let pool_id = effect.pool_id.as_str();
+            if views.iter().any(|(seen, _)| *seen == pool_id) {
+                continue;
+            }
+            let pool = context.pool_specs.get(pool_id).ok_or_else(|| {
+                PolicyEvaluationError::invalid(format!(
+                    "compiled catalog references missing pool '{pool_id}'"
+                ))
+            })?;
+            let head = candidate
+                .capped
+                .as_ref()
+                .is_some_and(|slot| slot.pool_id == pool_id);
+            if let Some(view) = capped::line_view(context, facts, instance, pool, task, head)? {
+                views.push((pool_id, view));
+            }
+        }
+        if !views.is_empty() {
+            lines.insert(candidate.work_index, views);
+        }
+    }
+    Ok(lines)
+}
+
 /// Workflow #411 B16 part 2: the consumption the reserved pools' latest readings do not show yet
 /// (`crate::resource_targets::unshown_consumption`), which the reserve gate's step 3 takes and,
 /// SS-6, the allowances take too.
@@ -5155,6 +6783,10 @@ fn reserve_unshown<'a>(
 /// (`crate::resource_targets::hold_reserves`), in allocation order. A held candidate is deferred
 /// with its `resource_reserve_insufficient` reason, and wakes at the next step of a regenerating
 /// pool; it takes no part in the allocation. `unshown` is [`reserve_unshown`]'s.
+///
+/// #455 RR3e fix round 1 (register §1.560, ruling 4): a held candidate one of whose reserved pools
+/// has no known amount because the runs left it unread, read from rows of a list, waits on that
+/// list (`waits`, not due).
 fn apply_reserves(
     catalog: &CompiledCatalog,
     context: &PlacementContext<'_>,
@@ -5162,6 +6794,7 @@ fn apply_reserves(
     work: &mut [TaskWork],
     reserves: &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
     unshown: &crate::resource_targets::UnshownConsumption<'_>,
+    waits: &mut ListWaits,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // The allocation order (the round's own sort), without moving the candidates; SS-2h: a capped
     // block at its lead's place.
@@ -5213,6 +6846,21 @@ fn apply_reserves(
             .filter(|wake| *wake > context.time.unix_ms)
         {
             task_work.next_wake_unix_ms = min_wake(task_work.next_wake_unix_ms, Some(wake));
+        }
+        for view in reserves
+            .get(&candidate.work_index)
+            .into_iter()
+            .flatten()
+            .filter(|view| view.after.is_none())
+        {
+            if let Some(list) = context
+                .pool_specs
+                .get(view.pool_id.as_str())
+                .copied()
+                .and_then(|pool| list_reading::unread_list(pool, context.pool_values))
+            {
+                waits.note(&candidate.instance_id, list, &candidate.task_id, false);
+            }
         }
     }
     Ok(admitted)
@@ -5433,7 +7081,7 @@ fn is_realistic_on(
 /// A selection-policy reason as a token of the catalog vocabulary `unknown_reason`, so a reason's
 /// outcome can carry it (Workflow #378 A2-P).
 #[derive(Clone, Copy)]
-struct UnknownReasonToken(UnknownReason);
+pub(crate) struct UnknownReasonToken(pub(crate) UnknownReason);
 
 impl VocabularyToken for UnknownReasonToken {
     const VOCABULARY: &'static str = "unknown_reason";
@@ -5635,6 +7283,7 @@ fn predicate_refresh(
         keys,
         rank: offset_rank(&rank, facts, &task.id, &instance.instance_id),
         predicate: true,
+        held_not_positive: false,
     }))
 }
 
@@ -5834,7 +7483,7 @@ fn rank_task(
     instance: &InstanceSnapshot,
     profiles: &[ActivityProfile],
     pool_specs: &BTreeMap<&str, &PoolSpec>,
-    pool_values: &BTreeMap<&str, PoolReading<'_>>,
+    pool_values: &PoolValues<'_>,
     priority: i16,
     task_weight: u16,
     load: ResourceLoad,
@@ -5920,7 +7569,7 @@ fn deadline_urgency_milli(now: u64, deadline: u64) -> u16 {
 fn resource_urgency_milli(
     effect: &ResourceEffectSpec,
     specs: &BTreeMap<&str, &PoolSpec>,
-    values: &BTreeMap<&str, PoolReading<'_>>,
+    values: &PoolValues<'_>,
 ) -> Option<u16> {
     let spec = specs.get(effect.pool_id.as_str())?;
     if matches!(spec.projection, PoolProjection::NonRegenerating { .. }) {
@@ -6139,6 +7788,13 @@ struct PredicateEvaluation {
     truth: PredicateTruth,
     suggestions: Vec<DetectionSuggestion>,
     next_wake_unix_ms: Option<u64>,
+    /// #503 WAKE fix round 1 (register §1.549; `contracts/scheduling/README.md`, "Below a pool's
+    /// trigger line"): the earliest of the times `next_wake_unix_ms` is the least of that ends
+    /// something, known by where it comes from: a time the predicate names for itself (a timeline
+    /// interval's boundary, a clock's next occurrence or its grace's end, a fact's freshness end, a
+    /// record's deadline), never the next projection step a `resource_projection` names, which is
+    /// only when the evaluation reads the pool again. Only the asleep release reads it.
+    end_unix_ms: Option<u64>,
     fresh_until_unix_ms: Option<u64>,
 }
 
@@ -6152,6 +7808,7 @@ impl PredicateEvaluation {
             },
             suggestions: Vec::new(),
             next_wake_unix_ms,
+            end_unix_ms: next_wake_unix_ms,
             fresh_until_unix_ms: None,
         }
     }
@@ -6161,8 +7818,15 @@ impl PredicateEvaluation {
             truth: PredicateTruth::Unknown,
             suggestions: vec![suggestion],
             next_wake_unix_ms: None,
+            end_unix_ms: None,
             fresh_until_unix_ms: None,
         }
+    }
+
+    /// Wakes at `wake` too, a time that ends something (#503 WAKE fix round 1: no pool's step).
+    fn wake_at(&mut self, wake: Option<u64>) {
+        self.next_wake_unix_ms = min_wake(self.next_wake_unix_ms, wake);
+        self.end_unix_ms = min_wake(self.end_unix_ms, wake);
     }
 }
 
@@ -6178,7 +7842,7 @@ fn evaluate_predicate(
     decision_scope: &ScopeSelector,
     facts: &EvaluationFacts,
     pool_specs: &BTreeMap<&str, &PoolSpec>,
-    pool_values: &BTreeMap<&str, PoolReading<'_>>,
+    pool_values: &PoolValues<'_>,
     time: EvaluationTime,
     timeline_events: &BTreeMap<&str, &TimelineEvent>,
     reasons: &mut Vec<DecisionReason>,
@@ -6187,6 +7851,7 @@ fn evaluate_predicate(
         PredicateSpec::All { predicates } => {
             let mut suggestions = Vec::new();
             let mut next_wake = None;
+            let mut end = None;
             let mut fresh_until = None;
             let mut unknown = false;
             for child in predicates {
@@ -6202,10 +7867,13 @@ fn evaluate_predicate(
                     reasons,
                 )?;
                 next_wake = min_wake(next_wake, result.next_wake_unix_ms);
+                end = min_wake(end, result.end_unix_ms);
                 fresh_until = min_wake(fresh_until, result.fresh_until_unix_ms);
                 match result.truth {
                     PredicateTruth::False => {
-                        return Ok(PredicateEvaluation::known(false, next_wake));
+                        let mut falsified = PredicateEvaluation::known(false, next_wake);
+                        falsified.end_unix_ms = end;
+                        return Ok(falsified);
                     }
                     PredicateTruth::Unknown => {
                         unknown = true;
@@ -6222,12 +7890,14 @@ fn evaluate_predicate(
                 },
                 suggestions,
                 next_wake_unix_ms: next_wake,
+                end_unix_ms: end,
                 fresh_until_unix_ms: fresh_until,
             })
         }
         PredicateSpec::Any { predicates } => {
             let mut suggestions = Vec::new();
             let mut next_wake = None;
+            let mut end = None;
             let mut unknown = false;
             for child in predicates {
                 let result = evaluate_predicate(
@@ -6242,12 +7912,14 @@ fn evaluate_predicate(
                     reasons,
                 )?;
                 next_wake = min_wake(next_wake, result.next_wake_unix_ms);
+                end = min_wake(end, result.end_unix_ms);
                 match result.truth {
                     PredicateTruth::True => {
                         return Ok(PredicateEvaluation {
                             truth: PredicateTruth::True,
                             suggestions: Vec::new(),
                             next_wake_unix_ms: next_wake,
+                            end_unix_ms: end,
                             fresh_until_unix_ms: result.fresh_until_unix_ms,
                         });
                     }
@@ -6266,6 +7938,7 @@ fn evaluate_predicate(
                 },
                 suggestions,
                 next_wake_unix_ms: next_wake,
+                end_unix_ms: end,
                 fresh_until_unix_ms: None,
             })
         }
@@ -6290,9 +7963,10 @@ fn evaluate_predicate(
         }
         PredicateSpec::Clock { schedule, missed } => {
             let (latest, next) = schedule_occurrences(schedule, time)?;
-            let last_dispatched = task_state.and_then(|state| state.last_dispatched_unix_ms);
-            let unserved =
-                latest.filter(|occurrence| last_dispatched.is_none_or(|last| last < *occurrence));
+            // #477 CK-2 (register §1.516): the pair's latest dispatch serves, unless it never ran
+            // or its failure paused the pair; then none did. Under a `not` too.
+            let served = task_state.and_then(TaskRuntimeSnapshot::clock_served_unix_ms);
+            let unserved = latest.filter(|occurrence| served.is_none_or(|last| last < *occurrence));
             // Workflow #361 R7: with `missed`, an unserved occurrence is due only before its
             // expiry. `latest` and `time.unix_ms` are the schedule's own coordinate shifted by
             // one and the same offset, so comparing them in Unix time is comparing them there.
@@ -6361,7 +8035,10 @@ fn evaluate_predicate(
             })?;
             let Some(reading) = pool_values.get(pool_id.as_str()) else {
                 return Ok(PredicateEvaluation::unknown(resource_suggestion(
-                    spec, facts, time,
+                    spec,
+                    facts,
+                    pool_values,
+                    time,
                 )));
             };
             let projected =
@@ -6372,9 +8049,9 @@ fn evaluate_predicate(
                 ))
             })?;
             // #386 CF-5: the pool's freshness ends at the earlier end of its reading's and of its
-            // capacity fact's.
+            // capacity fact's. #455 P2: a pool read from rows of a list, its list's.
             let mut fresh_until = min_wake(
-                pool_fact(spec, facts).and_then(|fact| fact.expires_at_unix_ms),
+                pool_record_times(spec, facts, pool_values.given()).and_then(|(_, expiry)| expiry),
                 reading.bound.fresh_until(),
             );
             let truth = match value {
@@ -6417,13 +8094,11 @@ fn evaluate_predicate(
                 truth,
                 next_pool_projection_change(spec, reading.bound, reading.snapshot, time.unix_ms)?,
             );
+            // #503 WAKE fix round 1: the pool's next step is when the evaluation reads it again,
+            // which ends nothing; the end of the reading's freshness does.
+            result.end_unix_ms = None;
             result.fresh_until_unix_ms = fresh_until;
-            result.next_wake_unix_ms = min_wake(
-                result.next_wake_unix_ms,
-                result
-                    .fresh_until_unix_ms
-                    .and_then(|expiry| expiry.checked_add(1)),
-            );
+            result.wake_at(fresh_until.and_then(|expiry| expiry.checked_add(1)));
             Ok(result)
         }
         PredicateSpec::Fact {
@@ -6534,18 +8209,14 @@ fn evaluate_predicate(
                     }
                 }
             };
-            Ok(PredicateEvaluation {
-                truth: if truth {
-                    PredicateTruth::True
-                } else {
-                    PredicateTruth::False
-                },
-                suggestions: Vec::new(),
-                next_wake_unix_ms: fresh_until
+            let mut result = PredicateEvaluation::known(
+                truth,
+                fresh_until
                     .and_then(|expiration| expiration.checked_add(1))
                     .filter(|expiration| *expiration > time.unix_ms),
-                fresh_until_unix_ms: fresh_until,
-            })
+            );
+            result.fresh_until_unix_ms = fresh_until;
+            Ok(result)
         }
         PredicateSpec::RecordDeadline {
             scope,
@@ -6641,16 +8312,9 @@ fn evaluate_predicate(
                     next_wake = min_wake(next_wake, deadline.checked_sub(*within_ms));
                 }
             }
-            Ok(PredicateEvaluation {
-                truth: if actionable {
-                    PredicateTruth::True
-                } else {
-                    PredicateTruth::False
-                },
-                suggestions: Vec::new(),
-                next_wake_unix_ms: next_wake,
-                fresh_until_unix_ms: fresh_until,
-            })
+            let mut result = PredicateEvaluation::known(actionable, next_wake);
+            result.fresh_until_unix_ms = fresh_until;
+            Ok(result)
         }
         // Workflow #405 W1: true once the time the fact holds plus `offset_ms` has come. A fact
         // that gives no time makes it false, not unknown: the time is a package's output, so no
@@ -6902,35 +8566,38 @@ fn scope_instance_id(scope: &ScopeSelector) -> Option<&str> {
     }
 }
 
+/// The reading a pool without a value asks for: its fact's key (#455 P2: a pool read from rows of
+/// a list, the list's key), with its unknown reason as the evaluation's pool values name it
+/// ([`PoolValues::unknown_reason`]; #477 LF-1: `fact_stale` after a run handed a `run_cap`).
 fn resource_suggestion(
     pool: &PoolSpec,
     facts: &EvaluationFacts,
+    values: &PoolValues<'_>,
     time: EvaluationTime,
 ) -> DetectionSuggestion {
-    match &pool.observation {
-        ObservationRef::Fact { fact_key } => {
-            match live_pool_unknown_reason(pool, fact_key, facts, time) {
-                Some(unknown_reason) => DetectionSuggestion {
-                    scope: pool.scope.clone(),
-                    fact_key: fact_key.clone(),
-                    reason: unknown_token(unknown_reason).to_owned(),
-                },
-                None => {
-                    capacity_suggestion(pool, facts, time).unwrap_or_else(|| DetectionSuggestion {
-                        scope: pool.scope.clone(),
-                        fact_key: fact_key.clone(),
-                        reason: "resource_observation_missing".to_owned(),
-                    })
-                }
-            }
-        }
+    let fact_key = match &pool.observation {
+        ObservationRef::Fact { fact_key } | ObservationRef::ListRows { fact_key, .. } => fact_key,
         ObservationRef::Outcome {
             task_id,
             outcome_key,
-        } => capacity_suggestion(pool, facts, time).unwrap_or_else(|| DetectionSuggestion {
+        } => {
+            return capacity_suggestion(pool, facts, time).unwrap_or_else(|| DetectionSuggestion {
+                scope: pool.scope.clone(),
+                fact_key: format!("outcome.{task_id}.{outcome_key}"),
+                reason: "resource_outcome_missing".to_owned(),
+            });
+        }
+    };
+    match values.unknown_reason(pool, facts, time) {
+        Some(unknown_reason) => DetectionSuggestion {
             scope: pool.scope.clone(),
-            fact_key: format!("outcome.{task_id}.{outcome_key}"),
-            reason: "resource_outcome_missing".to_owned(),
+            fact_key: fact_key.clone(),
+            reason: unknown_token(unknown_reason).to_owned(),
+        },
+        None => capacity_suggestion(pool, facts, time).unwrap_or_else(|| DetectionSuggestion {
+            scope: pool.scope.clone(),
+            fact_key: fact_key.clone(),
+            reason: "resource_observation_missing".to_owned(),
         }),
     }
 }
@@ -7477,8 +9144,9 @@ pub struct ClockSlotView {
 }
 
 /// Reads the clock predicates of `task.trigger` with the trigger's own due rule: an occurrence
-/// is due when the pair has no dispatch, or its last dispatch precedes the occurrence, and,
-/// for a clock with `missed` (Workflow #361 R7), the evaluation is before the occurrence's
+/// is due when the pair has no dispatch, or its last dispatch precedes the occurrence (#477 CK-2:
+/// or left it owed, [`TaskRuntimeSnapshot::clock_served_unix_ms`]), and, for a clock with
+/// `missed` (Workflow #361 R7), the evaluation is before the occurrence's
 /// grace ran out. Every `clock` reached through `all` and `any` counts. A `not` subtree and
 /// every other predicate kind are ignored. `state` is the pair's runtime snapshot.
 ///
@@ -7492,15 +9160,14 @@ pub fn clock_slot_view(
     let Some(clocks) = counted_clocks(&task.trigger) else {
         return Ok(None);
     };
-    let last_dispatched = state.and_then(|state| state.last_dispatched_unix_ms);
+    let served = state.and_then(TaskRuntimeSnapshot::clock_served_unix_ms);
     let mut view = ClockSlotView {
         due_occurrence: None,
         next_occurrence: None,
     };
     for clock in clocks {
         let (latest, next) = schedule_occurrences(clock.schedule, time)?;
-        let mut due =
-            latest.filter(|occurrence| last_dispatched.is_none_or(|last| last < *occurrence));
+        let mut due = latest.filter(|occurrence| served.is_none_or(|last| last < *occurrence));
         if let (Some(occurrence), Some(MissedSlotRule::SkipAfter { grace_ms })) =
             (due, clock.missed)
             && occurrence_expiry(occurrence, *grace_ms)? <= time.unix_ms
@@ -7534,8 +9201,9 @@ pub struct ClockSlotLapse {
 
 /// Workflow #372 K4: the occurrences of the pair's counted clocks (as `clock_slot_view` counts
 /// them) that the pair has not served and that are lost at `time`, newest first. Only a pair
-/// with a dispatch history has any. The occurrences read are those after its last dispatch, at
-/// or before `time` and within 48 h before it, at most 32, newest first. With O′ the next
+/// with a dispatch history has any. The occurrences read are those after its last dispatch (#477
+/// CK-2: from the occurrence it answered, when it left that one owed), at or before `time` and
+/// within 48 h before it, at most 32, newest first. With O′ the next
 /// occurrence after O over every counted clock, O expired when its clock has `missed`, its
 /// grace ran out at or before `time`, and O′ is absent or not before that; O was superseded
 /// when O′ is at or before `time` and O did not expire. Occurrences of several clocks at one
@@ -7553,8 +9221,27 @@ pub fn clock_slot_lapses(
     let Some(last_dispatched) = state.and_then(|state| state.last_dispatched_unix_ms) else {
         return Ok(Vec::new());
     };
+    // #477 CK-2 (register §1.516): a last dispatch that left its occurrence owed (`clock_owed`)
+    // served none, so the occurrence it answered, the latest of the counted clocks at or before
+    // it, is read too: its grace's end is recorded `clock_slot_expired` as any unserved one's.
+    let mut read_after = last_dispatched;
+    if state.is_some_and(|state| state.clock_owed) {
+        let answered_at = EvaluationTime {
+            unix_ms: last_dispatched,
+            monotonic_ms: time
+                .monotonic_ms
+                .saturating_sub(time.unix_ms.saturating_sub(last_dispatched)),
+        };
+        let mut answered = None;
+        for clock in &clocks {
+            answered = answered.max(schedule_occurrences(clock.schedule, answered_at)?.0);
+        }
+        if let Some(occurrence) = answered {
+            read_after = occurrence.saturating_sub(1);
+        }
+    }
     let earliest = time.unix_ms.saturating_sub(CLOCK_SLOT_LAPSE_LOOKBACK_MS);
-    let read = |occurrence: u64| occurrence > last_dispatched && occurrence >= earliest;
+    let read = |occurrence: u64| occurrence > read_after && occurrence >= earliest;
     let mut occurrences = BTreeMap::<u64, Option<u64>>::new();
     let mut next = None;
     for clock in clocks {
@@ -7605,13 +9292,15 @@ pub fn clock_slot_lapses(
 /// evaluated with `facts`, `resources` and `time` as `evaluate` evaluates it, is true once
 /// every counted clock (as `clock_slot_view` counts them) is counted due. A false or unknown
 /// trigger, for example a follower whose head failed or a task outside its timeline window, is
-/// not live; an instance missing from `facts` is not either.
+/// not live; an instance missing from `facts` is not either. #455 P2: with the readings the host
+/// gave the pools read from rows of a list (`readings`), as the evaluation reads them.
 pub fn clock_slot_live(
     catalog: &CompiledCatalog,
     task: &TaskSpec,
     instance_id: &str,
     facts: &EvaluationFacts,
     resources: &EvaluationResources,
+    readings: &GivenPoolReadings,
     time: EvaluationTime,
 ) -> PolicyEvaluationResult<bool> {
     let placed = facts.instances.iter().any(|instance| {
@@ -7627,6 +9316,7 @@ pub fn clock_slot_live(
         .iter()
         .find(|state| state.task_id == task.id && state.instance_id == instance_id);
     let effective_facts = project_time_validity(catalog, facts, time)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
     let facts = &effective_facts;
     let bundle = catalog.catalog();
     let pool_specs: BTreeMap<&str, &PoolSpec> = bundle
@@ -7637,7 +9327,7 @@ pub fn clock_slot_live(
         .collect();
     // The pool values the evaluation reads: a static pool's, or a live pool's while the
     // record it reads is current (#386 CF-5: and while its capacity gives one).
-    let pool_values = evaluation_pool_values(&pool_specs, resources, facts, time);
+    let pool_values = evaluation_pool_values(&pool_specs, resources, facts, &given, time);
     let timeline_events: BTreeMap<&str, &TimelineEvent> = bundle
         .timeline
         .events
@@ -7742,7 +9432,8 @@ fn past_occurrences(
         ClockSchedule::Interval { clock_source, .. }
         | ClockSchedule::At { clock_source, .. }
         | ClockSchedule::Daily { clock_source, .. }
-        | ClockSchedule::Weekly { clock_source, .. } => clock_source,
+        | ClockSchedule::Weekly { clock_source, .. }
+        | ClockSchedule::Monthly { clock_source, .. } => clock_source,
     };
     let clock = ClockCoordinate::new(source, time)?;
     let mut found = Vec::new();
@@ -7780,7 +9471,8 @@ fn schedule_occurrences(
         ClockSchedule::Interval { clock_source, .. }
         | ClockSchedule::At { clock_source, .. }
         | ClockSchedule::Daily { clock_source, .. }
-        | ClockSchedule::Weekly { clock_source, .. } => clock_source,
+        | ClockSchedule::Weekly { clock_source, .. }
+        | ClockSchedule::Monthly { clock_source, .. } => clock_source,
     };
     let clock = ClockCoordinate::new(source, time)?;
     schedule_occurrences_on_clock(schedule, &clock)
@@ -7824,6 +9516,16 @@ fn schedule_occurrences_on_clock(
             *minute_of_day,
             clock.now_ms,
         ),
+        ClockSchedule::Monthly {
+            day_of_month,
+            minute_of_day,
+            ..
+        } => monthly_occurrences(
+            clock.utc_offset_minutes,
+            *day_of_month,
+            *minute_of_day,
+            clock.now_ms,
+        ),
     };
     Ok((
         occurrences
@@ -7850,7 +9552,8 @@ fn invalidation_occurrences(
         ClockSchedule::Interval { clock_source, .. }
         | ClockSchedule::At { clock_source, .. }
         | ClockSchedule::Daily { clock_source, .. }
-        | ClockSchedule::Weekly { clock_source, .. } => clock_source,
+        | ClockSchedule::Weekly { clock_source, .. }
+        | ClockSchedule::Monthly { clock_source, .. } => clock_source,
     };
     let clock = ClockCoordinate::new(source, time)?;
     let at = |unix_ms: u64| -> PolicyEvaluationResult<(Option<u64>, Option<u64>)> {
@@ -8028,6 +9731,60 @@ fn weekly_occurrences(
     )
 }
 
+/// #477 CK-1 (register §1.510): the latest occurrence at or before `now` and the next one after it
+/// of minute `minute_of_day` of day `day_of_month` (1 to 28) of every month, on the local time
+/// `offset_minutes` ahead of the coordinate, as [`weekly_occurrences`] reaches its local time.
+fn monthly_occurrences(
+    offset_minutes: i16,
+    day_of_month: u8,
+    minute_of_day: u16,
+    now: u64,
+) -> (Option<u64>, Option<u64>) {
+    const DAY_MS: i128 = 86_400_000;
+    let offset_ms = i128::from(offset_minutes) * 60_000;
+    let local_now = i128::from(now) + offset_ms;
+    let month = month_of_day(local_now.div_euclid(DAY_MS));
+    let at_month = |index: i128| {
+        day_of_month_in(index, i128::from(day_of_month)) * DAY_MS
+            + i128::from(minute_of_day) * 60_000
+    };
+    let this_month = at_month(month);
+    let (latest_local, next_local) = if this_month <= local_now {
+        (this_month, at_month(month + 1))
+    } else {
+        (at_month(month - 1), this_month)
+    };
+    (
+        local_to_unix(latest_local, offset_ms),
+        local_to_unix(next_local, offset_ms),
+    )
+}
+
+/// #477 CK-1: the month of the Gregorian calendar the day `day` (days since 1970-01-01) lies in,
+/// counted as `year * 12 + month - 1` (month 1 to 12): a year counted from 1 March, so February
+/// is its last month, in eras of 400 years (146 097 days).
+fn month_of_day(day: i128) -> i128 {
+    let shifted = day + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    (era * 400 + year_of_era) * 12 + month_from_march + 2
+}
+
+/// #477 CK-1: the day (days since 1970-01-01) of day `day` (1 to 28) of the month `month`, counted
+/// as [`month_of_day`] counts it, whose inverse it is.
+fn day_of_month_in(month: i128, day: i128) -> i128 {
+    let month_from_march = (month + 10).rem_euclid(12);
+    let year = (month - month_from_march - 2).div_euclid(12);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468
+}
+
 fn local_to_unix(local_ms: i128, offset_ms: i128) -> Option<u64> {
     u64::try_from(local_ms - offset_ms).ok()
 }
@@ -8084,8 +9841,8 @@ fn deterministic_decision_id(
 /// hashes before the identity it extends.
 const TARGETS_VOID_IDENTITY_PART: &[u8] = b"targets-void";
 
-/// Workflow #455 G-R2s fix round 3 (register §1.369; `contracts/resource-targets.md`, "A task that
-/// can do something irreversible"): the decision identity of a candidate of an instance that
+/// Workflow #455 G-R2s fix round 3 (register §1.369; `contracts/resource-targets.md`, "A game whose
+/// root cannot be composed"): the decision identity of a candidate of an instance that
 /// holds a target record, the record left out whole because its game's root cannot be composed
 /// ([`LeftOutFacts::targets_void`]): its [`deterministic_decision_id`] `decision_id`
 /// hashed once more after [`TARGETS_VOID_IDENTITY_PART`]. The void changes the decision, and a
@@ -8098,6 +9855,26 @@ fn targets_void_decision_id(decision_id: &str) -> String {
     let mut hasher = Sha256::new();
     hash_part(&mut hasher, TARGETS_VOID_IDENTITY_PART);
     hash_part(&mut hasher, decision_id.as_bytes());
+    format!("decision:{:x}", hasher.finalize())
+}
+
+/// Workflow #455 RR3 (register §1.538): the part [`record_needs_decision_id`] hashes before the
+/// identity it extends.
+const RECORD_NEEDS_IDENTITY_PART: &[u8] = b"goal-records-needs";
+
+/// Workflow #455 RR3 (register §1.538, ruling 6; `contracts/resource-targets.md`, "Needs computed
+/// from the records"): the decision identity of a candidate of an instance that holds stored
+/// records: its identity so far hashed once more after [`RECORD_NEEDS_IDENTITY_PART`] with the
+/// identity of the needs computed for the instance (`needs_identity`). A change of a progress
+/// list, of the records or of the tables changes the needs, and a change of the tables appends
+/// nothing to the ledger; without it two evaluations of one instant, ledger position and snapshot
+/// on two tables would give two decisions one identity. Every candidate of an instance without
+/// stored records keeps the identity it had.
+fn record_needs_decision_id(decision_id: &str, needs_identity: &str) -> String {
+    let mut hasher = Sha256::new();
+    hash_part(&mut hasher, RECORD_NEEDS_IDENTITY_PART);
+    hash_part(&mut hasher, decision_id.as_bytes());
+    hash_part(&mut hasher, needs_identity.as_bytes());
     format!("decision:{:x}", hasher.finalize())
 }
 
@@ -8119,28 +9896,12 @@ fn reason_with(outcome: Outcome, detail: impl Into<String>) -> DecisionReason {
     }
 }
 
-/// Workflow #455 G-R2s (register §1.369; `contracts/resource-targets.md`, "A task that can do
-/// something irreversible"): the reason of a candidate whose task carries the composer's
-/// irreversible mark, on an instance that holds a target record: the record is left out for it.
-/// It stands where the record's policy-level reason would, after the reasons of the instance's
-/// resolution without the record and before the base term's `resource_weights`.
-fn irreversible_left_out_reason() -> DecisionReason {
-    reason(
-        PolicyCode::ResourceTargetPackageIrreversible,
-        format!(
-            "task marked {}: its package, or a rule that follows it, can do something \
-             irreversible; the instance's resource targets are left out and it is weighed as on \
-             an instance without a record",
-            crate::IRREVERSIBLE_REACH_MEMBER
-        ),
-    )
-}
-
-/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A task that
-/// can do something irreversible"): the reason of a candidate of an instance whose game's root the
+/// Workflow #455 G-R2s round 2 (register §1.369; `contracts/resource-targets.md`, "A game whose
+/// root cannot be composed"): the reason of a candidate of an instance whose game's root the
 /// Runtime cannot compose ([`LeftOutFacts::targets_void`]), on an instance that holds a target
 /// record: the record is left out for it until a composition of its game succeeds. It stands
-/// where [`irreversible_left_out_reason`] stands.
+/// where the record's policy-level reason would, after the reasons of the instance's resolution
+/// without the record and before the base term's `resource_weights`.
 fn uncomposed_left_out_reason() -> DecisionReason {
     reason(
         PolicyCode::ResourceTargetRootUncomposed,
@@ -8167,6 +9928,48 @@ fn device_group_selected_reason(
         format!(
             "device_group_wait=selected alias={winner} task_id={winner_task}: another member of \
              the device won it for the evaluation round"
+        ),
+    )
+}
+
+/// #486 ASLEEP-1 (register §1.497): the reason of the candidate the round would have selected on
+/// the asleep instance `instance_id`: `instance_asleep_wake_due`.
+fn asleep_reason(instance_id: &str) -> DecisionReason {
+    reason_with(
+        Outcome::new(PolicyCode::InstanceAsleepWakeDue).instance_id(instance_id),
+        format!(
+            "instance_id={instance_id}: the instance is asleep, and this task is what it is woken \
+             for"
+        ),
+    )
+}
+
+/// #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a pool's trigger line"):
+/// the reason of a consumer the asleep instance `instance_id` holds below a regenerating pool's
+/// trigger line until `release`: `instance_asleep_below_trigger_line`, with the pool whose line
+/// comes first (`trigger`), its reading and its trigger line as read now, and where its lines come
+/// from.
+fn asleep_below_trigger_reason(
+    instance_id: &str,
+    trigger: &capped::TriggerAt,
+    release: u64,
+) -> DecisionReason {
+    reason_with(
+        Outcome::new(PolicyCode::InstanceAsleepBelowTriggerLine)
+            .instance_id(instance_id)
+            .pool_id(trigger.pool_id.as_str())
+            .pool_reading(trigger.reading)
+            .trigger_line(trigger.trigger)
+            .next_eligible_unix_ms(release)
+            .lines_source(trigger.source),
+        format!(
+            "instance_id={instance_id} pool_id={} pool_reading={} trigger_line={} \
+             next_eligible_unix_ms={release} lines_source={}: the instance is asleep and the pool \
+             reads below its trigger line, so this task is no reason to wake it before then",
+            trigger.pool_id,
+            trigger.reading,
+            trigger.trigger,
+            trigger.source.as_str()
         ),
     )
 }
@@ -9576,6 +11379,7 @@ pub(crate) mod tests {
                 failure_streak: None,
                 expected_runtime_ms: None,
                 expected_runtime_runs: None,
+                clock_owed: false,
             },
             TaskRuntimeSnapshot {
                 task_id: "fixture.observe-secondary".to_owned(),
@@ -9588,6 +11392,7 @@ pub(crate) mod tests {
                 failure_streak: None,
                 expected_runtime_ms: None,
                 expected_runtime_runs: None,
+                clock_owed: false,
             },
         ];
         let result =
@@ -9973,6 +11778,8 @@ pub(crate) mod tests {
                 let resolved = crate::resource_targets::resolve_instance_targets(
                     &expected,
                     &observed,
+                    &crate::GivenPoolReadings::default(),
+                    &std::collections::BTreeSet::new(),
                     &observed.instances[0],
                     &policies["fixture-instance-a"],
                     time,
@@ -10208,6 +12015,7 @@ pub(crate) mod tests {
                 failure_streak: None,
                 expected_runtime_ms: None,
                 expected_runtime_runs: None,
+                clock_owed: false,
             });
             let result = evaluate(
                 &catalog,
@@ -10300,6 +12108,7 @@ pub(crate) mod tests {
             failure_streak: None,
             expected_runtime_ms: None,
             expected_runtime_runs: None,
+            clock_owed: false,
         });
         assert_eq!(
             evaluate(&unmapped, &unmapped_facts, &base_resources(), time, 9)
@@ -10678,6 +12487,7 @@ pub(crate) mod tests {
             failure_streak: None,
             expected_runtime_ms: None,
             expected_runtime_runs: None,
+            clock_owed: false,
         });
 
         let result = evaluate(
@@ -10749,6 +12559,7 @@ pub(crate) mod tests {
             failure_streak: None,
             expected_runtime_ms: None,
             expected_runtime_runs: None,
+            clock_owed: false,
         });
 
         let result = evaluate(
@@ -10932,6 +12743,7 @@ pub(crate) mod tests {
                 failure_streak: None,
                 expected_runtime_ms: None,
                 expected_runtime_runs: None,
+                clock_owed: false,
             };
             let time = EvaluationTime {
                 unix_ms: now,
@@ -10988,6 +12800,7 @@ pub(crate) mod tests {
             failure_streak: None,
             expected_runtime_ms: None,
             expected_runtime_runs: None,
+            clock_owed: false,
         }
     }
 
@@ -11006,7 +12819,12 @@ pub(crate) mod tests {
             },
             &base_facts(),
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            &PoolValues {
+                values: BTreeMap::new(),
+                given: &GivenPoolReadings::default(),
+                unread: BTreeSet::new(),
+                produced: BTreeSet::new(),
+            },
             r7_time(now),
             &BTreeMap::new(),
             &mut reasons,

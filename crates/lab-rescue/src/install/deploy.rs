@@ -30,9 +30,13 @@
 //!
 //! A stop or composite refused before it changed a file releases the hold it took (fix round 1,
 //! review S2 M4) and still ends refused; one that already closed the Runtime names `install
-//! start` in `next`. Every answer reports the runs its drain cut (`runs_not_continued`) and the
-//! idle wakes the Runtime derives again (`idle_wakes_rederived`), never silently (review S2 M6).
-//! Every step is journalled and resumable (`install resume`); nothing is killed or deleted.
+//! start` in `next`. Every answer reports the idle wakes the Runtime derives again
+//! (`idle_wakes_rederived`), never silently (review S2 M6). HOLD-WAIT: the hold's drains stop no
+//! run, so no answer reports runs cut (`runs_not_continued` is gone); a run still in flight at the
+//! end of a drain's time fails the pause step (`runtime_stop_failed` caused by
+//! `scheduling_pause_drain_incomplete`) before anything changed, and the hold is handed back.
+//! Every step is journalled and resumable (`install resume`); nothing is killed, and nothing is
+//! deleted but by the `prune` step that ends an update that succeeded (#503 INST-KEEP).
 //!
 //! Workflow #434 LAB-3 fix 1: with the rescue face ([`super::Face::Rescue`]) a hold refuses a
 //! reason an instance shows (`hold_not_owned`), keeps a global pause, records the pauses it set
@@ -69,6 +73,7 @@ use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -117,6 +122,31 @@ pub(crate) fn hold_kept(
     }
     if !next.is_empty() {
         members.insert("next".to_owned(), Value::Object(next));
+    }
+    members
+}
+
+/// INSTALL-BUSY (the coordinator's HR1 of 12-14): the members of an answer whose release of its
+/// hold `reason` could not hand every pause back (`failed`): the hold kept ([`hold_kept`]), and,
+/// when the release asked the Runtime anything, the hold's `release` saying what it did, every
+/// instance it did not hand back named in `unreleased`.
+pub(crate) fn release_kept(
+    paths: &Paths,
+    reason: &SchedulingPauseReason,
+    runtime_down: bool,
+    failed: &hold::ReleaseFailed,
+) -> Map<String, Value> {
+    let mut members = hold_kept(paths, Some(reason), runtime_down);
+    if let Some(release) = failed.release.as_ref() {
+        members.insert(
+            "hold".to_owned(),
+            HoldReport {
+                reason,
+                kept: true,
+                release: Some(release),
+            }
+            .value(),
+        );
     }
     members
 }
@@ -191,6 +221,11 @@ pub(crate) fn step(
         StepKind::PackItem => super::place::item_step(operation, n, loaded, notes),
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
+        // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
+        // Workflow #513 B1-3b: and of its `instance remove`, whose hand-back notes its failure.
+        StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded, notes),
+        // #503 INST-KEEP: the end of an update that succeeded.
+        StepKind::Prune => super::keep::step(operation, n),
         _ => Err(state_invalid(
             operation.journal().kind.location(),
             operation.paths().journal(operation.id()),
@@ -263,7 +298,6 @@ fn pause(
                 "drained": hold::drained_value(&drained),
                 "held": intent.instances,
                 "known": intent.known,
-                "runs_stopped_at_checkpoint": hold::runs_cut(&drained),
             });
             if rescue && let Some(seen) = &seen {
                 evidence[hold::OWN_PAUSES] =
@@ -271,18 +305,41 @@ fn pause(
                         .with_global(revision)
                         .value();
             }
+            // Workflow #479 INST-H fix round 1: `instance add` and `instance device`, after the
+            // pause and before the close: the running Runtime's instructions restored over the
+            // candidate as a start restores them; one it would not restore as it was ends the
+            // operation refused with the hold handed back, before any file changes.
+            if rescue {
+                let refused = match super::config_swap::instructions_refusal(operation, loaded) {
+                    Ok(refused) => refused,
+                    Err(failure) => Some(failure),
+                };
+                // Workflow #513 B1-3b (the coordinator's ruling 90): `instance remove`, its target
+                // held, refuses a live file another hand changed since its candidate was composed,
+                // its pause handed back with nothing swapped.
+                let refused = if refused.is_some() {
+                    refused
+                } else {
+                    super::config_swap::base_moved(operation)
+                };
+                if let Some(refusal) = refused {
+                    operation.progress(n, evidence)?;
+                    return Ok(StepEnd::Ends(
+                        refusal,
+                        hand_back_own(operation, loaded, notes, false)?,
+                    ));
+                }
+            }
             Ok(StepEnd::Done(Some(evidence)))
         }
         Err(hold::PauseRefused { refusal, drained }) => {
-            // The runs the drains before the refusal cut are journalled and reported (re-review
-            // S2 N3).
-            let cut = hold::runs_cut(&drained);
+            // How the drains before the refusal ended is journalled (re-review S2 N3). HOLD-WAIT:
+            // they stopped no run, so none is reported as cut.
             let mut evidence = json!({
                 "deferred": deferred,
                 "drained": hold::drained_value(&drained),
                 "held": intent.instances,
                 "known": intent.known,
-                "runs_stopped_at_checkpoint": cut,
             });
             // Workflow #434 LAB-3 fix 1: the pauses this step set before it was refused are the
             // rescue module's own, which it hands back at once. Workflow #421 INST-5b: so is a
@@ -300,9 +357,6 @@ fn pause(
                         .value();
             }
             operation.progress(n, evidence)?;
-            if cut > 0 {
-                notes.push(super::caveat(command, InstallCaveat::RunsNotContinued).count(cut));
-            }
             if rescue {
                 return Ok(StepEnd::Ends(
                     refusal,
@@ -325,12 +379,10 @@ fn pause(
                     );
                     Ok(StepEnd::Ends(refusal, members))
                 }
-                Err(release_failure) => {
-                    notes.push(release_failure);
-                    Ok(StepEnd::Ends(
-                        refusal,
-                        hold_kept(&paths, Some(&intent.reason), false),
-                    ))
+                Err(failed) => {
+                    let members = release_kept(&paths, &intent.reason, false, &failed);
+                    notes.push(failed.refusal);
+                    Ok(StepEnd::Ends(refusal, members))
                 }
             }
         }
@@ -525,13 +577,9 @@ fn close(
         reread_s0(operation, loaded)?
     };
     let host = operation.host();
-    let (evidence, caveat) = match hold::run_close(
-        host.runtime(),
-        &paths.root,
-        &loaded.state_root,
-        command,
-        wait_ms,
-    ) {
+    // Workflow #503 SD-1: the close step asks again on a settling answer, within `wait_ms`.
+    let answered = hold::run_close(host, &paths.root, &loaded.state_root, command, wait_ms);
+    let (evidence, caveat) = match answered {
         Ok(closed) => closed,
         Err(refusal) if rollback => {
             // The new Runtime does not stop: nothing is killed; the rollback ends here.
@@ -1074,12 +1122,10 @@ fn reverse_files(
     )))
 }
 
-/// The deferred work a hold of `reason` recorded and how its drains ended: the pause step of
-/// this operation, else of the newest journalled operation whose hold has that reason.
-fn deferred_for(
-    operation: &Operation<'_>,
-    reason: &SchedulingPauseReason,
-) -> (Option<Value>, BTreeMap<String, super::runtime::Drained>) {
+/// The deferred work a hold of `reason` recorded: the pause step of this operation, else of the
+/// newest journalled operation whose hold has that reason (HOLD-WAIT: how its drains ended is no
+/// longer read here, since no drain of a hold stops a run). `None` when none recorded it.
+fn deferred_for(operation: &Operation<'_>, reason: &SchedulingPauseReason) -> Option<Value> {
     let of = |journal: &journal::Journal| {
         journal
             .steps
@@ -1089,13 +1135,10 @@ fn deferred_for(
                     && PauseIntent::of(&step.intent).is_some_and(|intent| &intent.reason == reason)
             })
             .map(|step| {
-                (
-                    step.evidence
-                        .as_ref()
-                        .and_then(|evidence| evidence.get("deferred"))
-                        .cloned(),
-                    hold::drained_of(step.evidence.as_ref()),
-                )
+                step.evidence
+                    .as_ref()
+                    .and_then(|evidence| evidence.get("deferred"))
+                    .cloned()
             })
     };
     if let Some(found) = of(operation.journal()) {
@@ -1114,7 +1157,7 @@ fn deferred_for(
             return found;
         }
     }
-    (None, BTreeMap::new())
+    None
 }
 
 /// Workflow #434 LAB-3 fix 1 and 2 (contracts/lab-two-entries.md §5: the rescue module hands back
@@ -1183,6 +1226,13 @@ pub(crate) fn owned_hold(
             if global.is_some() {
                 found.global = global;
             }
+            // Workflow #513 B1-3b (the coordinator's ruling 103): and the target an `instance
+            // remove`'s `op resume` held again with the reason, which its step `apply_change`
+            // records (`super::instance_change::repaused_target`).
+            if let Some(target) = super::instance_change::repaused_target(journal) {
+                found.intended.insert(target.clone());
+                found.paused.insert(target);
+            }
         }
     }
     Ok(owned)
@@ -1202,6 +1252,17 @@ pub(crate) fn hand_back_own(
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
 ) -> Result<Map<String, Value>, Outcome> {
+    hand_back_own_at(operation, &loaded.state_root, notes, runtime_down)
+}
+
+/// [`hand_back_own`] to the Runtime of `state_root` (Workflow #513 B1-3b: `instance remove`'s
+/// refused apply and its undo, which hold no loaded root of their own there).
+pub(crate) fn hand_back_own_at(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    notes: &mut Vec<Outcome>,
+    runtime_down: bool,
+) -> Result<Map<String, Value>, Outcome> {
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let Some(reason) = hold_of(operation.journal()) else {
@@ -1211,7 +1272,7 @@ pub(crate) fn hand_back_own(
         .unwrap_or_default();
     match hold::release_own(
         operation.host().runtime(),
-        &loaded.state_root,
+        state_root,
         command,
         &reason,
         &owned,
@@ -1233,11 +1294,23 @@ pub(crate) fn hand_back_own(
             );
             Ok(members)
         }
-        Err(failure) => {
-            notes.push(failure);
-            Ok(hold_kept(&paths, Some(&reason), runtime_down))
+        Err(failed) => {
+            let members = release_kept(&paths, &reason, runtime_down, &failed);
+            notes.push(failed.refusal);
+            Ok(members)
         }
     }
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 100): whether the answer's members a hand-back gave
+/// ([`hand_back_own_at`]) say the hold was handed back (`hold.kept` false); a hand-back the Runtime
+/// did not take keeps it.
+pub(crate) fn handed_back(members: &Map<String, Value>) -> bool {
+    members
+        .get("hold")
+        .and_then(|hold| hold.get("kept"))
+        .and_then(Value::as_bool)
+        == Some(false)
 }
 
 fn release_hold(
@@ -1288,7 +1361,16 @@ fn release_hold(
                 Map::new(),
             ));
         };
-        hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+        // C3 (the coordinator's ruling of 12-08 on the Lab's gaps): a placement's release, its
+        // items placed and checked, waits for its busy instances within `install.hot.idle_wait_ms`;
+        // one still owed then fails the step, which stays started for `op resume`
+        // (`super::place::release_waiting`).
+        if operation.journal().kind == OperationKind::PackPlace {
+            super::place::release_waiting(operation, n, loaded, &reason, &owned)?
+                .map_err(hold::ReleaseFailed::before_any)
+        } else {
+            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+        }
     } else {
         hold::release(runtime, &loaded.state_root, command, &reason).map(|resumed| {
             hold::OwnRelease {
@@ -1318,19 +1400,18 @@ fn release_hold(
             );
             return Ok(StepEnd::Ends(refusal, members));
         }
-        Err(refusal) => {
-            return Ok(StepEnd::Ends(
-                refusal,
-                hold_kept(&paths, Some(&reason), false),
-            ));
+        // INSTALL-BUSY (HR1): every pause was asked; what was handed back and what was not is the
+        // kept hold's `release`.
+        Err(failed) => {
+            let members = release_kept(&paths, &reason, false, &failed);
+            return Ok(StepEnd::Ends(failed.refusal, members));
         }
     };
     let released_at = host.now_unix_ms();
-    let (deferred, drained) = deferred_for(operation, &reason);
+    let deferred = deferred_for(operation, &reason);
     let plan_after = runtime.plan(&loaded.state_root);
     let handed_back = hold::hand_back(
         deferred.as_ref(),
-        &drained,
         &released.resumed,
         plan_after.as_ref(),
         released_at,
@@ -1355,11 +1436,12 @@ fn has(notes: &[Outcome], caveat: InstallCaveat) -> bool {
         .any(|note| note.value("install_caveat").and_then(Value::as_str) == Some(caveat.as_str()))
 }
 
-/// The caveats of a hold that an answer must carry (review S2 M6, decision 75's two gaps): the
-/// runs its drains stopped at a checkpoint (`runs_not_continued`), and the held instances whose
-/// owed idle wakes could not be read and are derived again by the Runtime
+/// The caveat of a hold that an answer must carry (review S2 M6, decision 75's gap): the held
+/// instances whose owed idle wakes could not be read and are derived again by the Runtime
 /// (`idle_wakes_rederived`). Those of this operation's own pause step, else (a release of the
-/// hold) of the newest pause step with the released reason. Each is added once.
+/// hold) of the newest pause step with the released reason. Added once. HOLD-WAIT: the other gap,
+/// runs a drain stopped at a checkpoint (`runs_not_continued`), has no source any more: a tool's
+/// hold stops no run.
 fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outcome>) {
     let journal = operation.journal();
     let command = journal.kind.location();
@@ -1373,17 +1455,16 @@ fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outco
                     .as_ref()
                     .and_then(|evidence| evidence.get("deferred"))
                     .cloned(),
-                hold::drained_of(step.evidence.as_ref()),
                 PauseIntent::of(&step.intent).map(|intent| intent.instances),
             )
         });
-    let (deferred, drained, held) = match own {
+    let (deferred, held) = match own {
         Some(found) => found,
         None if journal.kind == OperationKind::ReleaseHold => {
             let Some(reason) = hold_of(journal) else {
                 return;
             };
-            let (deferred, drained) = deferred_for(operation, &reason);
+            let deferred = deferred_for(operation, &reason);
             let held = deferred
                 .as_ref()
                 .and_then(|deferred| deferred.get("instances"))
@@ -1393,14 +1474,10 @@ fn hold_caveats(operation: &Operation<'_>, config: &Value, notes: &mut Vec<Outco
                         .filter_map(|row| Some(row.get("alias")?.as_str()?.to_owned()))
                         .collect()
                 });
-            (deferred, drained, held)
+            (deferred, held)
         }
         None => return,
     };
-    let cut = hold::runs_cut(&drained);
-    if cut > 0 && !has(notes.as_slice(), InstallCaveat::RunsNotContinued) {
-        notes.push(super::caveat(command, InstallCaveat::RunsNotContinued).count(cut));
-    }
     let waking = hold::idle_waking(config, &held.unwrap_or_default());
     if waking > 0
         && hold::idle_wakes_unread(deferred.as_ref())
@@ -1480,6 +1557,8 @@ pub(crate) fn finish(
 ) -> Result<Answer, Outcome> {
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
+    // #503 INST-KEEP: what an update's `prune` left or dropped, read from its evidence.
+    notes.extend(super::keep::notes(operation.journal()));
     let journal = operation.journal().clone();
     let paths = operation.paths().clone();
     let command = journal.kind.location();
@@ -1616,6 +1695,17 @@ pub(crate) fn finish(
             if !checks.is_empty() {
                 insert("post_check", checks[0].clone());
             }
+            // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 35): `instance add` applied
+            // without a restart: what its apply recorded as its checks, and, done with no Runtime
+            // to check it, the start and the undo.
+            if let Some((record, next)) =
+                super::instance_change::finished(&journal, &paths, &operation_id)
+            {
+                insert("post_check", record);
+                if let Some(next) = next {
+                    insert("next", next);
+                }
+            }
             super::done(command)
                 .install_operation_id(operation_id.clone())
                 .installation_changed(true)
@@ -1656,8 +1746,12 @@ pub(crate) fn finish(
             )));
         }
     };
+    // Workflow #513 B1-3b (the coordinator's ruling 93): the hold of `instance remove` went with the
+    // instance its apply removed (or that the next start of its file does not hold): none stays.
+    let hold_gone = super::instance_change::removes(&journal);
     if let Some(reason) = &reason
         && !released
+        && !hold_gone
         && matches!(
             journal.kind,
             OperationKind::Update

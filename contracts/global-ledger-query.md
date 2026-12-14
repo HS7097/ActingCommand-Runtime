@@ -155,6 +155,25 @@ follow the rule of an instance fact key or of a runtime fact key; any other is
 rejected with `invalid_event_query_fact_key_filter`. Both selectors read the key
 from the typed payload, the SQLite one as it reads the diagnostic code.
 
+`EventQuery.policy_task_prefix` (Workflow #512, `runtime-client` 20) keeps only
+the records of the scheduled runs whose policy task id starts with it, byte for
+byte: a record whose `run_id` link names a run whose first
+`policy.dispatch_intent` at or before the page's snapshot has a `task_id` that
+starts with the prefix, the same id the run list's `task_prefix` compares. A
+record of no run, or of a run without a dispatch intent (a manual run), never
+matches. It is AND with every other condition; pages, cursors, sequence and time
+bounds are as before, and a page stays in ledger order. It takes 1 to 256 bytes
+and needs an instance condition (`instance_id` or a non-empty `instance_ids`);
+anything else is rejected with `invalid_event_query_policy_task_prefix_filter`.
+A view page evaluates it in the one selection the Runtime's pages, its reader
+pool's and an offline snapshot's (`ledger-forensics` `query_view_page`) share:
+the statement keeps the rows of a run (`+l.run_id IS NOT NULL`, the instance
+condition's index driving it), and each run a page meets is looked up once, its
+first dispatch intent by the run's link index; a lookup the read budget stops
+ends the page before its row, as a cut Lab relation read does. The in-memory
+indexes judge it the same way. A subscription does not take it
+(`invalid_runtime_subscription_request`).
+
 `RuntimeEventQueryPage.read_scope` separates source completeness from `has_more`.
 It gives the formal Runtime/offline source, material read state, actual
 `scanned_through_position` and event-count, response-byte or incomplete-source
@@ -229,6 +248,28 @@ its child about 10 s after `actingctl.exe` changes) or after a rollback while an
 MCP front end still runs the newer client. There is no compatibility code (test
 phase, Alice 10-11).
 
+Workflow #392 (since 0.12.137, `runtime-client` 22; the coordinator's rulings of
+12-05): a page request may ask for its effect intents' sampling evidence
+(`RuntimeEventQueryPageRequest::with_sampling`, the optional request member
+`with_sampling: true`). On such a page each effect intent's public payload carries
+the input sampling evidence its record keeps, as recorded, in the member
+`sampling` (`PublicPayload::sampling`); an effect intent recorded without one and
+every other record carry none. Every row that carries a public payload takes it:
+every row of `ui` and `normal`, and (the coordinator's rulings of 12-05, item 20)
+the rows of `lab` and `verbose` that carry one, a runtime lifecycle or a provider
+startup record's, which are no effect intents, so their public payload is
+recomputed and comes out unchanged; every other row of `lab` and `verbose`, and
+every row of `forensic`, carries the whole payload, the evidence in it, and stays
+as it is; `cli` and `concise` rows carry no payload. The selection, rows, views,
+cursor and read scope are those of the
+same page without it (only the response-byte limit, which counts the evidence,
+may let it hold fewer rows). Absent, the member is `false`: the request
+serializes and the page answers byte for byte as before. The offline view page
+(`ledger-forensics`' `query_view_page`) takes it alike; a subscription does not
+(its page request is the Runtime's own). A Runtime of 21 or lower cannot decode a
+request that names it, so a client sends it only to a Runtime whose manifest
+declares `runtime-client` 22 or later.
+
 #422 P32 B-1 (defined in 0.12.27; served from the release that carries P32 B-3):
 a contained run's status is folded from its facts by one contract function,
 `actingcommand_contract::run_summary::RunFold` (with `RunListingFacts` for a
@@ -262,6 +303,12 @@ and absent when there are none; a `QueryRuns` row's status carries it as the
 run status read does ([runtime-state-observation.md](runtime-state-observation.md),
 "Contained-run queries"). `QueryRuns` is still carried by no operation, so no
 interface revision moves.
+Workflow #463 S3-3 (since 0.12.63): the fold's terminal also keeps `outcome_key`,
+the key of the mapping the host keyed the run by, taken from the same terminal
+fact's `scheduling_disposition` and absent when that fact carries none; a
+`QueryRuns` row's status carries it as the run status read does
+([runtime-state-observation.md](runtime-state-observation.md), "Contained-run
+queries"). No interface revision moves.
 
 A Runtime reader-pool thread also keeps, from one of its pages to the next, the
 Lab relations through a page's snapshot, for the last 4 snapshots it read at

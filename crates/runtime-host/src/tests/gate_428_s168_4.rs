@@ -57,7 +57,7 @@ fn patch(card: u32) -> [u8; 3] {
 // One screen: its page colour, whether the list's end shows, the content moved up by `shift`
 // pixels, and its cards, each in its slot with its patch.
 #[derive(Debug, Clone)]
-struct Screen {
+pub(super) struct Screen {
     page: [u8; 3],
     end: bool,
     shift: u32,
@@ -66,7 +66,7 @@ struct Screen {
 
 // The list page showing `cards` down its slots in that order, each with its own patch, its end
 // showing.
-fn list(cards: impl IntoIterator<Item = u32>) -> Screen {
+pub(super) fn list(cards: impl IntoIterator<Item = u32>) -> Screen {
     Screen {
         page: RED,
         end: true,
@@ -79,7 +79,7 @@ fn list(cards: impl IntoIterator<Item = u32>) -> Screen {
     }
 }
 
-fn detail() -> Screen {
+pub(super) fn detail() -> Screen {
     Screen {
         page: BLUE,
         end: false,
@@ -148,13 +148,13 @@ impl Plan {
 
 // One device instance: a display of the package's resolution observed (Workflow #392 DA-A), on
 // which the fake paints its plan.
-struct Device {
+pub(super) struct Device {
     state: Arc<FakeState>,
     plan: Arc<std::sync::Mutex<Plan>>,
 }
 
 impl Device {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let state = Arc::new(FakeState::default());
         state.physical_task_geometry.store(true, Ordering::Release);
         *state
@@ -174,7 +174,7 @@ impl Device {
     }
 
     // The next run sees `screens`, one more after each of its inputs.
-    fn shows(&self, screens: Vec<Screen>) {
+    pub(super) fn shows(&self, screens: Vec<Screen>) {
         let mut plan = self.plan.lock().expect("plan");
         plan.base = self.state.input_count.load(Ordering::Acquire);
         plan.screens = screens;
@@ -363,13 +363,22 @@ fn list_package(package_id: &str, fact_key: &str) -> Vec<u8> {
 }
 
 // The package of the list reading of `fact_key`, written under `root`.
-fn write_package(root: &TempDir, name: &str, fact_key: &str) -> PathBuf {
+pub(super) fn write_package(root: &TempDir, name: &str, fact_key: &str) -> PathBuf {
     let path = root.path().join(name);
     fs::write(&path, list_package("neutral.list.task", fact_key)).expect("write the package");
     path
 }
 
-fn start(root: &TempDir, devices: &[(&str, &Device)]) -> RuntimeHost {
+pub(super) fn start(root: &TempDir, devices: &[(&str, &Device)]) -> RuntimeHost {
+    start_reading_with(root, devices, Arc::new(CardNames))
+}
+
+// Workflow #482 K1-L: the host of `start`, its cards' names read by `names`.
+pub(super) fn start_reading_with(
+    root: &TempDir,
+    devices: &[(&str, &Device)],
+    names: Arc<dyn VisionProvider>,
+) -> RuntimeHost {
     let provider = FakeProvider::from_entries(devices.iter().map(|(alias, device)| {
         (
             (*alias).to_owned(),
@@ -377,12 +386,16 @@ fn start(root: &TempDir, devices: &[(&str, &Device)]) -> RuntimeHost {
             Arc::clone(&device.state),
         )
     }))
-    .with_vision_provider(Arc::new(CardNames));
+    .with_vision_provider(names);
     RuntimeHost::start(config(root), Arc::new(provider)).expect("runtime host")
 }
 
 // One manual run of `package` on `alias`; its receipt and correlation.
-fn run(host: &RuntimeHost, alias: &str, package: &Path) -> (RuntimeReceipt, CorrelationId) {
+pub(super) fn run(
+    host: &RuntimeHost,
+    alias: &str,
+    package: &Path,
+) -> (RuntimeReceipt, CorrelationId) {
     let mut client = TestClient::connect(host);
     client.set_receipt_read_timeout();
     let correlation = client.ids.mint_correlation_id().expect("correlation");
@@ -398,7 +411,7 @@ fn run(host: &RuntimeHost, alias: &str, package: &Path) -> (RuntimeReceipt, Corr
     (client.send(&request), correlation_id)
 }
 
-fn completed(host: &RuntimeHost, receipt: &RuntimeReceipt) {
+pub(super) fn completed(host: &RuntimeHost, receipt: &RuntimeReceipt) {
     assert_eq!(
         receipt.state(),
         RuntimeReceiptState::Completed,
@@ -408,8 +421,35 @@ fn completed(host: &RuntimeHost, receipt: &RuntimeReceipt) {
     );
 }
 
+// READ-LOUD: the run of `read_members` failed because its list of `fact_key` gave no reading,
+// `contained_task_list_reading_unresolved` with the step's id, the key, `problem`, `count` and the
+// stage `read_list`.
+fn list_unresolved(receipt: &RuntimeReceipt, fact_key: &str, problem: &str, count: u32) {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{problem}: {:?}",
+        receipt.outcome()
+    );
+    let outcome = receipt.outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        "contained_task_list_reading_unresolved",
+        "{problem}: {outcome:?}"
+    );
+    for (key, value) in [
+        ("reading_id", serde_json::json!("read_members")),
+        ("fact_key", serde_json::json!(fact_key)),
+        ("reading_problem", serde_json::json!(problem)),
+        ("count", serde_json::json!(count)),
+        ("stage", serde_json::json!("read_list")),
+    ] {
+        assert_eq!(outcome.value(key), Some(&value), "{problem}: {key}");
+    }
+}
+
 // Every `fact.published` record of `key`, in ledger order.
-fn publications(host: &RuntimeHost, key: &str) -> Vec<FactRecord> {
+pub(super) fn publications(host: &RuntimeHost, key: &str) -> Vec<FactRecord> {
     let mut events = host
         .query_persisted_events_for_test(EventQuery {
             event_type: Some(EventType::FactPublished),
@@ -786,11 +826,13 @@ fn list_reading_empty_list_is_known() {
 }
 
 // S168-4 test 3, the host: after a run published the list, a run whose list shows a card whose
-// name reads as nothing, and a run whose list shows two cards that read `member-00`, each succeed
-// and publish nothing: the key's record from before stays byte for byte, and each writes one
-// warning row of the task diagnostic, `contained_task_resource_reading_unresolved` with the
-// step's id, the key, `list_position_unread` or `list_duplicate_key` and the count 1, an error row
-// of the post-admission phase without a target.
+// name reads as nothing, and a run whose list shows two cards that read `member-00`, each publish
+// nothing: the key's record from before stays byte for byte, and each writes one warning row of
+// the task diagnostic, `contained_task_resource_reading_unresolved` with the step's id, the key,
+// `list_position_unread` or `list_duplicate_key` and the count 1, an error row of the
+// post-admission phase without a target. READ-LOUD: each run then fails with
+// `contained_task_list_reading_unresolved` (the same values, stage `read_list`), where it
+// succeeded before.
 #[test]
 fn list_reading_miss_publishes_nothing() {
     let root = TempDir::new().expect("tempdir");
@@ -812,7 +854,7 @@ fn list_reading_miss_publishes_nothing() {
     ] {
         device.shows(vec![screen, detail()]);
         let (receipt, correlation_id) = run(&host, ALIAS, &package);
-        completed(&host, &receipt);
+        list_unresolved(&receipt, LIST_KEY, problem, 1);
         assert_eq!(
             record(&host, ALIAS, LIST_KEY).as_ref(),
             Some(&before),
@@ -1223,10 +1265,12 @@ fn list_reading_full_store_refused() {
 // lowers, for its own key only, the bound the host measures a list's record against, so the fake
 // device's six rows meet it (`set_list_observation_bytes_for_test`; the 512 KiB itself is
 // `gate_428_s168_lb1a::lb1a_a_list_is_measured_against_the_observation_bytes`). After a run
-// published the list, a run whose list is over the bound succeeds and publishes nothing: the key's
-// record from before stays byte for byte, and the step writes one warning row,
+// published the list, a run whose list is over the bound publishes nothing: the key's record from
+// before stays byte for byte, and the step writes one warning row,
 // `contained_task_resource_reading_unresolved` with the step's id, the key,
 // `list_bytes_exceeded` and `count` 6, the rows read, an error row of the post-admission phase.
+// READ-LOUD: the run then fails with `contained_task_list_reading_unresolved` (the same values,
+// stage `read_list`), where it succeeded before.
 #[test]
 fn list_reading_over_observation_bytes_is_a_miss() {
     const BYTES_KEY: &str = "inventory.list.example_kind_e";
@@ -1242,7 +1286,7 @@ fn list_reading_over_observation_bytes_is_a_miss() {
     crate::host::set_list_observation_bytes_for_test(BYTES_KEY, 64);
     device.shows(vec![list(0..6), detail()]);
     let (receipt, correlation_id) = run(&host, ALIAS, &package);
-    completed(&host, &receipt);
+    list_unresolved(&receipt, BYTES_KEY, "list_bytes_exceeded", 6);
     assert_eq!(
         record(&host, ALIAS, BYTES_KEY).as_ref(),
         Some(&before),

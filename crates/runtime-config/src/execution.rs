@@ -24,6 +24,30 @@
 //!   (`instance.<instance id>.execution.loading.mode`; an instance that names none takes the
 //!   section's).
 //!
+//! - `template_allowance_milli` (#479 TPL-ALLOW, `contracts/runtime-config.md`, "Template
+//!   allowance"): per instance only (`instance.<instance id>.execution.template_allowance_milli`,
+//!   in the entry's `execution` member), the instance's template score allowance in thousandths,
+//!   integer 0 to 80; no default row: an instance that names none, or whose instruction is
+//!   cleared, has none (0). Settable: the host reads it when it prepares a package for the
+//!   instance, so an instruction takes effect at the instance's next run and next observation.
+//!
+//! - `template_variants` (Workflow #392 DA-V, `contracts/runtime-config.md`, "Template
+//!   variants"): per instance only (`instance.<instance id>.execution.template_variants`, in the
+//!   entry's `execution` member), the instance's template variants in order, a list of 1 to 4
+//!   variant names, none twice; no default row: an instance that names none, or whose instruction
+//!   is cleared, has none. Settable: the host reads it when it prepares a package for the
+//!   instance, as the allowance.
+//!
+//! - `smoothed_retry.enabled` (Workflow #392 RM-1, `contracts/runtime-config.md`, "A second
+//!   comparison on a resampled frame"; `actingd-config` revision 48): whether a template of a
+//!   `ccoeff_normed` package that did not reach its bar on a frame the display adapter's frame gate
+//!   resampled is compared once more, both sides smoothed; boolean, default `false` from the
+//!   defaults file (fix round 1, the coordinator's ruling of 12-06, item 20: the second comparison
+//!   also lifts templates that differ only in a detail, so it is turned on once saved frames have
+//!   been checked offline), settable, no per-instance form. The host reads it whenever it prepares
+//!   a package or an observation, so an instruction takes effect at the next one; `false` judges
+//!   every frame as before.
+//!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes
 //! effect at the next run, the back-off, the still limit and the loading mode at the next step.
@@ -36,7 +60,7 @@ use crate::effective::ConfigFailure;
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType, instance_key,
 };
-use actingcommand_contract::FactScalar;
+use actingcommand_contract::{FactScalar, MAX_INSTANCE_TEMPLATE_VARIANTS, template_variant_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -56,6 +80,20 @@ pub const CAPTURE_STILL_LIMIT_MS: &str = "execution.capture.still_limit_ms";
 pub const LOADING_MODE: &str = "execution.loading.mode";
 /// The values of [`LOADING_MODE`].
 pub const LOADING_MODE_TOKENS: &[&str] = &["off", "shadow", "on"];
+/// #479 TPL-ALLOW: an instance's template score allowance, in thousandths, its entry's
+/// `execution.template_allowance_milli` (`instance.<instance id>.execution.template_allowance_milli`).
+/// Per instance only: no section key holds one for every instance.
+pub const TEMPLATE_ALLOWANCE_MILLI: &str = "execution.template_allowance_milli";
+/// #479 TPL-ALLOW: the bounds of the allowance, in thousandths. Schema, and the only place a
+/// bound of it is written: 0 (none) to 80, eight points of a normalized score.
+pub const TEMPLATE_ALLOWANCE_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 80 };
+/// Workflow #392 DA-V: an instance's template variants, in order, its entry's
+/// `execution.template_variants` (`instance.<instance id>.execution.template_variants`). Per
+/// instance only: no section key holds them for every instance.
+pub const TEMPLATE_VARIANTS: &str = "execution.template_variants";
+/// Workflow #392 RM-1: whether a template that did not reach its bar on a frame the frame gate
+/// resampled is compared once more, both sides smoothed. Host-wide only.
+pub const SMOOTHED_RETRY_ENABLED: &str = "execution.smoothed_retry.enabled";
 
 /// The bounds of `capture.max_interval_ms`. Schema: at least the 5 000 ms every package was held
 /// to before PERF-B1, so no configuration refuses a package that was admitted before; at most the
@@ -104,6 +142,20 @@ pub struct ExecutionFile {
     // LOAD-3 (register §1.260): within `actingd-config` revision 24, no second step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loading: Option<LoadingFile>,
+    // Workflow #392 RM-1. Interface anchor `actingd-config` revision 48
+    // (contracts/component-interfaces.md): a Runtime before it refuses a file that names the
+    // member, because the section denies unknown members; a file that does not name it keeps its
+    // revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smoothed_retry: Option<SmoothedRetryFile>,
+}
+
+/// Workflow #392 RM-1: the `execution.smoothed_retry` member of the section.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmoothedRetryFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enabled: Option<Value>,
 }
 
 /// LOAD-3: the `execution.loading` member of the section and of an instance's `execution` member.
@@ -150,6 +202,18 @@ pub struct InstanceExecutionFile {
     // LOAD-3 (register §1.260): the instance's own loading mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loading: Option<LoadingFile>,
+    // #479 TPL-ALLOW: the instance's template score allowance, in thousandths. Interface anchor
+    // `actingd-config` revision 40 (contracts/component-interfaces.md): a Runtime before it refuses
+    // an entry that names it, because the member denies unknown members; an entry that does not
+    // keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_allowance_milli: Option<Value>,
+    // Workflow #392 DA-V: the instance's template variants, in order. Interface anchor
+    // `actingd-config` revision 47 (contracts/component-interfaces.md): a Runtime before it refuses
+    // an entry that names it, because the member denies unknown members; an entry that does not
+    // keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_variants: Option<Value>,
 }
 
 /// STILL-1: the `execution.capture` member of an `instances[]` entry.
@@ -212,7 +276,33 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "LOAD-3",
         since: "0.12.37",
     },
+    // Workflow #392 RM-1: read whenever the host prepares a package or an observation, so an
+    // instruction takes effect at the next one.
+    KeyRow {
+        name: KeyName::Exact(SMOOTHED_RETRY_ENABLED),
+        file_path: FilePath::Key,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "#392 RM-1",
+        since: "0.12.141",
+    },
 ];
+
+/// Workflow #392 RM-1: `smoothed_retry.enabled` in effect; `config_value_invalid` (`wrong_type`)
+/// when it is no boolean.
+pub(crate) fn smoothed_retry_enabled(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<bool, ConfigFailure> {
+    match value(SMOOTHED_RETRY_ENABLED) {
+        Some(FactScalar::Boolean(enabled)) => Ok(enabled),
+        _ => Err(ConfigFailure::invalid_value(
+            SMOOTHED_RETRY_ENABLED,
+            ConfigValueProblem::WrongType,
+        )),
+    }
+}
 
 /// LOAD-3: the instance's own loading mode, named as the section-level key it overrides. No
 /// default: an instance that names none reads the section's and reports no row of its own.
@@ -296,6 +386,103 @@ pub(crate) const INSTANCE_STILL_LIMIT_ROW: KeyRow = KeyRow {
     reader: "STILL-1",
     since: "0.12.37",
 };
+
+/// #479 TPL-ALLOW: the instance's template score allowance. No default: an instance whose entry
+/// names none and that no instruction sets reports no row and has none; settable (Workflow #429
+/// R-1: an instruction sets it over no base), read when the host prepares a package for the
+/// instance.
+pub(crate) const INSTANCE_TEMPLATE_ALLOWANCE_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(TEMPLATE_ALLOWANCE_MILLI),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::Integer,
+    range: TEMPLATE_ALLOWANCE_RANGE,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#479 TPL-ALLOW",
+    since: "0.12.116",
+};
+
+/// #479 TPL-ALLOW: the template allowance in effect for the instance whose registry id is
+/// `instance_id`, in thousandths: its own `instance.<instance_id>.execution.template_allowance_milli`,
+/// within [`TEMPLATE_ALLOWANCE_RANGE`]; 0 when the configuration carries none. Another type or a
+/// value outside the range is `config_value_invalid` for the key.
+pub(crate) fn instance_template_allowance_milli(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<u32, ConfigFailure> {
+    let key = instance_key(instance_id, TEMPLATE_ALLOWANCE_MILLI);
+    let invalid = |problem| {
+        ConfigFailure::invalid_value(key.clone(), problem).with_range(TEMPLATE_ALLOWANCE_RANGE)
+    };
+    let number = match value(&key) {
+        None => return Ok(0),
+        Some(FactScalar::Integer(number)) => number,
+        Some(_) => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let within = match TEMPLATE_ALLOWANCE_RANGE {
+        KeyRange::Integer { min, max } => (min..=max).contains(&number),
+        KeyRange::Any | KeyRange::Tokens(_) => true,
+    };
+    if !within {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    u32::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
+}
+
+/// Workflow #392 DA-V: the instance's template variants. No default: an instance whose entry names
+/// none and that no instruction sets reports no row and has none; settable (an instruction sets
+/// them over no base), read when the host prepares a package for the instance.
+pub(crate) const INSTANCE_TEMPLATE_VARIANTS_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(TEMPLATE_VARIANTS),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::List,
+    range: KeyRange::Any,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#392 DA-V",
+    since: "0.12.138",
+};
+
+/// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the template variants
+/// in effect for the instance whose registry id is `instance_id`, in order: its own
+/// `instance.<instance_id>.execution.template_variants`, 1 to [`MAX_INSTANCE_TEMPLATE_VARIANTS`]
+/// names, each a variant name (`template_variant_name`) and none twice; none (empty) when the
+/// configuration carries none. A value that is no list, or an item that is no string, is
+/// `config_value_invalid` (`wrong_type`) for the key; an empty list, more than
+/// [`MAX_INSTANCE_TEMPLATE_VARIANTS`] names or a name that breaks the rule `out_of_range`; a name
+/// written twice `duplicate_id`.
+pub(crate) fn instance_template_variants(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<Vec<String>, ConfigFailure> {
+    let key = instance_key(instance_id, TEMPLATE_VARIANTS);
+    let invalid = |problem| ConfigFailure::invalid_value(key.clone(), problem);
+    let text = match value(&key) {
+        None => return Ok(Vec::new()),
+        Some(FactScalar::String(text)) => text,
+        Some(_) => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else {
+        return Err(invalid(ConfigValueProblem::WrongType));
+    };
+    if items.is_empty() || items.len() > MAX_INSTANCE_TEMPLATE_VARIANTS {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::String(name) = item else {
+            return Err(invalid(ConfigValueProblem::WrongType));
+        };
+        if !template_variant_name(&name) {
+            return Err(invalid(ConfigValueProblem::OutOfRange));
+        }
+        if names.contains(&name) {
+            return Err(invalid(ConfigValueProblem::DuplicateId));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
 
 /// The `execution.capture` keys in effect: the kernel's capture cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

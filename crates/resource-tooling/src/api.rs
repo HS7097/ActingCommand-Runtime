@@ -52,6 +52,12 @@ pub struct StandardPackRootFiles {
     /// the bundle's root, then laid beside `bundle.json` byte for byte; a refused file refuses the
     /// bundle. Without it nothing of the output changes.
     pub goals: Option<PathBuf>,
+    /// Workflow #455 RR1 (`--goal-tables`): the game's rules for raising, `goal-tables.json`
+    /// (contracts/standard-pack-goal-tables.md), whose tables a `records` entry of `goals.json`
+    /// names: read after the composition and its pools held to the bundle's root, then laid
+    /// beside `bundle.json` byte for byte; a refused file refuses the bundle. Without it nothing
+    /// of the output changes.
+    pub goal_tables: Option<PathBuf>,
 }
 
 /// Workflow #407 LOAD-1: `actinglab package loading --root-file <loading.json> --packs-root
@@ -143,9 +149,13 @@ pub struct StandardPackCheckResponse {
     /// judged rule that declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch`
     /// per rule whose maintenance declaration disagrees with its tier. Workflow #463 V1: then one
     /// `standard_pack_root_invalid` per problem of the root check of the packages' variables,
-    /// naming the package's `control.json`. Workflow #455 G-R1: last, with `goals.json`, one
+    /// naming the package's `control.json`. Workflow #455 G-R1: then, with `goals.json`, one
     /// `standard_pack_root_invalid` per problem of a refused file, in file order; the root is
-    /// checked as without the file.
+    /// checked as without the file. Workflow #477 PC-1: last, with `pack-catalog.json`, one
+    /// `standard_pack_catalog_display_invalid` per display defect and one
+    /// `standard_pack_catalog_schedule_differs` per difference between its business part and the
+    /// rules of `schedule.json`; then one `standard_pack_ui_retired` when the root still holds
+    /// `ui.json`.
     pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
     /// SS-2b (register §1.225): with `schedule.json`, how many of the game's judged rules (their
     /// package is not maintenance-role and, SS-2c, they do not declare themselves maintenance)
@@ -187,6 +197,164 @@ pub struct StandardPackCheckResponse {
     /// `models`, so that a root without variables answers byte for byte as before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variable_provenance: Option<actingcommand_contract::VariableOrigins>,
+    /// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): what the check says of the
+    /// root's `pack-catalog.json` beside its warnings, the last member: always present.
+    pub catalog: StandardPackCatalogReport,
+}
+
+/// Workflow #477 PC-1: `standard-pack check`'s note on a game root's `pack-catalog.json`. A root
+/// without the file is no defect (its declaration is written over time), nor is a package the
+/// file lists no entry for: each is a note, an information outcome, not a warning.
+#[derive(Debug, Clone, Serialize)]
+pub struct StandardPackCatalogReport {
+    /// `standard_pack_catalog_absent` (`game`, `path`) for a root without the file;
+    /// `standard_pack_catalog_coverage` (`game`, `path`, `count` the packages without an entry)
+    /// for one whose file reads.
+    pub note: actingcommand_contract::outcome::Outcome,
+    /// With the file: the packages of `bundle.json` it lists no entry for, in the registry's
+    /// order; absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlisted: Option<Vec<String>>,
+}
+
+impl StandardPackCatalogReport {
+    /// The note of a game root of `game` without the file `path`.
+    pub(crate) fn absent(game: &str, path: &std::path::Path) -> Self {
+        Self {
+            note: actingcommand_contract::outcome::Outcome::new(
+                actingcommand_contract::codes::SharedCode::StandardPackCatalogAbsent,
+            )
+            .game(game)
+            .path(path),
+            unlisted: None,
+        }
+    }
+}
+
+/// Workflow #477 PC-1 (contracts/pack-catalog.md, "Who writes it"): `actinglab standard-pack
+/// catalog --root <root> [--plan]`; Workflow #477 PC-2: `[--refresh <package_id>]...
+/// [--displays <file>]`.
+#[derive(Debug, Clone)]
+pub struct StandardPackCatalogRequest {
+    /// Fix round 1: a resource repository's checkout (`applications.json` and `packs/`, no
+    /// `bundle.json`; its game from `applications.json`, its registry made by the build's
+    /// `package_bundle`), or a built game root (`bundle.json`, its directory named as its game);
+    /// never one inside an installation.
+    pub root: PathBuf,
+    /// `--plan`: write nothing, answer the document the line would write.
+    pub plan: bool,
+    /// Workflow #477 PC-2 (register §1.462): `--refresh <package_id>`, repeatable: the packages
+    /// whose entry's business part is computed again from their rules, its display and its place
+    /// kept; empty: none, and the line is PC-1's.
+    pub refresh: Vec<String>,
+    /// Workflow #477 PC-2: `--displays <file>`, an absolute path: a display file
+    /// (`{schema_version, groups?, packs: [{package_id, title, summary, group?, risk?}]}`, fix
+    /// round 1: `actingcommand.pack-catalog-displays.v1`) whose entries replace the named entries'
+    /// displays whole, their business part untouched, and whose groups the catalog's `groups` gain
+    /// when they do not hold them.
+    pub displays: Option<PathBuf>,
+    /// Workflow #477 CV-1 (register §1.507): `--values <file>`, an absolute path: a values file
+    /// (`{schema_version: actingcommand.pack-catalog-values.v1, packs: [{package_id, rule_id?,
+    /// value?, limited?, realization?}]}`) whose items replace the named parts' value and marks
+    /// whole, the entry point of the model's export; it needs a catalog of version 2.
+    pub values: Option<PathBuf>,
+    /// CV-1: `--schema-version 2`: the line writes version 2, converting a file of version 1 (each
+    /// entry's business part then its rules'); without it a file keeps its version and a new one is
+    /// of version 1.
+    pub version_2: bool,
+}
+
+/// Workflow #477 PC-1: the answer of `standard-pack catalog`.
+#[derive(Debug, Clone, Serialize)]
+pub struct StandardPackCatalogResponse {
+    /// `planned` (`--plan`), `written` or `unchanged` (the file holds the bytes already).
+    pub status: String,
+    pub root: String,
+    pub game: String,
+    /// The file written, or that would be.
+    pub path: String,
+    /// Whether the bytes the writer makes differ from the file's (true when there is none).
+    pub changed: bool,
+    /// The packages given a new entry, in the registry's order.
+    pub added: Vec<String>,
+    /// The packages whose entry was there and is kept in its place, in the file's order: as
+    /// written, but (PC-2) the business part of one `refreshed` names and the display of one
+    /// `display_written` names.
+    pub kept: Vec<String>,
+    /// The entries of packages `bundle.json` no longer registers, left out.
+    pub removed: Vec<String>,
+    /// The pools of kept entries `schedule.json` no longer declares, left out.
+    pub dropped: Vec<actingcommand_contract::CatalogDropped>,
+    /// Every difference between the written entries and the rules of `schedule.json` (the business
+    /// part of an entry no `refresh` names is never overwritten); each is also a warning.
+    pub differences: Vec<actingcommand_contract::CatalogScheduleDifference>,
+    /// The new entries whose display came from the leftover `ui.json`.
+    pub display_from_ui: Vec<String>,
+    /// Workflow #477 PC-2: with `--refresh`, each package it names, in the order named:
+    /// `{package_id, state (replaced, agrees or added), before?, after}`, its entry's business part
+    /// before (absent for a package that had no entry) and after. Absent without `--refresh`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refreshed: Option<Vec<actingcommand_contract::CatalogRefreshed>>,
+    /// Workflow #477 PC-2: with `--displays`, the packages whose display the file replaced, in its
+    /// order. Absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_written: Option<Vec<String>>,
+    /// Workflow #477 PC-2 fix round 1: with `--displays`, the ids of the groups the file added to
+    /// the catalog's `groups`, in its order (empty when it adds none). Absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups_added: Option<Vec<String>>,
+    /// Workflow #477 CV-1: with `--schema-version 2`, the entries of a version 1 file the line
+    /// converted, in its order (empty when the file was of version 2 already or there was none).
+    /// Absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub converted: Option<Vec<String>>,
+    /// CV-1: with `--values`, the parts whose value and marks the file replaced, each
+    /// `{package_id, rule_id?}`, in its order. Absent without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values_written: Option<Vec<actingcommand_contract::CatalogPartAddress>>,
+    /// With `--plan`: the document the line would write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<Value>,
+    /// One `standard_pack_catalog_display_invalid` per display defect of the written document,
+    /// (fix round 1) one `standard_pack_catalog_left_out` per entry of `removed` and per pool of
+    /// `dropped`, in the existing file's order, one `standard_pack_catalog_schedule_differs` per
+    /// difference, and `standard_pack_ui_retired` when the root still holds `ui.json`.
+    pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
+}
+
+/// Workflow #477 CV-2 (register §1.508; contracts/pack-catalog.md, "Who writes it"): `actinglab
+/// standard-pack catalog --cut --root <root> [--plan]`, the cut-over of a root to its version 2
+/// `pack-catalog.json`: its `schedule.json` switched (`catalog_business` in `requires`, the rules'
+/// business members taken off) only when the root composes byte for byte the same after as
+/// before.
+#[derive(Debug, Clone)]
+pub struct StandardPackCatalogCutRequest {
+    /// As [`StandardPackCatalogRequest::root`]: a resource repository's checkout or a built game
+    /// root, never one inside an installation.
+    pub root: PathBuf,
+    /// `--plan`: write nothing, answer the `schedule.json` the line would write.
+    pub plan: bool,
+}
+
+/// Workflow #477 CV-2: the answer of `standard-pack catalog --cut`.
+#[derive(Debug, Clone, Serialize)]
+pub struct StandardPackCatalogCutResponse {
+    /// `planned` (`--plan`), `written`, or `unchanged`: the root's `schedule.json` names
+    /// `catalog_business` already, its cut-over done.
+    pub status: String,
+    pub root: String,
+    pub game: String,
+    /// The `schedule.json` switched, or that would be.
+    pub path: String,
+    /// The rules digest the root composes to before and after the cut (the two are equal); absent
+    /// for a root cut over already, which is not composed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_digest: Option<String>,
+    /// The rules switched: every rule of the file, in its order; empty for a root cut over already.
+    pub rules: Vec<String>,
+    /// With `--plan`: the `schedule.json` the line would write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<Value>,
 }
 
 /// Workflow #453 S8: one model a game root's packs need, as `standard-pack check` answers it.

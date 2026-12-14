@@ -285,7 +285,6 @@ fn lean_scale_start_child() {
         "policy_outcomes_ms": recovery.policy_outcomes_ms,
         "approvals_ms": recovery.approvals_ms,
         "runtime_state_ms": recovery.runtime_state_ms,
-        "agent_dispatcher_ms": recovery.agent_dispatcher_ms,
         "recovery_ms": recovery.recovery_ms,
         "writer_commands": writer.commands,
         "writer_longest_ms": writer_longest_ms,
@@ -719,8 +718,8 @@ fn number(value: &Value) -> String {
 fn markdown(cases: &[Value], targets: &[Target]) -> String {
     let mut text = String::from(
         "## LN-1 scale harness (LN-8 gates model §7.1 A1 to A3)\n\n\
-         | records | start | launch to ready ms | start ms | ledger open ms (meta / tail / index / import) | tail records | recovery ms | fact store ms | monitor ms | policy host ms | runtime state ms | agent ms | whole-ledger queries | largest read events | private MiB at ready | private MiB settled | peak private MiB | peak working set MiB |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         | records | start | launch to ready ms | start ms | ledger open ms (meta / tail / index / import) | tail records | recovery ms | fact store ms | monitor ms | policy host ms | runtime state ms | whole-ledger queries | largest read events | private MiB at ready | private MiB settled | peak private MiB | peak working set MiB |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for case in cases {
         for start in STARTS {
@@ -728,7 +727,7 @@ fn markdown(cases: &[Value], targets: &[Target]) -> String {
             let recovery = &report["startup_recovery"];
             let open = &report["ledger_open"];
             text.push_str(&format!(
-                "| {} | {start} | {} | {} | {} ({} / {} / {} / {}) | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {start} | {} | {} | {} ({} / {} / {} / {}) | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 number(&case["records"]),
                 number(&report["launch_to_ready_ms"]),
                 number(&report["start_ms"]),
@@ -743,7 +742,6 @@ fn markdown(cases: &[Value], targets: &[Target]) -> String {
                 number(&recovery["monitor_registry_ms"]),
                 number(&recovery["policy_host_ms"]),
                 number(&recovery["runtime_state_ms"]),
-                number(&recovery["agent_dispatcher_ms"]),
                 number(&recovery["writer_whole_ledger_queries"]),
                 number(&recovery["writer_largest_read_events"]),
                 mib(&report["memory_at_ready"]["private_bytes"]),

@@ -8,13 +8,13 @@ use crate::{
     ContainedTaskCode, ContainedTaskGuardOutcome, ContainedTaskRunError, ContainedTaskRunOptions,
     ContainedTaskRuntime, ContainedTaskTrace, InputFrameContext, ObservedFrame,
     PreparedContainedTask, ResourceReadingProblem, RunParameters, SelectionState,
-    SelectionStateRequest, TouchSampling,
+    SelectionStateRequest, StepKey, TouchSampling,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Detail, Outcome, StateProblem};
 use actingcommand_contract::{
-    InputAction, InputSamplingEvidence, InstanceFactContext, InstanceFactSnapshot, OcrFieldPrivacy,
-    OcrFieldsReport,
+    InputAction, InputFrameReference, InputSamplingEvidence, InstanceFactContext,
+    InstanceFactSnapshot, OcrFieldPrivacy, OcrFieldsReport, OfflineFrameIssuer,
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::Sha256Hash;
@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
+use std::time::{Duration, Instant};
 
 const FIXTURE_EXHAUSTED_CODE: Code = ExecutionKernelCode::OfflineFixtureExhausted.code();
 /// The instance an offline select step's empty fact snapshot names.
@@ -30,7 +31,10 @@ const OFFLINE_INSTANCE: &str = "offline.simulation";
 /// The empty fact snapshot of an offline select step. An offline run has no ledger; the
 /// snapshot names the first position, and its record is never appended anywhere.
 const OFFLINE_SNAPSHOT_ID: &str = "snapshot:offline:empty";
-const OFFLINE_SNAPSHOT_POSITION: u64 = 1;
+/// The ledger position an offline fact snapshot names: the empty snapshot's, and (the coordinator's
+/// rulings of 12-08, A1) the one `actinglab replay --facts` gives the snapshot it builds from a
+/// saved instance answer, whose view names none.
+pub const OFFLINE_SNAPSHOT_POSITION: u64 = 1;
 /// Workflow #406 T4: the domain of an offline action seed ([`offline_action_seed`]).
 const OFFLINE_ACTION_SEED_DOMAIN: &[u8] = b"ActingCommand offline action seed v1\0";
 
@@ -105,6 +109,14 @@ pub enum OfflineDecision {
         /// a click that draws no box point (a `point` click, a path drag).
         #[serde(skip_serializing_if = "Option::is_none")]
         sampling: Option<InputSamplingEvidence>,
+        guard: ContainedTaskGuardOutcome,
+    },
+    /// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Tools"): the first effect is a
+    /// `linear_steps` key step's: the operation, the key of the vocabulary it presses and the guard
+    /// outcome it would press it under.
+    WouldPressKey {
+        operation_label: String,
+        key: StepKey,
         guard: ContainedTaskGuardOutcome,
     },
     WouldComplete {
@@ -238,6 +250,7 @@ pub fn simulate_contained_task(
         None,
         OfflineDraw::default(),
         RunTables::default(),
+        task.default_run_values(),
     )
 }
 
@@ -255,6 +268,7 @@ pub fn simulate_contained_task_at(
         Some(now_unix_ms),
         OfflineDraw::default(),
         RunTables::default(),
+        task.default_run_values(),
     )
 }
 
@@ -267,20 +281,32 @@ pub fn simulate_contained_task_drawn(
     now_unix_ms: Option<u64>,
     draw: OfflineDraw,
 ) -> Result<OfflineSimulationResult, OfflineSimulationError> {
-    simulate(task, frames, now_unix_ms, draw, RunTables::default())
+    simulate(
+        task,
+        frames,
+        now_unix_ms,
+        draw,
+        RunTables::default(),
+        task.default_run_values(),
+    )
 }
 
 /// Workflow #357 DB-2 (TB7): [`simulate_contained_task_drawn`] whose select steps read the shared
 /// tables `tables`, bound from the dry run's root. Without them a document that declares a table
-/// fails `selection_evaluation_failed`.
+/// fails `selection_evaluation_failed`. Workflow #455 TK-1 (register §1.532): the run reads
+/// `parameters` (its package's parameters and variables, the defaults with each value the dry
+/// run is given, [`PreparedContainedTask::given_variable_values`]); a run that holds no value of
+/// a variable only a rule gives is refused before any input
+/// ([`PreparedContainedTask::refuse_missing_variable`]).
 pub fn simulate_contained_task_with_tables(
     task: &PreparedContainedTask,
     frames: Vec<Frame>,
     now_unix_ms: Option<u64>,
     draw: OfflineDraw,
     tables: RunTables,
+    parameters: RunParameters,
 ) -> Result<OfflineSimulationResult, OfflineSimulationError> {
-    simulate(task, frames, now_unix_ms, draw, tables)
+    simulate(task, frames, now_unix_ms, draw, tables, parameters)
 }
 
 fn simulate(
@@ -289,17 +315,27 @@ fn simulate(
     now_unix_ms: Option<u64>,
     draw: OfflineDraw,
     tables: RunTables,
+    parameters: RunParameters,
 ) -> Result<OfflineSimulationResult, OfflineSimulationError> {
+    // Workflow #455 TK-1: a run without a value of a variable only a rule gives is refused before
+    // any input; it has no default to read.
+    let missing = task.refuse_missing_variable(&parameters).err();
     let mut runtime = OfflineRuntime::new(
         frames,
         now_unix_ms,
         task.has_select_steps(),
-        // Workflow #463 V2: with every variable at its declared default.
-        task.default_run_values(),
+        // Workflow #463 V2: with every variable at its declared default, unless the caller gave
+        // it a value (Workflow #455 TK-1).
+        parameters,
         draw,
     );
     runtime.tables = tables;
-    let decision = if runtime.frames.is_empty() {
+    let decision = if let Some(error) = missing {
+        OfflineDecision::Refused {
+            code: error.code(),
+            detail: error.detail().map(str::to_string),
+        }
+    } else if runtime.frames.is_empty() {
         OfflineDecision::Refused {
             code: SharedCode::OfflineFixtureMissing.code().into(),
             detail: None,
@@ -327,11 +363,19 @@ fn simulate(
             ) => runtime
                 .planned
                 .take()
-                .map(|planned| OfflineDecision::WouldClick {
-                    operation_label: planned.operation_label,
-                    action: planned.action,
-                    sampling: planned.sampling,
-                    guard: planned.guard,
+                .map(|planned| match StepKey::of_action(&planned.action) {
+                    // Workflow #463 KP-1: a key step's press is reported as one.
+                    Some(key) => OfflineDecision::WouldPressKey {
+                        operation_label: planned.operation_label,
+                        key,
+                        guard: planned.guard,
+                    },
+                    None => OfflineDecision::WouldClick {
+                        operation_label: planned.operation_label,
+                        action: planned.action,
+                        sampling: planned.sampling,
+                        guard: planned.guard,
+                    },
                 })
                 .ok_or_else(|| {
                     OfflineSimulationError::new(
@@ -450,6 +494,66 @@ struct PlannedEffect {
     guard: ContainedTaskGuardOutcome,
 }
 
+/// REPLAY-BIND (`contracts/selection-graph.md`, "Offline"): the input frames an offline run binds
+/// itself, as a Runtime binds a frame it committed, so that a record naming its frames (a select
+/// over a scan: each viewport and the confirmation frame) can be written. Each capture takes the
+/// next identity of the run's own [`OfflineFrameIssuer`]: the `n`-th capture, the run's
+/// `capture_count` or `frames_read` once it counts it, is the `n`-th offline identity. Only a frame
+/// this run captured is answered as committed, never another, and none has a device geometry.
+#[derive(Default)]
+struct OfflineFrames {
+    issuer: OfflineFrameIssuer,
+    captured: Vec<InputFrameReference>,
+}
+
+impl OfflineFrames {
+    /// `frame`, the run's latest capture, with its input reference; an identity the issuer cannot
+    /// mint is its code.
+    fn bind(&mut self, frame: Frame) -> Result<ObservedFrame, Code> {
+        let frame_id = self.issuer.mint_frame_id().map_err(|error| error.code())?;
+        let reference = InputFrameReference {
+            frame_id,
+            width: frame.width,
+            height: frame.height,
+        };
+        self.captured.push(reference);
+        let mut observed = ObservedFrame::from(frame);
+        observed.input_reference = Some(reference);
+        Ok(observed)
+    }
+
+    /// The committed context of `reference` when this run captured that frame; `None` for any
+    /// other reference.
+    fn committed(&self, reference: InputFrameReference) -> Option<InputFrameContext> {
+        self.captured
+            .contains(&reference)
+            .then(|| InputFrameContext::offline(reference))
+    }
+}
+
+/// REPLAY-CLOCK (`contracts/selection-graph.md`, "Offline"): the clock of one offline run. Its
+/// frames are saved and its inputs perform nothing, so no wait needs time to pass: a wait passes
+/// at once and adds its length to the run's skipped time, and the run's clock reads the process's
+/// monotonic clock plus that time. Every limit is compared as on a device, the time recognition
+/// really takes and every declared wait in full, and the clock only moves forward.
+#[derive(Debug, Default)]
+struct OfflineClock {
+    /// The length of every wait of the run so far.
+    skipped: Duration,
+}
+
+impl OfflineClock {
+    /// The run's instant now.
+    fn now(&self) -> Instant {
+        Instant::now() + self.skipped
+    }
+
+    /// A wait of `duration`, passed at once.
+    fn skip(&mut self, duration: Duration) {
+        self.skipped = self.skipped.saturating_add(duration);
+    }
+}
+
 struct OfflineRuntime {
     frames: VecDeque<Frame>,
     capture_count: usize,
@@ -471,6 +575,10 @@ struct OfflineRuntime {
     draw: OfflineDraw,
     /// Workflow #357 DB-2: the shared tables bound from the dry run's root.
     tables: RunTables,
+    /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
+    bound: OfflineFrames,
+    /// REPLAY-CLOCK: the run's clock, which no wait sleeps on.
+    clock: OfflineClock,
 }
 
 impl OfflineRuntime {
@@ -494,6 +602,8 @@ impl OfflineRuntime {
             run_parameters,
             draw,
             tables: RunTables::default(),
+            bound: OfflineFrames::default(),
+            clock: OfflineClock::default(),
         }
     }
 }
@@ -536,7 +646,26 @@ impl ContainedTaskRuntime for OfflineRuntime {
             frame
         };
         self.capture_count += 1;
-        Ok(frame.into())
+        // REPLAY-BIND: the `capture_count`-th offline identity, a repeated frame's included.
+        self.bound.bind(frame).map_err(OfflineBoundary::Invariant)
+    }
+
+    /// REPLAY-BIND: the frames this run captured, and no other.
+    fn committed_input_frame(
+        &mut self,
+        reference: InputFrameReference,
+    ) -> Result<Option<InputFrameContext>, Self::Error> {
+        Ok(self.bound.committed(reference))
+    }
+
+    /// REPLAY-CLOCK: the run's own clock ([`OfflineClock`]).
+    fn monotonic_now(&mut self) -> Instant {
+        self.clock.now()
+    }
+
+    /// REPLAY-CLOCK: a wait passes at once and moves the run's clock on by its length.
+    fn pause(&mut self, duration: Duration) {
+        self.clock.skip(duration);
     }
 
     /// Workflow #406 T4: each step's seed from the run's ([`offline_action_seed`]).
@@ -696,7 +825,11 @@ pub struct OfflineReplayStep {
     /// set (more than one page for a multi-destination operation), else its `expect_after`
     /// page; empty when it declares neither.
     pub destinations: Vec<String>,
-    /// A select step's decision record (Workflow #308), the last attempt's.
+    /// A select step's decision record (Workflow #308): the last one the step wrote, of its last
+    /// attempt. EMPTY-CONFIRM: a single-frame end confirmed on a further frame writes that frame's
+    /// record after the end's own, so this is the record of the last frame the step decided on
+    /// (the frame that confirmed the end, or that failed the step), the end's own only where the
+    /// end stood unconfirmed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<Box<actingcommand_contract::TaskSelectionRecord>>,
     /// The inputs the step would have sent, in order.
@@ -722,7 +855,21 @@ pub enum OfflineReplayEnd {
     Refused {
         #[serde(serialize_with = "full_envelope")]
         outcome: Outcome,
+        /// REPLAY-BIND: the kernel's detail text of the failure, as the dry run's refused
+        /// decision carries it; absent when the failure gave none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
+}
+
+impl OfflineReplayEnd {
+    /// REPLAY-BIND: the end of a run that failed with `error`: its outcome and its detail text.
+    fn refused(error: &crate::ContainedTaskError) -> Self {
+        Self::Refused {
+            outcome: error.outcome(),
+            detail: error.detail().map(str::to_owned),
+        }
+    }
 }
 
 /// An outcome in its full interface form: the replay is read by the person or the CI job that
@@ -842,56 +989,55 @@ pub fn replay_contained_task_drawn<I, E>(
 where
     I: Iterator<Item = Result<Frame, E>>,
 {
-    replay_contained_task_with_tables(task, frames, facts, draw, RunTables::default())
+    replay_contained_task_with_tables(
+        task,
+        frames,
+        facts,
+        draw,
+        RunTables::default(),
+        task.default_run_values(),
+    )
 }
 
 /// Workflow #357 DB-2 (TB7): [`replay_contained_task_drawn`] whose select steps read the shared
-/// tables `tables`, bound from the replay's root.
+/// tables `tables`, bound from the replay's root. Workflow #455 TK-1 (register §1.532): the run
+/// reads `parameters` (its package's parameters and variables, the defaults with each value the
+/// replay is given, [`PreparedContainedTask::given_variable_values`]); a run that holds no value
+/// of a variable only a rule gives is refused before its first capture
+/// ([`PreparedContainedTask::refuse_missing_variable`]).
 pub fn replay_contained_task_with_tables<I, E>(
     task: &PreparedContainedTask,
     frames: I,
     facts: OfflineReplayFacts,
     draw: OfflineDraw,
     tables: RunTables,
+    parameters: RunParameters,
 ) -> Result<OfflineReplayResult, OfflineReplayError<E>>
 where
     I: Iterator<Item = Result<Frame, E>>,
 {
-    let mut runtime = ReplayRuntime {
-        tables,
-        task,
-        frames,
-        facts,
-        frames_read: 0,
-        entry: None,
-        recognition: Vec::new(),
-        steps: Vec::new(),
-        pending_action: None,
-        selection_now_unix_ms: None,
-        reading_frames: VecDeque::new(),
-        readings: Vec::new(),
-        fields: None,
-        draw,
+    let missing = task.refuse_missing_variable(&parameters).err();
+    let mut runtime = ReplayRuntime::new(task, frames, facts, draw, tables, parameters);
+    let run = match missing {
+        Some(error) => Err(ContainedTaskRunError::Task(error)),
+        None => task.run(&mut runtime),
     };
-    let end = match task.run(&mut runtime) {
+    let end = match run {
         Ok(outcome) => OfflineReplayEnd::Completed {
             final_page: outcome.final_page,
             executed_steps: outcome.executed_steps,
             scheduling_outcome_key: outcome.selected_scheduling_outcome,
         },
-        Err(ContainedTaskRunError::Task(error)) => OfflineReplayEnd::Refused {
-            outcome: error.outcome(),
-        },
+        Err(ContainedTaskRunError::Task(error)) => OfflineReplayEnd::refused(&error),
         Err(
             ContainedTaskRunError::Boundary(boundary)
             | ContainedTaskRunError::NonfatalOperation(boundary),
         ) => match boundary {
             ReplayBoundary::FramesExhausted => OfflineReplayEnd::Refused {
                 outcome: Outcome::new(FIXTURE_EXHAUSTED_CODE),
+                detail: None,
             },
-            ReplayBoundary::Step(error) => OfflineReplayEnd::Refused {
-                outcome: error.outcome(),
-            },
+            ReplayBoundary::Step(error) => OfflineReplayEnd::refused(&error),
             ReplayBoundary::Frames(error) => return Err(OfflineReplayError::Frames(error)),
             ReplayBoundary::Invariant(code) => {
                 return Err(OfflineReplayError::Invariant(OfflineSimulationError::new(
@@ -948,6 +1094,46 @@ struct ReplayRuntime<'t, I> {
     draw: OfflineDraw,
     /// Workflow #357 DB-2: the shared tables bound from the replay's root.
     tables: RunTables,
+    /// Workflow #455 TK-1: what the replayed run reads as its parameters and variables (Workflow
+    /// #411 B15 R5 and #463 V2: the declared defaults, each value the replay is given replacing
+    /// its default).
+    parameters: RunParameters,
+    /// REPLAY-BIND: the frames the run captured, each bound to its offline identity.
+    bound: OfflineFrames,
+    /// REPLAY-CLOCK: the run's clock, which no wait sleeps on.
+    clock: OfflineClock,
+}
+
+impl<'t, I> ReplayRuntime<'t, I> {
+    /// The replay of `task` over `frames`, before its first capture.
+    fn new(
+        task: &'t PreparedContainedTask,
+        frames: I,
+        facts: OfflineReplayFacts,
+        draw: OfflineDraw,
+        tables: RunTables,
+        parameters: RunParameters,
+    ) -> Self {
+        Self {
+            tables,
+            task,
+            frames,
+            facts,
+            frames_read: 0,
+            entry: None,
+            recognition: Vec::new(),
+            steps: Vec::new(),
+            pending_action: None,
+            selection_now_unix_ms: None,
+            reading_frames: VecDeque::new(),
+            readings: Vec::new(),
+            fields: None,
+            draw,
+            parameters,
+            bound: OfflineFrames::default(),
+            clock: OfflineClock::default(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -991,13 +1177,34 @@ where
             .ok_or(ReplayBoundary::FramesExhausted)?
             .map_err(ReplayBoundary::Frames)?;
         self.frames_read += 1;
-        Ok(frame.into())
+        // REPLAY-BIND: the `frames_read`-th offline identity, the frame's position in the
+        // sequence.
+        self.bound.bind(frame).map_err(ReplayBoundary::Invariant)
+    }
+
+    /// REPLAY-BIND: the frames this run captured, and no other.
+    fn committed_input_frame(
+        &mut self,
+        reference: InputFrameReference,
+    ) -> Result<Option<InputFrameContext>, Self::Error> {
+        Ok(self.bound.committed(reference))
     }
 
     /// A saved sequence holds every sample the recording took, so a multi-frame consensus takes
     /// its samples from it.
     fn sampling_supported(&self) -> bool {
         true
+    }
+
+    /// REPLAY-CLOCK: the run's own clock ([`OfflineClock`]).
+    fn monotonic_now(&mut self) -> Instant {
+        self.clock.now()
+    }
+
+    /// REPLAY-CLOCK: a wait passes at once and moves the run's clock on by its length; the next
+    /// capture takes the frame the recording saw after it.
+    fn pause(&mut self, duration: Duration) {
+        self.clock.skip(duration);
     }
 
     /// Workflow #406 T4: each step's seed from the run's ([`offline_action_seed`]).
@@ -1040,10 +1247,9 @@ where
             } => (snapshot.clone(), *read_at_unix_ms),
         };
         // Workflow #411 B15 R5: a replayed run has no dispatch; it reads the package's declared
-        // parameter defaults (Workflow #463 V2: and its variables' defaults).
-        self.task
-            .default_run_values()
-            .overlay(&mut snapshot, now_unix_ms);
+        // parameter defaults (Workflow #463 V2: and its variables' defaults; Workflow #455 TK-1:
+        // with each value the replay is given in its variable's place).
+        self.parameters.overlay(&mut snapshot, now_unix_ms);
         self.selection_now_unix_ms = Some(now_unix_ms);
         Ok(SelectionState::Snapshot {
             snapshot,
@@ -1412,6 +1618,459 @@ mod tests {
         let no_op = simulate_contained_task(&prepare(&recognize_only), vec![home_frame(true)])
             .expect("no-op simulation");
         assert!(matches!(no_op.decision, OfflineDecision::NoOp { .. }));
+    }
+
+    // REPLAY-BIND test 5 (`contracts/selection-graph.md`, "Offline"): each offline adapter, the
+    // dry run's and the whole replay's, binds every frame it captures to the next offline frame
+    // identity, and answers a frame as committed only for a reference of its own capture: never
+    // for an identity a Runtime's issuer minted, an offline identity it has not captured yet, or
+    // its own identity at another size.
+    #[test]
+    fn replay_bind_an_offline_run_answers_only_the_frames_it_captured() {
+        let task = prepare(&package(PackageOptions::default()));
+        let mut dry_run = OfflineRuntime::new(
+            vec![home_frame(true), home_frame(true)],
+            None,
+            false,
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        answers_only_its_own("the dry run", &mut dry_run);
+        let mut replay = ReplayRuntime::new(
+            &task,
+            vec![home_frame(true), home_frame(true)]
+                .into_iter()
+                .map(Ok::<_, std::convert::Infallible>),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            task.default_run_values(),
+        );
+        answers_only_its_own("the replay", &mut replay);
+    }
+
+    // The two captures of `runtime`, an offline adapter over two 2 x 1 frames, and what it answers
+    // as committed after each.
+    fn answers_only_its_own<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) {
+        let mut offline = OfflineFrameIssuer::default();
+        let first_id = offline.mint_frame_id().expect("the first offline identity");
+        let second_id = offline
+            .mint_frame_id()
+            .expect("the second offline identity");
+        let runtime_ids = actingcommand_contract::IdentifierIssuer::new().expect("an issuer");
+        let first = captured(adapter, runtime);
+        assert_eq!(
+            first,
+            InputFrameReference {
+                frame_id: first_id,
+                width: 2,
+                height: 1
+            },
+            "{adapter}"
+        );
+        assert_eq!(committed(adapter, runtime, first), Some(first), "{adapter}");
+        let others = [
+            InputFrameReference {
+                frame_id: *runtime_ids
+                    .mint_frame_id()
+                    .expect("a Runtime's frame id")
+                    .transport(),
+                ..first
+            },
+            InputFrameReference {
+                frame_id: second_id,
+                ..first
+            },
+            InputFrameReference { width: 4, ..first },
+        ];
+        for other in others {
+            assert_eq!(
+                committed(adapter, runtime, other),
+                None,
+                "{adapter}: {other:?}"
+            );
+        }
+        let second = captured(adapter, runtime);
+        assert_eq!(
+            second,
+            InputFrameReference {
+                frame_id: second_id,
+                ..first
+            },
+            "{adapter}"
+        );
+        assert_eq!(
+            committed(adapter, runtime, second),
+            Some(second),
+            "{adapter}"
+        );
+        assert_eq!(committed(adapter, runtime, first), Some(first), "{adapter}");
+    }
+
+    // The input reference of `runtime`'s next capture.
+    fn captured<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) -> InputFrameReference {
+        let Ok(observed) = runtime.capture() else {
+            panic!("{adapter}: a capture");
+        };
+        observed
+            .input_reference
+            .unwrap_or_else(|| panic!("{adapter}: a capture without its input reference"))
+    }
+
+    // The reference of the committed context `runtime` answers for `reference`, if any.
+    fn committed<R: ContainedTaskRuntime>(
+        adapter: &str,
+        runtime: &mut R,
+        reference: InputFrameReference,
+    ) -> Option<InputFrameReference> {
+        let Ok(context) = runtime.committed_input_frame(reference) else {
+            panic!("{adapter}: the committed frame of {reference:?}");
+        };
+        context.map(|context| context.reference())
+    }
+
+    // REPLAY-CLOCK test 1 (`contracts/selection-graph.md`, "Offline"): a whole replay whose
+    // declared waits add up to more than two minutes (a page wait and two confirmations of three
+    // frames each, 15 s apart) passes them at once. Its clock counts every one of them in full,
+    // the process's clock barely moves, and it answers what the same frames answer when each wait
+    // lasts a millisecond.
+    #[test]
+    fn replay_clock_a_whole_replay_passes_its_declared_waits_at_once() {
+        const WAITS: usize = 3;
+        let slow = prepare(&clock_package(15_000));
+        let started = Instant::now();
+        let replayed = replay_contained_task(
+            &slow,
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+        )
+        .expect("the replay gives a result");
+        let spent = started.elapsed();
+        assert!(spent < Duration::from_secs(60), "the replay took {spent:?}");
+        assert_eq!(
+            replayed.end,
+            OfflineReplayEnd::Completed {
+                final_page: Some("neutral/terminal".to_owned()),
+                executed_steps: 2,
+                scheduling_outcome_key: None,
+            }
+        );
+        let steps = replayed
+            .steps
+            .iter()
+            .map(|step| {
+                (
+                    step.operation_label.as_str(),
+                    step.effects.len(),
+                    step.reached_page.as_deref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            steps,
+            [
+                ("open_middle", 1, Some("neutral/middle")),
+                ("open_terminal", 1, Some("neutral/terminal")),
+            ]
+        );
+        assert_eq!(replayed.frames_read, 12);
+        assert_eq!(replayed.recognition.len(), 12);
+        let fast = replay_contained_task(
+            &prepare(&clock_package(1)),
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+        )
+        .expect("the replay gives a result");
+        assert_eq!(replayed, fast);
+
+        let mut runtime = ReplayRuntime::new(
+            &slow,
+            saved(route_frames(WAITS)),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            slow.default_run_values(),
+        );
+        slow.run(&mut runtime).expect("the replay completes");
+        assert!(
+            runtime.clock.skipped >= Duration::from_secs(120),
+            "the replay's waits came to {:?}",
+            runtime.clock.skipped
+        );
+    }
+
+    // REPLAY-CLOCK test 2: a step whose destination never comes, the page it tapped repeated on
+    // every later frame, ends as before with `page_confirmation_failed` once its confirmation's
+    // minute is spent, a frame a second, and that minute passes at once.
+    #[test]
+    fn replay_clock_a_destination_that_never_comes_ends_with_its_code_at_once() {
+        let task = prepare(&clock_package(1_000));
+        let home = ROUTE[0].1;
+        let frames = std::iter::once(solid_frame(home, READY))
+            .chain(std::iter::repeat_with(move || solid_frame(home, NOT_READY)).take(100_000))
+            .map(Ok::<_, std::convert::Infallible>);
+        let started = Instant::now();
+        let replayed =
+            replay_contained_task(&task, frames, OfflineReplayFacts::Empty { now_unix_ms: 1 })
+                .expect("the replay gives a result");
+        let spent = started.elapsed();
+        assert!(spent < Duration::from_secs(30), "the replay took {spent:?}");
+        let OfflineReplayEnd::Refused { outcome, .. } = &replayed.end else {
+            panic!("expected a refused end, got {:?}", replayed.end);
+        };
+        assert_eq!(
+            outcome.code().as_str(),
+            ExecutionKernelCode::PageConfirmationFailed.as_str()
+        );
+        let [step] = replayed.steps.as_slice() else {
+            panic!("expected one step, got {:?}", replayed.steps);
+        };
+        assert_eq!(step.operation_label, "open_middle");
+        assert_eq!(step.effects.len(), 1);
+        // The step finishes on the page it tapped: its closing decision saw that page again.
+        assert_eq!(step.reached_page.as_deref(), Some("neutral/home"));
+        assert!(
+            (50..100).contains(&replayed.frames_read),
+            "{} frames read",
+            replayed.frames_read
+        );
+    }
+
+    // REPLAY-CLOCK test 3: the dry run waits as the replay does. Three frames of no page, 15 s
+    // apart, come before its first page: it decides the tap one frame of that page decides, its
+    // clock counts the 45 s and the process's clock barely moves.
+    #[test]
+    fn replay_clock_a_dry_run_passes_its_declared_waits_at_once() {
+        let task = prepare(&clock_package(15_000));
+        let frames = || {
+            let mut frames = (0..3)
+                .map(|_| solid_frame(NO_PAGE, NOT_READY))
+                .collect::<Vec<_>>();
+            frames.push(solid_frame(ROUTE[0].1, READY));
+            frames
+        };
+        let started = Instant::now();
+        let simulated = simulate_contained_task(&task, frames()).expect("offline simulation");
+        let spent = started.elapsed();
+        assert!(
+            spent < Duration::from_secs(20),
+            "the dry run took {spent:?}"
+        );
+        assert!(
+            matches!(
+                &simulated.decision,
+                OfflineDecision::WouldClick {
+                    operation_label,
+                    action: InputAction::Tap { x: 1, y: 0 },
+                    ..
+                } if operation_label == "open_middle"
+            ),
+            "{:?}",
+            simulated.decision
+        );
+        let single = simulate_contained_task(&task, vec![solid_frame(ROUTE[0].1, READY)])
+            .expect("offline simulation");
+        assert_eq!(simulated.decision, single.decision);
+        assert_eq!(simulated.capture_count, 4);
+
+        let mut runtime = OfflineRuntime::new(
+            frames(),
+            None,
+            task.has_select_steps(),
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        let run =
+            task.run_with_options(&mut runtime, ContainedTaskRunOptions::offline_simulation());
+        assert!(matches!(
+            run,
+            Err(
+                ContainedTaskRunError::Boundary(OfflineBoundary::EffectIntercepted)
+                    | ContainedTaskRunError::NonfatalOperation(OfflineBoundary::EffectIntercepted)
+            )
+        ));
+        assert!(
+            runtime.clock.skipped >= Duration::from_secs(45),
+            "the dry run's waits came to {:?}",
+            runtime.clock.skipped
+        );
+    }
+
+    // REPLAY-CLOCK test 4: each offline adapter's clock only moves forward: a wait moves it on by
+    // at least its length, at once, and no later reading, of either clock the kernel reads, is
+    // earlier.
+    #[test]
+    fn replay_clock_an_offline_run_s_clock_moves_on_by_each_wait() {
+        let task = prepare(&package(PackageOptions::default()));
+        let mut dry_run = OfflineRuntime::new(
+            Vec::new(),
+            None,
+            false,
+            task.default_run_values(),
+            OfflineDraw::default(),
+        );
+        moves_on_by_each_wait("the dry run", &mut dry_run);
+        let mut replay = ReplayRuntime::new(
+            &task,
+            saved(Vec::new()),
+            OfflineReplayFacts::Empty { now_unix_ms: 1 },
+            OfflineDraw::default(),
+            RunTables::default(),
+            task.default_run_values(),
+        );
+        moves_on_by_each_wait("the replay", &mut replay);
+    }
+
+    // The readings of `runtime`'s clock around waits of an hour, nothing, a millisecond and a
+    // minute and a half.
+    fn moves_on_by_each_wait<R: ContainedTaskRuntime>(adapter: &str, runtime: &mut R) {
+        let started = Instant::now();
+        let mut last = runtime.monotonic_now();
+        for wait in [
+            Duration::from_secs(3_600),
+            Duration::ZERO,
+            Duration::from_millis(1),
+            Duration::from_secs(90),
+        ] {
+            let before = runtime.monotonic_now();
+            assert!(before >= last, "{adapter}: before a wait of {wait:?}");
+            runtime.pause(wait);
+            let after = runtime.monotonic_now();
+            assert!(
+                after.duration_since(before) >= wait,
+                "{adapter}: a wait of {wait:?}"
+            );
+            let observed = runtime.observation_now();
+            assert!(observed >= after, "{adapter}: after a wait of {wait:?}");
+            last = observed;
+        }
+        let spent = started.elapsed();
+        assert!(
+            spent < Duration::from_secs(60),
+            "{adapter}: the waits took {spent:?}"
+        );
+    }
+
+    // REPLAY-CLOCK: the pages of `clock_package` in the order its operations go, each with the
+    // colour of its left pixel; a frame of `NO_PAGE` shows none of them. The right pixel is the
+    // guard's: `READY` lets a tap through.
+    const ROUTE: [(&str, [u8; 3]); 3] = [
+        ("home", [255, 0, 0]),
+        ("middle", [255, 255, 0]),
+        ("terminal", [0, 0, 255]),
+    ];
+    const NO_PAGE: [u8; 3] = [128, 128, 128];
+    const READY: [u8; 3] = [0, 255, 0];
+    const NOT_READY: [u8; 3] = [0, 0, 0];
+
+    // A saved frame sequence of `frames`.
+    fn saved(frames: Vec<Frame>) -> impl Iterator<Item = Result<Frame, std::convert::Infallible>> {
+        frames.into_iter().map(Ok)
+    }
+
+    // `waits` frames of no page; then each page of `ROUTE` but the last, ready, followed by
+    // `waits` frames of it after its tap; then the last page.
+    fn route_frames(waits: usize) -> Vec<Frame> {
+        let mut frames = (0..waits)
+            .map(|_| solid_frame(NO_PAGE, NOT_READY))
+            .collect::<Vec<_>>();
+        let (last, tapped) = ROUTE.split_last().expect("a route");
+        for (_, colour) in tapped {
+            frames.push(solid_frame(*colour, READY));
+            frames.extend((0..waits).map(|_| solid_frame(*colour, NOT_READY)));
+        }
+        frames.push(solid_frame(last.1, NOT_READY));
+        frames
+    }
+
+    // REPLAY-CLOCK: a package whose operations go along `ROUTE`, each a tap on the right pixel
+    // guarded by it; each wait lasts `interval_ms`, a page wait and a confirmation at most the
+    // step's minute, and the run at most ten minutes.
+    fn clock_package(interval_ms: u64) -> Vec<u8> {
+        let target = |id: String, x: u32, expected: [u8; 3]| {
+            json!({"type": "color", "id": id,
+                   "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
+        };
+        let operations = ROUTE
+            .windows(2)
+            .map(|pair| {
+                let (from, to) = (pair[0].0, pair[1].0);
+                json!({
+                    "id": format!("open_{to}"),
+                    "from": from,
+                    "to": to,
+                    "click": {"kind": "point", "x": 1, "y": 0},
+                    "guard": {
+                        "page_id": from,
+                        "target_id": "guard/ready",
+                        "expected_rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                        "color_probe": "guard/ready"
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut targets = ROUTE
+            .iter()
+            .map(|(page, colour)| target(format!("page/{page}"), 0, *colour))
+            .collect::<Vec<_>>();
+        targets.push(target("guard/ready".to_owned(), 1, READY));
+        let pages = ROUTE
+            .iter()
+            .map(|(page, _)| {
+                json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
+                       "optional": [], "forbidden": []})
+            })
+            .collect::<Vec<_>>();
+        zip_entries(&[
+            (
+                "control.json",
+                json!({
+                    "schema_version": "Lab-1y.control.v1",
+                    "package_id": "neutral.semantic.clock",
+                    "execution_mode": "navigable_route",
+                    "game": "neutral",
+                    "server": "test",
+                    "resolution": {"width": 2, "height": 1},
+                    "entry_task_id": "task",
+                    "capture_interval_ms": interval_ms,
+                    "step_timeout_ms": 60_000,
+                    "timeout_ms": 600_000,
+                    "max_steps": 10
+                }),
+            ),
+            (
+                "resources/manifest.json",
+                json!({"schema_version": "0.3", "entry_task_id": "task"}),
+            ),
+            (
+                "resources/operations/task/task.json",
+                json!({
+                    "schema_version": "0.6",
+                    "task_id": "task",
+                    "game": "neutral",
+                    "server_scope": ["test"],
+                    "coordinate_space": {"width": 2, "height": 1},
+                    "entry_page": "home",
+                    "target_page": "terminal",
+                    "operations": operations
+                }),
+            ),
+            (
+                "resources/recognition/neutral.test.pack.json",
+                json!({
+                    "schema_version": "0.3",
+                    "game": "neutral",
+                    "server": "test",
+                    "coordinate_space": {"width": 2, "height": 1},
+                    "defaults": {"color_max_distance": 0.0},
+                    "targets": targets
+                }),
+            ),
+            (
+                "resources/recognition/neutral.test.pages.json",
+                json!({"schema_version": "0.3", "pages": pages}),
+            ),
+        ])
     }
 
     #[test]

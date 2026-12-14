@@ -57,7 +57,13 @@
 //! (review L6): then a rule that runs a store update package (`store_update`) with a `cooldown_ms`
 //! of 0 is refused the same way, `schedule_invalid` at its `cooldown_ms`. SS-5: then a rule's
 //! `fact` predicate with `on_unknown` whose `fact_key` no reading mark of the rule's own package
-//! writes is refused the same way, `schedule_invalid` at its `on_unknown`.
+//! writes is refused the same way, `schedule_invalid` at its `on_unknown`. #503 SPC-1 (register
+//! §1.567): then a held rule's `trigger` or `feedback_stop` that does not read as a predicate is
+//! refused the same way at the member (fix round 1), and a member that names an outcome key of a
+//! rule, held or not, that the rule's package does not declare refuses the root,
+//! `standard_pack_rule_outcome_undeclared`. Workflow #482 K1-C: then a rule's `feedback_stop` that
+//! names a key its package's mapping declares `uncertain` refuses the root,
+//! `standard_pack_rule_stop_uncertain`.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -87,43 +93,80 @@
 //! `goals.json` lists it in `root_files`, and after the composition the file is read and its
 //! references held to the root (`standard_pack_goals`). Each problem of a refused file is one
 //! `standard_pack_root_invalid` warning, in file order, after the other warnings: the root is
-//! checked as without the file, and the answer is otherwise what it is without it.
+//! checked as without the file, and the answer is otherwise what it is without it. Workflow #455
+//! RR1 (register §1.535; contracts/standard-pack-goal-tables.md): so is `goal-tables.json`, listed
+//! after `goals.json` in `root_files`, checked with it and warned of after it; a root without it
+//! answers as before.
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
-//! problem (`variable_conflict`, `variable_out_of_limits`, `variable_cap_range` and, its fix round
-//! 1, `variable_irreversible_by_root`) is one `standard_pack_root_invalid` warning naming the
-//! package's `control.json`, and the answer's `variable_provenance` lists each variable that
-//! applies by its default's origin (and, fix round 1, under `not_applying` each variable of a
-//! package that counts as irreversible by the whole root). A root whose packages declare no
-//! variable answers as before.
+//! problem (`variable_conflict`, `variable_out_of_limits`, `variable_cap_range`) is one
+//! `standard_pack_root_invalid` naming the package's `control.json`, and the answer's
+//! `variable_provenance` lists each variable that applies by its default's origin. A root whose
+//! packages declare no variable answers as before. D1 (the coordinator's ruling of 12-08 on the
+//! Lab's gaps): the problems refuse the root (`standard_pack_root_invalid`, the first as the
+//! refusal's outcome, every one in `details.issues`, the developer message naming each); until
+//! 0.12.144 each was a warning and the root was checked. A root without a problem answers as
+//! before. Workflow #455 G-SLx (register §1.501): until
+//! 0.12.77 (since V1 fix round 1) also `variable_irreversible_by_root`, and under `not_applying`
+//! each variable of a package that counted as irreversible by the whole root; neither since.
+//!
+//! Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): last, the game root's package
+//! declaration `pack-catalog.json`, read by the contract crate's reader against the registry and
+//! the pools `schedule.json` declares. A root without it is a note, not a defect (the answer's
+//! `catalog`, `standard_pack_catalog_absent`); a file unreadable or wrong in its business part
+//! refuses the root (`standard_pack_root_invalid` with its first error, so that whatever refuses
+//! a root the check refuses refuses it); a display defect is one
+//! `standard_pack_catalog_display_invalid` warning; every difference between an entry's business
+//! part and the rules of its package in `schedule.json` one `standard_pack_catalog_schedule_differs`
+//! warning; the packages without an entry are counted and listed in `catalog`
+//! (`standard_pack_catalog_coverage`). A root that still holds `ui.json` gets one
+//! `standard_pack_ui_retired` warning: no program reads that file any more. The file is listed in
+//! `root_files` before `loading.json`.
+//!
+//! Workflow #479 APP-SYS (contracts/resource-declarations.md, "The applications table"): right
+//! after `bundle.json`, the root's `applications.json`, when it holds one, is held to the contract
+//! crate's one check of each server's `system_application_ids` (`check_root_applications`); a
+//! member that breaks its rules refuses the root (`standard_pack_root_invalid`, `malformed`, its
+//! JSON pointer). The file is not listed in `root_files`, and a table without the member changes
+//! nothing of the answer.
 
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::game_root_notices;
 use crate::package_directory::{PACK_DEADLINE, packs_empty};
-use crate::package_loading::{check_loading, stale_copies};
+use crate::package_loading::{check_loading, refused, stale_copies};
 use crate::standard_pack_goals::{
-    goal_issues, goal_warnings, read_goals_file, root_irreversibility, variable_report,
+    GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file,
+    root_irreversibility, variable_report,
 };
-use crate::standard_pack_schedule::report_schedule;
+use crate::standard_pack_schedule::{report_schedule, switched_catalog};
 use crate::{
-    DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCheckRequest, StandardPackCheckResponse,
-    StandardPackModel, StandardPackRootFiles,
+    DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCatalogReport, StandardPackCheckRequest,
+    StandardPackCheckResponse, StandardPackModel, StandardPackRootFiles,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, Outcome, RemedyProblem};
 use actingcommand_contract::{
-    BundleIndex, InterruptThen, LabError, LabErrorClass, LabResult, NavigationProblem,
-    NavigationRole, ProvidedCapability, RuntimeErrorCode, STANDARD_PACK_BUNDLE_FILE,
-    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_SCHEDULE_FILE, StandardPackProblem, StandardPackRoot, StandardPackRootBytes,
-    StandardPackRootIssue, parse_standard_pack_schedule, read_standard_pack_root,
+    BundleIndex, CatalogScheduleFacts, InterruptThen, LabError, LabErrorClass, LabResult,
+    NavigationProblem, NavigationRole, ProvidedCapability, RuntimeErrorCode,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
+    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
+    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
+    SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem, StandardPackRoot, StandardPackRootBytes,
+    StandardPackRootIssue, catalog_display_outcome, check_system_application_ids,
+    parse_standard_pack_catalog_with, parse_standard_pack_schedule, read_standard_pack_root,
+    retired_ui_outcome, standard_pack_catalog_differences,
 };
 use actingcommand_execution_kernel::{
     ContainedTaskError, NavigationPackageDescriptor, PreparedContainedTask, RemedyDeclarations,
 };
-use actingcommand_policy::{CompiledCatalog, standard_pack_fact_probes};
+use actingcommand_policy::{
+    CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUncertainStop,
+    StandardPackUndeclaredOutcome, standard_pack_fact_probes, standard_pack_maximum_not_opted_in,
+    standard_pack_uncertain_stops, standard_pack_undeclared_outcomes,
+    standard_pack_unread_held_predicate,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -137,6 +180,9 @@ const RECOGNIZE_ONLY: &str = "recognize_only";
 pub(crate) const CHECK_LABEL: &str = "standard-pack-check";
 /// The pack table of `bundle.json` (Workflow #411 A40).
 const PACKS_POINTER: &str = "/packs";
+/// D1 (the coordinator's ruling of 12-08 on the Lab's gaps): the developer message of the refusal
+/// of the root check of variables, before the problems it names.
+const VARIABLES_REFUSED: &str = "variables of the game root's packages do not apply";
 
 /// One root file's bytes and the path they were read from.
 pub(crate) struct RootFile {
@@ -160,6 +206,8 @@ pub(crate) struct RootFileInputs {
     /// Workflow #455 G-R1: `goals.json`, which no root reader reads: checked after the composition
     /// (`standard_pack_goals`) and laid beside `bundle.json`.
     goals: Option<RootFile>,
+    /// Workflow #455 RR1: `goal-tables.json`, checked with `goals.json` and laid beside it.
+    goal_tables: Option<RootFile>,
 }
 
 impl RootFileInputs {
@@ -188,6 +236,7 @@ impl RootFileInputs {
             display_layout: read(files.display_layout.as_ref())?,
             loading: files.loading.clone(),
             goals: read(files.goals.as_ref())?,
+            goal_tables: read(files.goal_tables.as_ref())?,
         })
     }
 
@@ -204,6 +253,7 @@ impl RootFileInputs {
             && self.schedule.is_none()
             && self.display_layout.is_none()
             && self.goals.is_none()
+            && self.goal_tables.is_none()
     }
 
     /// ROUT-L RL-1a: the `schedule.json` given, if any.
@@ -216,6 +266,11 @@ impl RootFileInputs {
         self.goals.as_ref()
     }
 
+    /// Workflow #455 RR1: the `goal-tables.json` given, if any.
+    pub(crate) fn goal_tables(&self) -> Option<&RootFile> {
+        self.goal_tables.as_ref()
+    }
+
     /// Each given file under its root file name, in the order a game root lists them.
     pub(crate) fn files(&self) -> impl Iterator<Item = (&'static str, &RootFile)> {
         [
@@ -226,6 +281,8 @@ impl RootFileInputs {
             (STANDARD_PACK_DISPLAY_LAYOUT_FILE, &self.display_layout),
             // Workflow #455 G-R1.
             (STANDARD_PACK_GOALS_FILE, &self.goals),
+            // Workflow #455 RR1.
+            (STANDARD_PACK_GOAL_TABLES_FILE, &self.goal_tables),
         ]
         .into_iter()
         .filter_map(|(name, file)| file.as_ref().map(|file| (name, file)))
@@ -264,20 +321,68 @@ impl RootFileInputs {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Workflow #463 S2b-1 (a test seam, in test builds only): how many root checks
+    /// ([`check_standard_pack_root_with_catalog`], which every root check runs) this thread ran.
+    static ROOT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Workflow #463 S2b-1 (a test seam): how many root checks this thread ran so far.
+#[cfg(test)]
+pub(crate) fn root_checks_run() -> usize {
+    ROOT_CHECKS.with(std::cell::Cell::get)
+}
+
 /// `actinglab standard-pack check --root <game root>` (module doc): the game is the root's
 /// directory name, its packages are the directories its `bundle.json` lists. Reads only.
 pub fn check_standard_pack_root(
     request: StandardPackCheckRequest,
 ) -> LabResult<StandardPackCheckResponse> {
-    check_standard_pack_root_with_catalog(request).map(|(response, _)| response)
+    check_standard_pack_root_with_catalog(request, RuleOutcomes::Judged)
+        .map(|(response, _, _)| response)
+}
+
+/// #503 SPC-1 (register §1.567): what a root check does with the rules whose outcome a member
+/// names by a key the rule's package does not declare ([`undeclared_rule_outcomes`]). Workflow
+/// #482 K1-C: and with the rules whose `feedback_stop` names an uncertain end
+/// ([`uncertain_rule_stops`]), after them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuleOutcomes {
+    /// It refuses the root at the first ([`rule_outcome_undeclared`], then
+    /// [`rule_stop_uncertain`]): `standard-pack check` and every reader of its answer.
+    Judged,
+    /// It hands them all to its caller with its answer ([`DeferredRuleOutcomes`]):
+    /// `standard-pack adopt`, which judges the adopted rule's by the same comparisons first, and
+    /// then refuses at the first of the rest.
+    Deferred,
+}
+
+/// What a root check with [`RuleOutcomes::Deferred`] hands back of the rules of `schedule.json`
+/// instead of refusing them; both empty without the file.
+#[derive(Debug, Default)]
+pub(crate) struct DeferredRuleOutcomes {
+    /// #503 SPC-1: every rule outcome a member names by a key the rule's package does not declare.
+    pub(crate) undeclared: Vec<StandardPackUndeclaredOutcome>,
+    /// Workflow #482 K1-C: every place a rule's `feedback_stop` names an uncertain end.
+    pub(crate) uncertain_stops: Vec<StandardPackUncertainStop>,
 }
 
 /// [`check_standard_pack_root`], and the catalog its composition of `schedule.json` compiled
 /// (`None` for a root without the file). Workflow #464 P1 fix round 2: `standard-pack adopt`
-/// reads the adopted rule in it as the Runtime reads it.
+/// reads the adopted rule in it as the Runtime reads it. #503 SPC-1: with `outcomes`
+/// [`RuleOutcomes::Deferred`], and every rule outcome its packages do not declare (Workflow #482
+/// K1-C: and every stop on an uncertain end).
 pub(crate) fn check_standard_pack_root_with_catalog(
     request: StandardPackCheckRequest,
-) -> LabResult<(StandardPackCheckResponse, Option<CompiledCatalog>)> {
+    outcomes: RuleOutcomes,
+) -> LabResult<(
+    StandardPackCheckResponse,
+    Option<CompiledCatalog>,
+    DeferredRuleOutcomes,
+)> {
+    #[cfg(test)]
+    ROOT_CHECKS.with(|count| count.set(count.get() + 1));
     let root = std::path::absolute(&request.root)
         .map_err(|error| LabError::usage(format!("{}: {error}", request.root.display())))?;
     let metadata = fs::metadata(&root).map_err(|error| unreadable(&root, &error))?;
@@ -317,6 +422,11 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     if goals.is_some() {
         present.push(STANDARD_PACK_GOALS_FILE);
     }
+    // Workflow #455 RR1: and the table of rules for raising beside it, through its own bound.
+    let goal_tables = read_goal_tables_file(&root.join(STANDARD_PACK_GOAL_TABLES_FILE))?;
+    if goal_tables.is_some() {
+        present.push(STANDARD_PACK_GOAL_TABLES_FILE);
+    }
     let bytes = |name: &str| files.get(name).map(Vec::as_slice);
     let checked = read_standard_pack_root(
         StandardPackRootBytes {
@@ -351,6 +461,8 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         };
         root_invalid(&game, &root.join(STANDARD_PACK_BUNDLE_FILE), &issue)
     })?;
+    // Workflow #479 APP-SYS: the applications table's `system_application_ids`.
+    check_root_applications(&root, &game)?;
     // Workflow #444 NOTICES-3: the notices directory, unless a package is named like it.
     let notices = game_root_notices(&root, &game, checked.registry.package_ids())?;
     // Workflow #407 LOAD-1: with `loading.json`, every package's loading copy is the one it
@@ -395,6 +507,9 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     let mut consumption_facts = None;
     // Workflow #464 P1 fix round 2: and the catalog the composition compiled.
     let mut compiled = None;
+    // #503 SPC-1: and, deferred, the rule outcomes the packages do not declare (Workflow #482
+    // K1-C: and the stops on an uncertain end).
+    let mut deferred = DeferredRuleOutcomes::default();
     if let Some(schedule) = bytes(STANDARD_PACK_SCHEDULE_FILE) {
         let maintenance = bytes(STANDARD_PACK_BUNDLE_FILE)
             .and_then(|bundle| serde_json::from_slice::<BundleIndex>(bundle).ok())
@@ -434,34 +549,107 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &root.join(STANDARD_PACK_SCHEDULE_FILE),
             &|directory: &str| root.join(directory),
         )?;
+        // #503 SPC-1: every outcome key a member names of a rule's outcome, held or not, is one
+        // the rule's package declares.
+        let schedule_path = root.join(STANDARD_PACK_SCHEDULE_FILE);
+        deferred.undeclared = undeclared_rule_outcomes(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?;
+        if outcomes == RuleOutcomes::Judged
+            && let Some(first) = deferred.undeclared.first()
+        {
+            return Err(rule_outcome_undeclared(&game, &schedule_path, first));
+        }
+        // Workflow #482 K1-C: and no rule's `feedback_stop` names an uncertain end of a rule.
+        deferred.uncertain_stops = uncertain_rule_stops(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?;
+        if outcomes == RuleOutcomes::Judged
+            && let Some(first) = deferred.uncertain_stops.first()
+        {
+            return Err(rule_stop_uncertain(
+                &game,
+                &schedule_path,
+                &first.reference.file_pointer(),
+                first,
+            ));
+        }
+        // Workflow #506 S4 (register §1.572): a rule, held or not, whose package presses a
+        // dialog's maximum and that does not opt in to its dispatch's values never runs under the
+        // scheduler; one warning per rule, the package may be meant for direct runs.
+        warnings.extend(maximum_rules_not_opted_in(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?);
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
-    // `standard_pack_root_invalid` warning naming the package's `control.json`; the root stays as
-    // valid as it is, and no variable of that name applies.
-    let (variable_warnings, variable_provenance) =
+    // `standard_pack_root_invalid` naming the package's `control.json`, and no variable of that
+    // name applies. D1 (the coordinator's ruling of 12-08 on the Lab's gaps): they refuse the root,
+    // the first as the refusal's outcome and every one in `details.issues`; until 0.12.144 each
+    // was a warning and the root was checked.
+    let (variable_problems, variable_provenance) =
         variable_report(&game, &checked, goals.as_deref(), &|directory: &str| {
             root.join(directory)
         })?;
-    warnings.extend(variable_warnings);
+    if !variable_problems.is_empty() {
+        return Err(refused(VARIABLES_REFUSED, &variable_problems));
+    }
     // Workflow #455 G-R1 (register §1.356): the goal declaration, after the composition. Each
     // problem of a refused file is one `standard_pack_root_invalid` warning, in file order; the
-    // root stays as valid as it is without the file.
-    if let Some(goals) = &goals {
+    // root stays as valid as it is without the file. Workflow #455 RR1 (register §1.535): and the
+    // table of rules for raising, checked with it, its warnings after the declaration's.
+    if goals.is_some() || goal_tables.is_some() {
         let schedule_path = root.join(STANDARD_PACK_SCHEDULE_FILE);
+        // Workflow #477 CV-2: a file that names `catalog_business` is held with its rules'
+        // business part, the root's `pack-catalog.json`'s.
+        let catalog = match bytes(STANDARD_PACK_SCHEDULE_FILE) {
+            Some(schedule) => switched_catalog(schedule, &schedule_path)?,
+            None => None,
+        };
         let issues = goal_issues(
             &game,
             &checked,
             bytes(STANDARD_PACK_SCHEDULE_FILE).map(|schedule| (schedule, schedule_path.as_path())),
-            goals,
+            catalog.as_deref(),
+            GoalFiles {
+                goals: goals.as_deref(),
+                tables: goal_tables.as_deref(),
+            },
             &|directory: &str| root.join(directory),
         )?;
         warnings.extend(goal_warnings(
             &game,
             &root.join(STANDARD_PACK_GOALS_FILE),
-            &issues,
+            &issues.goals,
+        ));
+        warnings.extend(goal_warnings(
+            &game,
+            &root.join(STANDARD_PACK_GOAL_TABLES_FILE),
+            &issues.tables,
         ));
     }
+    // Workflow #477 PC-1 (register §1.438): the package declaration, last; a wrong business part
+    // refuses the root.
+    let catalog = catalog_report(
+        &game,
+        &root,
+        &checked,
+        bytes(STANDARD_PACK_SCHEDULE_FILE),
+        &mut present,
+        &mut warnings,
+    )?;
     if fs::symlink_metadata(&loading).is_ok() {
         present.push(STANDARD_PACK_LOADING_FILE);
     }
@@ -479,8 +667,106 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         notices,
         models,
         variable_provenance,
+        catalog,
     };
-    Ok((response, compiled))
+    Ok((response, compiled, deferred))
+}
+
+/// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md, "What the tools say"): the
+/// game root `root` of `game`'s `pack-catalog.json`, read against its registry (`checked`) and the
+/// pools its `schedule.json` (`schedule`, its bytes, already composed) declares. Without the file:
+/// the note `standard_pack_catalog_absent`. With it: the file among `present`; refused, when it is
+/// unreadable or wrong in its business part, as `standard_pack_root_invalid` with its first error;
+/// otherwise each display defect (`standard_pack_catalog_display_invalid`) and each difference from
+/// the rules (`standard_pack_catalog_schedule_differs`) in `warnings`, and the note
+/// `standard_pack_catalog_coverage` with the packages it lists no entry for. Then, when the root
+/// still holds `ui.json`, `standard_pack_ui_retired` in `warnings`.
+fn catalog_report(
+    game: &str,
+    root: &Path,
+    checked: &StandardPackRoot,
+    schedule: Option<&[u8]>,
+    present: &mut Vec<&'static str>,
+    warnings: &mut Vec<Outcome>,
+) -> LabResult<StandardPackCatalogReport> {
+    let path = root.join(STANDARD_PACK_CATALOG_FILE);
+    let report = match read_bounded(&path)? {
+        None => StandardPackCatalogReport::absent(game, &path),
+        Some(bytes) => {
+            present.push(STANDARD_PACK_CATALOG_FILE);
+            let schedule = schedule
+                .map(parse_standard_pack_schedule)
+                .transpose()
+                .map_err(|issue| {
+                    root_invalid(game, &root.join(STANDARD_PACK_SCHEDULE_FILE), &issue)
+                })?;
+            // Workflow #477 CV-1: held to the pools, and of version 2 to the rules and the
+            // valuations, of `schedule.json`.
+            let facts = CatalogScheduleFacts::of(schedule.as_ref());
+            let catalog = match parse_standard_pack_catalog_with(
+                &bytes,
+                game,
+                &checked.registry,
+                Some(&facts),
+            ) {
+                Ok(catalog) => catalog,
+                Err(issues) => return Err(catalog_refused(game, root, issues)),
+            };
+            for issue in catalog.display_issues() {
+                warnings.push(catalog_display_outcome(game, &path, issue));
+            }
+            // Workflow #477 CV-2: a root whose rules take their business part from the file has
+            // no second copy of it to differ from.
+            let switched = schedule.as_ref().is_some_and(|schedule| {
+                schedule
+                    .requires
+                    .iter()
+                    .any(|name| name == CATALOG_BUSINESS_SUBSYSTEM)
+            });
+            if !switched {
+                for difference in standard_pack_catalog_differences(&catalog, schedule.as_ref()) {
+                    warnings.push(difference.outcome(game));
+                }
+            }
+            let unlisted = catalog.unlisted(&checked.registry);
+            StandardPackCatalogReport {
+                note: Outcome::new(SharedCode::StandardPackCatalogCoverage)
+                    .game(game)
+                    .path(&path)
+                    .count(unlisted.len()),
+                unlisted: Some(unlisted),
+            }
+        }
+    };
+    let retired = root.join(STANDARD_PACK_RETIRED_UI_FILE);
+    if fs::symlink_metadata(&retired).is_ok() {
+        warnings.push(retired_ui_outcome(game, &retired));
+    }
+    Ok(report)
+}
+
+/// Workflow #477 PC-1: the `pack-catalog.json` of the game root `root` that the reader, or the
+/// writer's merge, refuses (`issues`, its errors in the reader's order): `standard_pack_root_invalid`
+/// with the first, at the file of `root` it names (fix round 1: the writer's merge names
+/// `schedule.json` for a rule's pool that file does not declare).
+pub(crate) fn catalog_refused(
+    game: &str,
+    root: &Path,
+    issues: Vec<StandardPackRootIssue>,
+) -> LabError {
+    match issues.into_iter().next() {
+        Some(first) => root_invalid(game, &root.join(first.file), &first),
+        // The reader refuses with at least one error; a refusal without one is the whole file's.
+        None => root_invalid(
+            game,
+            &root.join(STANDARD_PACK_CATALOG_FILE),
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_CATALOG_FILE,
+                problem: StandardPackProblem::Malformed,
+                pointer: String::new(),
+            },
+        ),
+    }
 }
 
 /// The cross-check of one game root (module doc): the report's warnings, or the first package
@@ -1066,6 +1352,211 @@ pub(crate) fn probe_keys_marked(
     Ok(())
 }
 
+/// #503 SPC-1 (register §1.567; contracts/standard-pack-schedule.md, "Outcome keys a rule
+/// names"): every outcome key a member of `schedule` (the bytes of `schedule.json` at `path`,
+/// already composed by `report_schedule`) names of the outcome of one of its rules, held or not,
+/// is one the rule's package declares, by the policy crate's one comparison
+/// (`standard_pack_undeclared_outcomes`), each package's declaration read by the Runtime's
+/// metadata reader (`read_remedy_declarations`, its `outcome_keys`), once, and only for a rule
+/// whose outcome something names: every one that is not, in the comparison's order. The root
+/// check refuses at the first ([`rule_outcome_undeclared`], [`RuleOutcomes`]); so does `package
+/// bundle --schedule`. Fix round 1 (ruling 6): first, a held rule's `trigger` or `feedback_stop`
+/// that does not read as the compiler reads a predicate (`standard_pack_unread_held_predicate`),
+/// which no compiler meets and whose keys the collector cannot see, is
+/// `standard_pack_root_invalid`, `schedule_invalid` at the member, whatever `RuleOutcomes` says.
+pub(crate) fn undeclared_rule_outcomes(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<StandardPackUndeclaredOutcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    if let Some(pointer) = standard_pack_unread_held_predicate(&schedule) {
+        return Err(root_invalid(
+            game,
+            path,
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_SCHEDULE_FILE,
+                problem: StandardPackProblem::ScheduleInvalid,
+                pointer,
+            },
+        ));
+    }
+    standard_pack_undeclared_outcomes(&schedule, |package_id| {
+        let entry = root.registry.get(package_id).ok_or_else(|| {
+            LabError::package_invalid(format!("{package_id} is no package of the bundle"))
+        })?;
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| Some(read.outcome_keys.into_iter().collect()))
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })
+}
+
+/// Workflow #482 K1-C (contracts/standard-pack-schedule.md, "Outcome keys a rule names"): every
+/// place a rule's `feedback_stop` in `schedule` (the bytes of `schedule.json` at `path`, already
+/// composed by `report_schedule` and judged by [`undeclared_rule_outcomes`]), held or not, names an
+/// uncertain end of one of its rules, by the policy crate's one comparison
+/// (`standard_pack_uncertain_stops`), each package's uncertain keys read by the Runtime's metadata
+/// reader (`read_remedy_declarations`, its `uncertain_outcome_keys`), once, and only for a rule
+/// whose outcome a `feedback_stop` names: every one, in the comparison's order. The root check
+/// refuses at the first ([`rule_stop_uncertain`], [`RuleOutcomes`]); so does `package bundle
+/// --schedule`.
+pub(crate) fn uncertain_rule_stops(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<StandardPackUncertainStop>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    standard_pack_uncertain_stops(&schedule, |package_id| {
+        let entry = root.registry.get(package_id).ok_or_else(|| {
+            LabError::package_invalid(format!("{package_id} is no package of the bundle"))
+        })?;
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| Some(read.uncertain_outcome_keys.into_iter().collect()))
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })
+}
+
+/// Workflow #506 S4 (register §1.572; contracts/standard-pack-schedule.md, "A maximum press and
+/// the opt-in"): one `standard_pack_rule_maximum_not_opted_in` warning per rule of `schedule` (the
+/// bytes of `schedule.json` at `path`, already composed by `report_schedule`), held or not, in
+/// file order, that does not opt in to the schedule values of its dispatch while its package
+/// presses a dialog's maximum, by the policy crate's one comparison
+/// (`standard_pack_maximum_not_opted_in`), each package's step read by the Runtime's metadata
+/// reader (`read_remedy_declarations`, its `maximum_press`, which the remedy report has already
+/// read for every package of the registry), once, and only for a rule that does not opt in:
+/// `game`, `path`, `json_pointer` the rule, `task_id`, `package_id` and `pack_operation_id` the
+/// step. A warning: nothing is refused.
+pub(crate) fn maximum_rules_not_opted_in(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<Outcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    let found = standard_pack_maximum_not_opted_in(&schedule, |package_id| {
+        // A rule of a package the registry does not list is the composer's to refuse.
+        let Some(entry) = root.registry.get(package_id) else {
+            return Ok(None);
+        };
+        let package = pack_directory(&entry.directory);
+        PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .map(|read| read.maximum_press)
+        .map_err(|error| LabError::package_invalid(format!("{}: {error}", package.display())))
+    })?;
+    Ok(found
+        .iter()
+        .map(|rule| {
+            Outcome::new(SharedCode::StandardPackRuleMaximumNotOptedIn)
+                .game(game)
+                .path(path)
+                .json_pointer(rule.file_pointer())
+                .task_id(rule.task_id.as_str())
+                .package_id(rule.package_id.as_str())
+                .pack_operation_id(rule.pack_operation_id.as_str())
+        })
+        .collect())
+}
+
+/// #503 SPC-1: `standard_pack_rule_outcome_undeclared` of `undeclared`, a member of the
+/// `schedule.json` at `path` of `game` that names an outcome key of a rule its package does not
+/// declare: its pointer, the rule, its package and the key; a usage error (exit status 2).
+pub(crate) fn rule_outcome_undeclared(
+    game: &str,
+    path: &Path,
+    undeclared: &StandardPackUndeclaredOutcome,
+) -> LabError {
+    let code = SharedCode::StandardPackRuleOutcomeUndeclared;
+    let reference = &undeclared.reference;
+    let pointer = reference.file_pointer();
+    let outcome = Outcome::new(code)
+        .game(game)
+        .path(path)
+        .json_pointer(pointer.clone())
+        .task_id(reference.task_id.as_str())
+        .package_id(undeclared.package_id.as_str())
+        .outcome_key(reference.outcome_key.as_str());
+    LabError::new(
+        LabErrorClass::UsageValidation,
+        code.as_str(),
+        format!(
+            "{}: {} {} names at {pointer} the outcome key {:?} of the rule {}, which its package \
+             {} does not declare in its entry task's scheduling_outcome: every dispatch of the \
+             rule would be refused; declare the outcome in the package or take the key out of \
+             the member",
+            path.display(),
+            reference.member.list(),
+            reference.holder_id,
+            reference.outcome_key,
+            reference.task_id,
+            undeclared.package_id
+        ),
+        &[],
+    )
+    .with_details(json!({"outcome": outcome.envelope(Detail::Full)}))
+}
+
+/// Workflow #482 K1-C: `standard_pack_rule_stop_uncertain` of `found`, a rule's `feedback_stop`
+/// that names an uncertain end of a rule of `game`, written in the file at `path` at `pointer`
+/// (the `schedule.json` and the key's member, or, for `standard-pack adopt`'s own rule, the
+/// decision's member that gave it): the rule whose end it names, its package and the key; a usage
+/// error (exit status 2).
+pub(crate) fn rule_stop_uncertain(
+    game: &str,
+    path: &Path,
+    pointer: &str,
+    found: &StandardPackUncertainStop,
+) -> LabError {
+    let code = SharedCode::StandardPackRuleStopUncertain;
+    let reference = &found.reference;
+    let outcome = Outcome::new(code)
+        .game(game)
+        .path(path)
+        .json_pointer(pointer.to_owned())
+        .task_id(reference.task_id.as_str())
+        .package_id(found.package_id.as_str())
+        .outcome_key(reference.outcome_key.as_str());
+    LabError::new(
+        LabErrorClass::UsageValidation,
+        code.as_str(),
+        format!(
+            "{}: the rule {}'s feedback_stop names at {pointer} the outcome key {:?} of the rule \
+             {}, which its package {} declares uncertain (a select step passed over names out of \
+             its dictionary and found none it wants): the rule would stop for the day on a run \
+             that does not know whether a wanted one was there; take the key out of the \
+             feedback_stop",
+            path.display(),
+            reference.holder_id,
+            reference.outcome_key,
+            reference.task_id,
+            found.package_id
+        ),
+        &[],
+    )
+    .with_details(json!({"outcome": outcome.envelope(Detail::Full)}))
+}
+
 /// The packages of one game root, each admitted once by its path.
 struct Packages<'a> {
     game: &'a str,
@@ -1227,6 +1718,45 @@ pub(crate) fn root_issue_outcome(
         .path(path)
         .standard_pack_problem(issue.problem)
         .json_pointer(issue.pointer.clone())
+}
+
+/// Workflow #479 APP-SYS (`contracts/resource-declarations.md`, "The applications table"): the
+/// game root's `applications.json`, when it holds one, held to the contract crate's one check of
+/// the member `system_application_ids` of each server's entry (`check_system_application_ids`), as
+/// `package bundle` and `resource validate` hold it: the first issue refuses the root
+/// (`standard_pack_root_invalid`, `malformed`, at the issue's JSON pointer), and so does a file that
+/// does not read as JSON (at the pointer of the document). The rest of the table (its game, its
+/// servers, their `application_id`) is not this check's, so a table without the member asks
+/// nothing more, and a root without the file answers as before.
+pub(crate) fn check_root_applications(root: &Path, game: &str) -> LabResult<()> {
+    let path = root.join(STANDARD_PACK_APPLICATIONS_FILE);
+    let Some(bytes) = read_bounded(&path)? else {
+        return Ok(());
+    };
+    let refused = |pointer: String| {
+        root_invalid(
+            game,
+            &path,
+            &StandardPackRootIssue {
+                file: STANDARD_PACK_APPLICATIONS_FILE,
+                problem: StandardPackProblem::Malformed,
+                pointer,
+            },
+        )
+    };
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let table =
+        serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| refused(String::new()))?;
+    let Some(servers) = table.get("servers").and_then(serde_json::Value::as_object) else {
+        return Ok(());
+    };
+    for (server, entry) in servers {
+        if let Some(rows) = entry.get(SYSTEM_APPLICATION_IDS_MEMBER) {
+            check_system_application_ids(server, rows)
+                .map_err(|issue| refused(issue.json_pointer()))?;
+        }
+    }
+    Ok(())
 }
 
 /// `standard_pack_root_invalid`: the root file at `path` breaks its shape, a limit or a

@@ -313,8 +313,8 @@ fn session_record_policy_payload(
             "daemon_record_policy_query": "session request record-policy"
         },
         "record_flag": {
-            "commands": ["capture --record", "session capture --record", "observe --capture --record", "do --capture --record", "session app <launch|restart|stop|force-stop> --record", "session instance app <launch|restart|stop|force-stop> --record"],
-            "dry_run_refused": ["capture --record", "session capture --record", "observe --capture --record", "do --capture --record", "session app --record", "session instance app --record"],
+            "commands": ["capture --record", "session capture --record", "observe --capture --record", "do --capture --record", "session app <launch|restart|stop|force-stop> --record", "session instance app <launch|restart|stop|force-stop> --record", "tap --record", "swipe --record", "long-tap --record"],
+            "dry_run_refused": ["capture --record", "session capture --record", "observe --capture --record", "do --capture --record", "session app --record", "session instance app --record", "tap --record", "swipe --record", "long-tap --record"],
             "unflagged_commands_recorded": false,
             "unsupported_with_flag": "record_flag_unsupported",
             "flag_with_value": "record_flag_takes_no_value",
@@ -357,7 +357,7 @@ fn session_record_policy_payload(
                 "offline_insertion": "record mark --frame <png> ... --click ... --optional, then record mark --close-step, then capture --record"
             },
             "stop": {
-                "command": "record stop [--lab-dir <dir>] [--package-id <id>] [--requires <package_id>] [--game <game>] [--server <server>] [--locale <locale>] [--timeout-ms <ms>] [--arrival-timeout-ms <ms>] [--application-arrival-timeout-ms <ms>] [--dry-run] [--state-dir <dir>]",
+                "command": "record stop [--lab-dir <dir>] [--package-id <id>] [--requires <package_id>] [--game <game>] [--server <server>] [--locale <locale>] [--timeout-ms <ms>] [--arrival-timeout-ms <ms>] [--application-arrival-timeout-ms <ms>] [--template-margin-bound <d>] [--destination local|public] [--dry-run] [--state-dir <dir>]",
                 "execution_mode": "linear_steps",
                 "containers": ["zip", "json"],
                 "file_name": "<content-directory digest>.<zip|json>",
@@ -688,8 +688,6 @@ pub(crate) fn session_access_contract() -> Value {
                     "stream --input-relay",
                     "stream --input-event <action,args>",
                     "stream --relay-event <action,args>",
-                    "tap-target",
-                    "navigate",
                     "recover except --stale-capture"
                 ]
             }
@@ -1172,8 +1170,6 @@ pub(crate) fn session_api_contract() -> Value {
                     "stream --input-relay",
                     "stream --input-event <action,args>",
                     "stream --relay-event <action,args>",
-                    "tap-target",
-                    "navigate",
                     "recover except --stale-capture"
                 ]
             },

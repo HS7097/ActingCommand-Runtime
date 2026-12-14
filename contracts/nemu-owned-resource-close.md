@@ -1,9 +1,10 @@
 # Nemu owned-resource close
 
 Nemu close accounts for the Runtime's exclusive opaque connection, serial capture
-worker, vendor stdio session and loaded library reference. It runs under the
-existing fenced device-write close authority. The emulator and SDK global threads
-are outside this owned-resource boundary.
+worker, vendor stdio session and library reference. It runs under the existing
+fenced device-write close authority. The emulator and SDK global threads are
+outside this owned-resource boundary, and so is the vendor library itself, which
+stays loaded for the process (see "Vendor output").
 
 The worker completes each earlier capture before handling shutdown. It resolves
 `nemu_disconnect`, calls it once for the owned connection and records its actual
@@ -12,13 +13,14 @@ result and cannot call the retired connection again. A void return supplies no
 independent provider termination acknowledgement; no vendor guarantee about global
 SDK state is inferred from this ABI.
 
-The owner then finishes vendor stdio, closes its library reference and joins its
-worker within the existing bounds. Only the complete successful local chain yields
-owned-resource quiescence. Host persists the stdio close observations through its
-existing lifecycle path before the typed resource-quiescence fact and lease
-release. Lifecycle failure and M4 summary facts retain their existing paths.
+The owner then closes its vendor stdio session, lets go of its library reference
+(nothing is unloaded) and joins its worker within the existing bounds. Only the
+complete successful local chain yields owned-resource quiescence. Host persists the
+stdio close observations through its existing lifecycle path before the typed
+resource-quiescence fact and lease release. Lifecycle failure and M4 summary facts
+retain their existing paths.
 
-Symbol resolution, call wrapping, stdio restore/descriptor close, unload, channel and join failures preserve
+Symbol resolution, call wrapping, vendor output, channel and join failures preserve
 their real causes. A timed-out or still-running worker remains unconfirmed, and
 Host retains its existing Unconfirmed/Fatal and OwnerGuard behavior. A returned
 disconnect call does not complete those remaining resources. The first close
@@ -29,22 +31,12 @@ callback. Actual SDK closure, subsequent lease release and Lab arrival require t
 assigned real-device window. SDK postconditions beyond the observed call return
 remain unverified.
 
-Workflow #191 H: the Nemu session stays open across leases, so its stdio redirection
-and the process-level stdio lock are held per native call, not for the session's
-life. The session starts redirected and holding the lock (the library load is its
-first call); each later native call (`nemu_connect`, `nemu_get_display_id`,
-`nemu_capture_display`, the finger down / up events, `nemu_disconnect`) resumes the
-redirection (takes the lock, installs the capture targets again), makes the call,
-reads its snapshot and suspends (flushes, restores FD1/2 from the saved descriptors,
-then the Win32 standard handles, and releases the lock); the saved and capture
-descriptors, the capture files and the library stay with the session. Vendor output
-during a call is captured as before; output outside a call, and the daemon's own
-output, reaches the daemon's real standard streams. A resume that cannot redirect
-undoes its partial install at once and skips the call, except for the release calls
-(`nemu_disconnect`, finger up), which are made anyway; either failure is reported.
-A failed restore is unconfirmed, keeps the lock and is the session's cached failure,
-reported again by its close. Library unload stays after the stdio close, outside any
-redirection, as before.
+Workflow #191 H: the Nemu session stays open across leases. Each native call
+(`nemu_connect`, `nemu_get_display_id`, `nemu_capture_display`, the finger down /
+up events, the key down / up events, `nemu_disconnect`) begins (takes the vendor
+gate), is made, and ends (reads its text, releases the gate). A call that cannot
+begin is skipped, except the release calls (`nemu_disconnect`, finger up, key up),
+which are made anyway; either failure is reported.
 
 ### The opener's own connection
 
@@ -56,12 +48,12 @@ returned a handle (its resolution probe, the paired session's or a capture-only 
 first frame, its memory admission, its probe cache) closes the backend as its opener, under
 `LocalOnly`, and that close calls `nemu_disconnect` for the connection the open made itself,
 provided nothing was pressed on it (no paired input, or a contact that never started): the
-handle is retired, the stdio session and the library close as above, and the open fails with
-its resources confirmed, so only the work that opened it fails (#411 A7) and nothing is
-fenced. An adb open's failure ends the child it started the same way. A disconnect that fails
-(its symbol, its stdio restore, a worker that timed out or stays stuck) keeps its real cause
-and stays Unconfirmed, and the instance is fenced as before (R3, Workflow #403); a connection
-something was pressed on is never released this way.
+handle is retired, the stdio session and the library reference close as above, and the open
+fails with its resources confirmed, so only the work that opened it fails (#411 A7) and
+nothing is fenced. An adb open's failure ends the child it started the same way. A
+disconnect that fails (its symbol, its vendor output, a worker that timed out or stays stuck)
+keeps its real cause and stays Unconfirmed, and the instance is fenced as before (R3,
+Workflow #403); a connection something was pressed on is never released this way.
 
 HS-4 (#402, since 0.12.39; `v012-register.md` §1.268): the input's reset is a release
 call too. It needs no frame and reads no display: a contact whose lift was not confirmed
@@ -71,92 +63,120 @@ lift releases the contact, an unconfirmed one fails the reset as Unconfirmed and
 the contact so. Any other contact is left as it is and no native call is made. The
 close's final lift is unchanged.
 
-Workflow #411 A36a: the process-level stdio lock is one gate for the whole process, so
-at most one vendor stdio redirect is active at a time, across all threads and
-sessions. A start or resume waits for the holder at most 3 s; a longer wait fails with
-`vendor_stdio_redirect_busy`, redirects nothing and skips the call (the release calls
-are made anyway, as above). A lock kept by an unconfirmed restore therefore makes later
-calls fail at that bound instead of waiting for ever. The restore never writes a saved
-handle number back: FD1/2 are restored first, and a Win32 standard handle that held a
-standard descriptor's own handle at acquisition then takes the handle that descriptor
-owns after its restore, a new reference to the same original object. The install's
-`_dup2` closed the number the slot held, and any file opened in the process may hold
-that number by then. A slot that held any other value gets that value back. While the
-descriptor a slot depends on is not restored, the slot keeps the session's capture
-handle and the restore fails Unconfirmed.
+### Vendor output
 
-The stdio owner retains a bounded private context for its existing acquisition,
-redirection, restoration, descriptor close and path unlink operations. The fixed
-set consists of FD1/2, two saved descriptors, two capture descriptors and the two
-Win32 standard-handle table slots. A complete successful path has 32 recorded
-operations: the acquisition, the first installation and its restoration, and the
-final descriptor closes and unlinks. Later resume/suspend cycles are not counted in
-this 32-step budget: each records into its own context, which is dropped when the
-cycle completes; a cycle that fails keeps its own context, which its error and the
-session's close report. The context stores at most 32 steps (up to three reference observations
-per step); overflow increments a saturating dropped count. Frame snapshots do not
-append steps. PID, process creation FILETIME and observation FILETIMEs distinguish
-the producing process and read timing. Each step carries its API, phase, roles,
-actual return and immediately captured CRT/Win32 error; unlink uses the existing
-Rust I/O result (0 for Ok, -1 for Err) and its original optional OS code.
+FOREIGN-WRITE (the coordinator's ruling of 2026-12-13). The vendor library may carry a C
+runtime of its own that copies the process's two Win32 standard handles when the library
+loads and writes its text through those copies from then on. The process therefore gives it
+one handle that stays valid for the process's life, and changes its standard streams for
+nothing else.
 
-Capture files use non-inheritable handles with read/write access and
-read/write/delete sharing. Each installed standard descriptor has its native
-inheritance bit cleared and its actual resulting flags recorded. Restore compares
-the current target handle and file identity with this session's installed target,
-then explicitly closes the owned CRT target before `_dup2` restores it. The
-original observed inheritance bit is restored on that new reference. Unknown
-ownership, retirement failure or restore failure retains Unconfirmed. Saved
-descriptors are preserved until their existing close step. There are six recorded
-FD closes; owned-resource counts retain their existing meaning.
-
-Handle flags come from GetHandleInformation; file identity is the volume serial
-and 128-bit file ID returned by GetFileInformationByHandleEx(FileIdInfo). These
-queries use only currently held descriptors. Metadata unavailable on a console,
-pipe or invalid handle remains typed unknown with the original query error.
-An unsuccessful handle-information query stops metadata reads for that handle;
-file identity records HandleUnavailable with that query error.
-Borrowed Win32 table values have unknown metadata unless the same observation
-associates them with a currently held owner FD; metadata then names that FD as
-its source. Matching handle numbers alone is not file identity. File identity
-identifies a file, not every reference or external process that can keep it open.
-After any descriptor close attempt its retired reference is never queried or
-closed again, including when close failed. A successful `_dup2` creates a new
-owned reference in the target slot whose metadata may then be observed.
-Subsequent table observations read only the borrowed raw value unless associated
-with a currently owned reference.
-
-Each unlink records its exact UTF-16 path and Removed or Residual result. Residual
-preserves the original I/O error and does not itself make resource quiescence
-Unconfirmed. A completed stdio close can proceed to the existing library close;
-it releases the process-level stdio lock if a call still held it. Restore,
-descriptor, disconnect and library failures retain their real causes and existing
-failure protection.
+- **The sink.** The daemon's start, under its owner lock and before any device opens, opens
+  `vendor-output.log` in the state root, emptied (nothing reads it across restarts), with
+  three handles that are never closed: an append-only one, not inheritable, owned by a CRT
+  descriptor; one that only reads, by offset; and one that cuts the file back. The reading and
+  the cutting handles are opened by the path after the append-only one; either on another file
+  (two known file identities that differ) is a sink that did not open. The start
+  writes one stdout line, `actingd vendor_output stdout=<state> stderr=<state> sink=open`,
+  `<state>` naming each standard handle (`file`, `pipe`, `char`, or `absent`, `invalid`,
+  `unknown`); a sink that does not open is `sink=unavailable (<reason>)` and the warning
+  `vendor_output_sink_in_temp`, and a library loaded later opens one in the system's temporary
+  directory, as a process other than the daemon does. That one is opened to be deleted when
+  the process's last handle to it closes, at the process's end. A process opens its sink once:
+  one that opened in neither place stays unavailable until the process restarts, and every
+  vendor library load fails meanwhile.
+- **The load.** The library is loaded once for its path in the process and never freed; every
+  worker on that path uses the same one, and a new path (an updated emulator) loads its own.
+  The load waits at the vendor gate, reads both Win32 standard slots, points both at the sink's
+  append-only handle, loads the library and gives each slot back the value it held, on every
+  path out of the load, a failed or panicking load included. This is the only place in the
+  workspace that calls `SetStdHandle`, `_dup2` or `freopen` (a workspace guard holds it so).
+  FD1, FD2 and the process's logs are never changed or closed; a library that writes through
+  the process's shared C runtime writes into the daemon's log. Another thread's own log line
+  written during a load lands in the sink.
+- **An emulator updated in place.** The loaded library stays in use until the Runtime
+  restarts: an emulator updated at the same path keeps running against the copy loaded before,
+  and a library at a new path is loaded beside the old one, whose file stays in use. Restart
+  the Runtime before and after updating the emulator. Each worker that takes a loaded library
+  again compares the file at its path (file identity, length, last write time) with what the
+  load read right after it loaded; another state, an unreadable file included, is the warning
+  `vendor_library_changed`, once for each state of the file, and the worker goes on with the
+  loaded copy.
+- **A call's text.** The vendor gate (Workflow #411 A36a) lets one vendor call or one load in
+  at a time, across all threads and sessions; a call or load waits at most 3 s, and a longer
+  wait fails with `vendor_stdio_redirect_busy` and begins nothing. A call's text is what the
+  sink grew by between the call's begin and its end, read through the reading handle, as the
+  capture's `stdout` (both slots held the one sink, so `stderr` stays empty), and belongs to
+  the instance whose worker made the call. A call keeps at most its last 64 KiB; the bytes
+  before them are counted. The text of a load belongs to the worker that loaded. Text the
+  library writes between two calls is in the file and belongs to no call.
+- **The bound.** When a call or a load ends with the sink longer than 1 MiB, the sink is cut
+  back to empty, inside the gate, so no vendor call is in progress; the append-only handle's
+  next text lands at the new end. The bound is soft: a cut that fails (the length unread, or
+  the system refusing the cut while another process maps the file or a scanner holds it) is
+  not the call's or the load's failure, which ends as it would without the cut; the next end
+  of a call or a load tries again. The refusals are counted and given as the warning
+  `vendor_output_cut_refused` (`count`, the refusals since the last one, and `os_error`), at
+  most one in 10 minutes.
+- **No gate kept.** The gate is held only by a call in progress or a load in progress. A
+  worker whose state is kept after an unconfirmed failure ends its call first; a panic in a
+  call fails that instance's worker only. A vendor call that never returns keeps the gate, and
+  the other instances' calls fail with `vendor_stdio_redirect_busy` meanwhile.
+- **The warnings.** `vendor_output_cut_refused`, `vendor_library_changed`,
+  `vendor_output_sink_in_temp` and `vendor_output_sink_moved` (below) wait in the process; the
+  host takes them at its start and at each tick of its sweep and writes each as its daemon
+  lines and a Warning `runtime.failed` record (`stage` `record_vendor_output_warnings`). A
+  process without a host (the Lab) keeps the first 64 and gives them nowhere. None of them
+  fails a call, a load, an open or a close.
+- **The self-test.** `lab vendor-stdio-selftest` opens a sink of its own in the system's
+  temporary directory, points both slots at it as a load does, writes one line through each
+  slot, gives the slots back and reads both lines back from the sink as `captured.stdout`
+  (`captured.stderr` stays empty); its answer's `stdout_captured` says whether they came back,
+  and it has no `stderr_captured`. The sink's file is deleted afterwards.
 
 The vendor text the Nemu worker captured is bounded: between two frames it keeps at
 most 64 KiB in at most 256 snapshots, dropping the oldest first (a single oversized
 snapshot keeps its tail), and writes each drop into the text itself as a leading
-`…[N bytes dropped]` line per stream. A frame carries only the text captured since
-the previous frame; the worker keeps no copy.
+`…[N bytes dropped]` line per stream, a call's own dropped bytes included. A frame
+carries only the text captured since the previous frame; the worker keeps no copy.
 
-An unlink failure triggers one Restart Manager session for the current capture
-paths: StartSession, RegisterResources, at most two GetList calls, and EndSession.
-The list is capped at 16 entries. API statuses, required/reported counts and reboot
-reasons are retained; oversize, races, API/access errors and session-end failures
-are explicit Incomplete/Unavailable observations. Only a completed successful
-empty observation describes no reported holders. Each returned process carries
-its PID, creation FILETIME (UTC 100 ns ticks since 1601-01-01) and the original
-Restart Manager application/service display name. The name is not executable
-identity. The probe performs no shutdown, restart or holder termination. Normal
-successful unlink does not run it.
+### The session's facts
 
-The context travels on the existing DeviceResourceCloseOutcome through Kernel
-to the Host lifecycle ledger event. Residual observations use Warning severity.
-Later library/worker/backend errors retain already obtained observations through
-the existing error context, while actual stdio failures retain their original
-DeviceResourceCloseCause. Occurrence identity and cached results prevent repeated
-close from probing or emitting the same observation again. Facts are sensitive
-and absent from public projections. Ledger append or synchronization failure is
-a program failure and stops further writes. Native observation failure cannot
-replace a close error or confirm release. These observations describe the current
-session; past external-reference ownership remains Pending Verification.
+A session's close records its facts (`vendor_stdio`, the existing vocabulary): the steps of
+the load of its library, then the close's check.
+
+- The load: for each slot, `acquire` `get_std_handle` of `win32_stdout` / `win32_stderr` (the
+  value it gives back; `related` the handle FD1 / FD2 owns); then for each slot,
+  `install` `get_osfhandle` of `capture_stdout` (the sink's handle, `after` its handle, flags
+  and file identity) and `install` `set_std_handle` of the slot from `capture_stdout` (`after`
+  the slot, its metadata taken from the sink's observation when it holds the sink's number);
+  then for each slot, `restore` `set_std_handle` of the slot from itself (`before` and `after`
+  the slot).
+- The check: `close` `get_osfhandle` of `capture_stdout`: the sink's handle as it is now
+  (`after`: number, flags, file identity) beside the load's record of it (`related`; the
+  sink's own at its open for a session that loaded no library). The sink moved when the check
+  failed, the handle no longer answers (its flags unknown), or its number or file identity
+  differs from the load's; a close that found it moved is a Warning `vendor_stdio_close`
+  record, and the first such close of the process also gives the warning
+  `vendor_output_sink_moved` (see "The warnings"); the close does not fail for it. On a file
+  system without file IDs both identities stay unknown and only a handle that no longer answers
+  or a number that changed is seen.
+
+Each step carries its API, phase, roles, actual return and immediately captured CRT/Win32
+error. Handle flags come from GetHandleInformation; file identity is the volume serial and
+128-bit file ID returned by GetFileInformationByHandleEx(FileIdInfo). These queries use only
+handles the process holds; a borrowed Win32 slot value has unknown metadata unless the same
+observation associates it with a held handle, whose metadata it then names as its source.
+PID, process creation FILETIME and observation FILETIMEs distinguish the producing process
+and read timing. The context stores at most 32 steps (up to three reference observations
+per step); overflow increments a saturating dropped count. Calls and frames append no
+steps. Records of earlier Runtimes keep the steps, paths and Restart Manager observation
+they hold and read as they were; the vocabulary is the same.
+
+The context travels on the existing DeviceResourceCloseOutcome through Kernel to the Host
+lifecycle ledger event. A record with a residual path or a moved sink uses Warning severity.
+Later library/worker/backend errors retain already obtained observations through the
+existing error context. Occurrence identity and cached results prevent a repeated close from
+emitting the same observation again. Facts are sensitive and absent from public projections.
+Ledger append or synchronization failure is a program failure and stops further writes.
+Native observation failure cannot replace a close error or confirm release.

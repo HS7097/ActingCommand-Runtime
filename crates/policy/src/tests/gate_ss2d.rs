@@ -1322,6 +1322,7 @@ fn state(alias: &str, task_id: &str, at: u64, terminal: TaskTerminalState) -> Ta
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -1640,6 +1641,7 @@ fn compose(schedule: Value) -> Result<StandardPackComposition, crate::StandardPa
             root: &root,
             maintenance: &maintenance,
             irreversible: &irreversible,
+            catalog: None,
         },
     )]);
     let instances = BTreeMap::from([(

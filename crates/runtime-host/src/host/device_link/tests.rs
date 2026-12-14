@@ -366,3 +366,94 @@ fn rd2_t10_a_failed_preparation_is_tried_again_after_each_retry_wait_until_they_
         assert_eq!(machine.hold(handset), None);
     }
 }
+
+/// Workflow #437 AG-1: the reconnects of `actions`, by handset, in id order.
+fn reconnects(actions: &LinkActions) -> Vec<InstanceId> {
+    let mut sent = actions
+        .links
+        .iter()
+        .filter_map(|action| match action {
+            LinkAction::Reconnect { instance_id } => Some(*instance_id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    sent.sort();
+    sent
+}
+
+// Workflow #437 AG-1 (the coordinator's rulings of 12-05, 5): handsets A and B the machine keys to
+// one device send one reconnect per `offline` episode of it, the first of them in id order, while
+// each waits on its own; a handset C alone on its device beside them sends its own. Back at
+// `device`, the next episode sends one again, also when the members' lists come one after the
+// other: the member listed second counts the first one's reconnect as its own.
+#[test]
+fn ag1_one_offline_episode_of_a_device_sends_one_reconnect_whatever_its_members() {
+    const ALIAS_C: &str = "handset-c";
+    let config = config(3_000, OfflineAction::KickOnce);
+    let (a, b, c) = (instance(), instance(), instance());
+    let device = a.min(b);
+    let mut machine = LinkMachine::new([
+        (a, ALIAS_A.to_owned()),
+        (b, ALIAS_B.to_owned()),
+        (c, ALIAS_C.to_owned()),
+    ])
+    .with_devices(BTreeMap::from([(a, device), (b, device)]));
+    machine.watch_opened();
+    let all = |state| links(&[(ALIAS_A, state), (ALIAS_B, state), (ALIAS_C, state)]);
+    machine.on_links(
+        0,
+        &config,
+        &all(DeviceLinkState::Device),
+        &BTreeSet::from([a, b, c]),
+    );
+
+    let first = machine.on_links(
+        10,
+        &config,
+        &all(DeviceLinkState::Offline),
+        &BTreeSet::new(),
+    );
+    let mut expected = vec![device, c];
+    expected.sort();
+    assert_eq!(reconnects(&first), expected);
+    let waits = first
+        .links
+        .iter()
+        .filter(|action| matches!(action, LinkAction::Waiting { .. }))
+        .count();
+    assert_eq!(waits, 3, "each handset waits: {first:?}");
+    assert!(
+        reconnects(&machine.on_links(
+            20,
+            &config,
+            &all(DeviceLinkState::Offline),
+            &BTreeSet::new()
+        ))
+        .is_empty(),
+        "the same list sends nothing"
+    );
+
+    machine.on_links(30, &config, &all(DeviceLinkState::Device), &BTreeSet::new());
+    let (later, earlier) = if device == a {
+        (ALIAS_B, ALIAS_A)
+    } else {
+        (ALIAS_A, ALIAS_B)
+    };
+    let one = machine.on_links(
+        40,
+        &config,
+        &links(&[(later, DeviceLinkState::Offline)]),
+        &BTreeSet::new(),
+    );
+    let other = machine.on_links(
+        50,
+        &config,
+        &links(&[(earlier, DeviceLinkState::Offline)]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        reconnects(&one).len() + reconnects(&other).len(),
+        1,
+        "one reconnect for the device's episode: {one:?} {other:?}"
+    );
+}

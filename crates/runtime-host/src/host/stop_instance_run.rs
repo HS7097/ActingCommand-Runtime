@@ -285,6 +285,13 @@ impl HostShared {
 }
 
 impl StoppedRuns {
+    /// Workflow #513 B1-3a: the latest stopped run of `instance_id`, an instance removed while the
+    /// Runtime runs, as a start (with none) holds none.
+    pub(super) fn forget_instance(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        lock(&self.latest, HostLocation::ApplyInstanceChange)?.remove(&instance_id);
+        Ok(())
+    }
+
     /// Test only: tells the receiver a test armed which run a stop asked to end.
     #[cfg(test)]
     fn note_requested_for_test(&self, run_request_id: RequestId) -> RuntimeHostResult<()> {

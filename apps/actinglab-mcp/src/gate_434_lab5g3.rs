@@ -72,6 +72,8 @@ fn finished() -> Finished {
     Finished {
         line: json!({"outcome": {"code": "lab_operation_completed"}}),
         is_error: false,
+        // #517 LOOK (adapted: a job's line carries no look's image here).
+        image: None,
     }
 }
 

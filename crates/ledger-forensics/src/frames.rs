@@ -2,10 +2,10 @@
 
 //! Workflow #375 R5e: `actingledger frames`, the read-only frame listing (model-375 §2.8).
 //!
-//! It opens the ledger as `events` does, reading no material, takes the frame retention
-//! switches from the latest `config.parameters.top_level` runtime fact (which actingd writes at
-//! each start), and evaluates the frame retention view at the tool's clock, so it classes frames
-//! as the running actingd does. Then it stats the frames it prints, and only after that walks
+//! It opens the ledger as `events` does, reading no material, takes the two dedup switches of
+//! the frame retention from the latest `config.parameters.top_level` runtime fact (which actingd
+//! writes at each start), and evaluates the frame retention view at the tool's clock, so it
+//! classes frames as the running actingd does. Then it stats the frames it prints, and only after that walks
 //! `kept\` for the folder sizes: a frame moved between the two is found by the walk, and a
 //! frame found in both places counts `in_folder`. It writes nothing and reads no file contents.
 //!
@@ -41,8 +41,9 @@ use std::path::{Path, PathBuf};
 /// The runtime fact `actingctl clear-kept` records for each cleared folder (model-375 §2.7):
 /// one row `folder`, `cleared_at_unix_ms`.
 pub const KEPT_FOLDER_CLEARED_FACT_KEY: &str = "host.kept_folder_cleared";
-/// The configuration keys of the switches the classes read (actingd-config revision 4).
-const RETENTION_ENABLED_KEY: &str = "frame_retention_enabled";
+/// The configuration keys of the switches the classes read (actingd-config revision 4). Workflow
+/// #513 A1 retired the third, `frame_retention_enabled` (the cleaner always runs): a fact an
+/// earlier actingd wrote still names it, and the listing reads past it.
 const DEDUP_ERROR_KEY: &str = "frame_retention_dedup_error";
 const DEDUP_LAB_KEY: &str = "frame_retention_dedup_lab";
 /// #422 LN-7c Q: the evidence-frame rule's age (actingd-config revision 16). A fact written before
@@ -221,7 +222,6 @@ pub struct FrameTotals {
 pub struct FrameSwitchesReport {
     pub dedup_error: bool,
     pub dedup_lab: bool,
-    pub retention_enabled: bool,
 }
 
 /// One error point: its sequence, event type, code, time, run, and its run's package and task
@@ -392,7 +392,7 @@ impl FrameFactsBuilder {
         }
     }
 
-    /// The facts; the three switches must be in the latest `config.parameters.top_level`.
+    /// The facts; the two switches must be in the latest `config.parameters.top_level`.
     pub(crate) fn finish(self) -> ForensicResult<FrameLedgerFacts> {
         let switches = self
             .parameters
@@ -403,8 +403,7 @@ impl FrameFactsBuilder {
                     ForensicsCode::FrameSwitchesUnavailable.code(),
                     ForensicsLocation::ListFrames.location(),
                     format!(
-                        "the latest {} fact does not name {RETENTION_ENABLED_KEY}, \
-                     {DEDUP_ERROR_KEY} and {DEDUP_LAB_KEY}",
+                        "the latest {} fact does not name {DEDUP_ERROR_KEY} and {DEDUP_LAB_KEY}",
                         config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION)
                     ),
                 )
@@ -812,7 +811,7 @@ fn ledger_facts(events: &[PersistedEvent]) -> ForensicResult<FrameLedgerFacts> {
     builder.finish()
 }
 
-/// The three switches of a `config.parameters.top_level` value, `None` when one is missing.
+/// The two switches of a `config.parameters.top_level` value, `None` when one is missing.
 fn parameter_switches(value: &FactValue) -> Option<FrameSwitchesReport> {
     let FactValue::RecordList(rows) = value else {
         return None;
@@ -831,7 +830,6 @@ fn parameter_switches(value: &FactValue) -> Option<FrameSwitchesReport> {
     Some(FrameSwitchesReport {
         dedup_error: flag(DEDUP_ERROR_KEY)?,
         dedup_lab: flag(DEDUP_LAB_KEY)?,
-        retention_enabled: flag(RETENTION_ENABLED_KEY)?,
     })
 }
 

@@ -145,7 +145,8 @@ field:
 
 | Rule | Pointer | Checked by |
 | --- | --- | --- |
-| The fields of the layout's kind, of the right JSON types: `id`, `page_id`, `kind` and `features`, with `slots` for `fixed_slots`, or `anchor`, `max_instances`, `order`, `instance_rect`, `click` and the optional `suppress_iou_milli` and `readable_band` for `repeated_anchor`. Unknown fields and fields of the other kind are refused. | the field | gate |
+| The fields of the layout's kind, of the right JSON types: `id`, `page_id`, `kind` and `features`, with `slots` for `fixed_slots`, or `anchor`, `max_instances`, `order`, `instance_rect`, `click` and the optional `suppress_iou_milli` and `readable_band` for `repeated_anchor`. Either kind may add `shared_ocr` (a `repeated_anchor` layout since 0.12.74, Workflow #463 SEL-2L) and (Workflow #503 LIST-D, since 0.12.99) `provider_evaluations`. Unknown fields and fields of the other kind are refused. | the field | gate |
+| Workflow #503 LIST-D (since 0.12.99, `package` revision 31): `provider_evaluations`, a layout's own limit of OCR and NN evaluations for one projection, is an unsigned integer of 17 to 64, as `max_instances` is bounded: 16 and less, and above 64, `InvalidValue`; another type, `null` included, `InvalidType`. A Runtime before 0.12.99 refuses the member with `UnknownField` (section Rules). | `/candidate_layouts/i/provider_evaluations` | gate |
 | The ID matches `^[a-z0-9][a-z0-9_./-]{0,63}$`. | `/candidate_layouts/i/id` | gate |
 | The kind is `fixed_slots` or `repeated_anchor`. | `/candidate_layouts/i/kind` | gate |
 | 1 to 8 features `{name, value}`, with distinct names matching `^[a-z][a-z0-9_]{0,31}$` and a value of `passed`, `measure_milli`, `identity`, `ocr_integer` or (Workflow #404 FS-2, since 0.12.43) `anchor_milli`. A feature may add its own `target` (a string) and `offset` (`{x, y}` integers), both or neither; every `repeated_anchor` feature declares both, except an `anchor_milli` feature, which declares neither (`UnknownField` at the `target` or `offset` it names). Only a `repeated_anchor` layout declares `anchor_milli` (`InvalidValue` at `…/features/j/value` in a `fixed_slots` layout). | `…/features`, `…/features/j/name`, `…/features/j/value`, `…/features/j/target`, `…/features/j/offset` | gate |
@@ -154,7 +155,8 @@ field:
 | Each `targets` key is a declared feature that reads no target of its own, and each value a string. | `…/slots/k/targets/<name>` | gate |
 | A `repeated_anchor` layout names its `anchor` (a string), `max_instances` 1 to 64, an `order` of `top_to_bottom` or `left_to_right`, and optionally `suppress_iou_milli` 0 to 999. | `/candidate_layouts/i/anchor`, `…/max_instances`, `…/order`, `…/suppress_iou_milli` | gate |
 | Its `instance_rect` and `click` are integer rectangles relative to the anchor match: a signed origin and a positive size. Its optional `readable_band` is an integer rectangle with a non-negative origin and a positive size, entirely inside the task's `coordinate_space`. | `/candidate_layouts/i/instance_rect`, `…/click`, `…/readable_band` (a field's type or value at `…/x` and so on) | gate |
-| Workflow #396 REC-8: a `fixed_slots` layout may declare `shared_ocr` (section Shared OCR read) from task schema `0.9` on; an older task schema refuses it with `UnconsumedField`, and a `repeated_anchor` layout with `UnknownField`. Its `region` is a `rect` or `full_frame` region in the form of an OCR target's; `languages` are strings; `timeout_ms` is an unsigned integer; `model_ref`, `model_sha256` and `blocks` are strings; the optional `line_merge` is a string or `{"gap_factor": n}` with an unsigned `n`. Workflow #428 CFL-2: the optional `preprocess` is a chain of [recognition-preprocess.md](recognition-preprocess.md), refused at its own pointer below `…/shared_ocr/preprocess`, and a `threshold` of `"otsu"` in it is `InvalidValue` at `…/preprocess/steps/<k>/value` (section Shared OCR read, Preprocessing). | `/candidate_layouts/i/shared_ocr` and its fields | gate |
+| Workflow #396 REC-8: a `fixed_slots` layout may declare `shared_ocr` (section Shared OCR read) from task schema `0.9` on, and (Workflow #463 SEL-2L, since 0.12.74) so may a `repeated_anchor` layout, which a Runtime before 0.12.74 refuses with `UnknownField`; an older task schema refuses it with `UnconsumedField`. Its `region` is a `rect` or `full_frame` region in the form of an OCR target's; `languages` are strings; `timeout_ms` is an unsigned integer; `model_ref`, `model_sha256` and `blocks` are strings; the optional `line_merge` is a string or `{"gap_factor": n}` with an unsigned `n`. Workflow #428 CFL-2: the optional `preprocess` is a chain of [recognition-preprocess.md](recognition-preprocess.md), refused at its own pointer below `…/shared_ocr/preprocess`, and a `threshold` of `"otsu"` in it is `InvalidValue` at `…/preprocess/steps/<k>/value` (section Shared OCR read, Preprocessing). Workflow #463 SEL-GRID G2 (since 0.12.76): the optional `lines` is `{"max": m, "line_height": h}`, both unsigned integers (another member `UnknownField`, one left out `MissingField`, another type `InvalidType`, each at its own pointer below `…/shared_ocr/lines`), of a layout of either kind; a Runtime before 0.12.76 refuses it with `UnknownField` at `…/shared_ocr/lines` (section Shared OCR read, "The lines of a name box"). OCR-BAND (`package` revision 42): `lines` may also write `band_height`, an unsigned integer (`InvalidType` at `…/shared_ocr/lines/band_height` otherwise, `null` too); a Runtime before it refuses it with `UnknownField` there. | `/candidate_layouts/i/shared_ocr` and its fields | gate |
+| Workflow #463 SEL-2L (since 0.12.74): a `repeated_anchor` layout's `shared_ocr` covers its `readable_band`, or the task's whole `coordinate_space` where it declares none: its region is `full_frame`, or a `rect` that holds the band (section Shared OCR read, "A `repeated_anchor` layout's shared read"). Otherwise `InvalidValue`. | `/candidate_layouts/i/shared_ocr/region` | gate |
 | The page is a page the declaring task itself declares (its `entry_page`, `target_page`, `error_pages`, `scheduling_outcome` terminal pages, or an operation's `from`, `to` or `expect_after.page_id`). Every build of the task therefore holds it. | `/candidate_layouts/i/page_id` | parser |
 | Each slot target is a `template`, `color`, `color_digest`, `composite`, `ocr` or `nn` target of the derived pack; a `measure_milli` feature never reads a composite. Every layout of the selected tasks needs its targets in the same build, as a check does. | `…/slots/k/targets/<name>` | parser |
 | A feature's own `target` is a `template`, `color`, `color_digest` or `ocr` target of the derived pack: an `nn` or `composite` feature cannot be read at an offset. | `…/features/j/target` | parser |
@@ -169,7 +171,7 @@ feature, a slot and a rectangle are written in the order of the examples below; 
 `targets` keep their declared order. A feature writes `name`, `value`, `target` and `offset`,
 then `identity`, `consensus` and `integer` as declared. A layout writes its `shared_ocr` last,
 with its region in the pack's form (a rectangle or `full_frame`) and its other members as
-declared. Layouts are written in the order the tasks declare them,
+declared (since 0.12.76 its `lines`, when it declares them, last of them). Workflow #503 LIST-D: a layout that declares `provider_evaluations` writes it last of all, as declared. Layouts are written in the order the tasks declare them,
 after `targets`. The pack's own rules (layouts per page and per pack, OCR and NN evaluations per
 projection) are checked by the recognition pack when the derived pack is validated or loaded
 (section Rules).
@@ -251,11 +253,18 @@ relative to the match's top-left corner:
   region evaluation, the evaluation of one template over the regions of several instances.
 - A layout declares no privacy. A candidate's privacy derives from the targets its features
   read ([candidate-projection.md](candidate-projection.md)).
+- Workflow #503 LIST-D (since 0.12.99, `package` revision 31): a layout of either kind may declare
+  `"provider_evaluations": n`, 17 to 64, the most OCR and NN evaluations one projection of it may
+  perform ([candidate-projection.md](candidate-projection.md), section Budgets). Absent, the limit
+  is 16. A list of cards whose two fields must each be read on the card is the case: sixteen cards
+  are 32 evaluations, and a layout that declares 32 is projected and bounded as 32 evaluations,
+  while every other layout keeps 16 (section Rules).
 
 ### Shared OCR read
 
 Workflow #396 REC-8. A `fixed_slots` layout may declare one OCR detection read that its slots
-share:
+share (and, since 0.12.74, a `repeated_anchor` layout one that its instances share: "A
+`repeated_anchor` layout's shared read" below):
 
 ```json
 {"id": "layout/roster", "page_id": "list_page", "kind": "fixed_slots",
@@ -280,12 +289,20 @@ share:
   Without blocks the text is empty, and the feature's existing rules make it Unknown. The
   target's verdict and evidence are those of an OCR target that read this text. Every other OCR
   target reads on its own.
+- **The order of a target's blocks**, in plain words (Workflow #463 SEL-2L states it; the order is
+  unchanged and the same for both kinds of layout): blocks are ordered by their top, then their
+  left. Two blocks of one line whose tops differ by a pixel therefore come in the order of their
+  tops, the higher first, also where it stands to the right of the other; nothing groups blocks
+  into lines before they are ordered. An author who sees one line come back as two blocks raises
+  `line_merge`'s `gap_factor`, so that the provider joins the two before the order is applied.
 - One projection calls the provider once for each frame whose read serves a target; the read's
   PP-OCR reports go with the first target it serves.
-- When the detector found more boxes than the model folder's `max_boxes`, the projection fails
-  with `candidate_feature_failed`, whose cause is the evaluation error
+- When the read had more blocks to recognize than the model folder's `max_boxes` (since 0.12.76
+  only the blocks of the name boxes it serves: "What the read recognizes" below), the projection
+  fails with `candidate_feature_failed`, whose cause is the evaluation error
   `text_read_blocks_truncated` (stage `text_read_shared`, `count` boxes detected, `limit_count`
-  the folder's `max_boxes`): a slot may lack its blocks.
+  the folder's `max_boxes`, and `requested` the served blocks when the read named name boxes): a
+  slot may lack its blocks.
 - The read counts as one provider evaluation for each frame it serves, and a target it serves
   counts none ([candidate-projection.md](candidate-projection.md), section Budgets). Admission
   knows a target's region before the frame unless it is `template_relative`; such a target
@@ -322,8 +339,9 @@ The read may declare `preprocess`, the chain of
   "Hand-over") and the processed region is kept for the projection. After the chain the sample
   deadline is checked again, as before the read.
 - **Evidence.** Every evaluation the read serves carries `shared_read`: the read's `rect`, the
-  detector's `detected` and `limit` when the provider gives them, and with a chain the read's
-  own `kept_milli` and `threshold_value`. With a chain its `preprocess` evidence has `scope`
+  detector's `detected` and `limit` when the provider gives them (since 0.12.76 also `served`, the
+  blocks of the name boxes the read served), and with a chain the read's own `kept_milli` and
+  `threshold_value`. With a chain its `preprocess` evidence has `scope`
   `shared`, `rect` the target's own region and `source_rect` the read's; its `kept_milli` is
   counted over the target's own region of the kept processed region, without running the chain
   again, and equals what the target would report on its own. Both are read-only and Lab
@@ -334,6 +352,223 @@ The read may declare `preprocess`, the chain of
   `package_bundle_preprocess_divergent` warning (`package_id`, `target_id`, `json_pointer` of
   the read in the recognition pack) for each target that lies in the read with its model and
   languages but declares another chain, so that it reads on its own. Nothing is refused.
+
+#### A `repeated_anchor` layout's shared read (Workflow #463 SEL-2L, since 0.12.74)
+
+A `repeated_anchor` layout may declare `shared_ocr` too, so that a name of one or two lines in a
+card's title box is read by the detector rather than as one block:
+
+```json
+{"id": "layout/cards", "page_id": "list_page", "kind": "repeated_anchor",
+ "anchor": "ui/card_icon", "max_instances": 16, "order": "top_to_bottom",
+ "instance_rect": {"x": 0, "y": 0, "width": 140, "height": 236},
+ "click": {"x": 10, "y": 208, "width": 120, "height": 26},
+ "readable_band": {"x": 620, "y": 122, "width": 606, "height": 496},
+ "features": [{"name": "member", "value": "identity", "target": "card/name",
+               "offset": {"x": 4, "y": 4}, "identity": {}}],
+ "shared_ocr": {"region": {"x": 620, "y": 122, "width": 606, "height": 496},
+                "languages": ["en"], "timeout_ms": 5000,
+                "model_ref": "<model>", "model_sha256": "<64 hex>",
+                "blocks": "detect", "line_merge": {"gap_factor": 0}}}
+```
+
+- **Its region covers the readable band**, or the whole frame where the layout declares none: a
+  rectangle that holds the band, or `full_frame`. Any other region is refused at
+  `/candidate_layouts/<i>/shared_ocr/region`: by the source gate with
+  `resource_declaration_invalid`, `InvalidValue`, and by the recognition pack's rules (section
+  Rules). Its other members follow the rules above.
+- **The read.** On the frame of a projection the detector runs once over the region, one provider
+  call whatever the instances; a select over a scan projects its viewports as before, each
+  projection with its one read (the scan's settle and window rules are unchanged). Each OCR target
+  the read gives
+  text to (by the rules above: no `locate`, the read's model, languages and chain) that an
+  actionable instance's feature reads takes its text from the read, its region placed at the
+  instance as the feature places it: the blocks whose center lies in that region, in the order
+  above, joined with `\n`, with the lowest of their confidences. A block belongs to the instance
+  whose region holds its center; a block that lies across the regions of two instances belongs to
+  the one that holds its center, and a block in no instance's region is dropped. An instance whose
+  region holds no block reads empty text, which its feature's rules make Unknown. An instance
+  outside the band is not actionable and is not read, as before.
+- **Every actionable instance is served by the read**: none falls back to a read of its own. The
+  band holds every actionable instance, and the read covers the band; a region placed at a scaled
+  match may reach past the band, where the read holds no block.
+- **The count** ([candidate-projection.md](candidate-projection.md), section Budgets): the read is
+  one evaluation for each frame it serves, whatever the instances; the targets it serves count
+  none; a target it does not serve counts once for each actionable instance, as before. The bound
+  of provider time admission takes is the read's timeout once for each frame it serves, and the
+  instances' own reads for as many instances as the evaluations the read leaves allow, at most
+  `max_instances`. Workflow #503 LIST-D: of the layout's own limit where it declares
+  `provider_evaluations` (section Rules): the read takes its evaluation once a frame, and the
+  instances get what is left.
+- **Truncation**: as above, `text_read_blocks_truncated` fails the projection.
+- **Unchanged**: a `repeated_anchor` layout without the member (its projection, its count and its
+  answers), a `fixed_slots` layout's read, and a located target's own rule
+  ([ocr-fields.md](ocr-fields.md), section Located text). A pack that declares the member needs
+  `package` revision 20 ([component-interfaces.md](component-interfaces.md)): a Runtime before
+  0.12.74 refuses it at its declaration gate (`UnknownField` at
+  `/candidate_layouts/<i>/shared_ocr`).
+
+#### What the read recognizes (Workflow #463 SEL-GRID G1, since 0.12.76)
+
+A card list of several columns holds far more text than names: prices, limits, print on the
+covers, buy keys. The read detects once over its region, as before, and then recognizes and counts
+only the blocks of the regions it serves, so that the model folder's `max_boxes` bounds the names a
+frame shows, not every text on its cards. Nothing is declared for it, in a package or a recording.
+
+- **The name boxes.** Before the first shared read of a frame the kernel places the regions the
+  read serves on that frame: for every target the read gives text to, on every actionable
+  instance (a `repeated_anchor` layout's placed cards, a `fixed_slots` layout's slots whose target
+  lies inside the read) and for every sample of that frame, its region exactly as the read then
+  gives the target its blocks by: moved to the slot or the instance (on a `repeated_anchor` layout
+  to the feature's `offset` from the match, which scales with the factor the match hit, while the
+  region keeps its own declared size: Workflow #404 FS-1 above), shifted by the sample's jitter.
+  These are the read's name boxes. An instance that is not actionable, a card the readable band
+  cuts among them, has none; nothing new decides where a box lies.
+- **The request.** The read sends the provider its name boxes with the request, in the coordinates
+  of the picture the provider is given: the frame's (the package's base when the frame was reduced
+  to it) without a chain, moved onto the processed region's origin with one
+  ([recognition-preprocess.md](recognition-preprocess.md), "Hand-over"). Every other read (a
+  located text, an OCR target read on its own, a page's, a guard's or a field's text) sends none,
+  and the provider answers it as before, its cap included.
+- **What the provider recognizes.** The detector runs over the read's region and merges its boxes
+  into lines as before; then, before the model folder's `max_boxes`, the provider keeps only the
+  boxes whose center `(x + floor(w/2), y + floor(h/2))` lies in a name box, its left and top edges
+  inside and its right and bottom edges outside: the rule by which the read gives a block to a
+  target, written once for both (in the contract crate,
+  `CandidateRect::holds_centre_of`). It recognizes the first `max_boxes` of the boxes it kept, each
+  on its own, and answers `detected`, every box found, and `served`, the boxes kept.
+- **Every name reads as before**, byte for byte: the detection, its padding and the merge come
+  before the name boxes and do not depend on them; a box is recognized on its own whatever else is
+  recognized; and a target takes exactly the blocks whose center its region holds, each of which
+  lies in a name box. What the read no longer recognizes, no target took.
+- **Truncation**: the read fails only when its served blocks are more than `max_boxes`:
+  `text_read_blocks_truncated`, its one cause, more blocks to recognize than the folder's cap,
+  with `count` the boxes detected and `requested` the served ones, the count that was over. A frame
+  that failed before because its boxes, not its names, passed the cap now reads.
+- **Evidence.** `shared_read` gains `served`; `block_source_order` is the order the provider
+  returned, now among the served blocks. Names, decisions and codes are unchanged; the ledger's
+  records keep their shape.
+- **When the read is sent no box.** When a target the read serves has a `template_relative` region
+  (known only on the frame, by its anchor), or a target cannot be placed or resolved (an error its
+  own evaluation fails the projection with, as before), the frame's read is sent no box and
+  recognizes every detected block, as before. A target the read serves whose region is not among
+  the boxes the read was sent fails its evaluation rather than read without its blocks.
+- **Unchanged**: every member of a package and the `package` range [3, 20]; what a recording
+  generates and how the Lab's self-checks call the kernel; a located target's own rule
+  ([ocr-fields.md](ocr-fields.md), section Located text) and every read that is not a layout's
+  shared read; the model folder's parameters.
+
+#### The lines of a name box (Workflow #463 SEL-GRID G2, since 0.12.76)
+
+On a list whose card names hold one line or two, the two lines of a name stand 3 to 4 px apart,
+and at some scroll positions the detector answers them as one block, about twice the height of a
+line. The recognizer reads a block as one line, so such a name read poorly and was unread. A
+shared read may declare the lines its name boxes hold, of a layout of either kind:
+
+```json
+"shared_ocr": {"region": {"x": 620, "y": 122, "width": 606, "height": 496},
+               "languages": ["en"], "timeout_ms": 5000,
+               "model_ref": "<model>", "model_sha256": "<64 hex>",
+               "blocks": "detect", "line_merge": {"gap_factor": 0},
+               "lines": {"max": 2, "line_height": 21}}
+```
+
+- **The member.** `max`, the most lines a name box holds, 1 to 3; `line_height`, the height of one
+  line in pixels of the package's base, at least 8 (section Rules). Absent, the read is exactly
+  what it was, byte for byte.
+- **What the read sends.** The read sends the lines with its name boxes ("What the read
+  recognizes" above), in the pixels of the picture the provider is given: every frame is brought
+  to the package's base before recognition and a chain's processed region moves the picture and
+  never scales it, so the declared height is the height in that picture, as the name boxes are its
+  rectangles. A read sent no name box is sent no lines and reads as before; admission refuses lines
+  on a read that gives text to a `template_relative` target, whose box is never placed before the
+  frame.
+- **What the provider does with them**, between the cap's count and the recognizer, for each
+  served block (the vision boundary's `ocr_name_line_plan`, which the text provider calls on the
+  picture it is given, the pixels the recognizer is given):
+  - a block lower than half a line (`height × 1000 < line_height × 500`) is **not read**: it is in
+    no text, and the provider answers it apart, below the floor;
+  - a block at least 1.25 lines high (`height × 1000 ≥ line_height × 1250`), with `max` of 2 or
+    more, is **cut** into `max(round(height / line_height), 2)` strips of its full width, each
+    recognized on its own, unless `round(height / line_height)` exceeds `max`: a block of more
+    lines than the name box declares is **not cut** and is read whole, exactly as without the
+    member, so that no strip holds a line and a half and the member reads no name worse than
+    without it; the Lab's refusal of such a name lists the block's height
+    ([lab-recording.md](lab-recording.md), "The refusal lists the blocks"), from which the author
+    sees that `max` must be raised;
+  - every other block is recognized whole, as without lines; a name of one line in a box that
+    allows two is about one line high, under the factor, and reads as without the member. Where
+    `lines` writes `band_height`, a block of one line taller than the band is the exception: it
+    is read by its band ("A band of one line", below).
+- **Where the cut goes.** Not blindly at the equal positions `round(k × height / n)`: within a
+  quarter of `line_height` around each, the row with the least ink, the equal position when no
+  row has less, and of rows with equally least ink the closest, the upper one at the same
+  distance; the row of a cut is the first row of the lower strip. **Ink** is counted on the pixels
+  the recognizer is given, the picture inside the block: for each row, the sum of the absolute
+  differences of luma (`(299 R + 587 G + 114 B) / 1000`, a gray pixel's own value) between
+  horizontally neighbouring pixels. It does not depend on the colour of the text: a row of
+  background holds none, whatever its colour or a gradient from top to bottom, and a row through
+  letters holds their edges, dark letters on light and light ones on dark alike. A cut that would
+  make a strip lower than 8 px is not made: the block is read whole.
+- **The factors** are constants of the code, measured on 11-19 on the list that started the work: a
+  name of two lines detected as one block is 42 to 43 px high where one of its lines is 21 to 23
+  px, the lines 3 to 4 px apart. 1.25 lines lies above any one line and below the block of two;
+  half a line lies below any line of a name, so what is lower is print or a speck.
+- **The join.** A cut block's text is its strips' texts, top to bottom, joined by the one join of a
+  name box: the texts in their order joined with `\n`, the join by which the blocks of a name box
+  make a target's text (above); a strip that reads nothing is left out, as a block that reads
+  nothing is. Its confidence is the lowest of its strips' by the same rule. So a name read through
+  a cut is the name read when its lines were detected apart: the same text, the same confidence,
+  the same identity. The kernel checks it: a cut block whose text or confidence is not its strips',
+  a strip outside its block or above the one before it, or more strips than `max`, is the provider's
+  invalid response (`vision_provider_invalid_response`).
+- **The cap counts strips.** Each strip is one recognition, so a cut block counts as its strips
+  against the model folder's `max_boxes`, a block below the floor as none; `served` and the
+  outcome's `requested` are then the recognitions of the served blocks. Served blocks under the cap
+  whose strips exceed it end the read `text_read_blocks_truncated`, its one cause.
+- **Evidence.** A cut block's `blocks[]` entry carries `strips`, each strip's `text`, `rect` and
+  `confidence`, beside the block's own; a target's evaluation carries `below_floor`, the
+  rectangles of the blocks below the floor whose center its region holds (their count is its
+  length). Both are absent without the member. The ledger's records and the task diagnostic keep
+  their shape.
+- **A provider that cannot cut** refuses the read (`Unavailable`), so that no read with lines
+  silently reads two lines as one.
+- **A band of one line** (OCR-BAND, `package` revision 42). `lines` may also write `band_height`,
+  in the same pixels, 8 to `line_height` (section Rules). The detector boxes each line of small
+  print with margins, and where two lines stand a pixel or two apart the box of one takes in most
+  of the other's rows, which the recognizer then reads into the name. With the member, a served
+  block that is not below the floor, is under the cut factor (one line) and is taller than
+  `band_height` is recognized by its middle `band_height` rows alone, its full width, from row
+  `floor((height − band_height) / 2)` of the block. Its `blocks[]` entry keeps the block's
+  rectangle and carries one strip, the band, whose text and confidence are the block's (the join
+  above); it counts as one recognition. Every other block is read as without the member: a block no
+  taller than the band whole; a block that is cut is cut as above and its strips are not narrowed
+  (an outer strip has its margin on one side only, and its middle would cut its letters); a block
+  of more lines than `max`, or of 1.25 lines or more under `max` 1, whole and not narrowed (the
+  middle of two lines reads a clean part of a name, which could be another name, so it stays
+  unread rather than guessed). The detection, its margins and merge, the served boxes and their
+  count, the floor, the factors and the identity's thresholds do not change. Absent, nothing of it
+  is written or sent and every block is read as before. What an author must know:
+  - `line_height` is the height the detector gives a block of one line, its margins included (the
+    pieces of one line merged into one block get their margins again and are taller), not the
+    height of the ink; `band_height` is no lower than the tallest ink of a line;
+  - a block cut short at the edge of the read's region is banded about its shortened middle; a
+    region that leaves a margin around the names avoids it;
+  - the plan sees a block's height alone, not the lines it holds. A block at the cut factor or
+    above that is not cut (`max` 1, or more lines than `max`) is read whole, as above. A box under
+    the cut factor that in fact holds two lines (a long name set in two lines of a smaller print,
+    say) is taken as one line and read by its band, which may hold one of its lines only and read
+    a clean but partial name; a layout whose names may be set so declares no `band_height`;
+  - the band is lower than its block and as wide, so the picture the recognizer is given is flatter
+    and wider: scaled to the folder's `recognizer.input_height`, a band whose width at that height
+    exceeds `recognizer.max_width` is squeezed across ([vision-model-folders.md](vision-model-folders.md),
+    Parameters), which an author weighs in setting `band_height` and the width of the name boxes.
+- **Package.** A pack that declares the member needs `package` revision 21
+  ([component-interfaces.md](component-interfaces.md)): a Runtime before 0.12.76 refuses it at its
+  declaration gate (`UnknownField` at `/candidate_layouts/<i>/shared_ocr/lines`). A pack without it
+  keeps its revision. A pack whose lines write `band_height` needs revision 42: every Runtime
+  before it refuses the member at its declaration gate (`UnknownField` at
+  `…/shared_ocr/lines/band_height`); lines without it keep 21.
 
 ### Rules
 
@@ -350,14 +585,20 @@ Each failure message starts with the pointer of the offending field.
 | A `fixed_slots` layout has 1 to 64 slots; a `repeated_anchor` layout has none. | `/candidate_layouts/i/slots` |
 | A `repeated_anchor` anchor is a raw `template` target with a static search region; a `color_check`, when it declares one, is `template_relative`. Since 0.12.43 (Workflow #404 FS-1) it may declare `mask` and `scales`. | `/candidate_layouts/i/anchor` |
 | `max_instances` is 1 to 64, `order` is declared, `suppress_iou_milli` is 0 to 999, `instance_rect` and `click` have a positive size, and `readable_band` has a non-negative origin and a positive size and lies inside `coordinate_space`. | `…/max_instances`, `…/order`, `…/suppress_iou_milli`, `…/instance_rect`, `…/click`, `…/readable_band` |
-| Every `repeated_anchor` feature reads a target at an offset, except an `anchor_milli` feature (Workflow #404 FS-2), which reads none. Its consensus samples one frame only, so its samples may differ in jitter and template metric but never in frame: a scan cannot capture further frames. | `…/features/j`, `…/features/j/consensus` |
+| Every `repeated_anchor` feature reads a target at an offset, except an `anchor_milli` feature (Workflow #404 FS-2), which reads none, and (Workflow #503 LIST-B, since 0.12.93) a picture identity, which is scored in its `region` against the layout's pool. Its consensus samples one frame only, so its samples may differ in jitter and template metric but never in frame: a scan cannot capture further frames. | `…/features/j`, `…/features/j/consensus` |
+| Workflow #503 LIST-B (since 0.12.93, `package` revision 29; [business-identity-consensus.md](business-identity-consensus.md), "A layout's pool"): a feature's `region` is a picture identity's (`icon_templates`) of a `repeated_anchor` layout, which then reads no `target` and no `offset`; it has a positive size and lies, for each of its samples, inside `instance_rect`; a picture identity of a `repeated_anchor` layout declares it. Its corner is placed as an `offset` is (scaled by the factor the anchor matched at), its size kept. | `…/features/j/region` |
+| Workflow #503 LIST-B: a `repeated_anchor` layout's `identity_templates` maps each of its picture identity features, and nothing else, to its pool, one for every instance: 1 to 128 entries, at least one a key entry `{id, variant?, target_id}` of the feature's identity, the others `{"other": true, target_id}` (no `id`, no `variant`, `other` only `true`), no target twice; each target a raw `template` target without `mask`, `scales`, `unique` or `luma_floor`, whose `color_check`, when it declares one, is `template_relative`. Of each target the pool uses its image and its colour check, not its own region. A slot's pool stays 1 to 16 key entries and takes no `other` entry. One viewport then needs at most 128 × 64 template evaluations, bounded only by the step's deadline; no budget of the projection counts them, and the cost was not measured. | `…/identity_templates/<feature>`, `…/identity_templates/<feature>/<n>`, `…/<n>/target_id`, `…/<n>/other`; `…/slots/k/identity_templates/<feature>/<n>/other` |
+| Workflow #503 LIST-B: no select step, with a scan or without, chooses over a `repeated_anchor` layout whose identity is read from pictures in this release; left open, not closed off. Kernel admission refuses it, `contained_task_select_invalid` with `select/layout_id … identity=pictures`. | the step's `select/layout_id` |
 | Workflow #404 FS-2: only a `repeated_anchor` layout declares an `anchor_milli` feature, and it declares no `target` or `offset`; it takes no `identity`, `integer` or `consensus` either. | `…/features/j/value`, `…/features/j` |
 | A feature's `target` and `offset` appear together. The target exists, is raw, and is a `template`, `color`, `color_digest` or `ocr` target with a rectangle region; a template's `color_check` is `template_relative`; an identity or `ocr_integer` feature reads OCR, and an icon identity reads its template pool instead. | `…/features/j`, `…/features/j/target`, `…/features/j/identity` |
 | The region a feature reads at an offset, for each of its samples, lies inside the `instance_rect`, or inside each slot's `rect`; a slot's `targets` never map such a feature. | `…/features/j/offset`, `…/slots/k`, `…/slots/k/targets/<name>` |
 | `rect` and `click` have a non-negative origin and a positive size and lie entirely inside `coordinate_space`. | `…/slots/k/rect`, `…/slots/k/click` |
 | Each `targets` key is a declared feature; its target exists and is a `template`, `color`, `color_digest`, `composite`, `ocr` or `nn` target, never `click_only`; a `measure_milli` feature never reads a composite. | `…/slots/k/targets/<name>` |
-| One projection needs at most 16 OCR and NN evaluations: one per distinct OCR or NN target the slots read, and one per OCR or NN member of each distinct composite they read; a shared OCR read counts one for each frame it serves and the targets it serves none (section Shared OCR read). One instance of a `repeated_anchor` layout needs at most 16; the producer checks the product with the actionable instances on each frame. | `/candidate_layouts/i/slots`, `…/features` |
-| Workflow #396 REC-8: only a `fixed_slots` layout declares `shared_ocr`. Its region is a rectangle with a non-negative origin and a positive size inside `coordinate_space`, or `full_frame`; `blocks` is `detect` with a `line_merge` whose `gap_factor` is 0 to 16; `timeout_ms` is 1 to 60000; and at least one OCR target of its slots or features takes its text from it. | `/candidate_layouts/i/shared_ocr`, `…/shared_ocr/region`, `…/shared_ocr/blocks`, `…/shared_ocr/line_merge`, `…/shared_ocr/timeout_ms` |
+| One projection needs at most 16 OCR and NN evaluations, unless the layout declares more (Workflow #503 LIST-D, the next row), up to 64: one per distinct OCR or NN target the slots read, and one per OCR or NN member of each distinct composite they read; a shared OCR read counts one for each frame it serves and the targets it serves none (section Shared OCR read). One instance of a `repeated_anchor` layout needs at most the layout's limit; the producer checks the product with the actionable instances on each frame against the same limit. Workflow #463 SEL-2L: a `repeated_anchor` layout's shared read is counted once for each frame it serves, apart from that product. The message names the layout's limit (`… OCR and NN evaluations exceed the <limit>-evaluation projection budget`). | `/candidate_layouts/i/slots`, `…/features` |
+| Workflow #503 LIST-D (since 0.12.99, `package` revision 31): a layout of either kind may declare `provider_evaluations`, an unsigned integer of 17 to 64, the most OCR and NN evaluations one projection of it may perform; it only raises the limit of 16, which a layout without it keeps. Another value is refused as `max_instances` is (`/candidate_layouts/i/provider_evaluations must be 17..=64`); a value that is not an unsigned integer is refused on the wire, `InvalidType` at the member. The limit counts as the row above says, and the admission bound of a `repeated_anchor` layout counts as many instances as the layout's own limit lets one projection evaluate (section Select step, the provider need admission compares with the step's limit). | `/candidate_layouts/i/provider_evaluations` |
+| Workflow #396 REC-8: a `fixed_slots` layout declares `shared_ocr`, and since 0.12.74 (Workflow #463 SEL-2L) a `repeated_anchor` layout too, whose region covers its `readable_band`, or `coordinate_space` where it declares none. Its region is a rectangle with a non-negative origin and a positive size inside `coordinate_space`, or `full_frame`; `blocks` is `detect` with a `line_merge` whose `gap_factor` is 0 to 16; `timeout_ms` is 1 to 60000; and at least one OCR target of its slots or features takes its text from it. | `/candidate_layouts/i/shared_ocr`, `…/shared_ocr/region`, `…/shared_ocr/blocks`, `…/shared_ocr/line_merge`, `…/shared_ocr/timeout_ms` |
+| Workflow #463 SEL-GRID G2 (since 0.12.76): a shared read's `lines` has `max` 1 to 3 and `line_height` of at least 8, and no OCR target it gives text to has a `template_relative` region. OCR-BAND (`package` revision 42): its `band_height`, when written, is an unsigned integer of 8 to `line_height`. | `…/shared_ocr/lines/max`, `…/shared_ocr/lines/line_height`, `…/shared_ocr/lines/band_height`, `…/shared_ocr/lines` |
+| Workflow #506 S5 (since 0.12.108, `package` revision 35; [business-identity-consensus.md](business-identity-consensus.md), "A check that stands for a number"; [ocr-fields.md](ocr-fields.md), the paragraph of Workflow #506 S5): an `ocr_integer` feature's `integer` may declare `dictionary` and `when_seen`. On the wire, the shape of either (exactly its members, of their types) and the dictionary's own rules (1 to 16 words, a text of 1 to 64 bytes, none twice, none with a blank at either end) are refused at their member; then, at the integer, the range first, then words beside `current_capacity` or `clock_hms`, a word its format already reads as a number or one outside `min..=max`, and `when_seen` other than 1 to 4 entries, beside those two formats or for a number outside the range. Each entry names a `passed` feature declared before the integer, no feature twice, and none that reads the integer's own target at the same place (the same `target` at the same `offset`, or one target a slot maps to both). The containment crate's declaration gate refuses the shape and the integer's rules at the layout instead, and an entry's check at its member. | `…/features/j/integer/dictionary/…`, `…/features/j/integer/when_seen/k/…` (shape); `…/features/j/integer` (the rules); `…/features/j/integer/when_seen/k/feature` (the check) |
 
 `coordinate_space` is required for every pack schema, so layouts need no rule of their own for
 it.
@@ -388,7 +629,9 @@ through `ocr_confidence_milli`, `floor(clamp(confidence, 0, 1) * 1000)`, the one
 resource readings use as well ([resource-readings.md](resource-readings.md)); every other score
 is widened from `f32` to `f64` before it is multiplied. An OCR result without a confidence or an
 NN result without a selected score has no measure and no confidence: its `measure_milli` feature
-is absent and its `confidence` is `null`; no value is defaulted.
+is absent and its `confidence` is `null`; no value is defaulted. A `passed` feature of a template
+that did not pass carries `1000 - clamp(floor(score × 1000), 0, 1000)` as its `confidence`, how
+sure its "no" is; every other feature of the table keeps the column's value.
 
 Workflow #404 FS-2 (since 0.12.43): an `anchor_milli` feature of a `repeated_anchor` layout
 reads no target. It is an integer, `floor(score × 1000)` of the instance's own anchor match
@@ -445,6 +688,16 @@ listed is present (section Ending empty), and lets the `expect_after` of any ope
   single-frame select may declare it only when its layout is `fixed_slots`: one frame of a
   `repeated_anchor` list cannot show that the list ends, so a list that fits one screen declares
   `scan`, whose start and end checks then both pass on its first viewport.
+- Workflow #482 K1-S1 (since 0.12.111, `package` revision 38): `select` may also declare
+  `"others": "pass_over"` (section Ending empty, "Passing over a name out of the dictionary"). The
+  source gate takes the word `pass_over` alone (`InvalidValue` for another word, `InvalidType` for
+  no string, at `/operations/<i>/select/others`); `null` is absent.
+- Workflow #482 K1-S2 (since 0.12.112, `package` revision 39): a step that declares `others` may
+  also declare `on_empty: {"outcome_key": "<key>", "passed_over_key": "<key>"}` (section Ending
+  empty, "A second key for a passed-over end"). The source gate takes `passed_over_key` as a
+  string (`InvalidType` otherwise) only beside `others` and only when it differs from
+  `outcome_key` (`InvalidValue` for either, at `/operations/<i>/select/on_empty/passed_over_key`);
+  `null` is absent.
 - A single-frame select may also declare `confirm` (Workflow #411 B4, register §1.166):
   `"candidate_set"`, the default, compares the candidate sets of the two frames (section
   Execution); `"decision"` compares their decisions (section Confirming by the decision). A
@@ -469,8 +722,10 @@ listed is present (section Ending empty), and lets the `expect_after` of any ope
   or from SEL-L4b-T `expect_identity: {"choice_of", "templates": [{"id", "target_id"}]}`
   (section Expected identity).
 
-A scan is declared with every member but `early_stop`; the Runtime supplies no default. The
-numbers below are neutral examples, not values:
+A scan is declared with every member but `early_stop`, and, beside `early_stop`, `end` may be
+left out too (Workflow #463 K-c, since 0.12.70, `package` revision 18: the scan of a select that
+scrolls straight to the item it knows; section Select over a scan, "A scan without an end"); the
+Runtime supplies no default. The numbers below are neutral examples, not values:
 
 ```json
 "scan": {"identity_feature": "member", "axis": "vertical",
@@ -501,14 +756,27 @@ numbers below are neutral examples, not values:
   not the finger's displacement); a corrective move is `advance` reversed. `reposition` is the
   longer move, with `max_content_step_px`, used reversed to rewind and in either direction to
   return. A drag is sampled between random points of its `from` and `to` rectangles; the
-  further forms of both moves are SEL-L3b's (register §1.58, L3B-3).
+  further forms of both moves are SEL-L3b's (register §1.58, L3B-3). REDRAG-FAR: an `advance`
+  drag made right after a forward viewport that did not move is pressed instead in the part of its
+  `from` rectangle that lies, along each axis of at least 3 px, at least a third of the
+  rectangle's length (rounded up) from where the `advance` before it pressed (of the two sides of
+  that press, the one keeping more pixels, the lower on a tie); its effect intent names that part
+  as the sampling region of the press, and its `to` rectangle is as declared.
 - `settle` paces the fresh frames after a move; `track` says where instances are tracked
   (`area`, `edge_margin_px`), how they are told apart (`signature`, compared within
   `signature_max_distance_milli`), how far positions may differ and still be one
   (`position_tolerance_px`), how many must overlap between viewports (`min_overlap_instances`)
   and how they are spaced (`spacing`).
 - `start` is `{check, rewind}` and `end` is `{check}`: checks that give positive evidence of the
-  list's two ends; `rewind: true` lets the scan move toward the start until its check passes.
+  list's two ends; `rewind: true` lets the scan move toward the start until its check passes. A
+  scan without `end` has no evidence of its list's end, so it never covers its list: a step that
+  declares `on_empty` beside it is refused, and so is a scan that declares neither `end` nor
+  `early_stop`, which could only fail. Workflow #503 LIST-C (since 0.12.97, `package` revision
+  30): `end` may also write `"require_stationary": true`, `{"check": "check/list_end",
+  "require_stationary": true}`, for a list whose end check can pass in its middle too: the end
+  check then ends the coverage only once the list has also stopped moving (section Select over a
+  scan, "An end that must also be stationary"). The member is written only `true`; without it the
+  end check alone ends the coverage, as before.
 - `bounds` caps the coverage viewports (`max_viewports`), the rewind and return viewports
   together (`max_reposition_viewports`) and the scan's time (`max_ms`, section Select over a
   scan). `early_stop: "upper_bound"` lets the scan stop before the list's end once no position
@@ -521,8 +789,10 @@ task. Each refusal names its file and the JSON pointer of the offending field:
 | Rule | Pointer | File |
 | --- | --- | --- |
 | `select` holds `layout_id` and `policy`, and optionally `scan` and `on_empty`, of the right JSON types. | the field | `task.json` |
-| `scan` holds `identity_feature`, `axis`, `advance`, `reposition`, `settle`, `track`, `start`, `end` and `bounds` (`MissingField`), and optionally `early_stop`; any other member is `UnknownField`. Admission reads their values. | `…/select/scan/<member>` | `task.json` |
-| `on_empty` is `{outcome_key}`, a string. | `…/select/on_empty/outcome_key` | `task.json` |
+| `scan` holds `identity_feature`, `axis`, `advance`, `reposition`, `settle`, `track`, `start`, `end` and `bounds` (`MissingField`), and optionally `early_stop`; any other member is `UnknownField`. Admission reads their values. Workflow #463 K-c (since 0.12.70, `package` revision 18): `end` may be left out when the scan declares `early_stop`; a scan with neither is refused as a missing `end` always was (`MissingField`), because it could only fail; a `null` member is an absent one. | `…/select/scan/<member>` | `task.json` |
+| Workflow #463 K-c: a step whose `scan` declares no `end` declares no `on_empty` (`InvalidValue`): such a scan never covers its list, so rule 1 of section Select over a scan, which needs complete coverage, could never end the step empty. | `…/select/on_empty` | `task.json` |
+| Workflow #503 LIST-C (since 0.12.97, `package` revision 30): a scan's `end`, of a select step or of a list reading ([resource-readings.md](resource-readings.md), "List readings"), that writes `require_stationary` writes it `true`, as a layout pool's entry writes `other` (section Rules): `false` is `InvalidValue`, any other value (`null` included) `InvalidType`. The rest of `end` is admission's, as before: its reader takes `check` and this member and refuses any other (`contained_task_program_invalid` for a select step, `contained_task_resource_reading_invalid` `<operation id>:read_list` for a list reading), which is also how a Runtime before revision 30 refuses `require_stationary` itself. A scan whose pages are placed by page-order evidence takes the member as any other scan. | `…/scan/end/require_stationary` | `task.json` |
+| `on_empty` is `{outcome_key}`, a string. Workflow #482 K1-S2 (since 0.12.112, `package` revision 39): it may also hold `passed_over_key`, a string, beside the step's `others` only and another than `outcome_key` (`InvalidValue` otherwise). | `…/select/on_empty/outcome_key`, `…/select/on_empty/passed_over_key` | `task.json` |
 | `expect_after.expect_identity` holds `choice_of` and optionally `target_id`, both strings, and optionally `templates`, an array of `{id, target_id}`, both strings (SEL-L4b-T); any other member is `UnknownField`. Admission requires exactly one of `target_id` and `templates`. | `/operations/<i>/expect_after/expect_identity/<member>`, `…/expect_identity/templates/<j>/<member>` | `task.json` |
 | `layout_id` matches `^[a-z0-9][a-z0-9_./-]{0,63}$`. | `/operations/<i>/select/layout_id` | `task.json` |
 | `policy` is `{path}`: a safe task-local `policies/<name>.json` path (an optional `sha256` is ignored). | `…/select/policy/path` | `task.json` |
@@ -581,7 +851,19 @@ extent on the axis:
 - the largest finger displacement a drag's two rectangles allow is at most its
   `max_content_step_px`; 1 ≤ `advance.min_content_step_px` ≤ `advance.max_content_step_px` ≤
   *b* − *e*; and 1 ≤ `reposition.max_content_step_px` ≤ *b*;
-- `start.check`, `end.check` and every page check of a page flip are targets of the pack.
+- `start.check`, `end.check` (when the scan declares `end`) and every page check of a page flip are
+  targets of the pack.
+
+**The window of a step** (Workflow #482 SC, since 0.12.111; no admission check). An alignment
+pairs the cards that lie whole inside `track.area` on both viewports, so a move of the list keeps
+the pairs it needs at every phase of the list only up to *a* − *e* − ⌈`min_overlap_instances` /
+`spacing.columns`⌉ × *P* (*a* the area's extent on the axis, *P* `spacing.max_axis_gap_px`), and
+the alignment takes a move up to the largest step plus `position_tolerance_px`. The kernel's
+`overlap_window` computes it from the declaration alone; a largest step (a drag's, a page flip's
+paged by overlap, or, `package` revision 42, the drag within a sought page's) above that window
+less the tolerance is admitted as before, its runs
+align or not by where the rows lie, and `package check` warns
+`package_check_scan_step_beyond_overlap` ([package-reference.md](package-reference.md)).
 
 For a step that declares `scan` or `on_empty`, every field the policy reads has a domain the
 layout gives it: a `passed` feature boolean, a `measure_milli` or (Workflow #404 FS-2)
@@ -620,7 +902,9 @@ entry names a template target of the pack (`template=not_template`) that no othe
 (`template=out_of_domain`), a target whose effective threshold is above 0
 (`template=threshold_zero`) and whose region is a `rect` (`template=region_not_rect`), the same
 rect for every entry (`template=regions_differ`). Each refusal is `contained_task_select_invalid`
-with the detail token shown.
+with the detail token shown. A `linear_steps` package admits only a select step's own (`choice_of`
+naming the declaring step) on top of these rules (LINEAR-IDENTITY, `package` 43;
+[linear-steps.md](linear-steps.md), "Select steps").
 
 Workflow #448 SBUD-1 (since 0.12.57; [v012-register.md](v012-register.md) §1.333): admission also
 compares the candidate projection's provider need of every select step with the step's limit,
@@ -633,6 +917,13 @@ the step's frame alone and is not compared. A larger need is refused with
 `recognition_sample_budget_invalid` (`required_ms`, `limit_ms`, `pack_operation_id`), a suspend
 code by default ([policy-suspension.md](policy-suspension.md)); a need equal to the limit is
 admitted.
+
+Workflow #503 LIST-D (since 0.12.99): the declared provider timeouts of a `repeated_anchor` layout
+count one instance's own reads once for each instance its evaluations' limit lets one projection
+evaluate, after its shared read, at most `max_instances`; that limit is the layout's own
+`provider_evaluations` where it declares one (section Rules). So a layout that may evaluate 32
+times is bounded as 32 evaluations, and the step that reads it declares the time for that: nothing
+is waived. A layout without the member is bounded exactly as before.
 
 ### Derived documents
 
@@ -710,7 +1001,10 @@ One attempt of a single-frame select runs, before any input:
    compares the decisions instead, section Confirming by the decision; one that declares
    `confirm: "track"` finds its choice again on P2, section Confirming by tracking).
 5. The decision is recorded once as `task.selection_evaluated` (section Records). A step that
-   declares `on_empty` adds `unknown_check` to its v1 record.
+   declares `on_empty` adds `unknown_check` to its v1 record. EMPTY-CONFIRM: a decision that
+   ends the step on its one frame also has the decision of each further frame it confirms that
+   end on recorded: two records in all, three after a frame the step took up, one where the end
+   stood unconfirmed (section Ending empty, "Confirming a one-frame end").
 6. On a match, one tap is sampled inside the chosen candidate's `click` rectangle (taken from
    P2, equal to P1's since the hashes are equal; for `confirm: "track"`, the click of the
    candidate found again on P2) as a `rect` click is sampled, with the step's action seed.
@@ -751,6 +1045,7 @@ before its tap, so its failures follow other rules (section Select over a scan).
 | `confirm: "decision"`: F2's decision hashes differently | `selection_decision_mismatch` | `decision_mismatched` |
 | `confirm: "track"`: F2 cannot be decided, its decision hash cannot be formed, or its choice has no anchor match origin | that failure's code (`selection_evaluation_failed`) | `capture_failed` with that code |
 | `confirm: "track"`: F2's decision selects nobody, or a candidate farther than `track_px` | `selection_decision_mismatch`, values `confirm` `track` and `selection_kind` (nobody) or `shift_px` (too far) | `track_lost` |
+| EMPTY-CONFIRM: the frame that confirms a one-frame end is not the step's page, or the guard fails on it; or, once the step took a frame up, it decides neither that frame's end nor a failure (section Ending empty, "Confirming a one-frame end") | `selection_page_changed`, the guard's own code; `selection_decision_mismatch`, value `selection_kind` | none of that frame for the page or the guard; that frame's decision, `not_attempted`, for `selection_decision_mismatch`; the end's own frame keeps its `not_attempted` record |
 | The record exceeds 64 KiB or is invalid | `selection_record_too_large`, or the record's own validation code | none |
 
 A failure before the decision writes no `task.selection_evaluated` record, because the record
@@ -859,7 +1154,17 @@ decides, returns to the chosen member and confirms it. One attempt runs:
    `advance`, the settle, the page and the guard, the alignment against the previous viewport,
    the gap and spacing checks, the reading of every position and the evaluation of the
    positions the viewport fixed, until the end check passes (coverage `complete`) or the early
-   stop holds (`early_stopped`).
+   stop holds (`early_stopped`). Two consecutive forward viewports that repeat the one before them
+   (the list stopped moving) fail the scan at the stage `select_scan_end`: with `end` declared
+   `selection_scan_end_unconfirmed`, without it `selection_scan_early_stop_unreached` (below, "A
+   scan without an end"). REDRAG-FAR: the `advance` after the first of them is pressed in the
+   part of its `from` rectangle at least a third of the rectangle's length, along each axis, from
+   where the `advance` the list did not follow pressed (section Declaration, `advance`), so that a
+   press on a strip of the list that takes no finger is not repeated; where the list does not
+   move then either, the scan fails as before.
+   Workflow #503 LIST-C: an `end` that writes `require_stationary` is
+   passed only on the second of those two viewports, when its end check passes there; a pass
+   anywhere else ends nothing (below, "An end that must also be stationary").
 3. **Decide.** A position that was tracked but never readable fails
    `selection_scan_position_unread`, and the spacing of the whole list is checked. The members,
    the positions whose fixed reading the evaluator ranked, are numbered `<layout>#NN` in
@@ -936,11 +1241,190 @@ The scan's moves are inputs that come before the selecting tap, so a failure aft
 failure after input: the step is not retried, the task does not recover within itself, and the
 run fails with the failure's code. The selecting tap still comes after every failure path.
 
+**A scan without an end** (Workflow #463 K-c, since 0.12.70; the owner's ruling on board #463,
+option A of question 221: a scrolling choice that knows the item it wants scrolls straight to it,
+so its recording never reaches the list's end, and its package may carry no end mark). A scan
+that declares `early_stop` may declare no `end` (section Declaration). It never passes an end
+check, so its coverage is never `complete`, and its decision is acted on only when the early
+stop holds (`early_stopped`): then `Decide`, `Return`, `Confirm` and the tap run exactly as
+above. When the list stops moving before the early stop holds, the detection that fails a scan
+with `end` (two consecutive forward viewports repeating the one before them), the step fails
+`selection_scan_early_stop_unreached` (execution-kernel, error, class `pack_logic_mismatch`;
+`stage` `select_scan_end`, `viewport_index` the last of those viewports): a failure after input
+like every scan failure, with no retry, no tap and no record of a decision (section Record per
+path, "a failure before the decision"). A lower preference the scan read is not pressed: without
+positive evidence of the list's end, that nothing better follows is not known. Nothing ends such
+a step empty, so it declares no `on_empty`. `selection_scan_end_unconfirmed` keeps its one cause,
+a declared end that never passed; the bounds (`max_viewports`, `max_reposition_viewports`,
+`max_ms`) fail with `selection_scan_bounds_exceeded` as for every scan. The forward window is not
+widened for a scan without an end (so a move in the middle of a list that falls short stays a
+failure): each forward viewport is aligned in the window a scan with `end` has before its end
+passes, no move, [*p* − *t*, *p* + *t*], or a step, [*p* + *m* − *t*, *p* + *M* + *t*], where
+*p* is the previous viewport's offset, *t* is `track.position_tolerance_px`, and *m* and *M* are
+`advance.min_content_step_px` and `advance.max_content_step_px`. Let *d* be the displacement of
+the list's last move that still moved it, the move onto its foot. When *d* ≤ *t* or
+*d* ≥ *m* − *t*, that viewport aligns and the repeats that follow reach
+`selection_scan_early_stop_unreached`; when *t* < *d* < *m* − *t*, no part of the window holds it
+and the viewport fails `selection_scan_alignment_rejected` (stage `select_scan_align`) first. A
+declaration with *m* ≤ 2*t* + 1 therefore always reaches the new code, and that is what the author
+of a scan without an end declares instead of a wider window (a recording's measured
+`min_content_step_px` of 1 is such a value); with a larger *m*, a last move that falls between
+ends as an alignment failure. A scan whose pages are placed by page-order evidence (SEL-L3b) is
+not aligned in this window, so this failure never comes before the new code there. The scan judges
+that the list stopped on the second consecutive forward viewport that repeats the one before it,
+so it takes two coverage viewports beyond the last one that moved the list by more than *t*: the
+author declares a `bounds.max_viewports` that allows them, or `selection_scan_bounds_exceeded`
+(`scan_bound` `coverage_viewports`) comes first. For authors: this failure is of the class of a
+package-logic failure (`pack_logic_mismatch`) and is treated as one, rerun by the scheduling policy
+and never pausing its pair by repeating, for it is not among the failures that accumulate
+([policy-suspension.md](policy-suspension.md), "Which failures accumulate"), and starting the
+default recovery ladder by its trigger `pack_logic` ([emulator-control.md](emulator-control.md),
+"Triggers"), so where the wanted item may be absent on some days the package declares an end and
+an ending instead (`end` and `on_empty`, rule 1 above). The offline entry `dry_run_scan_decide`
+(section Offline) runs the same session and the same `Decide`, so it answers the same on the same
+frames.
+
+**An end that must also be stationary** (Workflow #503 LIST-C, since 0.12.97, `package` revision
+30; [v012-register.md](v012-register.md) §1.541). The end check is a check on one frame, and some
+lists have no frame that only their foot shows: a popup list with no scroll bar and no footer, for
+example, whose foot is a few pixels of background under its last row. Where the rows stand at a
+fixed pitch, the frames of some positions in the middle of the list (those where a gap between two
+rows lies where the background lies at the foot) are, apart from what the cards show, the frame
+of the foot, so the end check passes there, the coverage is `complete` without the list's tail, and
+nothing says so. An `end` that writes `"require_stationary": true` asks for more:
+
+- The coverage is `complete` on the forward viewport on which the stopped-moving judgement above
+  holds (the second consecutive forward viewport that repeats the one before it) **and** the end
+  check passes on that viewport. Until then the scan goes on advancing and reads every viewport as
+  any scan does, the viewports whose end check passes included.
+- A pass after which the list still moves counts for nothing: the scan goes on.
+- When the list stops and the end check does not pass on that viewport, the step fails
+  `selection_scan_end_unconfirmed` at the stage `select_scan_end` with that `viewport_index`, as a
+  scan with `end` always did: a list that stopped without positive evidence of its end.
+- A list of one screen, whose start and end checks both pass on its first viewport, follows the
+  same rule: two advances that do not move it complete it.
+- Each forward viewport is aligned in the window its own end check gives it, as for any scan with
+  `end`: one whose check passes in [*p* − *t*, *p* + *M* + *t*] (so the last move onto the foot may
+  be shorter than *m*, and the repeats at the foot lie in it), any other in the window of no move or
+  a full step. A short last move onto the foot followed by two repeats completes the coverage.
+- A scan whose pages are placed by page-order evidence (SEL-L3b) has the same judgement (a forward
+  viewport that shows the same page as the one before it repeats it), so the member means the same
+  there.
+- The two repeats are coverage viewports: they count against `bounds.max_viewports` and `max_ms`
+  as any viewport, so an author who writes the member allows for them, or
+  `selection_scan_bounds_exceeded` (`scan_bound` `coverage_viewports` or `duration`) comes first,
+  as "A scan without an end" says for its own two.
+- Nothing new is recorded: the coverage's end evidence stays `end_check` (the check did pass), the
+  repeats are in the record's coverage viewports as every coverage viewport is, and a list
+  reading's end frame (`ListReadingFrame`, [resource-readings.md](resource-readings.md), "List
+  readings") is the frame of the viewport that completed the coverage. `Decide`, `Return`,
+  `Confirm` and the tap, and a list reading's rows, follow as for any complete coverage.
+
+A known limit, not solved here: a list that stops responding while it shows a look-alike position
+(a frozen application, or an overlay that lets the list show through and takes the moves) passes
+both tests. The page check and the guard of every viewport are what stand against it, as for any
+scan. The recorder does not write the member ([lab-recording.md](lab-recording.md), "A scrolling
+choice: reading the list to its end" is unchanged): a package gains it by hand, and a package that
+writes it declares `package` 30 ([component-interfaces.md](component-interfaces.md)). The offline
+entries follow the session (section Offline).
+
+**A scan that seeks its page** (Workflow #500 SEEK, since 0.12.110, `package` revision 37). A
+select step's scan paged by page-order evidence may write `seek` in its `page_order`:
+`{"variable": <name>, "members": [[<the option values page 0 shows>], …]}`, one group per page
+check. Admission (`contained_task_select_invalid`, `scan seek …`) holds the variable to one the
+package declares, `ordered` with `min_count` and `max_count` 1, every option of it on exactly one
+page, every member an entry of the identity feature's dictionary, and the step to no `on_empty` and
+no first select of a loop; a list reading takes no `seek`. At `Pin` the step reads the key the
+variable ranks first and its page *t* (a run that holds none:
+`contained_task_variable_value_missing`). There is no start check and no rewind: the first frame
+shows any one page *p* by its page checks, and while *p* ≠ *t* the scan taps `rect` (*p* < *t*)
+or `back_rect` (*p* > *t*); each frame of the seek is judged by its guard and its page checks only,
+and shows *p* ± 1 that way or *p* again, an absorbed tap. A second absorbed tap in a row is `selection_scan_start_unconfirmed`; no page check,
+two, or another page is `selection_scan_alignment_rejected` (stage `select_scan_start`); every tap
+is a rewind viewport against `max_reposition_viewports` (`selection_scan_bounds_exceeded`). Page *t*
+alone is read, as the one coverage viewport at offset 0, and the record keeps its values: coverage
+`early_stopped`, start `start_check` without a tap and `rewind_check` after one, the taps as
+`rewind_viewports`. `Decide`, `Return`, `Confirm` and the tap follow as for any scan: the wanted key
+absent from page *t* is `selection_not_selected`, an unread instance blocks by rules 2 and 3. A
+replay takes the seek's taps, either way, from its next frames. A scan without `seek` is unchanged.
+
+**The drag within the sought page** (`package` revision 42). Page *t* may hold more rows than one
+frame shows. Its `seek` may then write `within_page`, a drag of the shape of a drag advance
+(`kind: drag`, `from`, `to`, `duration_ms`, `pause_ms?`, `brake?`, `min_content_step_px`,
+`max_content_step_px`) that moves the list inside page *t*; the scan's `bounds`, `settle`, `track`
+and `max_ms` hold for it too. Admission (`contained_task_select_invalid`, `scan seek
+within_page=…`) refuses another `kind` (`not_drag`), a pause of 0 or a brake that does not move or
+takes no time (`hold_invalid`), a rectangle outside the frame (`outside_frame`), a finger
+displacement above `max_content_step_px` (`finger_beyond_max_step`), and steps outside
+1 ≤ `min_content_step_px` ≤ `max_content_step_px` ≤ *b* − *e* or a `min_content_step_px` above
+2 × `position_tolerance_px` + 1 (`steps_invalid`: the page has no end check to widen the window
+below, so its two parts must join). Written beside `seek` in `page_order` the member is the kernel
+reader's unknown member (`contained_task_program_invalid`); written at the scan's top level the
+declaration gate refuses it (`resource_declaration_invalid`, `UnknownField` at
+`/operations/<i>/select/scan/within_page`). `package check` measures its largest step against the
+window of a step (above). The run:
+
+- The first frame of page *t* is read as above. It decides the step only where the scan declares
+  `early_stop`, the early stop holds on that frame **and** the frame's own coverage checks pass
+  there: its leading spacing, and `Decide`'s coverage checks with the scan stopped at it (no
+  position before the readable band that was tracked and not read, the rows before its tracking
+  area full, every row close along the cross axis). A frame scrolled a few pixels into the page,
+  whose first row lies in `track.area` but out of the band, does not decide. Where it decides
+  nothing changes: no drag, and the record is the one the same scan without `within_page` writes.
+  An evaluator abort there ends the step as before. A scan without `early_stop` reads the whole page
+  first.
+- Otherwise that frame leaves the coverage (its captures stay recorded). The drag reversed moves
+  up, each a reposition viewport at the stage `select_scan_start`, until two frames in a row repeat
+  the one before them: the page's top, the start evidence `rewind_check`. `rewind_viewports` counts
+  the flips and these drags together.
+- From the top the page is read as a scan reads its list: the top is the start viewport at offset
+  0; each drag down is a coverage viewport aligned against the one before it in the window of no
+  move or one full step of the drag, [*o* − *τ*, *o* + *τ*] or [*o* + *m* − *τ*, *o* + *M* + *τ*]
+  (*o* the offset before it, *τ* `position_tolerance_px`, *m* and *M* the drag's smallest and
+  largest steps; never wider, and admission's *m* ≤ 2*τ* + 1 makes the two one interval, so a last
+  move onto the page's foot shorter than a step aligns), read, checked for spacing, a gap between
+  bands closed by one reversed drag. The page's `start` and `end` checks are evaluated on every
+  viewport as on any scan's, and judge nothing here: they judge the list, not the page. The scan
+  stops where its early stop holds, the positions it has not seen bounded by page *t*'s group of
+  `members` alone, and is then not held to the next rule.
+- Where two forward frames in a row repeat the one before them (the page's foot), its trailing
+  spacing and `Decide`'s coverage checks are judged, and then every key of page *t*'s group of
+  `members` must have been read at some position. Frames that do not move are weak evidence of a
+  top or a foot (two drags the list did not take look the same); the page's declared keys all read
+  are the positive evidence that it was read whole. A key not read fails
+  `selection_scan_end_unconfirmed` (stage `select_scan_end`, `viewport_index` the foot's), as a list
+  that stopped without positive evidence of its end; a false top fails so too, its first keys never
+  read. The wanted key is one of page *t*'s, so it is read there or the step fails there; a page
+  that never shows one of its declared keys fails as well, nothing pressed, and its author corrects
+  the group. With every key read the coverage is `complete`, recorded with the end evidence
+  `end_check` (no other word exists for it).
+- The bounds are the scan's. The two frames at the foot that do not move are coverage viewports and
+  count against `max_viewports` as every coverage viewport does (past it
+  `selection_scan_bounds_exceeded`, `coverage_viewports`); past `max_ms` the same code with
+  `duration`. The flips to page *t*, the drags up to its top and the return's drags share one
+  `max_reposition_viewports` (past it the same code, `reposition_viewports`): an author who raises
+  it so that a long page can be read raises the bound of the flips with it.
+- Every frame after such a drag (up, down, a corrective, a return and F2) is judged by its guard and
+  its page left or kept as every frame is, and by its page checks: exactly one passes and it is
+  page *t*'s, else `selection_scan_alignment_rejected` (on F2, `reposition_failed` at `confirm`).
+  Recognition, the readable band and the alignment's rules are those of every scan: a row out of
+  the band is not read until a frame shows it whole, and one position read as two identities fails
+  `selection_scan_identity_mismatch`.
+- `Decide` follows. On every path the return moves by the drag alone (the frame that decided at
+  once needs none), never by a flip or the reposition, in the window of a return of at most
+  `max_content_step_px`, each frame counted as a return viewport; `Confirm` reads the chosen
+  identity on a fresh F2 and taps its own click box there. Every failure comes before the tap.
+
+A replay takes these drags, either way, from its next frames, and fails
+`selection_scan_replay_frame_missing` where they run out. The recorder does not write the member: a
+package gains it by hand.
+
 The same scan session reads a list for a `read_list` step (Workflow #428 S168-4,
-[resource-readings.md](resource-readings.md), "List readings"): steps 1 and 2 only, with no
-policy, no early stop, no `Return`, no `Confirm` and no tap. Its scan failures end the run as
-here, with the stage `read_list`; a position it could not read is a miss of the list, not a
-failure. It stops on the viewport that reads one position more than a list may hold, the miss
+[resource-readings.md](resource-readings.md), "List readings"), of a page graph or (Workflow #428
+S168-LK, since 0.12.78) of a step plan ([linear-steps.md](linear-steps.md), "List reading
+steps"): steps 1 and 2 only, with no policy, no early stop, no `Return`, no `Confirm` and no tap.
+Its scan failures end the run as here, with the stage `read_list`; a position it could not read is
+a miss of the list, not a failure. It stops on the viewport that reads one position more than a list may hold, the miss
 `list_rows_exceeded`: the 1025th since S168-LB1a (0.12.55; [v012-register.md](v012-register.md)
 §1.309, §1.311), the 257th before it. The scan's own bounds above do not move, so with at most 128
 viewports a list reaches 1024 rows only when each advance brings about 8 new positions
@@ -950,11 +1434,11 @@ viewports a list reaches 1024 rows only when each advance brings about 8 new pos
 
 Workflow #308 SEL-L4b (S0 §3.4). A failure before the decision exists writes no record, as for a
 single-frame select. Once the decision exists, exactly one `task.selection_evaluated` precedes
-the step's return, with these members:
+the step's return (a select over a scan confirms no one-frame end), with these members:
 
 | Path | `selection_result` | `confirmation` | `unknown_check.blocking` | `coverage.state` | Task result |
 | --- | --- | --- | --- | --- | --- |
-| A failure before the decision: start, settle, alignment, gap, spacing, an identity mismatch while scanning (`selection_scan_identity_mismatch`), end, unread position, bounds, page, guard, geometry, budget, projection | no record | | | | the failure's code |
+| A failure before the decision: start, settle, alignment, gap, spacing, an identity mismatch while scanning (`selection_scan_identity_mismatch`), end (and, Workflow #463 K-c, a scan without an end that stopped moving before its early stop held, `selection_scan_early_stop_unreached`), unread position, bounds, page, guard, geometry, budget, projection | no record | | | | the failure's code |
 | A declared record list is unusable at `Pin` | `unknown` | `not_attempted` | `none` | `not_started` | `selection_not_selected` |
 | The evaluator aborts in a viewport | `unknown`, no verdicts | `not_attempted` | `none` | `incomplete` | `selection_not_selected` |
 | Rule 1 with `on_empty` | `empty` | `not_attempted` | `none` | `complete` | the run ends Completed with the `on_empty` key |
@@ -983,17 +1467,22 @@ without a record.
 
 A single-frame select that declares `on_empty` keeps its v1 record and adds `unknown_check`. Its
 paths are those above without `coverage`, and in place of the identity variants it records
-`matched` or `mismatched` as before.
+`matched` or `mismatched` as before. EMPTY-CONFIRM: where its decision ends the step on its one
+frame (the `on_empty` end, a passed-over end, a loop's exit), the records of the frames that
+confirm that end follow its record: two in all, three after a frame the step took up, one only
+where the end stood unconfirmed ("Confirming a one-frame end" below).
 
 ### Ending empty
 
 Workflow #308 SEL-L4b (S0 §1.4). A select step that declares `on_empty` ends the run normally
 when rule 1 holds: the evaluator decided `empty` (mode `none_allowed`), the coverage is complete
-(for a single-frame select, its frame is the coverage), and no instance is unknown. No further
-operation runs and no input follows: the step records no tap, no `task.effect_intent` for it and
-no `task.effect_completed`. After the step's record, the kernel records the step's
-`StepFinished` with `page_label` the step's page as recognized on its last frame (a scan's last
-viewport, a single-frame select's frame) and, for a phased task, `phase` with
+(for a single-frame select, its frame is the coverage, and since EMPTY-CONFIRM a further frame must
+decide the same before the step ends, "Confirming a one-frame end" below), and no instance is
+unknown. No further operation runs and no input follows: the step records no tap, no
+`task.effect_intent` for it and no `task.effect_completed`. After the step's records, the kernel
+records the step's `StepFinished` with `page_label` the step's page as recognized on its last
+frame (a scan's last viewport; a single-frame select's confirmation frame, or its own frame when the
+end stood unconfirmed) and, for a phased task, `phase` with
 `completed: false`, because the step completes no stage. It moves the run to Completed on that
 page (a `linear_steps` task, which builds no run state machine, records the same `StepFinished` and
 finishes the same way; Workflow #463 K1, [linear-steps.md](linear-steps.md), "Select steps") and
@@ -1001,7 +1490,8 @@ finishes it with `executed_steps` including the step, `final_page` that page and
 `selected_scheduling_outcome` the `on_empty` key. The host derives the scheduling disposition
 from that last `StepFinished` as for any end: the mapping of the run's effect condition that
 lists the page, whose key it checks against the kernel's. Of a select step's results this is the
-only normal end in the middle of a stage; a judge step ends the run there with every result
+only normal end in the middle of a stage (with, since Workflow #482 K1-S2, its second key below,
+"A second key for a passed-over end"); a judge step ends the run there with every result
 (below), and so do the other keyed ends ([resource-declarations.md](resource-declarations.md),
 "Per-run operation caps and keyed guard refusals", "Wait steps and wait pages"). An `empty`
 decision without `on_empty` still fails. The admission of
@@ -1013,8 +1503,156 @@ after its record and with no input, for every result it reaches: a decision with
 candidates judged worth, a decision with unknown instances, and an `unknown` evaluation. Its end
 key is the step's `outcome_key` only for a known decision whose unknown check does not block and
 in which no candidate is `unknown_dropped`, and its `unknown_outcome_key` otherwise (section Judge
-step, "Which key"); a mapping tells the two apart by its `judge_result` (section Judge step,
-"Mapping the two keys").
+step, "Which key"); the `unknown_outcome_key` is mapped by a mapping that declares `uncertain`,
+as a select step's `passed_over_key` is (section Judge step, "Mapping the two keys").
+
+#### Passing over a name out of the dictionary
+
+Workflow #482 K1-S1 (since 0.12.111). With `"others": "pass_over"`, an actionable candidate whose
+name the identity mapping reads, at or above its floor, further than `max_distance +
+minimum_margin` from every alias (`CandidateLayout::name_mark`, as a list reading passes over; over
+a scan, on every viewport that read it) is passed over. It stays an unknown instance, so an `empty`
+decision beside it is blocked as before and never ends on the `on_empty` key (since 0.12.112 a
+step may give such an end a second key, the next section); only when the step selects does its
+upper bound leave out the chosen key. A single-frame select with `others` applies
+these rules as one with `on_empty` does. After the record, one diagnostic row
+`selection_passed_over` (info) names the cells (`passed_over_slots` or `passed_over_positions`) and
+those the decision did not stand by (`selection_blocking`), never their text. Admission refuses it
+(`contained_task_select_invalid`) beside a loop's opening select (`others loop=declared`), a seek
+(`others seek=declared`), a layout not `reject` (`others layout=not_reject`), no identity feature
+(`others identity=absent`) or one not read as text (`others identity=not_text`), and on a
+single-frame layout not `fixed_slots` (`others layout=not_fixed_slots`).
+
+#### A second key for a passed-over end
+
+Workflow #482 K1-S2 (since 0.12.112, `package` revision 39). A step that declares `others` may
+give its `on_empty` a second key, `passed_over_key`, and a mapping of `scheduling_outcome` may
+declare `"uncertain": true`. The names are neutral examples:
+
+```json
+"select": {"layout_id": "layout/tabs", "policy": {"path": "policies/tabs.json"},
+           "others": "pass_over",
+           "on_empty": {"outcome_key": "tab_absent", "passed_over_key": "tab_absent_unsure"}}
+"mappings": [
+  {"outcome_key": "bought", "effect": "designated_effect_completed", "terminal_pages": ["result"]},
+  {"outcome_key": "tab_absent", "effect": "no_designated_effect", "terminal_pages": ["shop"]},
+  {"outcome_key": "tab_absent_unsure", "effect": "no_designated_effect", "terminal_pages": ["shop"],
+   "uncertain": true}]
+```
+
+- **Which end.** An `empty` decision whose unknown instances are all cells the step passed over
+  (each read at or above its floor and, over a scan, marked out of the dictionary on every
+  viewport that read it) ends the run normally on the step's page with `passed_over_key`, as an
+  `on_empty` end does: no input, the step's `StepFinished` on its page, `selected_scheduling_outcome`
+  the key. The record is the one a blocked decision writes (`empty`, `unknown_check.blocking`
+  `unknown_instances` and their count, `not_attempted`), and the row `selection_passed_over` names
+  the cells as before. One unknown instance that was not passed over (a name read near a key or
+  below its floor, a scan's card marked so on one viewport only) keeps the decision blocked,
+  `selection_result_blocked`. An `empty` decision with nothing unknown ends with `outcome_key` as
+  before, and a step that selects is not changed.
+- **Mappings.** A mapping that declares `uncertain` maps only such an end; every other end of the
+  task (a target page, an end page, `outcome_key` and every other keyed end) is mapped among the
+  mappings without it, by the rules as before. Two mappings overlap
+  (`invalid_scheduling_outcome_declaration`, field `mapping_overlap`) only when they have the same
+  effect condition, list a page both list, and both or neither declare `uncertain`. An `uncertain`
+  mapping declares neither `busy` nor `remedy` (`invalid_scheduling_outcome_declaration`, field
+  `uncertain`; a remedy would spend for an end not known to want it). Any effect condition is
+  taken.
+- **The state rule.** For the step's state (its `from` page and the effect condition the route
+  reaches it under), exactly one `uncertain` mapping with that condition lists the page, and its key
+  is `passed_over_key`, as exactly one mapping without the member lists it with `outcome_key`
+  (`contained_task_outcome_declaration_incomplete` in a page graph, `task_phases_outcome_incomplete`
+  in a phased route, `contained_task_linear_invalid` `reason=select_on_empty_terminal` in a
+  `linear_steps` task; a `linear_steps` task's `terminal_page_duplicate` counts two mappings of one
+  kind only).
+- **No orphan.** Admission refuses (`contained_task_outcome_declaration_invalid`) an `uncertain`
+  mapping whose key is no select step's `passed_over_key` (detail `uncertain_mapping
+  outcome_key=<key> passed_over_key=absent`) or that lists a page that is not the `from` page of
+  a step whose `passed_over_key` it is (`uncertain_mapping outcome_key=<key> page=<page>
+  passed_over_step=absent`).
+- **The host** derives the disposition from the run's last `StepFinished` as for any end, and
+  matches the mapping on the run's effect condition, the page and, when the kernel's key is an
+  `uncertain` mapping's, among the `uncertain` mappings, every other run among the others; it
+  checks the mapping's key against the kernel's. Nothing is added between the kernel and the host.
+- **For whoever writes the rule.** A run that ends uncertain is a success, so when the rule runs
+  again is its `trigger`'s and its `cooldown_ms`'s: a daily clock's occurrence is served by any
+  dispatch admitted at or after it ([scheduling/README.md](scheduling/README.md)), so a rule
+  triggered by a daily clock alone does not come back that day after an uncertain end; a rule over
+  such a package gives a trigger that can come true again the same day (an interval clock, say),
+  with its `cooldown_ms`. `standard-pack adopt` never derives a `feedback_stop` on an uncertain key
+  ([standard-pack-authoring.md](standard-pack-authoring.md), "What is derived").
+- **Persistence.** No persisted record carries either member; a declaration without them
+  serializes byte for byte as before.
+
+#### Confirming a one-frame end
+
+EMPTY-CONFIRM. A single-frame select (one without `scan`) whose decision on its frame F1 would end
+the step successfully confirms that end on a further frame F2 before the step ends. The ends are
+three: the `on_empty` end, the end on `passed_over_key` (section "A second key for a passed-over
+end" above), and the `empty` decision of the step that opens a round of a linear loop, the loop's
+exit ([linear-steps.md](linear-steps.md), "A bounded loop"). Two frames decide the same end when
+both decide the same one of the three with the same key. A select over a scan reads every viewport,
+its first included, on a frame its settle accepted, and confirms no end; a judge step confirms
+nothing either (section Judge step). A selected candidate's path is unchanged, frame for frame.
+
+1. F1's decision is recorded at once, as before: `not_attempted`, with its `unknown_check` (and,
+   for a step that passes over, its row `selection_passed_over` after it).
+2. F2 needs the step's time. Where the step's selection has a sampling budget (the pack declares
+   target consensus or the layout consensus), F2 needs the part of the admitted sum a selected
+   candidate's confirmation frame takes: one page capture, the projection with its further frames
+   and the guard (`C + F·P` and `G`, or `2·G` when the projection adds frames;
+   [business-identity-consensus.md](business-identity-consensus.md)). Otherwise only the candidate
+   projection compares with the step's deadline, by its own need, where the layout has one (an
+   identity or integer feature: the layout's declared worst provider time). When nothing of the
+   step's time is left, or less than F2 needs, the end stands on F1 unconfirmed, as before this
+   confirmation existed; so does it when a check of the step's time refuses F2
+   (`recognition_sample_budget_insufficient`, `recognition_sample_deadline_exceeded`,
+   `candidate_sample_budget_insufficient`, `candidate_sample_deadline_exceeded`). The time never
+   turns an end into a failure, and admission is unchanged.
+3. A layout that declares consensus takes F2 at once, as a selected candidate's confirmation frame
+   is taken. Any other first waits for its slots to be still: it takes a frame at once and compares
+   each slot's rectangle with the frame before (F1 for the first) by the Runtime's one frame-change
+   measure at its default threshold, the default of an input recheck's `still_frames`
+   ([color-digest.md](color-digest.md), "Frame change"). While a slot changed by more, it waits one
+   capture interval of the control and takes another frame, for at most 1000 ms (a kernel constant;
+   no configuration key sets it) and never into the time F2 then takes: what is left of the step's
+   time less F2's need above and, where the selection has no sampling budget, F2's own page
+   recognition and guard (their declared worst provider times), so that a wait never leaves F2 too
+   little time. The frame taken when the slots held still, or when that time is up, is F2. Each
+   wait is a page-recognition wait. A frame the wait passes over is captured and recorded as every
+   capture is (its `CaptureCompleted`, within the `CapturePage` timing boundary), and only its
+   slots are compared: it is not recognized as a page and writes no recognition record. Only F2 is
+   recognized.
+4. F2 is captured and recognized as a selected candidate's confirmation frame is: it feeds neither
+   the stability sampling nor the post-admission OCR, and no reading mark reads it. It must be the
+   step's page (`selection_page_changed`, detail `operation=<id> from=<page> observed_page=<page>`),
+   the step's guard must pass on it (the guard's own failure otherwise) and the layout is projected
+   on it (its own failures otherwise); a projection that takes further frames makes the last of
+   them F2, and its guard is judged again there.
+5. F2 is decided with F1's fact snapshot, tables and instant, and that decision is recorded as F1's
+   was: a second `task.selection_evaluated` of the step.
+   - The same end: the step ends there, on F2's page; after a loop's exit the next operation
+     decides on F2. For a step that passes over, F2's record has no row `selection_passed_over`
+     after it: the end's row is the one after F1's record, written once, so a reader of the rows
+     lists each passed-over cell of the step once.
+   - A selected candidate, or another of the three ends: F2 is taken up as the step's frame, once,
+     its row after its record for a step that passes over. A selected candidate is confirmed on a
+     further frame and tapped exactly as on any frame (section Execution). Another end is confirmed
+     on a further frame by these same rules, except that a decision there which is neither that end
+     nor a failure is recorded (`not_attempted`, with its row for a step that passes over) and then
+     fails `selection_decision_mismatch` (`selection_kind` the kind of that frame's decision)
+     before any input.
+   - A decision that fails (`selection_result_blocked`, `selection_not_selected`): the step fails
+     with it, as it would on F1.
+
+The records tell what was confirmed. An end confirmed on F2 holds two records of the step, F1's and
+F2's, deciding the same end; one confirmed after a frame the step took up holds three, F1's, the
+taken frame's and that of the frame that confirmed (or, with `selection_decision_mismatch`, did not
+confirm) the taken frame's end; an end that stood unconfirmed holds F1's alone. No member or kind is
+added to the record, so the `ledger` revision is unchanged; a confirmation is attempted only for a
+`selected` outcome, as before. A loop's exit is no end of the run, so the step leaves the loop also
+when its exit stood unconfirmed (step 2), and the next operation then decides on the frame the exit
+was decided on.
 
 ### Expected identity
 
@@ -1034,6 +1672,18 @@ is unchanged. There is no retry and no fallback. A target whose evaluation fails
 `contained_task_recognition_failed`, or, when the vision provider failed or answered invalidly,
 with `contained_task_vision_provider_failed` (#469 D4b, since 0.12.63), the evaluation's error as
 the detail in both; so on the template path below.
+
+LINEAR-IDENTITY (`package` revision 43; [linear-steps.md](linear-steps.md), "Select steps",
+"Reading the choice back"): a `linear_steps` select step may declare its own `expect_identity`,
+`choice_of` naming itself, read the same way once its arrival passed on its one destination page
+(each poll recognized against that page alone) and compared with what its own tap chose in this
+attempt; a mismatch ends the run before any later input and leaves the dialog open. Where the
+destination is a confirmation dialog, its name is mapped through the list's one identity
+declaration; a name wrapped over two lines mostly reads as unknown and fails the run without the
+press; a name cut short reads as unknown or as a shorter known name within the declaration's
+distance, so a choice of that shorter name could pass; and a part of a name both the list and the
+dialog drop or cut is not caught. A poll whose capture fails (a black picture among them) ends the
+run, as on the page graph. The reading is a second piece of evidence, not a guarantee.
 
 Workflow #308 SEL-L4b-T: the template path reads the identity where the destination shows it as
 an image. The neutral example below is not a value:
@@ -1080,7 +1730,11 @@ select step's confirmation frame is the frame after the one it was evaluated on,
 sample of a multi-frame consensus is a frame of its own. A select step evaluates the snapshot of
 `--facts`, the instance answer of the Lab's `facts <instance>` or MCP `ac_facts` read without a
 key prefix (`replay_facts_invalid` otherwise), at that answer's `read_at_unix_ms`; without
-`--facts` it evaluates the empty offline snapshot at the instant the replay started. The replay
+`--facts` it evaluates the empty offline snapshot at the instant the replay started. The
+coordinator's rulings of 12-08: the answer's `snapshot` is the instance's view, read into a
+snapshot of the view's alias, server and game (id `snapshot:replay:` and the file's SHA-256, the
+offline position 1); a view that binds no server and no game is `replay_facts_invalid`, and the
+report `facts` names `instance_alias`. The replay
 reports each step's decision record, its inputs, which perform nothing, and the page it reached;
 a run that does not complete exits with `replay_run_refused`, its end's outcome in the details.
 #411 Lab L6: it also reports the readings and fields the run took. `readings` holds one entry
@@ -1102,6 +1756,41 @@ replay given the reported seed draws every point again. A decision or effect wit
 point serializes as before. A scan replay (`--select`, `--scan`) does not read `--seed`, and
 refuses it (`validation_failed`, `argument_problem` `conflicting`).
 
+REPLAY-BIND: `package dry-run` and a whole `replay` bind every frame they capture, as a Runtime
+binds the frame it committed, so a select over a scan writes its decision record (each coverage
+viewport and the confirmation frame name their frame) and goes on to its tap. A run's `n`-th
+capture, a repeated confirmation frame included, is the frame `frame_` followed by sixteen zeros
+and `n` in sixteen hexadecimal digits: `n` is the dry run's `capture_count` and the replay's
+`frames_read` once that capture is counted, the `frame` of the replay's `readings` for it. No
+Runtime issues such an identity, the same input always answers the same ones, and they appear
+only in the command's own answer, neither command writing a ledger. As on a Runtime, a frame of
+another size than the first among one observation's samples is a changed geometry
+(`recognition_sample_geometry_changed`, `candidate_sample_page_or_geometry_changed`); the
+unbound frames of before were never compared so. The scan replay (`--select`, `--scan`) binds
+nothing and answers each viewport's `frame_id` null as before. A whole replay's refused end carries,
+beside its outcome, the kernel's detail text of the failure (`end.detail`), as the dry run's refused
+decision carries `detail`; it is absent when the failure gave none.
+
+REPLAY-CLOCK: `package dry-run` sleeps through none of its waits: each passes at once and moves the
+run's clock on by its full declared length, while the time recognition takes counts as it passes,
+so every limit falls where it would on a device. A whole `replay` keeps time the same way, and a
+time its answer reports, such as an outcome's `remaining_ms`, is read on that clock, every declared
+wait counted in full.
+
+EMPTY-CONFIRM: a whole `replay` takes the frame that confirms a single-frame select's one-frame end
+(section Ending empty, "Confirming a one-frame end") from the sequence, as it takes every capture.
+A sequence holds one frame more than before right after the frame such a step decided on, and one
+more for each further capture while the step's slots change between saved frames (its waits pass
+at once). Where the run ends on that end, the frame is the sequence's last, and without it the
+replay ends `offline_fixture_exhausted`, as for any frame. A loop's exit does not end the run: its
+confirmation frame sits in the middle of the sequence, before the frames of the operations after
+the loop. A sequence saved before this confirmation existed has the next operation's first frame
+there (a page after the loop, say), which the replay takes as the confirmation frame: it then ends
+`selection_page_changed` (or decides on that frame), not `offline_fixture_exhausted`, though the
+package itself is unchanged; such a sequence needs the frame inserted, or a new recording.
+`package dry-run` confirms such an end on the same saved frame, as it confirms a selected
+candidate, so it needs no further frame.
+
 `actinglab replay --package <path> --frames <directory> --select <operation> --scan <file>
 [--facts <file>]` (Workflow #308 SEL-L6b) replays the scan of the select step `<operation>`
 through the kernel's own scan path (`dry_run_scan`) instead of the whole package. The frames are
@@ -1110,8 +1799,10 @@ records them; the scan's inputs perform nothing. `--scan` is the step's scan dec
 §2.1), read from the file. Since SEL-L4b a package declares a step's `scan` itself (section
 Declaration), and the replay still takes the declaration `--scan` gives; the session's own
 checks apply to it, while the static checks of a package's admission (section Declaration) are
-not run on it. The replay never runs `Return` or `Confirm` (section Select over a scan). The scan's
-policy evaluates the facts a whole replay gives a select step, checked as the step checks them
+not run on it. Workflow #463 K-c: one of them refuses a declaration with neither `end` nor
+`early_stop`, which could only fail and which no package can carry
+(`contained_task_select_invalid`, `scan end=absent early_stop=absent`). The replay never runs
+`Return` or `Confirm` (section Select over a scan). The scan's policy evaluates the facts a whole replay gives a select step, checked as the step checks them
 (`selection_state_unavailable`, `selection_fact_context_mismatch`), with the rows of the record
 lists the step's policy declares. The result is `mode` `offline_scan_replay`, the package,
 task and operation, `end` and `scan`: its coverage, start evidence, coverage viewports, members,
@@ -1135,6 +1826,41 @@ anything is read, a flag without its value is `value_missing`, a value that is n
 admitted and before any frame is read, a name the package does not declare (any name, on a
 package that declares none) or a value that is not one of its declared options is
 `not_recognised`. A package that declares no parameter replays exactly as before.
+
+Workflow #463 K-R3a: the kernel's `dry_run_scan_decide` dry-runs a select over a scan as far as
+its decision, for the Lab's self-test of a recorded scan select. It takes the step's own admitted
+`scan` (a step that declares none: `contained_task_select_invalid`), the frames as `dry_run_scan`
+takes them, and the snapshot, instant and run parameters as `dry_run_select` takes them, with no
+shared table. Without a target consensus a capture takes one frame and a viewport settles once two
+captures agree (their anchors in the core of `track.area` pair one to one, each pair within
+`position_tolerance_px` on both axes, in whatever order they lie), so a forward run of viewports
+v0 … vn is the frames v0, v0, v1, v1, …, vn, vn. The
+session runs as a run's does to its coverage checks, then `Decide` (section Select over a scan)
+decides as the step does: the evaluator's abort, or the members evaluated once, and the
+unknown-instance rules. The result holds the session's account as `dry_run_scan` gives it, the
+decision, the unknown-instance check as the step's record carries it, and the chosen member when
+the decision selected one candidate and nothing blocks it (a selected candidate the scan holds no
+member for is `selection_evaluation_failed`, never a missing choice); nothing returns, confirms or
+is pressed, and a failure before the decision is the error. A draft policy in place of the sealed
+one is checked as `dry_run_select` checks one and then by every admission rule of a scan step that
+reads its policy, in admission's order: its last tie-break key `candidate_id lowest_first`, the
+mode `none_allowed` where the step declares `on_empty`, and the upper bound's inputs; else
+`contained_task_select_invalid` with the admission's detail. Workflow #463 K-c: the session and
+`Decide` are the run's own, so a scan without an end answers here what it answers in a run (section
+Select over a scan, "A scan without an end"): a decision once its early stop held, else the error
+`selection_scan_early_stop_unreached` with the run's stage and viewport. Workflow #503 LIST-C
+(since 0.12.97): so does a scan whose end requires the list to be stationary (section Select over a
+scan, "An end that must also be stationary"): on saved frames that end with the two repeats at the
+foot it decides as the run does; on frames that end at the first viewport whose end check passes
+(as a recording that stopped there, or a run without the member, saved them) the session asks for
+its next move's frame, and the dry run answers what a run's next move would have found out, that
+the list had not yet been seen to stop: `selection_scan_replay_frame_missing`, the error of every
+dry run whose frames run out.
+
+Workflow #428 S168-LK (since 0.12.78): `dry_run_list_reading` dry-runs a `read_list` step's scan
+over the same frames, with the run's own session and rows, and answers the list whole or its miss
+with the coverage viewports ([resource-readings.md](resource-readings.md), "Offline"); the select
+dry runs above refuse a step that is no select step, as before.
 
 ## Judge step
 
@@ -1164,7 +1890,7 @@ The names are neutral examples:
 | `layout_id` names a `fixed_slots` layout the task declares on the `from` page, whose `unknown_identity` is `reject`: one frame shows every candidate it can hold. A list that scrolls is read by a list reading, never judged on one frame, and a judge declares no `scan` | `judge layout=not_fixed_slots`, `judge scan=declared` |
 | The document passes every check of a select step's (the 512 KiB limit, decode, canonical form, `validate`, `applies_to.candidate_layout_id`, `fields`), with `selection.mode` `none_allowed` and `required_count` at least the layout's slot count (so at most 64 are chosen). Its `required_count` above 1 does not make the step a multi select | `contained_task_select_policy_missing`, `_invalid`, `_mismatch`; `judge mode=not_none_allowed`, `judge required_count=below_slots` |
 | The admission rules of a step that declares `on_empty` apply to a judge step, each as written today in section Select step, "Declaration": the task's post-admission OCR is no comparison (a run would otherwise have two sources for its key; the paragraph "A step that declares `on_empty` is admitted only when…", today `TaskProgram::validate_on_empty_post_admission`); when the task declares `post_admission_fields`, their `page_ids` include the step's `from` page (the same paragraph and function); and every field the policy reads has a domain the layout gives it (the paragraph "For a step that declares `scan` or `on_empty`…", today `bound_inputs` in `prepare_select_steps`), which the upper bound of step 4 of section "Execution of a judge step" is computed with | `judge post_admission_ocr=comparison`, `judge post_admission_fields=from_page_absent`, `upper_bound <detail>` (the details of the `on_empty` rules, with `judge` in place of `on_empty`) |
-| The task declares `scheduling_outcome`, and the step's state is mapped for both keys: exactly one mapping with that state's effect condition and `judge_result` `judged` lists the `from` page, with key `outcome_key`, and exactly one with `judge_result` `unknown` lists it, with key `unknown_outcome_key` (section "Mapping the two keys"; [README.md](README.md), phases; the outcome coverage check of a task without phases) | `contained_task_outcome_declaration_incomplete`, `task_phases_outcome_incomplete` |
+| The task declares `scheduling_outcome`, and the step's state is mapped for both keys: exactly one mapping with that state's effect condition and without `uncertain` lists the `from` page, with key `outcome_key`, and exactly one with `uncertain` lists it, with key `unknown_outcome_key` (section "Mapping the two keys"; [README.md](README.md), phases; the outcome coverage check of a task without phases) | `contained_task_outcome_declaration_incomplete`, `task_phases_outcome_incomplete` |
 | No member an input uses, and every other member of the operation as the table "Members of a judge step" below says | as that table says; mostly `judge <member>=declared` |
 | The step is a terminal: the static walk ends there (paragraph "The static walks" below). It is neither the designated operation nor a member of a designated effect set, since it has no effect | `judge designated=declared` |
 | A package with a judge step is no prerequisite or return-home layer, as a package with an `on_empty` step is not: an early end on the step's page would leave the dependent package short of its entry page | `contained_task_prerequisite_incompatible`, `reason=judge_end` |
@@ -1225,10 +1951,13 @@ S168-5b changes them:
   withdrawn, so the page's next candidate is followed too, as after every such candidate.
 - `validate_scheduling_outcome_coverage` does the same in a page graph
   (`contained_task_outcome_declaration_incomplete`).
-- Every other terminal is mapped among the mappings without `judge_result` ("Which ends"), so
-  each mapping count of one (`keyed_terminal_holds`, `end_page_terminal` and the last stage's
-  target check in `validate_phased_route_from`; the coverage check's terminal count and
-  `keyed_end_coverage`) counts only the mappings without `judge_result`.
+- The judge's `outcome_key` and every other terminal are mapped among the mappings without
+  `uncertain`, its `unknown_outcome_key` among those with it ("Which ends"). Each mapping count of
+  one (`keyed_terminal_holds`, `end_page_terminal` and the last stage's target check in
+  `validate_phased_route_from`; the coverage check's terminal count and `keyed_end_coverage`)
+  already counts by `uncertain` since Workflow #482 K1-S2 (section Ending empty, "A second key for
+  a passed-over end"): the judge's `unknown_outcome_key` is one more uncertain keyed end there, as
+  a select step's `passed_over_key` is.
 
 ### Execution of a judge step
 
@@ -1327,56 +2056,56 @@ The keyed-terminal rule ([README.md](README.md), phases;
 refusals") maps one page under one effect condition to exactly one mapping, and the host derives
 a run's key from the mapping of the run's effect condition that lists its final page (section
 Ending empty). That is how an `on_empty` key is mapped. A judge's two keys end on the same page
-under the same effect condition, so that means cannot tell them apart. A mapping of
-`scheduling_outcome` therefore may declare `judge_result`, a closed vocabulary of exactly two
-words. The names are neutral examples:
+under the same effect condition, so that means alone cannot tell them apart. A judge step uses the
+member a select step's second key uses (Workflow #482 K1-S2, since 0.12.112; section Ending empty,
+"A second key for a passed-over end"): its `unknown_outcome_key` is mapped by a mapping that
+declares `"uncertain": true`, its `outcome_key` by one without it. The names are neutral examples:
 
 ```json
 "mappings": [
   {"outcome_key": "choices_judged", "effect": "no_designated_effect",
-   "terminal_pages": ["choice_page"], "judge_result": "judged"},
+   "terminal_pages": ["choice_page"]},
   {"outcome_key": "choices_unknown", "effect": "no_designated_effect",
-   "terminal_pages": ["choice_page"], "judge_result": "unknown"}
+   "terminal_pages": ["choice_page"], "uncertain": true}
 ]
 ```
 
-| Word | The end it maps |
+| Mapping | The end it maps |
 | --- | --- |
-| `judged` | a judge step's end with its `outcome_key`: a known evaluation, an unknown check that does not block, and no candidate `unknown_dropped` |
-| `unknown` | a judge step's end with its `unknown_outcome_key`: an `unknown` evaluation, unknown instances, or a candidate `unknown_dropped` (section "Execution of a judge step", "Which key") |
+| without `uncertain` | a judge step's end with its `outcome_key`: a known evaluation, an unknown check that does not block, and no candidate `unknown_dropped` |
+| `uncertain` | a judge step's end with its `unknown_outcome_key`: an `unknown` evaluation, unknown instances, or a candidate `unknown_dropped` (section "Execution of a judge step", "Which key") |
 
-- **Which ends.** A mapping with `judge_result` maps only a judge step's end with that result, on
-  the pages it lists. A mapping without it never maps a judge step's end; every other end of the
-  task is mapped among the mappings without it, by the rules as before, and such a mapping may
-  list a judge step's page too.
-- **Overlap.** Today's declaration check, `SchedulingOutcomeDeclaration::validate`
-  (`crates/actingcommand-contract/src/event/payload.rs`), refuses two mappings with the same
-  effect condition that list the same page (`invalid_scheduling_outcome_declaration`, field
-  `mapping_overlap`). S168-5b changes that check: two mappings overlap only when they have the
-  same effect condition, list the same page, and have the same `judge_result` or both have none.
-  A mapping with `judge_result` and a mapping without it, on the same condition and page, do not
-  overlap: the first maps the judge's ends, the second maps every other end at that page. Nor do
-  two mappings whose `judge_result` differs, so the two mappings of the example above, which
-  differ only in `judge_result`, are admitted.
+- **Which ends.** A mapping with `uncertain` maps only an uncertain end, a judge step's
+  `unknown_outcome_key` or a select step's `passed_over_key`, on the pages it lists. The judge's
+  `outcome_key` and every other end of the task are mapped among the mappings without it, by the
+  rules as before; so the one mapping without it that lists a judge step's page under a condition
+  maps the judge's `outcome_key` there.
+- **Overlap.** `SchedulingOutcomeDeclaration::validate`
+  (`crates/actingcommand-contract/src/event/payload.rs`) refuses two mappings that have the same
+  effect condition, list a page both list, and both or neither declare `uncertain`
+  (`invalid_scheduling_outcome_declaration`, field `mapping_overlap`), since Workflow #482 K1-S2.
+  The two mappings of the example above, one of each kind, are admitted.
 - **The state rule.** For a judge step's state (its `from` page and the effect condition the walk
-  reaches it under), exactly one mapping with that condition and `judged` lists the page, and its
-  key is the step's `outcome_key`; exactly one mapping with that condition and `unknown` lists it,
-  and its key is the step's `unknown_outcome_key`. A judge state reachable under both effect
-  conditions would need two mappings with one key, which unique keys forbid, so it is refused.
+  reaches it under), exactly one mapping with that condition and without `uncertain` lists the
+  page, and its key is the step's `outcome_key`; exactly one mapping with that condition and
+  `uncertain` lists it, and its key is the step's `unknown_outcome_key`. A judge state reachable
+  under both effect conditions would need two mappings with one key, which unique keys forbid, so
+  it is refused.
 - **The host** derives the disposition from the run's last `StepFinished` as for any end, and
-  matches the mapping on the run's effect condition, the page and, when that step is a judge
-  step, the result the kernel's key names (`judged` for the step's `outcome_key`, `unknown` for
-  its `unknown_outcome_key`); it checks the mapping's key against the kernel's.
+  matches the mapping on the run's effect condition, the page and, when the kernel's key is an
+  `uncertain` mapping's (the judge's `unknown_outcome_key`), among the `uncertain` mappings, every
+  other run among the others; it checks the mapping's key against the kernel's. This is the host
+  of Workflow #482 K1-S2, unchanged by the judge step.
 - **Persistence.** No persisted record carries the member. A mapping without it serializes byte
-  for byte as before. It joins `package` revision 9 with the judge step
-  ([component-interfaces.md](component-interfaces.md), "Planned: Workflow #428 168").
+  for byte as before. The member is `package` revision 39's (Workflow #482 K1-S2); the judge step
+  joins its own revision ([component-interfaces.md](component-interfaces.md), "Planned: Workflow
+  #428 168").
 
 | Rule | Refusal |
 | --- | --- |
-| `judge_result` is the string `judged` or `unknown` | `invalid_scheduling_outcome_declaration`, field `judge_result` (the source parser: `resource_declaration_invalid`, `InvalidType` at `…/judge_result` for no string, `InvalidValue` there for another string) |
-| task schema `0.9` only | an older schema: `UnconsumedField` at `…/judge_result` |
-| only in a task with a judge step; every page the mapping lists is a judge step's `from` page; never together with `busy` | `invalid_scheduling_outcome_declaration`, field `judge_result` (the source parser: `resource_declaration_invalid`, `InvalidValue` at the declaration); Runtime admission: `contained_task_outcome_declaration_invalid` |
-| no two mappings overlap: the same effect condition, a page both list, and the same `judge_result` or none on both (bullet "Overlap" above) | `invalid_scheduling_outcome_declaration`, field `mapping_overlap`, the refusal and field of today's check, which S168-5b changes in `SchedulingOutcomeDeclaration::validate` |
+| `uncertain` is a boolean, never beside `busy` or `remedy` (Workflow #482 K1-S2) | the source parser: `resource_declaration_invalid`, `InvalidType` at `…/uncertain`; `invalid_scheduling_outcome_declaration`, field `uncertain` (the source parser: `InvalidValue` at the declaration) |
+| every `uncertain` mapping's key is a judge step's `unknown_outcome_key` or a select step's `passed_over_key`, and every page it lists is the `from` page of such a step of that key | Runtime admission: `contained_task_outcome_declaration_invalid` (Workflow #482 K1-S2 checks a select step's key, detail `uncertain_mapping …`; S168-5b adds the judge step's) |
+| no two mappings overlap: the same effect condition, a page both list, and both or neither `uncertain` (bullet "Overlap" above) | `invalid_scheduling_outcome_declaration`, field `mapping_overlap` |
 | the state rule above | `contained_task_outcome_declaration_incomplete` in a page graph, `task_phases_outcome_incomplete` in a phased route |
 
 ### No input, and how that is enforced
@@ -1436,8 +2165,11 @@ A select step records its decision in the task ledger as the event
 ```
 
 Each select attempt that reaches a decision appends exactly one. A single select appends it
-before any input and before any failure return (section Select step). A multi select (section
-Multi select below) appends it once, when its tap sequence ends, at its first failure or where
+before any input and before any failure return (section Select step). EMPTY-CONFIRM: a
+single-frame select whose decision ends the step on one frame appends one more for the frame that
+confirms that end, and a frame it takes up appends its own, as does the frame that then fails
+`selection_decision_mismatch` (section Ending empty, "Confirming a one-frame end"). A multi
+select (section Multi select below) appends it once, when its tap sequence ends, at its first failure or where
 it stops, before the step's `task.effect_completed`; a decision with nothing to tap is appended
 after the decision, as for a single select. The host appends it linked to the step's action and
 to the last frame the attempt read. A judge step (Workflow #428 S168-5b, section Judge step)

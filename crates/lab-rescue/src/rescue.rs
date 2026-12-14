@@ -46,7 +46,22 @@
 //!   (`install::launch::refuse_running`), the candidate's new entry declares `start_paused: true`
 //!   and the swap alone commits it; the Runtime's next start holds the instance with
 //!   `instance.added`. `config replace` and `config restore` apply the same rule when no Runtime
-//!   answers.
+//!   answers. Workflow #479 INST-H: `instance add --handset ios` adds an iOS handset bound by its
+//!   phone's key, and `instance device` (a running Runtime only) changes what device drives an
+//!   instance; each commits the private binding file with the configuration ([`commit`]).
+//!   Workflow #479 INST-HA: `--handset android` too, an Android handset bound by its adb row's
+//!   key. Workflow #513 B1-2: a running Runtime that applies an added instance (`runtime-client`
+//!   21) takes an emulator without a restart: dry run, swap, apply and one read of its status
+//!   (`crate::install::instance_change`), no hold and no pause of another instance. Workflow #513
+//!   B1-H2: and an Android handset with its binding row, the binding file swapped in before the
+//!   configuration on that path alone ([`hot`]); an iOS handset takes the restart.
+//! - **`instance remove <alias>`** (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on
+//!   board #513): an instance taken out of the root's configuration while the Runtime runs, without
+//!   a restart only ([`instance_remove`]): its candidate (`crate::install::instance_remove`), the
+//!   dry run, the hold of that one instance (`instance.removing`), the swap, the apply and one read
+//!   of the Runtime's status (`crate::install::instance_change`). What the Runtime takes only with a
+//!   restart, and a Runtime stopped or one that does not serve the request, is refused with
+//!   nothing held or swapped, `next` naming `config replace` of the candidate.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -84,24 +99,29 @@ use crate::install::deploy::{self, HoldStart};
 use crate::install::files;
 use crate::install::hold::{self, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
-use crate::install::journal::{self, Operation, StepKind};
+use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
 use crate::install::manifest::Half;
 use crate::install::plan::{self, Loaded};
 use crate::install::programs::{self, Deadline};
-use crate::install::runtime::Drained;
+use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
-use crate::install::{self, Answer, Face, config_swap, instance_add, place};
+use crate::install::{
+    self, Answer, Face, config_swap, instance_add, instance_change, instance_device,
+    instance_remove, place,
+};
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
-use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
+use actingcommand_contract::{InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
+use actingcommand_lab_ops::devices;
+use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
 use actingcommand_lab_ops::locate::Location;
 use serde::Serialize;
@@ -119,8 +139,9 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// The rows of module `rescue` this slice serves, by the table's name (Workflow #421 INST-5: and
 /// `instance add`; Workflow #434 LAB-5G5b: and the three MCP rows; Workflow #453 S10: and
 /// `emulators`; Workflow #453 S7: and `vision manifest` and `vision check`; Workflow #453 S4: and
-/// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`).
-pub const SERVED: [&str; 39] = [
+/// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
+/// #513 B1-3b: and `instance remove`).
+pub const SERVED: [&str; 41] = [
     "up",
     "restart",
     "down",
@@ -140,6 +161,8 @@ pub const SERVED: [&str; 39] = [
     "config replace",
     "config restore",
     "instance add",
+    "instance device",
+    "instance remove",
     "place",
     "unlock",
     "state-root claim",
@@ -270,6 +293,8 @@ pub(crate) fn answer_with(
         "config replace" => config_swap(context, params, false),
         "config restore" => config_swap(context, params, true),
         "instance add" => instance_add(context, params),
+        "instance device" => instance_device(context, params),
+        "instance remove" => instance_remove(context, params),
         "place" => place(context, params),
         "unlock" => unlock(context),
         "state-root claim" => state_root_claim(context, params),
@@ -865,7 +890,22 @@ fn detach(context: &Context<'_>, operation: InstallLocation, words: Vec<String>)
     let run = || -> Result<Exit, Outcome> {
         let paths = context.paths(operation)?;
         journal::refuse_unfinished(operation, &paths)?;
-        plan::load(&paths, operation)?;
+        let loaded = plan::load(&paths, operation)?;
+        // #503 INST-DISK: a `deploy` or `rollback` that would stop the Runtime that answers now
+        // refuses a state disk below the soft line here, before it detaches; the detached run
+        // judges it again in its plan.
+        if matches!(
+            context.host.runtime().status(&loaded.state_root),
+            Ok(Some(_))
+        ) {
+            crate::install::state_disk::refuse_low(
+                context.host,
+                &loaded.config,
+                &paths.config(),
+                &loaded.state_root,
+                operation,
+            )?;
+        }
         files::create_dir_all(&paths.install())?;
         let log = paths
             .install()
@@ -1407,11 +1447,171 @@ struct Commit<'a> {
 }
 
 /// Workflow #421 INST-5: what `instance add` commits beyond a file: its candidate is already the
-/// swap's part (`part`, a file name in the root), and what it added (Workflow #453 S3: whether its
-/// entry starts paused, `added.start_paused`: the candidate composed while no Runtime answered).
+/// swap's part (`part`, a file name in the root), and what it added (Workflow #453 S3: whether the
+/// candidate was composed while no Runtime answered, `cold`, its entry starting paused). Workflow
+/// #479 INST-H: and `instance device`'s: the journal's input and the answer's member that record it
+/// (`instance_add` and `added`, or `instance_device` and `changed`), the instance and its game, the
+/// reason it is paused with after the start, whether the Runtime registers it already (then the
+/// hold's own pause of it is handed over to that reason, [`pause_own`]), and the private binding
+/// file put in place with the configuration. Workflow #513 B1-2: `hot`, the candidate was composed
+/// for a running Runtime that applies an added instance (its entry starting paused too): the dry
+/// run picks the path ([`commit`]).
 struct Adding {
     part: String,
-    added: instance_add::Added,
+    command: InstallLocation,
+    input: &'static str,
+    member: &'static str,
+    record: Value,
+    alias: String,
+    game: String,
+    cold: bool,
+    hot: bool,
+    reason: SchedulingPauseReason,
+    registered: bool,
+    binding: Option<BindingChange>,
+}
+
+/// Workflow #479 INST-H: the change of the private binding file a commit makes with the
+/// configuration.
+enum BindingChange {
+    /// The iOS handset `alias` of the candidate bound by its phone's key, listed under the salt
+    /// (none: the installation's own secret); the file is swapped in after the configuration.
+    /// Workflow #479 INST-HA: or the Android handset, bound by its adb row's key. Workflow #513
+    /// B1-H2: on the hot path ([`hot`]) the file is swapped in before the configuration.
+    Bind(instance_add::HandsetAsked),
+    /// The row of `alias` taken out; the file is swapped in before the configuration.
+    Unbind,
+}
+
+impl Adding {
+    /// What `instance add` composed, staged as `part`; Workflow #513 B1-2: `hot` for a running
+    /// Runtime that applies an added instance.
+    fn added(part: String, added: &instance_add::Added, hot: bool) -> Self {
+        let binding = match &added.asked.device {
+            instance_add::DeviceAsked::Handset(handset) => {
+                Some(BindingChange::Bind(handset.clone()))
+            }
+            instance_add::DeviceAsked::Emulator(_) => None,
+        };
+        Self {
+            part,
+            command: instance_add::ADD,
+            input: config_swap::ADDED_INPUT,
+            member: "added",
+            record: added.value(),
+            alias: added.asked.alias.clone(),
+            game: added.asked.game.clone(),
+            cold: added.start_paused && !hot,
+            hot,
+            reason: added.pause_reason.clone(),
+            registered: false,
+            binding,
+        }
+    }
+
+    /// Workflow #479 INST-H: what `instance device` composed, staged as `part`.
+    fn changed(part: String, changed: &instance_device::Changed) -> Self {
+        let binding = match &changed.asked.change {
+            instance_device::Change::To(instance_add::DeviceAsked::Handset(handset)) => {
+                BindingChange::Bind(handset.clone())
+            }
+            instance_device::Change::To(instance_add::DeviceAsked::Emulator(_))
+            | instance_device::Change::Restore => BindingChange::Unbind,
+        };
+        Self {
+            part,
+            command: instance_device::DEVICE,
+            input: config_swap::DEVICE_INPUT,
+            member: "changed",
+            record: changed.value(),
+            alias: changed.asked.alias.clone(),
+            game: changed.game.clone(),
+            cold: false,
+            hot: false,
+            reason: changed.pause_reason.clone(),
+            registered: true,
+            binding: Some(binding),
+        }
+    }
+
+    /// The step of its own pause after the start, and the `next` form's name when it fails:
+    /// `pause_added`, or (Workflow #479 INST-H) `pause_changed`.
+    fn pause_step(&self) -> &'static str {
+        if self.registered {
+            "pause_changed"
+        } else {
+            "pause_added"
+        }
+    }
+}
+
+/// Workflow #479 INST-H: the private binding file of the candidate `file` staged for `adding`, under
+/// the writer lock and before check-config: the iOS handset bound by `devices`' rules
+/// (`devices::stage_ios_binding`, the install root's `acib` and adb run through the host), or its
+/// row taken out (`devices::stage_unbinding`; nothing when the file holds none). Its refusals are
+/// `devices bind`'s; nothing live is written. Workflow #479 INST-HA: an Android handset bound by
+/// the same rules (`devices::stage_android_binding`).
+fn stage_binding(
+    context: &Context<'_>,
+    paths: &Paths,
+    file: &Path,
+    adding: &Adding,
+) -> Result<Option<config_swap::BindingsSwap>, Outcome> {
+    let host = context.host;
+    let ms = host.now_unix_ms();
+    match &adding.binding {
+        None => Ok(None),
+        Some(BindingChange::Bind(handset)) => {
+            let salt = handset.salt()?;
+            // Fix round 1: none when the file binds the alias to that phone already.
+            let staged = match &handset.system {
+                instance_add::HandsetSystem::Ios => devices::stage_ios_binding(
+                    &devices::IosBinding {
+                        config: file,
+                        install_root: &paths.root,
+                        alias: &adding.alias,
+                        device_key: &handset.device_key,
+                        salt: salt.as_ref(),
+                        acib: &|program: &Path, call: &devices::AcibCall| {
+                            host.run_acib(program, call)
+                        },
+                        adb: &|program: &Path| host.run_adb(program),
+                    },
+                    ms,
+                )?,
+                // Workflow #479 INST-HA: an Android handset by the key of its adb row, by `devices
+                // bind`'s rules for an Android handset.
+                instance_add::HandsetSystem::Android(_) => devices::stage_android_binding(
+                    &devices::AndroidBinding {
+                        config: file,
+                        install_root: &paths.root,
+                        alias: &adding.alias,
+                        device_key: &handset.device_key,
+                        salt: salt.as_ref(),
+                        acib: &|program: &Path, call: &devices::AcibCall| {
+                            host.run_acib(program, call)
+                        },
+                        adb: &|program: &Path| host.run_adb(program),
+                    },
+                    ms,
+                )?,
+            };
+            Ok(staged.map(|staged| bindings_swap(staged, false)))
+        }
+        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
+            .map(|staged| bindings_swap(staged, true))),
+    }
+}
+
+/// Workflow #479 INST-H: the swap of the binding file `staged`, before the configuration's when
+/// `first`; fix round 1: held to the file as it was read when it was staged (`read_sha256`).
+fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::BindingsSwap {
+    config_swap::BindingsSwap {
+        live: staged.live,
+        part: staged.part,
+        read_sha256: staged.read_sha256,
+        first,
+    }
 }
 
 /// The commit of `config replace`, `config restore` and `instance add`: the file checked with the
@@ -1424,12 +1624,27 @@ struct Adding {
 /// decide `processes_unreadable`), so no file is swapped under a Runtime that is starting.
 /// `instance add`'s candidate for a running Runtime needs one (it is refused `runtime_not_running`
 /// before anything changes, as before) and pauses the added instance after the start, before
-/// `alive` ([`pause_added`]); its candidate composed while none answered (`start_paused`) is
+/// `alive` ([`pause_own`]); its candidate composed while none answered (`start_paused`) is
 /// committed by the swap alone, judged by the stopped rule whatever answers now, and pauses
 /// nothing: the next start does. Workflow #421 INST-5b: the hold's pause step of `instance add`
 /// also sets one global pause of its own (unless one is in effect), kept across the restart and
 /// on every failure, which only the release, after the added instance's pause, hands back with the
-/// hold's other pauses.
+/// hold's other pauses. Workflow #479 INST-H: a commit with a private binding file to put in place
+/// (`instance add --handset`, `instance device`) takes the writer lock first, stages the binding
+/// file's part under it ([`stage_binding`]) and has check-config judge the candidate with that part
+/// (`--device-bindings`), before anything live changes; the one operation then swaps both files,
+/// in the order the change asks ([`config_swap::BindingsSwap`]), and the instance's own pause comes
+/// after the start ([`pause_own`]). Workflow #513 B1-2: a candidate `instance add` composed for a
+/// running Runtime that applies an added instance is asked of it after check-config (its dry run):
+/// the hot path ([`hot`]) with no hold, close or start, or the path above with that candidate
+/// (fix round 1, ruling 33: its entry starts paused, so the new Runtime holds the instance at its
+/// start and the step `pause_added` finds it paused). Fix round 1 (ruling 34): under the writer
+/// lock, `instance add`'s candidate is committed only onto the live file it was composed from,
+/// else `config_base_changed` before anything is held or swapped. Workflow #513 B1-H2 (the
+/// coordinator's rulings of 12-05, 42, 51 and 53): an Android handset's candidate takes the same
+/// dry run; the hot path gets the writer lock taken for its binding file and the binding file's
+/// part ([`HotInputs`]), and on its way back to the restart path that same pair of parts is
+/// committed here, in this path's order (the configuration first).
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1437,6 +1652,20 @@ fn commit(
     commit: &Commit<'_>,
 ) -> Result<Exit, Outcome> {
     let command = commit.command;
+    // Workflow #479 INST-H: with a binding file to change, the writer lock first: the file's part
+    // is written under it and checked with the configuration.
+    let changes_binding = commit.adding.is_some_and(|adding| adding.binding.is_some());
+    let early_lock = if changes_binding {
+        let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+        journal::refuse_unfinished(command, paths)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let bindings = match commit.adding {
+        Some(adding) => stage_binding(context, paths, commit.file, adding)?,
+        None => None,
+    };
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1444,26 +1673,77 @@ fn commit(
         command,
         commit.file,
         commit.sha,
+        bindings.as_ref().map(|swap| swap.part.as_path()),
     )?;
+    let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    if let Some(swap) = &bindings {
+        checked["device_bindings"] = json!(files::plain(&swap.part));
+    }
     let mut steps = vec![step(
         "check_config",
         &install::done(InstallLocation::CheckConfig),
-        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+        checked,
     )];
-    if candidate.sha256 == candidate.live_sha256 {
+    if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
         members.insert("unchanged".to_owned(), Value::Bool(true));
         return Ok(composite_exit(context, steps, done, members));
     }
-    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
-    journal::refuse_unfinished(command, paths)?;
+    // Workflow #513 B1-2 (rulings 27 and 28): a candidate composed for a Runtime that applies an
+    // added instance is first judged by its dry run: the one instance added takes the hot path
+    // ([`hot`]), a problem the restart path answers (fix round 1: or a Runtime that does not know
+    // the request) the restart below with the same candidate, and any other refusal refuses the
+    // command here (`install::instance_change::dry_run`). An apply refused `unsupported_change`
+    // after the swap, its file put back, comes back to the restart too (fix round 1, ruling 34).
+    if let Some(adding) = commit.adding.filter(|adding| adding.hot) {
+        match instance_change::dry_run(
+            context.host,
+            loaded,
+            &candidate,
+            &adding.part,
+            &adding.record,
+            InstanceChangeKind::Add,
+            command,
+        )? {
+            instance_change::DryRun::Applies(change) => {
+                steps.push(step("dry_run", &install::done(command), json!(change)));
+                // Workflow #513 B1-H2 (ruling 53): the writer lock taken for the binding file is
+                // the hot path's; it takes none of its own then.
+                let inputs = HotInputs {
+                    candidate: &candidate,
+                    bindings: bindings.as_ref(),
+                    held: early_lock.as_ref(),
+                };
+                if let Some(exit) = hot(context, paths, loaded, adding, &inputs, &mut steps)? {
+                    return Ok(exit);
+                }
+            }
+            instance_change::DryRun::Restart(refused) => {
+                steps.push(step("dry_run", &refused, Value::Null));
+            }
+        }
+    }
+    let _lock = match early_lock {
+        Some(lock) => lock,
+        None => {
+            let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+            journal::refuse_unfinished(command, paths)?;
+            lock
+        }
+    };
+    // Workflow #513 B1-2 fix round 1 (the coordinator's ruling 34): `instance add`'s candidate is
+    // committed only onto the live file it was composed from, on every path.
+    if command == instance_add::ADD
+        && let Err(refusal) = config_swap::base_unchanged(paths, &candidate, command)
+    {
+        return Ok(composite_exit(context, steps, refusal, Map::new()));
+    }
     // Workflow #453 S3: a candidate whose new entry starts paused was composed while no Runtime
     // answered; it is committed on that path whatever answers now, and the stopped rule below
-    // refuses a Runtime that came up since.
-    let starting_paused = commit
-        .adding
-        .is_some_and(|adding| adding.added.start_paused);
+    // refuses a Runtime that came up since. Workflow #513 B1-2: one composed for a running Runtime
+    // that applies an added instance starts paused too and is not cold.
+    let starting_paused = commit.adding.is_some_and(|adding| adding.cold);
     let live = !starting_paused && running(context, loaded, command)?;
     // INST-5: the instance a candidate for a running Runtime adds is paused on the Runtime that
     // starts with it; with none running that candidate is not committed (its next start would run
@@ -1480,6 +1760,17 @@ fn commit(
         crate::install::launch::refuse_running(context.host, paths, &loaded.state_root, command)?;
     }
     let begun = if live {
+        // #503 INST-DISK: this path stops the Runtime and starts it again, so the state disk is held
+        // to the soft line first: a refusal holds, pauses, closes, swaps and journals nothing.
+        if let Err(refusal) = crate::install::state_disk::refuse_low(
+            context.host,
+            &loaded.config,
+            &paths.config(),
+            &loaded.state_root,
+            command,
+        ) {
+            return Ok(composite_exit(context, steps, refusal, Map::new()));
+        }
         // INST-5b: `instance add`'s hold also sets one global pause of its own before the close,
         // so that the new instance is held from the new Runtime's start on.
         let hold = HoldInputs {
@@ -1504,9 +1795,17 @@ fn commit(
     } else {
         None
     };
+    // Workflow #479 INST-H fix round 1: the live binding file must still be the version its part
+    // was staged against; another hand's change refuses before the operation opens.
+    if let Some(swap) = &bindings {
+        config_swap::bindings_as_staged(swap, command)?;
+    }
     let staged = commit.adding.map(|adding| config_swap::Staged {
         part: adding.part.clone(),
-        added: adding.added.value(),
+        input: adding.input,
+        added: adding.record.clone(),
+        bindings,
+        apply: false,
     });
     let operation = config_swap::open(
         context.host,
@@ -1518,6 +1817,9 @@ fn commit(
         staged.as_ref(),
     )?;
     let operation_id = operation.id().to_owned();
+    // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
+    // the instance's own.
+    let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
     let mut swapped = crate::install::update::run(operation, loaded)?;
     if stops(&swapped) {
         // INST-5: a stop after the swap may leave a Runtime running the added instance (Workflow
@@ -1526,40 +1828,47 @@ fn commit(
             let swapped_in = files::sha256_file(&paths.config())
                 .is_ok_and(|(sha256, _)| sha256 == candidate.sha256);
             if live && swapped_in {
-                let paused = pause_added(context, loaded, &adding.added.asked.alias);
-                steps.push(step("pause_added", &paused.outcome, paused.result));
+                let paused = pause_own(context, loaded, adding, held_by);
+                steps.push(step(adding.pause_step(), &paused.outcome, paused.result));
                 if let Some(refusal) = paused.refusal {
-                    add_next(
-                        &mut swapped.members,
-                        "pause_added",
-                        pause_form(&adding.added.asked.alias),
-                    );
+                    // #480 PG-2c fix round 2 (item 10): for a pause that stands, no pause by hand
+                    // is named.
+                    if !paused.stands {
+                        add_next(
+                            &mut swapped.members,
+                            adding.pause_step(),
+                            pause_form(adding),
+                        );
+                    }
                     swapped.outcome = plan::with_notes(swapped.outcome, &[refusal]);
                 }
             }
             swapped
                 .members
-                .insert("added".to_owned(), adding.added.value());
+                .insert(adding.member.to_owned(), adding.record.clone());
         }
         return Ok(stopped(context, steps, swapped));
     }
     steps.push(answer_step(context, "swap", &swapped));
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
-        let alias = &adding.added.asked.alias;
-        let paused = pause_added(context, loaded, alias);
-        steps.push(step("pause_added", &paused.outcome, paused.result));
+        let paused = pause_own(context, loaded, adding, held_by);
+        steps.push(step(adding.pause_step(), &paused.outcome, paused.result));
         if let Some(refusal) = paused.refusal {
             // The added instance is not paused: the hold stays, its global pause too (INST-5b), and
-            // `next` says how to pause it and, by `ways_out`, how to lift the global pause.
+            // `next` says how to pause it and, by `ways_out`, how to lift the global pause. #480
+            // PG-2c fix round 2 (item 10): a pause the Runtime answered before the instance was
+            // quiet stands: the hold stays all the same, and `next` names no pause by hand.
             let mut members = Map::new();
             for member in ["hold", "next"] {
                 if let Some(value) = swapped.members.get(member) {
                     members.insert(member.to_owned(), value.clone());
                 }
             }
-            add_next(&mut members, "pause_added", pause_form(alias));
-            members.insert("added".to_owned(), adding.added.value());
+            if !paused.stands {
+                add_next(&mut members, adding.pause_step(), pause_form(adding));
+            }
+            members.insert(adding.member.to_owned(), adding.record.clone());
             return Ok(composite_exit(context, steps, refusal, members));
         }
     }
@@ -1573,9 +1882,7 @@ fn commit(
         .install_operation_id(operation_id)
         .installation_changed(true);
     if let Some(adding) = commit.adding {
-        done = done
-            .alias(adding.added.asked.alias.clone())
-            .game(adding.added.asked.game.clone());
+        done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
     let mut members = Map::new();
@@ -1589,9 +1896,168 @@ fn commit(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     if let Some(adding) = commit.adding {
-        members.insert("added".to_owned(), adding.added.value());
+        members.insert(adding.member.to_owned(), adding.record.clone());
     }
     Ok(composite_exit(context, steps, done, members))
+}
+
+/// Workflow #513 B1-2 (the coordinator's rulings 27 to 30): the hot path of `instance add`, once the
+/// dry run took `candidate` as the one instance `adding` added. Under the writer lock one
+/// `config_replace` operation with no hold, S0 or guards: the candidate (the part) swapped in with
+/// the live file kept as `.prev-<ms>`, then the Runtime asked to apply the new file's hash and read
+/// once for the three checks (`install::instance_change`); no pause, shutdown or start is asked of
+/// it. The steps so far gain `apply`, the operation's answer with what its step recorded. `None`
+/// when the Runtime refused the apply with a problem the restart path answers and the file was put
+/// back: the caller's restart path follows; every other end is the command's answer. Fix round 1
+/// (rulings 34 and 37): a live file that is no longer the one the candidate was composed from is
+/// `config_base_changed` before the operation opens; only `unsupported_change` with the file put
+/// back is such a problem. Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 42, 51 to 53
+/// and 61): an Android handset's operation carries its binding file ([`HotInputs`]): under the
+/// writer lock its commit took first (none taken here then), the live binding file must still be
+/// the version its part was staged against (`bindings_changed` before the operation opens, its
+/// steps so far kept), and the binding file is swapped in before the configuration, then the apply
+/// (a stop between the two swaps leaves a row of an alias no handset has yet, which a start only
+/// notes); a refused apply puts both back, the configuration first. A handset the Runtime does not
+/// watch once it applied it has `next` name its self-check.
+fn hot(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    adding: &Adding,
+    inputs: &HotInputs<'_>,
+    steps: &mut Vec<Value>,
+) -> Result<Option<Exit>, Outcome> {
+    let command = adding.command;
+    let candidate = inputs.candidate;
+    // Ruling 53: the writer lock the commit took for the binding file is held through here; a
+    // second take in this process would wait for the first.
+    let _own_lock = match inputs.held {
+        Some(_) => None,
+        None => Some(WriterLock::take(
+            paths,
+            loaded.settings.lock_wait_ms,
+            command,
+        )?),
+    };
+    journal::refuse_unfinished(command, paths)?;
+    // Fix round 1 (ruling 34): only onto the live file the candidate was composed from. Workflow
+    // #513 B1-H2: and only over the binding file its part was staged against.
+    let refused = config_swap::base_unchanged(paths, candidate, command).and_then(|()| {
+        inputs.bindings.map_or(Ok(()), |swap| {
+            config_swap::bindings_as_staged(swap, command)
+        })
+    });
+    if let Err(refusal) = refused {
+        return Ok(Some(composite_exit(
+            context,
+            std::mem::take(steps),
+            refusal,
+            Map::new(),
+        )));
+    }
+    let staged = config_swap::Staged {
+        part: adding.part.clone(),
+        input: adding.input,
+        added: adding.record.clone(),
+        // Ruling 42: on this path the binding file goes first.
+        bindings: inputs.bindings.map(|swap| config_swap::BindingsSwap {
+            first: true,
+            ..swap.clone()
+        }),
+        apply: true,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        candidate,
+        None,
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let applied = match crate::install::update::run(operation, loaded) {
+        Ok(applied) => applied,
+        // The journal stays for `op resume` and `undo`: an apply with no answer leaves the file in
+        // place and the step started (ruling 28).
+        Err(failure) => {
+            return Ok(Some(composite_exit(
+                context,
+                std::mem::take(steps),
+                failure,
+                Map::new(),
+            )));
+        }
+    };
+    let evidence = instance_change::applied(context.host, paths, &operation_id);
+    let apply_step = |applied: &Answer| {
+        let translated = module_answer(context, applied.clone());
+        let mut result = translated.members;
+        result.insert("evidence".to_owned(), evidence.clone());
+        step("apply", &translated.outcome, Value::Object(result))
+    };
+    if stops(&applied) {
+        // Fix round 1 (rulings 34 and 37): only `unsupported_change` with the file put back.
+        if instance_change::restarts(&applied.outcome, &evidence) {
+            steps.push(apply_step(&applied));
+            return Ok(None);
+        }
+        return Ok(Some(stopped(context, std::mem::take(steps), applied)));
+    }
+    steps.push(apply_step(&applied));
+    let done = install::done(command)
+        .install_operation_id(operation_id.clone())
+        .installation_changed(true)
+        .alias(adding.alias.clone())
+        .game(adding.game.clone())
+        .link(CauseRelation::Related, applied.outcome.clone());
+    let mut members = Map::new();
+    members.insert(
+        "backup".to_owned(),
+        applied
+            .members
+            .get("backup")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    members.insert("runtime_running".to_owned(), Value::Bool(true));
+    members.insert(adding.member.to_owned(), adding.record.clone());
+    // Workflow #513 B1-H2 (ruling 61): the self-check the step's checks found the handset needs.
+    if let Some(next) = applied.members.get("next") {
+        members.insert("next".to_owned(), next.clone());
+    }
+    Ok(Some(composite_exit(
+        context,
+        std::mem::take(steps),
+        done,
+        members,
+    )))
+}
+
+/// Workflow #513 B1-H2: what the hot path ([`hot`]) commits beside the adding: the candidate, the
+/// private binding file's part an Android handset's commit staged (`None` for an emulator), and the
+/// writer lock that commit took first for it, which the hot path holds as its own (ruling 53).
+struct HotInputs<'a> {
+    candidate: &'a config_swap::Candidate,
+    bindings: Option<&'a config_swap::BindingsSwap>,
+    held: Option<&'a WriterLock>,
+}
+
+/// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 40): whether `instance add` of
+/// `device` asks a Runtime that applies an added instance for its dry run: an emulator, or an
+/// Android handset with its binding row; an iOS handset is committed on the restart path as
+/// before. Workflow #437 AG-2 (the coordinator's rulings of 12-05): an Android handset with
+/// `--device-group` too, whatever the group holds: the dry run of the first member of its group
+/// passes, and one of a member added to a group that has one is refused `unsupported_change`,
+/// which takes the restart path with the same pair of parts ([`commit`]); nothing here reads the
+/// group.
+fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
+    match device {
+        instance_add::DeviceAsked::Emulator(_) => true,
+        instance_add::DeviceAsked::Handset(handset) => {
+            matches!(handset.system, instance_add::HandsetSystem::Android(_))
+        }
+    }
 }
 
 /// `instance add <alias> --game <g> --server <s> --mumu-index <n> --touch-backend <b>
@@ -1604,6 +2070,12 @@ fn commit(
 /// was. Workflow #453 S3: with no Runtime answering, the update path's stopped rule first
 /// (`runtime_running`, `owner_lock_held`, `processes_unreadable`, before the candidate is
 /// written); then the candidate whose new entry starts paused, committed by the swap alone.
+/// Workflow #513 B1-2: with a running Runtime whose root's Runtime manifest declares `runtime-client`
+/// 21 or later (`install::instance_change::applies`), an emulator's candidate starts paused too and
+/// its dry run picks the path: without a restart, or the restart as before ([`commit`]). Workflow
+/// #513 B1-H2: an Android handset's candidate too ([`applies_without_restart`]; Workflow #437 AG-2:
+/// one in a device group too, the dry run saying which path). An iOS handset's
+/// candidate, and every candidate for a Runtime that declares less, is that of before.
 fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     const ADD: InstallLocation = instance_add::ADD;
     let run = || -> Result<Exit, Outcome> {
@@ -1611,18 +2083,24 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
         let paths = context.paths(ADD)?;
         journal::refuse_unfinished(ADD, &paths)?;
         let loaded = plan::load(&paths, ADD)?;
-        let composed = if running(context, &loaded, ADD)? {
-            instance_add::compose(context.host, &paths, &loaded, &asked)?
+        let (composed, hot) = if running(context, &loaded, ADD)? {
+            let hot = applies_without_restart(&asked.device) && instance_change::applies(&paths);
+            let composed = if hot {
+                instance_add::compose_starting_paused(context.host, &paths, &loaded, &asked)?
+            } else {
+                instance_add::compose(context.host, &paths, &loaded, &asked)?
+            };
+            (composed, hot)
         } else {
             crate::install::launch::refuse_running(context.host, &paths, &loaded.state_root, ADD)?;
-            instance_add::compose_starting_paused(context.host, &paths, &loaded, &asked)?
+            (
+                instance_add::compose_starting_paused(context.host, &paths, &loaded, &asked)?,
+                false,
+            )
         };
         let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
         let file = paths.root.join(&part);
-        let adding = Adding {
-            part,
-            added: composed.added,
-        };
+        let adding = Adding::added(part, &composed.added, hot);
         commit(
             context,
             &paths,
@@ -1639,12 +2117,347 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
+/// `instance device <alias> (--handset ios --device-key <key> [--device-group <name>]
+/// [--key-salt-env <NAME>] | --mumu-index <n> --touch-backend <b> --capture-backend <b>)
+/// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
+/// INST-H; `crate::install::instance_device`; Workflow #479 INST-HA: or `--handset android
+/// --device-key <key> --touch-backend <b> --capture-backend <b>`; Workflow #437 AG-2: with
+/// `[--device-group <name>]`, always on the restart path): what device
+/// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
+/// answering is `runtime_not_running` before anything is written: the run-time instructions it
+/// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the
+/// candidate (an instruction in the way `instance_instruction_conflict`), staged beside the live
+/// file and committed by [`commit`] with the private binding file: the handset's row written, or
+/// the emulator's taken out; after the start the instance is paused with its own reason.
+fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
+    const DEVICE: InstallLocation = instance_device::DEVICE;
+    let run = || -> Result<Exit, Outcome> {
+        let asked = instance_device::Asked::of(params)?;
+        let paths = context.paths(DEVICE)?;
+        journal::refuse_unfinished(DEVICE, &paths)?;
+        let loaded = plan::load(&paths, DEVICE)?;
+        if !running(context, &loaded, DEVICE)? {
+            return Err(install::refusal(DEVICE, InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root));
+        }
+        let instructions = context
+            .host
+            .runtime()
+            .config(&loaded.state_root)
+            .map_err(|cause| {
+                install::refusal(DEVICE, InstallRefusal::RuntimeNotRunning)
+                    .path(&loaded.state_root)
+                    .joined(CauseRelation::CausedBy, cause)
+            })?
+            .instructions;
+        let composed =
+            instance_device::compose(context.host, &paths, &loaded, &asked, &instructions)?;
+        let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
+        let file = paths.root.join(&part);
+        let adding = Adding::changed(part, &composed.changed);
+        commit(
+            context,
+            &paths,
+            &loaded,
+            &Commit {
+                command: DEVICE,
+                file: &file,
+                sha: None,
+                word: "instance",
+                adding: Some(&adding),
+            },
+        )
+    };
+    run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// `instance remove <alias>` (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on board
+/// #513; `contracts/install-cli.md`, "Removing an instance"): the instance taken out of the root's
+/// configuration while the Runtime runs, without a restart. The candidate first
+/// (`instance_remove::compose`: an alias the file has not is `instance_invalid`, nothing written),
+/// then one read of the Runtime's status (ruling 90; one that cannot be read is
+/// `processes_unreadable`); the candidate is staged beside the live file and every refusal after it
+/// names `config replace` of it (`next.config_replace`, the restart path; ruling 88): no Runtime
+/// answering is `runtime_not_running`, and one whose root's Runtime manifest declares less than
+/// `runtime-client` 21 is not asked, `interface_edge` with that edge (`edges`). Fix round 1 (ruling
+/// 101): the way out is named only while the live file is still the one the candidate was composed
+/// from, else `config_base_changed` ([`refused_with_way_out`]). Then [`remove_commit`].
+fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
+    const REMOVE: InstallLocation = instance_remove::REMOVE;
+    let run = || -> Result<Exit, Outcome> {
+        let asked = instance_remove::Asked::of(params)?;
+        let paths = context.paths(REMOVE)?;
+        journal::refuse_unfinished(REMOVE, &paths)?;
+        let loaded = plan::load(&paths, REMOVE)?;
+        let composed = instance_remove::compose(&paths, &loaded, &asked)?;
+        let live = running(context, &loaded, REMOVE)?;
+        let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
+        let file = paths.root.join(&part);
+        if !live {
+            let refusal = install::refusal(REMOVE, InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root);
+            return Ok(refused_with_way_out(
+                context,
+                &paths,
+                &loaded,
+                &file,
+                Vec::new(),
+                refusal,
+                Map::new(),
+            ));
+        }
+        if !instance_change::applies(&paths) {
+            let mut members = Map::new();
+            members.insert(
+                "edges".to_owned(),
+                json!([instance_change::apply_edge(&paths)]),
+            );
+            let refusal = install::refusal(REMOVE, InstallRefusal::InterfaceEdge).count(1_u32);
+            return Ok(refused_with_way_out(
+                context,
+                &paths,
+                &loaded,
+                &file,
+                Vec::new(),
+                refusal,
+                members,
+            ));
+        }
+        remove_commit(context, &paths, &loaded, &composed, &part, &file)
+    };
+    run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// Workflow #513 B1-3b (rulings 88 and 101): the end of an `instance remove` refused before
+/// anything is held or swapped: `refusal` with `members` and the steps so far, `next` naming
+/// `config replace` of the candidate `file` while the live file is still the one it was composed
+/// from (`instance_remove::way_out`); else `config_base_changed` naming the live file, `refusal`
+/// its related link, and no way out.
+fn refused_with_way_out(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    file: &Path,
+    steps: Vec<Value>,
+    refusal: Outcome,
+    mut members: Map<String, Value>,
+) -> Exit {
+    match instance_remove::way_out(paths, loaded, file) {
+        Ok(way_out) => {
+            members.extend(way_out);
+            composite_exit(context, steps, refusal, members)
+        }
+        Err(moved) => composite_exit(
+            context,
+            steps,
+            moved.joined(CauseRelation::Related, refusal),
+            members,
+        ),
+    }
+}
+
+/// Workflow #513 B1-3b (rulings 88 to 96): the commit of `instance remove`'s candidate `file` (the
+/// part `part` beside the live file) to a running Runtime that serves `ApplyInstanceChange`. The
+/// live build's check-config judges it (`config_swap::candidate`), then the dry run of the removal
+/// (`instance_change::dry_run`): a refusal whose problem the restart path answers, or a Runtime
+/// that does not know the request, is `config_refused_by_target` (its answer the cause) naming
+/// `config replace` of the candidate; another is that refusal; neither holds or swaps anything.
+/// Under the writer lock, the hold of the target alone (ruling 90: `place`'s hold of some
+/// instances, `instance.removing`, no global pause; another party's pause of it is kept and none is
+/// set), then one `config_replace` operation: its pause step (which refuses a live file changed
+/// since the candidate was composed, `config_base_changed`, and hands its pause back), the swap,
+/// and the step `apply_change` (`instance_change`: the apply, its refusal and its checks). Its
+/// answer has the steps `check_config`, `dry_run`, `pause` and `apply` ([`removal_steps`]); an
+/// apply with no answer leaves the file and the pause, `next` naming `op resume` (ruling 92).
+fn remove_commit(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    composed: &instance_remove::Composed,
+    part: &str,
+    file: &Path,
+) -> Result<Exit, Outcome> {
+    const REMOVE: InstallLocation = instance_remove::REMOVE;
+    let removed = &composed.removed;
+    let record = removed.value();
+    let candidate = config_swap::candidate(context.host, paths, loaded, REMOVE, file, None, None)?;
+    let mut steps = vec![step(
+        "check_config",
+        &install::done(InstallLocation::CheckConfig),
+        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+    )];
+    match instance_change::dry_run(
+        context.host,
+        loaded,
+        &candidate,
+        part,
+        &record,
+        InstanceChangeKind::Remove,
+        REMOVE,
+    ) {
+        Ok(instance_change::DryRun::Applies(change)) => {
+            steps.push(step("dry_run", &install::done(REMOVE), json!(change)));
+        }
+        Ok(instance_change::DryRun::Restart(refused)) => {
+            steps.push(step("dry_run", &refused, Value::Null));
+            let refusal = install::refusal(REMOVE, InstallRefusal::ConfigRefusedByTarget)
+                .path(&candidate.path)
+                .joined(CauseRelation::CausedBy, refused);
+            return Ok(refused_with_way_out(
+                context,
+                paths,
+                loaded,
+                file,
+                steps,
+                refusal,
+                Map::new(),
+            ));
+        }
+        Err(refusal) => return Ok(composite_exit(context, steps, refusal, Map::new())),
+    }
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, REMOVE)?;
+    journal::refuse_unfinished(REMOVE, paths)?;
+    let hold = HoldInputs {
+        reason: instance_remove::pause_reason()?,
+        known: BTreeMap::new(),
+        only: Some(vec![removed.alias.clone()]),
+        global: false,
+    };
+    let begun = match deploy::hold_start(
+        context.host,
+        paths,
+        loaded,
+        REMOVE,
+        &hold,
+        false,
+        &[],
+        context.face(),
+    )? {
+        Ok(begun) => begun,
+        Err(answer) => return Ok(stopped(context, steps, answer)),
+    };
+    let staged = config_swap::Staged {
+        part: part.to_owned(),
+        input: config_swap::REMOVED_INPUT,
+        added: record,
+        bindings: None,
+        apply: true,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        &candidate,
+        Some(&begun),
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let applied = match crate::install::update::run(operation, loaded) {
+        Ok(applied) => applied,
+        // Ruling 92: no answer settles the apply: the file and the pause stay, the journal is
+        // unfinished, for `op resume`.
+        Err(failure) => {
+            removal_steps(context, paths, &operation_id, &failure, None, &mut steps);
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "resume",
+                json!(["op", "resume", operation_id]),
+            );
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
+    removal_steps(
+        context,
+        paths,
+        &operation_id,
+        &applied.outcome,
+        Some(&applied),
+        &mut steps,
+    );
+    if stops(&applied) {
+        return Ok(stopped(context, steps, applied));
+    }
+    let done = install::done(REMOVE)
+        .install_operation_id(operation_id)
+        .installation_changed(true)
+        .alias(removed.alias.clone())
+        .game(removed.game.clone())
+        .link(CauseRelation::Related, applied.outcome.clone());
+    let mut members = Map::new();
+    members.insert(
+        "backup".to_owned(),
+        applied
+            .members
+            .get("backup")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    members.insert("runtime_running".to_owned(), Value::Bool(true));
+    Ok(composite_exit(context, steps, done, members))
+}
+
+/// Workflow #513 B1-3b (ruling 96): the steps of `instance remove`'s operation `operation_id` its
+/// answer lists after `check_config` and `dry_run`, in `instance add`'s shape: `pause` once the
+/// hold's pause step began (done, or `outcome` where the operation ended in it; its state and what
+/// it recorded: the instance held, its drain, its own pause), then `apply` once the step
+/// `apply_change` began (the operation's answer `answered`, in the module's words, or its failure
+/// `outcome`, with what that step recorded as `evidence`). A journal that cannot be read adds none.
+fn removal_steps(
+    context: &Context<'_>,
+    paths: &Paths,
+    operation_id: &str,
+    outcome: &Outcome,
+    answered: Option<&Answer>,
+    steps: &mut Vec<Value>,
+) {
+    let Ok(operation) = Operation::load(context.host, paths, operation_id, InstallLocation::Status)
+    else {
+        return;
+    };
+    let journal = operation.journal();
+    let began = |kind: StepKind| {
+        journal
+            .steps
+            .iter()
+            .find(|found| found.kind == kind && found.state != StepState::Planned)
+    };
+    if let Some(paused) = began(StepKind::Pause) {
+        let ended = if paused.state == StepState::Done {
+            install::done(instance_remove::REMOVE)
+        } else {
+            outcome.clone()
+        };
+        steps.push(step(
+            "pause",
+            &ended,
+            json!({"state": paused.state, "evidence": paused.evidence}),
+        ));
+    }
+    if let Some(applied) = began(StepKind::ApplyChange) {
+        let evidence = applied.evidence.clone().unwrap_or(Value::Null);
+        steps.push(match answered {
+            Some(answered) => {
+                let translated = module_answer(context, answered.clone());
+                let mut result = translated.members;
+                result.insert("evidence".to_owned(), evidence);
+                step("apply", &translated.outcome, Value::Object(result))
+            }
+            None => step("apply", outcome, json!({"evidence": evidence})),
+        });
+    }
+}
+
 /// Workflow #421 INST-5: what the pause of the added instance did: its step's outcome and result,
-/// and the refusal that ends the command when the instance could not be paused.
+/// and the refusal that ends the command when the instance could not be paused. #480 PG-2c fix
+/// round 2 (item 10): `stands` when the refusal is a pause the Runtime answered before the instance
+/// was quiet, which stands: no pause by hand is named then.
 struct PausedAdded {
     outcome: Outcome,
     result: Value,
     refusal: Option<Outcome>,
+    stands: bool,
 }
 
 /// Workflow #421 INST-5 fix 1: the result of the step `pause_added`: the alias, the reason the
@@ -1665,6 +2478,15 @@ struct PauseAddedResult<'a> {
     already_paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     drained: Option<Drained>,
+    /// #480 PG-2c fix round 2 (item 10): the Runtime answered the pause before the instance was
+    /// quiet (`scheduling_hold_not_quiet`): it was set and stands (`set` true), and its drain is
+    /// not known.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    not_quiet: bool,
+    /// Workflow #479 INST-H: the hold's own pause of the changed instance was lifted first, while
+    /// the hold's global pause held it, so that its own pause takes its place.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    from_hold: bool,
 }
 
 impl<'a> PauseAddedResult<'a> {
@@ -1678,6 +2500,8 @@ impl<'a> PauseAddedResult<'a> {
             registered: None,
             already_paused: false,
             drained: None,
+            not_quiet: false,
+            from_hold: false,
         }
     }
 
@@ -1690,11 +2514,23 @@ impl<'a> PauseAddedResult<'a> {
 /// own reason (`instance.added`) on the Runtime that started with it, drained as every pause is,
 /// before the hold is handed back; one already paused (by anyone) is left as it is. Not
 /// registered by the running Runtime, no Runtime answering, or the pause refused: the refusal
-/// `post_check_failed` (`alias`, `count` 1), the failure as its cause.
-fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdded {
-    const ADD: InstallLocation = instance_add::ADD;
+/// `post_check_failed` (`alias`, `count` 1), the failure as its cause. Workflow #479 INST-H: the
+/// instance `adding` names, paused with its reason as the command `adding.command`; an instance the
+/// Runtime registered before (`instance device`) that shows the hold's own pause (`held_by`, the
+/// hold's reason) has that pause lifted first, while the hold's global pause holds every instance,
+/// and is then paused with its own reason, so the release, which hands back only the hold's
+/// pauses, leaves it paused (`from_hold`; a lift the Runtime refuses fails the step as a refused
+/// pause does, and one it answers by holding the instance again leaves that pause).
+fn pause_own(
+    context: &Context<'_>,
+    loaded: &Loaded,
+    adding: &Adding,
+    held_by: Option<&SchedulingPauseReason>,
+) -> PausedAdded {
+    let command = adding.command;
+    let alias = adding.alias.as_str();
     let failed = |cause: Option<Outcome>, result: Value| {
-        let refusal = install::refusal(ADD, InstallRefusal::PostCheckFailed)
+        let refusal = install::refusal(command, InstallRefusal::PostCheckFailed)
             .alias(alias.to_owned())
             .count(1_u32);
         let refusal = match cause {
@@ -1705,15 +2541,11 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
             outcome: refusal.clone(),
             result,
             refusal: Some(refusal),
+            stands: false,
         }
     };
-    let reason = match instance_add::pause_reason() {
-        Ok(reason) => reason,
-        Err(cause) => {
-            return failed(Some(cause), PauseAddedResult::unset(alias, None).value());
-        }
-    };
-    let unset = PauseAddedResult::unset(alias, Some(&reason));
+    let reason = &adding.reason;
+    let unset = PauseAddedResult::unset(alias, Some(reason));
     let runtime = context.host.runtime();
     let seen = match runtime.status(&loaded.state_root) {
         Ok(Some(seen)) => seen,
@@ -1739,49 +2571,85 @@ fn pause_added(context: &Context<'_>, loaded: &Loaded, alias: &str) -> PausedAdd
         };
         return failed(None, result.value());
     };
+    let mut from_hold = false;
     if let Some(pause) = &instance.pause {
-        let result = PauseAddedResult {
-            already_paused: true,
-            ..PauseAddedResult::unset(alias, Some(&pause.reason))
-        };
-        return PausedAdded {
-            outcome: install::done(ADD).alias(alias.to_owned()),
-            result: result.value(),
-            refusal: None,
-        };
+        // Workflow #479 INST-H: the hold's own pause of an instance registered before is handed
+        // over; any other pause is left as it is.
+        let hold_owned = adding.registered && held_by == Some(&pause.reason);
+        let lifted = hold_owned
+            && match runtime.resume(&loaded.state_root, alias, &seen.owner_epoch, pause.revision) {
+                Ok(Resumed::Lifted) => true,
+                Ok(Resumed::HeldAgain { .. }) => false,
+                Err(cause) => {
+                    let result = PauseAddedResult {
+                        from_hold: true,
+                        ..unset
+                    };
+                    return failed(Some(cause.into_outcome()), result.value());
+                }
+            };
+        if !lifted {
+            let result = PauseAddedResult {
+                already_paused: true,
+                ..PauseAddedResult::unset(alias, Some(&pause.reason))
+            };
+            return PausedAdded {
+                outcome: install::done(command).alias(alias.to_owned()),
+                result: result.value(),
+                refusal: None,
+                stands: false,
+            };
+        }
+        from_hold = true;
     }
     match runtime.pause(
         &loaded.state_root,
         alias,
-        &reason,
+        reason,
         loaded.settings.stop_drain_timeout_ms,
     ) {
         Ok(drained) => {
             let result = PauseAddedResult {
                 set: true,
                 drained: Some(drained),
+                from_hold,
                 ..unset
             };
             PausedAdded {
-                outcome: install::done(ADD).alias(alias.to_owned()),
+                outcome: install::done(command).alias(alias.to_owned()),
                 result: result.value(),
                 refusal: None,
+                stands: false,
             }
         }
-        Err(cause) => failed(Some(cause), unset.value()),
+        // #480 PG-2c fix round 2 (item 10): the Runtime answered the pause before the instance
+        // was quiet: the pause was set and stands (`set`, `not_quiet`), and the refusal's cause is
+        // `scheduling_hold_not_quiet`; a pause by hand would only answer
+        // `scheduling_already_paused`, so none is named (`stands`).
+        Err(PauseFailed::Stands(cause)) => {
+            let result = PauseAddedResult {
+                set: true,
+                not_quiet: true,
+                from_hold,
+                ..unset
+            };
+            PausedAdded {
+                stands: true,
+                ..failed(Some(cause), result.value())
+            }
+        }
+        Err(PauseFailed::Failed(cause)) => {
+            let result = PauseAddedResult { from_hold, ..unset };
+            failed(Some(cause), result.value())
+        }
     }
 }
 
 /// Workflow #421 INST-5: a way to pause the added instance by hand, with the instance's own
 /// reason. Workflow #434 LAB-7: the Lab's core `pause <alias> --reason <r>`, where it was the core
-/// `pause` as actingctl ran it.
-fn pause_form(alias: &str) -> Value {
-    json!([
-        "pause",
-        alias,
-        "--reason",
-        actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON
-    ])
+/// `pause` as actingctl ran it. Workflow #479 INST-H: the instance and the reason of `adding`.
+fn pause_form(adding: &Adding) -> Value {
+    json!(["pause", adding.alias, "--reason", adding.reason.as_str()])
 }
 
 /// One more `next` form of an answer's members.
@@ -1794,10 +2662,17 @@ fn add_next(members: &mut Map<String, Value>, name: &str, form: Value) {
     }
 }
 
-/// `place <bundle.zip> [--sums <file>] [--facts <file>] [--plan]` (`crate::install::place`): the
-/// plan, the hold of the instances bound to the bundle's game, the placement, the checks, the
-/// release, and the schedule read after it; with no Runtime answering (Workflow #453 S6), the
-/// plan and [`place_cold`].
+/// `place <bundle.zip> [--sums <file>] [--facts <file>] [--plan] [--authorization <reference>]
+/// [--enables <package_id>]…` (`crate::install::place`): the plan, the hold of the instances
+/// bound to the bundle's game, the placement, the checks, the release, and the schedule read
+/// after it; with no Runtime answering (Workflow #453 S6), the plan and [`place_cold`]. Workflow
+/// #463 S3-2: a plan that changes something is placed only under the authorization it names
+/// (`place::authorize`), judged once, after the plan and before the choice of the path, so before
+/// the hold, any pause and any write, with a Runtime and without one; `--plan` and a plan that
+/// changes nothing read neither parameter. C2 (the coordinator's ruling of 12-08 on the Lab's
+/// gaps, second slice): `[--check]`, only the checks of a bundle already in place
+/// ([`place_check`]); with `--plan` it is `actingctl_usage_invalid` (`conflicting`, `--check`)
+/// before anything is read.
 fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
     const PLACE: InstallLocation = InstallLocation::PackPlace;
     let bundle = text(params, "bundle")
@@ -1806,6 +2681,15 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
     let sums = text(params, "sums").map(PathBuf::from);
     let facts = text(params, "facts").map(PathBuf::from);
     let plan_only = switch(params, "plan");
+    let check_only = switch(params, "check");
+    let authorization = params.get("authorization");
+    let enables = params.get("enables");
+    if plan_only && check_only {
+        return cli_line::failure(
+            &cli_line::usage_invalid(Some(CHECK_FLAG), ArgumentProblem::Conflicting),
+            None,
+        );
+    }
     let run = || -> Result<Exit, Outcome> {
         let paths = context.paths(PLACE)?;
         let loaded = plan::load(&paths, PLACE)?;
@@ -1844,6 +2728,18 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             &install::done(PLACE).plan_id(placement.id.clone()),
             placement.value(),
         )];
+        // C2: only the checks, nothing held, journalled or written.
+        if check_only {
+            return Ok(place_check(
+                context,
+                &paths,
+                &loaded,
+                &placement,
+                seen.is_some(),
+                steps,
+                members,
+            ));
+        }
         if plan_only || placement.changes().next().is_none() {
             let done = install::done(PLACE)
                 .plan_id(placement.id.clone())
@@ -1851,9 +2747,23 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
                 .installation_changed(false);
             return Ok(composite_exit(context, steps, done, members));
         }
+        // Workflow #463 S3-2: the authorization and the packages it enables, refused here, before
+        // the path is chosen: nothing below has run yet on either path.
+        let authorized = match place::authorize(&placement, authorization, enables) {
+            Ok(authorized) => authorized,
+            Err(refused) => return Ok(refused),
+        };
         // Workflow #453 S6: with no Runtime answering, the placement without a hold.
         if seen.is_none() {
-            return place_cold(context, &paths, &loaded, &placement, steps, members);
+            return place_cold(
+                context,
+                &paths,
+                &loaded,
+                &placement,
+                &authorized,
+                steps,
+                members,
+            );
         }
         let _lock = WriterLock::take(&paths, loaded.settings.lock_wait_ms, PLACE)?;
         journal::refuse_unfinished(PLACE, &paths)?;
@@ -1897,11 +2807,33 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
                 catalog_before,
                 initiator: Some(context.initiator),
                 bound: &bound,
+                authorized: &authorized,
             },
         )?;
         let operation_id = operation.id().to_owned();
-        let placed = crate::install::update::run(operation, &loaded)?;
+        let placed = match crate::install::update::run(operation, &loaded) {
+            Ok(placed) => placed,
+            // C3 (the coordinator's ruling of 12-08 on the Lab's gaps): the items placed and
+            // checked, the release of the hold owed (`place::release_waiting`): the operation stays
+            // unfinished, and the answer says what was placed, checked and handed back, the hold
+            // kept on the instances owed, and `next` names `op resume` of it (`place::owed`).
+            Err(failure) => {
+                let Some((result, owed)) = place::owed(context.host, &paths, &operation_id) else {
+                    return Err(failure);
+                };
+                steps.push(step("place", &failure, result));
+                members.extend(owed);
+                return Ok(composite_exit(context, steps, failure, members));
+            }
+        };
         if stops(&placed) {
+            // C3 fix round 1 (the coordinator's ruling on the review of C3, S3): a release that
+            // refused once the items were placed and checked (no Runtime answered during its wait:
+            // `runtime_not_running`, the hold kept) still says what was placed and checked.
+            if let Some(result) = place::placed_before_release(context.host, &paths, &operation_id)
+            {
+                steps.push(step("place", &placed.outcome, result));
+            }
             return Ok(stopped(context, steps, placed));
         }
         steps.push(answer_step(context, "place", &placed));
@@ -1935,6 +2867,54 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
+/// C2: the switch of `place` that only checks.
+const CHECK_FLAG: &str = "--check";
+
+/// C2 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice): `place --check`, the
+/// checks after a placement of a bundle already in place, without placing it. A plan that changes
+/// something (an item `new`, `replace` or `retire`) is `actingctl_usage_invalid` (`unusable`,
+/// `<bundle>`; `--check` until fix round 1) beside the plan, before anything else is read: the
+/// bundle is not the one in place.
+/// Otherwise the rows of `place::check_in_place` over the game root as it is, a Runtime `running`
+/// or not, with no writer lock, no journal, no hold and no write, as a step `check` (`{game,
+/// checks, failed}`); a failed row ends the command `post_check_failed` (`count` the rows failed,
+/// `game`) with those rows also as `checks`, nothing to undo and no hold to release; else
+/// `install_command_done` with `installation_changed` false; either top with the rows' caveats as
+/// notes (fix round 1: `check_not_evaluated` when a row is `not_evaluated`). The authorization and
+/// `--enables` are not read: nothing is placed.
+fn place_check(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    placement: &place::Placement,
+    running: bool,
+    mut steps: Vec<Value>,
+    mut members: Map<String, Value>,
+) -> Exit {
+    const PLACE: InstallLocation = InstallLocation::PackPlace;
+    // Fix round 1: what cannot be used is the bundle, which is not the one in place.
+    if placement.changes().next().is_some() {
+        return composite_exit(context, steps, install::unusable("<bundle>"), members);
+    }
+    let checked = place::check_in_place(context.host, paths, loaded, placement, running);
+    let top = if checked.failed == 0 {
+        install::done(PLACE)
+            .plan_id(placement.id.clone())
+            .game(placement.game.clone())
+            .installation_changed(false)
+    } else {
+        install::refusal(PLACE, InstallRefusal::PostCheckFailed)
+            .count(checked.failed)
+            .game(placement.game.clone())
+    };
+    let top = plan::with_notes(top, &checked.notes);
+    steps.push(step("check", &top, checked.evidence.clone()));
+    if checked.failed > 0 {
+        members.insert("checks".to_owned(), checked.evidence);
+    }
+    composite_exit(context, steps, top, members)
+}
+
 /// Workflow #453 S6: `place` while no Runtime answers. Under the writer lock, with no operation
 /// unfinished, the stopped rule the update applies after its close and the installer's start
 /// before it spawns (`launch::refuse_running`: the state root's owner lock held refuses
@@ -1949,12 +2929,14 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// configured instances only, so with none the configuration binds to the game
 /// (`place::configured_bound`, the journal's `bound`) the hint is
 /// `composition_at_start_once_bound`: the composition is first judged at the first start after an
-/// instance is bound to the game.
+/// instance is bound to the game. Workflow #463 S3-2: `authorized`, judged by [`place`] before
+/// this path was chosen, is journalled as with a Runtime.
 fn place_cold(
     context: &Context<'_>,
     paths: &Paths,
     loaded: &Loaded,
     placement: &place::Placement,
+    authorized: &place::Authorized,
     mut steps: Vec<Value>,
     mut members: Map<String, Value>,
 ) -> Result<Exit, Outcome> {
@@ -1967,6 +2949,7 @@ fn place_cold(
         paths,
         loaded,
         placement,
+        authorized,
         Some(context.initiator),
     )?;
     let operation_id = operation.id().to_owned();
@@ -2839,6 +3822,132 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
         Ok(location) => answer(name, params, &location, initiator),
         Err(outcome) => Answered::Line(cli_line::failure(&outcome, None)),
     }
+}
+
+/// Workflow #463 S3-15a (register §1.451; `contracts/install-cli.md`, "What the placements
+/// enabled"): what [`placements_enabling`] answers. Fix round 1: the journals are read by
+/// [`InstalledGameRoot::placements`], so that a caller can start other work between the check of
+/// the root and that reading.
+#[derive(Debug, Clone)]
+pub enum InstalledPlacements {
+    /// The game root given is not the installed game root of its game in this installation,
+    /// `<standard_packs.root>\<game>` (`installed`; `None` where the configuration names no
+    /// `standard_packs.root` or the root given names no game): no journal was read.
+    OtherRoot { installed: Option<PathBuf> },
+    /// The game root given is the installed one of its game; nothing of its journals is read yet.
+    Installed(InstalledGameRoot),
+}
+
+/// Workflow #463 S3-15a fix round 1: an installation's game root that [`placements_enabling`]
+/// found installed, and its game.
+#[derive(Debug, Clone)]
+pub struct InstalledGameRoot {
+    paths: Paths,
+    game: String,
+}
+
+impl InstalledGameRoot {
+    /// The game of the root (its directory's name).
+    pub fn game(&self) -> &str {
+        &self.game
+    }
+
+    /// Every journal of the installation by the journal's own reader, and per package id the
+    /// newest `pack_place` operation of the game that finished with its items placed, was neither
+    /// undone nor rolled back and names the package in its input `enabled`
+    /// (`crate::install::place`, `enabling`). An operations folder that cannot be listed is its
+    /// listing's failure; a journal that cannot be read is named and hides none of the others. It
+    /// writes nothing, starts nothing and asks no Runtime.
+    pub fn placements(&self) -> Result<EnablingPlacements, Outcome> {
+        let read = place::enabling(&SystemHost::of(None), &self.paths, &self.game)?;
+        Ok(EnablingPlacements {
+            operations_read: read.read,
+            operations_unread: read.unread,
+            enabled_by: read
+                .by_package
+                .into_iter()
+                .map(|(package_id, by)| {
+                    (
+                        package_id,
+                        EnablingPlacement {
+                            reference: by.reference,
+                            initiator: by.initiator.map(|initiator| initiator.as_str().to_owned()),
+                            at_unix_ms: by.at_unix_ms,
+                            operation_id: by.operation_id,
+                        },
+                    )
+                })
+                .collect(),
+        })
+    }
+}
+
+/// Workflow #463 S3-15a: the placement journals of an installation, read for one game.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnablingPlacements {
+    /// How many operation journals were read, of any kind.
+    pub operations_read: usize,
+    /// The ids of the operations whose journal could not be read, oldest first.
+    pub operations_unread: Vec<String>,
+    /// Per package id, the placement that last enabled it.
+    pub enabled_by: BTreeMap<String, EnablingPlacement>,
+}
+
+/// Workflow #463 S3-15a: one placement that enabled a package, as its `pack_place` journal records
+/// it: the reference of the authorization it named, as given (`--authorization`), the initiator
+/// that began it (absent where the journal names none), when it finished, and its operation id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnablingPlacement {
+    pub reference: String,
+    pub initiator: Option<String>,
+    pub at_unix_ms: u64,
+    pub operation_id: String,
+}
+
+/// Workflow #463 S3-15a (register §1.451): the one read another module makes of this module's
+/// placements. For the installation `location` (located as every row of the module is,
+/// [`actingcommand_lab_ops::locate`]) and the game root `game_root`: whether `game_root` is the
+/// installed game root of its game (its directory's name) in this installation, as `place` finds
+/// one (`standard_packs.root` of the installation's configuration, a relative one against the
+/// root, and the game below it), the two compared as written, then resolved (fix round 1: by
+/// `diagnose`'s one comparison of two directories); else [`InstalledPlacements::OtherRoot`]. Fix
+/// round 1: no journal is read here; [`InstalledGameRoot::placements`] reads them. It writes
+/// nothing, starts nothing and asks no Runtime. A root that cannot be resolved is
+/// `install_command_refused` `state_invalid`, a configuration that cannot be read
+/// `config_unreadable`, each of the operation `install_status`.
+pub fn placements_enabling(
+    location: &Location,
+    game_root: &Path,
+) -> Result<InstalledPlacements, Outcome> {
+    const STATUS: InstallLocation = InstallLocation::Status;
+    let paths = Paths::resolve(&location.root).map_err(|cause| {
+        install::refusal(STATUS, InstallRefusal::StateInvalid)
+            .path(&location.root)
+            .caused_by(cause)
+    })?;
+    let config = files::read_json::<Value>(&location.config).map_err(|cause| {
+        install::refusal(STATUS, InstallRefusal::ConfigUnreadable)
+            .path(&location.config)
+            .caused_by(cause)
+    })?;
+    // A root that names no game, or a configuration that names no standard-pack root (`place`
+    // refuses it `pack_invalid`), places no game root this one could be.
+    let Some(game) = game_root.file_name().and_then(|name| name.to_str()) else {
+        return Ok(InstalledPlacements::OtherRoot { installed: None });
+    };
+    let Ok(packs) = place::packs_root(&paths, &config) else {
+        return Ok(InstalledPlacements::OtherRoot { installed: None });
+    };
+    let installed = packs.join(game);
+    if !same_directory(&installed, game_root) {
+        return Ok(InstalledPlacements::OtherRoot {
+            installed: Some(installed),
+        });
+    }
+    Ok(InstalledPlacements::Installed(InstalledGameRoot {
+        paths,
+        game: game.to_owned(),
+    }))
 }
 
 /// Workflow #453 S4: the row `new` (`crate::install::new`) on `host`, as `initiator`: the

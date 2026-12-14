@@ -20,7 +20,12 @@
 //!   options `lab_module_authoring` and `lab_module_debugging` (Workflow #389 U-2); `device_link`
 //!   (Workflow #398 RD-2, model-398 §4.6); `device_state` (Workflow #398 RD-5b, model-398 §7.8);
 //!   `startup_discovery` (Workflow #390 DISC-1); `touch` (Workflow #406 T12);
-//!   `emulator_control` (#411 A50; emu-watch adds the emulator watch's keys); `watchdog` (#411
+//!   `emulator_control` (#411 A50; emu-watch adds the emulator watch's keys, #503 MEM the
+//!   automatic starts' commit reserve and spacing, #503 MEM-R the relief line under it and its
+//!   confirm time, #503 MEM-4 the share of the emulators just started, #503 EMU-UNSTOP the switch
+//!   of the end of an instance's own emulator process); `emulator_host` (Workflow #511 HOSTDESK-2: the desktop the emulator host
+//!   program's next start belongs on, the background desktop's name, and how long a second read
+//!   takes to confirm a service running twice); `watchdog` (#411
 //!   A66, read by the watchdog and `actingctl` from the configuration file,
 //!   [`watchdog::start_window_ms`]); `execution` (PERF-B1, Workflow #407 B1: the kernel's
 //!   capture cadence); `artifact_store` (Workflow #407 PF-1: how many bytes of a stream one
@@ -71,9 +76,13 @@ mod defaults;
 pub mod device_group;
 pub mod device_link;
 pub mod device_state;
+// Workflow #392 DA-2b-B: an instance's own display layout rule, `instance.<id>.display_layout.*`.
+pub mod display_layout;
 pub mod display_safe_area;
 mod effective;
 pub mod emulator_control;
+// Workflow #511 HOSTDESK-2: `emulator_host.*`, where the emulator host program belongs.
+pub mod emulator_host;
 pub mod execution;
 mod existing;
 pub mod frame_retention;
@@ -112,6 +121,9 @@ pub use defaults::{
 pub use device_group::{DEVICE_GROUP, DeviceAction};
 pub use device_link::{DeviceLinkConfig, DeviceLinkFile, OfflineAction};
 pub use device_state::{DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel};
+pub use display_layout::{
+    InstanceDisplayLayoutFile, InstanceDisplayLayoutScaleFile, InstanceDisplayRule,
+};
 pub use display_safe_area::{
     DisplaySafeAreaConfig, DisplaySafeAreaFile, InstanceDisplaySafeAreaFile,
 };
@@ -122,22 +134,24 @@ pub use effective::{
     OVERRIDE_VALUE_JSON, OverridesInvalid, RestoreNote,
 };
 pub use emulator_control::{
-    EmulatorControlFile, EmulatorWatchConfig,
+    END_UNSTOPPABLE_INSTANCE as EMULATOR_END_UNSTOPPABLE_INSTANCE, EmulatorControlFile,
+    EmulatorStartGateConfig, EmulatorWatchConfig,
     RESTART_EXIT_WAIT_MAX_MS as EMULATOR_RESTART_EXIT_WAIT_MAX_MS,
     RESTART_EXIT_WAIT_MS as EMULATOR_RESTART_EXIT_WAIT_MS,
 };
+pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
-    InstanceExecutionFile, LoadingFile, LoadingModeConfig,
+    InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
 pub use idle::{AutoGaps, IdleAction, IdleConfig, IdleFile};
 pub use instance::{
     BackendKindRules, CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_KIND, DEVICE_KIND_TOKENS,
-    DeviceBackends, RECOGNITION_PACKAGE, RECOVERY_LADDER_PROFILE, START_EMULATOR, START_PAUSED,
-    STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS,
-    backend_switch_instance,
+    DEVICE_SYSTEM, DEVICE_SYSTEM_TOKENS, DeviceBackends, RECOGNITION_PACKAGE,
+    RECOVERY_LADDER_PROFILE, START_EMULATOR, START_PAUSED, STUCK_RECOVERY,
+    STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS, backend_switch_instance,
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
 pub use performance::PerformanceFile;
@@ -153,7 +167,7 @@ pub use scheduling::{
     EvaluationRetryConfig, ExpectedRuntimeConfig, FactRefreshConfig, FeatureLockConfig,
     InstancePoolLineSet, InstanceSchedulingFile, PacingStage, PackAdmissionConfig, PoolLineValue,
     QuietHorizon, RandomDelay, RemedyChoiceRow, RemedyConfig, RerunConfig, RerunExpiry,
-    SchedulingConfig, SchedulingFile, TaskHeldConfig,
+    SchedulingConfig, SchedulingFile, TaskHeldConfig, UnavailableProbeConfig,
 };
 pub use standard_packs::{
     CACHED_GENERATIONS as STANDARD_PACKS_CACHED_GENERATIONS,
@@ -241,6 +255,30 @@ mod gate_407_b1;
 // STILL-1 (Workflow #407, register §1.249): the still limit's key, off by default and per instance.
 #[cfg(test)]
 mod gate_still1;
+
+// #479 TPL-ALLOW: the template allowance's key, per instance only, none by default.
+#[cfg(test)]
+mod gate_479_tpl_allow;
+
+// #503 MEM-4: the start gate's two keys of the share of the emulators just started.
+#[cfg(test)]
+mod gate_503_mem4;
+
+// #503 EMU-UNSTOP: the switch of the end of an instance's own emulator process.
+#[cfg(test)]
+mod gate_503_emu_unstop;
+
+// Workflow #392 DA-2b-B: an instance's display layout rule, per instance only, none by default.
+#[cfg(test)]
+mod gate_392_da2b_b;
+
+// Workflow #392 DA-V: an instance's template variants, per instance only, none by default.
+#[cfg(test)]
+mod gate_392_da_v;
+
+// Workflow #392 RM-1: the switch of the second comparison on a resampled frame, on by default.
+#[cfg(test)]
+mod gate_392_rm1;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]

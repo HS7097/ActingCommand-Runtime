@@ -2,7 +2,9 @@
 
 //! Candidate durable medium. Typed semantics remain in EventStore/GlobalLedger.
 
-use super::history::{HistorySelection, LabRelations, LinkSet, ScopeExtent};
+use super::history::{
+    HistorySelection, LabRelations, LinkSet, PolicyTaskRuns, ScopeExtent, dispatched_task_id,
+};
 use super::index::{IndexChange, IndexRows};
 use super::projection::{EventIndexes, LAB_ANCHOR_SOURCE, LAB_ANCHOR_TYPE, LabKeys};
 use super::read_only::check_read_budget;
@@ -1829,6 +1831,13 @@ impl DurableStorage for SqliteStorage {
         read_lab_relations(&connection, through, seed)
     }
 
+    fn lab_anchor_names(&self, keys: &LabKeys, through: u64) -> GlobalLedgerResult<bool> {
+        let connection = self
+            .database
+            .connection(LedgerLocation::ReadSqliteSnapshot.location())?;
+        read_lab_anchor_names(&connection, keys, through)
+    }
+
     fn scope_extents(&self, (from, through): (u64, u64)) -> GlobalLedgerResult<Vec<ScopeExtent>> {
         let connection = self
             .database
@@ -1849,6 +1858,29 @@ impl DurableStorage for SqliteStorage {
             .into_iter()
             .map(scope_extent)
             .collect()
+    }
+
+    fn run_starts(
+        &self,
+        (after, through): (u64, u64),
+    ) -> GlobalLedgerResult<Vec<super::LedgerRunStart>> {
+        let connection = self
+            .database
+            .connection(LedgerLocation::ReadSqliteSnapshot.location())?;
+        read_rows_bound(
+            &connection,
+            RUN_STARTS,
+            &[
+                SqlValue::Integer(encode(after)),
+                SqlValue::Integer(encode(through)),
+            ],
+            None,
+            &mut 0,
+            false,
+        )?
+        .into_iter()
+        .map(run_start)
+        .collect()
     }
 
     fn latest_timestamp(&self) -> GlobalLedgerResult<Option<u64>> {
@@ -2529,6 +2561,8 @@ impl ViewReader<'_> {
             .transpose()?;
         let selection = HistorySelection::of(query);
         let selection_limit = usize::from(request.limit()) + 1;
+        // Workflow #512: the query's policy task prefix, each run judged as of the snapshot.
+        let mut runs = PolicyTaskRuns::of(query, snapshot);
         if let Some(value) = observation {
             value.selection_limit = LedgerProjectViewCount::from_len(selection_limit);
             value.select_sequences.begin(Instant::now());
@@ -2543,7 +2577,7 @@ impl ViewReader<'_> {
                 request.cursor().is_none(),
                 memo.as_deref_mut(),
             ),
-            (selection_lab, linked.as_mut()),
+            (selection_lab, linked.as_mut(), runs.as_mut()),
             read,
         );
         if let Some(value) = observation {
@@ -2622,13 +2656,22 @@ impl ViewReader<'_> {
     /// the bound cuts them off there, the selection ends just before that row (`SpanRead::Stopped`
     /// at the sequence before it), or is refused when no sequence after the page's cursor
     /// precedes it.
+    ///
+    /// Workflow #512: `lab.2`, the query's policy task prefix (`PolicyTaskRuns`), judges each
+    /// row the rest of the selection keeps by its run, looking each run up once per page
+    /// (`run_policy_task_id`); a lookup the bound interrupts ends the selection just before its
+    /// row, as M1's read does.
     fn select_view_rows(
         &self,
         connection: &Connection,
         (selection, view): (&HistorySelection<'_>, Option<&ViewCondition>),
         (after, snapshot): (u64, u64),
         (limit, first_page, memo): (usize, bool, Option<&mut SnapshotMemo>),
-        (lab, mut linked): (&LabRelations, Option<&mut LinkedRelations>),
+        (lab, mut linked, mut runs): (
+            &LabRelations,
+            Option<&mut LinkedRelations>,
+            Option<&mut PolicyTaskRuns<'_>>,
+        ),
         (work, page_rows, scan_rows): (&ReadWork, usize, usize),
     ) -> GlobalLedgerResult<(Vec<LedgerEventMetadata>, Option<u64>)> {
         // LN-7 (#422): a page of no rows selects none; asking a statement for no rows would read
@@ -2681,7 +2724,7 @@ impl ViewReader<'_> {
                 (selection, view),
                 (cursor, end),
                 (limit, &mut selected),
-                (lab, linked.as_deref_mut()),
+                (lab, linked.as_deref_mut(), runs.as_deref_mut()),
                 (work, page_rows),
             );
             work.exempt(false);
@@ -2706,7 +2749,11 @@ impl ViewReader<'_> {
         (selection, view): (&HistorySelection<'_>, Option<&ViewCondition>),
         (after, end): (u64, u64),
         (limit, selected): (usize, &mut Vec<LedgerEventMetadata>),
-        (lab, mut linked): (&LabRelations, Option<&mut LinkedRelations>),
+        (lab, mut linked, mut runs): (
+            &LabRelations,
+            Option<&mut LinkedRelations>,
+            Option<&mut PolicyTaskRuns<'_>>,
+        ),
         (work, page_rows): (&ReadWork, usize),
     ) -> GlobalLedgerResult<SpanRead> {
         let query = selection.query;
@@ -2732,7 +2779,24 @@ impl ViewReader<'_> {
             for event in page {
                 cursor = event.sequence();
                 let going_on = work.visit();
-                if selection.selects(&event) && in_view(query.view, &event, lab) {
+                let mut kept = selection.selects(&event) && in_view(query.view, &event, lab);
+                // Workflow #512: the row's run, judged once per page by its first dispatch intent
+                // at the snapshot. A lookup the bound interrupts ends the page before the row:
+                // every sequence before it was examined. (A page's first span, of one sequence,
+                // runs its lookup past the budget, `ReadWork::exempt`, so the page always goes
+                // past its cursor.)
+                if kept && let Some(runs) = runs.as_deref_mut() {
+                    kept = match runs.admits(&event, |run, through| {
+                        run_policy_task_id(self.database, connection, run, through)
+                    }) {
+                        Ok(admitted) => admitted,
+                        Err(error) if work.interrupted(&error) => {
+                            return Ok(SpanRead::Stopped(cursor.saturating_sub(1)));
+                        }
+                        Err(error) => return Err(error),
+                    };
+                }
+                if kept {
                     // M1: the page's first own row that names a request, a correlation or a run
                     // reads the relations; a cut read ends the page before it.
                     if let Some(linked) = linked.as_deref_mut()
@@ -3115,6 +3179,32 @@ fn time_start(connection: &Connection, since: u64) -> GlobalLedgerResult<Option<
             LedgerLocation::ReadSqliteRow.location(),
         )),
     }
+}
+
+/// Workflow #512: the policy task id of `run` as of `through` (`PolicyTaskRuns`): the `task_id`
+/// of the run's first `policy.dispatch_intent` at or before `through`, `None` for a run without
+/// one. One statement driven by the run's link index (`ledger_links_run`, the event type written
+/// with a `+`, `history_statement`), as a query by the run reads it: it reads the run's link rows
+/// in ledger order up to its first intent, which the Runtime records as the run's first record,
+/// or all of them through `through` for a run without one, and authenticates at most one record.
+fn run_policy_task_id(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    run: &RunId,
+    through: u64,
+) -> GlobalLedgerResult<Option<String>> {
+    let query = PolicyTaskRuns::intent_query(*run);
+    let intents = read_history_rows(
+        database,
+        connection,
+        (&HistorySelection::of(&query), None),
+        (0, through),
+        1,
+    )?;
+    Ok(intents
+        .first()
+        .and_then(dispatched_task_id)
+        .map(str::to_owned))
 }
 
 /// #422 LN-WS (R1): the statement bound of a read on the shared connection, installed while the
@@ -4853,6 +4943,14 @@ fn history_statement(
             values.push(SqlValue::Text(views::key(instance_id)?));
         }
     }
+    // Workflow #512: a policy task prefix keeps only records of a run (the run's dispatch intent
+    // is judged after the statement, `PolicyTaskRuns`). The term is written with a `+`, so the
+    // run's link index never drives the statement for it: the query's instance condition, which
+    // the prefix requires, or another indexed condition does.
+    if query.policy_task_prefix.is_some() {
+        links = true;
+        clauses.push("+l.run_id IS NOT NULL".to_owned());
+    }
     if let Some(decision) = selection.decision_id {
         clauses.push(format!(
             "json_extract(CAST(e.canonical_record AS TEXT),'{DECISION_PATH}')=?"
@@ -5022,6 +5120,45 @@ fn read_lab_relations(
     Ok(relations)
 }
 
+/// #463 S1-10: one row when a Lab anchor of `read_lab_relations` (by source `?4` or type `?5`)
+/// at or before `?3` names the request `?1` or the correlation `?2`, none otherwise. Each half
+/// is driven by its link index (`ledger_links_request`, `ledger_links_correlation`) and reads the
+/// rows of that one id through `?3` with their records by sequence; the unary `+` keeps the
+/// source and type indexes out, as the frame cleaner's Lab terms do.
+const LAB_ANCHOR_NAMING: &str = "SELECT 1 FROM ledger_links nl INDEXED BY ledger_links_request CROSS JOIN ledger_events n ON n.sequence=nl.sequence WHERE nl.request_id=?1 AND nl.sequence<=?3 AND (+n.origin_source=?4 OR +n.event_type=?5) UNION ALL SELECT 1 FROM ledger_links nl INDEXED BY ledger_links_correlation CROSS JOIN ledger_events n ON n.sequence=nl.sequence WHERE nl.correlation_id=?2 AND nl.sequence<=?3 AND (+n.origin_source=?4 OR +n.event_type=?5) LIMIT 1";
+
+/// #463 S1-10: whether a committed Lab anchor through `through` names the request or the
+/// correlation of `keys` (`LAB_ANCHOR_NAMING`, the ids as the link rows store them; an id `keys`
+/// lacks is bound NULL and names nothing). It answers `read_lab_relations`'s first two relations
+/// for that one request and correlation, without its read of every anchor and run.
+fn read_lab_anchor_names(
+    connection: &Connection,
+    keys: &LabKeys,
+    through: u64,
+) -> GlobalLedgerResult<bool> {
+    if keys.request.is_none() && keys.correlation.is_none() {
+        return Ok(false);
+    }
+    let stored = |id: Option<String>| id.map_or(SqlValue::Null, SqlValue::Text);
+    let request = keys.request.as_ref().map(views::key).transpose()?;
+    let correlation = keys.correlation.as_ref().map(views::key).transpose()?;
+    let rows = read_rows_bound(
+        connection,
+        LAB_ANCHOR_NAMING,
+        &[
+            stored(request),
+            stored(correlation),
+            SqlValue::Integer(encode(through)),
+            SqlValue::Text(views::key(LAB_ANCHOR_SOURCE)?),
+            SqlValue::Text(views::key(LAB_ANCHOR_TYPE)?),
+        ],
+        None,
+        &mut 0,
+        false,
+    )?;
+    Ok(!rows.is_empty())
+}
+
 /// The text of each one-column row.
 fn link_texts(rows: Vec<SqlRow>) -> GlobalLedgerResult<Vec<String>> {
     rows.into_iter()
@@ -5086,6 +5223,28 @@ fn scope_extent(row: SqlRow) -> GlobalLedgerResult<ScopeExtent> {
             sequence: decode(first),
         },
         last: decode(last),
+    })
+}
+
+/// Workflow #485 START-1 (`contracts/ledger-store.md`, "The runs of a range"): the runs of the link
+/// rows with a sequence in `?1 < sequence <= ?2`, each with its first sequence there, in the order
+/// of those sequences. The link table is read through its integer primary key alone: `NOT INDEXED`
+/// keeps every index from driving the statement (the run link's index would serve the grouping by
+/// walking every row of the history), so the statement reads the range's link rows and nothing
+/// else; no record row is read.
+const RUN_STARTS: &str = "SELECT run_id, MIN(sequence) AS first_sequence FROM ledger_links NOT INDEXED WHERE sequence>?1 AND sequence<=?2 AND run_id IS NOT NULL GROUP BY run_id ORDER BY first_sequence";
+
+/// Workflow #485 START-1: one row of `RUN_STARTS`.
+fn run_start(row: SqlRow) -> GlobalLedgerResult<super::LedgerRunStart> {
+    let Ok([SqlValue::Text(run), SqlValue::Integer(first)]) = <[SqlValue; 2]>::try_from(row) else {
+        return Err(failure(
+            LedgerCode::InvalidEventLink.code(),
+            LedgerLocation::ReadLedgerView.location(),
+        ));
+    };
+    Ok(super::LedgerRunStart {
+        run_id: id_from_text(&run)?,
+        first_sequence: decode(first),
     })
 }
 
@@ -5949,3 +6108,9 @@ mod gate_qp1;
 #[cfg(test)]
 #[path = "sqlite/gate_rl1c_fix3.rs"]
 mod gate_rl1c_fix3;
+
+// Workflow #485 START-1 fix round 1: the runs of a range across spans of two sequences, its two
+// ends, and the plan of `RUN_STARTS`.
+#[cfg(test)]
+#[path = "sqlite/gate_485_start1.rs"]
+mod gate_485_start1;

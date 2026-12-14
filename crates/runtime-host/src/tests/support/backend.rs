@@ -17,6 +17,12 @@ pub(super) struct FakeState {
     // Workflow #392 DA-2a: the frame and display extent once the device took an input, when set
     // (a display that changes its size during a run).
     physical_task_extent_after_input: std::sync::Mutex<Option<(u32, u32)>>,
+    // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
+    // `physical_task_geometry` records, `r0` when not set.
+    physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
+    // REC-CONTENT (the coordinator's ruling of 12-10, test 4): the safe insets the capture geometry
+    // of `physical_task_geometry` reports, none when not set.
+    physical_task_safe_insets: std::sync::Mutex<Option<actingcommand_contract::CaptureInsets>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
@@ -76,6 +82,10 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
+    // foreground query and every ADB baseline probe of the instance returns this error, until
+    // the instance's next emulator Stop clears it (the restart brings the guest back).
+    adb_lost_until_emulator_stop: std::sync::Mutex<Option<DeviceError>>,
     input_actions: std::sync::Mutex<Vec<InputAction>>,
     segmented_swipe_plans: std::sync::Mutex<Vec<PreparedSegmentedSwipePlan>>,
     // Workflow #369 review C-2: a discovery-bound instance with emulator control
@@ -99,6 +109,10 @@ pub(super) struct FakeState {
     fail_emulator_start: AtomicBool,
     emulator_actions: std::sync::Mutex<Vec<actingcommand_contract::EmulatorInstanceAction>>,
     emulator: emulator_controller::FakeEmulatorController,
+    // #503 EMU-UNSTOP: the process table the provider's read and end of the instance's processes
+    // go through (`FakeInstanceProcesses`); without it the provider has no processes to read, as
+    // a provider without emulators.
+    instance_processes: std::sync::Mutex<Option<Arc<FakeInstanceProcesses>>>,
     // Workflow #369 (verify-666 L6): opens report a passed native open, so a preparation's
     // self-check passes (`fake_opened_backend`).
     observed_open: AtomicBool,
@@ -157,6 +171,26 @@ pub(super) struct FakeState {
     // of that device's sessions, which the other members' states share: each capture or input
     // backend the instance opens or closes is written to it, in order.
     session_log: std::sync::Mutex<Option<(String, DeviceSessionLog)>>,
+    // Workflow #479 IOS-ENTRY: after each application command, how many captures show the frame
+    // and the display of the other orientation (`physical_task_extent` turned), as a phone's
+    // upright home screen before the application turns it; 0, none.
+    turned_after_application: AtomicUsize,
+    // Workflow #479 IOS-ENTRY: the captures made when the last application command came.
+    captures_at_application: AtomicUsize,
+    // Workflow #479 IOS-BLACK: after each application command, how many captures answer a picture
+    // their backend refuses as all black (`FrameRefusal::AllBlack`, holding nothing), as an iOS
+    // handset's capture does while a started application shows a black screen; 0, none.
+    black_after_application: AtomicUsize,
+    // Workflow #479 IOS-BLACK: after each application command, the capture of this number (from
+    // 1) fails for another cause than a black picture; 0, none.
+    fail_after_application_on: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: after the instance's first input, the captures of
+    // `count` places from this one (from 1) answer a black picture as above; 0, none.
+    black_after_first_input_from: AtomicUsize,
+    black_after_first_input_count: AtomicUsize,
+    // Workflow #479 IOS-BLACK fix round 1: how many of the next captures answer a black picture as
+    // above, each one taking one; 0, none.
+    black_next: AtomicUsize,
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -189,6 +223,13 @@ pub(super) trait FakePairedDevice: Send + Sync {
     fn application(&self, action: ApplicationLifecycleAction);
     /// A capture of the session: fails as the paired session's capture fails.
     fn capture(&self) -> DeviceResult<()>;
+}
+
+/// Workflow #479 IOS-BLACK: a picture whose every byte is zero, which its backend refuses as no
+/// frame and holds nothing for (`FrameRefusal::AllBlack`), as an iOS handset's capture answers it.
+fn black_picture() -> DeviceError {
+    DeviceError::transient("injected picture whose every byte is zero; it is no frame")
+        .with_frame_refused(actingcommand_device::FrameRefusal::AllBlack)
 }
 
 /// The paired device of `state`, when a test set one.
@@ -232,19 +273,61 @@ impl FakeState {
 
     /// The frame and display extent of `physical_task_geometry` (Workflow #392 DA-A); after an
     /// input, the extent `physical_task_extent_after_input` gives, when set (Workflow #392 DA-2a).
+    /// Workflow #479 IOS-ENTRY: within the first `turned_after_application` captures after an
+    /// application command, that extent turned (width and height swapped).
     fn physical_task_extent(&self) -> (u32, u32) {
         let changed = *self
             .physical_task_extent_after_input
             .lock()
             .expect("fake physical task extent after input");
-        match changed {
+        let (width, height) = match changed {
             Some(extent) if self.input_count.load(Ordering::Acquire) > 0 => extent,
             _ => self
                 .physical_task_extent
                 .lock()
                 .expect("fake physical task extent")
                 .unwrap_or((16, 9)),
+        };
+        let turned = self.turned_after_application.load(Ordering::Acquire);
+        let since = self
+            .capture_count
+            .load(Ordering::Acquire)
+            .saturating_sub(self.captures_at_application.load(Ordering::Acquire));
+        if turned > 0 && self.application_count.load(Ordering::Acquire) > 0 && since <= turned {
+            (height, width)
+        } else {
+            (width, height)
         }
+    }
+
+    /// Workflow #479 IOS-ENTRY: after each application command, the first `captures` captures
+    /// show the frame and the display of the other orientation.
+    fn turn_after_application(&self, captures: usize) {
+        self.turned_after_application
+            .store(captures, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: after each application command, the first `captures` captures
+    /// answer an all-black picture their backend refuses as no frame, holding nothing.
+    fn black_pictures_after_application(&self, captures: usize) {
+        self.black_after_application
+            .store(captures, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: after each application command, its `capture`-th capture (from 1)
+    /// fails for another cause than a black picture.
+    fn fail_capture_after_application(&self, capture: usize) {
+        self.fail_after_application_on
+            .store(capture, Ordering::Release);
+    }
+
+    /// Workflow #479 IOS-BLACK: the place, from 1, of the capture numbered `capture_number` among
+    /// the captures after the last application command; 0 before any.
+    fn capture_after_application(&self, capture_number: usize) -> usize {
+        if self.application_count.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
+        capture_number.saturating_sub(self.captures_at_application.load(Ordering::Acquire))
     }
 }
 
@@ -453,6 +536,59 @@ impl CaptureBackend for FakeCapture {
         if let Some(paired) = paired_device(&self.state) {
             paired.capture()?;
         }
+        // Workflow #479 IOS-BLACK: a capture after an application command as the test scripts it:
+        // a failure for another cause at its place, an all-black picture refused as no frame
+        // within the first places.
+        let after_application = self.state.capture_after_application(capture_number);
+        if after_application > 0 {
+            if after_application == self.state.fail_after_application_on.load(Ordering::Acquire) {
+                return Err(DeviceError::transient(
+                    "injected capture failure after an application command",
+                )
+                .with_diagnostic(
+                    DeviceErrorCategory::Native,
+                    actingcommand_device::codes::DeviceStage::CaptureFrameLayout.location(),
+                ));
+            }
+            if after_application <= self.state.black_after_application.load(Ordering::Acquire) {
+                return Err(black_picture());
+            }
+        }
+        // Workflow #479 IOS-BLACK fix round 1: a black picture at its places after the first
+        // input, or one of the next ones the test asked for.
+        let from = self
+            .state
+            .black_after_first_input_from
+            .load(Ordering::Acquire);
+        let count = self
+            .state
+            .black_after_first_input_count
+            .load(Ordering::Acquire);
+        if from > 0
+            && let Some((_, before)) = self
+                .state
+                .inputs_completed
+                .lock()
+                .expect("completed inputs")
+                .first()
+                .copied()
+            && capture_number > before
+            && (capture_number - before)
+                .checked_sub(from)
+                .is_some_and(|past| past < count)
+        {
+            return Err(black_picture());
+        }
+        if self
+            .state
+            .black_next
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(black_picture());
+        }
         if self.state.fail_capture.load(Ordering::Acquire)
             || self.state.fail_capture_on.load(Ordering::Acquire) == capture_number
         {
@@ -643,12 +779,21 @@ impl CaptureBackend for FakeCapture {
             },
             logical_display_extent: extent,
             rotation: CaptureRotationObservation::Observed {
-                rotation: CaptureRotation::R0,
+                rotation: self
+                    .state
+                    .physical_task_rotation
+                    .lock()
+                    .expect("fake physical task rotation")
+                    .unwrap_or(CaptureRotation::R0),
                 source: CaptureRotationSource::DumpsysDisplayOrientation,
             },
             sampled_at: std::time::SystemTime::now(),
             frame_transform: None,
-            safe_insets: None,
+            safe_insets: *self
+                .state
+                .physical_task_safe_insets
+                .lock()
+                .expect("fake physical task safe insets"),
         }))
     }
 
@@ -770,6 +915,196 @@ fn bind_fake_emulator(
     .expect("bind the fake emulator's discovered endpoint");
 }
 
+/// Workflow #511 HOSTDESK-2: the reads a fake provider answers of where the emulator host program
+/// runs, in order, the last one kept (`FakeProvider::with_emulator_host_script`).
+pub(super) type FakeEmulatorHostScript =
+    Arc<std::sync::Mutex<VecDeque<actingcommand_contract::EmulatorHostPlacement>>>;
+
+/// Workflow #511 HOSTDESK-3: the placements a fake provider answers, in order (HOSTDESK-HELD:
+/// `in_place` once they are used up), and every request it was asked
+/// (`FakeProvider::with_host_placements`). HOSTDESK-4 fix round 2: the rule of the withdrawal
+/// reads where the host program runs (the provider's next read) and, where the device crate's
+/// `withdrawal_desktop` lets it act, answers the next of `withdrawals` (once they are used up: the
+/// host program `FAKE_HOST_PROGRAM` ended on the read's desktop, nothing left); every answer that
+/// is not `untouched` is kept in `withdrawn`. HOSTDESK-HELD: how many of the provider's emulator
+/// status reads are under way (`reads_in_flight`), and how many were at each placement, in order
+/// (`in_flight_at_placement`).
+#[derive(Default)]
+pub(super) struct FakeHostPlacements {
+    pub(super) reports: VecDeque<actingcommand_device::HostPlacementReport>,
+    pub(super) requests: Vec<actingcommand_device::HostPlacementRequest>,
+    pub(super) withdrawals: VecDeque<actingcommand_device::HostWithdrawal>,
+    pub(super) withdrawn: Vec<actingcommand_device::HostWithdrawal>,
+    pub(super) reads_in_flight: usize,
+    pub(super) in_flight_at_placement: Vec<usize>,
+}
+
+/// Workflow #511 HOSTDESK-4 fix round 2: the process id of the host program a fake provider's
+/// withdrawal ends unless its script says otherwise.
+pub(super) const FAKE_HOST_PROGRAM: u32 = 10;
+
+/// Workflow #511 HOSTDESK-3: a fake provider's placements, shared with the test.
+pub(super) type FakeHostPlacementScript = Arc<std::sync::Mutex<FakeHostPlacements>>;
+
+/// #503 EMU-UNSTOP: one process of a fake process table, as the system's process table and its
+/// reads give it (`None`: what cannot be read).
+#[derive(Debug, Clone)]
+pub(super) struct FakeProcess {
+    pub(super) process_id: u32,
+    pub(super) parent_process_id: u32,
+    pub(super) image_name: &'static str,
+    pub(super) image_path: Option<String>,
+    pub(super) command_line: Option<String>,
+    pub(super) created: Option<u64>,
+}
+
+/// #503 EMU-UNSTOP: the process table behind a fake provider's read and end of an instance's
+/// processes (`FakeState::instance_processes`), which go through the device crate's own MuMu read
+/// and end (`read_mumu_instance_processes`, `end_mumu_instance_process`) over it: the vendor
+/// command line `manager` of the installation, the instance's number `instance_index`, the
+/// processes, the ids ended (an end removes the process), how many reads the provider made, and
+/// whether an end stops the emulator (the scripted controller's next status read answers stopped).
+pub(super) struct FakeInstanceProcesses {
+    pub(super) manager: PathBuf,
+    pub(super) instance_index: u16,
+    pub(super) processes: std::sync::Mutex<Vec<FakeProcess>>,
+    pub(super) ended: std::sync::Mutex<Vec<u32>>,
+    pub(super) reads: AtomicUsize,
+    pub(super) end_stops_emulator: bool,
+}
+
+impl FakeInstanceProcesses {
+    fn process(&self, process_id: u32) -> Option<FakeProcess> {
+        self.processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .find(|process| process.process_id == process_id)
+            .cloned()
+    }
+
+    /// The ids ended so far, in order.
+    pub(super) fn ended(&self) -> Vec<u32> {
+        self.ended.lock().expect("the fake ends").clone()
+    }
+
+    /// The ids still in the table, in order.
+    pub(super) fn left(&self) -> Vec<u32> {
+        self.processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .map(|process| process.process_id)
+            .collect()
+    }
+}
+
+impl actingcommand_device::DesktopSystem for FakeInstanceProcesses {
+    fn window_station_name(&self) -> Result<String, actingcommand_device::DesktopSystemError> {
+        Ok(actingcommand_device::INTERACTIVE_WINDOW_STATION.to_owned())
+    }
+
+    fn thread_desktop_name(&self) -> Result<String, actingcommand_device::DesktopSystemError> {
+        Ok(actingcommand_device::DEFAULT_DESKTOP.to_owned())
+    }
+
+    fn desktop_names(&self) -> Result<Vec<String>, actingcommand_device::DesktopSystemError> {
+        Ok(vec![actingcommand_device::DEFAULT_DESKTOP.to_owned()])
+    }
+
+    fn desktop_window_processes(
+        &self,
+        _desktop: &str,
+        _time_left: Duration,
+    ) -> Result<Vec<u32>, actingcommand_device::DesktopSystemError> {
+        Ok(Vec::new())
+    }
+
+    fn processes_named(
+        &self,
+        image_names: &[&str],
+    ) -> Result<
+        Vec<actingcommand_device::ProcessSnapshotEntry>,
+        actingcommand_device::DesktopSystemError,
+    > {
+        Ok(self
+            .processes
+            .lock()
+            .expect("the fake process table")
+            .iter()
+            .filter(|process| {
+                image_names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(process.image_name))
+            })
+            .map(|process| actingcommand_device::ProcessSnapshotEntry {
+                process_id: process.process_id,
+                parent_process_id: process.parent_process_id,
+                image_name: process.image_name.to_owned(),
+                created: process.created,
+            })
+            .collect())
+    }
+
+    fn process_created(&self, process_id: u32) -> Option<u64> {
+        self.process(process_id)?.created
+    }
+
+    fn process_command_line(&self, process_id: u32) -> Option<String> {
+        self.process(process_id)?.command_line
+    }
+
+    fn process_image_path(&self, process_id: u32) -> Option<String> {
+        self.process(process_id)?.image_path
+    }
+
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+impl actingcommand_device::DesktopControl for FakeInstanceProcesses {
+    fn executable_exists(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn open_desktop(&self, _name: &str) -> Result<(), actingcommand_device::DesktopSystemError> {
+        Err(actingcommand_device::DesktopSystemError::Unsupported)
+    }
+
+    fn breakaway_allowed(&self) -> Result<bool, actingcommand_device::DesktopSystemError> {
+        Ok(false)
+    }
+
+    fn start_process(
+        &self,
+        _start: &actingcommand_device::ProcessStart<'_>,
+    ) -> Result<actingcommand_device::StartedProcess, actingcommand_device::StartError> {
+        Err(actingcommand_device::StartError::Unsupported)
+    }
+
+    /// Ends the process only while its id names the process of `created`: it leaves the table
+    /// and its id is kept in `ended`.
+    fn end_process(
+        &self,
+        process_id: u32,
+        created: u64,
+        _wait: Duration,
+    ) -> Result<actingcommand_device::ProcessEnd, actingcommand_device::DesktopSystemError> {
+        let mut processes = self.processes.lock().expect("the fake process table");
+        let Some(position) = processes.iter().position(|process| {
+            process.process_id == process_id && process.created == Some(created)
+        }) else {
+            return Ok(actingcommand_device::ProcessEnd::IdentityChanged);
+        };
+        processes.remove(position);
+        self.ended.lock().expect("the fake ends").push(process_id);
+        Ok(actingcommand_device::ProcessEnd::Exited)
+    }
+
+    fn pause(&self, _duration: Duration) {}
+}
+
 pub(super) struct FakeProvider {
     entries: BTreeMap<String, FakeEntry>,
     advertised_aliases: Option<Vec<String>>,
@@ -792,6 +1127,15 @@ pub(super) struct FakeProvider {
     // Workflow #398 RD-5b: the scripted device state of a bound handset (`with_handset`); a bound
     // handset without one answers as a healthy one (awake, no keyguard, on a charger, cool).
     handsets: BTreeMap<String, Arc<FakeHandset>>,
+    // Workflow #511 HOSTDESK-1: where the emulator host program runs and how many times it was
+    // read (`with_emulator_host`); without it the provider has no emulator host, as the default.
+    // HOSTDESK-2: the reads to answer in order, the last one every read after it
+    // (`with_emulator_host_script`).
+    emulator_host: Option<(FakeEmulatorHostScript, Arc<AtomicUsize>)>,
+    // Workflow #511 HOSTDESK-3: the placements of the emulator host program to answer, and the
+    // requests asked (`with_host_placements`); without them the provider places nothing, as the
+    // default.
+    host_placements: Option<FakeHostPlacementScript>,
 }
 
 // Workflow #398 RD-5b: the device state of a fake handset, answered in the shapes RD-5a's
@@ -992,11 +1336,33 @@ impl actingcommand_device::DeviceStateShell for FakeHandsetShell<'_> {
 // itself (a test hands the host its events, `device_link_event_for_test`); it blocks its reader
 // until it is stopped. The fake records each reconnect by alias; the provider surface has no
 // other command, so no `kill-server` can reach a device through it.
+// Workflow #513 B1-H1: while `fail_opens` is set, a watch does not start (as a process that
+// cannot be spawned) and is not counted as opened. Fix round 1: every open and stop is logged in
+// order, each watch by its number (its place among the opened ones); while the opens are held
+// (`hold_opens`), an open waits in the provider, as a process slow to start, until they are let
+// go (`release_opens`), each waiting open counted (`held`); while `no_watch` is set, the provider
+// opens no watch (as one that has no bound handset); with `fail_next_stop` set, the next stop of a
+// running watch answers a failure, its reader let go all the same.
 #[derive(Default)]
 pub(super) struct FakeLinkWatches {
     opened: AtomicUsize,
     stopped: AtomicUsize,
     reconnects: std::sync::Mutex<Vec<String>>,
+    fail_opens: AtomicBool,
+    log: std::sync::Mutex<Vec<FakeWatchStep>>,
+    hold: (std::sync::Mutex<bool>, std::sync::Condvar),
+    held: AtomicUsize,
+    no_watch: AtomicBool,
+    fail_next_stop: AtomicBool,
+}
+
+// Workflow #513 B1-H1 fix round 1: one step of a fake provider's watches, the watch by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FakeWatchStep {
+    Opened(usize),
+    Stopped(usize),
+    /// A stop that answered a failure (`fail_next_stop`).
+    StopFailed(usize),
 }
 
 impl FakeLinkWatches {
@@ -1011,6 +1377,47 @@ impl FakeLinkWatches {
     fn reconnects(&self) -> Vec<String> {
         self.reconnects.lock().expect("fake reconnects").clone()
     }
+
+    /// Workflow #513 B1-H1 fix round 1: every open and stop so far, in order.
+    fn log(&self) -> Vec<FakeWatchStep> {
+        self.log.lock().expect("fake link watch log").clone()
+    }
+
+    fn push(&self, step: FakeWatchStep) {
+        self.log.lock().expect("fake link watch log").push(step);
+    }
+
+    /// Workflow #513 B1-H1 fix round 1: every open from now on waits until the opens are let go.
+    fn hold_opens(&self) {
+        *self.hold.0.lock().expect("fake link watch hold") = true;
+    }
+
+    /// Lets every waiting open go on; the next ones open at once. A poisoned hold is let go too,
+    /// so a test that fails while an open waits does not leave it waiting.
+    fn release_opens(&self) {
+        let (holding, released) = &self.hold;
+        *holding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        released.notify_all();
+    }
+
+    /// How many opens waited.
+    fn held(&self) -> usize {
+        self.held.load(Ordering::Acquire)
+    }
+
+    /// An open waits here while the opens are held.
+    fn wait_while_held(&self) {
+        let (holding, released) = &self.hold;
+        let mut held = holding.lock().expect("fake link watch hold");
+        if *held {
+            self.held.fetch_add(1, Ordering::AcqRel);
+        }
+        while *held {
+            held = released.wait(held).expect("fake link watch hold");
+        }
+    }
 }
 
 type FakeLinkWatchStopped = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
@@ -1018,6 +1425,7 @@ type FakeLinkWatchStopped = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
 struct FakeLinkWatch {
     watches: Arc<FakeLinkWatches>,
     stopped: FakeLinkWatchStopped,
+    number: usize,
 }
 
 impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
@@ -1034,6 +1442,7 @@ impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
         Arc::new(FakeLinkWatchStop {
             watches: Arc::clone(&self.watches),
             stopped: Arc::clone(&self.stopped),
+            number: self.number,
         })
     }
 }
@@ -1041,17 +1450,30 @@ impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
 struct FakeLinkWatchStop {
     watches: Arc<FakeLinkWatches>,
     stopped: FakeLinkWatchStopped,
+    number: usize,
 }
 
 impl actingcommand_execution_kernel::DeviceLinkWatchStop for FakeLinkWatchStop {
     fn stop(&self) -> DeviceResult<()> {
         let (stopped, changed) = &*self.stopped;
         let mut guard = stopped.lock().expect("fake link watch");
+        let mut failed = false;
         if !*guard {
             *guard = true;
-            self.watches.stopped.fetch_add(1, Ordering::AcqRel);
+            failed = self.watches.fail_next_stop.swap(false, Ordering::AcqRel);
+            if failed {
+                self.watches.push(FakeWatchStep::StopFailed(self.number));
+            } else {
+                self.watches.stopped.fetch_add(1, Ordering::AcqRel);
+                self.watches.push(FakeWatchStep::Stopped(self.number));
+            }
         }
         changed.notify_all();
+        if failed {
+            return Err(DeviceError::fatal(
+                "fake link watch: the stop is not confirmed",
+            ));
+        }
         Ok(())
     }
 }
@@ -1078,7 +1500,55 @@ impl FakeProvider {
             discovery: None,
             link_watches: None,
             handsets: BTreeMap::new(),
+            emulator_host: None,
+            host_placements: None,
         }
+    }
+
+    /// Workflow #511 HOSTDESK-3: every placement of the emulator host program answers the next
+    /// report of `script` (`untouched` once they are used up) and is recorded there.
+    fn with_host_placements(mut self, script: FakeHostPlacementScript) -> Self {
+        self.host_placements = Some(script);
+        self
+    }
+
+    /// Workflow #511 HOSTDESK-HELD: an emulator status read begins (`began`) or ends, counted in
+    /// the placement script's reads under way when the provider has one.
+    fn count_state_read(&self, began: bool) {
+        let Some(script) = self.host_placements.as_ref() else {
+            return;
+        };
+        let mut script = script.lock().expect("the placement script");
+        script.reads_in_flight = if began {
+            script.reads_in_flight.saturating_add(1)
+        } else {
+            script.reads_in_flight.saturating_sub(1)
+        };
+    }
+
+    /// Workflow #511 HOSTDESK-1: every read of the emulator host answers `placement` and counts
+    /// itself in `reads`.
+    fn with_emulator_host(
+        self,
+        placement: actingcommand_contract::EmulatorHostPlacement,
+        reads: Arc<AtomicUsize>,
+    ) -> Self {
+        self.with_emulator_host_script(
+            Arc::new(std::sync::Mutex::new(VecDeque::from([placement]))),
+            reads,
+        )
+    }
+
+    /// Workflow #511 HOSTDESK-2: the reads of the emulator host answer `script` in order, its
+    /// last entry every read after it (a test may replace the entries meanwhile), each read
+    /// counted in `reads`.
+    fn with_emulator_host_script(
+        mut self,
+        script: FakeEmulatorHostScript,
+        reads: Arc<AtomicUsize>,
+    ) -> Self {
+        self.emulator_host = Some((script, reads));
+        self
     }
 
     /// Workflow #398 RD-5b: the bound handset `instance_alias` answers its device-state checks
@@ -1516,10 +1986,19 @@ impl ExecutionBackendProvider for FakeProvider {
         let Some(watches) = &self.link_watches else {
             return Ok(None);
         };
-        watches.opened.fetch_add(1, Ordering::AcqRel);
+        watches.wait_while_held();
+        if watches.fail_opens.load(Ordering::Acquire) {
+            return Err(DeviceError::fatal("fake link watch does not start"));
+        }
+        if watches.no_watch.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let number = watches.opened.fetch_add(1, Ordering::AcqRel) + 1;
+        watches.push(FakeWatchStep::Opened(number));
         Ok(Some(Box::new(FakeLinkWatch {
             watches: Arc::clone(watches),
             stopped: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+            number,
         })))
     }
 
@@ -1549,12 +2028,18 @@ impl ExecutionBackendProvider for FakeProvider {
             .handsets
             .get(instance_alias)
             .map_or(&healthy, |handset| handset.as_ref());
+        // Workflow #437 AG-1: the instance's own assigned application (`neutral.application` unless
+        // a test names another), as the provider's registration gives it.
+        let application = self.entries.get(instance_alias).map_or_else(
+            || "neutral.application".to_owned(),
+            |entry| entry.state.assigned_application(),
+        );
         work(
             &mut FakeHandsetShell {
                 handset,
                 alias: instance_alias,
             },
-            "neutral.application",
+            &application,
         );
         Ok(true)
     }
@@ -1572,15 +2057,23 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Workflow #387 D1c-G: adbd answers every probe unless the instance's `adb_probe_error` is
-    // set.
+    // set. FG-LOST: nor while its guest is lost (`adb_lost_until_emulator_stop`).
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
         let error = self.entries.get(instance_alias).and_then(|entry| {
-            entry
+            let lost = entry
                 .state
-                .adb_probe_error
+                .adb_lost_until_emulator_stop
                 .lock()
-                .expect("adb probe error")
-                .clone()
+                .expect("lost adb transport")
+                .clone();
+            lost.or_else(|| {
+                entry
+                    .state
+                    .adb_probe_error
+                    .lock()
+                    .expect("adb probe error")
+                    .clone()
+            })
         });
         error.map_or(Ok(()), Err)
     }
@@ -1589,7 +2082,8 @@ impl ExecutionBackendProvider for FakeProvider {
     // foreground, so the foreground gate passes exactly as before the gate existed.
     // Workflow #369 review C-2: an emulator-controlled fake held "not booted" after its Start
     // reports no foreground activity. Workflow #387 D1c-G: a set `foreground_error_once` is the
-    // next query's answer.
+    // next query's answer. FG-LOST: a lost guest's error is every query's answer until the
+    // instance's next emulator Stop (`adb_lost_until_emulator_stop`).
     fn observe_foreground_application(
         &self,
         instance_alias: &str,
@@ -1601,6 +2095,16 @@ impl ExecutionBackendProvider for FakeProvider {
                 .lock()
                 .expect("one-shot foreground error")
                 .take()
+        }) {
+            return Err(error);
+        }
+        if let Some(error) = self.entries.get(instance_alias).and_then(|entry| {
+            entry
+                .state
+                .adb_lost_until_emulator_stop
+                .lock()
+                .expect("lost adb transport")
+                .clone()
         }) {
             return Err(error);
         }
@@ -1729,13 +2233,24 @@ impl ExecutionBackendProvider for FakeProvider {
             !outcome.running || entry.state.hold_android_boot.load(Ordering::Acquire),
             Ordering::Release,
         );
+        // FG-LOST: a Stop that returned ends the lost guest; the Start brings a new one.
+        if action == actingcommand_contract::EmulatorInstanceAction::Stop {
+            *entry
+                .state
+                .adb_lost_until_emulator_stop
+                .lock()
+                .expect("lost adb transport") = None;
+        }
         Ok(outcome)
     }
 
     /// Workflow #381 B (review M3): the state read of a fake bound with `bind_fake_emulator`
     /// comes from the scripted controller; any other instance keeps the typed refusal.
+    /// Workflow #511 HOSTDESK-HELD: counted as under way while it runs, where the provider has a
+    /// placement script (`FakeHostPlacements::reads_in_flight`).
     fn read_instance_state(&self, instance_alias: &str) -> DeviceResult<crate::InstanceState> {
-        let entry = self
+        self.count_state_read(true);
+        let read = self
             .entries
             .get(instance_alias)
             .filter(|entry| entry.state.emulator_control.load(Ordering::Acquire))
@@ -1745,8 +2260,10 @@ impl ExecutionBackendProvider for FakeProvider {
                         DeviceErrorCategory::Protocol,
                         actingcommand_execution_kernel::ExecutionKernelLocation::EmulatorControlSupport.location(),
                     )
-            })?;
-        entry.state.emulator.read_state()
+            })
+            .and_then(|entry| entry.state.emulator.read_state());
+        self.count_state_read(false);
+        read
     }
 
     /// Workflow #383 AO-4q: the scripted discovery answer, else the typed refusal of a provider
@@ -1765,6 +2282,119 @@ impl ExecutionBackendProvider for FakeProvider {
                     ),
             })
         })
+    }
+
+    /// Workflow #511 HOSTDESK-1: the scripted placement, each read counted; `None` without one.
+    /// HOSTDESK-2: the script's next entry, its last one kept for every later read.
+    fn read_emulator_host(&self) -> Option<actingcommand_contract::EmulatorHostPlacement> {
+        let (script, reads) = self.emulator_host.as_ref()?;
+        reads.fetch_add(1, Ordering::AcqRel);
+        let mut script = script.lock().expect("the emulator host script");
+        if script.len() > 1 {
+            script.pop_front()
+        } else {
+            script.front().cloned()
+        }
+    }
+
+    /// Workflow #511 HOSTDESK-3: the script's next placement report, the request recorded;
+    /// `None` without a script. HOSTDESK-HELD: `in_place` once the reports are used up, and the
+    /// status reads under way at the placement recorded.
+    fn place_emulator_host(
+        &self,
+        request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        let script = self.host_placements.as_ref()?;
+        let mut script = script.lock().expect("the placement script");
+        script.requests.push(request.clone());
+        let in_flight = script.reads_in_flight;
+        script.in_flight_at_placement.push(in_flight);
+        Some(
+            script
+                .reports
+                .pop_front()
+                .unwrap_or(actingcommand_device::HostPlacementReport::InPlace),
+        )
+    }
+
+    /// Workflow #511 HOSTDESK-4 fix round 2: the rule of the withdrawal on the provider's next
+    /// read of where the host program runs (`FakeHostPlacements`); `None` without a placement
+    /// script or a read script.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        let script = self.host_placements.as_ref()?;
+        let placement = self.read_emulator_host()?;
+        let mut script = script.lock().expect("the placement script");
+        let Some(desktop) = actingcommand_device::withdrawal_desktop(&placement) else {
+            return Some(actingcommand_device::HostWithdrawal::Untouched);
+        };
+        let answer = script.withdrawals.pop_front().unwrap_or_else(|| {
+            actingcommand_device::HostWithdrawal::Ended {
+                process_id: FAKE_HOST_PROGRAM,
+                desktop: desktop.to_owned(),
+                left: 0,
+            }
+        });
+        if answer != actingcommand_device::HostWithdrawal::Untouched {
+            script.withdrawn.push(answer.clone());
+        }
+        Some(answer)
+    }
+
+    /// #503 EMU-UNSTOP: the device crate's MuMu read of the instance's processes over the fake's
+    /// process table (`FakeState::instance_processes`), each read counted; `None` without one.
+    fn read_instance_processes(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        let table = self
+            .entries
+            .get(instance_alias)?
+            .state
+            .instance_processes
+            .lock()
+            .expect("the fake process table slot")
+            .clone()?;
+        table.reads.fetch_add(1, Ordering::AcqRel);
+        actingcommand_device::read_mumu_instance_processes(
+            &*table,
+            &table.manager,
+            table.instance_index,
+            stop_sent_unix_ms,
+        )
+    }
+
+    /// #503 EMU-UNSTOP: the device crate's MuMu end of the instance's own emulator process over
+    /// the fake's process table; an end that ended it stops the scripted emulator when the table
+    /// says so (its next status read answers stopped). `None` without a table.
+    fn end_instance_process(
+        &self,
+        instance_alias: &str,
+        stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
+        let entry = self.entries.get(instance_alias)?;
+        let table = entry
+            .state
+            .instance_processes
+            .lock()
+            .expect("the fake process table slot")
+            .clone()?;
+        let end = actingcommand_device::end_mumu_instance_process(
+            &*table,
+            &*table,
+            &table.manager,
+            table.instance_index,
+            stop_sent_unix_ms,
+        )?;
+        if table.end_stops_emulator
+            && matches!(end, actingcommand_device::InstanceProcessEnd::Ended { .. })
+        {
+            entry
+                .state
+                .emulator
+                .script_read(emulator_controller::stopped_state());
+        }
+        Some(end)
     }
 
     /// Workflow #369 review C-2: `Some(port)` binds the fake's discovered endpoint again,
@@ -1803,6 +2433,11 @@ impl ExecutionBackendProvider for FakeProvider {
             .get(instance_alias)
             .expect("resolved fake application instance");
         entry.state.application_count.fetch_add(1, Ordering::AcqRel);
+        // Workflow #479 IOS-ENTRY: the captures the turned frames after this command count from.
+        entry.state.captures_at_application.store(
+            entry.state.capture_count.load(Ordering::Acquire),
+            Ordering::Release,
+        );
         entry
             .state
             .application_actions

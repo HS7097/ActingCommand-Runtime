@@ -4,12 +4,17 @@ use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
     OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
 };
+// #479 TPL-ALLOW: an instance's template score allowance, the one rule of every template
+// comparison of its frames, and its evidence.
+pub use actingcommand_contract::{
+    TemplateAllowance, TemplateAllowanceEvidence, TemplateReach, TemplateSmoothingEvidence,
+};
 use actingcommand_recognition as recognition;
 use recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid,
     ColorDigestThresholds,
 };
-use recognition::{MatchMetric, Scene};
+use recognition::{MatchMetric, Scene, SceneLayoutKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -24,6 +29,10 @@ mod candidate_consensus;
 mod candidate_identity;
 mod candidate_layout;
 mod codes;
+// Workflow #392 DA-V: an evaluator reads each template from an instance's first variant that
+// holds it.
+#[cfg(test)]
+mod gate_392_da_v;
 // Workflow #411 B3.
 #[cfg(test)]
 mod gate_411_b3;
@@ -31,6 +40,10 @@ mod gate_411_b3;
 #[cfg(test)]
 mod gate_cfl2;
 mod ocr_preprocess;
+// #463 PRIV-1: the one list of a pack's read regions.
+mod read_regions;
+// Workflow #392 DA-2b-A: a pack's regions placed for a scene of a translated frame.
+mod scene_placement;
 mod target_consensus;
 // Workflow #396 REC-7.
 mod template_mask;
@@ -52,12 +65,15 @@ pub use ocr_preprocess::{
     OcrPreprocess, OcrPreprocessEvidence, OcrPreprocessScope, OcrSharedReadEvidence,
     PreprocessRefusal, shared_otsu_refusal,
 };
+pub use read_regions::{
+    PackReadArea, PackReadKind, PackReadRegion, PackReadingDeclarations, PackReads,
+};
 pub use recognition::SearchClock;
 pub use target_consensus::{TargetConsensus, TargetSampleRecorder};
 pub use target_unique::{TargetUnique, TargetUniquenessEvidence};
 pub use template_luma::TemplateLumaFloor;
-pub use template_mask::{TEMPLATE_FLAT_FIELD_MARGIN_MILLI, TEMPLATE_MASK_MIN_PIXELS};
-pub use template_scales::{TEMPLATE_SCALED_MIN_SIDE, TemplateScales};
+pub use template_mask::{TEMPLATE_FLAT_FIELD_MARGIN_MILLI, TEMPLATE_MASK_MIN_PIXELS, scored_mask};
+pub use template_scales::{TEMPLATE_SCALED_MIN_SIDE, TemplateScales, searched_factors};
 pub use text_locate::{
     OcrLocate, OcrLocateBlocks, OcrLocateCells, OcrLocateGapFactor, OcrLocateLineMerge,
     OcrLocateLineMergeKeyword, OcrLocateNormalize, OcrLocatedEvidence, OcrProviderBlocks,
@@ -76,6 +92,20 @@ pub use candidate_identity::{
     CandidateIdentityDeclaration, CandidateIdentityEntry, CandidateIdentityRecognition,
     CandidateIdentityTemplate, MAX_IDENTITY_ENTRIES, MAX_IDENTITY_TEMPLATES, normalize_name,
 };
+// Workflow #463 SEL-GRID G2: why a name read no identity, in a select's refusal's words.
+pub use candidate_identity::CandidateUnreadCause;
+// Workflow #503 LIST-A: the mark the mapping gives a read of a name (known, unread, none of the
+// wanted keys).
+pub use candidate_identity::CandidateNameMark;
+// Workflow #503 LIST-A3: the nearest wanted name of a read of a name, and the read with what the
+// mapping says of it, for the dry run of a list reading.
+pub use candidate_identity::{CandidateNameReading, CandidateNearestName};
+// Workflow #503 LIST-B: a `repeated_anchor` layout's picture pool, its two kinds of entry, and the
+// judgement of one read of it.
+pub use candidate_identity::{
+    CandidatePictureKey, CandidatePictureOther, CandidatePictureReading, CandidatePoolScore,
+    CandidatePoolTemplate, MAX_LAYOUT_IDENTITY_TEMPLATES,
+};
 
 pub use codes::{
     RecognitionPackCode, RecognitionPackLocation, TargetMatchKind, TextReadBudget, ValueOp,
@@ -88,6 +118,12 @@ pub use candidate_layout::{
     CandidateLayout, CandidateOrder, CandidateProjectionFailure, CandidateSharedOcr, CandidateSlot,
     TargetSearch, UnknownIdentityHandling,
 };
+// Workflow #463 SEL-GRID G2: the lines of a shared read's name boxes, and what a name's read saw.
+pub use candidate_layout::{CandidateNameBlock, CandidateNameRead, CandidateSharedLines};
+// Workflow #503 LIST-B: what the mapping judged of a layout's pool beside a projection.
+pub use candidate_layout::{CandidatePoolJudgements, CandidatePoolTiming, JudgedProjection};
+// Workflow #506 S5: a check that stands for a number, of a layout's integer or of a reading mark.
+pub use candidate_layout::{CandidateSeenFeature, check_confidence_milli};
 
 pub type RecognitionPackResult<T> = Result<T, RecognitionPackError>;
 
@@ -205,8 +241,19 @@ impl RecognitionPackError {
         error
     }
 
+    /// Workflow #392 DA-2b-A: a region of `owner` (a target or a candidate layout) that a scene's
+    /// layout does not place, under the display adapter's own outcome.
+    pub(crate) fn unplaced(owner: &str, member: &str, outcome: Outcome) -> Self {
+        let mut error = Self::fatal(format!(
+            "'{owner}' {member} is not placed on the scene: {outcome}"
+        ));
+        error.outcome = Some(outcome);
+        error
+    }
+
     /// The registered outcome of an evaluation that refused to conclude: a text read
-    /// (Workflow #396 REC-1) or a unique template search past its limit (REC-2).
+    /// (Workflow #396 REC-1) or a unique template search past its limit (REC-2); Workflow #392
+    /// DA-2b-A: or a region a scene's layout does not place (`display_map_unresolved`).
     pub fn outcome(&self) -> Option<&Outcome> {
         self.outcome.as_ref()
     }
@@ -351,6 +398,15 @@ pub struct RecognitionPack {
     pub candidate_layouts: Vec<CandidateLayout>,
     #[serde(default)]
     pub target_consensus: std::collections::BTreeMap<String, TargetConsensus>,
+}
+
+impl RecognitionPack {
+    /// The threshold a template target's score is judged by: its own, else the pack's default.
+    /// Workflow #392 DA-L0 fix round 1: the one place that order is written; every evaluation of
+    /// a template and the Lab's layout probe take it here.
+    pub fn template_threshold(&self, target: &TemplateTarget) -> f32 {
+        target.threshold.unwrap_or(self.defaults.template_threshold)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -628,6 +684,73 @@ pub struct RecognitionEvaluator {
     unsupported_targets: Vec<UnsupportedRecognitionTarget>,
     /// Workflow #396 REC-2: the clock the 5 s limit of a unique template search is read on.
     search_clock: recognition::SearchClock,
+    /// #479 TPL-ALLOW: the template allowance of the instance whose frames this evaluator judges
+    /// ([`Self::with_template_allowance`]); none by default. Every template comparison of the
+    /// evaluator takes its bar from it ([`TemplateAllowance::bar`]).
+    template_allowance: TemplateAllowance,
+    /// Workflow #392 DA-V: the variant each template is read from, by its `template_path`, as
+    /// [`Self::with_template_variants`] chose it for the instance whose frames this evaluator
+    /// judges; empty by default, when every template is read at its own path.
+    template_variants: std::collections::BTreeMap<String, String>,
+    /// Workflow #392 RM-1: whether a template that did not reach its bar on a scene the frame gate
+    /// resampled is compared once more, both sides smoothed ([`Self::with_smoothed_retry`]); on by
+    /// default, which the Lab's offline readings keep. The Runtime sets it from its configuration's
+    /// switch, off unless the configuration turns it on (fix round 1, the coordinator's ruling of
+    /// 12-06, item 20).
+    smoothed_retry: bool,
+    /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
+    /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.
+    placed_for: Option<SceneLayoutKey>,
+    /// Workflow #392 DA-2b-A: this evaluator placed for the layouts of the scenes it was asked
+    /// about.
+    placed: PlacedEvaluators,
+}
+
+/// Workflow #392 DA-2b-A: the refusal of a scene whose layout is not the one an evaluator's
+/// regions were placed for.
+const SCENE_NOT_PLACED: &str =
+    "the scene's layout is not the one this evaluator's regions were placed for";
+
+/// Workflow #392 DA-2b-A: how many layouts an evaluator keeps its placed copies for; a run's frames
+/// keep one map while its geometry holds.
+const MAX_PLACED_LAYOUTS: usize = 4;
+
+/// Workflow #392 DA-2b-A: an evaluator placed for one layout, by the layout's key.
+type PlacedEntry = (SceneLayoutKey, Arc<RecognitionEvaluator>);
+
+/// Workflow #392 DA-2b-A: the evaluators placed for the layouts of the scenes an evaluator was
+/// asked about, the latest [`MAX_PLACED_LAYOUTS`] of them. A clone starts with none, so that a
+/// copy whose pack or defaults change never hands out an evaluator placed from the original's.
+#[derive(Debug, Default)]
+struct PlacedEvaluators(std::sync::Mutex<Vec<PlacedEntry>>);
+
+impl Clone for PlacedEvaluators {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): an evaluator whose
+/// regions lie where a scene shows them ([`RecognitionEvaluator::on_scene`]): the evaluator itself
+/// for a scene of base pixels, or a copy of it with every region of its pack placed by the scene's
+/// layout.
+#[derive(Debug, Clone)]
+pub enum PlacedEvaluator<'a> {
+    /// The evaluator itself: the scene's pixels are its base's, or it was placed for the scene.
+    Base(&'a RecognitionEvaluator),
+    /// The evaluator with its regions placed by the scene's layout.
+    Placed(Arc<RecognitionEvaluator>),
+}
+
+impl std::ops::Deref for PlacedEvaluator<'_> {
+    type Target = RecognitionEvaluator;
+
+    fn deref(&self) -> &RecognitionEvaluator {
+        match self {
+            Self::Base(evaluator) => evaluator,
+            Self::Placed(evaluator) => evaluator.as_ref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -647,6 +770,13 @@ pub struct OcrProviderRequest<'a> {
     pub model_sha256: &'a str,
     /// How the region is cut into blocks (Workflow #396 REC-1).
     pub blocks: OcrProviderBlocks,
+    /// Workflow #463 SEL-GRID G1: the name boxes a layout's shared read serves on its frame, in
+    /// the coordinates of `frame`: the provider recognizes, and counts against the model folder's
+    /// `max_boxes`, only the detected blocks that lie in one (by
+    /// `actingcommand_contract::candidate_projection::CandidateRect::holds_centre_of`), and
+    /// reports their number as [`OcrProviderDetection::served`]. Empty for every other read, which
+    /// the provider answers as before.
+    pub served: &'a [PackRect],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -654,6 +784,33 @@ pub struct OcrProviderTextBlock {
     pub text: String,
     pub rect: PackRect,
     pub confidence: Option<f32>,
+}
+
+/// Workflow #463 SEL-GRID G2 (`contracts/selection-graph.md`, "The lines of a name box"): the
+/// lines the name boxes of a layout's shared read hold, as [`VisionProvider::read_text_lines`] is
+/// given them: at most `max` lines of `line_height` pixels of the picture the provider is given
+/// (the package's base, which every frame is brought to before recognition, a chain's processed
+/// region moving it and never scaling it), as the layout declares them. OCR-BAND: `band_height`,
+/// in the same pixels, the middle rows of a served block of one line taller than it that the
+/// provider recognizes of it, answering the block with that band as its one strip; `None`, every
+/// block as without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OcrProviderLines {
+    pub max: u8,
+    pub line_height: u32,
+    pub band_height: Option<u32>,
+}
+
+/// Workflow #463 SEL-GRID G2: a provider's answer to a read with lines: the result as
+/// [`VisionProvider::read_text`] gives it, each block's strips beside it (`strips[i]` those of
+/// `result.blocks[i]`, top to bottom; empty for a block read whole) and the served blocks lower
+/// than half a line, not read (`below_floor`). The detection's `served` counts recognitions: a
+/// block read whole one, a cut block its strips, a block below the floor none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrProviderLinesResult {
+    pub result: OcrProviderResult,
+    pub strips: Vec<Vec<OcrProviderTextBlock>>,
+    pub below_floor: Vec<PackRect>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -827,6 +984,23 @@ pub trait VisionProvider: fmt::Debug + Send + Sync {
                 result,
                 execution: None,
             })
+    }
+
+    /// Workflow #463 SEL-GRID G2 (`contracts/selection-graph.md`, "The lines of a name box"): a
+    /// shared read whose name boxes declare `lines`, sent with its served name boxes: each served
+    /// block lower than half a line is not read, one at least 1.25 lines high is cut into its
+    /// lines and each strip recognized on its own, every other block read as by `read_text`. A
+    /// provider that cannot cut refuses (`Unavailable`), so that such a read never silently reads
+    /// two lines as one.
+    fn read_text_lines(
+        &self,
+        _request: OcrProviderRequest<'_>,
+        _lines: OcrProviderLines,
+    ) -> Result<OcrProviderLinesResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "this vision provider cannot cut a block into the lines of a name box",
+        ))
     }
 
     fn classify(
@@ -1032,6 +1206,55 @@ pub struct TemplateEvaluation {
     /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub luma: Option<actingcommand_contract::TaskDiagnosticLumaData>,
+    /// #479 TPL-ALLOW (ledger revision 12): the comparison under the evaluator's template
+    /// allowance, when it is above 0 ([`TemplateAllowance::evidence`]); absent otherwise.
+    /// `threshold` stays the declared one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<TemplateAllowanceEvidence>,
+    /// Workflow #392 RM-1 (ledger revision 13): how the match was found when it reached its bar
+    /// only on the second comparison on a resampled scene, both sides smoothed
+    /// ([`RecognitionEvaluator::with_smoothed_retry`]); the box and the scores are then that
+    /// comparison's. Absent for a match that reached its bar the first time and for one that
+    /// reached it neither time, whose box and scores are the first comparison's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoothed: Option<TemplateSmoothingEvidence>,
+}
+
+/// Workflow #392 RM-1: the evidence of a match `found` by a second comparison, both sides smoothed,
+/// of a template searched in `region` (the whole scene when `None`), as declared or placed for the
+/// scene: the kernel's σ, the factor the scene was read at (as the frame gate resampled it) and how
+/// far the box lies outside `region` along each axis ([`TemplateSmoothingEvidence`]).
+pub(crate) fn smoothed_evidence(
+    found: recognition::TemplateMatch,
+    region: Option<recognition::Rect>,
+) -> TemplateSmoothingEvidence {
+    let outside = |start: i32, length: i32, region_start: i32, region_length: i32| {
+        let (start, end) = (i64::from(start), i64::from(start) + i64::from(length));
+        let (from, to) = (
+            i64::from(region_start),
+            i64::from(region_start) + i64::from(region_length),
+        );
+        let past = if start < from {
+            start - from
+        } else if end > to {
+            end - to
+        } else {
+            0
+        };
+        i32::try_from(past).unwrap_or(if past < 0 { i32::MIN } else { i32::MAX })
+    };
+    let (dx, dy) = region.map_or((0, 0), |region| {
+        (
+            outside(found.x, found.width, region.x, region.width),
+            outside(found.y, found.height, region.y, region.height),
+        )
+    });
+    TemplateSmoothingEvidence {
+        sigma_milli: recognition::smoothing::SIGMA_MILLI,
+        scale_milli: recognition::resample::SCALE_IDENTITY_MILLI,
+        dx,
+        dy,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1135,10 +1358,30 @@ pub struct OcrEvaluation {
     /// for a target that read on its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_read: Option<OcrSharedReadEvidence>,
+    /// Workflow #463 SEL-GRID G2: of a shared read whose name boxes declare `lines`, the served
+    /// blocks whose centre lies in the target's region and that were lower than half a line: not
+    /// read, so in no text of the target, and counted here. Absent otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub below_floor: Vec<PackRect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OcrTextEvidence {
+    pub text: String,
+    pub rect: PackRect,
+    pub confidence: Option<f32>,
+    /// Workflow #463 SEL-GRID G2: of a block a shared read with `lines` cut into its lines, the
+    /// strips that read a text, top to bottom, each recognized on its own; the block's `text` is
+    /// theirs joined as the blocks of a name box are and its `confidence` the lowest of theirs.
+    /// OCR-BAND: of a block of one line read by its band, the band, its one strip. Absent for
+    /// every other block.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub strips: Vec<OcrStripEvidence>,
+}
+
+/// Workflow #463 SEL-GRID G2: one strip of a cut block (`OcrTextEvidence::strips`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OcrStripEvidence {
     pub text: String,
     pub rect: PackRect,
     pub confidence: Option<f32>,
@@ -1239,6 +1482,9 @@ pub(crate) enum JointSearch<'a> {
     Filter {
         template_png: &'a [u8],
         region: Option<recognition::Rect>,
+        /// Workflow #392 RM-1: the second comparison on a resampled scene, both sides smoothed
+        /// (`Scene::smoothed_match_template_with_filter`); `false` for every first one.
+        smoothed: bool,
     },
     Map {
         maps: &'a recognition::ScaledScoreMaps,
@@ -1261,7 +1507,9 @@ pub(crate) struct JointCandidate {
 /// target for the same frame's collection (REC-6) and count in this consumer's text read budget
 /// (REC-8); callers cannot import evaluations from another frame.
 pub struct SceneEvaluation<'a> {
-    evaluator: &'a RecognitionEvaluator,
+    /// Workflow #392 DA-2b-A: the evaluator placed for the scene's layout
+    /// ([`RecognitionEvaluator::on_scene`]); the evaluator itself for a scene of base pixels.
+    evaluator: PlacedEvaluator<'a>,
     scene: &'a Scene,
     templates: RefCell<HashMap<String, RecognitionPackResult<TargetEvaluation>>>,
     sample_scenes: Vec<&'a Scene>,
@@ -1301,7 +1549,7 @@ struct RememberedOcrObservation {
 
 impl SceneEvaluation<'_> {
     pub fn evaluator(&self) -> &RecognitionEvaluator {
-        self.evaluator
+        &self.evaluator
     }
     pub fn scene(&self) -> &Scene {
         self.scene
@@ -1432,6 +1680,8 @@ impl SceneEvaluation<'_> {
                 score: matched.score,
                 threshold: matched.threshold,
                 passed: evaluated.passed,
+                // #479 TPL-ALLOW: the anchor's own comparison, as its evaluation recorded it.
+                allowance: matched.allowance,
             }),
             offset: Some(*offset),
             width: *width,
@@ -1531,6 +1781,7 @@ pub(crate) fn anchor_not_matched(
             located: None,
             preprocess: None,
             shared_read: None,
+            below_floor: Vec::new(),
         })),
         nn: None,
         color_digest: None,
@@ -1599,7 +1850,10 @@ impl RecognitionEvaluator {
 
     pub fn scene_context<'a>(&'a self, scene: &'a Scene) -> SceneEvaluation<'a> {
         SceneEvaluation {
-            evaluator: self,
+            // Workflow #392 DA-2b-A: a scene this evaluator cannot be placed for keeps the
+            // evaluator itself, whose first evaluation refuses the scene with the placement's own
+            // refusal (`validate_coordinate_space`).
+            evaluator: self.on_scene(scene).unwrap_or(PlacedEvaluator::Base(self)),
             scene,
             templates: RefCell::new(HashMap::new()),
             sample_scenes: vec![scene],
@@ -1672,6 +1926,11 @@ impl RecognitionEvaluator {
             target_indexes,
             unsupported_targets,
             search_clock: recognition::SearchClock::system(),
+            template_allowance: TemplateAllowance::NONE,
+            template_variants: std::collections::BTreeMap::new(),
+            smoothed_retry: true,
+            placed_for: None,
+            placed: PlacedEvaluators::default(),
         })
     }
 
@@ -1679,7 +1938,189 @@ impl RecognitionEvaluator {
     /// of the system's monotonic clock.
     pub fn with_search_clock(mut self, clock: recognition::SearchClock) -> Self {
         self.search_clock = clock;
+        // Workflow #392 DA-2b-A: copies placed before keep the clock they were placed with.
+        self.placed = PlacedEvaluators::default();
         self
+    }
+
+    /// #479 TPL-ALLOW: the same evaluator judging every template comparison under `allowance`,
+    /// the template allowance of the instance whose frames it evaluates: a page's targets, a
+    /// check's members, a guard's, a candidate layout's anchor, features and pool, a relative OCR
+    /// region's anchor. With [`TemplateAllowance::NONE`] it judges as before, bit for bit.
+    pub fn with_template_allowance(mut self, allowance: TemplateAllowance) -> Self {
+        self.template_allowance = allowance;
+        // Workflow #392 DA-2b-A: copies placed before keep the allowance they were placed with.
+        self.placed = PlacedEvaluators::default();
+        self
+    }
+
+    /// Workflow #392 DA-V (`contracts/runtime-config.md`, "Template variants"): the same evaluator
+    /// reading its templates for an instance that names `variants`, in order. Each template is
+    /// judged alone, once, here: it is read from `template_variants/<name>/<template_path>` (below
+    /// the resource root its asset resolver reads) of the first name whose image of it the
+    /// resolver holds, else from its own `template_path`; targets that share a template read it
+    /// alike. A name that breaks the rule of variant names (`template_variant_name`) holds no image
+    /// (the configuration refuses such a name before). Every read of a template image then takes
+    /// its path from the table this builds ([`Self::template_variant`]); with no names, or none
+    /// that holds an image, the table is empty and every template is read as before, byte for byte.
+    /// It replaces the table of an earlier call, and copies placed before are dropped.
+    pub fn with_template_variants(mut self, variants: &[String]) -> Self {
+        let mut chosen = std::collections::BTreeMap::new();
+        for target in &self.pack.targets {
+            let RecognitionTarget::Template(target) = target else {
+                continue;
+            };
+            if variants.is_empty() || chosen.contains_key(&target.template_path) {
+                continue;
+            }
+            let held = variants.iter().find(|name| {
+                actingcommand_contract::template_variant_name(name)
+                    && self.asset_resolver.contains_asset(
+                        &actingcommand_contract::template_variant_path(name, &target.template_path),
+                    )
+            });
+            if let Some(name) = held {
+                chosen.insert(target.template_path.clone(), name.clone());
+            }
+        }
+        self.template_variants = chosen;
+        // Workflow #392 DA-2b-A: copies placed before read the templates they were placed with.
+        self.placed = PlacedEvaluators::default();
+        self
+    }
+
+    /// Workflow #392 DA-V: the variant the template target `target_id` is read from
+    /// ([`Self::with_template_variants`]); `None` for a target read at its own `template_path`,
+    /// and for a target that is not a template.
+    pub fn template_variant(&self, target_id: &str) -> Option<&str> {
+        match self.target(target_id).ok()? {
+            RecognitionTarget::Template(target) => self
+                .template_variants
+                .get(&target.template_path)
+                .map(String::as_str),
+            _ => None,
+        }
+    }
+
+    /// Workflow #392 DA-V: the one place every read of a template target's image goes through
+    /// (a target's evaluation, its regions' batch, a candidate layout's anchor and the template
+    /// admission that reads pixels): the bytes at the path [`Self::with_template_variants`] chose
+    /// for its `template_path`, its own path without a variant. A refusal names the target and its
+    /// declared `template_path`, as before.
+    pub(crate) fn read_template(&self, target: &TemplateTarget) -> RecognitionPackResult<Vec<u8>> {
+        let read = match self.template_variants.get(&target.template_path) {
+            Some(name) => {
+                self.asset_resolver
+                    .read_asset(&actingcommand_contract::template_variant_path(
+                        name,
+                        &target.template_path,
+                    ))
+            }
+            None => self.asset_resolver.read_asset(&target.template_path),
+        };
+        read.map_err(|err| {
+            RecognitionPackError::fatal(format!(
+                "failed to read template '{}' for target '{}': {}",
+                target.template_path,
+                target.id,
+                err.message()
+            ))
+        })
+    }
+
+    /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): this evaluator as
+    /// it reads `scene`. A scene of base pixels (every scene but one the display adapter brought
+    /// from a translated frame) and a scene of the layout this evaluator was placed for are read
+    /// by the evaluator itself, exactly as before. A scene with another layout is read by a copy of
+    /// the evaluator whose pack has every region placed by that layout (its targets', its
+    /// candidate layouts' slots, bands and shared reads; lengths, offsets, relative regions and
+    /// input boxes as they are) and whose coordinate space is the scene's; the copy is kept for
+    /// the next scene of the same layout. A copy placed for one layout never reads a scene of
+    /// another, nor of base pixels.
+    pub fn on_scene(&self, scene: &Scene) -> RecognitionPackResult<PlacedEvaluator<'_>> {
+        let layout = scene.layout();
+        if layout.map(|layout| layout.key()) == self.placed_for {
+            return Ok(PlacedEvaluator::Base(self));
+        }
+        let (Some(layout), None) = (layout, self.placed_for) else {
+            return Err(RecognitionPackError::fatal(SCENE_NOT_PLACED));
+        };
+        let key = layout.key();
+        let mut placed = self
+            .placed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, evaluator)) = placed.iter().find(|(known, _)| *known == key) {
+            return Ok(PlacedEvaluator::Placed(Arc::clone(evaluator)));
+        }
+        let mut evaluator = self.clone();
+        evaluator.pack =
+            scene_placement::placed_pack(&self.pack, layout, (scene.width(), scene.height()))?;
+        evaluator.placed_for = Some(key);
+        let evaluator = Arc::new(evaluator);
+        if placed.len() >= MAX_PLACED_LAYOUTS {
+            placed.remove(0);
+        }
+        placed.push((key, Arc::clone(&evaluator)));
+        Ok(PlacedEvaluator::Placed(evaluator))
+    }
+
+    /// #479 TPL-ALLOW: the template allowance this evaluator judges under.
+    pub fn template_allowance(&self) -> TemplateAllowance {
+        self.template_allowance
+    }
+
+    /// Workflow #392 RM-1 (`contracts/display-adapter.md` section 8; `contracts/runtime-config.md`,
+    /// "A second comparison on a resampled frame"): the same evaluator with the second comparison
+    /// on (`true`, the default) or off. On, a template target of a `ccoeff_normed` pack that did
+    /// not reach its bar on a scene the frame gate resampled ([`Scene::resampled_from`]), no
+    /// candidate of its first search reaching the bar in gray, is compared once more by the same
+    /// search, both sides smoothed, on its target's evaluation (a page's targets, a check's
+    /// members, a guard's, an anchor's): the default search, the joint search of a luma floor or a
+    /// relative colour, and the exact search of `unique`, `mask` or `scales`. A `repeated_anchor`
+    /// anchor's enumeration and a template's region batch (a layout's features read at an offset
+    /// and its pool) are not, nor (RM-1b) a template read from a variant
+    /// ([`Self::with_template_variants`]). Off, every evaluation is as before this switch, byte for
+    /// byte; on a scene of a frame's own pixels nothing changes either way. Copies placed before
+    /// are dropped.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.smoothed_retry = enabled;
+        self.placed = PlacedEvaluators::default();
+        self
+    }
+
+    /// Workflow #392 RM-1: whether the second comparison is on ([`Self::with_smoothed_retry`]).
+    pub fn smoothed_retry(&self) -> bool {
+        self.smoothed_retry
+    }
+
+    /// Workflow #392 RM-1: whether a template that did not reach its bar on `scene` is compared
+    /// once more: the frame gate resampled the scene, the switch is on, and (fix round 1, the
+    /// coordinator's ruling of 12-06, item 11) the pack compares by `ccoeff_normed`. Under
+    /// `ccorr_normed` (a pack that declares no metric) a flat window scores the template's
+    /// flat-field score, which smoothing raises past the floor admission held the template to, so
+    /// such a pack is judged as before on every frame. RM-1b: and `target` is read at its own
+    /// `template_path`. A template read from a variant ([`Self::with_template_variants`]), an
+    /// image cut for this instance's display, is compared once, its region not widened: smoothing
+    /// it again only loosens the comparison.
+    pub(crate) fn retries_smoothed(&self, scene: &Scene, target: &TemplateTarget) -> bool {
+        scene.resampled_from().is_some()
+            && self.smoothed_retry
+            && self.default_match_metric() == MatchMetric::CorrelationCoefficientNormalized
+            && !self.template_variants.contains_key(&target.template_path)
+    }
+
+    /// Workflow #392 RM-1 fix round 1 (the coordinator's ruling of 12-06, item 13): whether the
+    /// first comparison of a template target's evaluation reached its bar in gray: its recorded
+    /// match, the accepted candidate or else the best one of its search, scores at least its
+    /// threshold less the allowance, whatever its colour, its floor or its second place then
+    /// decided. Only an evaluation that did not is compared a second time.
+    pub(crate) fn reached_in_gray(&self, evaluation: &TargetEvaluation) -> bool {
+        evaluation.template.is_some_and(|template| {
+            self.template_allowance
+                .admits(template.score, template.threshold)
+        })
     }
 
     pub fn pack(&self) -> &RecognitionPack {
@@ -1734,6 +2175,11 @@ impl RecognitionEvaluator {
         target_id: &str,
         regions: &[PackRect],
     ) -> RecognitionPackResult<TemplateRegionEvaluationBatch> {
+        // Workflow #392 DA-2b-A: the regions are the scene's pixels; the target is the copy's
+        // placed for the scene's layout.
+        if let PlacedEvaluator::Placed(placed) = self.on_scene(scene)? {
+            return placed.evaluate_template_regions(scene, target_id, regions);
+        }
         self.validate_coordinate_space(scene)?;
         let RecognitionTarget::Template(target) = self.target(target_id)? else {
             return Err(RecognitionPackError::fatal(format!(
@@ -1811,21 +2257,10 @@ impl RecognitionEvaluator {
             }
         }
 
-        let template_png = self
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = self.read_template(target)?;
         let metric = self.pack.defaults.match_metric;
-        let threshold = target
-            .threshold
-            .unwrap_or(self.pack.defaults.template_threshold);
+        let threshold = self.pack.template_threshold(target);
         let mut rows = Vec::with_capacity(regions.len());
         for (index, requested_region) in regions.iter().copied().enumerate() {
             if target
@@ -1883,7 +2318,8 @@ impl RecognitionEvaluator {
                 raw_score: matched.raw_score,
                 normalized_score: matched.score,
                 threshold,
-                passed: matched.score >= threshold,
+                // #479 TPL-ALLOW: the instance's allowance lowers the bar.
+                passed: self.template_allowance.admits(matched.score, threshold),
                 selected: false,
                 color: None,
             });
@@ -1924,11 +2360,11 @@ impl RecognitionEvaluator {
         target_id: &str,
         timeout_ms: u64,
     ) -> RecognitionPackResult<OcrObservationEvaluation> {
-        self.evaluate_ocr_observation_in_scene(
-            &self.scene_context(scene),
-            target_id,
-            Some(timeout_ms),
-        )
+        // Workflow #392 DA-2b-A: read by the context's evaluator, the one placed for the scene.
+        let context = self.scene_context(scene);
+        context
+            .evaluator
+            .evaluate_ocr_observation_in_scene(&context, target_id, Some(timeout_ms))
     }
 
     fn evaluate_ocr_observation_in_scene(
@@ -2169,17 +2605,8 @@ impl RecognitionEvaluator {
         target: &TemplateTarget,
     ) -> RecognitionPackResult<TargetEvaluation> {
         let scene = context.scene;
-        let template_png = self
-            .asset_resolver
-            .read_asset(&target.template_path)
-            .map_err(|err| {
-                RecognitionPackError::fatal(format!(
-                    "failed to read template '{}' for target '{}': {}",
-                    target.template_path,
-                    target.id,
-                    err.message()
-                ))
-            })?;
+        // Workflow #392 DA-V: through the one read of a template image.
+        let template_png = self.read_template(target)?;
         let region = target_region(&target.id, &target.region)?;
         // Workflow #396 REC-2, REC-7 and REC-5: a unique, masked or scaled template is scored
         // exactly.
@@ -2203,24 +2630,61 @@ impl RecognitionEvaluator {
                 .as_ref()
                 .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)))
         {
-            return self
-                .joint_color_evaluation(
+            let (evaluation, _) = self.joint_color_evaluation(
+                scene,
+                target,
+                luma.as_ref(),
+                JointSearch::Filter {
+                    template_png: &template_png,
+                    region,
+                    smoothed: false,
+                },
+            )?;
+            // Workflow #392 RM-1: on a resampled scene, a search none of whose candidates reached
+            // the bar in gray is made once more, both sides smoothed, with the same acceptance on
+            // the scene's own pixels; a candidate it accepts is the match. Fix round 1 (the
+            // coordinator's ruling of 12-06, item 13): one whose gray reached the bar and whose
+            // colour or floor then refused it is judged as it was, with no second comparison.
+            if self.retries_smoothed(scene, target) && !self.reached_in_gray(&evaluation) {
+                let (mut retried, found) = self.joint_color_evaluation(
                     scene,
                     target,
                     luma.as_ref(),
                     JointSearch::Filter {
                         template_png: &template_png,
                         region,
+                        smoothed: true,
                     },
-                )
-                .map(|(evaluation, _)| evaluation);
+                )?;
+                if let Some(found) = found {
+                    if let Some(template) = retried.template.as_mut() {
+                        template.smoothed = Some(smoothed_evidence(found.matched, region));
+                    }
+                    return Ok(retried);
+                }
+            }
+            return Ok(evaluation);
         }
-        let matched = scene
-            .match_template_with_metric(&template_png, region, self.default_match_metric())
+        let metric = self.default_match_metric();
+        let threshold = self.pack.template_threshold(target);
+        let mut matched = scene
+            .match_template_with_metric(&template_png, region, metric)
             .map_err(|err| primitive_error(&target.id, err))?;
-        let threshold = target
-            .threshold
-            .unwrap_or(self.pack.defaults.template_threshold);
+        let mut smoothed = None;
+        // Workflow #392 RM-1: on a resampled scene, a template short of its bar is compared once
+        // more by the same search, both sides smoothed; its match counts when it reaches the same
+        // bar, and the first comparison's stands otherwise.
+        if self.retries_smoothed(scene, target)
+            && !self.template_allowance.admits(matched.score, threshold)
+        {
+            let retried = scene
+                .smoothed_match_template_with_metric(&template_png, region, metric)
+                .map_err(|err| primitive_error(&target.id, err))?;
+            if self.template_allowance.admits(retried.score, threshold) {
+                smoothed = Some(smoothed_evidence(retried, region));
+                matched = retried;
+            }
+        }
         let template = TemplateEvaluation {
             x: matched.x,
             y: matched.y,
@@ -2231,8 +2695,13 @@ impl RecognitionEvaluator {
             threshold,
             scale_milli: None,
             luma: None,
+            allowance: self.template_allowance.evidence(matched.score, threshold),
+            smoothed,
         };
-        let template_ok = template.score >= template.threshold;
+        // #479 TPL-ALLOW: the instance's allowance lowers the bar.
+        let template_ok = self
+            .template_allowance
+            .admits(template.score, template.threshold);
 
         let color = match &target.color_check {
             Some(check) => Some(self.evaluate_color_check(scene, &target.id, check)?),
@@ -2276,6 +2745,7 @@ impl RecognitionEvaluator {
             JointSearch::Filter {
                 template_png,
                 region: search_region,
+                smoothed: false,
             },
         )
         .map(|(evaluation, _)| evaluation)
@@ -2403,9 +2873,10 @@ impl RecognitionEvaluator {
             Some(check) if !relative => Some(self.evaluate_color_check(scene, &target.id, check)?),
             _ => None,
         };
-        let threshold = target
-            .threshold
-            .unwrap_or(self.pack.defaults.template_threshold);
+        let threshold = self.pack.template_threshold(target);
+        // #479 TPL-ALLOW: the search accepts a candidate at the bar the instance's allowance
+        // lowered; the evidence keeps the declared threshold.
+        let bar = self.template_allowance.bar(threshold);
         let mut best_color_score: Option<f32> = None;
         let mut best_color = None;
         let mut best_color_unresolved = None;
@@ -2432,23 +2903,37 @@ impl RecognitionEvaluator {
             JointSearch::Filter {
                 template_png,
                 region,
+                smoothed,
             } => {
-                let selection = scene
-                    .match_template_with_filter(
+                let accept = |candidate: recognition::TemplateMatch| {
+                    accept(candidate, recognition::resample::SCALE_IDENTITY_MILLI)
+                };
+                let selection = if smoothed {
+                    // Workflow #392 RM-1: the second comparison on a resampled scene.
+                    scene.smoothed_match_template_with_filter(
                         template_png,
                         region,
                         self.default_match_metric(),
-                        threshold,
-                        |candidate| accept(candidate, recognition::resample::SCALE_IDENTITY_MILLI),
+                        bar,
+                        accept,
                     )
-                    .map_err(|err| primitive_error(&target.id, err))?;
+                } else {
+                    scene.match_template_with_filter(
+                        template_png,
+                        region,
+                        self.default_match_metric(),
+                        bar,
+                        accept,
+                    )
+                }
+                .map_err(|err| primitive_error(&target.id, err))?;
                 recognition::ScaledSelection {
                     best: as_declared(selection.best_template),
                     accepted: selection.accepted.map(as_declared),
                 }
             }
             JointSearch::Map { maps, stage } => maps
-                .select(threshold, |found| accept(found.matched, found.scale_milli))
+                .select(bar, |found| accept(found.matched, found.scale_milli))
                 .map_err(|err| target_unique::search_error(&target.id, stage, err))?,
         };
         let chosen = selection.accepted.unwrap_or(selection.best);
@@ -2487,6 +2972,8 @@ impl RecognitionEvaluator {
                     threshold,
                     scale_milli: target.scales.as_ref().map(|_| chosen.scale_milli),
                     luma: luma_evidence,
+                    allowance: self.template_allowance.evidence(matched.score, threshold),
+                    smoothed: None,
                 }),
                 color,
                 ocr: None,
@@ -2500,7 +2987,11 @@ impl RecognitionEvaluator {
                     Some(reason) => format!(
                         "no joint template/color match; best template color region unresolved: {reason:?}"
                     ),
-                    None => joint_message(matched.score >= threshold, color_ok, luma_ok),
+                    None => joint_message(
+                        self.template_allowance.admits(matched.score, threshold),
+                        color_ok,
+                        luma_ok,
+                    ),
                 },
             },
             selection.accepted,
@@ -2660,6 +3151,7 @@ impl RecognitionEvaluator {
                     located: None,
                     preprocess,
                     shared_read: None,
+                    below_floor: Vec::new(),
                 })),
                 nn: None,
                 color_digest: None,
@@ -2942,6 +3434,16 @@ impl RecognitionEvaluator {
     }
 
     fn validate_coordinate_space(&self, scene: &Scene) -> RecognitionPackResult<()> {
+        // Workflow #392 DA-2b-A: a scene the display adapter brought from a translated frame is
+        // read only by an evaluator placed for its layout ([`Self::on_scene`]), and a scene of
+        // base pixels only by one that was not placed: a region is never read at its base place
+        // in a scene that shows it elsewhere.
+        if scene.layout().map(|layout| layout.key()) != self.placed_for {
+            return Err(match self.on_scene(scene) {
+                Err(refused) => refused,
+                Ok(_) => RecognitionPackError::fatal(SCENE_NOT_PLACED),
+            });
+        }
         if let Some(expected) = self.pack.coordinate_space
             && (scene.width() != expected.width || scene.height() != expected.height)
         {
@@ -4281,6 +4783,7 @@ fn validate_ocr_result(
                     text: block.text,
                     rect: block.rect,
                     confidence: block.confidence,
+                    strips: Vec::new(),
                 },
             ));
         }

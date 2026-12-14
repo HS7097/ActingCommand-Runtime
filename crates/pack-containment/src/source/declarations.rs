@@ -3,7 +3,8 @@
 use super::{Bundle, CliError, CliOutcome, ParseFiles, SourceRead};
 use crate::ExpectedShape;
 use actingcommand_contract::candidate_projection::{
-    CANDIDATE_PROJECTION_MAX_CANDIDATES, CANDIDATE_PROJECTION_MAX_FEATURES,
+    CANDIDATE_PROJECTION_MAX_CANDIDATES, CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS,
+    CANDIDATE_PROJECTION_MAX_FEATURES, CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS,
     validate_candidate_feature_name, validate_candidate_layout_id,
 };
 use actingcommand_contract::codes::{SharedCode, TaskflowCode};
@@ -30,6 +31,14 @@ const SCAN_MEMBERS: &[&str] = &[
     "early_stop",
 ];
 
+/// Workflow #503 LIST-C (`package` revision 30): the optional member of a scan's `end` that makes
+/// the coverage also wait for the list to have stopped moving; it is written only `true`.
+const SCAN_END_STATIONARY: &str = "require_stationary";
+
+/// Workflow #503 LIST-D (`package` revision 31): the optional member of a candidate layout, of
+/// either kind, that raises the OCR and NN evaluations one projection of it may perform.
+const LAYOUT_PROVIDER_EVALUATIONS: &str = "provider_evaluations";
+
 /// Workflow #406 T3 (plan Q17): the click kind of the path drag the kernel generates in a box.
 const PATH_DRAG_KIND: &str = "single_touch_path_drag_v1";
 
@@ -49,6 +58,43 @@ const READ_LIST_MEMBERS: &[&str] = &[
     "fact_key",
     "valid_for_ms",
     "scan",
+];
+
+/// Workflow #503 LIST-A (`package` revision 27): the optional member of a `read_list` object, and
+/// the one word of its closed vocabulary. Workflow #482 K1-S1 (`package` revision 38): the same
+/// member of a `select` object, with the same one word.
+const READ_LIST_OTHERS: &str = "others";
+const READ_LIST_PASS_OVER: &str = "pass_over";
+
+/// Workflow #482 K1-S2 (`package` revision 39): the optional second key of a select step's
+/// `on_empty`, and the optional member of a `scheduling_outcome` mapping that marks its key's end
+/// uncertain.
+const ON_EMPTY_PASSED_OVER_KEY: &str = "passed_over_key";
+const MAPPING_UNCERTAIN: &str = "uncertain";
+
+/// Workflow #482 K1-L and 6b (`package` revision 39): the optional members of a `read_list`
+/// object that name the key its count of positions passed over is written under, and what a list
+/// that gives no reading does to its run, with the words of its closed vocabulary: `fail`, and
+/// (READ-LOUD, `package` revision 46) `warn`. READ-LOUD: a field list's member of the same name
+/// takes the same words.
+const READ_LIST_PASSED_OVER_FACT_KEY: &str = "passed_over_fact_key";
+const READ_LIST_ON_UNRESOLVED: &str = "on_unresolved";
+const READ_LIST_FAIL: &str = "fail";
+const READ_LIST_WARN: &str = "warn";
+
+/// The members a `read_list` object may hold: [`READ_LIST_MEMBERS`], [`READ_LIST_OTHERS`],
+/// [`READ_LIST_PASSED_OVER_FACT_KEY`] and [`READ_LIST_ON_UNRESOLVED`].
+const READ_LIST_DECLARED: &[&str] = &[
+    "layout_id",
+    "key_feature",
+    "key_column",
+    "columns",
+    "fact_key",
+    "valid_for_ms",
+    "scan",
+    READ_LIST_OTHERS,
+    READ_LIST_PASSED_OVER_FACT_KEY,
+    READ_LIST_ON_UNRESOLVED,
 ];
 
 /// Workflow #428 S168-4 ("Members of a `read_list` step"): the operation members a `read_list`
@@ -71,8 +117,34 @@ const READ_LIST_REFUSED_MEMBERS: &[&str] = &[
     "optional",
 ];
 
-/// Workflow #428 S168-4: the effects a `read_list` step never declares beside it.
-const READ_LIST_OTHER_EFFECTS: &[&str] = &["click", "application", "select", "wait"];
+/// Workflow #428 S168-4: the effects a `read_list` step never declares beside it. Workflow #428
+/// S168-LK: a key step's `key` among them, in a task of either execution mode (the gate reads no
+/// mode), since a step plan admits a list reading.
+const READ_LIST_OTHER_EFFECTS: &[&str] = &["click", "application", "select", "wait", "key"];
+
+/// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): the operation member
+/// that declares how often a press step presses on its page, and the members of its parameter
+/// form.
+const PRESSES_MEMBER: &str = "presses";
+const PRESSES_PARAMETER_MEMBERS: &[&str] = &["fact_key", "minus"];
+/// Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): the one member of the third form
+/// of `presses`, `{"maximum": true}`.
+const PRESSES_MAXIMUM_MEMBER: &str = "maximum";
+/// Workflow #477 LR-1: the click kinds that press a control once (a point, a box, an offset from a
+/// target, a target); a drag, a swipe and a long press press no count.
+const PRESS_CLICK_KINDS: &[&str] = &[
+    "point",
+    "rect",
+    "specific_rect",
+    "offset",
+    "target",
+    "target_center",
+];
+/// Workflow #477 LR-1: the effects beside which a press count is refused (a list reading's too,
+/// [`read_list_member`]).
+const PRESS_OTHER_EFFECTS: &[&str] = &["application", "select", "wait", "key"];
+/// Workflow #477 LR-1: the `from` of an application entry, any screen, which is no page.
+const ANY_PAGE: &str = "any";
 
 /// Workflow #450 FL-1b: the members of a `field_lists` entry, every one required.
 const FIELD_LIST_MEMBERS: &[&str] = &[
@@ -86,6 +158,22 @@ const FIELD_LIST_MEMBERS: &[&str] = &[
     "valid_for_ms",
     "start",
     "end",
+];
+
+/// The members a `field_lists` entry may hold: [`FIELD_LIST_MEMBERS`] and (READ-LOUD, `package`
+/// revision 46) the optional [`READ_LIST_ON_UNRESOLVED`].
+const FIELD_LIST_DECLARED: &[&str] = &[
+    "id",
+    "group",
+    "key_field",
+    "key_column",
+    "columns",
+    "minimum_confidence_milli",
+    "fact_key",
+    "valid_for_ms",
+    "start",
+    "end",
+    READ_LIST_ON_UNRESOLVED,
 ];
 
 /// Workflow #450 FL-1b: the members a field list's `start` or `end` may declare.
@@ -121,6 +209,16 @@ const INPUT_RECHECK_OPTIONAL: &[(&str, &[&str], &[&str])] =
     &[("still_frames", &["max_distance_milli"], &["region"])];
 /// Workflow #390 EXEC-1: an operation's `when` names its target under exactly one of these.
 const WHEN_MEMBERS: &[&str] = &["present", "absent"];
+/// Workflow #506 S1: the members of a task's `loop`; Workflow #506 S2 (package revision 34) adds
+/// `reads`.
+const LOOP_MEMBERS: &[&str] = &["first", "last", "rounds", "round_ms", "continue", "reads"];
+/// Workflow #506 S2: how many reading marks a loop's `reads` names, at most (and at least one).
+const MAX_LOOP_READS: usize = 16;
+/// LINEAR-AGAIN: the members of a task's `again`, every one required.
+const AGAIN_MEMBERS: &[&str] = &["first", "last", "at_most", "settle_ms"];
+/// LINEAR-AGAIN: the rounds an `again` may ask for, and its longest settle.
+const AGAIN_ROUNDS: std::ops::RangeInclusive<u64> = 2..=10;
+const MAX_AGAIN_SETTLE_MS: u64 = 60_000;
 /// Workflow #390 EXEC-1: the one value of an operation's `on_guard_refused`.
 const GUARD_REFUSAL_NEXT_CANDIDATE: &str = "next_candidate";
 /// Workflow #407 LOAD-2: the value of `expect_after.loading` that takes no loading page.
@@ -588,6 +686,10 @@ impl Declaration<'_> {
                 "on_max_runs",
                 "wait",
                 read_list_member(),
+                // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key step.
+                "key",
+                // Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page").
+                PRESSES_MEMBER,
             ],
         )?;
         if object.get("verify_template").is_none_or(Value::is_null) {
@@ -636,6 +738,10 @@ impl Declaration<'_> {
         if let Some(read_list) = read_list {
             self.read_list_step(object, read_list, pointer)?;
         }
+        // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): or a key step, `{"key":
+        // "<word>"}` (its shape below); Runtime admission holds its word to the vocabulary, its
+        // mode to `linear_steps` and a key beside another effect to `operation_effect`.
+        let key = object.get("key").filter(|value| !value.is_null());
         match (
             object.get("click").filter(|value| !value.is_null()),
             object.get("application").filter(|value| !value.is_null()),
@@ -658,7 +764,7 @@ impl Declaration<'_> {
                     ResourceDeclarationReason::InvalidValue,
                 ));
             }
-            (None, None, None) if wait.is_some() || read_list.is_some() => {}
+            (None, None, None) if wait.is_some() || read_list.is_some() || key.is_some() => {}
             (None, None, None) => {
                 let click = self.required(object, pointer, "click")?;
                 self.click(click, &child(pointer, "click"), canonical)?;
@@ -818,10 +924,143 @@ impl Declaration<'_> {
                 }
                 "max_runs" if !value.is_null() => self.max_runs(value, &pointer)?,
                 "on_max_runs" if !value.is_null() => self.on_max_runs(value, &pointer)?,
+                "key" if !value.is_null() => self.key_effect(value, &pointer)?,
                 _ => {}
             }
         }
+        // Workflow #477 LR-1: a press count, once the step's effect and its pages are checked.
+        if let Some(presses) = object.get(PRESSES_MEMBER).filter(|value| !value.is_null()) {
+            self.presses(object, presses, pointer)?;
+        }
         Ok(())
+    }
+
+    /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"; the coordinator's
+    /// ruling 6): the `presses` of the operation `operation` at `pointer`. It stands only on a
+    /// press, a click of a kind that presses once ([`PRESS_CLICK_KINDS`]) and no other effect, and
+    /// only on a step that stays on its page ([`stays_on_its_page`]): `InvalidValue` at the member
+    /// otherwise; and a press step declares no retry (`retryable` `true` is `InvalidValue` at it),
+    /// since a retry would press again after a press it cannot tell was taken. Its value is a whole
+    /// number from 1 to 1000 (another type `InvalidType`, a number out of that range
+    /// `InvalidValue`), or `{"fact_key": <key>, "minus"?: <1 to 1000>}`, `<key>` a key a page
+    /// graph's fact cap takes (fix round 1: `actingcommand_contract::validate_fact_cap_key`, the
+    /// one definition, `session.dispatch.schedule.run_cap` and `session.dispatch.parameter.<name>`
+    /// among them; another key `InvalidValue` at `fact_key`, a `minus` out of range `InvalidValue`
+    /// at it; `UnknownField`, `MissingField` and `InvalidType` at their members). Where the step
+    /// stands in its task is [`Self::presses_entered`]'s. Runtime admission holds the mode and
+    /// takes the step into its plan. Workflow #506 S4: or `{"maximum": true}`, an object that
+    /// writes `maximum` and no other member (another member beside it `UnknownField` at that
+    /// member, a value that is no Boolean `InvalidType` at `maximum`, `false` `InvalidValue` at it:
+    /// the member is written only to ask for the maximum).
+    fn presses(
+        &self,
+        operation: &Map<String, Value>,
+        value: &Value,
+        pointer: &str,
+    ) -> CliOutcome<()> {
+        let presses_pointer = child(pointer, PRESSES_MEMBER);
+        let invalid = |at: &str| self.error(at, ResourceDeclarationReason::InvalidValue);
+        let other_effect = PRESS_OTHER_EFFECTS
+            .iter()
+            .copied()
+            .chain([read_list_member()])
+            .any(|effect| declares(operation, effect));
+        let press = operation
+            .get("click")
+            .and_then(|click| click.get("kind"))
+            .and_then(Value::as_str)
+            .is_some_and(|kind| PRESS_CLICK_KINDS.contains(&kind));
+        if other_effect || !press || !stays_on_its_page(operation) {
+            return Err(invalid(&presses_pointer));
+        }
+        if operation.get("retryable") == Some(&Value::Bool(true)) {
+            return Err(invalid(&child(pointer, "retryable")));
+        }
+        let most = u64::from(actingcommand_contract::MAX_DESIGNATED_EFFECT_REPEATS);
+        let in_range = |count: u64| (1..=most).contains(&count);
+        if !value.is_object() {
+            self.unsigned(value, &presses_pointer)?;
+            if !value.as_u64().is_some_and(in_range) {
+                return Err(invalid(&presses_pointer));
+            }
+            return Ok(());
+        }
+        // Workflow #506 S4: the third form, `{"maximum": true}`, alone.
+        if let Some(maximum) = value.get(PRESSES_MAXIMUM_MEMBER) {
+            self.object(value, &presses_pointer, &[PRESSES_MAXIMUM_MEMBER])?;
+            let maximum_pointer = child(&presses_pointer, PRESSES_MAXIMUM_MEMBER);
+            self.boolean(maximum, &maximum_pointer)?;
+            if maximum.as_bool() != Some(true) {
+                return Err(invalid(&maximum_pointer));
+            }
+            return Ok(());
+        }
+        let parameter = self.object(value, &presses_pointer, PRESSES_PARAMETER_MEMBERS)?;
+        let fact_pointer = child(&presses_pointer, "fact_key");
+        let fact_key = self.required(parameter, &presses_pointer, "fact_key")?;
+        self.string(fact_key, &fact_pointer)?;
+        // Fix round 1 (the coordinator's ruling): the keys a page graph's fact cap takes, by the
+        // one definition of that check (`session.dispatch.schedule.run_cap` among them).
+        if !fact_key
+            .as_str()
+            .is_some_and(|key| actingcommand_contract::validate_fact_cap_key(key).is_ok())
+        {
+            return Err(invalid(&fact_pointer));
+        }
+        if let Some(minus) = parameter.get("minus").filter(|value| !value.is_null()) {
+            let minus_pointer = child(&presses_pointer, "minus");
+            self.unsigned(minus, &minus_pointer)?;
+            if !minus.as_u64().is_some_and(in_range) {
+                return Err(invalid(&minus_pointer));
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #477 LR-1 fix round 1 (`contracts/linear-steps.md`, "Pressing on one page"; the
+    /// coordinator's ruling on the review of the slice): a press step's presses add to the number
+    /// its page shows when the step begins, so the run opens that page itself before it presses: a
+    /// step that declares `presses` stands after a step of the same task, `operations` at
+    /// `pointer`, that leads into its page from another page (its declared destination, `to` or
+    /// `expect_after.page_id`, that page and its `from` another, as written); never first. A page
+    /// left open by an earlier run is then never pressed on again. `InvalidValue` at the member
+    /// otherwise.
+    fn presses_entered(&self, operations: &[Value], pointer: &str) -> CliOutcome<()> {
+        for (index, operation) in operations.iter().enumerate() {
+            let Some(page) = operation
+                .as_object()
+                .filter(|object| declares(object, PRESSES_MEMBER))
+                .and_then(|object| object.get("from"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let entered = operations[..index]
+                .iter()
+                .filter_map(Value::as_object)
+                .any(|earlier| {
+                    earlier.get("from").and_then(Value::as_str) != Some(page)
+                        && declared_destinations(earlier).any(|declared| names_page(declared, page))
+                });
+            if !entered {
+                return Err(self.error(
+                    &child(&child(pointer, &index.to_string()), PRESSES_MEMBER),
+                    ResourceDeclarationReason::InvalidValue,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key step's `key`, `{"key":
+    /// "<word>"}`, the word a string, nothing else. Runtime admission holds the word to the
+    /// vocabulary (`reason=key_unknown`), so a word it does not know is no shape error here.
+    fn key_effect(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        let object = self.object(value, pointer, &["key"])?;
+        self.string(
+            self.required(object, pointer, "key")?,
+            &child(pointer, "key"),
+        )
     }
 
     /// #411 B36/B19 (A35-S3): a wait step's `wait`, task schema `0.9` only (`UnconsumedField`
@@ -1028,6 +1267,98 @@ impl Declaration<'_> {
         }
     }
 
+    /// Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): a task's `loop` at
+    /// `pointer`, task schema `0.9` only (`UnconsumedField` before it): an object of `first` and
+    /// `last` (strings, the ids of operations), `rounds` (`{"at_most": <1 to 1000>}`), `round_ms`
+    /// (a whole number from 1) and the optional `continue`, of the form of an operation's `when`
+    /// ([`Self::when`]); `UnknownField`, `MissingField` and `InvalidType` at their members, a
+    /// number out of its range `InvalidValue` at it. Runtime admission holds the mode, the ids, the
+    /// pages, the steps and the bounds. Workflow #506 S2: and the optional `reads`, an array of 1
+    /// to [`MAX_LOOP_READS`] strings, the ids of reading marks (`InvalidType` at an entry that is no
+    /// string or at a member that is no array, `InvalidValue` at an array of no entry or of more);
+    /// runtime admission holds that each names a reading mark of the loop page, once.
+    fn task_loop(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        if self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        let invalid = |at: &str| self.error(at, ResourceDeclarationReason::InvalidValue);
+        let object = self.object(value, pointer, LOOP_MEMBERS)?;
+        for field in ["first", "last"] {
+            self.string(
+                self.required(object, pointer, field)?,
+                &child(pointer, field),
+            )?;
+        }
+        let rounds_pointer = child(pointer, "rounds");
+        let rounds = self.object(
+            self.required(object, pointer, "rounds")?,
+            &rounds_pointer,
+            &["at_most"],
+        )?;
+        let at_most_pointer = child(&rounds_pointer, "at_most");
+        let at_most = self.required(rounds, &rounds_pointer, "at_most")?;
+        self.unsigned(at_most, &at_most_pointer)?;
+        // The most rounds, the most repeats a step or an effect set may make.
+        let most = u64::from(actingcommand_contract::MAX_DESIGNATED_EFFECT_REPEATS);
+        if !at_most
+            .as_u64()
+            .is_some_and(|count| (1..=most).contains(&count))
+        {
+            return Err(invalid(&at_most_pointer));
+        }
+        let round_ms_pointer = child(pointer, "round_ms");
+        let round_ms = self.required(object, pointer, "round_ms")?;
+        self.unsigned(round_ms, &round_ms_pointer)?;
+        if round_ms.as_u64() == Some(0) {
+            return Err(invalid(&round_ms_pointer));
+        }
+        if let Some(condition) = object.get("continue").filter(|value| !value.is_null()) {
+            self.when(condition, &child(pointer, "continue"))?;
+        }
+        if let Some(reads) = object.get("reads").filter(|value| !value.is_null()) {
+            let reads_pointer = child(pointer, "reads");
+            self.strings(reads, &reads_pointer)?;
+            if !(1..=MAX_LOOP_READS).contains(&self.array(reads, &reads_pointer)?.len()) {
+                return Err(invalid(&reads_pointer));
+            }
+        }
+        Ok(())
+    }
+
+    /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): a task's `again` at `pointer`,
+    /// task schema `0.9` only (`UnconsumedField` before it): an object of `first` and `last`
+    /// (strings, the ids of operations), `at_most` (a whole number from 2 to 10) and `settle_ms`
+    /// (a whole number from 0 to 60000), each required; `UnknownField`, `MissingField` and
+    /// `InvalidType` at their members, a number out of its range `InvalidValue` at it. Runtime
+    /// admission holds the mode, the ids, the pages, the steps and the step bound.
+    fn task_again(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        if self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        let object = self.object(value, pointer, AGAIN_MEMBERS)?;
+        for field in ["first", "last"] {
+            self.string(
+                self.required(object, pointer, field)?,
+                &child(pointer, field),
+            )?;
+        }
+        for (field, range) in [
+            ("at_most", AGAIN_ROUNDS),
+            ("settle_ms", 0..=MAX_AGAIN_SETTLE_MS),
+        ] {
+            let field_pointer = child(pointer, field);
+            let number = self.required(object, pointer, field)?;
+            self.unsigned(number, &field_pointer)?;
+            if !number
+                .as_u64()
+                .is_some_and(|number| range.contains(&number))
+            {
+                return Err(self.error(&field_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        Ok(())
+    }
+
     /// Workflow #390 EXEC-1: an operation's `on_guard_refused`, task schema `0.9` only
     /// (`UnconsumedField` before it): the string `next_candidate`, or (#411 B22) its keyed form
     /// `{"outcome_key": "<key>", "failed"?: "<target>"}`, nothing else. Runtime admission checks
@@ -1103,7 +1434,7 @@ impl Declaration<'_> {
     /// declares its `guard` and its `expect_after`, and is never an unguarded trusted
     /// coordinate. Whether the layout and the policy fit the task is checked with the policy
     /// document (`select_policy`). It may also declare `scan`, `on_empty`, (Workflow #411 B4)
-    /// `confirm` and (Workflow #404 FS-3) `track_px`.
+    /// `confirm`, (Workflow #404 FS-3) `track_px` and (Workflow #482 K1-S1) `others`.
     fn select_step(
         &self,
         operation: &Map<String, Value>,
@@ -1121,6 +1452,7 @@ impl Declaration<'_> {
                 "on_empty",
                 "confirm",
                 "track_px",
+                READ_LIST_OTHERS,
             ],
         )?;
         let layout_pointer = child(&select_pointer, "layout_id");
@@ -1157,6 +1489,8 @@ impl Declaration<'_> {
         }
         // Workflow #308 SEL-L4b (S0 §2.1): a scan holds its members, every one required but
         // `early_stop`; Runtime admission reads their values and runs the static checks.
+        // Workflow #463 K-c (package revision 18): `end` may be left out beside `early_stop`, and
+        // such a scan never covers its list, so it takes no `on_empty`.
         if let Some(scan) = select.get("scan").filter(|value| !value.is_null()) {
             let scan_pointer = child(&select_pointer, "scan");
             let scan = self.object(scan, &scan_pointer, SCAN_MEMBERS)?;
@@ -1164,18 +1498,42 @@ impl Declaration<'_> {
                 .iter()
                 .filter(|member| **member != "early_stop")
             {
-                self.required(scan, &scan_pointer, member)?;
+                if *member == "end" {
+                    self.scan_end(select, scan, &select_pointer)?;
+                } else {
+                    self.required(scan, &scan_pointer, member)?;
+                }
             }
+            self.scan_end_stationary(scan, &scan_pointer)?;
         }
         // Workflow #308 SEL-L4b (S0 §1.4): `{outcome_key}`, a string; Runtime admission checks
         // the mode, the scheduling outcome and the route's terminal.
         if let Some(on_empty) = select.get("on_empty").filter(|value| !value.is_null()) {
             let on_empty_pointer = child(&select_pointer, "on_empty");
-            let on_empty = self.object(on_empty, &on_empty_pointer, &["outcome_key"])?;
-            self.string(
-                self.required(on_empty, &on_empty_pointer, "outcome_key")?,
-                &child(&on_empty_pointer, "outcome_key"),
+            let on_empty = self.object(
+                on_empty,
+                &on_empty_pointer,
+                &["outcome_key", ON_EMPTY_PASSED_OVER_KEY],
             )?;
+            let outcome_key = self.required(on_empty, &on_empty_pointer, "outcome_key")?;
+            self.string(outcome_key, &child(&on_empty_pointer, "outcome_key"))?;
+            // Workflow #482 K1-S2 (package revision 39): `passed_over_key`, when declared (a
+            // `null` is an absent one), a string beside `others` (a step that passes over nothing
+            // never ends there) and another than `outcome_key` (the two ends are told apart by
+            // it); Runtime admission checks its route's terminal among the `uncertain` mappings.
+            if let Some(passed_over_key) = on_empty
+                .get(ON_EMPTY_PASSED_OVER_KEY)
+                .filter(|value| !value.is_null())
+            {
+                let passed_over_pointer = child(&on_empty_pointer, ON_EMPTY_PASSED_OVER_KEY);
+                self.string(passed_over_key, &passed_over_pointer)?;
+                if !declares(select, READ_LIST_OTHERS) || passed_over_key == outcome_key {
+                    return Err(self.error(
+                        &passed_over_pointer,
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
+            }
         }
         // Workflow #411 B4 (b-plan §2.4; package revision 6): how a single-frame select
         // confirms, `candidate_set` (the default) or `decision`; Runtime admission refuses
@@ -1196,6 +1554,48 @@ impl Declaration<'_> {
         if let Some(track_px) = select.get("track_px").filter(|value| !value.is_null()) {
             self.unsigned(track_px, &child(&select_pointer, "track_px"))?;
         }
+        // Workflow #482 K1-S1 (package revision 38): `others`, when declared (a `null` is an absent
+        // one), is the word `pass_over`, as a list reading's is; Runtime admission checks the
+        // step it stands on.
+        if declares(select, READ_LIST_OTHERS) {
+            let others_pointer = child(&select_pointer, READ_LIST_OTHERS);
+            let others = &select[READ_LIST_OTHERS];
+            self.string(others, &others_pointer)?;
+            if others.as_str() != Some(READ_LIST_PASS_OVER) {
+                return Err(self.error(&others_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #463 K-c (`contracts/selection-graph.md`, "Declaration"; package revision 18): a
+    /// select step's `scan` declares `end` unless it declares `early_stop`, the scan of a select
+    /// that scrolls straight to the item it wants and never reaches the list's end. Without either
+    /// the scan could only fail: `MissingField` at `scan/end`, where a missing `end` was always
+    /// refused. A scan without `end` never covers its list, so `on_empty` beside it could never
+    /// take effect: `InvalidValue` at `select/on_empty`. A `null` member is an absent one, as the
+    /// Runtime reads it. A list reading's scan keeps requiring `end` ([`Self::read_list_step`]).
+    fn scan_end(
+        &self,
+        select: &Map<String, Value>,
+        scan: &Map<String, Value>,
+        select_pointer: &str,
+    ) -> CliOutcome<()> {
+        if declares(scan, "end") {
+            return Ok(());
+        }
+        if !declares(scan, "early_stop") {
+            return Err(self.error(
+                &child(&child(select_pointer, "scan"), "end"),
+                ResourceDeclarationReason::MissingField,
+            ));
+        }
+        if declares(select, "on_empty") {
+            return Err(self.error(
+                &child(select_pointer, "on_empty"),
+                ResourceDeclarationReason::InvalidValue,
+            ));
+        }
         Ok(())
     }
 
@@ -1204,7 +1604,9 @@ impl Declaration<'_> {
     /// the step's only effect (`InvalidValue` at `read_list` beside another). The step declares
     /// its `guard`, is never retried and takes none of [`READ_LIST_REFUSED_MEMBERS`] (that it
     /// stays on its page is [`Self::list_readings`]', which knows the task's game). Its
-    /// `read_list` holds exactly [`READ_LIST_MEMBERS`]: a
+    /// `read_list` holds every one of [`READ_LIST_MEMBERS`] and may hold [`READ_LIST_OTHERS`],
+    /// (Workflow #482 K1-L) [`READ_LIST_PASSED_OVER_FACT_KEY`] beside it and (Workflow #482 6b)
+    /// [`READ_LIST_ON_UNRESOLVED`]: a
     /// candidate layout id, a key feature, a key column and 0..=63 distinct columns that are
     /// tokens, a `fact_key` under `inventory.list.`, a `valid_for_ms` of a fact's lifetime and a
     /// scan with every member but `early_stop`, which is refused. The task-level rules and the
@@ -1245,7 +1647,7 @@ impl Declaration<'_> {
                 ResourceDeclarationReason::MissingField,
             ));
         }
-        let read = self.object(value, &read_pointer, READ_LIST_MEMBERS)?;
+        let read = self.object(value, &read_pointer, READ_LIST_DECLARED)?;
         for member in READ_LIST_MEMBERS {
             self.required(read, &read_pointer, member)?;
         }
@@ -1310,6 +1712,34 @@ impl Declaration<'_> {
                 ResourceDeclarationReason::InvalidValue,
             ));
         }
+        // Workflow #503 LIST-A: `others`, when declared (a `null` is an absent one), is the word
+        // `pass_over`.
+        if declares(read, READ_LIST_OTHERS) {
+            let others_pointer = member_pointer(READ_LIST_OTHERS);
+            let others = &read[READ_LIST_OTHERS];
+            self.string(others, &others_pointer)?;
+            if others.as_str() != Some(READ_LIST_PASS_OVER) {
+                return Err(self.error(&others_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        // Workflow #482 K1-L: `passed_over_fact_key`, when declared (a `null` is an absent one), is
+        // a key of a mark's key rule (never under `inventory.list.`), beside `others: pass_over`;
+        // that it is unique among the task's keys is [`Self::list_readings`]'.
+        if declares(read, READ_LIST_PASSED_OVER_FACT_KEY) {
+            let key_pointer = member_pointer(READ_LIST_PASSED_OVER_FACT_KEY);
+            let key = &read[READ_LIST_PASSED_OVER_FACT_KEY];
+            self.string(key, &key_pointer)?;
+            if !declares(read, READ_LIST_OTHERS)
+                || !actingcommand_contract::list_reading_passed_over_fact_key_valid(
+                    key.as_str().unwrap_or_default(),
+                )
+            {
+                return Err(self.error(&key_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        // Workflow #482 6b: `on_unresolved`, when declared (a `null` is an absent one), is the
+        // word `fail`, or (READ-LOUD) `warn`.
+        self.on_unresolved(read, &read_pointer)?;
         // Every position is read: the scan declares every member of a select step's but
         // `early_stop`; Runtime admission reads their values and runs a select step's static
         // checks.
@@ -1329,17 +1759,70 @@ impl Declaration<'_> {
             .iter()
             .filter(|member| **member != "early_stop")
         {
+            // Workflow #463 K-c fix round 1: a `null` `end` is a missing one, as a select's is.
+            if *member == "end" && !declares(scan, member) {
+                return Err(self.error(
+                    &child(&scan_pointer, member),
+                    ResourceDeclarationReason::MissingField,
+                ));
+            }
             self.required(scan, &scan_pointer, member)?;
         }
-        Ok(())
+        self.scan_end_stationary(scan, &scan_pointer)
+    }
+
+    /// Workflow #482 6b and READ-LOUD (`contracts/resource-readings.md`, "A list that must be read
+    /// whole"): the `on_unresolved` of a `read_list` object or (READ-LOUD, `package` revision 46)
+    /// of a field list, `object`, at `pointer`: when declared (a `null` is an absent one), the word
+    /// `fail` or `warn`; another word is `InvalidValue` and another type `InvalidType`, at
+    /// `<pointer>/on_unresolved`.
+    fn on_unresolved(&self, object: &Map<String, Value>, pointer: &str) -> CliOutcome<()> {
+        if !declares(object, READ_LIST_ON_UNRESOLVED) {
+            return Ok(());
+        }
+        let member_pointer = child(pointer, READ_LIST_ON_UNRESOLVED);
+        let word = &object[READ_LIST_ON_UNRESOLVED];
+        self.string(word, &member_pointer)?;
+        if word
+            .as_str()
+            .is_some_and(|word| word == READ_LIST_FAIL || word == READ_LIST_WARN)
+        {
+            Ok(())
+        } else {
+            Err(self.error(&member_pointer, ResourceDeclarationReason::InvalidValue))
+        }
+    }
+
+    /// Workflow #503 LIST-C (`contracts/selection-graph.md`, "Declaration"; `package` revision 30):
+    /// a scan's `end` object, of a select step or of a list reading, that writes
+    /// [`SCAN_END_STATIONARY`] writes it `true`, as a layout pool's entry writes `other`: `false` is
+    /// `InvalidValue` and any other value `InvalidType`, at `…/scan/end/require_stationary`. The
+    /// rest of `end` is admission's, as before: its reader refuses any other member.
+    fn scan_end_stationary(&self, scan: &Map<String, Value>, scan_pointer: &str) -> CliOutcome<()> {
+        let Some(member) = scan
+            .get("end")
+            .and_then(Value::as_object)
+            .and_then(|end| end.get(SCAN_END_STATIONARY))
+        else {
+            return Ok(());
+        };
+        let pointer = child(&child(scan_pointer, "end"), SCAN_END_STATIONARY);
+        match member {
+            Value::Bool(true) => Ok(()),
+            Value::Bool(false) => {
+                Err(self.error(&pointer, ResourceDeclarationReason::InvalidValue))
+            }
+            _ => Err(self.error(&pointer, ResourceDeclarationReason::InvalidType)),
+        }
     }
 
     /// Workflow #428 S168-4 (`contracts/resource-readings.md`, "List readings", "Declaration"):
     /// the task-level rules of its `read_list` steps, once each step's structure passed: at most
     /// 16 of them (`InvalidValue` at `/operations` for the 17th), a task that declares
     /// `scheduling_outcome`, each step's `to` its `from` page (`InvalidValue` at `to`), each
-    /// `fact_key` unique among every key the task writes (each mark's keys and each other list),
-    /// and the references in the task's own `candidate_layouts`: a
+    /// `fact_key` (Workflow #482 K1-L: and each `passed_over_fact_key`) unique among every key the
+    /// task writes (each mark's keys and each other list), and the references in the task's own
+    /// `candidate_layouts`: a
     /// `repeated_anchor` layout on the step's `from` page whose `unknown_identity` is `reject`, a
     /// key feature that is one of its `identity` features and the scan's `identity_feature`, and
     /// columns that read other features of it, each at most once, of value `passed`,
@@ -1478,25 +1961,37 @@ impl Declaration<'_> {
             ) {
                 return Err(refuse("fact_key"));
             }
+            // Workflow #482 K1-L: the key a count of positions passed over is written under is one
+            // more key the task writes.
+            if let Some(key) = read
+                .get(READ_LIST_PASSED_OVER_FACT_KEY)
+                .and_then(Value::as_str)
+                && !written.insert(key)
+            {
+                return Err(refuse(READ_LIST_PASSED_OVER_FACT_KEY));
+            }
         }
         Ok(())
     }
 
     /// Workflow #450 FL-1b (`contracts/resource-readings.md`, "Lists from fields",
     /// "Declaration"): the structure of a task's `field_lists`, entry by entry: an array, each
-    /// entry an object of exactly [`FIELD_LIST_MEMBERS`] (`UnknownField` for another member,
-    /// `MissingField` for a missing one), its names strings, its `columns` an array of
-    /// `{column, field}` strings, `minimum_confidence_milli` and `valid_for_ms` unsigned
-    /// (`InvalidValue` for a floor beyond 16 bits), and `start` and `end` objects of
-    /// [`FIELD_LIST_CONDITION_MEMBERS`], each an array of strings. The rules of the values, of the
-    /// whole task and of the references are [`Self::field_list_rules`]'.
+    /// entry an object of [`FIELD_LIST_MEMBERS`] (`UnknownField` for a member
+    /// [`FIELD_LIST_DECLARED`] does not hold, `MissingField` for a missing one), its names strings,
+    /// its `columns` an array of `{column, field}` strings, `minimum_confidence_milli` and
+    /// `valid_for_ms` unsigned (`InvalidValue` for a floor beyond 16 bits), and `start` and `end`
+    /// objects of [`FIELD_LIST_CONDITION_MEMBERS`], each an array of strings. READ-LOUD
+    /// (`package` revision 46): beside them the optional `on_unresolved`, [`Self::on_unresolved`]'s
+    /// word. The rules of the values, of the whole task and of the references are
+    /// [`Self::field_list_rules`]'.
     fn field_lists(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         for (index, entry) in self.array(value, pointer)?.iter().enumerate() {
             let pointer = child(pointer, &index.to_string());
-            let object = self.object(entry, &pointer, FIELD_LIST_MEMBERS)?;
+            let object = self.object(entry, &pointer, FIELD_LIST_DECLARED)?;
             for member in FIELD_LIST_MEMBERS {
                 self.required(object, &pointer, member)?;
             }
+            self.on_unresolved(object, &pointer)?;
             for member in ["id", "group", "key_field", "key_column", "fact_key"] {
                 self.string(&object[member], &child(&pointer, member))?;
             }
@@ -1851,10 +2346,12 @@ impl Declaration<'_> {
     }
 
     /// Workflow #396 REC-8: `candidate_layouts[].shared_ocr` of task schema `0.9`, a
-    /// `fixed_slots` layout's one shared detection read: a `rect` or `full_frame` region, the
-    /// OCR request's `languages`, `timeout_ms`, `model_ref` and `model_sha256`, `blocks` and an
-    /// optional `line_merge`. Its shape is checked here; its values with the derived
-    /// recognition pack (`contracts/selection-graph.md`, section Shared OCR read).
+    /// `fixed_slots` layout's (Workflow #463 SEL-2L: or a `repeated_anchor` layout's) one shared
+    /// detection read: a `rect` or `full_frame` region, the OCR request's `languages`,
+    /// `timeout_ms`, `model_ref` and `model_sha256`, `blocks` and an optional `line_merge`. Its
+    /// shape is checked here; its values with the derived recognition pack
+    /// (`contracts/selection-graph.md`, section Shared OCR read), but for the cover of a
+    /// `repeated_anchor` layout's band, which the layout's check makes here.
     fn shared_ocr(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         if self.schema_before(TaskSchema::V0_9) {
             return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
@@ -1872,6 +2369,8 @@ impl Declaration<'_> {
                 "line_merge",
                 // Workflow #428 CFL-2.
                 "preprocess",
+                // Workflow #463 SEL-GRID G2.
+                "lines",
             ],
         )?;
         self.source_region(
@@ -1879,6 +2378,26 @@ impl Declaration<'_> {
             &child(pointer, "region"),
             false,
         )?;
+        // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned; their values
+        // are the derived recognition pack's (`contracts/selection-graph.md`, "The lines of a name
+        // box"). OCR-BAND: and an optional `band_height`, unsigned when it is written.
+        if let Some(lines) = object.get("lines") {
+            let lines_pointer = child(pointer, "lines");
+            let lines = self.object(
+                lines,
+                &lines_pointer,
+                &["max", "line_height", "band_height"],
+            )?;
+            for field in ["max", "line_height"] {
+                self.unsigned(
+                    self.required(lines, &lines_pointer, field)?,
+                    &child(&lines_pointer, field),
+                )?;
+            }
+            if let Some(band_height) = lines.get("band_height") {
+                self.unsigned(band_height, &child(&lines_pointer, "band_height"))?;
+            }
+        }
         if let Some(preprocess) = object.get("preprocess") {
             self.preprocess(preprocess, &child(pointer, "preprocess"), true)?;
         }
@@ -2645,9 +3164,12 @@ impl Declaration<'_> {
     /// `readable_band` inside the coordinate space; each of its features reads a target at an
     /// offset, except (Workflow #404 FS-2) an `anchor_milli` feature, which only a
     /// `repeated_anchor` layout declares and which names no `target` or `offset`. A field of the
-    /// other kind is unknown. Whether the page is one the task declares, and whether each target
-    /// exists in the derived pack with a kind the feature can read, is checked while the pack is
-    /// derived.
+    /// other kind is unknown. Workflow #463 SEL-2L: a layout of either kind may declare
+    /// `shared_ocr`; a `repeated_anchor` layout's covers its `readable_band`, or the whole frame
+    /// without one (`InvalidValue` at `/candidate_layouts/<i>/shared_ocr/region` otherwise).
+    /// Workflow #503 LIST-D: a layout of either kind may declare `provider_evaluations`, an
+    /// unsigned integer of 17..=64. Whether the page is one the task declares, and whether each target exists in the derived
+    /// pack with a kind the feature can read, is checked while the pack is derived.
     fn candidate_layouts(&self, value: &Value, pointer: &str, frame: [u64; 2]) -> CliOutcome<()> {
         for (index, layout) in self.array(value, pointer)?.iter().enumerate() {
             let pointer = child(pointer, &index.to_string());
@@ -2670,6 +3192,10 @@ impl Declaration<'_> {
                     "unknown_identity",
                     "sample_interval_ms",
                     "shared_ocr",
+                    // Workflow #503 LIST-B.
+                    "identity_templates",
+                    // Workflow #503 LIST-D.
+                    LAYOUT_PROVIDER_EVALUATIONS,
                 ],
             )?;
             let id_pointer = child(&pointer, "id");
@@ -2692,8 +3218,10 @@ impl Declaration<'_> {
                     return Err(self.error(&kind_pointer, ResourceDeclarationReason::InvalidValue));
                 }
             };
+            // Workflow #463 SEL-2L: a `repeated_anchor` layout declares `shared_ocr` too.
+            // Workflow #503 LIST-B: a `repeated_anchor` layout declares `identity_templates`.
             let other_kind: &[&str] = if anchored {
-                &["slots", "shared_ocr"]
+                &["slots"]
             } else {
                 &[
                     "anchor",
@@ -2703,6 +3231,7 @@ impl Declaration<'_> {
                     "instance_rect",
                     "click",
                     "readable_band",
+                    "identity_templates",
                 ]
             };
             if let Some(field) = other_kind.iter().find(|field| object.contains_key(**field)) {
@@ -2713,6 +3242,23 @@ impl Declaration<'_> {
             }
             if let Some(shared) = object.get("shared_ocr") {
                 self.shared_ocr(shared, &child(&pointer, "shared_ocr"))?;
+            }
+            // Workflow #503 LIST-D (`contracts/selection-graph.md`, "Source declaration"): a layout
+            // of either kind may raise the OCR and NN evaluations one projection of it may perform,
+            // as `max_instances` is bounded: an unsigned integer, 17..=64 (it never lowers them).
+            if let Some(declared) = object.get(LAYOUT_PROVIDER_EVALUATIONS) {
+                let declared_pointer = child(&pointer, LAYOUT_PROVIDER_EVALUATIONS);
+                self.unsigned(declared, &declared_pointer)?;
+                let raised = (CANDIDATE_PROJECTION_MAX_PROVIDER_EVALUATIONS as u64 + 1)
+                    ..=CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS as u64;
+                if !declared
+                    .as_u64()
+                    .is_some_and(|evaluations| raised.contains(&evaluations))
+                {
+                    return Err(
+                        self.error(&declared_pointer, ResourceDeclarationReason::InvalidValue)
+                    );
+                }
             }
             let features_pointer = child(&pointer, "features");
             let features = self.array(
@@ -2737,6 +3283,8 @@ impl Declaration<'_> {
                         "integer",
                         "target",
                         "offset",
+                        // Workflow #503 LIST-B.
+                        "region",
                     ],
                 )?;
                 let name_pointer = child(&feature_pointer, "name");
@@ -2764,6 +3312,25 @@ impl Declaration<'_> {
                             self.error(&value_pointer, ResourceDeclarationReason::InvalidValue)
                         );
                     }
+                    if let Some(field) = ["target", "offset", "region"]
+                        .into_iter()
+                        .find(|field| feature.contains_key(*field))
+                    {
+                        return Err(self.error(
+                            &child(&feature_pointer, field),
+                            ResourceDeclarationReason::UnknownField,
+                        ));
+                    }
+                } else if let Some(region) = feature.get("region") {
+                    // Workflow #503 LIST-B: a picture identity of a `repeated_anchor` layout is
+                    // scored in a region relative to its instance, from the layout's pool, and
+                    // reads no target at an offset; a `fixed_slots` feature declares none.
+                    if !anchored {
+                        return Err(self.error(
+                            &child(&feature_pointer, "region"),
+                            ResourceDeclarationReason::UnknownField,
+                        ));
+                    }
                     if let Some(field) = ["target", "offset"]
                         .into_iter()
                         .find(|field| feature.contains_key(*field))
@@ -2773,6 +3340,7 @@ impl Declaration<'_> {
                             ResourceDeclarationReason::UnknownField,
                         ));
                     }
+                    self.relative_rect(region, &child(&feature_pointer, "region"))?;
                 } else if anchored
                     || feature.contains_key("target")
                     || feature.contains_key("offset")
@@ -2825,6 +3393,19 @@ impl Declaration<'_> {
                 if let Some(band) = object.get("readable_band") {
                     self.frame_rect(band, &child(&pointer, "readable_band"), frame)?;
                 }
+                // Workflow #463 SEL-2L: the shared read covers the readable band.
+                if let Some(shared) = object.get("shared_ocr") {
+                    self.shared_read_covers_band(
+                        shared,
+                        object.get("readable_band"),
+                        &child(&child(&pointer, "shared_ocr"), "region"),
+                        frame,
+                    )?;
+                }
+                // Workflow #503 LIST-B: the pools of its picture identity features.
+                if let Some(pools) = object.get("identity_templates") {
+                    self.layout_pools(pools, &child(&pointer, "identity_templates"))?;
+                }
             }
             let slots_pointer = child(&pointer, "slots");
             let slots: &[Value] = if anchored {
@@ -2864,6 +3445,24 @@ impl Declaration<'_> {
                         );
                     }
                     self.string(target, &target_pointer)?;
+                }
+                // Workflow #503 LIST-B: a slot's pool holds the pictures of keys only; an `other`
+                // entry is a `repeated_anchor` layout's. Nothing else of it is checked here.
+                let pools = slot.get("identity_templates").and_then(Value::as_object);
+                for (name, pool) in pools.into_iter().flatten() {
+                    let entries = pool.as_array().map_or(&[][..], Vec::as_slice);
+                    for (index, entry) in entries.iter().enumerate() {
+                        if entry.get("other").is_some() {
+                            let entry_pointer = child(
+                                &child(&child(&slot_pointer, "identity_templates"), name),
+                                &index.to_string(),
+                            );
+                            return Err(self.error(
+                                &child(&entry_pointer, "other"),
+                                ResourceDeclarationReason::UnknownField,
+                            ));
+                        }
+                    }
                 }
             }
             // Workflow #396 REC-8: `shared_ocr` holds a source region, checked above; the
@@ -2915,6 +3514,80 @@ impl Declaration<'_> {
                     consensus.validate(feature.value).map_err(|error| {
                         self.refuse(&pointer, ResourceDeclarationReason::InvalidValue, &error)
                     })?;
+                }
+            }
+            // Workflow #506 S5: each check an integer's `when_seen` names is a `passed` feature of
+            // the same layout declared before the integer, (fix round 1) named once and not one
+            // that reads the integer's own target, refused at the entry's `feature` with why.
+            if let Some((feature_index, entry, why)) = typed.misplaced_seen_feature() {
+                return Err(self.refuse(
+                    &format!(
+                        "{features_pointer}/{feature_index}/integer/when_seen/{entry}/feature"
+                    ),
+                    ResourceDeclarationReason::InvalidValue,
+                    why,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #503 LIST-B (`contracts/selection-graph.md`, "Rules"): a `repeated_anchor`
+    /// layout's `identity_templates`, an object whose every member is an array of entries, each
+    /// an object of `id`, `variant`, `other` and `target_id` at most: `target_id` a string; an
+    /// entry that writes `other` writes it `true` and names no `id` and no `variant`; any other
+    /// names its `id`, a string, and may name a `variant`, a string. Its bounds, its keys and its
+    /// targets are the recognition pack's rules, checked while the pack is derived.
+    fn layout_pools(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        let pools = value
+            .as_object()
+            .ok_or_else(|| self.error(pointer, ResourceDeclarationReason::InvalidType))?;
+        for (name, pool) in pools {
+            let pool_pointer = child(pointer, name);
+            for (index, entry) in self.array(pool, &pool_pointer)?.iter().enumerate() {
+                let entry_pointer = child(&pool_pointer, &index.to_string());
+                let entry = self.object(
+                    entry,
+                    &entry_pointer,
+                    &["id", "variant", "other", "target_id"],
+                )?;
+                self.string(
+                    self.required(entry, &entry_pointer, "target_id")?,
+                    &child(&entry_pointer, "target_id"),
+                )?;
+                match entry.get("other") {
+                    Some(Value::Bool(true)) => {
+                        if let Some(field) = ["id", "variant"]
+                            .into_iter()
+                            .find(|field| entry.contains_key(*field))
+                        {
+                            return Err(self.error(
+                                &child(&entry_pointer, field),
+                                ResourceDeclarationReason::UnknownField,
+                            ));
+                        }
+                    }
+                    Some(Value::Bool(false)) => {
+                        return Err(self.error(
+                            &child(&entry_pointer, "other"),
+                            ResourceDeclarationReason::InvalidValue,
+                        ));
+                    }
+                    Some(_) => {
+                        return Err(self.error(
+                            &child(&entry_pointer, "other"),
+                            ResourceDeclarationReason::InvalidType,
+                        ));
+                    }
+                    None => {
+                        self.string(
+                            self.required(entry, &entry_pointer, "id")?,
+                            &child(&entry_pointer, "id"),
+                        )?;
+                        if let Some(variant) = entry.get("variant") {
+                            self.string(variant, &child(&entry_pointer, "variant"))?;
+                        }
+                    }
                 }
             }
         }
@@ -2989,6 +3662,45 @@ impl Declaration<'_> {
             return Err(self.error(pointer, ResourceDeclarationReason::InvalidValue));
         }
         Ok(())
+    }
+
+    /// Workflow #463 SEL-2L: the `shared_ocr` of a `repeated_anchor` layout, its shape and the
+    /// layout's `band` checked before, covers the band, or the whole `frame` when the layout
+    /// declares none: its region is `full_frame`, or a `rect` that holds the band. Otherwise it
+    /// is `InvalidValue` at the region's `pointer`.
+    fn shared_read_covers_band(
+        &self,
+        shared: &Value,
+        band: Option<&Value>,
+        pointer: &str,
+        frame: [u64; 2],
+    ) -> CliOutcome<()> {
+        let region = &shared["region"];
+        if region.get("mode").and_then(Value::as_str) == Some("full_frame") {
+            return Ok(());
+        }
+        let bounds = |rect: &Value| {
+            let value = |field: &str| rect.get(field).and_then(Value::as_i64).map(i128::from);
+            Some([value("x")?, value("y")?, value("width")?, value("height")?])
+        };
+        let band = match band {
+            Some(band) => bounds(band),
+            None => Some([0, 0, i128::from(frame[0]), i128::from(frame[1])]),
+        };
+        let covers = match (region.get("rect").and_then(bounds), band) {
+            (Some([x, y, width, height]), Some([left, top, band_width, band_height])) => {
+                x <= left
+                    && y <= top
+                    && x + width >= left + band_width
+                    && y + height >= top + band_height
+            }
+            _ => false,
+        };
+        if covers {
+            Ok(())
+        } else {
+            Err(self.error(pointer, ResourceDeclarationReason::InvalidValue))
+        }
     }
 
     /// Workflow #411 B3: `alternatives` of a `color_probes[]` entry or a `color_check`, task
@@ -3158,6 +3870,53 @@ impl Declaration<'_> {
 
 fn child(pointer: &str, field: &str) -> String {
     format!("{pointer}/{}", field.replace('~', "~0").replace('/', "~1"))
+}
+
+/// Workflow #463 K-c: whether `object` declares `member`, present and not `null`.
+fn declares(object: &Map<String, Value>, member: &str) -> bool {
+    object.get(member).is_some_and(|value| !value.is_null())
+}
+
+/// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): whether the operation
+/// `operation` stays on its page: its `from` is a page (not `any`), and it declares where its press
+/// leads, each destination it declares (`to`, `expect_after.page_id`) naming that one page as its
+/// `from` writes it. Runtime admission compares the pages it resolves as well.
+fn stays_on_its_page(operation: &Map<String, Value>) -> bool {
+    let Some(from) = operation
+        .get("from")
+        .and_then(Value::as_str)
+        .filter(|from| *from != ANY_PAGE)
+    else {
+        return false;
+    };
+    let mut destinations = declared_destinations(operation).peekable();
+    destinations.peek().is_some() && destinations.all(|declared| names_page(declared, from))
+}
+
+/// Workflow #477 LR-1: the destinations the operation `operation` declares, its `to` and its
+/// `expect_after.page_id`, those present and not `null`.
+fn declared_destinations(operation: &Map<String, Value>) -> impl Iterator<Item = &Value> {
+    [
+        operation.get("to"),
+        operation
+            .get("expect_after")
+            .and_then(|expectation| expectation.get("page_id")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|value| !value.is_null())
+}
+
+/// Workflow #477 LR-1: whether the page declaration `declared`, a page or a list of pages, names
+/// the one page `page`, as written.
+fn names_page(declared: &Value, page: &str) -> bool {
+    match declared {
+        Value::String(written) => written == page,
+        Value::Array(pages) => {
+            matches!(pages.as_slice(), [Value::String(written)] if written == page)
+        }
+        _ => false,
+    }
 }
 
 /// Workflow #411 B28: the shape the member a declaration refusal names must have, when the
@@ -3893,7 +4652,14 @@ impl Declaration<'_> {
             let mapping = self.object(
                 mapping,
                 &pointer,
-                &["outcome_key", "effect", "terminal_pages", "remedy", "busy"],
+                &[
+                    "outcome_key",
+                    "effect",
+                    "terminal_pages",
+                    "remedy",
+                    "busy",
+                    MAPPING_UNCERTAIN,
+                ],
             )?;
             for field in ["outcome_key", "effect"] {
                 self.string(
@@ -3912,6 +4678,13 @@ impl Declaration<'_> {
             // `remedy`) are the declaration's own check below.
             if let Some(busy) = mapping.get("busy") {
                 self.boolean(busy, &child(&pointer, "busy"))?;
+            }
+            // Workflow #482 K1-S2 (package revision 39): a boolean; its rules (never with `busy`
+            // or `remedy`, overlapping only a mapping of its own kind) are the declaration's own
+            // check below, and Runtime admission ties its key to a select step's
+            // `passed_over_key`.
+            if let Some(uncertain) = mapping.get(MAPPING_UNCERTAIN) {
+                self.boolean(uncertain, &child(&pointer, MAPPING_UNCERTAIN))?;
             }
         }
         let declaration: actingcommand_contract::SchedulingOutcomeDeclaration =
@@ -4008,7 +4781,9 @@ impl Declaration<'_> {
     /// read by the contract crate's one reader ([`actingcommand_contract::parse_package_variables`])
     /// against the capabilities `provides` declares (already checked; none without it), and
     /// refused at the member that breaks a rule as `invalid_value`, its word
-    /// (`variables_invalid`, `variable_name_taken`, `variables_on_irreversible`) in the message.
+    /// (`variables_invalid`, `variable_name_taken`) in the message; Workflow #455 G-SLx: an
+    /// irreversible capability of `provides` refuses nothing since (`variables_on_irreversible`
+    /// until 0.12.77).
     fn variables(&self, value: &Value, provides: Option<&Value>) -> CliOutcome<()> {
         let provides: Vec<actingcommand_contract::ProvidedCapability> = match provides {
             None => Vec::new(),
@@ -4271,7 +5046,8 @@ impl Declaration<'_> {
             "valid_for_ms",
         ];
         // Workflow #390 READ-1: the optional second reading key of a `current_capacity` mark.
-        // Workflow #411 B1: the optional agreement of a mark.
+        // Workflow #411 B1: the optional agreement of a mark. Workflow #506 S5: the checks that
+        // stand for its number.
         let members = [
             "id",
             "fact_key",
@@ -4283,6 +5059,7 @@ impl Declaration<'_> {
             "minimum_confidence_milli",
             "valid_for_ms",
             "agreement",
+            "when_seen",
         ];
         let mut ids = BTreeSet::new();
         let mut fact_keys = BTreeSet::new();
@@ -4384,6 +5161,16 @@ impl Declaration<'_> {
                     self.error(&format!("{}{member}", child(&pointer, "agreement")), reason)
                 );
             }
+            // Workflow #506 S5: the shape of the checks that stand for the mark's number, refused
+            // at the member it names (`when_seen_shape_refusal`); their bounds and values below.
+            if let Some(seen) = object.get("when_seen")
+                && let Some((member, reason)) =
+                    actingcommand_contract::when_seen_shape_refusal(seen, "target_id")
+            {
+                return Err(
+                    self.error(&format!("{}{member}", child(&pointer, "when_seen")), reason)
+                );
+            }
             for field in ["minimum_confidence_milli", "valid_for_ms"] {
                 self.unsigned(&object[field], &child(&pointer, field))?;
             }
@@ -4400,6 +5187,18 @@ impl Declaration<'_> {
                 serde_json::from_value(reading.clone())
                     .map_err(|_| self.error(&pointer, ResourceDeclarationReason::InvalidValue))?;
             if let Err(reason) = declaration.validate() {
+                // Workflow #506 S5: a word or a check that stands for the mark's number, refused
+                // by the mark's own rules (`ResourceReadingDeclaration::refused_member`, which
+                // `validate` runs last, after the range: fix round 1), at the member they name. A
+                // mark that declares neither has none; every rule before it names its field below.
+                if let Some(member) = declaration.refused_member()
+                    && reason == SharedCode::ResourceDeclarationInvalid.code()
+                {
+                    return Err(self.error(
+                        &format!("{pointer}{member}"),
+                        ResourceDeclarationReason::InvalidValue,
+                    ));
+                }
                 let refused = TaskflowCode::ALL
                     .iter()
                     .copied()
@@ -4764,6 +5563,10 @@ impl Declaration<'_> {
                 "candidate_layouts",
                 "target_consensus",
                 "page_rules",
+                // Workflow #506 S1 (package revision 33).
+                "loop",
+                // LINEAR-AGAIN (package revision 45).
+                "again",
             ],
         )?;
         for field in ["schema_version", "task_id", "game"] {
@@ -4869,11 +5672,15 @@ impl Declaration<'_> {
                 "stability_termination" => self.stability(value, &pointer)?,
                 "recovery" if !value.is_null() => self.recovery(value, &pointer)?,
                 "operations" => {
-                    for (index, operation) in self.array(value, &pointer)?.iter().enumerate() {
+                    let operations = self.array(value, &pointer)?;
+                    for (index, operation) in operations.iter().enumerate() {
                         let pointer = child(&pointer, &index.to_string());
                         self.operation(operation, &pointer, canonical)?;
                         self.path_drag_in_frame(operation, &pointer, frame)?;
                     }
+                    // Workflow #477 LR-1 fix round 1: a press step after a step that enters its
+                    // page.
+                    self.presses_entered(operations, &pointer)?;
                 }
                 "anchors" | "verify_templates" | "color_probes" | "ocr_targets" => {
                     for (index, target) in self.array(value, &pointer)?.iter().enumerate() {
@@ -4909,6 +5716,8 @@ impl Declaration<'_> {
                         self.page_rule(rule, &child(&pointer, page))?;
                     }
                 }
+                "loop" if !value.is_null() => self.task_loop(value, &pointer)?,
+                "again" if !value.is_null() => self.task_again(value, &pointer)?,
                 _ => {}
             }
         }
@@ -6009,11 +6818,12 @@ mod tests {
 
     // Workflow #463 V1 (contracts/package-variables.md): the source parser's control gate takes
     // `variables` beside `provides`, read by the contract crate's one reader, with and without a
-    // reversible `provides`; it refuses a rule broken at the member's pointer in `control.json` as
-    // `invalid_value`, the rule's word ending its message: a member a variable does not have and a
-    // default off its step (`variables_invalid`), a name a parameter of `provides` has
-    // (`variable_name_taken`), and any variable on a package that provides an irreversible
-    // capability (`variables_on_irreversible`, at `/variables`). Names are made up.
+    // reversible `provides`, and (Workflow #455 G-SLx, register §1.501, where V1 refused it
+    // `variables_on_irreversible`) beside a `provides` that marks its capability irreversible; it
+    // refuses a rule broken at the member's pointer in `control.json` as `invalid_value`, the
+    // rule's word ending its message: a member a variable does not have and a default off its step
+    // (`variables_invalid`), and a name a parameter of `provides` has (`variable_name_taken`),
+    // whether that capability is irreversible or not. Names are made up.
     #[test]
     fn v1_source_parser_takes_variables_and_refuses_each_at_its_pointer() {
         let control = |provides: Option<Value>, variables: Value| {
@@ -6044,6 +6854,7 @@ mod tests {
         for accepted in [
             control(None, variables.clone()),
             control(Some(provides(false)), variables.clone()),
+            control(Some(provides(true)), variables.clone()),
         ] {
             validate_control_declarations(Path::new("control.json"), &accepted)
                 .unwrap_or_else(|error| panic!("{accepted}: {}", error.message));
@@ -6070,15 +6881,15 @@ mod tests {
             ),
             (
                 "a name a parameter has",
-                control(Some(provides(false)), parameter),
+                control(Some(provides(false)), parameter.clone()),
                 "/variables/1/name",
                 "variable_name_taken",
             ),
             (
-                "a package that provides an irreversible capability",
-                control(Some(provides(true)), variables.clone()),
-                "/variables",
-                "variables_on_irreversible",
+                "a name a parameter of an irreversible capability has",
+                control(Some(provides(true)), parameter),
+                "/variables/1/name",
+                "variable_name_taken",
             ),
         ] {
             let error = validate_control_declarations(Path::new("control.json"), &declaration)
@@ -7022,6 +7833,64 @@ mod tests {
         }
     }
 
+    /// Workflow #482 K1-L (`contracts/resource-readings.md`, "How many were passed over"), the
+    /// declaration gate's rule of the whole task: the key a list reading's count of positions passed
+    /// over is written under is one more key the task writes, so a key a mark writes (its
+    /// `fact_key` or its `capacity_fact_key`) and a key another list's count is written under are
+    /// refused `InvalidValue` at the second one's `passed_over_fact_key`; a key of its own is
+    /// declared. The step's structure (the key beside `others: pass_over`, outside
+    /// `inventory.list.`, of a mark's key rule; `on_unresolved` the word `fail`) is the operation's
+    /// own check, exercised through admission by the execution-kernel test `gate_482_k1l`.
+    #[test]
+    fn k1l_the_gate_refuses_a_count_key_the_task_writes_twice() {
+        const COUNT_KEY: &str = "inventory.example_kind_a_passed_over";
+        let counted = |id: &str, list_key: &str| {
+            let mut step = list_step();
+            step["id"] = serde_json::json!(id);
+            step["read_list"]["fact_key"] = serde_json::json!(list_key);
+            step["read_list"]["others"] = serde_json::json!("pass_over");
+            step["read_list"]["passed_over_fact_key"] = serde_json::json!(COUNT_KEY);
+            step
+        };
+        let file = list_task_file("0.9");
+        file.operation(
+            &counted("read_members", "inventory.list.example_kind_a"),
+            "/operations/0",
+            true,
+        )
+        .expect("the step declares the count's key beside others");
+        let check = |task: &Value| file.list_readings(task.as_object().expect("task"));
+        let mut own = list_task();
+        own["operations"][0] = counted("read_members", "inventory.list.example_kind_a");
+        check(&own).expect("a count key of its own is declared");
+
+        let mark = |member: &str| {
+            let mut mark = serde_json::json!({"id": "k1", "fact_key": "inventory.example_count"});
+            mark[member] = serde_json::json!(COUNT_KEY);
+            mark
+        };
+        let mut twice = own.clone();
+        twice["operations"]
+            .as_array_mut()
+            .expect("operations")
+            .insert(1, counted("read_again", "inventory.list.example_kind_b"));
+        let mut marked = own.clone();
+        marked["resource_readings"] = serde_json::json!([mark("fact_key")]);
+        let mut capacity = own;
+        capacity["resource_readings"] = serde_json::json!([mark("capacity_fact_key")]);
+        for (task, pointer) in [
+            (twice, "/operations/1/read_list/passed_over_fact_key"),
+            (marked, "/operations/0/read_list/passed_over_fact_key"),
+            (capacity, "/operations/0/read_list/passed_over_fact_key"),
+        ] {
+            assert_eq!(
+                refusal_at(check(&task)),
+                (pointer.to_owned(), "invalid_value".to_owned()),
+                "{task}"
+            );
+        }
+    }
+
     /// Workflow #428 S168-4 test 10, the declaration gate's half (admission's half is the
     /// execution-kernel test of the same name; `contracts/resource-readings.md`, "Capacity and
     /// reserved keys"): a mark whose `fact_key`, or a `current_capacity` mark whose
@@ -7388,6 +8257,46 @@ mod tests {
                 .expect_err("the target is refused");
             assert_eq!(error.code, "package_invalid", "{}", error.message);
             assert!(error.message.contains(pointer), "{}", error.message);
+        }
+    }
+
+    /// READ-LOUD (`contracts/resource-readings.md`, "A list that must be read whole"; `package`
+    /// revision 46; the coordinator's test T5), the declaration gate's half for a field list: an
+    /// entry's `on_unresolved` takes the words `fail` and `warn`, and a `null` as an absent member,
+    /// on the source path and on the sealed one; any other word is `InvalidValue` and another type
+    /// `InvalidType`, at `/field_lists/0/on_unresolved`. A `read_list` step's member of the same
+    /// name is the execution-kernel test `gate_482_k1l::k1l_on_unresolved_takes_fail_or_warn`.
+    #[test]
+    fn read_loud_a_field_list_takes_on_unresolved_fail_or_warn_and_no_other_word() {
+        let with = |value: &Value| {
+            let mut task = field_list_task();
+            task["field_lists"][0]["on_unresolved"] = value.clone();
+            task
+        };
+        for value in [
+            serde_json::json!("fail"),
+            serde_json::json!("warn"),
+            Value::Null,
+        ] {
+            field_list_gate(&with(&value))
+                .unwrap_or_else(|error| panic!("{value}: refused: {error:?}"));
+            Declaration {
+                file: Path::new("resources/operations/task/task.json"),
+                schema: Some("0.8"),
+            }
+            .bundle(&with(&value), true)
+            .unwrap_or_else(|error| panic!("{value}: the sealed task is refused: {error:?}"));
+        }
+        for (value, reason) in [
+            (serde_json::json!("skip"), "invalid_value"),
+            (serde_json::json!("Warn"), "invalid_value"),
+            (serde_json::json!(7), "invalid_type"),
+        ] {
+            assert_eq!(
+                refusal_at(field_list_gate(&with(&value))),
+                ("/field_lists/0/on_unresolved".to_owned(), reason.to_owned()),
+                "{value}"
+            );
         }
     }
 }

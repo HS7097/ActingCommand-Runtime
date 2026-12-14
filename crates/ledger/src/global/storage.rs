@@ -6,6 +6,7 @@ use super::history::{HistorySelection, LabRelations};
 use super::index::{IndexPolicy, IndexRows};
 #[cfg(test)]
 use super::projection::EventIndexes;
+use super::projection::LabKeys;
 use super::retention::RetentionIndex;
 use super::{
     CommitStatistics, GlobalLedgerError, GlobalLedgerResult, LedgerAppendObservation,
@@ -237,6 +238,12 @@ pub(super) trait DurableStorage: Send + 'static {
     /// runs besides.
     fn lab_relations(&self, through: u64, seed: &LabRelations) -> GlobalLedgerResult<LabRelations>;
 
+    /// #463 S1-10: whether a committed Lab anchor through `through` names the request or the
+    /// correlation of `keys` (the first two relations of `LAB_RELATIONS`, the anchors
+    /// [`Self::lab_relations`] reads), by the link indexes of that request and that correlation;
+    /// the relation by a run is not looked up.
+    fn lab_anchor_names(&self, keys: &LabKeys, through: u64) -> GlobalLedgerResult<bool>;
+
     /// LN-5 (§3.2 step 3): the latest time of a committed record (#411 A24: the maximum, not
     /// the last record's), through the time index.
     fn latest_timestamp(&self) -> GlobalLedgerResult<Option<u64>>;
@@ -248,6 +255,11 @@ pub(super) trait DurableStorage: Send + 'static {
         &self,
         range: (u64, u64),
     ) -> GlobalLedgerResult<Vec<super::history::ScopeExtent>>;
+
+    /// Workflow #485 START-1 (`contracts/ledger-store.md`, "The runs of a range"): the runs with a
+    /// link row whose sequence lies in `range.0 < sequence <= range.1`, each with its first such
+    /// sequence, in the order of those sequences. Read from the link rows alone: no record is read.
+    fn run_starts(&self, range: (u64, u64)) -> GlobalLedgerResult<Vec<super::LedgerRunStart>>;
 
     /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5 step 1): the `ledger_index` rows
     /// of `role` whose key starts with one of `prefixes`, each with the hash of the ledger row its
@@ -402,6 +414,9 @@ pub(super) struct EventStore<B> {
     /// #422 LN-TUNE, tests: counts the rows the store read and authenticated for history reads.
     #[cfg(test)]
     pub(super) history_rows_read: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// #463 S1-10, tests: counts the writer's reads of every Lab relation.
+    #[cfg(test)]
+    pub(super) lab_relations_reads: Option<Arc<std::sync::atomic::AtomicU64>>,
     pub(super) retention: RetentionIndex,
     pub(super) recovering_retention: bool,
     /// Workflow #383 AO-1: the running Runtime's write-failure state; `None` for an offline
@@ -529,6 +544,8 @@ impl SegmentStore {
             history_scan_rows: config.history_scan_rows,
             #[cfg(test)]
             history_rows_read: config.history_rows_read.clone(),
+            #[cfg(test)]
+            lab_relations_reads: config.lab_relations_reads.clone(),
             retention,
             recovering_retention,
             write_failure: None,
@@ -593,6 +610,8 @@ impl<B: DurableStorage> EventStore<B> {
             history_scan_rows: super::history::DEFAULT_HISTORY_SCAN_ROWS,
             #[cfg(test)]
             history_rows_read: None,
+            #[cfg(test)]
+            lab_relations_reads: None,
             retention: RetentionIndex::default(),
             recovering_retention: false,
             write_failure: None,
@@ -636,6 +655,7 @@ impl<B: DurableStorage> EventStore<B> {
         #[cfg(test)]
         {
             self.history_rows_read = config.history_rows_read.clone();
+            self.lab_relations_reads = config.lab_relations_reads.clone();
         }
         self.write_failure = config.write_failure.clone();
         match self.write_failure.clone() {
@@ -2083,6 +2103,14 @@ impl DurableStorage for SegmentStorage {
         Ok(relations)
     }
 
+    fn lab_anchor_names(&self, keys: &LabKeys, through: u64) -> GlobalLedgerResult<bool> {
+        // #463 S1-10: the request and correlation relations of its indexes (the first anchor of
+        // each id); the run's is left out.
+        Ok(self
+            .indexes
+            .lab_related(&LabKeys { run: None, ..*keys }, through))
+    }
+
     fn latest_timestamp(&self) -> GlobalLedgerResult<Option<u64>> {
         Ok(self
             .events
@@ -2098,6 +2126,25 @@ impl DurableStorage for SegmentStorage {
         Ok(super::history::scope_extents(self.events.iter().filter(
             |event| (from..=through).contains(&event.sequence()),
         )))
+    }
+
+    fn run_starts(
+        &self,
+        (after, through): (u64, u64),
+    ) -> GlobalLedgerResult<Vec<super::LedgerRunStart>> {
+        let mut known = std::collections::BTreeSet::new();
+        Ok(self
+            .events
+            .iter()
+            .filter(|event| event.sequence() > after && event.sequence() <= through)
+            .filter_map(|event| {
+                let run_id = *event.links().run_id()?;
+                known.insert(run_id).then_some(super::LedgerRunStart {
+                    run_id,
+                    first_sequence: event.sequence(),
+                })
+            })
+            .collect())
     }
 
     fn persist(&mut self, event: &PersistedEvent) -> GlobalLedgerResult<Option<u64>> {

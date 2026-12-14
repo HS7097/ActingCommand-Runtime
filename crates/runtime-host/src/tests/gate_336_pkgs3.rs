@@ -22,20 +22,21 @@ const PROCEDURE: &str = "procedure.observe";
 const MAIN_ID: &str = "neutral.main";
 const LAYER_ID: &str = "neutral.layer";
 // The default least time between two measurements of one package.
-const LIFT_INTERVAL_MS: u64 = 60_000;
+pub(super) const LIFT_INTERVAL_MS: u64 = 60_000;
 // The first lift check: an hour after the paused dispatch, when the task is due again.
-const FIRST_CHECK_UNIX_MS: u64 = POLICY_NOW_UNIX_MS + 3_600_000;
+pub(super) const FIRST_CHECK_UNIX_MS: u64 = POLICY_NOW_UNIX_MS + 3_600_000;
 
 // The packages of a pause: the main package the binding locates and a declared layer, which
-// (Workflow #373 NAV-3a) the standard-pack registry under `registry` lists.
-struct Packages {
-    main: PathBuf,
+// (Workflow #373 NAV-3a) the standard-pack registry under `registry` lists. PAUSE-LOUD's T5
+// (`gate_pause_loud`) lifts a pause on them too.
+pub(super) struct Packages {
+    pub(super) main: PathBuf,
     layer: PathBuf,
     registry: PathBuf,
 }
 
 impl Packages {
-    fn new(root: &TempDir) -> Self {
+    pub(super) fn new(root: &TempDir) -> Self {
         let mut registry = StandardRoot::new(root.path());
         let layer = registry.list(LAYER_ID);
         registry.write_bundle();
@@ -51,7 +52,7 @@ impl Packages {
 
     // Writes the layer's source package directory (another resolution when `changed`) and
     // gives the hash prefix a lift check reads for it now, through the registry.
-    fn write_layer(&self, changed: bool) -> String {
+    pub(super) fn write_layer(&self, changed: bool) -> String {
         exec_i6::write_pack(
             &self.layer,
             &I6Pack {
@@ -79,7 +80,7 @@ impl Packages {
 
 // Writes an assembled package and gives the first twelve hex digits of its content hash: the
 // SHA-256 of the whole file (M-PKG D3).
-fn write_package(path: &Path, bytes: &[u8]) -> String {
+pub(super) fn write_package(path: &Path, bytes: &[u8]) -> String {
     fs::write(path, bytes).expect("write the package");
     format!("{:x}", Sha256::digest(bytes))
         .chars()
@@ -117,7 +118,7 @@ fn manifest_at(main: &Path) -> ProcedureManifest {
 
 // The host configuration: the binding at the main package and the standard-pack root whose
 // registry lists the layer.
-fn suspension_config(
+pub(super) fn suspension_config(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     packages: &Packages,
@@ -142,7 +143,7 @@ fn start(root: &TempDir, clock: &Arc<ManualRuntimeClock>, packages: &Packages) -
 
 // The failure identity of a main-scope failure whose run went through the main package and
 // the layer, with the hash prefixes (or `x`) its settlement measured.
-fn identity(main_hash: &str, layer_hash: &str) -> String {
+pub(super) fn identity(main_hash: &str, layer_hash: &str) -> String {
     FailureIdentity {
         base: "page_confirmation_failed".to_owned(),
         key: "0".repeat(12),
@@ -161,7 +162,7 @@ fn identity(main_hash: &str, layer_hash: &str) -> String {
 
 // Dispatches the task at POLICY_NOW_UNIX_MS and settles it with a severe failure carrying
 // `failure_identity`, which pauses the pair at once.
-fn pause(host: &RuntimeHost, clock: &Arc<ManualRuntimeClock>, failure_identity: String) {
+pub(super) fn pause(host: &RuntimeHost, clock: &Arc<ManualRuntimeClock>, failure_identity: String) {
     host.activate_policy_catalog(&policy_sources(1))
         .expect("activate the catalog");
     let (_, intent, reasons) = evaluated_policy_dispatch(host, PolicyTrigger::FactsChanged);

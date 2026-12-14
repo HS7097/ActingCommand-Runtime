@@ -48,8 +48,10 @@ AO-3 implements the entry, the revisions and the gate order; AO-6 the start load
   seed, derived invalidation, add or subtract. The store applies an accepted change first; the gate
   G2 then copies it into the capture queue. The acceptance rules stay exactly as above (identical
   records are idempotent, same-millisecond or older observations are refused, a full store refuses
-  without eviction). A refused change keeps the revision, returns to the caller as a request error
-  and produces no `fact.*` record.
+  without eviction; since #503 FACT-R, 0.12.103, a full scope takes a publication's new keys in the
+  room of facts expired for more than seven days, each removed by its own record, "Expiry
+  reclamations", and refuses as before when they do not cover it). A refused change keeps the
+  revision, returns to the caller as a request error and produces no `fact.*` record.
 - **Revision and lineage.** The store has a monotonic `revision` (+1 per accepted change) and a
   `lineage` that is new at every process start, whether the store starts empty or loads tagged
   records. The ledger therefore never holds the same (lineage, revision) twice; the base record
@@ -70,7 +72,8 @@ AO-3 implements the entry, the revisions and the gate order; AO-6 the start load
 - **Start load.** Every key of this store is tagged. At start the store is loaded from the index
   table's `state` rows and the records they point to (ledger-observer.md §11.5), not by replaying
   the ledger; `latest_observed`, tombstones and the input boundary are derived from the same
-  records. Tombstones stay in the store (at most 256). History at a ledger position
+  records. Tombstones stay in the store (at most 256; since Workflow #498, 0.12.76, at most 256 of
+  each scope, "Capacity ledger"). History at a ledger position
   (`at_position`) remains for forensics only.
   - **As built by LN-2** (Workflow #422, register §1.183): the load equals the replay of every
     event in its active records (with their sequence, event id, scope instances and
@@ -96,6 +99,106 @@ record's scope, and the tombstone projection is written in the same transaction.
 (`HostShared::invalidate_adjusted_fact`, under `fact_write_gate`), its replay, the history at a
 ledger position and the state projection's verification apply the rule alike; no invalidation
 of this kind is derived from an event.
+
+## Expiry reclamations (#503 FACT-R, since 0.12.103)
+
+A scope at its bound refused every key it did not hold, and an expired fact stayed active and
+counted until a newer observation of its key or an invalidation replaced it, so a key that is
+written no more (a package unloaded, a key a package's new version renamed, a reading retired)
+held its room for ever ([v012-register.md](v012-register.md) §1.555; the owner's decisions on board
+#503: the protocol's size limits stay, a full scope reclaims facts that expired long ago, and the
+change ships in one release, one way). Since 0.12.103 a publication reclaims that room itself:
+
+- **When.** Only inside a publication, under the fact write gate, after every other check of the
+  publication passed, when its observation brings keys its scope does not hold and the scope's
+  active facts with them would pass its bound ("Capacity ledger"). Never at a start, on a timer, by
+  a reducer, or for an observation that brings no new key.
+- **Which.** The facts stored under exactly that scope whose `expires_at_unix_ms` lies more than
+  seven days (`FACT_RECLAIM_AFTER_EXPIRY_MS`, a contract constant of
+  `crates/actingcommand-contract/src/fact.rs`, not a setting) before the time of the
+  reclamation's warning, except: the observation's own keys; a fact without an expiry; a fact that
+  lists `runtime.failed` in `invalidate_on` (the warning drops it by the ordinary rule, and it
+  counts as freed); the four keys whose writers read an expired record back
+  (`session.pack.schedule`, `session.remedy.choices`, `session.resource_targets`,
+  `session.goal_records`); and every key of the scope that a condition of the active catalog
+  reads: the fact of a `fact`, `record_deadline` or `fact_time_reached` predicate of a task's
+  trigger or feedback stop, with `on_unknown` or without, the fact a `fact` predicate compares
+  with, and the fact a `resource_projection` compares with, in its pool's scope (`CatalogReadFacts`
+  of `crates/runtime-host/src/fact_store.rs`). A task whose package is closed for longer than the
+  margin keeps its key expired, so its probe's unknown period still starts at the expiry and the task is
+  admitted again when it can run; a key renamed or retired is read by no condition any more and is
+  a candidate as before. The host makes that set from the compiled catalog when a catalog becomes
+  active (at the start and at each transition, under the policy's lock) and keeps it beside the
+  catalog; a publication reads it, without the policy's lock and without walking the catalog, only
+  when its plan needs room. Without an active catalog the set is empty. No record carries the set:
+  the decision is in the records, and no reader computes it again. The longest expired first, then
+  the earlier publication (its ledger sequence), then the key: a total order.
+- **How many.** Exactly what the publication needs: the scope's active facts and its new keys less
+  the bound, less the facts the warning drops. When the candidates are fewer, or the warning would
+  drop the fact of one of the observation's own keys, nothing is reclaimed or written, and the
+  publication is refused `fact_store_capacity_exceeded` as before. A scope a build before 0.12.76
+  filled past its bound reclaims what takes it back to its bound with the new keys.
+- **The records, in one hold of the gate.** The plan is made at the publication's time and the
+  check counts the room it frees. Then one Warning `runtime.failed`
+  `fact_store_expired_facts_reclaimed` is drafted under the system links (a trigger under an
+  instance's links would have to lie in each reclaimed fact's scope instances), `instance_id` the
+  alias for an instance's scope, `server` or `game` the scope's id for theirs, `count` the facts the
+  plan reclaims and `limit_count` the scope's bound; nothing is written yet. The plan is made again
+  at the warning's own time: only when it is the same plan, so that every fact of it lies more than
+  the margin before the warning, is anything written; otherwise (the wall clock stepped back
+  between the two) nothing is, and the publication is refused `fact_store_capacity_exceeded` as one
+  whose candidates are too few. The warning is appended; the store follows it and the
+  invalidations it derives by the ordinary rule are written. Then, in the order above, one
+  `fact.invalidated` of the existing shape per fact, with its State tombstone in one transaction:
+  its trigger is the warning (`invalidated_by_event_id`, `invalidated_by_event_type`
+  `runtime.failed`), its `invalidated_at_unix_ms` the fact's own expiry. The store follows each.
+  The daemon's log line of the reclamation follows the invalidations, with the code and how many
+  were written. The publication is checked again, without the room, and appended as before. Its
+  answer is unchanged, and no decision reads the new code.
+- **The third accepted form** of the invalidation rule, beside the trigger rule and the adjustment
+  rule (`is_expiry_reclamation`): the trigger's type is `runtime.failed`, which the fact does not
+  list, the fact has an expiry and `invalidated_at_unix_ms` is that expiry. The live store and its
+  replay (`apply_invalidation`), the history at a ledger position
+  (`HistoricalFactProjection::replay` and `::invalidate`, where it applies where it stands, as an
+  adjustment's) and the state projection's verification (`verify_sources`) accept it. The
+  verification also requires that the expiry lay more than seven days before the trigger, compares
+  that margin instead of the trigger's time with `invalidated_at_unix_ms`, and accepts a published
+  event of any source and actor of the fact store's module (a priority offset or a pack schedule
+  keeps its request's origin); every other rule holds (the fact was published before the trigger,
+  the trigger precedes the invalidation, the trigger's scope, the tombstone).
+- **The same store on every path.** The invalidation's time is the fact's expiry, computed from
+  the fact alone, so a key's "not newer" floor after a reclamation is that expiry on the live
+  store, its replay and the start's tagged load (whose row of the key names the invalidation, so
+  its publication is not loaded for it). A run that read the key before the reclamation and
+  publishes it after is therefore accepted, as a new key; the reclaimed snapshot is refused
+  (`fact_source_snapshot_invalidated`), as any invalidated one.
+- **A failure half way.** Each record stands alone: the warning, then each invalidation with its
+  tombstone, each one transaction. The warning's `count` is the facts the plan reclaims; the facts
+  removed are those whose `fact.invalidated` names the warning. When the publication's
+  `fact.published` is not in the ledger after them, a stop or a failure came between: the facts
+  reclaimed so far stay reclaimed, the others stay active, a start loads exactly that, and the next
+  publication that needs the room plans again (under a warning of its own). A clock that steps
+  between the plan and the warning leaves no partial reclamation: nothing is written (above).
+- **What it replaces.** "Refuse, never evict" kept a live reading from being dropped silently and
+  kept the store a pure function of the ledger, every change one record. It stays for every
+  unexpired fact and every fact without an expiry. Only facts that no condition of the active
+  catalog reads and that every reader already takes as unknown (expired), and has for at least
+  seven days, are reclaimed, and each one is a record.
+- **Known limits.** *A wall clock set far ahead* (more than the margin and a fact's lifetime)
+  reclaims facts that are live in real time; after the clock is corrected, a reading of such a key
+  observed before its old expiry is refused `fact_observation_not_newer` until real time passes
+  that expiry, the same hazard the "not newer" rule already has for facts published while the
+  clock was ahead. *Every key ever reclaimed stays* in the tagged load (its latest record is its
+  invalidation) and in `latest_observed`, as any key invalidated and written no more does, so a
+  start's cost grows with the reclamations ever made. *A key no condition of the active catalog
+  reads but a person still wants* is a candidate once expired for the margin (a priority offset
+  with an expiry, a list reading only a selection reads, a client key with an expiry); of the
+  records a person or an agent sets, the four keys above are never candidates (the goal records
+  and a v3 resource target also have no expiry), and neither is any fact without an expiry.
+- **Builds before it.** A Runtime of 0.12.76 to 0.12.102 decodes the records and loads the same
+  store at its start, but stops at the first reclamation in range wherever it reads history at a
+  position (`fact_invalidation_source_mismatch`); so `ledger` rises to 11, one way
+  ([component-interfaces.md](component-interfaces.md)).
 
 ## Policy instance facts
 
@@ -211,7 +314,8 @@ It reads the instance's active record of scope `instance { instance_id:
   `<generation>` its session generation), or `unchecked` when no recorded open
   caused it (startup before the preparation phase, an invalidation, a failed
   preparation step); `resource_bundle_hash` is the seed digest of the value
-  `false`, and the observation time is the host clock.
+  `false`, and the observation time is the host clock, or later ("The
+  observation time" below).
 - A passing self-check, when the active record is such a `backend_selfcheck:`
   record, republishes the configured seed — the seed's own record (detector,
   snapshot id and digest of the configured value) as a new observation at the
@@ -256,13 +360,32 @@ that fails (its lease was refused, the session close failed) withdraws
 availability with `backend_selfcheck:unchecked`; the next recorded self-check
 decides again.
 
+**The observation time** (#503 ISO-A, Runtime 0.12.102). Every one of the
+Runtime's own `session.instance.available` records (the self-check gate's
+withdrawals and restores, a fence's withdrawal, and the device link's, device
+state's and device system's) is stamped the later of the host clock and one
+millisecond after the latest observation the store holds for the key (its
+active record's, else the key's latest, which an invalidation keeps), read and
+written in one hold of `fact_write_gate`, which every writer of a fact takes, so
+no other write of the key comes between. So two writes in one millisecond (a
+withdrawal and its restore inside one preparation), and a write after a
+wall-clock step back, are taken, one millisecond apart, and never refused
+`fact_observation_not_newer`. Such a record is judged at its own observation,
+which can be ahead of the clock: by a millisecond in one millisecond's writes,
+by what the clock stepped back otherwise; an evaluation sampled before it is
+skipped once (`observed_after_evaluation`) and tried again, as an evaluation
+after a step back already is. A record of the active record's own source
+snapshot is not raised: the store replays or refuses it as before. The store's
+rules and every fact a client publishes (`PublishFact`, `PublishFacts`) are
+unchanged: a client's record at or before the stored one is refused
+`fact_observation_not_newer`, one after the clock `fact_observation_in_future`.
+
 The evaluator is unchanged; it excludes an instance projected
 `available = false`, so the policy does not dispatch to it until the seed value
-returns. A refusal of the publication (for example
-`fact_observation_not_newer` after a wall-clock step back) is returned to the
-open's observation consumer, whose existing failure path poisons the Runtime
-(at startup it fails the start); a fatal refusal marks the Runtime fatal as
-every `publish_fact` does, and an instance the registry does not hold fails
+returns. A refusal of the publication is returned to the open's observation
+consumer, whose existing failure path poisons the Runtime (at startup it fails
+the start); a fatal refusal marks the Runtime fatal as every `publish_fact`
+does, and an instance the registry does not hold fails
 `backend_selfcheck_instance_unregistered` (fatal).
 
 ## Projection into the evaluation
@@ -358,10 +481,18 @@ run-duration samples. It leaves out two more:
 
 1. **Every record under `inventory.list.`**, whatever its rows. A list reading is a selection's
    input, read by a select or judge step through its own snapshot ("List reading facts"), never
-   the scheduler's. No decision changes: no catalog predicate reads such a key, and a record list
-   is unusable to the scheduler's selection document. The evaluation's `facts`, its
-   `fact_snapshot_id` and an intent's instance view (above) no longer hold the lists, so a list's
-   publication no longer makes an evaluated intent `policy_facts_stale`. The catalog compile
+   the scheduler's; its one other reader is the host, from #455 P2 on (0.12.79, register §1.505),
+   for a pool whose observation is of the kind `list_rows` (#455 P1, 0.12.78;
+   [scheduling/README.md](scheduling/README.md), "A pool read from rows of a list"): before each
+   evaluation, under the fact write gate, it reads the pool's instance's list at the evaluation's
+   ledger position and hands the evaluation the number it computes from the rows, the pool's
+   snapshot with the list's observation time, never the list; the list's key is left out for the
+   instance (no fact refresh demand). No decision changes: no catalog predicate reads such a key,
+   and a record list is unusable to the scheduler's selection document. The evaluation's `facts`,
+   its `fact_snapshot_id` and an intent's instance view (above) no longer hold the lists, so a
+   list's publication no longer makes an evaluated intent `policy_facts_stale`; from #455 P2 on a
+   list that a pool reads changes that pool's number, which is in the identity and the view, so its
+   new reading does. The catalog compile
    refuses a catalog that names a key under the prefix to read
    ([scheduling/README.md](scheduling/README.md), "Record lists and the projection"), so no
    predicate meets the gap at evaluation.
@@ -420,7 +551,8 @@ records of the `session.` family.
 
 **Publication.** Offsets travel through `PublishFact` / `PublishFacts` and the
 normal fact rules (one scope and snapshot per observation, idempotent identical
-retries, strictly newer observations, the 256-record store bound). The
+retries, strictly newer observations, the store's bound of the offset's scope: 224 an instance,
+16 a server or a game since Workflow #498, "Capacity ledger"; 256 for the host before it). The
 publisher chooses the lifetime: an absent `expires_at_unix_ms` never expires;
 a present one follows the usual TTL policy validation. On top of the ordinary
 record validation the Runtime refuses, as the non-fatal request error
@@ -540,11 +672,106 @@ replace the stored ones and the stored entries are kept, and a v1 document is re
 
 **Projection.** The key is not excluded from the overlay: an unexpired or expired policy is an
 ordinary overlaid fact, so it reaches `EvaluationFacts.facts`, the combined
-`fact_snapshot_id`, admission staleness and forward projections. It takes one of the 256
-active fact identities per instance. The evaluator scores it as `contracts/resource-targets.md`
+`fact_snapshot_id`, admission staleness and forward projections. It takes one of the instance's
+own active facts (224 an instance since Workflow #498, "Capacity ledger"; one of the host's 256
+before it). The evaluator scores it as `contracts/resource-targets.md`
 ("Evaluation") states; a server- or game-scoped record of the key, which only an ordinary
 publication before RT-S1a could write, is never a policy: it is ignored with the reason
 `resource_target_policy_ignored` on the candidates of every instance it covers.
+
+## Goal records facts
+
+Workflow #455 RR2 (since 0.12.94; [v012-register.md](v012-register.md) §1.537;
+[standard-pack-goals.md](standard-pack-goals.md), "The records entry"). A `records` entry of a
+game root's `goals.json` takes records, each whom to raise (a key of the entry's table in the
+root's `goal-tables.json`) and to where (a position of each of the key's ladders it names). An
+instance's records of all its records entries are one instance fact. Since Workflow #455 RR3
+(0.12.95, §1.538) the host computes from them, before every evaluation, what the recorded
+characters still need, and gives it to the evaluator in memory
+([standard-pack-goal-tables.md](standard-pack-goal-tables.md), "What is computed"); no evaluator
+reads the record itself ("Projection", below).
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `session.goal_records` | `record_list`: one `header` row, then one `record` row for each record | `instance` only |
+
+**Rows**, in this order:
+
+```text
+{row: "header", schema_version: "actingcommand.goal-records.v1", instance}       one header
+{row: "record", entry, key, to, set_unix_ms, channel [, initiator]}               one per record
+```
+
+- `instance` is the fact's instance; `entry` the records entry's name (an entry name's form); `key`
+  a key of its table (1 to 128 bytes without a control character); `to` the record's target in its
+  canonical text: compact JSON, the members of every object in ascending byte order of their
+  names, each position an array of whole numbers, at most 1024 bytes (the fact string bound), for
+  example `{"grade":[2],"mastery":{"1":[1]},"skill":[3]}`. `set_unix_ms` (an integer), `channel`
+  and `initiator` say who set the record and when, written by the Runtime from the request and
+  never from the value, as a v3 `entry` row's are ([resource-targets.md](resource-targets.md),
+  "Storage").
+- At most 128 `record` rows over all the instance's records entries (with the header 129 rows,
+  inside the 256 rows of a record list the scheduler's input takes), 6 or 7 fields a row. An
+  entry's records stand in the order the value gave them; a set of an entry replaces its records
+  where the first of them stood, else adds them after the others; every other record is kept as it
+  is stored, with who set it.
+- The reader is strict: exactly one leading header of this version naming the fact's instance,
+  then rows of exactly their fields and forms, no key twice under one entry; anything else is
+  unreadable, which only a fault of the Runtime writes (a set of a records entry is then refused
+  `goal_value_invalid` with `record_unreadable`; fix round 1: a clear of a records entry the page
+  declares rewrites the record as the header alone, the way out of it,
+  [runtime-interface.md](runtime-interface.md), "Goal request kinds"). It holds the rows to their form only, never to
+  the root in force: a record whose entry, key, column or position the root no longer declares is
+  read back as it is (the computation of needs applies no such record and says why,
+  `goal_records_not_applied`).
+
+The record: `scope` the instance and `key` `session.goal_records`; inline content; observed at
+the Runtime's clock at the request; no expiry and no TTL policy; `confidence_milli` 1000;
+`source_detector` `runtime.goal-records`; `source_snapshot_id`
+`snapshot:goal-records:<sha256 hex of JSON (scope, key, identity, observed_at)>`; `schema_version`
+`fact.v1`; `resource_bundle_hash` the record's identity, the lowercase hex SHA-256 of the JSON
+`[schema_version, instance, [[entry, key, to], …]]` of its records in their order (who set them is
+not part of it); `invalidate_on` empty.
+
+**Formal entry.** Only `EditGoal` writes it ([runtime-interface.md](runtime-interface.md), "Goal
+request kinds"), in one hold of the fact write gate, through `publish_facts` with the request's
+origin on the `fact.published` event, as it writes `session.resource_targets`. An ordinary
+`PublishFact` / `PublishFacts` record of this key is refused before the fact write gate as the
+non-fatal `goal_records_formal_entry_required`. A configured policy input fact or a forward
+projection caller's fact of this key is refused as `goal_records_key_reserved`: configured, it
+fails every authoritative projection. A record the edit composed that does not read back is the
+refusal of that request alone, `goal_records_record_invalid`, nothing appended and nothing
+latched; a record the Runtime cannot encode is that code, fatal.
+
+**Replay and version.** A record whose `resource_bundle_hash` equals the active one's appends
+nothing and answers the active revision, as a resource target policy's does. The record's own
+version is the sequence of the `fact.published` that holds it, `0` without one; the goal page's
+version is the greater of it and the `session.resource_targets` record's
+([resource-targets.md](resource-targets.md), "One value by name").
+
+**Projection.** As `session.resource_targets`, the key is not excluded from the overlay: the
+record is an ordinary overlaid instance fact, so it reaches `EvaluationFacts.facts`, the combined
+`fact_snapshot_id`, the instance's view in admission staleness (`policy_facts_stale`), the
+`FactsChanged` trigger and forward projections, and is loaded at the start as every tagged
+instance record. No policy code reads the record itself: the key names nothing the evaluator
+reads. Since Workflow #455 RR3 (0.12.95) the host reads it from the store with its own reader,
+before every evaluation and at an admission, and the needs it computes from it weigh the
+producers of what the recorded characters lack ([resource-targets.md](resource-targets.md),
+"Needs computed from the records"); their identity is in the instance's decision identities and
+its view. A change of an instance's records between an evaluation and an admission makes that
+instance's evaluated intents `policy_facts_stale` and wakes a cycle, as a change of its resource
+targets does. As for `session.resource_targets`, the catalog compile does not refuse a predicate
+that names the key. An instance without the record projects, hashes and decides exactly as before.
+
+**Where the two keys differ.** The goal records record has no expiry and no withdrawal: its
+version is always its own sequence (`EditGoal`'s, not `ResourceTargetView`'s judgement); it has
+one writer, not two; no evaluator reads it; and a server- or game-scoped record of the key
+cannot be written, so it has no counterpart of `resource_target_policy_ignored`. Its codes are its
+own because those of `session.resource_targets` name that key.
+
+**A fact reader** (`InstanceFactSnapshot`, `InstanceFactView`, the Lab's `facts`) shows the record
+as the instance's fact, its rows as stored: that is how a client reads the records back in this
+release, since the goal page lists no records entry.
 
 ## Resource reading facts
 
@@ -590,7 +817,7 @@ The store accepts or refuses it like any other observation.
   | --- | --- | --- |
   | the record's own check (`FactValue::validate`): every write and publication, a client's publication (`fact_record_invalid`), the host's check of a list before it publishes (`contained_task_resource_reading_rejected`), the decode of a `fact.published` ledger record (`validate_fact_observation`), a snapshot's and a view's check of each record, the client's check of an `InstanceFactSnapshot` answer | the new constant, 1024 | — |
   | an observation (`validate_fact_observation`) | — | `MAX_FACT_RECORDS`, 256 |
-  | `InstanceFactSnapshot::validate`, `InstanceFactView::validate` | — | `MAX_FACT_RECORDS`, 256 |
+  | `InstanceFactSnapshot::validate`, `InstanceFactView::validate` | — | `MAX_FACT_RECORDS`, 256 (since Workflow #498 the store's bounds of an instance, its server and its game add up to it, "Capacity ledger") |
   | the kernel's list reading (`MAX_LIST_READING_ROWS`) | 1024, equal to the new constant | — |
   | the scheduler's input (`observed_fact_value_is_bounded`) and the catalog's predicate value (`maxItems`) | 256, the policy's own (the projection leaves a longer list out, "Projection into the evaluation") | — |
   | a key whose own contract bounds its rows (`session.remedy.choices`, `health.run_duration`) and the runtime fact store, a store of its own (`MAX_RUNTIME_FACT_RECORD_ROWS`, [runtime-fact-store.md](runtime-fact-store.md)) | its own bound, 256 | — |
@@ -619,7 +846,9 @@ The store accepts or refuses it like any other observation.
 - **Projection.** An ordinary instance fact: visible to `InstanceFactSnapshot` and `ac_facts`,
   carried with its rows in the snapshot of a select or judge step whose document declares it,
   and loaded at the start as every tagged instance record. No catalog predicate and no
-  scheduling consumer reads it: record lists stay unusable to the scheduler. Since S168-LB1a
+  scheduling consumer reads it: record lists stay unusable to the scheduler (a pool read from rows
+  of a list, #455 P1, gets a number the host computes from them before each evaluation, from #455
+  P2 on, 0.12.79). Since S168-LB1a
   (0.12.55) the scheduler's projection leaves the prefix out altogether ("Projection into the
   evaluation", "Left out of the projection").
 - **Capacity.** One active fact identity per list per instance, however many rows and however
@@ -698,8 +927,9 @@ the records whose key starts with it.
 
 **The frame bound with long lists (Workflow #428 S168-LB1a, since 0.12.55;
 [v012-register.md](v012-register.md) §1.309; the coordinator's ruling 3 of 11-11, not Alice's
-words).** No paging: the read answers one instance whole in one frame, and keeps its explicit
-refusal past it (`instance_fact_snapshot_too_large_for_frame`). What fits, by the read-only
+words).** A read without the request member `page` answers one instance whole in one frame, and
+keeps its explicit refusal past it (`instance_fact_snapshot_too_large_for_frame`); since Workflow
+#503 FACT-P (0.12.105) the read also answers in pages, below. What fits, by the read-only
 survey's measurement of the serialized records (register §1.309): all of an instance's records
 together hold about 6,000 list rows of the key and 3 short columns (about 5 lists of 1024 rows) or
 about 2,900 of the key and 8 (about 2 such lists), less what its other records take; a row of the
@@ -719,59 +949,205 @@ whose key starts with it, then builds and measures the view, and the answer carr
 `prefix` send it. A request without the member answers and serializes as before, and its
 answer carries no `records_total`. Both are `runtime-client` 7 shapes
 ([component-interfaces.md](component-interfaces.md), the `runtime-client` row 7). `actinglab replay --facts` still needs the answer read
-without a prefix, so an instance over the frame cannot be replayed with its facts until a later
-slice pages the read.
+without a prefix; since FACT-P the answer `facts --instance` prints is read in pages, so it holds
+an instance over the frame too.
 
-## Capacity ledger (Workflow #383 AO-0)
+**Pages (Workflow #503 FACT-P, since 0.12.105, `runtime-client` 16;
+[v012-register.md](v012-register.md) §1.563; [component-interfaces.md](component-interfaces.md),
+the `runtime-client` row 16; the coordinator's rulings, not the owner's words).** The request member
+`page: {after?: {key, scope}}` asks for one page of the view, the records after `key_prefix` kept
+them: those of the view's order (key, then scope: instance, server, game) after the cursor
+`after` (absent: from the first record), up to the record that would make their serialized bytes,
+each with its separator, pass 768 KiB (`MAX_INSTANCE_FACT_PAGE_BYTES`; three quarters of the host's
+frame where that is less, never with the frame of 1 MiB), and at least one record while any remain
+(a record is at most an observation's 512 KiB, so a page fits the frame). The answer then carries
+`page: {view_records, next?}`: how many records the view held when the page was read, and the
+place of the page's last record when records are left after it, the next page's `after`; `next`
+is absent on the last page, and a cursor at or after the view's last record answers no record.
+`records_total` keeps its meaning (the instance's records before the prefix, with a prefix only).
+A page past the frame all the same (one record and the answer's own members) is refused
+`instance_fact_snapshot_too_large_for_frame`, as the whole read is.
 
-The store holds at most 256 active facts for the whole host (`MAX_ACTIVE_FACTS`,
-`crates/runtime-host/src/fact_store.rs`), shared by every instance; a new key on a full store is
-refused (`fact_store_capacity_exceeded`), never evicted. Tombstones have their own bound of 256 and
-do not count. Every slice that adds keys to this store books them here first (LEDG §3.1, AO-0 row).
+- **Keyset, no snapshot.** Each page reads the store as it is when that page is read, under the
+  fact write gate, after the store caught up with the ledger; each record keeps its own
+  `observed_at_unix_ms` and expiry. A record that stays in the store while a reader reads the
+  pages comes exactly once; one changed meanwhile comes as the page that covered its place read it
+  (a change at a place already read is not seen again); one added at a place already read, or
+  removed after its page, is answered as the store was at that page. No record comes twice: the
+  places strictly increase and the view names a place once. **A reader that needs one instant
+  reads without `page`.**
+- **Without the member** the request serializes and is answered byte for byte as before, its
+  refusal included: a client of 15 neither sends nor receives anything new.
+- **A cursor** names an instance fact key and a scope; one of another form is refused at the
+  request's validation (`invalid_fact_key`, `invalid_fact_token`). A cursor is a place, not a
+  version: a record removed or added at it does not refuse it.
+- **The order** (fix round 1) is one comparison, `fact_view_order` of the contract (key, then
+  scope): the store sorts an instance's view and its snapshot by it, and a cursor's `precedes`, by
+  which the host cuts a page and the client checks one, calls it. The host keeps a page's records
+  among the store's own and clones only those it answers.
+- **Readers.** The Lab's `facts` of an instance (CLI and MCP `ac_facts` with scope instance; fix
+  round 1, the coordinator's ruling) reads the view without `page` first, the request of a client
+  of 15: an answer that fits one frame is answered as it is, one instant's view. Only when that read
+  is refused with its own refusal past the frame (`instance_fact_snapshot_too_large_for_frame`)
+  does it read every page and answer the whole view as before, its time the last page's; when the
+  pages disagree (a page's `view_records` or `records_total` differs from the first page's, or a
+  record was observed after the first page was read), the answer carries the warning
+  `instance_facts_view_changed`, which names the read without pages, narrowed by `key_prefix` until
+  it fits, as the way to one instant. `remedy get` and `remedy lift` (CLI, `ac_remedy_get`,
+  `ac_remedy_set` with `lift`) ask the prefix `session.remedy.choices` and keep the key's records,
+  so an instance whose other facts pass the frame is answered; record hold's display read asks its
+  one key already.
+- **An older Runtime** (before 0.12.105) cannot decode the member: it ends the connection. It sees
+  the member only from a reader whose read without pages it has already refused past the frame:
+  every read that fits its frame is answered as before. The page it drops is answered by the
+  read's own refusal, with the drop (`runtime_operation_unsupported` once the same owner answers
+  the reconnect) as its related failure; the reader is never told `runtime_operation_unsupported`
+  on top.
 
-Per instance *i* with game *g* and server *s*; a server- or game-scoped key shared by several
-instances is booked once.
+## Capacity ledger (Workflow #383 AO-0; a bound per scope since Workflow #498 FACT-CAP, 0.12.76)
 
-| Family | Keys | Scope | Rows per instance | Slice | Today's deployment (3 instances, each with its own game and server) |
-|---|---|---|---|---|---|
-| policy instance seeds | `session.instance.available`, `.capabilities`, `.preferred_tasks` | instance | 3 | existing (#313) | 9 |
-| resource target policy | `session.resource_targets` | instance | 1 | existing (#308 RT-S1a) | ≤ 3 |
-| priority offsets | `session.task.<task_id>.priority_offset` | instance, server or game | one per task with an offset set | existing (#308 4a-2) | *O* (usually 0–3) |
-| readings (D2 reality keys) | `resource.*`, `inventory.*` | instance | *R*: the distinct reading keys of the packages bound to the instance | existing (#335 S5b); refreshed by D2 | 44 (6 + 15 + 23: the distinct `fact_key` readings of the three resource repositories at `d41137c0`, `6dd529a1`, `dfb3729`) |
-| pack schedule | `session.pack.schedule` | instance, server, game | ≤ 3 (one per scope used) | SR-11 | ≤ 9 |
-| remedy choices | `session.remedy.choices` | instance or game (never server: "Remedy choice facts" below) | ≤ 2 (one per scope used) | #411 B15 R6 | ≤ 6 |
-| run parameters (overlay) | `session.dispatch.parameter.<name>` | — | 0: an overlay of a run's snapshots, never stored ("Run parameters" below) | #411 B15 R5 | 0 |
-| feature locks | `session.feature.<feature_key>` | instance | *F*: the distinct feature keys the bound packages declare | SR-5a, SR-5b | 0 (no package declares `feature_locks` yet) |
-| instance performance baseline | `health.perf_baseline.<signal>.<backend>` | instance | 2 (two signals × backends in use, usually one) | P-m | 6 |
-| run-duration samples | `health.run_duration` | instance | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 | 3 |
-| application update | `health.application.update_required` | instance | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) | 3 (5 with five instances) |
-| instruction lines (reserved) | `session.instructions` | instance, server, game | ≤ 3 (one per scope used) | GOAL-1 | ≤ 9 |
-| display facts | `display.frame_extent`, `.rotation`, `.orientation`, `.aspect` | instance | 4 for an instance bound to a device ("Display facts" above); 0 otherwise | DA-A (#392) | 12 |
-| selector identities (#308 SEL-L2) | — | — | 0: the business identity domain is package data, not a fact | — | 0 |
-| list readings | `inventory.list.<name>` | instance | *L*: the distinct list keys of the packages bound to the instance, a list reading's or a field list's, one each whatever its rows ("List reading facts" above) | #428 S168-4, #450 FL-1 | 0 (no package declares a list yet) |
+**The bound follows the scopes** (Workflow #498, [v012-register.md](v012-register.md) §1.496; the
+coordinator's ruling on board #498, not the owner's words). Before 0.12.76 the store held at most
+256 active facts for the whole host, one constant shared by every instance. Since then no number is
+shared by the host: the facts stored under exactly one scope are counted against that scope's own
+bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not settings:
 
-- **Today's deployment total**: 9 + 3 + *O* + 44 + 9 + 6 + 0 + 6 + 3 + 3 + 9 + 12 = **104 + *O***
-  (UPD-1's application update row included), well under 256.
-- **Five instances** (two more with unknown packages): 15 + 5 + *O* + *R₄* + *R₅* + 44 + 15 + 10 + 10
-  + 5 + 5 + 15 + 20 = **144 + *O* + *R₄* + *R₅* + *F*** (UPD-1's 5 included), the 20 being the
-  display facts of five instances bound to a device; the reading keys of new packages are the
-  variable that matters.
+| Scope | Its facts are | Bound | Constant |
+|---|---|---|---|
+| one instance (`instance { instance_id }`) | the instance's own facts | 224 | `MAX_INSTANCE_FACTS` |
+| one server (`server { server_id }`) | the server's facts, whatever instances they apply to; written only by clients, under the scope their request names: priority offsets, pack schedules, any key a client publishes (the families below); the Runtime publishes nothing under a server | 16 | `MAX_SERVER_FACTS` |
+| one game (`game { game_id }`) | the game's facts, whatever instances they apply to; written only by clients, as a server's, and remedy choices besides; the Runtime publishes nothing under a game | 16 | `MAX_GAME_FACTS` |
+
+- **Counted once.** A server- or game-scoped fact counts once, against its server's or its game's
+  bound, never against the instances it applies to. The host's bound is what follows: 224 for each
+  instance with facts, and 16 for each server and each game with facts. An instance added brings
+  its own 224 and takes no room from another; an instance at its bound is refused its own new keys
+  only (`fact_store_capacity_exceeded`, a request's refusal, nothing evicted; since 0.12.103 only
+  when its facts expired for more than seven days do not cover them, "Expiry reclamations"), and
+  every other instance's readings go on. A key already active in its scope is always replaced in place.
+- **Why 224 and 16.** The three add up to 256 (`MAX_FACT_RECORDS`,
+  `crates/actingcommand-contract/src/fact.rs`), the records one `InstanceFactSnapshot` (the fact
+  projection of a run and of an admission) and one `InstanceFactView` (the general `facts` read)
+  may hold. An instance's snapshot holds its own facts and those of its server and its game, so
+  with every scope at its bound it holds exactly 256 and stays valid. An instance's own bound of
+  256 or more would let a full instance with any shared fact outgrow its snapshot
+  (`fact_snapshot_invalid`, which halts the Runtime) unless the snapshot's bound moved, which a
+  reader of 0.12.75 checks. So the 256 that bounded a host now bounds what one instance holds, its
+  shared facts included, and its own facts take 224 of it.
+- **What counts.** Active facts. An invalidated fact holds no room (its latest observation time is
+  still kept for "not newer"); an expired one stays active and counts until a newer observation of
+  its key or an invalidation replaces it, or (since #503 FACT-R, 0.12.103) until a publication that
+  needs its scope's room reclaims it, seven days after its expiry at the earliest and never while a
+  condition of the active catalog reads its key ("Expiry reclamations"). Before 0.12.76 a publication's check counted every identity the store had ever
+  seen, never reclaimed.
+- **Where it is checked.** A publication's check (`preview_observation`, `preview_publish`) refuses
+  an observation whose scope's active facts and its keys not yet active there would pass the
+  scope's bound, before the fact write gate appends anything; since 0.12.103 it first counts the
+  room a reclamation planned for the publication frees (`plan_expiry_reclamation`), and refuses as
+  before when there is none ("Expiry reclamations"). The start's load, the replay and the
+  history at a ledger position take what the ledger holds up to 256 facts of one scope, the most
+  one snapshot holds, and stop past it as before (fatal `fact_store_capacity_exceeded`). Every one
+  of these checks compares the count with the bound only for a key the scope does not hold: an
+  observation that brings none is never compared, and an invalidation compares nothing. A store
+  written before 0.12.76 held at most 256 facts in all, so it loads whole, a scope past its new
+  bound included (an instance past 224, a server or a game past 16); such a scope takes no new key
+  until it is under its bound again, while every key it holds is still replaced in place and
+  invalidated.
+- **Tombstones** follow the same rule: at most 256 of each scope in memory
+  (`MAX_RECENT_FACT_TOMBSTONES`), the scope's oldest written one dropped first; the State
+  document's tombstone still refuses a dropped one's snapshot, as before. A scope's pending
+  invalidations never outnumber its active facts, so dropping is never blocked (with one bound for
+  the host, a trigger shared by more than 256 facts would have blocked it,
+  `fact_tombstone_compaction_blocked`).
+- **It says so before it refuses.** An instance whose own active facts reach 80% of its bound
+  (`FACT_CAPACITY_WARNING_FACTS`, 180 of 224) is reported once: one Warning `runtime.failed`
+  `fact_store_capacity_share_reached` under the instance's links (system links alone for an alias
+  no registered instance has), `instance_id` the alias, `count` its own active facts, `limit_count`
+  its bound, also handed to the daemon's log. The publication that reaches the share writes it
+  after its own record; every publication, under the fact write gate and before its check, first
+  writes what is due, so an instance found at or past the share by a start is reported before the
+  store can refuse it anything. None more until its count falls back under the share (an
+  invalidation); its next rise is reported again. The episodes are kept in memory, so a start
+  reports an instance at or past the share once more. Nothing is refused for the warning. A server
+  or a game at its bound is refused without a warning of its own: their facts are written by
+  persons and agents, who get the refusal as their answer.
+- **What a larger store meets.** The scheduler's projection takes up to 16,384 facts
+  (`MAX_EVALUATION_FACTS`), room for about seventy instances at their bounds. The console's project
+  read (`ProjectInterface`) answers every active fact of the host in one response of at most
+  768 KiB and refuses past it (`project_interface_response_too_large`, Denied, as it already did
+  for long lists): at about 600 bytes an ordinary record, some 1,200 records fill it, so a host with
+  many instances near their bounds needs that read paged, a later slice's work. The `facts` read of
+  one instance and a run's snapshot are bounded as above.
+- **Booking.** Every slice that adds keys to this store books them here first (LEDG §3.1, AO-0 row),
+  in its family's row, against the bound of the scope it writes: an instance's rows against 224, a
+  server's or a game's against 16. A slice that would push one instance's booked rows past 224, or
+  one server's or game's past 16, stops and reports instead of merging; the store keeps refusing,
+  not evicting (a reclamation takes only facts expired for more than seven days, each by its own
+  record, and is no room to book against).
+
+**An instance's own facts** (instance *i*, against 224):
+
+| Family | Keys | Rows | Slice |
+|---|---|---|---|
+| policy instance seeds | `session.instance.available`, `.capabilities`, `.preferred_tasks` | 3 | existing (#313) |
+| resource target policy | `session.resource_targets` | 1 | existing (#308 RT-S1a) |
+| goal records | `session.goal_records` | ≤ 1 ("Goal records facts" above) | #455 RR2 |
+| priority offsets | `session.task.<task_id>.priority_offset` | *O_i*: one per task with an offset set on the instance | existing (#308 4a-2) |
+| readings (D2 reality keys) | `resource.*`, `inventory.*` | *R_i*: the distinct reading keys of the packages bound to the instance | existing (#335 S5b); refreshed by D2 |
+| pack schedule | `session.pack.schedule` | ≤ 1 | SR-11 |
+| remedy choices | `session.remedy.choices` | ≤ 1 | #411 B15 R6 |
+| run parameters (overlay) | `session.dispatch.parameter.<name>` | 0: an overlay of a run's snapshots, never stored ("Run parameters" below) | #411 B15 R5 |
+| feature locks | `session.feature.<feature_key>` | *F_i*: the distinct feature keys the bound packages declare | SR-5a, SR-5b |
+| instance performance baseline | `health.perf_baseline.<signal>.<backend>` | 2 (two signals × backends in use, usually one) | P-m |
+| run-duration samples | `health.run_duration` | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 |
+| application update | `health.application.update_required` | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) |
+| person required | `health.application.person_required` | ≤ 1 ("Person required facts" below; not seeded) | #479 PERSON (0.12.116) |
+| maintenance | `health.application.maintenance` | 1 ("Maintenance facts" below; seeded at the start) | MAINT-HOLD (0.12.153) |
+| instruction lines (reserved) | `session.instructions` | ≤ 1 | GOAL-1 |
+| display facts | `display.frame_extent`, `.rotation`, `.orientation`, `.aspect` | 4 for an instance bound to a device ("Display facts" above); 0 otherwise | DA-A (#392) |
+| selector identities (#308 SEL-L2) | — | 0: the business identity domain is package data, not a fact | — |
+| list readings | `inventory.list.<name>` | *L_i*: the distinct list keys of the packages bound to the instance, a list reading's or a field list's, one each whatever its rows ("List reading facts" above) | #428 S168-4, #450 FL-1 |
+| a client's own keys | any key a client publishes under the instance | *C_i* | — |
+
+The fixed rows of an instance bound to a device come to 18 at most (3 + 1 + 1 + 1 + 1 + 2 + 1 + 1 +
+1 + 1 + 1 + 4; Workflow #455 RR2 added the goal records' 1, #479 PERSON the person required's 1 and
+MAINT-HOLD the maintenance count's 1); *O_i* + *R_i* + *F_i* + *L_i* + *C_i* may take the other
+206.
+
+**A server's or a game's facts** (server *s* or game *g*, each against 16):
+
+| Family | Keys | Rows | Slice |
+|---|---|---|---|
+| priority offsets | `session.task.<task_id>.priority_offset` | one per task with an offset set on the server or the game (the default scope of the Lab's `offset`, as of `actingctl task-offset` before Workflow #434 LAB-7, is the game) | existing (#308 4a-2) |
+| pack schedule | `session.pack.schedule` | ≤ 1 each | SR-11 |
+| remedy choices | `session.remedy.choices` | ≤ 1, a game's only (never a server's: "Remedy choice facts" below) | #411 B15 R6 |
+| instruction lines (reserved) | `session.instructions` | ≤ 1 each | GOAL-1 |
+| a client's own keys | any key a client publishes under the server or the game | what it publishes | — |
+
+**The six-instance deployment, an example** (read on 11-21, before 0.12.76; no instance, game or
+account named). Six instances bound to devices held 45, 30, 39, 16, 30 and 45 records each as the
+`facts` read answers them, their server's and game's records counted with each (about 205 in all,
+under the host's bound of 256 then, and filling it within days as packages that read material
+stocks and shops were placed). Under the bounds by scope, the largest holds fewer than 45 own facts
+of its 224 (20%), far under the warning at 180; the host's bound is 6 × 224 = 1,344 own facts plus
+16 for each server and each game in use (with three of each, 1,440). A package placed on one instance moves only that instance's row: its
+readings and lists (*R_i*, *L_i*) are booked against that instance's 224, and every other instance
+keeps its room.
+
 - DA-4's display keys (`display.logical_extent`, `display.safe_area.reported`,
   `display.safe_area.declared`, `display.map`; register §1.25 X10) have no writer on main and are
   not counted; DA-4 books them here when it adds them.
 - **Outside the Runtime**: today's deployment generator publishes one-shot request facts
   (`session.w2.manual_request`, predicates over up to 200 such keys, D2M research B §3.3); each
-  published request holds one active fact until it expires. The task request of MCP-17 (a
-  `run_once` row in `session.instructions`) replaces them; until it does, the deployment must keep
-  the number of live requests small.
-- **List readings** (#428 S168-4): each instance adds its *L*, the lists its bound packages read.
+  published request holds one active fact of its scope until a newer observation or an
+  invalidation replaces it. The task request of MCP-17 (a `run_once` row in `session.instructions`)
+  replaces them; until it does, the deployment must keep the number of live requests small.
+- **List readings** (#428 S168-4): each instance adds its *L_i*, the lists its bound packages read.
   A package that splits one list into several (one per kind of member, as the coordinator's
   answer Q-5 to the 168 design does) costs one identity per list on every instance that runs it,
-  for example 8 lists on one instance: 8. The slice that places the first such package books its
-  *L* in this table. A field list (#450 FL-1) is one more such identity on each instance whose
-  package declares it; the slice that places the first one books it here.
-- A slice that would push the computed total over 256 for the deployed instance count stops and
-  reports instead of merging; the store keeps refusing, not evicting.
+  for example 8 lists on one instance: 8 of that instance's 224. The slice that places the first
+  such package books its *L_i* in this table. A field list (#450 FL-1) is one more such identity on
+  each instance whose package declares it; the slice that places the first one books it here.
 
 ## Pack schedule facts
 
@@ -910,9 +1286,10 @@ the intent as `policy_facts_stale` and a just-closed package is never dispatched
 such record the hashed input is exactly the previous one, so identities do not change.
 
 **Capacity and ledger.** The key takes one active fact identity per scope that uses it (the
-instance, its server, its game), counted in the store's shared capacity of 256 active facts
-(Workflow #383 AO-0 keeps the capacity ledger); when the store is full the write fails as today
-and nothing is evicted. A write is an ordinary `fact.published` event of the publishing request;
+instance, its server, its game), counted against that scope's own bound (since Workflow #498:
+224 an instance, 16 a server or a game; before it the host's shared 256; "Capacity ledger", which
+Workflow #383 AO-0 keeps); when the scope is at its bound the write fails as today and nothing is
+evicted. A write is an ordinary `fact.published` event of the publishing request;
 like every key of this store it is a tagged record that the start loads from the ledger
 (Workflow #383).
 
@@ -1092,7 +1469,8 @@ store, the game's update dialog invokes the store update package automatically; 
 §1.215). Whether the instance's game client waits for its update: a run met the page that
 `interrupts.json` declares with `result: "application_update_required"`
 ([package-reference.md](package-reference.md), "Standard package root"), and no store update
-package's run has succeeded there since.
+package's run, nor (#503 UPD-START, since 0.12.122) a run of the instance's own startup package,
+has succeeded there since.
 
 | Key | Value | Scope |
 | --- | --- | --- |
@@ -1114,6 +1492,19 @@ package's run has succeeded there since.
     declares `store_update`, scheduled or direct (`application_update:run:<run_id>`), after its
     readings are published. A refusal of the store fails the run instead (its terminal carries
     the refusal; the fact stays as it was). A failed store update run writes nothing.
+  - `false` (#503 UPD-START, since 0.12.122), the same way, before the successful terminal of a
+    run of the instance's own startup package while the active record is `true`: the package its
+    configuration registers (`startup_package`,
+    [application-lifecycle.md](application-lifecycle.md)), however the run started (a direct run,
+    a scheduled one, the switch before a run, a ladder rung, an emulator start or restart), after
+    its readings, `application_update:run:<run_id>`.
+    The run's package is the startup package when its path and the registered one resolve to one
+    location (each path resolved by the file system, so two spellings of one file are one, as a
+    client that resolves its path sends it); a copy elsewhere, even byte for byte, is not, and an
+    instance that registers none has no such run. An ordinary start (the record `false`, or none
+    yet) writes nothing. A refusal of the store fails the run as above; a failed run writes
+    nothing. A startup package that succeeds shows that the client starts; written wrongly, the
+    fact turns true again at the next run that meets the update dialog.
   - `false`, at the start, beside the policy instance seeds ("Seeding at startup"), for each
     configured policy instance that has no record of the key (`application_update:seed`), so a
     store update rule's trigger is never Unknown. A record already there (`true` included) is
@@ -1130,7 +1521,10 @@ package's run has succeeded there since.
   publication path of the Runtime, is refused before the fact write gate as the non-fatal request
   error `application_update_key_reserved` (`fact_key`), with nothing appended. To lift the gate by
   hand, run the instance's store update package directly (`ac_run_pack`): its success clears the
-  fact, also when no update was needed.
+  fact, also when no update was needed. For a game without a store update package (#503
+  UPD-START), update the client and run the instance's startup package directly: its success
+  clears the fact, since it shows that the client starts, and a client still out of date meets
+  the dialog again and keeps the fact true.
 - **Lifetime.** The record never expires. A restart (it is an ordinary tagged record, loaded with
   the store), a takeover, and an emulator stop or restart leave it as it is: the client is still
   the old one. A timeline event whose `invalidates_fact_prefixes` covers the key (the key or any
@@ -1144,6 +1538,72 @@ package's run has succeeded there since.
   instance except a store update package's task ([scheduling-blackout.md](scheduling-blackout.md),
   "Order of the deferrals"; [scheduling/README.md](scheduling/README.md), "Application update
   hold").
+
+## Person required facts (#479 PERSON, since 0.12.116)
+
+Whether the instance waits for a person: a run met a page that `interrupts.json` declares with
+`result: "person_required"` ([package-reference.md](package-reference.md)), and no person has
+resumed the instance since.
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `health.application.person_required` | `string`: the page, or the empty text | `instance` only |
+
+- **Writers.** Only the Runtime writes the key, as UPD-1's (purpose `PersonRequired`, origin and
+  actor `runtime`, `source_detector` `runtime.person-required`, confidence 1000, no expiry, no
+  `invalidate_on`; observed at max(now on the Runtime clock, the previous record's observation +
+  1), so a record's observation is when the wait began): the page, before the terminal of any run
+  that such a page ended (`person_required:run:<run_id>`); the empty text, when a person's resume of
+  that one instance says the page is dealt with (fix round 1: `ResumeScheduling.person_dealt_with`,
+  Lab `resume --dealt-with`, `ac_resume` with `dealt_with`; [scheduling-pause.md](scheduling-pause.md),
+  "Resume"), after its pause is lifted and before its reconnect
+  (`person_required:resume:<request_id>`). Such a resume is taken although the instance is not
+  paused, as a fenced instance's is; one that names an instance that waits for no one is refused
+  `person_required_not_waiting`. A resume without the word, a tool's release of its own hold
+  included, writes nothing. No seed, no run's success, no time and no count write it. Fix round 1:
+  the active record is read, the observation taken and the record written in one hold of the fact
+  write gate; a write of the value the active record holds appends nothing, so the same page met
+  again keeps its first time. A refusal of the store fails the run or the resume (Fail Loud).
+- **Reserved key.** A client's publication of the key is refused before the fact write gate,
+  `person_required_key_reserved` (`fact_key`), with nothing appended. Fix round 1: a timeline event
+  that covers it (`health.` included) is not refused and ends no wait: the person's wait reads the
+  fact as recorded, not as a reset leaves a rule's reading.
+- **Beside the fact** (fix round 1): the host keeps the waiting instances in memory, with since
+  when, updated by the fact's only writer under the fact write gate and loaded from the store at
+  the start, so the gates that hold a waiting instance read them without that gate
+  ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals", the person's wait).
+  Nothing of it is persisted apart from the fact.
+- **Lifetime and projection.** As UPD-1's: never expires, a restart, a takeover and an emulator
+  stop leave it as it is; an ordinary evaluation fact, read by the person's wait
+  ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"). `ac_facts` shows the
+  record (the page, its observation, its source) and `ac_schedule` the held candidates' `why`.
+
+## Maintenance facts (MAINT-HOLD, since 0.12.153)
+
+How many runs in a row met a page that `interrupts.json` declares with `result: "maintenance"`
+([package-reference.md](package-reference.md)) on the instance, and when the latest met it.
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `health.application.maintenance` | `integer`: the count, 0 for none | `instance` only |
+
+- **Writers.** Only the Runtime writes the key (purpose `Maintenance`, origin and actor `runtime`,
+  `source_detector` `runtime.maintenance`, confidence 1000, no expiry, no `invalidate_on`;
+  observed at max(now on the Runtime clock, the previous record's observation + 1)): one higher,
+  before the terminal of any run such a page ended (`maintenance:run:<run_id>`), so each such run
+  appends a record and the record's observation is when the latest met the page; 0, before the
+  successful terminal of a run of the instance that the host did not start itself and that is no
+  run of its own startup package, while the count is above 0 (`maintenance:run:<run_id>`); 0 at the
+  start for a configured instance with no record (`maintenance:seed`, observed at 1, as UPD-1's
+  seed). The active record is read and the new one written in one hold of the fact write gate. A
+  refusal of the store fails the run (Fail Loud).
+- **Reserved key.** A client's publication of the key is refused before the fact write gate,
+  `maintenance_key_reserved` (`fact_key`), with nothing appended. The composer refuses a timeline
+  event whose `invalidates_fact_prefixes` covers the key, as it refuses one that covers UPD-1's.
+- **Lifetime and projection.** Never expires; a restart, a takeover and an emulator stop leave it
+  as it is. An ordinary evaluation fact: the maintenance deferral reads its count and observation
+  at each evaluation ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals"),
+  and keeps nothing else. `ac_facts` shows the record and `ac_schedule` the held candidates' `why`.
 
 ## Run parameters (`session.dispatch.`, never stored)
 
@@ -1174,15 +1634,17 @@ Written ahead of its code (B15 R0); slice R5 implements it.
   the record `session.dispatch.schedule.<key>` with its type: `next_occurrence_unix_ms` and
   `window_end_unix_ms` as `timestamp_ms`, `last_in_window` and `last_daily_slot` as `boolean`,
   `daily_remaining` as `integer` (instance scope; confidence 1000; observed at the dispatch's
-  admission; no expiry). A run without a dispatch holds none of them, so a policy that reads one
-  meets an unknown fact and its `on_unknown` decides ([remedies.md](remedies.md), section 4).
+  admission; no expiry); #506 S3 (since 0.12.106): always `spend_bounded` as `boolean`. A run
+  without a dispatch holds none of them, so a policy that reads one meets an unknown fact and its
+  `on_unknown` decides ([remedies.md](remedies.md), section 4).
   SS-6 (since 0.12.31): a policy run whose dispatch carries spend values (a task that reserves a
   pool it consumes, or produces a pool an active goal covers; no opt-in) also holds
   `session.dispatch.schedule.spend_allowance.<i>`, `session.dispatch.schedule.gap_remaining.<j>`
   and `session.dispatch.schedule.run_cap`, each an `integer` with the same members
-  ([remedies.md](remedies.md), section 4, "Spend values"). Workflow #455 G-R2s (since 0.12.60):
-  the run of a task that carries the irreversible mark holds the values of an instance without a
-  target record: no `gap_remaining.<j>`, and a `run_cap` without a goal term
-  ([resource-targets.md](resource-targets.md), "A task that can do something irreversible").
+  ([remedies.md](remedies.md), section 4, "Spend values"). Workflow #455 G-R2s (0.12.60 to
+  0.12.76) gave the run of a task that carried the irreversible mark the values of an instance
+  without a target record; since Workflow #455 G-R2x (0.12.77, register §1.499) such a run holds
+  them as every run does ([resource-targets.md](resource-targets.md), "A task that can do something
+  irreversible").
 - The overlay is never stored: it appends no record, takes no active fact identity (0 rows in the
   capacity ledger) and is not visible to `InstanceFactSnapshot` or `ac_facts`.

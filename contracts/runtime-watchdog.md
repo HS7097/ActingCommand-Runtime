@@ -69,11 +69,7 @@ Two layouts qualify (Workflow #390 WD-1 adds the second in v0.12.1):
 - **A/B installation**: there is a selection, the process's own
   (`process_installation()`), else `install\active.json` read by
   `InstalledProcess::read_active` for a direct run. Its config is the selected
-  generation's. **From R-15c** (Workflow #429; the frozen contract of R-15b,
-  [install-cli.md](install-cli.md), "The A/B layout"): the selection is install selection v2,
-  which names the programs only, and the config of an A/B root is `<root>\actingd.config.json`,
-  read as a single-location root's is; the check of the selection under the shared writer lock
-  compares the bytes of `install\active.json`, and the report names its `selection_id`.
+  generation's.
 - **Single-location root**: there is no selection, and
   `<root>\runtime\BUILD-MANIFEST.json` is a file (the mark of an executable root, as
   for `packs` and `mcp-serve`). Its config is `<root>\actingd.config.json`, read with
@@ -115,9 +111,7 @@ the root's configuration there.
    `%LOCALAPPDATA%\ActingCommand\logs` (the task runs as the same user; actingd's
    fallback log lies there too) modified at or after J's time minus 2 s, the newest
    whose last 64 KiB hold a terminal outcome: the last `OUTCOME actingd:` or
-   `OUTCOME acforward:` line that holds an outcome envelope (Workflow #378 A6a); from R-15c
-   also the fixed entry's `OUTCOME actingcommand-entry:` line
-   ([stable-entry.md](stable-entry.md); acforward's plain `FATAL acforward:` was invisible). A
+   `OUTCOME acforward:` line that holds an outcome envelope (Workflow #378 A6a). A
    terminal outcome whose `install_root` names another installation is not this
    root's; one without `install_root` is every root's. A log without one is passed
    over for the next older log. actingd's last daemon line is its terminal outcome:
@@ -161,19 +155,22 @@ the root's configuration there.
      `adopt` changes only `install\` and is no U (INST-1b-F fix round 1); one that cannot
      be read or names no operation id is `watchdog_installer_unfinished` too, without the
      id: the watchdog never starts a root whose installer state it cannot read.
-     **The pass list** (Workflow #429, frozen by R-15b, built by R-15c; design v4.1 §3.4):
-     the code lists the kinds that are *no* U, `release_stage`, `adopt`, `stop`, `start` and
-     `release_hold`, and every other kind is a U. R-15c adds `prepare` and `clean`, which
-     never touch the active slot, so an interrupted one lets the Runtime start from it;
-     `convert` and `restart` stay off the list and stand aside (a conversion changes program
-     files; between its close and its start the start belongs to `restart`, which `resume`
-     finishes). A kind this build does not know is unreadable and stands aside. The actingd
-     fixed entry's `entry_operation_unfinished` takes the same list
-     ([stable-entry.md](stable-entry.md)).
+     **The pass list**: the code lists the kinds that are *no* U, `release_stage`, `adopt`,
+     `stop`, `start` and `release_hold`, and every other kind is a U. A kind this build does
+     not know is unreadable and stands aside. C3 fix round 1: a `pack_place` whose journal
+     (`install\operations\<id>.json`) says it placed and checked every item and owes only the
+     release of its hold is no U either; a journal that cannot be read or is of any other shape
+     keeps it a U ([install-cli.md](install-cli.md), "A placement's release owed").
    - **P**, processes named `actingcommand-actingd.exe` whose executable path is under
      `<root>\` (case-insensitive), or whose path cannot be read, through a CIM query
      in a hidden Windows PowerShell. The same query reads the last boot time
-     (`Win32_OperatingSystem.LastBootUpTime`) for the gap grace.
+     (`Win32_OperatingSystem.LastBootUpTime`) for the gap grace. #503 HALT-1 (0.12.87): when
+     that query fails or times out (60 s), P is read a second way that uses no WMI, the
+     operating system's process list (`CreateToolhelp32Snapshot`: names and pids, and the image
+     path where a limited query can read it); a process with the daemon's name whose path
+     cannot be read counts as under the root. The second way reads no boot time, so that tick's
+     gap grace opens on the gap alone. P is unknown (`process_probe_failed`) only when both ways
+     fail.
 
 ## Decision
 
@@ -196,13 +193,13 @@ Each decision is one registered code; its category sets the exit (Workflow #378 
 | 6 | J inactive otherwise | `watchdog_formal_close` | 0 | INFO, once per epoch |
 | 7a | W held | `watchdog_installer_busy` | 0 | INFO |
 | 7a′ | selection changed | `watchdog_selection_changed` | 0 | INFO |
-| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or from R-15c any unfinished kind off the pass list (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
-| 7b | P present, under 10 minutes | `watchdog_runtime_process_present` | 0 | INFO |
+| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or any unfinished kind off the pass list (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
+| 7b | P present, under 10 minutes: a process that may be this root's daemon, seen by either way of P | `watchdog_runtime_process_present` | 0 | INFO |
 | 7b′ | P present for 10 minutes or more | `watchdog_runtime_process_without_owner` | 1 | ERROR |
 | 7c | exhaustion recorded | `watchdog_budget_exhausted` or `panic_unrecovered` (see "Budget") | 1 or 2 | ERROR |
 | 7d | task tick inside the gap grace | `watchdog_grace` | 0 | INFO |
-| 7e | 3 starts in the last 30 minutes | as row 7c, recorded | 1 or 2 | ERROR |
-| 7f | otherwise (J active: a crash, a closed window, Task Manager, a reboot) | start: `watchdog_started_runtime` or `watchdog_start_failed` | 0 or 1 | WARN `watchdog_started_runtime` or ERROR `watchdog_start_failed`, every attempt |
+| 7e | 3 starts in the last 30 minutes, each of which spawned a process (see "Budget") | as row 7c, recorded | 1 or 2 | ERROR |
+| 7f | otherwise (J active: a crash, a closed window, Task Manager, a reboot), P read by either way and empty | start: `watchdog_started_runtime` or `watchdog_start_failed` | 0 or 1 | WARN `watchdog_started_runtime` or ERROR `watchdog_start_failed`, every attempt, and every tick whose P is unknown (both ways failed) |
 
 Row 5 precedes row 6 because a stop by a condition also writes `active=false`. A
 refusal before the owner lock was taken leaves J untouched and is still newer than it.
@@ -229,8 +226,16 @@ A held start whose shutdown was accepted ended in `runtime_stopped` too, with
 `install_startup_shut_down` (info, Workflow #378 A7-R) as its link, and actingd exited
 0: a formal close (row 6) that the watchdog never restarts. Since Workflow #434 LAB-6S4a
 (0.12.63) no start is held and a starting Runtime refuses a shutdown request as busy, so
-nothing raises that code any more (retired); a log of 0.12.61 that carries it reads as before. A process probe that fails
-is `watchdog_start_failed` caused by `process_probe_failed`.
+nothing raises that code any more (retired); a log of 0.12.61 that carries it reads as before.
+A process probe whose two ways both fail is `watchdog_start_failed` caused by
+`process_probe_failed` (the first way's failure, with the second's as its `secondary` link), and
+nothing is started: while either way may see a process that is this root's daemon, nothing is
+started beside it. Such a tick leaves no state behind (#503 HALT-1, 0.12.87): the next tick
+decides again from what it reads, and starts the Runtime once P is read empty and nothing else
+forbids it (an installer's hold, row 7a to 7a″; the budget, rows 7c and 7e; the gap grace, row
+7d). Each such tick writes its ERROR line, whatever the last line was: on 11-27 one tick could
+not read P within 60 s and the 73 ticks after it, whose probes failed the same way, wrote
+nothing, as the log-on-change held their repeats back.
 
 ### Upgrade-state close (Workflow #389 U-4; not before v0.12.x)
 
@@ -281,12 +286,25 @@ link (Workflow #378 A6a). `status` answers `watchdog_budget_exhausted` in both c
 `watchdog_fatal_hold` starts nothing, so a fatal terminal outcome never uses the
 budget.
 
+**A start counts only when it spawned a process** (#503 HALT-1, 0.12.87). A start whose method
+failed before any process existed (the fixed entry missing, the start log not created, the
+breakaway refused and WMI failing or timing out, any other failure to launch) writes its ERROR
+`watchdog_start_failed` line with its cause at every tick it happens, leaves no start record, so
+nothing row 7e counts, and the next tick decides again from what it reads. A start whose method
+timed out is not counted either: whether a daemon came of it is what the next tick's P answers,
+either way, and a daemon P sees is not started beside (row 7b). A start that spawned a process
+that then exited or did not answer within the start window counts, as before. On the production
+machine the task's job refuses the breakaway, so its starts go through WMI; while WMI as a whole
+does not answer, which is also what fails P's first way, three starts failing at their timeout
+would otherwise run the budget out and row 7c would hold until a person's formal start.
+
 **Gap grace.** A task tick whose previous task tick ended more than 90 s earlier (one
 and a half tick periods: a logon, a resume), or ended before the current boot (a
 reboot; a scheduled reboot leaves gaps of only about 100-180 s), holds starts for
 300 s, so that a logon starter can start the Runtime itself first: a logon script
 that waits up to 180 s for readiness, acsetup's autostart. The boot time comes from
-the same hidden query as P. The first tick ever has no grace, and a manual `run-once`
+the same hidden query as P (none when P was read the second way, #503 HALT-1: the grace
+then opens on the gap alone). The first tick ever has no grace, and a manual `run-once`
 has none. In grace the watchdog still observes, and a Runtime process under the root
 (row 7b) or an owner lock (row 2) keeps it standing aside after the grace too.
 
@@ -298,10 +316,7 @@ script's command line), working directory `<root>`, stdin NUL, stdout and stderr
 appended to `<root>\watchdog\actingd-<unix_ms>.log` (created before the spawn). The
 child gets no inherited installation selection. For an A/B installation the fixed
 entry reads `install\active.json`, which the shared writer lock keeps equal to the
-selection the tick read, and `--config` names that selection's config; from R-15c (install
-selection v2) `--config` is `<root>\actingd.config.json` and the entry is the Runtime's console
-forwarder ([stable-entry.md](stable-entry.md)), whose result line and exit code the start reads
-as the child's. Paths handed to children are plain (no `\\?\`).
+selection the tick read, and `--config` names that selection's config. Paths handed to children are plain (no `\\?\`).
 
 - **Task tick (`--from-task`)**: CreateProcess with `CREATE_NO_WINDOW |
   CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS`. The
@@ -324,7 +339,8 @@ first is `exited_during_startup` (`log`, and the child's `exit_code` or the `cmd
 left running.
 
 The start record is saved before the spawn, so a crash mid-start still counts. The
-line on success:
+tick keeps it only when the start spawned a process ("Budget": a start that spawned none
+leaves no record). The line on success:
 
 `WARN watchdog_started_runtime generation=<g> method=<breakaway|wmi> owner_epoch=<e> pid=<actingd pid> log=<path> previous_epoch=<J epoch> previous_pid=<J pid> ready_ms=<n>`
 
@@ -456,9 +472,9 @@ Without the product, a registered task fails every minute (the launcher is gone,
 
 | File | Content |
 |---|---|
-| `watchdog.log` | UTF-8 lines `<RFC3339 UTC> <unix_ms> <LEVEL> <code> key=value…`, written on a decision change, a start, an error; a decision line's fields are its outcome's values and one `cause` field per link, then developer fields (Workflow #378 A5). The launcher's own failures and the tick's stderr land here too; a task tick prints no per-tick summary there, and repeats a misconfiguration only when the last structured line is a different one. A quiet day writes nothing. |
-| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms` and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until the start ends, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
-| `actingd-<unix_ms>.log` | stdout and stderr of each start. |
+| `watchdog.log` | UTF-8 lines `<RFC3339 UTC> <unix_ms> <LEVEL> <code> key=value…`, written on a decision change, a start, an error; a decision line's fields are its outcome's values and one `cause` field per link, then developer fields (Workflow #378 A5). The launcher's own failures and the tick's stderr land here too; a task tick prints no per-tick summary there, and repeats a misconfiguration only when the last structured line is a different one; a tick whose process probe failed (`watchdog_start_failed` caused by `process_probe_failed`) writes its line every time (#503 HALT-1). A quiet day writes nothing. |
+| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms` and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until the start ends, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
+| `actingd-<unix_ms>.log` | stdout and stderr of each start; created before the spawn (a start whose method then spawned no process leaves it empty). |
 | `run.lock` | Held exclusively by a tick; a second concurrent tick answers `watchdog_run_in_progress` (exit 0). The manual start (the Lab's `restart`, and `up` on an A/B root) holds it through its start (Workflow #389 MCP-10). |
 | `task.xml` | The definition `install` registered last. |
 
@@ -555,10 +571,10 @@ starts:
   the start goes on. Nothing is written when both were cleared or the process has none.
 - **Each child actingd starts** is given its stdout and stderr explicitly: pipes it reads, or
   null where it reads nothing. None receives actingd's own.
-- **The vendor stdio capture** (Workflow #191 H, #411 A36a) keeps saved duplicates of the
-  process's stdout and stderr while its session lasts; they are made not inheritable as soon as
-  they are made, and a refusal ends the session's acquisition. Its restore gives the standard
-  descriptors back the inherit flag the originals had, which since this start step is cleared.
+- **The vendor output** (FOREIGN-WRITE, [nemu-owned-resource-close.md](nemu-owned-resource-close.md),
+  "Vendor output") never duplicates, replaces or closes the process's stdout and stderr. The
+  vendor sink's handles, the one a vendor library's load puts into both standard slots among
+  them, are opened not inheritable.
 - The adb server rules are unchanged: Tools never starts or kills an adb server on its own.
 
 The stop manner is still read from the log's end (row 5); recording it in the owner journal's

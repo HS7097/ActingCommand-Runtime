@@ -83,6 +83,34 @@ outcome_keys! {
     memory_available_bytes: integer,
     memory_reserve_bytes: integer,
     memory_floor_bytes: integer,
+    // #503 MEM (register §1.556): the host's commit as an automatic emulator start's gate reads it.
+    commit_limit_bytes: integer,
+    commit_available_bytes: integer,
+    commit_reserve_bytes: integer,
+    // #503 MEM-R (register §1.561): the relief line in effect below the start gate's reserve.
+    commit_relief_bytes: integer,
+    // #503 MEM-4: the share the start gate adds to its reserve for the emulators just started, and
+    // how many it counted.
+    commit_ramp_reserve_bytes: integer,
+    commit_ramp_count: integer,
+    // EMU-HANG H3: the commit the ladder's emulator-restart rung counts its own Stop to free.
+    commit_stop_credit_bytes: integer,
+    // EMU-HANG H8: the automatic start, held short, whose turn that rung went ahead of.
+    commit_stop_credit_overtaken_alias: name,
+    // Workflow #511 HOSTDESK-2: where the emulator host program runs, as a start decision read it.
+    desktop: name,
+    landing_desktop: name,
+    emulators: records(desktop; instance_index),
+    service_duplicated: boolean,
+    placement_unreadable: vocab(host_placement_unreadable),
+    // Workflow #511 HOSTDESK-3: the Runtime's placement of the emulator host program.
+    placement_failure: vocab(host_placement_failure),
+    replaced_pid: integer,
+    // Workflow #511 HOSTDESK-HELD: a placement that was due and held: what held it, where the host
+    // program ran and the processes the placement's listing found.
+    placement_hold: vocab(host_placement_hold),
+    host_desktop: name,
+    running_images: list(name),
     carried_bytes: integer,
     count_known: boolean,
     event_count: integer,
@@ -181,6 +209,12 @@ outcome_keys! {
     // passes on.
     ending_problem: vocab(ending_problem),
     against: vocab(ending_against),
+    // #463 R4: why an optional step a stopped recording inserts after one of its steps cannot hold.
+    optional_after_problem: vocab(optional_after_problem),
+    // #506 T2: why a press step a stopped recording inserts before one of its steps cannot hold.
+    insert_before_problem: vocab(insert_before_problem),
+    // #506 T3: why a loop a stopped recording declares over steps of its path cannot hold.
+    loop_problem: vocab(loop_problem),
     unknown_reason: vocab(unknown_reason),
     rule_id: token,
     unknown_clause: vocab(unknown_clause),
@@ -413,6 +447,14 @@ outcome_keys! {
     // WATCH-P (0.12.32): why the emulator watch requested no claim it would otherwise have
     // requested (Alice's ruling 112: not for an instance its own pause holds).
     skip_reason: vocab(emulator_autostart_skip_reason),
+    // #480 PG-2c (0.12.73): the stage an instance pause had reached when its request answered, and
+    // what was still in the way of its stages then.
+    pause_stage: vocab(instance_pause_stage),
+    in_the_way: list(vocab(pause_obstacle)),
+    // #480 PG-2c fix round 2 (0.12.73; fix round 3: not `pause_cause`, which is Workflow #469 V0's
+    // vocabulary key): the informing code a pause's completed receipt carried as its cause, as a
+    // tool's hold that did not get a quiet instance relays it.
+    receipt_cause: code,
     // Workflow #383 AO-0 (ledger observer): the values of the observer's codes. Begin.
     duplicate_count: integer,
     dump_sealed: boolean,
@@ -477,6 +519,12 @@ outcome_keys! {
     added_package_ids: list(name),
     removed_package_ids: list(name),
     // ---- Workflow #373 NAV-6: end ----
+    // Workflow #477 PC-1 (contracts/pack-catalog.md): the side of a package's business part a
+    // pool stands on, and which of `pack-catalog.json` and `schedule.json` lacks it.
+    catalog_side: vocab(catalog_side),
+    catalog_difference: vocab(catalog_difference),
+    // Workflow #477 PC-2: why `standard-pack catalog` refuses a package its `refresh` names.
+    catalog_refresh_problem: vocab(catalog_refresh_problem),
     // ROUT-L RL-1b (frozen model v1.0 §3.8): what a game's `schedule.json` gave the scheduler
     // workbench: its sha256 and its rules, held and unclassified packages.
     schedule_sha256: hash,
@@ -515,6 +563,36 @@ outcome_keys! {
     waited_ms: duration_ms,
     // Workflow #398 RD-1c: a device's handle in adb's list, `<transport>:<transport_id>`.
     handle: token,
+    // #398 DB-2: why a device row cannot be bound to a handset instance.
+    device_row_problem: vocab(device_row_problem),
+    // Workflow #479 F-2: why `acib` gave no list of iOS phones.
+    ios_list_problem: vocab(ios_list_problem),
+    // ---- Workflow #479 F-3a (an iOS handset's frame through `acib`, contracts/device-binding.md
+    // "An iOS handset"): begin. Why `capture_ios_failed` took no frame, `acib`'s own word for it
+    // and, beside its `deadline_passed`, the step it was waiting in. ----
+    ios_capture_problem: vocab(ios_capture_problem),
+    acib_problem: vocab(acib_problem),
+    acib_stage: vocab(acib_stage),
+    // ---- Workflow #479 F-3a: end ----
+    // ---- Workflow #479 IOS-APP (an iOS handset's application commands through `acib`,
+    // contracts/device-binding.md "An iOS handset"): begin. Why `application_ios_failed` failed
+    // and, beside `acib`'s `deadline_passed`, the step it was waiting in (`acib_problem` above
+    // keeps its word of the device, the tunnel or the instruments server). ----
+    ios_application_problem: vocab(ios_application_problem),
+    acib_application_stage: vocab(acib_application_stage),
+    // ---- Workflow #479 IOS-APP: end ----
+    // ---- Workflow #479 IOS-RUN (an iOS handset's input and its foreground check through `acib`,
+    // contracts/device-binding.md "An iOS handset"): begin. Why `input_ios_failed` failed, and
+    // what `acib front` read beside `application_not_foreground` or could not read beside
+    // `application_foreground_unknown` (`acib_problem` above keeps its word of the device or the
+    // tunnel). ----
+    ios_input_problem: vocab(ios_input_problem),
+    ios_front_mismatch: vocab(ios_front_mismatch),
+    ios_front_problem: vocab(ios_front_problem),
+    // ---- Workflow #479 IOS-RUN: end ----
+    // Workflow #437 GROUP-PROBE: beside `input_ios_failed` of a failed `acib hid-probe`, the first
+    // of its parts that was not answered and `acib`'s words for it.
+    acib_probe_part: token,
     // ---- Workflow #385 P-m (the shadow measurement's codes, PERF §11): begin ----
     pacing_stage_from: vocab(pacing_stage),
     pacing_stage_to: vocab(pacing_stage),
@@ -638,9 +716,10 @@ outcome_keys! {
     // Ruling 54 (#420 S4): the kind of `install_caveat_noted`, the one warning of the family.
     install_caveat: vocab(install_caveat),
     // ---- Workflow #421 INST-0: end ----
-    // ---- Workflow #429 R-15b (the A/B install contract, contracts/install-cli.md and
-    // contracts/stable-entry.md; since 0.12.35): begin. R-7a's `hold_phase`, `alias`,
-    // `source_*` and `ended_by_*` are referenced, not registered again. ----
+    // ---- Workflow #429 R-15b (the A/B install contract, since 0.12.35; withdrawn with the A/B
+    // layout in 0.12.78, Workflow #429 AB-1, its keys kept: the key table only grows): begin.
+    // R-7a's `hold_phase`, `alias`, `source_*` and `ended_by_*` are referenced, not registered
+    // again. ----
     attempt_phase: vocab(install_attempt_phase),
     hold_reason: name,
     s0_from: id,
@@ -745,9 +824,17 @@ outcome_keys! {
     // ---- #402 HS-2 (an instance's backend switch, contracts/runtime-config.md "Switching an
     // instance's backends"): why `backend_switch_refused` refused the switch. ----
     backend_switch_problem: vocab(backend_switch_problem),
+    // ---- Workflow #513 B1-1a (a change of one instance's entry while the Runtime runs,
+    // contracts/runtime-interface.md "Changing one instance while the Runtime runs"): why
+    // `instance_change_refused` refused it. ----
+    instance_change_problem: vocab(instance_change_problem),
     // ---- #402 HS-3 (the Nemu application index resolved at the paired open,
     // contracts/device-binding.md "Backends"): why `nemu_app_index_missing` found no index. ----
     nemu_app_index_problem: vocab(nemu_app_index_problem),
+    // ---- #503 NEMU-VER (the Nemu input's version read at the paired open,
+    // contracts/device-binding.md "Backends"): which way `manager_version_failed` or
+    // `manager_version_timeout` found no version the Nemu input accepts. ----
+    manager_version_problem: vocab(manager_version_problem),
     // ---- SS-2h (pool lines and the capped spending order, contracts/scheduling/README.md "Pool
     // lines", "Capped spending order"): begin ----
     pool_capacity: integer,
@@ -867,4 +954,96 @@ outcome_keys! {
     guard_problem: vocab(guard_problem),
     availability_source: vocab(availability_source),
     pause_cause: vocab(pause_cause),
+    // ---- Workflow #463 U1b fix round 3 (register §1.389): what of a scheduled run's break-in
+    // could not be established (`policy_break_in_unread`); kept in codes mode. ----
+    break_in_problem: vocab(break_in_problem),
+    // ---- Workflow #463 S3-10 (`actinglab standard-pack trial`, contracts/standard-pack-trial.md):
+    // where a state directory refused for trial records lies, and (fix round 2) why a file of a
+    // trial record's name is not read as that record; kept in codes mode. ----
+    trial_state_place: vocab(trial_state_place),
+    trial_record_problem: vocab(trial_record_problem),
+    // ---- Workflow #463 S3-11 (the run of `actinglab standard-pack trial`): why a run `--collect`
+    // names is not a run of the trial; kept in codes mode. ----
+    trial_collect_problem: vocab(trial_collect_problem),
+    // ---- #463 S2-7 (`record mark`'s `drop_step` on a step before the last,
+    // contracts/lab-recording.md "Steps, frames and remediation"): why it is not dropped: the
+    // stored frames do not hold what the comparison needs, or they show a change. ----
+    drop_problem: vocab(drop_problem),
+    // ---- #463 S2-7 fix round 1 (the same refusal): which of the two comparisons of two stored
+    // frames, the whole frame or the neighbourhood of the press, showed the change. ----
+    drop_comparison: vocab(drop_comparison),
+    // ---- #463 S2-10 (`record stop` writes the package's regression cases,
+    // contracts/lab-recording.md "Regression cases written with the package"): the word of the
+    // first failed check of a case that does not pass on its package (`record_case_failed`). ----
+    regression_problem: vocab(regression_problem),
+    // ---- #463 S2-8' (`record mark`'s `fold_scan` and `unfold_scan`, contracts/lab-recording.md
+    // "Folding swipes into a scrolling search"): why the swipes recorded before a press cannot be
+    // folded into its scrolling search, the fold undone or generated (`record_scan_invalid`). ----
+    scan_problem: vocab(scan_problem),
+    // ---- #463 KR-1 (a recording's step may press the back key, contracts/lab-recording.md "Key
+    // steps"): why a step's key cannot be declared or generated (`record_key_invalid`). ----
+    key_problem: vocab(key_problem),
+    // ---- #463 PRIV-1 (contracts/privacy-zones.md, "Codes"): the facts of a privacy finding,
+    // declared ahead of the first answer of the `privacy_` codes: which rectangle, which zone and
+    // of what kind, whether the region is a reading, and what a rectangle cannot see (fix round 1:
+    // the records key is `privacy_unseen_counts`, so that no key is spelled as a code). ----
+    privacy_rect_kind: vocab(privacy_rect_kind),
+    privacy_zone_id: token,
+    privacy_zone_kind: vocab(privacy_zone_kind),
+    privacy_reading: boolean,
+    privacy_unseen_kind: vocab(privacy_unseen_kind),
+    privacy_unseen_counts: records(privacy_unseen_kind, count),
+    // ---- #484 IDLE-W2 (register §1.488): why an idle instance's wake was queued
+    // (`instance_idle_action`, operation `queue_idle_wake`); kept in codes mode. ----
+    idle_wake_cause: vocab(idle_wake_cause),
+    // ---- Workflow #490 ENTRY-A fix round 1 (register §1.494): how an entry-blocked instance's own
+    // recovery ended without recovering, and the trigger item it was admitted under
+    // (`instance_entry_blocked_recovery_failed`); kept in codes mode. ----
+    entry_recovery_end: vocab(entry_recovery_end),
+    trigger_rule: name,
+    // ---- Workflow #503 SD-1 (register §1.525): what refused a shutdown request as busy
+    // (`runtime_shutdown_denied` with `runtime_code` `runtime_busy`); kept in codes mode. ----
+    shutdown_obstacle: vocab(shutdown_obstacle),
+    // ---- #455 SL3 (register §1.559; contracts/scheduling/README.md "A pool whose spending a line
+    // governs"): a pool's line in effect, the shortfall a run leaves below it, and what the run is
+    // charged for it (`spend_line_pressed`). ----
+    line_at_least: integer,
+    line_shortfall: integer,
+    pressing_milli: integer,
+    // ---- #503 MEM-R (register §1.561; contracts/emulator-control.md "Relief below the start
+    // gate"): why relief stopped this instance's emulator (`emulator_stopped_commit_short`). ----
+    relief_cause: vocab(relief_cause),
+    // ---- #506 S1 (register §1.564; contracts/linear-steps.md "A bounded loop"): which bound gave
+    // a linear loop's rounds (`contained_task_loop_*`). ----
+    rounds_source: vocab(rounds_source),
+    // ---- #506 S3 (register §1.565; contracts/remedies.md section 4, "Schedule values"): whether
+    // anything of the evaluation bounds what a dispatch may spend (`policy_dispatch_parameters`
+    // of a task that opts in). ----
+    spend_bounded: boolean,
+    // ---- #506 S2 fix round 1 (register §1.570; contracts/linear-steps.md "What a round reads"):
+    // what a loop's round judged by, one record per key a mark of `reads` publishes
+    // (`contained_task_loop_round_read`). ----
+    round_readings: records(reading_id, fact_key; reading_value, score_milli, unknown_reason),
+    // ---- Workflow #482 K1-S1 (contracts/selection-graph.md "Passing over a name out of the
+    // dictionary"): which cells a select step passed over, and which of them its decision did not
+    // stand by (`selection_passed_over`). ----
+    slot_index: integer,
+    passed_over_slots: records(slot_index; selection_blocking),
+    passed_over_positions: records(viewport_index, position_index; selection_blocking),
+    // ---- #503 EMU-UNSTOP (contracts/emulator-control.md "Restart"): why no process of an
+    // instance whose old emulator still ran was ended, how many were ended, and whether a virtual
+    // machine names the instance (only noted). ----
+    instance_process_problem: vocab(instance_process_problem),
+    ended_process_count: integer,
+    virtual_machine_found: boolean,
+    // ---- Workflow #392 DA-V (contracts/package-reference.md "Template variants"): the variant a
+    // refused variant image of a package lies under, and which rule of variants it breaks
+    // (`package_template_variant_invalid`). ----
+    template_variant: name,
+    template_variant_problem: vocab(template_variant_problem),
+    // ---- MARK-LOUD (contracts/resource-readings.md "A reading the run left unresolved"): the
+    // readings a successful run's record names, each with its problem
+    // (`contained_task_resource_reading_unresolved`, `contained_task_resource_reading_recovered`).
+    // ----
+    reading_misses: records(reading_id, fact_key, reading_problem),
 }

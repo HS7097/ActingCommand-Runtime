@@ -2,6 +2,10 @@
 
 use crate::codes::SanitizationCode;
 
+// FOREIGN-WRITE (FW8): records of both shapes read with these types.
+#[cfg(test)]
+mod gate_foreign_write;
+
 /// Fixed owner references; these are roles, not evidence of file-object identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -211,6 +215,32 @@ impl std::fmt::Debug for VendorStdioFacts {
 }
 
 impl VendorStdioFacts {
+    /// FOREIGN-WRITE (FW6): whether a session's close found the handle its vendor library's load
+    /// put into the standard slots no longer the vendor sink. The close's check is a `close` step
+    /// `get_osfhandle` of `capture_stdout`: the sink's handle as it is now (`after`) beside the
+    /// load's record of it (`related`). It found the sink moved when the check failed, the handle
+    /// no longer answers (its flags unknown), or its number or file identity differs from the
+    /// load's. Facts without such a step, every record written before FOREIGN-WRITE among them,
+    /// answer `false`.
+    pub fn sink_moved(&self) -> bool {
+        self.steps
+            .iter()
+            .filter(|step| {
+                step.phase == StdioPhase::Close
+                    && step.api == StdioApi::GetOsfhandle
+                    && step.target == StdioReference::CaptureStdout
+            })
+            .any(|check| {
+                let (Some(now), Some(loaded)) = (&check.after, &check.related) else {
+                    return true;
+                };
+                check.error.is_some()
+                    || !matches!(now.flags, StdioFact::Known(_))
+                    || now.handle != loaded.handle
+                    || now.file_identity != loaded.file_identity
+            })
+    }
+
     pub(crate) fn validate(&self) -> Result<(), super::SanitizationError> {
         if self.steps.len() > MAX_VENDOR_STDIO_STEPS {
             return Err(super::SanitizationError::new(

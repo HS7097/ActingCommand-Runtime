@@ -499,6 +499,24 @@ pub enum CaptureOpenCause {
     DisplayMissing,
     /// The connection to the emulator instance failed (a Nemu connect answered no handle).
     ConnectionFailed,
+    /// #503: a paired open's CAP-IDX port check did not pass: its bounded `info -v <index>` read
+    /// through `MuMuManager` failed, or it reported another port than the bound one.
+    PortCheckFailed,
+    /// #503: a paired open's `MuMuManager version` read failed or answered no version the Nemu
+    /// input accepts.
+    ManagerVersionFailed,
+    /// #503: a paired open's `MuMuManager version` read did not end within its bound.
+    ManagerVersionTimeout,
+    /// #503: another vendor library call held the process's stdio redirect past its bound while a
+    /// paired open's worker loaded the library, connected or probed the display
+    /// (`vendor_stdio_redirect_busy`).
+    VendorStdioBusy,
+    /// #503: a paired open's worker answered a failure of its library load, its display lookup or
+    /// its resolution probe.
+    ProbeFailed,
+    /// #503: a paired open's worker did not answer its library load, connection and resolution
+    /// probe within its timeout.
+    ProbeTimeout,
 }
 
 /// #411 A50: a capture open failure's cause with the application package and the emulator
@@ -508,6 +526,103 @@ pub struct CaptureOpenFailure {
     pub cause: CaptureOpenCause,
     pub application_id: Option<String>,
     pub instance_index: Option<i64>,
+    /// #503: how long the step of a paired open that failed took, from its start to its failure
+    /// ([`DeviceError::with_paired_open_step`]).
+    pub elapsed: Option<std::time::Duration>,
+    /// #503 NEMU-VER: which way the paired open's `MuMuManager version` read gave no version the
+    /// Nemu input accepts, and after how many reads, when that step failed.
+    pub manager_version: Option<ManagerVersionFailure>,
+}
+
+/// #503 NEMU-VER: which way a paired open's `MuMuManager version` read gave no version the Nemu
+/// input accepts (the vocabulary `manager_version_problem`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerVersionProblem {
+    /// The read did not run: no single `MuMuManager.exe` under the installation's root, a path
+    /// that is not Unicode, or a start, pipe or wait of the program that failed.
+    LaunchFailed,
+    /// The program exited with an error.
+    ExitNonzero,
+    /// Its output was not UTF-8 or was over 4096 bytes.
+    OutputInvalid,
+    /// Its output was not JSON.
+    JsonInvalid,
+    /// Its JSON held no `version` string of four dot-separated numbers.
+    VersionMissing,
+    /// The version is below the Runtime's floor (`MUMU_MANAGER_MINIMUM_VERSION`).
+    BelowMinimum,
+    /// The read did not end within its bound.
+    Timeout,
+}
+
+impl ManagerVersionProblem {
+    /// Whether another read may answer otherwise: every problem but a read past its bound and a
+    /// version below the floor.
+    pub const fn read_again(self) -> bool {
+        !matches!(self, Self::Timeout | Self::BelowMinimum)
+    }
+}
+
+/// #503 NEMU-VER: a `MuMuManager version` read of a paired open that gave no version the Nemu
+/// input accepts: its problem, the exit code of a program that exited with an error when the
+/// system gave one, and how many reads the open made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManagerVersionFailure {
+    pub problem: ManagerVersionProblem,
+    pub exit_code: Option<i32>,
+    pub attempts: u32,
+}
+
+impl ManagerVersionFailure {
+    /// One read's failure for `problem`.
+    pub const fn once(problem: ManagerVersionProblem, exit_code: Option<i32>) -> Self {
+        Self {
+            problem,
+            exit_code,
+            attempts: 1,
+        }
+    }
+}
+
+/// #503: a step of a paired Nemu open before the session writes its own open report; the step
+/// names a failure that named no cause of its own ([`DeviceError::with_paired_open_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairedOpenStep {
+    /// The CAP-IDX port check of an instance bound off its index's base port.
+    PortCheck,
+    /// The `MuMuManager version` read the Nemu input requires.
+    ManagerVersion,
+    /// The worker's library load, connection, display lookup and resolution probe.
+    Probe,
+}
+
+impl PairedOpenStep {
+    /// The cause of `error`, this step's failure: a wait at the vendor stdio redirect past its
+    /// bound in any step, the step's timeout where its own wait expired, its failure otherwise.
+    fn cause_of(self, error: &DeviceError) -> CaptureOpenCause {
+        match (self, error.wait_expired()) {
+            (_, Some(DeviceWaitExpired::VendorStdioGate)) => CaptureOpenCause::VendorStdioBusy,
+            (Self::PortCheck, _) => CaptureOpenCause::PortCheckFailed,
+            (Self::ManagerVersion, Some(DeviceWaitExpired::Command)) => {
+                CaptureOpenCause::ManagerVersionTimeout
+            }
+            (Self::ManagerVersion, _) => CaptureOpenCause::ManagerVersionFailed,
+            (Self::Probe, Some(DeviceWaitExpired::WorkerReply)) => CaptureOpenCause::ProbeTimeout,
+            (Self::Probe, _) => CaptureOpenCause::ProbeFailed,
+        }
+    }
+}
+
+/// #503: a bounded wait of the device layer that ended its operation without an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceWaitExpired {
+    /// A command-line program (adb, `MuMuManager`) did not end within its timeout.
+    Command,
+    /// Another vendor library call held the process's stdio redirect past the wait's bound
+    /// (`vendor_stdio_redirect_busy`).
+    VendorStdioGate,
+    /// A Nemu IPC worker did not answer a request within its timeout.
+    WorkerReply,
 }
 
 /// #402 HS-3 (design HS-M §4.1): why a paired Nemu open found no application index to open with,
@@ -628,13 +743,263 @@ struct StoredDeviceEvidence {
     recovery: Option<crate::AdbTargetRecovery>,
     /// #411 A50: why a capture open failed, when the backend could tell.
     capture_open: Option<CaptureOpenFailure>,
+    /// #503: the bounded wait that expired without an answer and ended the operation.
+    wait_expired: Option<DeviceWaitExpired>,
+    /// #503 NEMU-VER: why a `MuMuManager version` read gave no version the Nemu input accepts.
+    manager_version: Option<ManagerVersionFailure>,
     /// ISO-2b (#419 R1, ISO-M row E08): why the input's operation check stopped it.
     input_check_stop: Option<crate::InputCheckStop>,
     /// #402 HS-3: why a paired Nemu open found no application index.
     nemu_app_index_problem: Option<NemuAppIndexProblem>,
+    /// Workflow #463 KB-1 fix round 1 (R2): the backend refused the input before it sent
+    /// anything, because it does not perform it.
+    input_unsupported: bool,
+    /// Workflow #479 F-2: the registry refused the operation before anything was opened, because
+    /// this build has no backend for it on the instance's device system (an iOS handset).
+    device_system_unsupported: bool,
+    /// Workflow #479 F-3a: why an iOS handset's capture through `acib` took no frame.
+    ios_capture: Option<IosCaptureFailure>,
+    /// Workflow #479 F-3a: the backend refused the picture it took as no frame, and stays open,
+    /// holding nothing: the capture closes no session.
+    frame_refused: Option<FrameRefusal>,
+    /// Workflow #479 IOS-APP: why an iOS handset's application command through `acib` failed.
+    ios_application: Option<IosApplicationFailure>,
+    /// Workflow #479 IOS-RUN: why an iOS handset's input through `acib` failed or was refused.
+    ios_input: Option<IosInputFailure>,
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed a gesture whose
+    /// press is not known to have ended failed, when it did.
+    ios_input_release: Option<IosInputFailure>,
+}
+
+/// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): why an iOS
+/// handset's input through `acib` failed or was refused: the one cause (`ios_input_problem`), and
+/// `acib`'s own word of the device or the tunnel where it answered one. Never `acib`'s error text,
+/// its standard error or a session number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosInputFailure {
+    pub problem: crate::IosInputProblem,
+    pub acib_problem: Option<crate::AcibProblem>,
+    /// Workflow #437 GROUP-PROBE: of a failed `acib hid-probe` that answered its parts, the first
+    /// part that was not answered, in `acib`'s words ([`AcibProbePart`]); `None` otherwise.
+    pub acib_probe_part: Option<AcibProbePart>,
+}
+
+impl IosInputFailure {
+    /// The cause `problem` alone, with no word of `acib`'s.
+    pub const fn of(problem: crate::IosInputProblem) -> Self {
+        Self {
+            problem,
+            acib_problem: None,
+            acib_probe_part: None,
+        }
+    }
+}
+
+/// Workflow #437 GROUP-PROBE (`contracts/device-binding.md`, "An iOS handset", "The preparation";
+/// the coordinator's rulings of 12-05): the first of the three parts of `acib hid-probe`'s line
+/// (`media_support`, `stream_status`, `hid_surfaces`, in the order `acib` asks them) that was not
+/// answered, in `acib`'s own words (`apps/acib/README.md`, "Touching the screen"): the part, how it
+/// ended (`outcome`: `service_not_listed`, `service_unreachable`, `handshake_failed`, `failed`,
+/// `no_answer` or `not_asked`) and the kind of its error where `acib` gave one (`error_kind`:
+/// `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed` or `other`). Only
+/// words `acib` answers are kept; never its error text. A diagnosis only: the probe's cause is
+/// what it was without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcibProbePart {
+    pub part: &'static str,
+    pub outcome: &'static str,
+    pub error_kind: Option<&'static str>,
+}
+
+impl AcibProbePart {
+    /// The part and its words as one token: `<part>:<outcome>`, or
+    /// `<part>:<outcome>:<error_kind>` when `acib` gave the kind.
+    pub fn token(&self) -> String {
+        match self.error_kind {
+            Some(error_kind) => format!("{}:{}:{error_kind}", self.part, self.outcome),
+            None => format!("{}:{}", self.part, self.outcome),
+        }
+    }
+}
+
+/// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
+/// commands"): why an iOS handset's application command through `acib` failed: the one cause
+/// (`ios_application_problem`), and `acib`'s own word of the device, the tunnel or a service inside
+/// it and its stage where it answered them. Never `acib`'s error text, its standard error or a
+/// session number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosApplicationFailure {
+    pub problem: crate::IosApplicationProblem,
+    pub acib_problem: Option<crate::AcibProblem>,
+    pub acib_stage: Option<crate::AcibApplicationStage>,
+}
+
+impl IosApplicationFailure {
+    /// The cause `problem` alone, with no word of `acib`'s.
+    pub const fn of(problem: crate::IosApplicationProblem) -> Self {
+        Self {
+            problem,
+            acib_problem: None,
+            acib_stage: None,
+        }
+    }
+}
+
+/// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): why an iOS handset's
+/// capture through `acib` took no frame: the one cause (`ios_capture_problem`), and `acib`'s own
+/// word and stage where it answered them. Never `acib`'s error text, its standard error or a
+/// session number. Workflow #503 IOS-SHOT-RETRY: how many `acib screenshot` children the capture
+/// asked (`attempts`), when it asked more than one; `None` after one ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IosCaptureFailure {
+    pub problem: crate::IosCaptureProblem,
+    pub acib_problem: Option<crate::AcibProblem>,
+    pub acib_stage: Option<crate::AcibStage>,
+    pub attempts: Option<u32>,
+}
+
+impl IosCaptureFailure {
+    /// The cause `problem` alone, with no word of `acib`'s, after one ask.
+    pub const fn of(problem: crate::IosCaptureProblem) -> Self {
+        Self {
+            problem,
+            acib_problem: None,
+            acib_stage: None,
+            attempts: None,
+        }
+    }
+}
+
+/// Workflow #479 F-3a: why a backend refused the picture it took as no frame, keeping itself open
+/// for the next capture (the coordinator's ruling 3 on #479 F-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameRefusal {
+    /// Every byte of the converted picture is zero (`capture_frame_all_black`).
+    AllBlack,
 }
 
 impl DeviceError {
+    /// Workflow #479 F-3a: this error as an iOS handset's capture through `acib` that took no
+    /// frame, for `failure`.
+    pub fn with_ios_capture_failure(mut self, failure: IosCaptureFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_capture = Some(failure);
+        self
+    }
+
+    /// Workflow #479 F-3a: why the iOS handset's capture this error ended took no frame, when it
+    /// was one ([`Self::with_ios_capture_failure`]).
+    pub fn ios_capture_failure(&self) -> Option<IosCaptureFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_capture)
+    }
+
+    /// Workflow #479 IOS-APP: this error as an iOS handset's application command through `acib`
+    /// that failed, for `failure`.
+    pub fn with_ios_application_failure(mut self, failure: IosApplicationFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_application = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-APP: why the iOS handset's application command this error ended failed,
+    /// when it was one ([`Self::with_ios_application_failure`]).
+    pub fn ios_application_failure(&self) -> Option<IosApplicationFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_application)
+    }
+
+    /// Workflow #479 IOS-RUN: this error as an iOS handset's input through `acib` that failed or
+    /// was refused, for `failure`.
+    pub fn with_ios_input_failure(mut self, failure: IosInputFailure) -> Self {
+        self.evidence.get_or_insert_with(Default::default).ios_input = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-RUN: why the iOS handset's input this error ended failed, when it was one
+    /// ([`Self::with_ios_input_failure`]).
+    pub fn ios_input_failure(&self) -> Option<IosInputFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_input)
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: this error, an iOS handset's gesture whose press is not
+    /// known to have ended, with the failure of the `acib release` that followed it (`failure`),
+    /// which changes nothing of the gesture's own.
+    pub fn with_ios_input_release_failure(mut self, failure: IosInputFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .ios_input_release = Some(failure);
+        self
+    }
+
+    /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed the gesture this
+    /// error ended failed, when it did ([`Self::with_ios_input_release_failure`]).
+    pub fn ios_input_release_failure(&self) -> Option<IosInputFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.ios_input_release)
+    }
+
+    /// Workflow #479 F-3a: this error as a picture its backend refused as no frame (`refusal`),
+    /// the backend open and holding nothing, so nothing is to close.
+    pub fn with_frame_refused(mut self, refusal: FrameRefusal) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .frame_refused = Some(refusal);
+        self
+    }
+
+    /// Workflow #479 F-3a: why the backend refused its picture as no frame, when it did
+    /// ([`Self::with_frame_refused`]).
+    pub fn frame_refused(&self) -> Option<FrameRefusal> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.frame_refused)
+    }
+
+    /// Workflow #479 F-2: this error as the refusal of a capture, input or application operation
+    /// on a handset of a device system this build has no backend for, made before anything was
+    /// opened or run.
+    pub fn with_device_system_unsupported(mut self) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .device_system_unsupported = true;
+        self
+    }
+
+    /// Workflow #479 F-2: whether this error is such a refusal
+    /// ([`Self::with_device_system_unsupported`]).
+    pub fn device_system_unsupported(&self) -> bool {
+        self.evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.device_system_unsupported)
+    }
+
+    /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R2 of 11-16): this error as the
+    /// refusal of an input its backend does not perform, made before anything was sent (the Nemu
+    /// input's key on an emulator library without the key calls). Not a device failure: the
+    /// Runtime answers it as the input capability's denial, nothing performed.
+    pub fn with_input_unsupported(mut self) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .input_unsupported = true;
+        self
+    }
+
+    /// Workflow #463 KB-1 fix round 1 (R2): whether the backend refused the input before it sent
+    /// anything, because it does not perform it ([`Self::with_input_unsupported`]).
+    pub fn input_unsupported(&self) -> bool {
+        self.evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.input_unsupported)
+    }
+
     /// ISO-2b (#419 R1, ISO-M row E08): an input that its operation check
     /// ([`crate::InputOperationCheck`]) stopped because the work that admitted it ended
     /// (`stop`), not because the device failed. The input cannot go on, so the error is fatal to
@@ -668,6 +1033,66 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .and_then(|evidence| evidence.capture_open.as_ref())
+    }
+
+    /// #503: this error as the failure of the paired open's step `step`, which took `elapsed`. A
+    /// cause the backend named already is kept, given `elapsed` when it has no time yet; otherwise
+    /// the step names it ([`PairedOpenStep`]), with the application package and the emulator
+    /// instance index when they are known.
+    pub fn with_paired_open_step(
+        self,
+        step: PairedOpenStep,
+        elapsed: std::time::Duration,
+        application_id: Option<String>,
+        instance_index: Option<i64>,
+    ) -> Self {
+        let failure = match self.capture_open_failure() {
+            Some(named) => CaptureOpenFailure {
+                elapsed: named.elapsed.or(Some(elapsed)),
+                ..named.clone()
+            },
+            None => CaptureOpenFailure {
+                cause: step.cause_of(&self),
+                application_id,
+                instance_index,
+                elapsed: Some(elapsed),
+                manager_version: self.manager_version_failure(),
+            },
+        };
+        self.with_capture_open_failure(failure)
+    }
+
+    /// #503 NEMU-VER: this error as a `MuMuManager version` read that gave no version the Nemu
+    /// input accepts, for `failure`.
+    pub fn with_manager_version_failure(mut self, failure: ManagerVersionFailure) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .manager_version = Some(failure);
+        self
+    }
+
+    /// #503 NEMU-VER: why the `MuMuManager version` read this error ended gave no version the
+    /// Nemu input accepts, when it was one ([`Self::with_manager_version_failure`]).
+    pub fn manager_version_failure(&self) -> Option<ManagerVersionFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.manager_version)
+    }
+
+    /// #503: this error as one that the bounded wait `wait` ended without an answer.
+    pub fn with_wait_expired(mut self, wait: DeviceWaitExpired) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .wait_expired = Some(wait);
+        self
+    }
+
+    /// #503: the bounded wait that ended this error without an answer, when one did
+    /// ([`Self::with_wait_expired`]).
+    pub fn wait_expired(&self) -> Option<DeviceWaitExpired> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.wait_expired)
     }
 
     /// #402 HS-3: this error as the refusal of a paired Nemu open that found no application

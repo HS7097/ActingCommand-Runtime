@@ -12,7 +12,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::policy_host::PolicySettlement;
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::{Code, Location, Outcome};
+use actingcommand_contract::outcome::{Code, CodeStr, Location, Outcome};
 use actingcommand_contract::{
     BackendObservationStatus, BackendOpenEntry, BackendOpenReport, DeviceSelfCheck,
     DeviceSelfCheckCapture, DeviceSelfCheckEntry, DeviceSelfCheckFailure, DeviceSelfCheckStatus,
@@ -401,7 +401,13 @@ impl HostShared {
             ),
         ];
         let scope = RuntimeFactScope::Instance { instance_id };
-        let result: RuntimeHostResult<()> = (|| {
+        // Workflow #489 AVAIL-1: the code of this open's failed self-check, which makes the
+        // instance one the probes take up when the gate holds it unavailable; fix round 2 (item
+        // 3): so does an open whose self-check is `unknown` (an entry its report left `unknown`),
+        // with no code: no word is added, and its `device.self_check` record says why.
+        let mut failed = None;
+        let mut unknown = false;
+        let recorded: RuntimeHostResult<()> = (|| {
             let (instance_alias, self_checked) = self.selfcheck_instance(instance_id)?;
             let _gate = lock(
                 &self.fact_write_gate,
@@ -434,6 +440,10 @@ impl HostShared {
             // provider has no device connection to hint at).
             if self_checked {
                 let check = device_self_check(instance_alias, report, status);
+                failed = check
+                    .failure_code
+                    .map(|failure| CodeStr::from(failure.code()));
+                unknown = check.status == DeviceSelfCheckStatus::Unknown;
                 self.append_event_under_fact_gate(
                     if check.status == DeviceSelfCheckStatus::Failed {
                         EventSeverity::Warning
@@ -449,12 +459,13 @@ impl HostShared {
                 self.synchronize_fact_store_under_gate()?;
             }
             Ok(())
-        })()
-        .and_then(|()| {
+        })();
+        let result = recorded.and_then(|()| {
             self.gate_policy_availability_on_selfcheck(
                 instance_id,
                 Some((entry, report.session_generation)),
-            )
+            )?;
+            self.track_unavailability(instance_id, failed, unknown)
         });
         if let Err(error) = &result
             && error.is_fatal()
@@ -498,7 +509,9 @@ impl HostShared {
                 RuntimeFactInvalidationReason::DeviceClosed,
             )?;
         }
-        let result = self.gate_policy_availability_on_selfcheck(instance_id, None);
+        let result = self
+            .gate_policy_availability_on_selfcheck(instance_id, None)
+            .and_then(|()| self.track_unavailability(instance_id, None, false));
         if let Err(error) = &result
             && error.is_fatal()
         {
@@ -515,6 +528,46 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<()> {
+        self.withhold_policy_instance_availability_for(instance_id, None)
+    }
+
+    /// Workflow #489 AVAIL-1 fix round 1 (the coordinator's rulings R1 and R2 of 11-20): a step
+    /// of a connection preparation other than its emulator status read failed with `cause` (the
+    /// step's code: a close of the kept session or the close after the opens that failed with
+    /// its resources confirmed released, an open that failed without a report, the preparation's
+    /// lease refused, or an open whose self-check failed). The instance is withdrawn as
+    /// [`Self::withhold_policy_instance_availability`] withdraws it and, while the gate holds it
+    /// so (a gated instance, its seed available, no fence), enters the unavailable instances the
+    /// probes take up with `cause`, as one whose self-check failed. R2: no `passed` self-check
+    /// stands for such an instance: unless a stored self-check entry says `failed` (an open's own
+    /// failure, kept as the overview shows it), its `backend.selfcheck.*` facts are dropped here
+    /// first (`invalidate_backend_selfcheck_facts`), the one place it happens; the next recorded
+    /// self-check alone makes it available again. Every refusal is returned.
+    pub(super) fn withhold_after_failed_preparation(
+        &self,
+        instance_id: InstanceId,
+        cause: &str,
+    ) -> RuntimeHostResult<()> {
+        let gated = self
+            .gated_policy_instance(instance_id)?
+            .is_some_and(|(_, seed_available)| seed_available)
+            && !self.resource_fenced(instance_id)?;
+        if gated && !self.backend_selfcheck_failed(instance_id)? {
+            self.invalidate_backend_selfcheck_facts(instance_id)?;
+        }
+        self.withhold_policy_instance_availability_for(
+            instance_id,
+            Some(Outcome::relayed(cause).code().clone()),
+        )
+    }
+
+    /// [`Self::withhold_policy_instance_availability`], the unavailable instances told of the
+    /// decision with `failed` (`track_unavailability`).
+    fn withhold_policy_instance_availability_for(
+        &self,
+        instance_id: InstanceId,
+        failed: Option<CodeStr>,
+    ) -> RuntimeHostResult<()> {
         let _availability = lock(
             &self.backend_selfcheck_availability_gate,
             HostLocation::WithholdPolicyInstanceAvailability,
@@ -525,17 +578,28 @@ impl HostShared {
             };
             let (active, active_value) =
                 self.active_policy_instance_availability(&instance_alias)?;
+            // Workflow #479 F-2: a handset whose device system has no backend in this build.
+            if let Some(system) = self.handset_system_without_backend(instance_id)? {
+                return self.withdraw_handset_without_backend(
+                    &instance_alias,
+                    system,
+                    active.as_ref(),
+                );
+            }
             if self.handset_unbound(instance_id)? {
                 return self.withdraw_unbound_handset(&instance_alias, active.as_ref());
             }
-            if active_value != Some(false) {
+            // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote gives way
+            // to the withholding of an instance not checked yet.
+            if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
                 self.publish_backend_selfcheck_unavailable(
                     &instance_alias,
                     BACKEND_SELFCHECK_UNCHECKED_CAUSE,
                 )?;
             }
             Ok(())
-        })();
+        })()
+        .and_then(|()| self.track_unavailability(instance_id, failed, false));
         if let Err(error) = &result
             && error.is_fatal()
         {
@@ -554,7 +618,9 @@ impl HostShared {
             &self.backend_selfcheck_availability_gate,
             HostLocation::LiftInstanceResourceFence,
         )?;
-        let result = self.gate_policy_availability_on_selfcheck(instance_id, None);
+        let result = self
+            .gate_policy_availability_on_selfcheck(instance_id, None)
+            .and_then(|()| self.track_unavailability(instance_id, None, false));
         if let Err(error) = &result
             && error.is_fatal()
         {
@@ -592,6 +658,12 @@ impl HostShared {
             return Ok(());
         };
         let (active, active_value) = self.active_policy_instance_availability(&instance_alias)?;
+        // Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): a handset whose
+        // device system has no backend in this build (an iOS handset, bound or not) is never
+        // available to policy, under `device_system:<system>`, whatever its self-check says.
+        if let Some(system) = self.handset_system_without_backend(instance_id)? {
+            return self.withdraw_handset_without_backend(&instance_alias, system, active.as_ref());
+        }
         // Workflow #398 RD-1b: a handset without a bound device stays unavailable, under its
         // device link's state, whatever its self-check says.
         if self.handset_unbound(instance_id)? {
@@ -621,18 +693,23 @@ impl HostShared {
         {
             // Workflow #398 RD-2: a device-link withdrawal ends the same way, once the link is
             // `device` again and a preparation passed (model-398 §4.2, §4.3); Workflow #398
-            // RD-5b: so does a device-state withdrawal once no hold is left (§7.4).
+            // RD-5b: so does a device-state withdrawal once no hold is left (§7.4). Workflow #479
+            // IOS-RUN: and a device system's withdrawal an earlier build wrote (`device_system:ios`),
+            // once this build has every backend scheduling needs for it and a preparation passed.
             let withdrawn_by_selfcheck = active.as_ref().is_some_and(|record| {
                 record
                     .source_snapshot_id
                     .starts_with(BACKEND_SELFCHECK_AVAILABILITY_SNAPSHOT_PREFIX)
                     || Self::withdrawn_by_device_link(Some(record))
                     || Self::withdrawn_by_device_state(Some(record))
+                    || Self::withdrawn_by_device_system(Some(record))
             });
             if withdrawn_by_selfcheck && active_value != Some(true) {
                 self.restore_policy_instance_availability(&instance_alias, seed_available)?;
             }
-        } else if active_value != Some(false) {
+        } else if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
+            // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote no longer
+            // says why: the failing self-check's does.
             let cause = recorded.map_or_else(
                 || BACKEND_SELFCHECK_UNCHECKED_CAUSE.to_owned(),
                 |(entry, generation)| format!("{entry}:{generation}"),
@@ -663,6 +740,28 @@ impl HostShared {
                     .map(|seed| seed.available)
             });
         Ok(seed_available.map(|available| (instance_alias, available)))
+    }
+
+    /// Workflow #489 AVAIL-1: when the backend self-check gate holds `instance_id` unavailable
+    /// (its availability in effect is the gate's own withdrawal) while its configured seed is
+    /// available and no fence holds it, that withdrawal's observation time; otherwise `None`: a
+    /// fixture, an instance without a configured seed or with an unavailable one, a fenced
+    /// instance, and one a device link, a device state or a device system holds.
+    pub(super) fn selfcheck_withdrawal(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let Some((instance_alias, seed_available)) = self.gated_policy_instance(instance_id)?
+        else {
+            return Ok(None);
+        };
+        if !seed_available || self.resource_fenced(instance_id)? {
+            return Ok(None);
+        }
+        let (active, _) = self.active_policy_instance_availability(&instance_alias)?;
+        Ok(active
+            .filter(Self::withdrawn_by_selfcheck_gate)
+            .map(|record| record.observed_at_unix_ms))
     }
 
     /// The instance's own active `session.instance.available` record and its boolean value.
@@ -718,6 +817,25 @@ impl HostShared {
             && (nemu == passed || (input == passed && capture == passed)))
     }
 
+    /// Workflow #489 AVAIL-1 fix round 1 (R2): whether a stored `backend.selfcheck.<entry>.status`
+    /// of the instance says `failed` (an open's own failed self-check).
+    fn backend_selfcheck_failed(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        let scope = RuntimeFactScope::Instance { instance_id };
+        let store = lock(
+            &self.runtime_facts,
+            HostLocation::ReadBackendSelfcheckStatus,
+        )?;
+        let failed = FactValue::String("failed".to_owned());
+        Ok(["input", "capture", "nemu"].into_iter().any(|entry| {
+            store
+                .get(
+                    &scope,
+                    &format!("{BACKEND_SELFCHECK_PREFIX}{entry}.{BACKEND_SELFCHECK_STATUS_SUFFIX}"),
+                )
+                .is_some_and(|record| record.value == failed)
+        }))
+    }
+
     /// EMU-BIND fix 1 (0.12.28, review M1): whether the store holds any `backend.selfcheck.*`
     /// fact of the instance. `false` once a start, a failed control's observation or a
     /// preparation dropped them (`invalidate_backend_selfcheck_facts`) and no open recorded them
@@ -768,7 +886,9 @@ impl HostShared {
     }
 
     /// Workflow #398 RD-1b (model-398 v1.1 §3.6): whether the registered instance is a handset
-    /// the private binding file binds no device to.
+    /// the private binding file binds no device to. Workflow #479 IOS-RUN: by its serial or by its
+    /// key (`HandsetEndpoint::is_bound`), so a bound iOS handset, no longer held back by its
+    /// device system, is not taken for an unbound one.
     fn handset_unbound(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         Ok(lock(
             &self.registered_instances,
@@ -777,7 +897,35 @@ impl HostShared {
         .get(&instance_id)
         .and_then(RegisteredInstance::bound_adb_endpoint)
         .and_then(ResolvedAdbEndpoint::handset)
-        .is_some_and(|handset| handset.binding().is_none()))
+        .is_some_and(|handset| !handset.is_bound()))
+    }
+
+    /// Workflow #479 F-2: the device system of the registered instance when it is a handset of a
+    /// system this build has no backend for (an iOS handset, bound or not); `None` otherwise.
+    fn handset_system_without_backend(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<actingcommand_contract::DeviceSystem>> {
+        Ok(lock(
+            &self.registered_instances,
+            HostLocation::ReadBackendSelfcheckInstance,
+        )?
+        .get(&instance_id)
+        .and_then(RegisteredInstance::device_system_not_schedulable))
+    }
+
+    /// Workflow #479 F-2: such a handset is unavailable with the source `device_system:<system>`;
+    /// published once, unless that withdrawal is in effect.
+    fn withdraw_handset_without_backend(
+        &self,
+        instance_alias: &str,
+        system: actingcommand_contract::DeviceSystem,
+        active: Option<&FactRecord>,
+    ) -> RuntimeHostResult<()> {
+        if Self::withdrawn_for_device_system(active, system) {
+            return Ok(());
+        }
+        self.publish_device_system_unavailable(instance_alias, system)
     }
 
     /// Workflow #398 RD-1b (model-398 v1.1 §3.6, §4.2): an unbound handset is unavailable with

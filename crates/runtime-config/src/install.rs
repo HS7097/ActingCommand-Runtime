@@ -90,7 +90,8 @@ pub const START_STALL_READ_BYTES: &str = "install.start.stall_read_bytes";
 pub const START_MEMORY_WAIT_MS: &str = "install.start.memory_wait_ms";
 /// INST-2 fix round 1 (review S2 M4; revision 18): how long the hold waits for an instance's
 /// queued requests to clear when its pause is refused, before it pauses again (a run in flight
-/// is left to the pause's own drain: re-review S2 N2), in milliseconds.
+/// is left to the pause's own drain: re-review S2 N2), in milliseconds; HOLD-WAIT fix round 1:
+/// never past the pause step's drain (`install.stop.drain_timeout_ms` from the step's start).
 pub const STOP_BUSY_WAIT_MS: &str = "install.stop.busy_wait_ms";
 
 /// The keys of the section retired in `actingd-config` revision 18 (Alice's decision 75 of
@@ -638,6 +639,41 @@ mod tests {
             );
             assert_eq!(failure.config_key(), key, "{file}");
             assert_eq!(failure.problem(), Some(problem), "{file}");
+        }
+    }
+
+    // HOLD-WAIT T5 (`contracts/runtime-config.md`, the key `install.stop.drain_timeout_ms`): the
+    // key allows exactly the drains the Runtime takes (`PauseScheduling.drain_timeout_ms`, the
+    // contract's bounds): each bound is taken as written, and one millisecond past either is
+    // refused here, so no configuration that passes the check makes every hold refused.
+    #[test]
+    fn hold_wait_t5_the_drain_key_allows_exactly_the_drains_the_runtime_takes() {
+        use actingcommand_contract::{
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        };
+        let drain = |ms: u64| settings(&json!({"install": {"stop": {"drain_timeout_ms": ms}}}));
+        for taken in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+        ] {
+            assert_eq!(
+                drain(taken)
+                    .expect("a drain the Runtime takes")
+                    .stop_drain_timeout_ms,
+                taken
+            );
+        }
+        for refused in [
+            MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS - 1,
+            MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS + 1,
+        ] {
+            let failure = drain(refused).expect_err("a drain the Runtime refuses");
+            assert_eq!(failure.config_key(), STOP_DRAIN_TIMEOUT_MS, "{refused}");
+            assert_eq!(
+                failure.problem(),
+                Some(ConfigValueProblem::OutOfRange),
+                "{refused}"
+            );
         }
     }
 }

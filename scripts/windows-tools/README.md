@@ -25,7 +25,9 @@ MuMu/Nemu, model, provider, or Runtime binaries.
   the watchdog launcher `actingwatch.exe` (Workflow #374), the Lab's MCP server
   `actinglab-mcp.exe` and the MCP entry's second generation `actingcommand-mcp-entry-g2.exe`
   (Workflow #434 LAB-5G6, since 0.12.57; the first entry `actingcommand-mcp-entry.exe` left the
-  list with LAB-7, since 0.12.64), plus the official Android platform-tools 37.0.1 files under `platform-tools/`:
+  list with LAB-7, since 0.12.64), the iOS device bridge `acib.exe` and its third-party
+  notices `acib-third-party-notices.md` (Workflow #479, since 0.12.111; the build writes the
+  notices' table of packages with `cargo tree`), plus the official Android platform-tools 37.0.1 files under `platform-tools/`:
   `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `NOTICE.txt` and
   `source.properties`. The OCR engine is linked into `actingcommand-actingd.exe`;
   no vision provider DLL is built or staged (Workflow #360). The device-test probe
@@ -62,9 +64,11 @@ Tools manifests declare `tools_payload_layout: "platform-tools-v3"`, which requi
 exactly `actinglab.exe`, `actingledger.exe`, `actingcommand-vision-provider-check.exe`,
 `actingwatch.exe` and the five `platform-tools/` files (manifest paths use `/`), plus each of
 the two MCP programs above that the manifest declares, and allows no directory other than
-`platform-tools`. A build since 0.12.64 declares `actinglab-mcp.exe` and
-`actingcommand-mcp-entry-g2.exe` (eleven payloads); the layout name stays, so an artifact built
-without them still verifies with nine. A
+`platform-tools`. A build since Workflow #434 LAB-7 declares `actinglab-mcp.exe`,
+`actingcommand-mcp-entry-g2.exe`, `acib.exe` and `acib-third-party-notices.md` (thirteen payloads;
+a manifest that declares either acib file requires both); a build from v0.12.18 to LAB-7 also
+declares the first entry `actingcommand-mcp-entry.exe`, which this verifier no longer takes; the
+layout name stays, so an artifact built before v0.12.18 still verifies with nine. A
 `platform-tools-v3` manifest built before
 Runtime v0.11.6 also declares `actingcommand-device-test.exe`, and the verifier then
 requires those ten payloads. Historical `platform-tools-v2` manifests

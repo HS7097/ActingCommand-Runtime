@@ -183,6 +183,7 @@ impl ReadonlyRecognitionEngine {
                     .flatten(),
                 env_resolved: self.env_resolved.clone(),
                 recognition_coverage: recognition_coverage(&self.evaluator, frames.len()),
+                frame_coordinates: None,
             },
         )))
     }
@@ -295,6 +296,7 @@ impl ReadonlyRecognitionEngine {
                 .flatten(),
             env_resolved: self.env_resolved.clone(),
             recognition_coverage: recognition_coverage(&self.evaluator, frames.len()),
+            frame_coordinates: None,
         })
     }
 }
@@ -395,6 +397,7 @@ pub fn detect_current_page_frames(
             .flatten(),
         env_resolved,
         recognition_coverage: recognition_coverage(evaluator, frames.len()),
+        frame_coordinates: None,
     })
 }
 
@@ -429,12 +432,7 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
         kind: format!("{:?}", evaluation.kind),
         passed: evaluation.passed,
         message: evaluation.message.clone(),
-        matched_rect: evaluation.template.map(|template| RectResponse {
-            x: template.x,
-            y: template.y,
-            width: template.width,
-            height: template.height,
-        }),
+        matched_rect: matched_rect(evaluation),
         template: evaluation
             .template
             .map(|template| TemplateEvaluationResponse {
@@ -445,6 +443,8 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
                 score: template.score,
                 raw_score: template.raw_score,
                 threshold: template.threshold,
+                allowance: template.allowance,
+                smoothed: template.smoothed,
             }),
         color: evaluation.color.map(|color| ColorEvaluationResponse {
             distance: color.distance,
@@ -454,6 +454,27 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
             region: color.region.map(rect_response),
             expected_index: color.expected_index,
         }),
+    }
+}
+
+/// The rectangle an answer names for a target: a template's matched rectangle, passed or not, as
+/// before; #463 RG-1: for an OCR target with `locate` that passed, the box of the text it found,
+/// where a click that follows the text starts, taken from the function the run takes it from
+/// ([`crate::contained_task::located_text_box`]): the declared cell holding the found block, else
+/// the block, in the frame's coordinates as a template's. An OCR target that did not pass, and
+/// every other target, names none.
+fn matched_rect(evaluation: &TargetEvaluation) -> Option<RectResponse> {
+    match evaluation.template {
+        Some(template) => Some(RectResponse {
+            x: template.x,
+            y: template.y,
+            width: template.width,
+            height: template.height,
+        }),
+        None if evaluation.kind == TargetKind::Ocr && evaluation.passed => {
+            crate::contained_task::located_text_box(evaluation).map(rect_response)
+        }
+        None => None,
     }
 }
 
@@ -563,6 +584,116 @@ pub struct RecognizeEvaluatedResponse {
     /// #411 Lab B-2: present when the pack declares target consensus.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recognition_coverage: Option<RecognitionCoverageResponse>,
+    /// Workflow #392 DA-5 (the train): present when the scene was reduced to the package's base,
+    /// in its base form ([`FrameCoordinates::Base`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_coordinates: Option<FrameCoordinates>,
+}
+
+/// Workflow #392 DA-5, the train of DA-5ab and DA-5cd (`contracts/display-adapter.md` sections 11
+/// and 12; Workflow #410 item 1): `frame_coordinates`, the coordinate system of the frame an answer
+/// was decided on, built here and nowhere else, in its two forms; `applies_to` names the `do`
+/// arguments that take coordinates in it.
+/// - [`Self::Device`], a frame as it is: `{device_pixels: [width, height], orientation,
+///   applies_to}`, byte for byte what `observe` and `do` answered before DA-5.
+/// - [`Self::Base`], a frame (a live capture or a stored image) reduced to its package's base:
+///   `{space: "base", base_pixels: [width, height], reduced_from: [width, height], orientation,
+///   applies_to}`; every rectangle and point of the answer is the base's.
+/// - [`Self::ScaleFrame`] (Workflow #392 DA-2b-C1b, `contracts/display-adapter.md` section 11, "On
+///   a translation"), a live frame the Runtime projected on the scale frame of a translation:
+///   `{space: "scale_frame", scale_frame_pixels: [width, height], base_pixels: [width, height],
+///   reduced_from: [width, height], orientation, applies_to}`; every rectangle and point of its
+///   projection is the scale frame's, and `applies_to` names the `do` arguments that act on it, an
+///   element of the projection (`target`) and a declared operation (`operation`): a coordinate
+///   press is refused there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum FrameCoordinates {
+    Device {
+        device_pixels: [u32; 2],
+        orientation: &'static str,
+        applies_to: [&'static str; 3],
+    },
+    Base {
+        space: &'static str,
+        base_pixels: [u32; 2],
+        reduced_from: [u32; 2],
+        orientation: &'static str,
+        applies_to: [&'static str; 3],
+    },
+    ScaleFrame {
+        space: &'static str,
+        scale_frame_pixels: [u32; 2],
+        base_pixels: [u32; 2],
+        reduced_from: [u32; 2],
+        orientation: &'static str,
+        applies_to: [&'static str; 2],
+    },
+}
+
+/// The `do` arguments whose coordinates are in an answer's [`FrameCoordinates`].
+const COORDINATE_INPUTS: [&str; 3] = ["tap", "tap_rect", "swipe"];
+
+/// Workflow #392 DA-2b-C1b: the `do` arguments that act on a projection of a translation's scale
+/// frame ([`FrameCoordinates::ScaleFrame`]): an element of it and a declared operation.
+const SCALE_FRAME_INPUTS: [&str; 2] = ["target", "operation"];
+
+impl FrameCoordinates {
+    /// A `width` x `height` frame as it is.
+    pub fn of_frame(width: u32, height: u32) -> Self {
+        Self::Device {
+            device_pixels: [width, height],
+            orientation: frame_orientation(width, height),
+            applies_to: COORDINATE_INPUTS,
+        }
+    }
+
+    /// A frame of `device` size (width, height) for a package of base `base`: the frame as it is
+    /// when it is the base's size ([`Self::of_frame`]), otherwise the frame reduced to the base
+    /// from `device`.
+    pub fn observed(base: (u32, u32), device: (u32, u32)) -> Self {
+        if base == device {
+            return Self::of_frame(device.0, device.1);
+        }
+        Self::Base {
+            space: "base",
+            base_pixels: [base.0, base.1],
+            reduced_from: [device.0, device.1],
+            orientation: frame_orientation(base.0, base.1),
+            applies_to: COORDINATE_INPUTS,
+        }
+    }
+
+    /// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11, "On a translation"): a
+    /// live frame of `device` size (width, height) the Runtime projected for a package of base
+    /// `base` on a projection frame of `projection` size. Under the identity and a pure scale the
+    /// projection's frame is the base, and the statement is [`Self::observed`]'s, byte for byte. A
+    /// projection frame of any other size is the scale frame of a translation, `Wc` x `Hc` (a frame
+    /// the Lab reads back from its picture carries no insets and no crop, so its scale frame is the
+    /// base exactly when its map is no translation): [`Self::ScaleFrame`], its orientation the scale
+    /// frame's.
+    pub fn projected(base: (u32, u32), projection: (u32, u32), device: (u32, u32)) -> Self {
+        if projection == base {
+            return Self::observed(base, device);
+        }
+        Self::ScaleFrame {
+            space: "scale_frame",
+            scale_frame_pixels: [projection.0, projection.1],
+            base_pixels: [base.0, base.1],
+            reduced_from: [device.0, device.1],
+            orientation: frame_orientation(projection.0, projection.1),
+            applies_to: SCALE_FRAME_INPUTS,
+        }
+    }
+}
+
+/// `landscape` when wider than high, `portrait` when higher than wide, `square` otherwise.
+fn frame_orientation(width: u32, height: u32) -> &'static str {
+    match width.cmp(&height) {
+        std::cmp::Ordering::Greater => "landscape",
+        std::cmp::Ordering::Less => "portrait",
+        std::cmp::Ordering::Equal => "square",
+    }
 }
 
 /// #411 Lab B-2: the frames an offline answer was given (`provided_frames`) and the most any
@@ -605,6 +736,10 @@ pub struct IsVisibleResponse {
     /// #411 Lab B-2: present when the pack declares target consensus.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recognition_coverage: Option<RecognitionCoverageResponse>,
+    /// Workflow #392 DA-5 (the train): present when the scene was reduced to the package's base,
+    /// in its base form ([`FrameCoordinates::Base`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_coordinates: Option<FrameCoordinates>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -626,6 +761,10 @@ pub struct PageDetectionResponse {
     /// #411 Lab B-2: present when the pack declares target consensus.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recognition_coverage: Option<RecognitionCoverageResponse>,
+    /// Workflow #392 DA-5 (the train): present when the scene was reduced to the package's base,
+    /// in its base form ([`FrameCoordinates::Base`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_coordinates: Option<FrameCoordinates>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -669,6 +808,17 @@ pub struct TemplateEvaluationResponse {
     pub score: f32,
     pub raw_score: f32,
     pub threshold: f32,
+    /// #479 TPL-ALLOW: the comparison under a template allowance above 0 (the offline readers'
+    /// `--template-allowance-milli`): the allowance and whether the score reached `threshold`, only
+    /// the lowered bar (`allowance`: a required mark seen, a forbidden mark counted present, by
+    /// the allowance alone) or neither; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowance: Option<actingcommand_contract::TemplateAllowanceEvidence>,
+    /// Workflow #392 RM-1: how the match was found when it reached its bar only on the second
+    /// comparison on a resampled frame, both sides smoothed (`sigma_milli`, `scale_milli`, `dx`,
+    /// `dy`); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoothed: Option<actingcommand_contract::TemplateSmoothingEvidence>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

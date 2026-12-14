@@ -6,8 +6,9 @@ pub use actingcommand_contract::ExecutionBackendProvenance;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ApplicationLifecycleAction, EmulatorInstanceAction, FencedWrite, InstanceId,
-    MonitorObservation, VisionModelKind, VisionModelMemoryStatus, VisionModelTimingStatus,
+    ApplicationLifecycleAction, EmulatorHostPlacement, EmulatorInstanceAction, FencedWrite,
+    InstanceId, MonitorObservation, VisionModelKind, VisionModelMemoryStatus,
+    VisionModelTimingStatus,
 };
 use actingcommand_device::{
     CaptureBackend, DeviceError, DeviceErrorCategory, DeviceErrorSensitivity, DeviceResult, Frame,
@@ -20,17 +21,18 @@ pub use actingcommand_device::{
 pub use actingcommand_recognition_pack::VisionProvider as RecognitionVisionProvider;
 use actingcommand_recognition_pack::{
     NnProviderLabel, NnProviderRequest, NnProviderResult, OcrExecutionProviderKind,
-    OcrProviderBlocks, OcrProviderDetection, OcrProviderExecutionEvidence, OcrProviderObservation,
-    OcrProviderRequest, OcrProviderResult, OcrProviderTextBlock, PackRect, VisionProviderError,
-    VisionProviderErrorCode, VisionProviderFrame,
+    OcrProviderBlocks, OcrProviderDetection, OcrProviderExecutionEvidence, OcrProviderLines,
+    OcrProviderLinesResult, OcrProviderObservation, OcrProviderRequest, OcrProviderResult,
+    OcrProviderTextBlock, PackRect, VisionProviderError, VisionProviderErrorCode,
+    VisionProviderFrame,
 };
 use actingcommand_vision_ffi::{
     NnClassificationResult, NnEngine, NnInferenceRequest, NnModelLoad, NnModelSpec, OcrBlockMode,
     OcrEngine, OcrExecutionAttestation, OcrExecutionStatus, OcrFallbackPolicy,
     OcrInferenceRequestView, OcrInferenceResult, OcrLineMerge, OcrModelLoad, OcrModelSpec,
-    OcrSessionId, OnnxExecutionProvider, VisionBackendKind, VisionFfiError, VisionFfiErrorCode,
-    VisionFfiResult, VisionFrame, VisionFrameView, VisionModelListing, VisionModelLoader,
-    VisionPixelFormat, VisionRect, next_ocr_session_id,
+    OcrNameLines, OcrSessionId, OnnxExecutionProvider, VisionBackendKind, VisionFfiError,
+    VisionFfiErrorCode, VisionFfiResult, VisionFrame, VisionFrameView, VisionModelListing,
+    VisionModelLoader, VisionPixelFormat, VisionRect, next_ocr_session_id,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -869,6 +871,8 @@ impl RecognitionVisionProvider for VisionFfiProvider {
     ) -> Result<OcrProviderResult, VisionProviderError> {
         let frame = borrow_frame(request.frame)?;
         let region = vision_rect(request.region);
+        // Workflow #463 SEL-GRID G1: a shared read's served name boxes reach the engine as they are.
+        let served = served_rects(request.served);
         let (result, _) = self.call_ocr(
             request.model_ref,
             request.model_sha256,
@@ -880,6 +884,8 @@ impl RecognitionVisionProvider for VisionFfiProvider {
                     languages: request.languages,
                     timeout_ms,
                     blocks: ocr_block_mode(request.blocks),
+                    served: &served,
+                    lines: None,
                 })
             },
         )?;
@@ -888,12 +894,49 @@ impl RecognitionVisionProvider for VisionFfiProvider {
         Ok(map_ocr_result(result))
     }
 
+    /// Workflow #463 SEL-GRID G2: a shared read whose name boxes declare `lines` reaches the
+    /// engine with the boxes and the lines as they are, and comes back with each cut block's
+    /// strips and the boxes below the floor.
+    fn read_text_lines(
+        &self,
+        request: OcrProviderRequest<'_>,
+        lines: OcrProviderLines,
+    ) -> Result<OcrProviderLinesResult, VisionProviderError> {
+        let frame = borrow_frame(request.frame)?;
+        let region = vision_rect(request.region);
+        let served = served_rects(request.served);
+        let (result, _) = self.call_ocr(
+            request.model_ref,
+            request.model_sha256,
+            request.timeout_ms,
+            |engine, timeout_ms| {
+                engine.read_text_view(OcrInferenceRequestView {
+                    frame,
+                    region,
+                    languages: request.languages,
+                    timeout_ms,
+                    blocks: ocr_block_mode(request.blocks),
+                    served: &served,
+                    lines: Some(OcrNameLines {
+                        max: lines.max,
+                        line_height: lines.line_height,
+                        band_height: lines.band_height,
+                    }),
+                })
+            },
+        )?;
+        validate_ocr_backend(&result)
+            .map_err(|error| error.with_ppocr_diagnostics(result.ppocr_diagnostics.clone()))?;
+        Ok(map_ocr_lines_result(result))
+    }
+
     fn read_text_with_execution_evidence(
         &self,
         request: OcrProviderRequest<'_>,
     ) -> Result<OcrProviderObservation, VisionProviderError> {
         let frame = borrow_frame(request.frame)?;
         let region = vision_rect(request.region);
+        let served = served_rects(request.served);
         let (output, identity) = self.call_ocr(
             request.model_ref,
             request.model_sha256,
@@ -905,6 +948,8 @@ impl RecognitionVisionProvider for VisionFfiProvider {
                     languages: request.languages,
                     timeout_ms,
                     blocks: ocr_block_mode(request.blocks),
+                    served: &served,
+                    lines: None,
                 })
             },
         )?;
@@ -1068,6 +1113,11 @@ fn vision_rect(region: PackRect) -> VisionRect {
     }
 }
 
+/// Workflow #463 SEL-GRID G1: a request's served name boxes at the vision boundary.
+fn served_rects(served: &[PackRect]) -> Vec<VisionRect> {
+    served.iter().copied().map(vision_rect).collect()
+}
+
 fn deadline_after(
     started: Instant,
     timeout_ms: u64,
@@ -1173,6 +1223,7 @@ fn map_ocr_result(result: OcrInferenceResult) -> OcrProviderResult {
         detection: result.detection.map(|count| OcrProviderDetection {
             detected: count.detected,
             limit: count.limit,
+            served: count.served,
         }),
         ppocr_diagnostics: result.ppocr_diagnostics,
         text: result.text,
@@ -1181,16 +1232,50 @@ fn map_ocr_result(result: OcrInferenceResult) -> OcrProviderResult {
             .into_iter()
             .map(|block| OcrProviderTextBlock {
                 text: block.text,
-                rect: PackRect {
-                    x: block.rect.x,
-                    y: block.rect.y,
-                    width: block.rect.width,
-                    height: block.rect.height,
-                },
+                rect: pack_of(block.rect),
                 confidence: block.confidence,
             })
             .collect(),
         confidence: result.confidence,
+    }
+}
+
+/// Workflow #463 SEL-GRID G2: an engine's answer to a request with lines: its blocks as
+/// [`map_ocr_result`] maps them, each block's strips beside them in the same order, and the boxes
+/// below the floor.
+fn map_ocr_lines_result(mut result: OcrInferenceResult) -> OcrProviderLinesResult {
+    let strips = result
+        .blocks
+        .iter_mut()
+        .map(|block| {
+            std::mem::take(&mut block.strips)
+                .into_iter()
+                .map(|strip| OcrProviderTextBlock {
+                    text: strip.text,
+                    rect: pack_of(strip.rect),
+                    confidence: strip.confidence,
+                })
+                .collect()
+        })
+        .collect();
+    let below_floor = std::mem::take(&mut result.below_floor)
+        .into_iter()
+        .map(pack_of)
+        .collect();
+    OcrProviderLinesResult {
+        result: map_ocr_result(result),
+        strips,
+        below_floor,
+    }
+}
+
+/// A rectangle of the vision boundary in the recognition pack's form.
+fn pack_of(rect: VisionRect) -> PackRect {
+    PackRect {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
     }
 }
 
@@ -1426,21 +1511,86 @@ impl HandsetBinding {
     }
 }
 
+/// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): the binding of an iOS
+/// handset as the private binding file gave it: the phone's device key (the fingerprint `acib`
+/// made of its identifier under the installation's own secret; no identifier of the phone), when
+/// it was bound and by which channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyedHandsetBinding {
+    device_key: actingcommand_contract::Sha256Fingerprint,
+    bound_at_unix_ms: u64,
+    bound_via: actingcommand_contract::DeviceBoundVia,
+}
+
+impl KeyedHandsetBinding {
+    pub fn new(
+        device_key: actingcommand_contract::Sha256Fingerprint,
+        bound_at_unix_ms: u64,
+        bound_via: actingcommand_contract::DeviceBoundVia,
+    ) -> Self {
+        Self {
+            device_key,
+            bound_at_unix_ms,
+            bound_via,
+        }
+    }
+
+    /// The device key, which the Runtime records as the device's fingerprint as it is.
+    pub const fn device_key(&self) -> &actingcommand_contract::Sha256Fingerprint {
+        &self.device_key
+    }
+
+    pub const fn bound_at_unix_ms(&self) -> u64 {
+        self.bound_at_unix_ms
+    }
+
+    pub const fn bound_via(&self) -> actingcommand_contract::DeviceBoundVia {
+        self.bound_via
+    }
+}
+
 /// Workflow #398 RD-1b (model-398 v1.1 §3.1, §3.6): the device of a handset instance, bound or
-/// not yet bound. An unbound handset is registered and refuses every session.
+/// not yet bound. An unbound handset is registered and refuses every session. Workflow #479 F-2:
+/// an iOS handset, bound by its device key or not yet bound; this build has no backend for it,
+/// so the registry refuses every session on it, bound or not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandsetEndpoint {
     Bound(HandsetBinding),
     Unbound,
+    Ios(Option<KeyedHandsetBinding>),
 }
 
 impl HandsetEndpoint {
-    /// The binding, `None` while the handset is unbound.
+    /// The binding of an Android handset by its serial; `None` while the handset is unbound, and
+    /// for an iOS handset, which has no serial.
     pub const fn binding(&self) -> Option<&HandsetBinding> {
         match self {
             Self::Bound(binding) => Some(binding),
-            Self::Unbound => None,
+            Self::Unbound | Self::Ios(_) => None,
         }
+    }
+
+    /// Workflow #479 F-2: the device system of the handset.
+    pub const fn system(&self) -> actingcommand_contract::DeviceSystem {
+        match self {
+            Self::Bound(_) | Self::Unbound => actingcommand_contract::DeviceSystem::Android,
+            Self::Ios(_) => actingcommand_contract::DeviceSystem::Ios,
+        }
+    }
+
+    /// Workflow #479 F-2: the binding of an iOS handset by its device key; `None` while it is
+    /// unbound, and for an Android handset.
+    pub const fn keyed_binding(&self) -> Option<&KeyedHandsetBinding> {
+        match self {
+            Self::Ios(Some(binding)) => Some(binding),
+            Self::Bound(_) | Self::Unbound | Self::Ios(None) => None,
+        }
+    }
+
+    /// Workflow #479 F-2: whether the private binding file binds a device to the handset, by its
+    /// serial or by its key.
+    pub const fn is_bound(&self) -> bool {
+        matches!(self, Self::Bound(_) | Self::Ios(Some(_)))
     }
 }
 
@@ -1676,7 +1826,9 @@ impl fmt::Debug for ResolvedExecutionInstance {
 /// reported as the resumed package, next to the application the instance is assigned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForegroundApplicationObservation {
-    /// The resumed package, or `None` when the device reported no resumed activity.
+    /// The resumed package, or `None` when the device reported no resumed activity. Workflow #479
+    /// G3: of an iOS handset, its assigned application when `acib front` answers `in_front` of it,
+    /// else `None` (no other application is ever named).
     pub foreground: Option<String>,
     /// The instance's configured `application_id`.
     pub assigned: String,
@@ -1832,6 +1984,21 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
+    /// gate"): read-only, whether the instance's assigned application is in front of its iOS
+    /// handset for a frame of `width` x `height`, the one the coordinate input about to be sent was
+    /// decided on. Opens no device session. Providers without an iOS handset keep this refusal.
+    fn observe_ios_front(
+        &self,
+        _instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        Err(DeviceError::transient(
+            "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
     /// Starts, stops or restarts the emulator instance itself through its provider. Opens no
     /// device session. Providers without an instance-control surface keep this typed refusal.
     fn control_instance(
@@ -1954,6 +2121,71 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     }
 
     fn vision_provider(&self) -> Option<Arc<dyn RecognitionVisionProvider>> {
+        None
+    }
+
+    /// Workflow #511 HOSTDESK-1 (since 0.12.114): one bounded, read-only read of where the
+    /// emulator host program runs: not running, on one desktop of the Runtime's window station,
+    /// or not readable and why; HOSTDESK-2: with each desktop's emulators, whether a service runs
+    /// twice and the Runtime's own desktop. It starts, stops and ends nothing and creates or
+    /// switches no desktop. `None`: the provider has no emulator host to read (no emulator bound
+    /// by its vendor's discovery) or the platform has no window stations. Providers without an
+    /// emulator host keep this `None`.
+    fn read_emulator_host(&self) -> Option<EmulatorHostPlacement> {
+        None
+    }
+
+    /// Workflow #511 HOSTDESK-3 (since 0.12.115): one placement of the emulator host program on
+    /// the desktop `request` names, as the device crate's placement makes it: it reads, and only
+    /// on strong evidence (no emulator, no busy process, no service twice, a read that could tell)
+    /// starts the host program there when it does not run, or replaces it, back to back, when it
+    /// runs on another desktop, ending nothing but that host program and its own helpers; it does
+    /// nothing within the spacing (`request.may_attempt` `false`) or while the host program's
+    /// updater runs. `None`: the provider has no emulator host (as for
+    /// [`Self::read_emulator_host`]) or the platform has no window stations. Providers without an
+    /// emulator host keep this `None`: they place nothing.
+    fn place_emulator_host(
+        &self,
+        _request: &actingcommand_device::HostPlacementRequest,
+    ) -> Option<actingcommand_device::HostPlacementReport> {
+        None
+    }
+
+    /// Workflow #511 HOSTDESK-4 (since 0.12.116; fix round 2): the rule of the withdrawal of the
+    /// emulator host program, asked when the vendor's command line refused a launch: on the
+    /// strong evidence a placement needs, a host program that runs alone on a desktop other than
+    /// the default one is ended by its id and creation time, whoever started it, then its own
+    /// helpers; nothing else. `None`: the provider has no emulator host or the platform has no
+    /// window stations. Providers without an emulator host keep this `None`: they end nothing.
+    fn withdraw_emulator_host(&self) -> Option<actingcommand_device::HostWithdrawal> {
+        None
+    }
+
+    /// #503 EMU-UNSTOP (since 0.12.128): one read of the emulator processes of the discovery-bound
+    /// instance `instance_alias` (the device crate's `read_instance_processes`): which of them are
+    /// its own (an emulator process whose command line names its number, whose program lies under
+    /// its installation's root and, given `stop_sent_unix_ms`, created before its Stop was sent),
+    /// and whether a virtual machine names it. Reads only. `None`: the provider has no emulator
+    /// processes to read for the instance (no discovery binding) or the platform has no process
+    /// table of its own. Providers without emulators keep this `None`.
+    fn read_instance_processes(
+        &self,
+        _instance_alias: &str,
+        _stop_sent_unix_ms: Option<u64>,
+    ) -> Option<actingcommand_device::InstanceProcessRead> {
+        None
+    }
+
+    /// #503 EMU-UNSTOP (since 0.12.128): a fresh read as [`Self::read_instance_processes`] and,
+    /// when it finds exactly one of the instance's own emulator processes with nothing in doubt,
+    /// the end of that one by its id and creation time; never a virtual machine, the host program,
+    /// a service or another instance's process. `None` as for the read. Providers without
+    /// emulators keep this `None`: they end nothing.
+    fn end_instance_process(
+        &self,
+        _instance_alias: &str,
+        _stop_sent_unix_ms: u64,
+    ) -> Option<actingcommand_device::InstanceProcessEnd> {
         None
     }
 
@@ -2113,6 +2345,7 @@ mod tests {
                 model_ref: "PP-OCRv6_medium",
                 model_sha256: &model_sha256,
                 blocks: OcrProviderBlocks::Implicit,
+                served: &[],
             },
         )
         .expect("canonical ROI accepted");
@@ -2205,6 +2438,7 @@ mod tests {
                 model_ref: "PP-OCRv6_medium",
                 model_sha256: &model_sha256,
                 blocks: OcrProviderBlocks::Implicit,
+                served: &[],
             },
         )
         .expect_err("provider warning remains fail-closed");
@@ -2234,6 +2468,7 @@ mod tests {
             model_ref: "PP-OCRv6_medium",
             model_sha256: &model_sha256,
             blocks: OcrProviderBlocks::Implicit,
+            served: &[],
         };
         let test_double = VisionFfiProvider::new(
             Some((
@@ -2296,6 +2531,7 @@ mod tests {
                 model_ref: "PP-OCRv6_medium",
                 model_sha256: &model_sha256,
                 blocks: OcrProviderBlocks::Implicit,
+                served: &[],
             },
         )
         .expect_err("timeout remains typed");
@@ -2327,6 +2563,7 @@ mod tests {
             model_ref: "PP-OCRv6_medium",
             model_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             blocks: OcrProviderBlocks::Implicit,
+            served: &[],
         }
     }
 
@@ -2758,11 +2995,13 @@ mod tests {
                 text: "home".to_string(),
                 rect: request.region,
                 confidence: Some(0.99),
+                strips: Vec::new(),
             }],
             confidence: Some(0.99),
             backend: VisionBackendKind::FastDeployPpocr,
             warnings: Vec::new(),
             detection: None,
+            below_floor: Vec::new(),
         }
     }
 
@@ -2778,11 +3017,13 @@ mod tests {
                     text: "home".to_string(),
                     rect: request.region,
                     confidence: Some(0.99),
+                    strips: Vec::new(),
                 }],
                 confidence: Some(0.99),
                 backend: self.backend,
                 warnings: self.warnings.clone(),
                 detection: None,
+                below_floor: Vec::new(),
             })
         }
     }

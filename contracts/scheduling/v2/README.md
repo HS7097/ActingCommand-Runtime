@@ -69,7 +69,14 @@ A `clock` predicate may carry `missed` (Workflow #361 R7), V2 only:
 `{"kind":"skip_after","grace_ms":N}` with N from 60000 (one minute) to
 604800000 (seven days). An unserved occurrence O of that clock is due only
 before `O + grace_ms`; after it the occurrence is skipped and the clock waits
-for its next occurrence (`../README.md`, "Clock Sources"). `missed` under a
+for its next occurrence (`../README.md`, "Clock Sources"). #477 CK-2 (since
+0.12.81): an occurrence of any clock is served by the latest dispatch of the
+task admitted at or after it, unless, for a task that is not sensitive, that
+dispatch settled as interrupted (its run started or not) or its failure paused
+the pair, whatever the failure's class; then it stays owed (with `missed`
+inside its grace only, its expiry recorded once) while the evaluation is in the
+activity day of that dispatch's admission, until a dispatch serves it or a
+later occurrence replaces it (`../README.md`, "Clock Sources"). `missed` under a
 `not` is refused (`predicate_uncomputable`), an unknown `kind` is a
 `type_mismatch`, and a V1 document that names it is refused as an unknown
 member. A clock without `missed` serializes, and hashes, exactly as before.
@@ -101,8 +108,21 @@ remedies, carries its schedule values on `policy_dispatch_parameters`
 (`next_occurrence_unix_ms`, `window_end_unix_ms`, `last_in_window`,
 `last_daily_slot`, `daily_remaining`, each when known), and its run reads them
 as the read-only facts `session.dispatch.schedule.<key>`
-(`../../remedies.md`, section 4). With `false` the task carries none, as
-without the member. A V1 document that names it is refused as an unknown
+(`../../remedies.md`, section 4). #506 S3 (since 0.12.106; register §1.565):
+always also `spend_bounded`, a boolean, false only when nothing of the
+evaluation bounds what the dispatch may spend: the task reserves nothing; no
+task of the catalog reserves a pool it consumes; no pool it consumes declares a
+valuation or its pending marker; no pool it consumes on net has a line in
+effect; no goal in force is on a pool it consumes, whatever the goal covers; no
+goal in force on a pool it produces covers it; its instance's goal record can be
+read; and its goals were not left out because its game's root cannot be
+composed. It is read as `session.dispatch.schedule.spend_bounded`. #506 S4
+(since 0.12.108; register §1.572): a press of a dialog's maximum reads it as a
+loop reads its rounds' source, and is pressed in a dispatch's run only where it
+is `false` and no `run_cap` is carried (`../../linear-steps.md`, "The maximum"),
+so a task whose package presses the maximum and that does not opt in never runs
+under the scheduler. With `dispatch_parameters` `false` the task carries none,
+as without the member. A V1 document that names it is refused as an unknown
 member. A task without `dispatch_parameters` serializes, and hashes, exactly as
 before.
 
@@ -306,20 +326,29 @@ SCHED-C1a (since 0.12.52; register §1.299; `../README.md`, "Fixed values writte
 only: a task may carry `benefit_fixed_value_milli`, an integer, `V`: the value of one run of a
 judged task without the cost of the pools it consumes, in milli of the value unit its instance's
 valuations weigh in. Its net benefit is then `V` without a consumption and `V` less the cost of
-what it consumes otherwise; its `produces` are not read by that benefit (they keep their other
-readers), and a consumed pool still needs its valuation. It is not `value_milli`, which keeps its
-meaning and its reader, the score stage. The standard-pack composer writes it from the
-`schedule.json` rule member `fixed_value_milli` (which is no V2 task member), and refuses a rule
-that writes `benefit_fixed_value_milli` itself. Refused, each at its member:
+what it consumes otherwise, plus its goal terms; its `produces` are read by that benefit only for
+the gap weight a goal in force gives each pool (they keep their other readers), and a consumed
+pool still needs its valuation. It is not `value_milli`, which keeps its meaning and its reader,
+the score stage. The standard-pack composer writes it from the `schedule.json` rule member
+`fixed_value_milli` (which is no V2 task member), and refuses a rule that writes
+`benefit_fixed_value_milli` itself. #503 FIXV (since 0.12.101; register §1.550): `V` is of either
+sign, 0 included (0: worth nothing by itself; below 0: costs more than its priced consumption; a
+rule that must not run is still held or not written, and an unknown value is still the pending
+marker), and a `produces` entry on a pool whose `valuation` is a declared block or the pending
+marker stands beside it: the task's base value is `V` alone, the pool's base valuation is not read
+by the benefit, and its productions feed only its goal terms, the turns a run is told under a goal
+and the pools a run leaves unread (`../README.md`, "Beside priced productions", "What 0 and below
+mean"). Refused, each at its member:
 - in a V1 document, `unknown_field`; a value that is no integer (an explicit `null` included)
-  `type_mismatch`; one outside `1..=9007199254740991` `limit_exceeded` (a value of 0 is no value:
-  a rule that must not run is held or not written);
+  `type_mismatch`; one outside `-9007199254740991..=9007199254740991` `limit_exceeded` (before
+  0.12.101, `1..=9007199254740991`);
 - without `benefit_judged: true`, `missing_required_field` at `benefit_judged`;
-- `fixed_value_conflict` (error) at `benefit_fixed_value_milli`, beside a `produces` entry on a
-  pool whose `valuation` is a declared block or the pending marker, and beside
-  `benefit_realization: true`: the task would have two values, and neither may silently win.
+- `fixed_value_conflict` (error) at `benefit_fixed_value_milli`, beside `benefit_realization:
+  true`: the zero tier reads a modelled value's rounding, which a fixed value does not have.
+  Before 0.12.101 it was given beside a priced or pending product too.
 
-A task without the member serializes, hashes and decides exactly as before.
+A task without the member serializes, hashes and decides exactly as before, and so does one whose
+value is 1 or more beside no priced or pending product.
 
 SCHED-C1c (since 0.12.53; register §1.299; `../README.md`, "Pool lines", "The trigger line", "A
 pool its lines cannot spend"), V2 only: a pool that writes `stop_line` and `hard_line` may also
@@ -349,15 +378,37 @@ file then names `queue_wait` in `requires`. Refused, at the member: in a V1 docu
 `type_mismatch`; one outside the range `limit_exceeded`. A task without the member serializes,
 hashes and decides exactly as before.
 
-Workflow #455 G-R2s (since 0.12.60; register §1.369; [../../resource-targets.md](../../resource-targets.md),
-"A task that can do something irreversible"), V2 only: a task may carry `irreversible_reach`, a
-boolean. With `true` its package, or a rule that follows it by a chain link, can do something
-irreversible by its game root's declarations (or a package of the root could not be read), and a
-resource target never weighs its candidate: the candidate is computed as on an instance without a
-target record. The standard-pack composer writes it ([../../standard-pack-schedule.md](../../standard-pack-schedule.md),
-"The irreversible mark") and refuses a rule that writes it itself; a catalog written by hand may
-carry it. With `false` it is as without the member. A V1 document that names it is refused as an
-unknown field at the member. A task without the member serializes, hashes and decides exactly as
+Workflow #455 G-R2s (since 0.12.60; register §1.369), withdrawn by Workflow #455 G-R2x (0.12.77;
+register §1.499; [../../resource-targets.md](../../resource-targets.md), "A task that can do
+something irreversible"), V2 only: a task may carry `irreversible_reach`, a boolean. The
+standard-pack composer of 0.12.60 to 0.12.76 wrote it, `true`, on a task whose package could do
+something irreversible, and a resource target then never weighed its candidate. **Since 0.12.77
+the member has no effect**: it stays readable because a catalog generation those releases composed
+carries it, and the Runtime compiles at its start every generation its dispatches and decision
+memories name; it is read, kept as read and part of the catalog hash as before, and nothing reads
+its value, so a candidate of a task that carries it is weighed as every candidate. No composer
+writes it ([../../standard-pack-schedule.md](../../standard-pack-schedule.md), "The irreversible
+mark"), which still refuses a rule that writes it itself; a catalog written by hand may carry it.
+A V1 document that names it is refused as an unknown field at the member. A task without the
+member serializes, hashes and decides exactly as before.
+
+Workflow #500 SV-2 (since 0.12.81; register §1.511;
+[../../package-variables.md](../../package-variables.md), "The run"), V2 only: a task may carry
+`variables`, an object from the name of a variable its package declares to the value a dispatch of
+the task hands its run for it (`variable_values`, source `rule`); while the application holds
+another value set for one of them, the task's candidate there is held back
+(`goal_value_excludes_rule`, [../../scheduling-blackout.md](../../scheduling-blackout.md), "Order of
+the deferrals", position 5a), and (fix round 1) so is it while its package's declaration in force
+no longer takes one of them (`goal_value_rule_refused`, at the same position, first). A
+`schedule.json` rule writes it as any V2 member and it passes
+through to the composed task; the file then names `rule_variables` in `requires`, and the composer
+holds each name and value to the package's declaration
+([../../standard-pack-schedule.md](../../standard-pack-schedule.md), "A rule's variable values").
+Refused by the compiler, at the member: in a V1 document, `unknown_field`; no object (an explicit
+`null` included) `type_mismatch`; none or more than 16 values `limit_exceeded`; at a value, a name
+outside `^[a-z][a-z0-9_]{0,63}$` or a value of no variable's kind (a string, a whole number of the
+safe range, a boolean, a list of strings) `type_mismatch`, and one whose compact text is longer than
+1024 bytes `limit_exceeded`. A task without the member serializes, hashes and decides exactly as
 before.
 
 SS-2g (since 0.12.34; register §1.232; `../README.md`, "Expected quantities (v2)"): a `consumes`
@@ -385,3 +436,72 @@ entry of one task on one pool with the form `effect_incompatible` at its `amount
 beside it add to it). The form is hashed as written; a catalog without it serializes, hashes and
 decides exactly as before. A `schedule.json` whose rule writes it names `consumption_fact` in
 `requires`.
+
+#455 P1 (since 0.12.78; register §1.504; `../README.md`, "A pool read from rows of a list"), V2
+only: a pool's `observation` may be `{"kind": "list_rows", "fact_key": L, "key_column": K,
+"value_column": V, "rows": [{"key": k, "factor": f}, …]}` beside a `ledger_fact` value source (its
+`minimum_confidence_milli` as for a fact observation): the pool's inventory is the sum over `rows`
+of the integer the column V holds in the row of the list reading L whose column K holds k, times
+f. #455 P2 (since 0.12.79; register §1.505): the host computes that sum before each evaluation
+from the instance's list and gives it to the evaluation, which reads no list; a key the list does
+not hold counts 0, and a missing, low-confidence or expired list, a value that is no non-negative
+integer, a sum beyond 2^53 − 1 or (fix round 1) a list not keyed by K and V (a row without a text
+under K, or no row with V) leaves the pool unknown, never 0 (`../README.md`). In 0.12.78 no
+host computed it and the pool had no reading. Refused, each at its pointer: in a V1 document `unknown_field` at `observation/kind`; beside
+`static_snapshot` `limit_exceeded` at the pool, as a `ledger_fact` pool without a fact observation
+is; a pool whose scope is not an instance `type_mismatch` at `observation/kind`; an L that is no
+identifier or not under `inventory.list.` `type_mismatch` at `observation/fact_key`; a K or V that
+is no list column's name (`^[a-z][a-z0-9_]{0,31}$`, the rule of a list reading's columns)
+`type_mismatch` at the column, and V equal to K `type_mismatch` at `observation/value_column`; no
+row, or more than 64, `limit_exceeded` at `observation/rows`; a key that is empty or holds a
+control character `type_mismatch`, one of more than 1024 bytes `limit_exceeded`, and the key of an
+earlier row `duplicate_id`, at `observation/rows/<j>/key`; an f outside `1..=1000000`
+`limit_exceeded` at `observation/rows/<j>/factor`; a missing member `missing_required_field`, any
+other member `unknown_field`, a member of another type `type_mismatch` (the reader). The rows are
+kept and hashed in the order written. A `benefit_realization` task still needs a fact observation
+of each pool it consumes. A `schedule.json` whose pool writes the kind names `pool_list_rows` in
+`requires`, which a Runtime names from 0.12.79 on (#455 P2) and no Runtime of 0.12.78 names. A
+pool without it serializes, hashes and decides exactly as before.
+
+#455 B3-P (since 0.12.82; register §1.522; `../README.md`, "A goal's step and importance on a pool
+without a valuation"), V2 only: a pool that writes no `valuation` may write `target_defaults`,
+`{"scale": S, "importance_milli": I}`, both required, `S` in `1..=9007199254740991` and `I` in
+`1..=1000000`: the step and the importance a resource target on the pool takes when it carries none
+of its own. Refused, each at its pointer: in a V1 document `unknown_field` at the member; beside a
+`valuation` block or the pending marker `type_mismatch` at the member; a number out of its range
+`limit_exceeded` at it; a missing member `missing_required_field`, any other member
+`unknown_field`, a member of another type `type_mismatch` (the reader). It makes nothing else of the
+pool valued. A `schedule.json` whose pool writes it names `pool_target_defaults` in `requires`,
+which a Runtime names from 0.12.82 on. A pool without it serializes, hashes and decides exactly as
+before.
+
+#455 SL1 (since 0.12.97; register §1.540; `../README.md`, "A pool whose spending a line governs"),
+V2 only: a pool that writes neither a `valuation` nor `target_defaults` may write `spend_line`,
+`{"price_milli": P, "scale": S, "income_floor_milli_per_day": F}`, all three required, `P` and `S`
+in `1..=9007199254740991` and `F` in `0..=9007199254740991`: a line a person may set governs the
+pool's spending, and while none is set a judged task's consumption of the pool costs nothing (no
+term of its net benefit, no share of its rounding bound, the item `<pool>:-0`). Nothing computes
+with the three numbers yet. Refused, each at its pointer: in a V1 document `unknown_field` at the
+member; beside a `valuation` block, the pending marker or `target_defaults` `type_mismatch` at the
+member; a number out of its range `limit_exceeded` at it; a missing member
+`missing_required_field`, any other member `unknown_field`, a member of another type
+`type_mismatch` (the reader). A `schedule.json` whose pool writes it names `pool_spend_line` in
+`requires`, which a Runtime names from 0.12.97 on. A pool without it serializes, hashes and decides
+exactly as before. #455 SL2 (since 0.12.101; register §1.547; `../../resource-targets.md`, "A
+pool's line"): the line can now be given: a stored target on such a pool is its line, set by
+`{at_least}` alone; it never weighs the pool's producers and has no date of its own. The pressing of
+the spenders below it is still to come.
+
+#455 RR3b (since 0.12.98; register §1.542; `../README.md`, "A goal's gap in two parts"), V2 only: a
+pool may write `goal_tiers`, `{"need_importance_milli": I_n, "stock_cap_milli": C}`, both required,
+`I_n` in `1..=1000000` and `C` in `0..=1000000`: a goal's gap on the pool is weighed in two parts
+over the goal's one step `S`, what the recorded characters need (`g_n`, the holding going to them
+first) by `I_n` and what a stored goal asks beyond that (`g_s`) by the goal's importance `I`, at most
+`C`: `Γ = min(min(⌊I_n·g_n/S⌋, 1000000) + min(⌊I·g_s/S⌋, C), 1000000)`; a run is told `g_n` while
+it is open, else `g_s`. It may stand beside a valuation, beside `target_defaults` or alone. Refused,
+each at its pointer: in a V1 document `unknown_field` at the member; beside `spend_line`
+`type_mismatch` at the member; a number out of its range `limit_exceeded` at it; a missing member
+`missing_required_field`, any other member `unknown_field`, a member of another type
+`type_mismatch` (the reader). A `schedule.json` whose pool writes it names `pool_goal_tiers` in
+`requires`, which a Runtime names from 0.12.98 on. A pool without it serializes, hashes and decides
+exactly as before.

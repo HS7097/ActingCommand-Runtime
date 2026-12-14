@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::agent_dispatcher::{
-    AgentDispatcherState, AgentResponsePreparation, AgentResumePreparation, AgentSessionPreparation,
-};
 use crate::approval::ApprovalProjection;
 use crate::catalog_plan::{CatalogTransitionPlan, CatalogTransitionRequest};
 use crate::codes::{HostCode, HostLocation};
@@ -29,11 +26,11 @@ use crate::strategy::{StrategicPlanPreparation, build_strategy_proposal};
 use crate::tagged_state::TaggedStart;
 use crate::time::{RuntimeClock, RuntimeClockSample, SystemRuntimeClock, unix_ms_now};
 use crate::{
-    AgentDispatcherConfig, CatalogGeneration, FatalState, MaintenanceLedgerQuery,
-    PerformanceControlConfig, PerformanceControlDirective, PerformanceMonitorConfig,
-    PipelinePerformanceSignal, PolicyAdmissionContext, PolicyCadence, PolicyCycle,
-    PolicyDispatchAdmission, PolicyExecutionInput, PolicyRunContext, PolicyTrigger,
-    ProcedureManifest, RuntimeDaemonReporter, RuntimeHostError, RuntimeHostResult,
+    CatalogGeneration, FatalState, MaintenanceLedgerQuery, PerformanceControlConfig,
+    PerformanceControlDirective, PerformanceMonitorConfig, PipelinePerformanceSignal,
+    PolicyAdmissionContext, PolicyCadence, PolicyCycle, PolicyDispatchAdmission,
+    PolicyExecutionInput, PolicyRunContext, PolicyTrigger, ProcedureManifest,
+    RuntimeDaemonReporter, RuntimeHostError, RuntimeHostResult,
 };
 use actingcommand_artifact_store::{
     ArtifactEventSink, ArtifactStore, ArtifactStoreError, ArtifactStoreResult,
@@ -47,14 +44,13 @@ use actingcommand_artifact_store::{
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Code, Location, Outcome};
 use actingcommand_contract::{
-    ActionId, AgentPayloadDraft, AgentSessionContext, AgentSessionId, AgentSessionResponse,
-    AgentSessionStatus, AgentWakeId, AgentWakeKind, AgentWakeTrigger, ApplicationLifecycleAction,
-    ApplicationPayload, ApplicationPayloadDraft, ApprovalDecisionRecord, ApprovalPayload,
-    ApprovalPayloadDraft, ArtifactIssuePolicy, ArtifactKind, ArtifactLinksDraft, ArtifactProducer,
-    ArtifactRedactionState, ArtifactReference, AuditInput, AuthoritativeSchedulingOutcome,
-    CapturePayload, CapturePayloadDraft, CaptureSequence, CaptureSequenceSpec, CatalogPayloadDraft,
-    CatalogPromotionAuthorization, CatalogProposal, CatalogTransitionEventData, ClientActionRecord,
-    ClientPayload, ClientPayloadDraft, CommandPayloadDraft, ContainedTaskCancellationReason,
+    ActionId, ApplicationLifecycleAction, ApplicationPayload, ApplicationPayloadDraft,
+    ApprovalDecisionRecord, ApprovalPayload, ApprovalPayloadDraft, ArtifactIssuePolicy,
+    ArtifactKind, ArtifactLinksDraft, ArtifactProducer, ArtifactRedactionState, ArtifactReference,
+    AuditInput, AuthoritativeSchedulingOutcome, CapturePayload, CapturePayloadDraft,
+    CaptureSequence, CaptureSequenceSpec, CatalogPayloadDraft, CatalogPromotionAuthorization,
+    CatalogProposal, CatalogTransitionEventData, ClientActionRecord, ClientPayload,
+    ClientPayloadDraft, CommandPayloadDraft, ContainedTaskCancellationReason,
     ContainedTaskCancellationStatus, ContainedTaskLeaseTerminal, ContainedTaskRecoveryBinding,
     ContainedTaskRequest, CorrelationId, DiagnosticCode, DiagnosticDetailDraft,
     EFFECTIVE_CONFIGURATION_SCHEMA, EffectDisposition, EffectiveCaptureSelection,
@@ -120,7 +116,7 @@ use actingcommand_policy::{
     EvaluationResources, EvaluationTime, FactValue as PolicyFactValue, ForwardProjection,
     ForwardProjectionConfig, InstanceSnapshot, MaintenanceAssessment, MaintenanceTrendPolicy,
     ObservedOutcome, StrategicBand, StrategicEvidencePointer, StrategicProjection, StrategicReport,
-    project_forward, project_strategic_report,
+    project_forward_with_readings, project_strategic_report,
 };
 use actingcommand_runtime_state::{ReleaseArtifactSources, RuntimeStateStore};
 use actingcommand_scheduler::facts::{RuntimeFactChange, RuntimeFactError, RuntimeFactStore};
@@ -157,7 +153,6 @@ const STARTUP_PACKAGE_CONNECTION_VALUE: u64 = u64::MAX - 2;
 /// Fixed connection of the dedicated preparation lease (Workflow #317 sc3).
 const CONNECTION_PREPARATION_CONNECTION_VALUE: u64 = u64::MAX - 3;
 
-mod agent_control;
 // Workflow #432 AGT-1b: the worker of the Runtime's messages to registered channels.
 mod agent_wake;
 // Workflow #432 AGT-2: the records the tap's tests commit.
@@ -192,7 +187,13 @@ mod device_state;
 // Workflow #369 S6c: the configured emulator start at daemon start, one claim per instance.
 mod emulator_autostart;
 pub use emulator_autostart::EmulatorAutostartReports;
+// Workflow #511 HOSTDESK-2: where the emulator host program runs, at a decision to start an
+// emulator: a danger state holds an automatic start and refuses a person's.
+mod emulator_host;
 mod emulator_instance;
+// #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
+// runs nothing, one at a time, and says so.
+mod emulator_relief;
 // emu-watch (Alice's ruling 35): the Runtime polls its emulators and starts a configured one it
 // finds stopped, within a bound.
 mod emulator_watch;
@@ -200,6 +201,9 @@ mod evidence_export;
 mod facts;
 // IDLE-1 (Alice's ruling 41): the idle action of an instance with no task soon, and its wake.
 mod idle;
+// #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
+#[cfg(test)]
+pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;
@@ -209,11 +213,35 @@ mod governance;
 mod host_claims;
 mod input;
 mod installation;
+// Workflow #503 SD-1 (register §1.525): the one order of what refuses a shutdown request and the
+// settling window's bound and retry, which its gate reads.
+#[cfg(test)]
+pub(crate) use installation::{
+    SHUTDOWN_SETTLING_LIMIT_MS, SHUTDOWN_SETTLING_RETRY_AFTER_MS, SHUTDOWN_SETTLING_WINDOW_MS,
+    ShutdownBusy, shutdown_busy,
+};
 // Workflow #429 R-0b: what each instance does now (`RuntimeInstanceStatus.activity`, memory only).
 mod instance_activity;
+// Workflow #513 B1-1b: the apply of an `ApplyInstanceChange` that adds one instance.
+mod instance_add;
+#[cfg(test)]
+pub(crate) use instance_add::ApplyStep;
+#[cfg(test)]
+pub(crate) use instance_table::InstanceStateSummary;
+// Workflow #513 B1-1a: `ApplyInstanceChange`, the dry run of a change of one instance's entry.
+mod instance_change;
+pub use instance_change::{
+    AddedInstance, AppliedConfiguration, DeferredInstanceRegistration, DiscoveredPlace,
+    InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+};
 mod instance_discovery;
+// Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
+mod instance_remove;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
+// Workflow #513 B1-0: the instance table, what the configuration gives each registered instance,
+// admitted once per instance at the start.
+mod instance_table;
 mod lab_operation;
 // #411 A35-S5: a recovery ladder that holds instead of climbing is visible in the status.
 mod ladder_busy_hold;
@@ -224,6 +252,8 @@ mod material_read;
 mod memory_status;
 mod monitor_control;
 mod nemu_input;
+// MAINT-HOLD: the host's writes of `health.application.maintenance` and the application's stop.
+mod maintenance_hold;
 // Workflow #373 NAV-5: the entry gate's full-match routing.
 mod navigation;
 mod observation;
@@ -233,7 +263,11 @@ mod package_debug;
 mod pack_schedule;
 // Workflow #463 V3: `GoalView` and `EditGoal`.
 mod goals;
+// Workflow #455 RR4b-1: `GoalPageView`, the goal page in pages.
+mod goal_page_view;
 mod performance;
+// #479 PERSON: the host's writes and reads of `health.application.person_required`.
+mod person_required;
 mod planning;
 mod policy_catalog;
 mod policy_dispatch;
@@ -248,9 +282,18 @@ pub use policy_lanes::{PolicyLanePoint, PolicyRunCompletion, PolicyRunSettled, P
 mod policy_outcome;
 // Workflow #383 AO-7: the host's business notifications that wake the policy driver.
 mod policy_wake;
+// POOL-VIEW (`runtime-client` 23): `PoolView`, an application's pools read now; its names' copy
+// is the tests' too.
+pub(crate) mod pool_view;
 mod ppocr_diagnostic;
 mod prerequisite;
 mod read_events;
+// MARK-LOUD: a reading a successful run left unresolved, in the ledger and the daemon's log when
+// its state changed (memory only).
+mod reading_misses;
+// Workflow #455 RR3: the needs computed from each instance's stored records before an evaluation
+// and at an admission, under the fact write gate.
+mod record_needs;
 // Workflow #411 A22: a direct run refuses a recovery binding that no path of it can use.
 mod recovery_binding;
 #[cfg(test)]
@@ -273,9 +316,19 @@ mod run_duration;
 mod runtime_config;
 // #402 HS-1: the backends each kind of device has, which the configuration's check reads.
 pub use runtime_config::backend_kind_rules;
+// Workflow #392 DA-V: an instance's template allowance and variants, read in one place.
+use runtime_config::InstanceTemplates;
 mod runtime_facts;
 mod saved_artifact_ocr;
+// Workflow #489 AVAIL-1: an instance its device self-check made unavailable is probed again.
+mod unavailable_probe;
+// Workflow #490 ENTRY-A: the instances a scheduled run's failure at its entry blocked.
+mod entry_blocks;
+// #503 PACE: the pairs whose scheduled runs keep failing.
+mod failure_pairs;
 use material_read::MaterialReadContext;
+#[cfg(test)]
+pub(crate) use unavailable_probe::UnavailableForTest;
 // Workflow #386 SR-6b, MCP-19a: the latest evaluation's not-run explanation (register §1.143).
 mod schedule_explanation_read;
 // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own start.
@@ -297,7 +350,7 @@ pub use standard_pack::{StandardPackGameReport, StandardPacksReport, inspect_sta
 // ROUT-L RL-1b: the scheduler workbench, which composes the standard packs' schedule rules.
 mod standard_pack_schedule;
 pub use standard_pack_schedule::{
-    ConfiguredStandardPackSchedule, RootGoals, RootUnread, StandardPackGoalRoot,
+    ConfiguredStandardPackSchedule, RootGoalTables, RootGoals, RootUnread, StandardPackGoalRoot,
     StandardPackGoalRoots, StandardPackSchedulePreview, compose_configured_standard_packs,
     preview_standard_pack_schedule,
 };
@@ -314,22 +367,28 @@ mod stop_instance_run;
 mod switch;
 pub use switch::ApplicationSwitch;
 mod task_diagnostic;
+// PAUSE-LOUD: a pair a settlement holds paused is written once as a planning signal and told, and
+// a start tells the pauses it restores whose record is missing.
+mod task_pause;
+#[cfg(test)]
+pub(crate) use task_pause::SETTLE_UNTOLD_FOR_TEST;
 mod task_timing;
 // Workflow #434 LAB-6S3: the UI list on the `ui` channel, the gate's decision there.
 pub(crate) mod ui_gate;
 
-use crate::recovery_timing::{StartupRecoveryTiming, duration_ms, elapsed_ms, timed};
-use agent_control::reconcile_agent_wakes;
-use contained_task::{
-    ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
-    task_outcome_severity,
+use crate::recovery_timing::{
+    StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms, timed,
 };
 #[cfg(test)]
 pub(crate) use contained_task::{
-    ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
-    ContainedTaskCheckpointTestControl, list_record_over_observation_bytes,
+    AnsweredForTest, ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
+    ContainedTaskCheckpointTestControl, RunObjectForTest, list_record_over_observation_bytes,
     require_contained_task_sampling_run_seed, resource_reading_bundle_hash,
     set_list_observation_bytes_for_test,
+};
+use contained_task::{
+    ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
+    task_outcome_severity,
 };
 #[cfg(test)]
 use contained_task::{ContainedTaskCheckpointTestHook, ContainedTaskTerminalDraft};
@@ -527,7 +586,6 @@ pub struct RuntimeHostConfig {
     /// Runtime runs from; `None` for a Runtime not started from one, which reads, mints and
     /// records nothing of the state root's installation.
     installation_root: Option<PathBuf>,
-    device_diagnostic_mode: actingcommand_contract::DeviceDiagnosticMode,
     bind_address: SocketAddr,
     scheduler: SchedulerConfig,
     policy_cadence: PolicyCadence,
@@ -535,7 +593,12 @@ pub struct RuntimeHostConfig {
     io_timeout: Duration,
     performance_monitor: Option<PerformanceMonitorConfig>,
     capacity_thresholds: actingcommand_contract::CapacityThresholds,
-    frame_retention_enabled: bool,
+    /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
+    #[cfg(any(test, feature = "test-hooks"))]
+    frame_cleaner_held_for_test: bool,
+    /// #503 PERF-GATE-T, tests only: see `RuntimeHostConfig::with_performance_ticks_held_for_test`.
+    #[cfg(test)]
+    performance_ticks_held_for_test: bool,
     /// Workflow #375 R5c: whether the error windows and the Lab output lose their interior
     /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`).
     frame_retention_dedup_error: bool,
@@ -546,7 +609,6 @@ pub struct RuntimeHostConfig {
     /// evaluation reads the heavy-dispatch limits and `max_concurrent_runs` from the
     /// configuration in effect when it carries them, so these hold only where it does not.
     performance_control: PerformanceControlConfig,
-    agent_dispatcher: Option<AgentDispatcherConfig>,
     secret_fingerprint_salt: Vec<u8>,
     governance_policy: GovernancePolicy,
     clock: Arc<dyn RuntimeClock>,
@@ -567,6 +629,14 @@ pub struct RuntimeHostConfig {
     /// Workflow #369 S6c: the aliases whose stopped emulator the daemon starts at its start, in
     /// configuration order (actingd's `start_emulator`, S6a). Empty by default: nothing starts.
     emulator_autostart: Vec<String>,
+    /// Workflow #513 B1-0: every entry's alias in the order of the configuration file, each
+    /// instance's place in it (`instance_table.rs`). Empty by default (module documentation of
+    /// `instance_table.rs`: the configured emulator starts first, then by alias).
+    instance_order: Vec<String>,
+    /// Workflow #513 B1-1a (`instance_change.rs`): the daemon's reader of its own configuration
+    /// file, which an `ApplyInstanceChange` calls; `None` (a host started without the daemon)
+    /// refuses every such request `unsupported_change`.
+    instance_reassembler: Option<Arc<dyn InstanceReassembler>>,
     /// Workflow #437 MAPP-1 (`contracts/device-group.md`, "Derived, never stored"): the member →
     /// device key map actingd derives at assembly; an instance it does not name keys its own id
     /// (a group of one). Memory only: the scheduler and the evaluator take it at the start.
@@ -609,6 +679,10 @@ pub struct RuntimeHostConfig {
     /// #411 A51: how long a caller waits for one ledger writer reply, when not the ledger's
     /// default; only a test sets it.
     ledger_reply_timeout: Option<Duration>,
+    /// Workflow #485 START-1 (register §1.489): when the process began, which `actingd` names, so
+    /// that `actingd start_stages` counts its first stage (`daemon_ms`) from there; without it the
+    /// stages count from the host's start and `daemon_ms` is `-`.
+    process_started_at: Option<Instant>,
     /// Workflow #369 E3 (#670 safety net), test only: the run whose settlement the start
     /// refuses as the ledger would.
     #[cfg(test)]
@@ -617,9 +691,22 @@ pub struct RuntimeHostConfig {
     /// the operating system's.
     #[cfg(test)]
     network_connectivity_for_test: Option<NetworkConnectivityForTest>,
+    /// #503 MEM, test only: the commit an automatic start's gate reads instead of the operating
+    /// system's; without it a test build consults no gate (see
+    /// [`RuntimeHostConfig::with_commit_sample_for_test`]).
+    #[cfg(test)]
+    commit_sample_for_test: Option<CommitSampleForTest>,
     /// EMU-BIND fix 1 (0.12.28), test only: a Start's ADB baseline wait in place of its 30 s.
     #[cfg(test)]
     adb_baseline_wait_for_test: Option<Duration>,
+    /// #480 PG-1, test only: how long after its start an instance pause's drain and grace
+    /// deadlines both come, in place of the request's drain timeout and the grace after it.
+    #[cfg(test)]
+    scheduling_pause_deadlines_for_test: Option<Duration>,
+    /// #480 PG-2c fix round 1, test only: how long a standing pause waits before it tries a
+    /// refused session close or a failed check again, in place of its 10 s.
+    #[cfg(test)]
+    scheduling_pause_retry_for_test: Option<Duration>,
     /// Workflow #386 SR-3, test only: holds the task package admission after start until the
     /// test releases it.
     #[cfg(test)]
@@ -684,12 +771,20 @@ pub struct RuntimeHostConfig {
 pub(crate) type NetworkConnectivityForTest =
     Arc<dyn Fn() -> actingcommand_host_metrics::NetworkConnectivity + Send + Sync>;
 
+/// #503 MEM, test only: one read of the host's commit, as `sample_commit` answers it.
+#[cfg(test)]
+pub(crate) type CommitReadForTest =
+    Result<actingcommand_host_metrics::CommitSample, actingcommand_contract::outcome::Code>;
+
+/// #503 MEM, test only: a scripted commit read.
+#[cfg(test)]
+pub(crate) type CommitSampleForTest = Arc<dyn Fn() -> CommitReadForTest + Send + Sync>;
+
 impl RuntimeHostConfig {
     pub fn new(state_root: impl Into<PathBuf>, secret_fingerprint_salt: impl AsRef<[u8]>) -> Self {
         Self {
             state_root: state_root.into(),
             installation_root: None,
-            device_diagnostic_mode: actingcommand_contract::DeviceDiagnosticMode::default(),
             bind_address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             scheduler: SchedulerConfig::default(),
             policy_cadence: PolicyCadence::default(),
@@ -697,11 +792,13 @@ impl RuntimeHostConfig {
             io_timeout: DEFAULT_RUNTIME_IO_TIMEOUT,
             performance_monitor: None,
             capacity_thresholds: actingcommand_contract::CapacityThresholds::default(),
-            frame_retention_enabled: true,
+            #[cfg(any(test, feature = "test-hooks"))]
+            frame_cleaner_held_for_test: false,
+            #[cfg(test)]
+            performance_ticks_held_for_test: false,
             frame_retention_dedup_error: true,
             frame_retention_dedup_lab: false,
             performance_control: PerformanceControlConfig::default(),
-            agent_dispatcher: None,
             secret_fingerprint_salt: secret_fingerprint_salt.as_ref().to_vec(),
             governance_policy: GovernancePolicy::default(),
             clock: Arc::new(SystemRuntimeClock::new()),
@@ -715,6 +812,8 @@ impl RuntimeHostConfig {
             config_selection: None,
             startup_packages: BTreeMap::new(),
             emulator_autostart: Vec::new(),
+            instance_order: Vec::new(),
+            instance_reassembler: None,
             device_keys: BTreeMap::new(),
             device_group_names: BTreeMap::new(),
             start_paused: BTreeSet::new(),
@@ -727,12 +826,19 @@ impl RuntimeHostConfig {
             runtime_commit: None,
             daemon_reporter: None,
             ledger_reply_timeout: None,
+            process_started_at: None,
             #[cfg(test)]
             settlement_refusal_for_test: None,
             #[cfg(test)]
             network_connectivity_for_test: None,
             #[cfg(test)]
+            commit_sample_for_test: None,
+            #[cfg(test)]
             adb_baseline_wait_for_test: None,
+            #[cfg(test)]
+            scheduling_pause_deadlines_for_test: None,
+            #[cfg(test)]
+            scheduling_pause_retry_for_test: None,
             #[cfg(test)]
             pack_admission_hold_for_test: None,
             #[cfg(test)]
@@ -914,11 +1020,38 @@ impl RuntimeHostConfig {
         self
     }
 
+    /// #503 MEM, test only: an automatic start's gate reads `read` instead of the host's commit,
+    /// and the gate (the commit reserve and the spacing) is consulted at all. A test build without
+    /// it consults no gate and stamps no Start, so every test written before the gate starts its
+    /// emulators as it did and reads nothing of the host's memory (register §1.556).
+    #[cfg(test)]
+    pub(crate) fn with_commit_sample_for_test(mut self, read: CommitSampleForTest) -> Self {
+        self.commit_sample_for_test = Some(read);
+        self
+    }
+
     /// EMU-BIND fix 1 (0.12.28), test only: a Start's ADB baseline wait lasts `wait` instead of
     /// 30 s, so a test reaches its `emulator_control_adb_not_ready` without waiting it out.
     #[cfg(test)]
     pub(crate) fn with_adb_baseline_wait_for_test(mut self, wait: Duration) -> Self {
         self.adb_baseline_wait_for_test = Some(wait);
+        self
+    }
+
+    /// #480 PG-1, test only: an instance pause's drain and grace deadlines both come `after` the
+    /// pause began, instead of its drain timeout and the 30 s grace after it, so a test reaches a
+    /// hand-back past its grace without waiting it out.
+    #[cfg(test)]
+    pub(crate) fn with_scheduling_pause_deadlines_for_test(mut self, after: Duration) -> Self {
+        self.scheduling_pause_deadlines_for_test = Some(after);
+        self
+    }
+
+    /// #480 PG-2c fix round 1, test only: a standing pause tries a refused session close or a
+    /// failed check again `interval` after it, instead of 10 s after it.
+    #[cfg(test)]
+    pub(crate) fn with_scheduling_pause_retry_for_test(mut self, interval: Duration) -> Self {
+        self.scheduling_pause_retry_for_test = Some(interval);
         self
     }
 
@@ -935,14 +1068,6 @@ impl RuntimeHostConfig {
 
     pub fn with_bind_address(mut self, bind_address: SocketAddr) -> Self {
         self.bind_address = bind_address;
-        self
-    }
-
-    pub fn with_device_diagnostic_mode(
-        mut self,
-        mode: actingcommand_contract::DeviceDiagnosticMode,
-    ) -> Self {
-        self.device_diagnostic_mode = mode;
         self
     }
 
@@ -992,8 +1117,33 @@ impl RuntimeHostConfig {
         self
     }
 
-    pub fn with_frame_retention_enabled(mut self, enabled: bool) -> Self {
-        self.frame_retention_enabled = enabled;
+    /// Workflow #513 A1, tests: the frame cleaner does not run, and a host without a performance
+    /// monitor starts no performance loop for it, so a test keeps its frames and runs its own
+    /// ticks. The Runtime itself always runs the cleaner; the configuration has no switch for it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn with_frame_cleaner_held_for_test(mut self) -> Self {
+        self.frame_cleaner_held_for_test = true;
+        self
+    }
+
+    /// Workflow #513 A1: whether the frame cleaner runs: always, but in a test that holds it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    const fn frame_cleaner_runs(&self) -> bool {
+        !self.frame_cleaner_held_for_test
+    }
+
+    /// Workflow #513 A1: whether the frame cleaner runs: always.
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    const fn frame_cleaner_runs(&self) -> bool {
+        true
+    }
+
+    /// #503 PERF-GATE-T, tests: the host starts no performance loop, so no tick of the wall clock
+    /// reads the monitor; the test takes each tick itself at the time it names
+    /// (`RuntimeHost::sample_performance_for_test`). The Runtime itself always runs its loop.
+    #[cfg(test)]
+    pub(crate) fn with_performance_ticks_held_for_test(mut self) -> Self {
+        self.performance_ticks_held_for_test = true;
         self
     }
 
@@ -1002,11 +1152,6 @@ impl RuntimeHostConfig {
     pub fn with_frame_retention_dedup(mut self, error_windows: bool, lab_output: bool) -> Self {
         self.frame_retention_dedup_error = error_windows;
         self.frame_retention_dedup_lab = lab_output;
-        self
-    }
-
-    pub fn with_agent_dispatcher(mut self, agent_dispatcher: AgentDispatcherConfig) -> Self {
-        self.agent_dispatcher = Some(agent_dispatcher);
         self
     }
 
@@ -1119,6 +1264,24 @@ impl RuntimeHostConfig {
     /// order comes first in the start turn.
     pub fn with_emulator_autostart(mut self, emulator_autostart: Vec<String>) -> Self {
         self.emulator_autostart = emulator_autostart;
+        self
+    }
+
+    /// Workflow #513 B1-0: every entry's alias in the order of the configuration file, as actingd
+    /// read them at assembly; each registered instance's record in the instance table carries its
+    /// place in it, and what the host keeps in configuration order (the configured emulator
+    /// starts) is ordered by it. Never stored.
+    pub fn with_instance_order(mut self, instance_order: Vec<String>) -> Self {
+        self.instance_order = instance_order;
+        self
+    }
+
+    /// Workflow #513 B1-1a (`instance_change.rs`): installs the daemon's reader of its own
+    /// configuration file, which reads a candidate file as the start read its file and compares
+    /// it with the configuration in use; the host does not know the file's format. Without one
+    /// every `ApplyInstanceChange` is refused `unsupported_change`.
+    pub fn with_instance_reassembler(mut self, reassembler: Arc<dyn InstanceReassembler>) -> Self {
+        self.instance_reassembler = Some(reassembler);
         self
     }
 
@@ -1236,6 +1399,14 @@ impl RuntimeHostConfig {
         self
     }
 
+    /// Workflow #485 START-1 (register §1.489): the instant the process began, from which the
+    /// start's stages are counted (`actingd start_stages`, its member `daemon_ms` the time until
+    /// the host's start).
+    pub fn with_process_started_at(mut self, started_at: Instant) -> Self {
+        self.process_started_at = Some(started_at);
+        self
+    }
+
     /// Workflow #453 S11 (`contracts/state-root-installation.md`): the installation root the
     /// Runtime runs from. A start checks the state root's installation record before it writes
     /// anything and claims an unrecorded state root under the owner lock; `unlock-owner` and a
@@ -1262,6 +1433,21 @@ impl RuntimeHostConfig {
     /// The configured `standard_packs.root`.
     pub fn standard_packs_root(&self) -> Option<&Path> {
         self.standard_packs_root.as_deref()
+    }
+
+    /// Workflow #463 U1b: `scheduling.suspension.break_in_runs` and
+    /// `scheduling.suspension.break_in_ms` as this configuration's manifest gives them (the
+    /// defaults file's without one), which `actingd suspended` judges a pair's break-in by.
+    pub(crate) fn break_in_settings(
+        &self,
+    ) -> Result<(u32, u64), actingcommand_runtime_config::ConfigFailure> {
+        match &self.config_manifest {
+            Some(manifest) => {
+                actingcommand_runtime_config::EffectiveConfig::from_manifest(manifest)?
+            }
+            None => actingcommand_runtime_config::EffectiveConfig::default(),
+        }
+        .break_in()
     }
 
     /// The installed procedure bindings, if any.
@@ -1292,10 +1478,6 @@ impl RuntimeHostConfig {
 
     /// The effective values below are what the host applies; the configuration manifest
     /// (Workflow #318) reads them back here instead of repeating the library defaults.
-    pub const fn device_diagnostic_mode(&self) -> actingcommand_contract::DeviceDiagnosticMode {
-        self.device_diagnostic_mode
-    }
-
     pub const fn scheduler(&self) -> SchedulerConfig {
         self.scheduler
     }
@@ -1315,10 +1497,6 @@ impl RuntimeHostConfig {
 
     pub const fn capacity_thresholds(&self) -> actingcommand_contract::CapacityThresholds {
         self.capacity_thresholds
-    }
-
-    pub const fn frame_retention_enabled(&self) -> bool {
-        self.frame_retention_enabled
     }
 
     pub const fn frame_retention_dedup_error(&self) -> bool {
@@ -1417,21 +1595,18 @@ impl std::fmt::Debug for RuntimeHostConfig {
                 &self.installation_root.as_ref().map(|_| "<redacted>"),
             )
             .field("bind_address", &self.bind_address)
-            .field("device_diagnostic_mode", &self.device_diagnostic_mode)
             .field("scheduler", &self.scheduler)
             .field("policy_cadence", &self.policy_cadence)
             .field("maximum_frame_bytes", &self.maximum_frame_bytes)
             .field("io_timeout", &self.io_timeout)
             .field("performance_monitor", &self.performance_monitor)
             .field("capacity_thresholds", &self.capacity_thresholds)
-            .field("frame_retention_enabled", &self.frame_retention_enabled)
             .field(
                 "frame_retention_dedup_error",
                 &self.frame_retention_dedup_error,
             )
             .field("frame_retention_dedup_lab", &self.frame_retention_dedup_lab)
             .field("performance_control", &self.performance_control)
-            .field("agent_dispatcher", &self.agent_dispatcher)
             .field("secret_fingerprint_salt", &"<redacted>")
             .field("governance_policy", &self.governance_policy)
             .field("clock", &"<runtime-owned>")
@@ -1450,6 +1625,7 @@ impl std::fmt::Debug for RuntimeHostConfig {
                 &self.startup_packages.keys().collect::<Vec<_>>(),
             )
             .field("emulator_autostart", &self.emulator_autostart)
+            .field("instance_reassembler", &self.instance_reassembler.is_some())
             .field(
                 "resource_packages",
                 &self.resource_packages.keys().collect::<Vec<_>>(),
@@ -1459,6 +1635,7 @@ impl std::fmt::Debug for RuntimeHostConfig {
             .field("standard_pack_schedule", &self.standard_pack_schedule)
             .field("ledger_failure_sink", &self.ledger_failure_sink.is_some())
             .field("runtime_commit", &self.runtime_commit)
+            .field("process_started_at", &self.process_started_at)
             .finish()
     }
 }
@@ -1478,6 +1655,9 @@ pub struct RuntimeHost {
     /// Workflow #361 B1: one outcome per scheduling pause this start restored or dropped
     /// (Workflow #378 A6a: was one line each).
     scheduling_pause_restore: Vec<Outcome>,
+    /// Workflow #513 B1-3a: one `monitor_record_dropped` per alias whose monitor records this
+    /// start dropped, the alias not configured.
+    monitor_registry_restore: Vec<Outcome>,
     /// Workflow #369 S6c: the report lines of the configured emulator starts; valid after close.
     emulator_autostart_reports: EmulatorAutostartReports,
     shared: Option<Arc<HostShared>>,
@@ -1492,6 +1672,9 @@ pub struct RuntimeHost {
     /// Workflow #381 R6: the timing this start printed as `actingd startup_recovery`.
     #[cfg(test)]
     startup_recovery: StartupRecoveryTiming,
+    /// Workflow #485 START-1: the stages this start printed as `actingd start_stages`.
+    #[cfg(test)]
+    start_stages: crate::recovery_timing::StartStageTimes,
 }
 
 impl RuntimeHost {
@@ -1591,11 +1774,31 @@ impl RuntimeHost {
         Self::start_with_provider(config, |_| Ok(provider))
     }
 
+    /// Workflow #485 START-1 (register §1.489): the start, then the stdout line `actingd
+    /// start_stages key=value …` with the time of each of its stages, whether it reached
+    /// readiness or not (`crate::recovery_timing::StartStage`).
     pub fn start_with_provider(
         config: RuntimeHostConfig,
         assemble: impl FnOnce(
             &mut crate::ProviderStartup<'_>,
         ) -> RuntimeHostResult<Arc<dyn ExecutionBackendProvider>>,
+    ) -> RuntimeHostResult<Self> {
+        let process_started_at = config.process_started_at;
+        let mut stages = StartStages::since(process_started_at.unwrap_or_else(Instant::now));
+        if process_started_at.is_some() {
+            stages.end(StartStage::Daemon);
+        }
+        let started = Self::start_staged(config, assemble, &mut stages);
+        println!("actingd start_stages {}", stages.times());
+        started
+    }
+
+    fn start_staged(
+        config: RuntimeHostConfig,
+        assemble: impl FnOnce(
+            &mut crate::ProviderStartup<'_>,
+        ) -> RuntimeHostResult<Arc<dyn ExecutionBackendProvider>>,
+        stages: &mut StartStages,
     ) -> RuntimeHostResult<Self> {
         config.validate()?;
         let lifecycle_admission = installation::LifecycleAdmission::starting();
@@ -1685,6 +1888,7 @@ impl RuntimeHost {
                 RuntimeErrorCode::RuntimeHalted,
             ));
         }
+        stages.end(StartStage::Owner);
         // Workflow #361 B1: the owner before this one, named by a restored pause.
         let previous_owner_epoch = journal.last().map(|record| record.owner_epoch);
         let mut fresh_storage = true;
@@ -1802,6 +2006,7 @@ impl RuntimeHost {
                 RuntimeErrorCode::LedgerFailure,
             ));
         }
+        stages.end(StartStage::Storage);
         // Workflow #375 H1: the open's phases, also when the open fails (never a Ledger event).
         // Workflow #378 A6a (model section 7.4, N1): they are the values of `ledger_opened`,
         // which actingd writes as its daemon line; a failed open carries them as a `note` link
@@ -1833,6 +2038,7 @@ impl RuntimeHost {
                 timeout_ms,
             ))
         })?;
+        stages.end(StartStage::LedgerOpen);
         // #422 LN-7c O: the open read every owner record of the history, not those of the two
         // latest owner epochs: it could not place a retained owner in a start's epoch
         // (`owner_in_no_start_epoch`), or a dump an earlier run left was present
@@ -1881,6 +2087,7 @@ impl RuntimeHost {
             }
             return Err(original);
         }
+        stages.end(StartStage::FrameRetention);
         // Workflow #383 AO-7: the capacity monitor's records raise wakes too.
         let policy_wakes = Arc::new(PolicyWakeSignal::default());
         let performance = (|| {
@@ -1926,6 +2133,7 @@ impl RuntimeHost {
                 return Err(original);
             }
         };
+        stages.end(StartStage::Capacity);
         let prior_epoch_recovery = limits
             .deadline()
             .map_err(|error| {
@@ -1969,6 +2177,7 @@ impl RuntimeHost {
             }
             return Err(original);
         }
+        stages.end(StartStage::PriorEpochs);
         let listener = TcpListener::bind(config.bind_address).map_err(|_| {
             RuntimeHostError::fatal(
                 HostCode::RuntimeBindFailed,
@@ -1995,15 +2204,19 @@ impl RuntimeHost {
         let mut startup_recovery = StartupRecoveryTiming::default();
         ledger.take_writer_peak();
         database.take_connection_wait_peak();
+        // Workflow #513 A1: the frame cleaner always runs (only a test holds it).
+        let frame_cleaner_runs = config.frame_cleaner_runs();
         let prepared = (|| {
             let facts = timed(&mut startup_recovery.fact_store_ms, || {
                 InstanceFactStore::recover(&ledger, Arc::clone(&state))
             })?;
-            let performance_interval = performance.sample_interval().or_else(|| {
-                config
-                    .frame_retention_enabled
-                    .then_some(Duration::from_secs(2))
-            });
+            let performance_interval = performance
+                .sample_interval()
+                .or_else(|| frame_cleaner_runs.then_some(Duration::from_secs(2)));
+            // #503 PERF-GATE-T, tests: a host whose test takes every tick itself starts no loop.
+            #[cfg(test)]
+            let performance_interval =
+                performance_interval.filter(|_| !config.performance_ticks_held_for_test);
             let performance_control =
                 PerformanceBalanceController::new(config.performance_control.clone())?;
             let info = RuntimeInfo::new(
@@ -2046,7 +2259,7 @@ impl RuntimeHost {
                         owner_epoch,
                         actingcommand_contract::DeviceDiagnosticBudgetRecord::new(
                             owner_epoch,
-                            config.device_diagnostic_mode,
+                            actingcommand_contract::DeviceDiagnosticMode::Shadow,
                         ),
                     )
                     .and_then(|()| {
@@ -2072,10 +2285,7 @@ impl RuntimeHost {
             config.clock.sample()?.unix_ms,
             ledger.history_page_events(),
         )?;
-        // Workflow #375 R5d: with the frame cleaner off, the developer log says so once.
-        if !config.frame_retention_enabled {
-            println!("actingd frame_retention disabled");
-        }
+        stages.end(StartStage::Facts);
         // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
         let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         // Workflow #384 D2-S4 (D2 model §3.1, §3.2): L, the instant the instance facts finished
@@ -2116,7 +2326,7 @@ impl RuntimeHost {
             policy: OnceLock::new(),
             performance: Mutex::new(performance),
             performance_control: Mutex::new(performance_control),
-            frame_retention: Mutex::new(config.frame_retention_enabled.then(|| {
+            frame_retention: Mutex::new(frame_cleaner_runs.then(|| {
                 frame_retention::FrameRetention::new(
                     started_at_unix_ms,
                     actingcommand_ledger::FrameRetentionSwitches {
@@ -2141,13 +2351,13 @@ impl RuntimeHost {
             fact_write_gate: Mutex::new(()),
             backend_selfcheck_availability_gate: Mutex::new(()),
             signature_write_gate: Mutex::new(()),
+            // Workflow #513 A1: `shadow` is the one device diagnostic mode; no key chooses it.
             device_diagnostics: Mutex::new(device_diagnostic::DeviceDiagnosticBudget::new(
                 owner_epoch,
-                config.device_diagnostic_mode,
+                actingcommand_contract::DeviceDiagnosticMode::Shadow,
             )),
             detection_write_gate: Mutex::new(()),
             state_write_gate: Mutex::new(()),
-            agent_write_gate: Mutex::new(()),
             proposal_write_gate: Mutex::new(()),
             facts: Mutex::new(facts),
             runtime_facts: Mutex::new(runtime_facts),
@@ -2162,8 +2372,6 @@ impl RuntimeHost {
             ledger,
             artifacts,
             state,
-            agent_dispatcher_config: config.agent_dispatcher.clone(),
-            agent_dispatcher: Mutex::new(AgentDispatcherState::default()),
             events,
             policy_wakes,
             #[cfg(any(test, feature = "test-hooks"))]
@@ -2208,10 +2416,26 @@ impl RuntimeHost {
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
             scheduling_pause_persist_gate: Mutex::new(()),
-            startup_packages: OnceLock::new(),
-            emulator_autostart: OnceLock::new(),
+            instance_table: Mutex::new(instance_table::InstanceTable::default()),
+            instance_reassembler: config.instance_reassembler.clone(),
+            instance_registry: OnceLock::new(),
+            instance_change_gate: Mutex::new(()),
+            instance_change_admissions: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            instance_change_stop_for_test: Mutex::new(None),
+            #[cfg(test)]
+            removal_door_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            removal_instance_fault_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            queue_grant_hold_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            observation_guard_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_persist_hook_for_test: Mutex::new(None),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
+            emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
@@ -2220,12 +2444,58 @@ impl RuntimeHost {
             #[cfg(test)]
             idle_action_ended: Condvar::new(),
             #[cfg(test)]
+            idle_action_finished_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
             network_connectivity_for_test: config.network_connectivity_for_test.clone(),
+            #[cfg(test)]
+            commit_sample_for_test: config.commit_sample_for_test.clone(),
             #[cfg(test)]
             adb_baseline_wait_for_test: config.adb_baseline_wait_for_test,
             #[cfg(test)]
+            scheduling_pause_deadlines_for_test: config.scheduling_pause_deadlines_for_test,
+            #[cfg(test)]
+            scheduling_pause_retry_for_test: config.scheduling_pause_retry_for_test,
+            #[cfg(test)]
+            configured_start_driven_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_release_lease_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_release_lease_meetings_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            pause_guard_taken_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_check_failed_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_check_failures_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            unquiet_resume_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            hand_back_close_refusals_for_test: Mutex::new(VecDeque::new()),
+            #[cfg(test)]
+            hand_back_question_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            resume_lifting_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            pause_request_guard_taken_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            held_pause_record_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            autostart_claim_request_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            autostart_last_read_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            autostart_claim_granted_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            recognition_admission_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            rung_step_check_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
+            #[cfg(test)]
+            contained_settlement_reads_for_test: Mutex::new(
+                contained_task::ContainedSettlementReads::default(),
+            ),
             #[cfg(test)]
             idle_state_unkept_for_test: config.idle_state_unkept_for_test,
             host_claim_work: Mutex::new(BTreeMap::new()),
@@ -2247,7 +2517,31 @@ impl RuntimeHost {
             #[cfg(test)]
             worker_panic_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            refuse_ladder_claims_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            ladder_claims_refused_for_test: AtomicU64::new(0),
+            #[cfg(test)]
             frame_extent_fault_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            action_seed_reuse_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            run_object_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            step_reopen_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            finalizing_open_step_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            breach_warning_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            record_write_failure_for_test: Mutex::new(None),
+            #[cfg(test)]
+            route_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            linear_detail_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            run_failure_detail_sync_failure_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            held_package_windows_for_test: Mutex::new(None),
             #[cfg(test)]
             ppocr_seal_hook_for_test: Mutex::new(None),
             #[cfg(test)]
@@ -2270,17 +2564,18 @@ impl RuntimeHost {
             switch_steps_failure_for_test: AtomicBool::new(false),
             #[cfg(test)]
             direct_run_terminal_release_off_for_test: AtomicBool::new(false),
-            resource_packages: config.resource_packages,
-            device_keys: config.device_keys,
-            device_group_names: config.device_group_names,
-            start_paused: config.start_paused,
             start_pause_unapplied: Mutex::new(BTreeSet::new()),
             switch_cooldowns: Mutex::new(BTreeMap::new()),
+            switch_failing: Mutex::new(BTreeMap::new()),
             device_fronts: Mutex::new(BTreeMap::new()),
-            stuck_recovery: OnceLock::new(),
             recovery_ladders: Mutex::new(BTreeMap::new()),
             ladder_busy_holds: Mutex::new(BTreeMap::new()),
             resource_fences: Mutex::new(BTreeMap::new()),
+            unavailable_instances: Mutex::new(BTreeMap::new()),
+            entry_blocks: Mutex::new(entry_blocks::EntryBlocks::default()),
+            person_waits: Mutex::new(BTreeMap::new()),
+            failure_pairs: Mutex::new(crate::failure_pacing::FailurePairs::default()),
+            reading_misses: Mutex::new(reading_misses::ReadingMisses::default()),
             session_deaths: Mutex::new(BTreeSet::new()),
             device_links: Mutex::new(device_link::DeviceLinks::default()),
             device_states: Mutex::new(device_state::DeviceStates::default()),
@@ -2290,20 +2585,40 @@ impl RuntimeHost {
             stability_counter: Mutex::new(recovery_ladder::StabilityCounter::default()),
             unclassified_codes: Mutex::new(BTreeSet::new()),
             blackout_silence: Mutex::new(blackout_silence::BlackoutSilence::default()),
+            catalog_read_facts: Mutex::new(Arc::default()),
             #[cfg(test)]
             performance_hold_for_test: AtomicBool::new(false),
             #[cfg(test)]
             mapp1c_off_for_test: AtomicBool::new(false),
             #[cfg(test)]
             mapp1d_off_for_test: AtomicBool::new(false),
-            expired_lease_closes: Mutex::new(BTreeSet::new()),
+            #[cfg(test)]
+            device_hold_failure_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            performance_suspended_for_test: Mutex::new(BTreeSet::new()),
+            #[cfg(test)]
+            ladder_after_release_for_test: Mutex::new(BTreeSet::new()),
+            start_preparations_held: Mutex::new(BTreeMap::new()),
+            expired_lease_closes: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
             close_isolates_off_for_test: AtomicBool::new(false),
             #[cfg(test)]
             refused_close_record_failure_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            unreadable_goal_edit_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            goal_record_roots_for_test: Mutex::new(None),
+            #[cfg(test)]
+            resource_close_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            ladder_hand_offs_withheld_for_test: AtomicU64::new(0),
+            #[cfg(test)]
             monitor_loop_held_for_test: AtomicBool::new(false),
-            fact_refresh_bindings,
+            fact_refresh_bindings: Mutex::new(Arc::new(fact_refresh_bindings)),
+            #[cfg(test)]
+            fact_refresh_hooks_for_test: Mutex::new(
+                standard_pack_schedule::FactRefreshHooksForTest::default(),
+            ),
             instance_facts_loaded_at_unix_ms,
             start_facts: Mutex::new(start_report_read::StartFacts::new(
                 started_at_unix_ms,
@@ -2347,6 +2662,8 @@ impl RuntimeHost {
             #[cfg(test)]
             fail_policy_run_budget_end_once_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            break_in_failure_for_test: Mutex::new(None),
+            #[cfg(test)]
             pacing_factor_pins_for_test: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
             pacing_stage_pins_for_test: Mutex::new(BTreeMap::new()),
@@ -2355,7 +2672,12 @@ impl RuntimeHost {
             clock_origin_monotonic_ms: clock_origin.monotonic_ms,
             clock_origin_instant,
             fatal,
+            pause_carry_ons: Mutex::new(Vec::new()),
+            own_handle: OnceLock::new(),
         });
+        // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
+        // stages on; weak, so that the host's close still owns the last reference.
+        let _ = shared.own_handle.set(Arc::downgrade(&shared));
         let mut host = Self {
             info,
             info_path,
@@ -2367,6 +2689,7 @@ impl RuntimeHost {
                 .filter(|claim| claim.placed)
                 .map(|_| Outcome::new(HostCode::StateRootClaimed).path(&config.state_root)),
             scheduling_pause_restore: Vec::new(),
+            monitor_registry_restore: Vec::new(),
             emulator_autostart_reports: shared.emulator_autostart_reports(),
             shared: Some(Arc::clone(&shared)),
             accept_thread: None,
@@ -2377,6 +2700,8 @@ impl RuntimeHost {
             pack_admission_thread: None,
             #[cfg(test)]
             startup_recovery: StartupRecoveryTiming::default(),
+            #[cfg(test)]
+            start_stages: crate::recovery_timing::StartStageTimes::default(),
         };
         let prepared = (|| {
             // #411 A34: from here on an Artifact admission re-samples a stale capacity fact.
@@ -2437,16 +2762,24 @@ impl RuntimeHost {
                     })?,
             );
             shared.check_install_preparation()?;
+            stages.end(StartStage::Shared);
             let preparation_boundary = || shared.check_install_preparation();
-            let provider = assemble(&mut crate::ProviderStartup {
+            let mut provider_startup = crate::ProviderStartup {
                 ledger: &shared.ledger,
                 events: &shared.events,
                 owner_epoch,
                 links: shared.events.system_links()?,
                 preparation_boundary: &preparation_boundary,
-                clock: shared.clock.as_ref(),
+                clock: &shared.clock,
                 startup_discovery: startup_discovery?,
-            })?;
+                instance_registry: None,
+            };
+            let provider = assemble(&mut provider_startup)?;
+            // Workflow #513 B1-1b: the backend table's registration of one instance while the
+            // Runtime runs, when the provider offered one; none leaves every apply refused.
+            if let Some(registry) = provider_startup.instance_registry.take() {
+                installation::set_prepared(&shared.instance_registry, registry)?;
+            }
             installation::set_prepared(
                 &shared.execution,
                 ExecutionKernel::new(Arc::clone(&provider)),
@@ -2456,7 +2789,18 @@ impl RuntimeHost {
             let discovered_at_unix_ms = shared.clock.sample()?.unix_ms;
             let registered_instances =
                 initial_registered_instances(provider.as_ref(), discovered_at_unix_ms)?;
+            // #503 NOISE-A (register §1.552): from here on the process sampler counts the
+            // processes the registered instances run as owned. No rebinding changes an
+            // instance's installation, so a start hands them over once.
+            let resolved = provider
+                .instance_aliases()
+                .iter()
+                .filter_map(|alias| provider.resolve(alias))
+                .collect::<Vec<_>>();
+            lock(&shared.performance, HostLocation::StartRuntimeHost)?
+                .hand_over_owned_images(crate::performance::owned_process_images(&resolved));
             drop(provider);
+            stages.end(StartStage::Provider);
             let startup_packages = startup_package::resolve_startup_packages(
                 &config.startup_packages,
                 &registered_instances,
@@ -2469,19 +2813,33 @@ impl RuntimeHost {
                 &config.stuck_recovery,
                 &registered_instances,
             )?;
-            let agent_instance_ids = registered_instances
-                .values()
-                .map(|instance| (instance.instance_alias.clone(), instance.instance_id))
-                .collect::<BTreeMap<_, _>>();
+            // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each
+            // registered instance, from which the start takes each one's record when it admits it.
+            let instance_settings = instance_table::StartInstanceSettings {
+                file_positions: instance_table::file_positions(
+                    &config.instance_order,
+                    &config.emulator_autostart,
+                    &registered_instances,
+                ),
+                startup_packages,
+                emulator_autostart,
+                stuck_recovery,
+                resource_packages: &config.resource_packages,
+                device_keys: &config.device_keys,
+                device_group_names: &config.device_group_names,
+                start_paused: &config.start_paused,
+            };
             // Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5, §11.6): the seeding's
-            // marker decides whether the monitor registry, the policy host's decision memory and
-            // the agent dispatcher load from their tagged records or are seeded once.
+            // marker decides whether the monitor registry and the policy host's decision memory
+            // load from their tagged records or are seeded once (Workflow #513 A3 retired the
+            // agent dispatcher, the third).
             let tagged_start = TaggedStart::read(&shared.ledger)?;
             // Workflow #421 INST-2: whether this start loads or seeds, for `StartReport`.
             shared.note_start_tagged_state(tagged_start == TaggedStart::Seed)?;
             // Workflow #422 LN-4: a root's first start has no earlier epoch to seed and writes
             // no marker; read before this start's own start record.
             let earlier_start = crate::tagged_state::earlier_start(&shared.ledger)?;
+            stages.end(StartStage::Resolve);
             // Workflow #381 R6: each recovery step is timed, and the line is printed whether
             // the recovery succeeds or fails.
             let recovery_started = Instant::now();
@@ -2521,6 +2879,15 @@ impl RuntimeHost {
                 // policy runs; Workflow #429 R-2: the configuration's value in effect when it
                 // carries the key, this one otherwise.
                 policy.set_max_concurrent_runs(config.performance_control.max_concurrent_runs());
+                // Workflow #503 FACT-R fix round 1 (review F1): the facts the active catalog's
+                // conditions read, before any publication of this start can plan a reclamation;
+                // every catalog transition replaces them.
+                *lock(&shared.catalog_read_facts, HostLocation::LoadActiveCatalog)? = Arc::new(
+                    policy
+                        .active_loaded()
+                        .map(|active| crate::fact_store::CatalogReadFacts::of(active.compiled()))
+                        .unwrap_or_default(),
+                );
                 // ROUT-L RL-1b (model §3.4): in composer mode the procedures of the active
                 // composed generation are scheduled runs too, so a run a stop cut is told apart
                 // as the configured ones are.
@@ -2624,25 +2991,13 @@ impl RuntimeHost {
                 timed(&mut startup_recovery.runtime_state_ms, || {
                     reconcile_runtime_state(&shared.state, &shared.ledger, &shared.events)
                 })?;
-                let agent_dispatcher =
-                    timed(
-                        &mut startup_recovery.agent_dispatcher_ms,
-                        || match tagged_start {
-                            TaggedStart::Load { .. } => AgentDispatcherState::load(
-                                &shared.ledger,
-                                crate::recovery_read::RECOVERY_PAGE_EVENTS,
-                            ),
-                            TaggedStart::Seed => {
-                                AgentDispatcherState::recover(&shared.ledger, &agent_instance_ids)
-                            }
-                        },
-                    )?;
+                // Workflow #513 A3: the agent dispatcher's step is retired; a ledger's `agent.*`
+                // records, a session that never ended among them, are history no start reads.
                 Ok::<_, RuntimeHostError>((
                     monitor_registry,
                     policy,
                     authoritative_policy_outcomes,
                     policy_dispatch_clocks,
-                    agent_dispatcher,
                     unsettled_dispatches,
                 ))
             })();
@@ -2662,25 +3017,10 @@ impl RuntimeHost {
                 mut policy,
                 authoritative_policy_outcomes,
                 policy_dispatch_clocks,
-                mut agent_dispatcher,
                 unsettled_dispatches,
             ) = recovered?;
             shared.note_start_recovery(startup_recovery.recovery_ms)?;
-            if let Some(agent_config) = &config.agent_dispatcher {
-                reconcile_agent_wakes(
-                    &mut agent_dispatcher,
-                    &shared.ledger,
-                    &shared.events,
-                    &registered_instances,
-                    agent_config,
-                )?;
-            } else if agent_dispatcher.has_live_obligations() {
-                return Err(RuntimeHostError::fatal(
-                    HostCode::AgentDispatcherConfigMissing,
-                    HostLocation::StartRuntimeHost,
-                    RuntimeErrorCode::RuntimeHalted,
-                ));
-            }
+            stages.end(StartStage::Recovery);
 
             shared.check_install_preparation()?;
             append_runtime_start_event(
@@ -2688,17 +3028,12 @@ impl RuntimeHost {
                 &shared.events,
                 &config.state_root,
                 takeover,
-                config.device_diagnostic_mode,
+                actingcommand_contract::DeviceDiagnosticMode::Shadow,
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
+            stages.end(StartStage::StartEvent);
             if tagged_start == TaggedStart::Seed {
-                seed_tagged_state(
-                    &shared,
-                    &mut policy,
-                    &mut monitor_registry,
-                    &agent_dispatcher,
-                    earlier_start,
-                )?;
+                seed_tagged_state(&shared, &mut policy, &mut monitor_registry, earlier_start)?;
             }
             #[cfg(test)]
             if config.fail_after_start_event_for_test {
@@ -2709,14 +3044,20 @@ impl RuntimeHost {
                 ));
             }
             installation::set_prepared(&shared.policy, Mutex::new(policy))?;
+            // Workflow #513 B1-3a: each alias whose monitor the load dropped, the alias not
+            // configured, as a daemon line (as the restore's dropped pauses are); the coordinator's
+            // ruling 84: each such monitor cleared on record, so the next start drops nothing.
+            monitor_registry.clear_dropped(&shared.ledger, &shared.events)?;
+            host.monitor_registry_restore = monitor_registry.dropped_outcomes();
             installation::set_prepared(&shared.monitor_registry, Mutex::new(monitor_registry))?;
-            installation::set_prepared(&shared.startup_packages, startup_packages)?;
-            installation::set_prepared(&shared.emulator_autostart, emulator_autostart)?;
-            installation::set_prepared(&shared.stuck_recovery, stuck_recovery)?;
-            *lock(
-                &shared.registered_instances,
-                HostLocation::PrepareRegisteredInstances,
-            )? = registered_instances;
+            // Workflow #513 B1-0 (`instance_table.rs`): each registered instance admitted once, in
+            // id order, its record into the instance table and its registration into the
+            // registered set, where the start set the separate maps before; nothing is recorded.
+            for instance in registered_instances.into_values() {
+                let record = instance_settings.record_of(&instance);
+                shared.admit_instance_on_start(instance, record)?;
+            }
+            shared.end_instance_admission_on_start()?;
             *lock(
                 &shared.authoritative_policy_outcomes,
                 HostLocation::PreparePolicyOutcomes,
@@ -2725,14 +3066,16 @@ impl RuntimeHost {
                 &shared.policy_dispatch_clocks,
                 HostLocation::PreparePolicyClocks,
             )? = policy_dispatch_clocks;
-            *lock(
-                &shared.agent_dispatcher,
-                HostLocation::PrepareAgentDispatcher,
-            )? = agent_dispatcher;
             shared.seed_policy_instance_facts()?;
             // UPD-1 (design §3.3): `health.application.update_required` false for each configured
             // instance without a record.
             shared.seed_application_update_facts()?;
+            // MAINT-HOLD: `health.application.maintenance` 0 for each configured instance without
+            // a record; a count a run left is kept.
+            shared.seed_maintenance_facts()?;
+            // #479 PERSON fix round 1: the instances that wait for a person, as the store holds
+            // their fact, before any gate reads them (nothing is seeded: a restart keeps the wait).
+            shared.load_person_waits()?;
             // Workflow #387 D1b: the configuration facts, and the instruction values restored
             // before any instance is prepared.
             if let Some(config_manifest) = &config.config_manifest {
@@ -2782,11 +3125,23 @@ impl RuntimeHost {
                     .record_policy_planning_signal(signal)
                     .map_err(RuntimeHostError::into_fatal)?;
             }
+            // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pauses the
+            // start's reconciliation settled, written and told; then each pair the restored
+            // decision memory holds paused whose record the planning-signal projection lacks (a
+            // pause settled before this build, or one a stop cut off before its record), told
+            // once. Fatal for the same reason as above.
+            shared
+                .record_pause_signals()
+                .map_err(RuntimeHostError::into_fatal)?;
+            shared
+                .tell_held_pauses_on_start()
+                .map_err(RuntimeHostError::into_fatal)?;
+            stages.end(StartStage::Configure);
             // The scheduler reconciliation above precedes direct-run settlement; both
             // complete before background execution or root admission (#351 / #352).
             // #405 N-2: the start anchors the idle record is bound to.
             let start_anchors = shared.settle_previous_epoch_contained_runs()?;
-            shared.expire_agent_sessions()?;
+            stages.end(StartStage::Settlement);
             shared.check_install_preparation()?;
             host.scheduling_pause_restore =
                 shared.restore_scheduling_pauses(previous_owner_epoch)?;
@@ -2820,6 +3175,7 @@ impl RuntimeHost {
             // prepared; one a pause of another reason holds keeps that pause and is not applied
             // (fix 1: the release of that pause holds it). Nothing without the member.
             shared.hold_start_paused_instances()?;
+            stages.end(StartStage::Restore);
             // Workflow #369 W-2: the instance workers exist before the daemon-start preparation,
             // so a failed preparation's ladder already has one.
             host_claims::spawn_instance_workers(&shared)?;
@@ -2827,9 +3183,13 @@ impl RuntimeHost {
             // #411 A67-R: a preparation whose frame store opened on the floor is in the daemon's
             // log and the ledger before the start goes on.
             shared.record_frame_store_floor_entries()?;
+            // FOREIGN-WRITE fix round 1: the vendor output's warnings so far (the start's own sink
+            // that did not open, a preparation's), likewise.
+            shared.record_vendor_output_warnings()?;
             // #422 QR-1: a ledger without its reader pool is said as a warning.
             shared.report_ledger_reader_pool_fallback();
             shared.check_install_preparation()?;
+            stages.end(StartStage::Instances);
             // W2-B (0.12.26; review W1-6 M1): each startup package the restored idle record keeps
             // as queued behind a pause (the Runtime stop dropped its claim) is queued again, after
             // the daemon-start preparation, behind the restored pause.
@@ -2927,6 +3287,7 @@ impl RuntimeHost {
             shared.note_start_ready(shared.clock.sample()?.unix_ms)?;
             shared.finish_install_preparation()?;
             publish_runtime_info(&host.info_path, &host.info)?;
+            stages.end(StartStage::Publish);
             Ok::<_, RuntimeHostError>(())
         })();
         if let Err(mut original) = prepared {
@@ -2942,6 +3303,10 @@ impl RuntimeHost {
                     .with_related_failure("startup_cleanup", &cleanup);
             }
             return Err(original);
+        }
+        #[cfg(test)]
+        {
+            host.start_stages = stages.times();
         }
         Ok(host)
     }
@@ -3018,31 +3383,23 @@ impl RuntimeHost {
         self.startup_recovery
     }
 
-    /// Workflow #381 R4a: the Agent Dispatcher state rebuilt from the current Ledger, from
-    /// pages of `page_events` events, or from one whole-ledger read when `None`.
+    /// Workflow #485 START-1: the stages this start printed as `actingd start_stages`.
     #[cfg(test)]
-    pub(crate) fn recover_agent_dispatcher_for_test(
+    pub(crate) const fn start_stages_for_test(&self) -> crate::recovery_timing::StartStageTimes {
+        self.start_stages
+    }
+
+    /// Workflow #485 START-1: what this start's settlement of the direct runs of earlier epochs
+    /// read, as `actingd contained_settlement` printed it (all zero when it did not run).
+    #[cfg(test)]
+    pub(crate) fn contained_settlement_reads_for_test(
         &self,
-        page_events: Option<usize>,
-    ) -> RuntimeHostResult<AgentDispatcherState> {
-        let shared = self.shared_ref(
-            crate::codes::test_spellings::TestLocation::RecoverAgentDispatcherForTest,
-        )?;
-        let instance_ids = lock(
-            &shared.registered_instances,
-            crate::codes::test_spellings::TestLocation::RecoverAgentDispatcherForTest,
-        )?
-        .values()
-        .map(|instance| (instance.instance_alias.clone(), instance.instance_id))
-        .collect::<BTreeMap<_, _>>();
-        match page_events {
-            Some(page_events) => {
-                AgentDispatcherState::recover_paged(&shared.ledger, &instance_ids, page_events)
-            }
-            None => {
-                AgentDispatcherState::recover_whole_ledger_for_test(&shared.ledger, &instance_ids)
-            }
-        }
+    ) -> RuntimeHostResult<contained_task::ContainedSettlementReads> {
+        let shared = self.shared_ref(HostLocation::StartRuntimeHost)?;
+        Ok(*lock(
+            &shared.contained_settlement_reads_for_test,
+            HostLocation::StartRuntimeHost,
+        )?)
     }
 
     /// Workflow #361 B1: one outcome per scheduling pause this start restored
@@ -3051,6 +3408,13 @@ impl RuntimeHost {
     /// Workflow #378 A6a: actingd writes each as a daemon line.
     pub fn scheduling_pause_restore(&self) -> &[Outcome] {
         &self.scheduling_pause_restore
+    }
+
+    /// Workflow #513 B1-3a: one `monitor_record_dropped` (`alias`) per alias whose monitor
+    /// records this start's load dropped, its instance not registered, in alias order; actingd
+    /// writes each as a daemon line, after the pauses'.
+    pub fn monitor_registry_restore(&self) -> &[Outcome] {
+        &self.monitor_registry_restore
     }
 
     /// Workflow #378 A6a (model section 7.4, N1): `ledger_opened` (info) with the phases of
@@ -3150,15 +3514,28 @@ impl RuntimeHost {
     }
 
     /// Keeps a whole policy cycle inside the same admission boundary as IPC and native probes.
+    /// Workflow #503 SD-1: `None` while a shutdown request's settling window is open, as while the
+    /// host stops: no new cycle begins inside the window.
     pub fn begin_policy_work(&self) -> RuntimeHostResult<Option<RuntimePolicyWork<'_>>> {
         Ok(self
             .shared_ref(HostLocation::BeginPolicyWork)?
-            .begin_work()?
+            .begin_unsettled_work(installation::UnsettledWork::PolicyCycle)?
             .map(|guard| RuntimePolicyWork { _guard: guard }))
+    }
+
+    /// Workflow #503 SD-1, test only: whether the frame cleaner's round gives way now
+    /// (`HostShared::retention_gives_way`, the stop its round reads).
+    #[cfg(test)]
+    pub(crate) fn retention_gives_way_for_test(&self) -> bool {
+        self.shared
+            .as_deref()
+            .is_some_and(|shared| shared.retention_gives_way())
     }
 
     /// Keeps a pending policy trigger while installation has closed root admission.
     /// `None` means actual shutdown; a temporary drain is not a daemon close request.
+    /// Workflow #503 SD-1: a trigger that arrives while a settling window is open waits here and
+    /// runs once the window has ended by itself.
     pub fn wait_policy_work(&self) -> RuntimeHostResult<Option<RuntimePolicyWork<'_>>> {
         loop {
             if let Some(error) = self.fatal_error()? {
@@ -3245,6 +3622,23 @@ impl RuntimeHost {
             .standard_pack_request(procedure_ref)
     }
 
+    /// Workflow #513 B1-0: the provenance of the registered instance `instance_alias` as the
+    /// registered set holds it now (one short read of it); `None` for an alias it does not hold.
+    /// actingd's policy loop reads a scheduled run's instance here at each dispatch.
+    pub fn instance_provenance(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<ExecutionBackendProvenance>> {
+        let shared = self.shared_ref(HostLocation::AdmitPolicyDispatch)?;
+        Ok(lock(
+            &shared.registered_instances,
+            HostLocation::ReadPolicyInstanceRegistry,
+        )?
+        .values()
+        .find(|instance| instance.instance_alias == instance_alias)
+        .map(RegisteredInstance::provenance))
+    }
+
     /// Workflow #463 V2 fix round 2 (register §1.382; `contracts/package-variables.md`, "What
     /// the next slice reads"): what the scheduler workbench keeps of each game root it read, from
     /// one check to the next, read from memory and never from a file: the root's parsed
@@ -3307,6 +3701,18 @@ impl RuntimeHost {
             self.shared_ref(crate::codes::test_spellings::TestLocation::ReadStuckRecoveryForTest)?;
         let ladder = shared.ladder_config()?;
         shared.instance_stuck_recovery(instance_id, &ladder)
+    }
+
+    /// Workflow #513 B1-0: the instance state summary (`instance_table.rs`), which two starts of
+    /// one state root with one configuration leave alike.
+    #[cfg(test)]
+    pub(crate) fn instance_state_summary_for_test(
+        &self,
+    ) -> RuntimeHostResult<instance_table::InstanceStateSummary> {
+        self.shared_ref(
+            crate::codes::test_spellings::TestLocation::ReadInstanceStateSummaryForTest,
+        )?
+        .instance_state_summary()
     }
 
     /// Workflow #429 R-1: how many blackout entries of its own the instance `alias` has in the
@@ -3409,6 +3815,133 @@ impl RuntimeHost {
         self.shared_ref(crate::codes::test_spellings::TestLocation::ReadStuckRecoveryForTest)?
             .performance_hold_for_test
             .store(held, Ordering::Release);
+        Ok(())
+    }
+
+    /// Workflow #437 G1: `instance_alias`'s performance-control directive asks for suspension
+    /// (`suspended`), or no longer does, as performance control's suspension of that one instance
+    /// would; with `ladder_after_release`, its ladder claims start after performance release, as a
+    /// ladder whose trigger item says `after_performance_release` does. Nothing is pumped.
+    #[cfg(test)]
+    pub(crate) fn suspend_member_performance_for_test(
+        &self,
+        instance_alias: &str,
+        suspended: bool,
+        ladder_after_release: bool,
+    ) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::ReadStuckRecoveryForTest;
+        let shared = self.shared_ref(location)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let mut suspended_members = lock(&shared.performance_suspended_for_test, location)?;
+        let mut ladders = lock(&shared.ladder_after_release_for_test, location)?;
+        if suspended {
+            suspended_members.insert(instance_id);
+        } else {
+            suspended_members.remove(&instance_id);
+        }
+        if ladder_after_release {
+            ladders.insert(instance_id);
+        } else {
+            ladders.remove(&instance_id);
+        }
+        Ok(())
+    }
+
+    /// Workflow #437 G1: fences `instance_alias` (#403) as an unconfirmed close of its own capture
+    /// does (`settle_unconfirmed_resources`, its capture backend's failure left unconfirmed): one
+    /// fence record, its policy availability withheld, and its fence holds the device of a device
+    /// group of several for it.
+    #[cfg(test)]
+    pub(crate) fn fence_instance_unconfirmed_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::FenceInstanceForTest;
+        let shared = self.shared_ref(location)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let mut failure = RuntimeHostError::instance_fault(
+            actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed.code(),
+            location,
+            RuntimeErrorCode::CaptureFailed,
+            instance_id,
+        );
+        failure.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+        match shared.settle_unconfirmed_resources(
+            &failure,
+            Some(instance_id),
+            shared.events.system_links()?,
+        )? {
+            resource_fence::UnconfirmedResources::Fenced(_) => Ok(()),
+            resource_fence::UnconfirmedResources::Confirmed
+            | resource_fence::UnconfirmedResources::Retained => Err(RuntimeHostError::fatal(
+                crate::codes::test_spellings::TestCode::TestInstanceMissing,
+                location,
+                RuntimeErrorCode::RuntimeHalted,
+            )),
+        }
+    }
+
+    /// Workflow #437 G1: what keeps `instance_alias` from its device because of another member,
+    /// as a policy admission reads it now (`admission_device_group_hold`, the reason
+    /// `device_group_waiting` its dispatch is refused with): the wait's word and the member named.
+    #[cfg(test)]
+    pub(crate) fn device_group_wait_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<(actingcommand_policy::DeviceGroupWait, String)>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::InstanceClaimsForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let now_unix_ms = shared.runtime_clock_sample()?.unix_ms;
+        Ok(shared
+            .admission_device_group_hold(instance_id, now_unix_ms)?
+            .map(|hold| (hold.wait, hold.alias)))
+    }
+
+    /// Workflow #437 G1 fix round 1: the start's preparation of `instance_alias` now, as the daemon
+    /// start makes it (`prepare_physical_instance_on_start`); the code its self-check failed with,
+    /// if any.
+    #[cfg(test)]
+    pub(crate) fn prepare_on_start_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<String>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FenceInstanceForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared
+            .prepare_physical_instance_on_start(instance_alias, instance_id)
+            .map(|(selfcheck, _)| selfcheck.failure_code)
+    }
+
+    /// Workflow #437 G1 fix rounds 1 and 2: one run of the lease sweep's step that queues the
+    /// start preparation of each member whose start preparation the device's hold refused, once
+    /// the hold has ended (`queue_members_after_device_hold`).
+    #[cfg(test)]
+    pub(crate) fn queue_members_after_device_hold_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::ExpireDueLeasesForTest)?
+            .queue_members_after_device_hold()
+    }
+
+    /// Workflow #437 G1: the next read of whether a member's device is held for another member's
+    /// unconfirmed close fails as a poisoned lock does, a failure of the Runtime's own.
+    #[cfg(test)]
+    pub(crate) fn fail_next_device_hold_read_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::FenceInstanceForTest)?
+            .device_hold_failure_for_test
+            .store(true, Ordering::Release);
         Ok(())
     }
 
@@ -3573,6 +4106,50 @@ impl RuntimeHost {
             .evaluate_policy_cycle_with_test_inputs(facts, resources, time, seed, trigger)
     }
 
+    /// #503 CYC-2, test only: the catalog store's memo keeps `generations` compiled generations
+    /// from now on (`standard_packs.cached_generations` plus the active one in production).
+    #[cfg(test)]
+    pub(crate) fn set_catalog_memo_capacity_for_test(
+        &self,
+        generations: usize,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?
+            .set_catalog_memo_capacity_for_test(generations)
+    }
+
+    /// #503 CYC-2, test only: each window end the remedy journal keeps, by its run's decision,
+    /// beside the one read from the run's catalog generation now.
+    #[cfg(test)]
+    pub(crate) fn remedy_window_ends_for_test(&self) -> RuntimeHostResult<Vec<(String, u64, u64)>> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?.remedy_window_ends_for_test()
+    }
+
+    /// #503 CYC-3, test only: each run of the remedy journal by its decision, with the window end
+    /// the journal gives it and the one the run's catalog generation gives now.
+    #[cfg(test)]
+    pub(crate) fn remedy_journal_window_ends_for_test(
+        &self,
+    ) -> RuntimeHostResult<Vec<(String, u64, u64)>> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?
+            .remedy_journal_window_ends_for_test()
+    }
+
+    /// #503 CYC-2, test only: raises the policy driver's wake for a committed record of
+    /// `event_type`, as every append point of the host does after its commit.
+    #[cfg(test)]
+    pub(crate) fn raise_policy_wake_for_test(
+        &self,
+        event_type: EventType,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::EvaluatePolicyCycle)?
+            .policy_wakes
+            .raise(event_type);
+        Ok(())
+    }
+
     /// Workflow #384 D2-S5, test only: puts the fact refresh's transition recorder in the state
     /// `recorder` holds.
     #[cfg(test)]
@@ -3631,6 +4208,30 @@ impl RuntimeHost {
             .standard_pack_schedule_reads(game)
     }
 
+    /// #503 PLACE-R, test only: the recognition maintenance package the host holds bound to
+    /// `instance_alias`, with its marks as last read; `None` when none is bound.
+    #[cfg(test)]
+    pub(crate) fn fact_refresh_binding_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<crate::fact_refresh::FactRefreshBinding>> {
+        Ok(self
+            .shared_ref(HostLocation::StandardPackRead)?
+            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+            .get(instance_alias)
+            .cloned())
+    }
+
+    /// #503 REFRESH-MISS, test only: what the scheduler workbench's check notes in the policy host
+    /// when it finds a game in use's package files changed
+    /// (`PolicyHost::note_package_files_changed`), without a game root on disk.
+    #[cfg(test)]
+    pub(crate) fn note_package_files_changed_for_test(&self) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        lock(shared.policy()?, HostLocation::StandardPackRead)?.note_package_files_changed();
+        Ok(())
+    }
+
     /// ROUT-L RL-1b, test only (acceptance A3): what the catalog memory holds, and a handle that
     /// upgrades only while the active generation's compiled catalog is still in memory.
     #[cfg(test)]
@@ -3648,6 +4249,19 @@ impl RuntimeHost {
                 .active_loaded()
                 .map(|loaded| Arc::downgrade(loaded.compiled_handle())),
         ))
+    }
+
+    /// #455 RR4b-2 fix round 1, test only: what the policy host keeps of the last evaluated
+    /// cycle's lines in effect on `instance_id` and the tasks it pressed below them, as the goal
+    /// page's part `lines` reads it.
+    #[cfg(test)]
+    pub(crate) fn policy_kept_lines_for_test(
+        &self,
+        instance_id: &str,
+    ) -> RuntimeHostResult<crate::goal_page_needs::KeptLines> {
+        let shared = self.shared_ref(HostLocation::GoalPageView)?;
+        let policy = lock(shared.policy()?, HostLocation::GoalPageView)?;
+        Ok(policy.kept_goal_lines(instance_id))
     }
 
     #[cfg(test)]
@@ -3730,9 +4344,10 @@ impl RuntimeHost {
             return Ok(None);
         }
         let shared = self.shared_ref(HostLocation::AdmitPolicyDispatch)?;
-        let binding = shared
-            .fact_refresh_bindings
+        let path = shared
+            .fact_refresh_bindings(HostLocation::AdmitPolicyDispatch)?
             .get(&intent.instance_id)
+            .map(|binding| binding.path.clone())
             .ok_or_else(|| {
                 RuntimeHostError::request(
                     HostCode::PolicyTaskMissing,
@@ -3742,7 +4357,7 @@ impl RuntimeHost {
             })?;
         // The binding names a location only, and the request names the package by its path
         // (M-PKG §4.5, PKG-S4).
-        ContainedTaskRequest::new(binding.path.display().to_string())
+        ContainedTaskRequest::new(path.display().to_string())
             .map(Some)
             .map_err(|_| {
                 RuntimeHostError::request(
@@ -4214,6 +4829,344 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// #480 PG-1, test builds: runs `hook` once, on the claim's worker, after a configured
+    /// emulator start's Start was driven (the instance's admission guard is free again) and
+    /// before the claim ends its key.
+    #[cfg(test)]
+    pub(crate) fn run_after_configured_start_drive_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RunEmulatorAutostart)?;
+        *lock(
+            &shared.configured_start_driven_hook_for_test,
+            HostLocation::RunEmulatorAutostart,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-1, test builds: runs `hook` once, on the pause's thread, the first time an
+    /// instance pause's hand-back (`release_paused_instance`) finds its instance's key held,
+    /// once it has let the instance's admission guard go.
+    #[cfg(test)]
+    pub(crate) fn run_when_pause_release_meets_a_lease_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.pause_release_lease_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-1 fix round 1, test builds: how many checks of instance pauses' hand-backs
+    /// (`release_paused_instance`) have found their instance's key held so far.
+    #[cfg(test)]
+    pub(crate) fn pause_release_lease_meetings_for_test(&self) -> RuntimeHostResult<u64> {
+        Ok(self
+            .shared_ref(HostLocation::ReleasePausedInstance)?
+            .pause_release_lease_meetings_for_test
+            .load(Ordering::Acquire))
+    }
+
+    /// #480 PG-2c, test builds: how many threads that carry a standing pause's stages on are
+    /// still running.
+    #[cfg(test)]
+    pub(crate) fn pause_carry_ons_running_for_test(&self) -> RuntimeHostResult<usize> {
+        Ok(lock(
+            &self
+                .shared_ref(HostLocation::ReleasePausedInstance)?
+                .pause_carry_ons,
+            HostLocation::ReleasePausedInstance,
+        )?
+        .iter()
+        .filter(|thread| !thread.is_finished())
+        .count())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: runs `hook` once, on the continuation's thread, the
+    /// first time a standing pause's continuation finds its instance's admission guard taken.
+    #[cfg(test)]
+    pub(crate) fn run_when_pause_continuation_meets_a_taken_guard_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.pause_guard_taken_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: runs `hook` once, on the pause's thread, after the
+    /// next failed check of a standing pause noted `check_failed`.
+    #[cfg(test)]
+    pub(crate) fn run_after_pause_check_failed_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.pause_check_failed_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: the next `count` checks of pauses' hand-backs fail as
+    /// a failure of the Runtime that is not fatal and concerns only the operation does.
+    #[cfg(test)]
+    pub(crate) fn fail_next_pause_checks_for_test(&self, count: u64) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::ReleasePausedInstance)?
+            .pause_check_failures_for_test
+            .store(count, Ordering::Release);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: runs `hook` once, on the resume's thread, when a
+    /// person's resume of a pause not yet `released` has read its stage and has not yet taken the
+    /// persist gate.
+    #[cfg(test)]
+    pub(crate) fn run_before_unquiet_resume_gate_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.unquiet_resume_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: the next close leases of pauses' hand-backs meet
+    /// `refusals`, one each, in the scheduler's place, as its preparation refuses them.
+    #[cfg(test)]
+    pub(crate) fn refuse_hand_back_closes_for_test(
+        &self,
+        refusals: Vec<SchedulerError>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        lock(
+            &shared.hand_back_close_refusals_for_test,
+            HostLocation::ReleasePausedInstance,
+        )?
+        .extend(refusals);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: what the last check of the pause `instance_alias`
+    /// holds found in its way, as kept in memory with the pause.
+    #[cfg(test)]
+    pub(crate) fn pause_in_the_way_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Vec<actingcommand_contract::PauseObstacle>> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        let table = lock(
+            &shared.scheduling_pause,
+            HostLocation::ReleasePausedInstance,
+        )?;
+        Ok(table.noted_in_the_way(instance_alias))
+    }
+
+    /// #480 PG-2c fix round 1, test builds: how many contained runs of `instance_alias` are in
+    /// the run table now.
+    #[cfg(test)]
+    pub(crate) fn contained_runs_on_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<usize> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let runs = lock(&shared.contained_runs, HostLocation::ReleasePausedInstance)?;
+        Ok(runs
+            .values()
+            .filter(|control| control.instance_id == instance_id)
+            .count())
+    }
+
+    /// #480 PG-2c fix round 1, test builds: whether the execution kernel holds a device session (or
+    /// other resources) of `instance_alias` now.
+    #[cfg(test)]
+    pub(crate) fn holds_device_session_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared
+            .execution()?
+            .has_owned_resources(instance_id)
+            .map_err(|error| {
+                RuntimeHostError::execution(HostLocation::InspectRetainedSession, &error)
+            })
+    }
+
+    /// #480 PG-2c fix round 2 (item 5), test builds: runs `hook` once, on the pause's thread, when
+    /// a `stand` pause's hand-back, the admission guard in hand and nothing left in the way, is
+    /// about to ask under the pause table's lock whether it may close the session
+    /// (`begin_hand_back_close`), after its loop's top check.
+    #[cfg(test)]
+    pub(crate) fn run_before_hand_back_close_question_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.hand_back_question_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 2 (item 5), test builds: runs `hook` once, on the resume's thread, when
+    /// a person's resume of a pause not yet `released` has marked that it lifts it without a
+    /// reconnect (`HandBack::Lifting`) and has not yet lifted it.
+    #[cfg(test)]
+    pub(crate) fn run_after_resume_marks_lifting_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.resume_lifting_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2c fix round 2 (item 4), test builds: runs `hook` once, on the request's thread,
+    /// when a `stand` pause's request first finds its instance's admission guard taken.
+    #[cfg(test)]
+    pub(crate) fn run_when_pause_request_meets_a_taken_guard_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ReleasePausedInstance)?;
+        *lock(
+            &shared.pause_request_guard_taken_hook_for_test,
+            HostLocation::ReleasePausedInstance,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2d fix round 1, test builds: runs `hook` once, on the request's thread, when an
+    /// instance pause's stages ended standing or kept at a shutdown and the request has not yet
+    /// taken the persist gate to record that moment.
+    #[cfg(test)]
+    pub(crate) fn run_before_held_pause_record_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::PauseInstanceScheduling)?;
+        *lock(
+            &shared.held_pause_record_hook_for_test,
+            HostLocation::PauseInstanceScheduling,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-1 fix round 1, test builds: runs `hook` once, on the requesting thread, just before
+    /// the next autostart claim (the daemon start's, the watch's, an idle wake's) is requested,
+    /// after its requester decided to ask for it.
+    #[cfg(test)]
+    pub(crate) fn run_before_autostart_claim_request_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::EnqueueEmulatorAutostart)?;
+        *lock(
+            &shared.autostart_claim_request_hook_for_test,
+            HostLocation::EnqueueEmulatorAutostart,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-1 fix round 1, test builds: runs `hook` once, on the claim's worker, after an
+    /// automatic start's claim made its last status read and just before it asks
+    /// `automatic_start_hold` once more (before its Start or its recognition).
+    #[cfg(test)]
+    pub(crate) fn run_after_autostart_last_read_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RunEmulatorAutostart)?;
+        *lock(
+            &shared.autostart_last_read_hook_for_test,
+            HostLocation::RunEmulatorAutostart,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #503 MEM, test builds: when the latest emulator Start of any kind returned, on the Runtime's
+    /// monotonic clock, as the automatic starts' spacing counts from it; `None` before the first
+    /// (and always on a host started without the commit seam, which stamps nothing).
+    #[cfg(test)]
+    pub(crate) fn emulator_start_returned_for_test(&self) -> RuntimeHostResult<Option<u64>> {
+        self.shared_ref(HostLocation::RunEmulatorAutostart)?
+            .emulator_start_returned_ms()
+    }
+
+    /// #480 PG-1 fix round 2, test builds: runs `hook` once, on the claim's worker, when the next
+    /// autostart claim (the daemon start's, the watch's, an idle wake's) has been granted and
+    /// holds its key, before its first check.
+    #[cfg(test)]
+    pub(crate) fn run_when_autostart_claim_granted_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RunEmulatorAutostart)?;
+        *lock(
+            &shared.autostart_claim_granted_hook_for_test,
+            HostLocation::RunEmulatorAutostart,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-1 fix round 3, test builds: runs `hook` once, on the claim's worker, just before
+    /// the watch's next recognition preparation (`prepare_recognized_instance`) takes the
+    /// instance's admission guard, after the claim's last ask of the hold and its renewal.
+    #[cfg(test)]
+    pub(crate) fn run_before_recognition_admission_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RunEmulatorAutostart)?;
+        *lock(
+            &shared.recognition_admission_hook_for_test,
+            HostLocation::RunEmulatorAutostart,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// #480 PG-2b, test builds: runs `hook` once, on the ladder's worker (the ladder holding its
+    /// key), just before the next holding check a rung makes before a step that acts on the game:
+    /// the application rung's first stop (fix round 1: on a member of a device group of several
+    /// the stop of the other members), a rung's startup package run, or (fix round 1) the settle
+    /// gate's rerun of the return-home package.
+    #[cfg(test)]
+    pub(crate) fn run_before_ladder_step_check_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::GateRecoveryPause)?;
+        *lock(
+            &shared.rung_step_check_hook_for_test,
+            HostLocation::GateRecoveryPause,
+        )? = Some(hook);
+        Ok(())
+    }
+
     /// Workflow #427-A fix 1, test builds: whether a policy dispatch could go to the instance
     /// `instance_alias` names now (the admission's occupancy: no holder, no eligible waiting
     /// claim, no registered policy run and no takeover cooldown).
@@ -4466,6 +5419,59 @@ impl RuntimeHost {
             .expire_due_leases()
     }
 
+    /// Workflow #461: the end of the client connection `connection_id` once its stream is gone, as
+    /// the connection's thread runs it (`requests::end_connection`): its queued claims and leases
+    /// are cleaned up as a disconnect's, a failure is recorded and a fatal one latched and
+    /// returned.
+    #[cfg(test)]
+    pub(crate) fn end_connection_for_test(
+        &self,
+        connection_id: ConnectionId,
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EndConnectionForTest)?;
+        requests::end_connection(shared, connection_id, None)
+    }
+
+    /// Workflow #475, test builds: runs `hook` once in the next close of an instance's resources
+    /// that finds a session to close, before that close asks its write authority
+    /// (`begin_resource_close`), as a device call that outlasts a lease lets it lapse there.
+    #[cfg(test)]
+    pub(crate) fn run_before_next_resource_close_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let location =
+            crate::codes::test_spellings::TestLocation::RunBeforeNextResourceCloseForTest;
+        *lock(
+            &self.shared_ref(location)?.resource_close_hook_for_test,
+            location,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// Workflow #475, test builds: whether the owner is retained as unconfirmed
+    /// (`OwnerGuard::retain_unconfirmed`), which only the Runtime's own fatal paths do.
+    #[cfg(test)]
+    pub(crate) fn owner_retained_unconfirmed_for_test(&self) -> RuntimeHostResult<bool> {
+        let location = crate::codes::test_spellings::TestLocation::OwnerRetainedUnconfirmedForTest;
+        let disposition =
+            lock(&self.shared_ref(location)?.owner, location)?.retained_resource_disposition()?;
+        Ok(disposition == Some(actingcommand_contract::OwnerResourceDisposition::Unconfirmed))
+    }
+
+    /// Workflow #475 fix round 1, test builds: how many failed runs' hand-overs of their key to
+    /// their ladder (`hand_off_to_ladder`) withheld the key because the lease owed the close its
+    /// lapsed lease refused, since the host started.
+    #[cfg(test)]
+    pub(crate) fn ladder_hand_offs_withheld_for_test(&self) -> RuntimeHostResult<u64> {
+        let location = crate::codes::test_spellings::TestLocation::LadderHandOffsWithheldForTest;
+        Ok(self
+            .shared_ref(location)?
+            .ladder_hand_offs_withheld_for_test
+            .load(Ordering::Acquire))
+    }
+
     /// Workflow #458 fix round 1: whether the resident lease sweep's thread still runs.
     #[cfg(test)]
     pub(crate) fn sweep_thread_runs_for_test(&self) -> bool {
@@ -4518,6 +5524,428 @@ impl RuntimeHost {
     pub(crate) fn fence_recheck_tick_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(crate::codes::test_spellings::TestLocation::FenceRecheckTickForTest)?
             .recheck_resource_fences()
+    }
+
+    /// Workflow #489 AVAIL-1: one tick of the unavailable instances' probes at the host clock, as
+    /// the lease sweep runs it.
+    #[cfg(test)]
+    pub(crate) fn unavailable_probe_tick_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::UnavailableProbeTickForTest)?
+            .probe_unavailable_instances()
+    }
+
+    /// Workflow #489 AVAIL-1 fix round 1: `instance_alias` as the unavailable instances hold it
+    /// (`None` while it is not one), which no status answers in this release.
+    #[cfg(test)]
+    pub(crate) fn unavailable_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<UnavailableForTest>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::UnavailableForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.unavailable_for_test(instance_id)
+    }
+
+    /// Workflow #489 AVAIL-1: opens `instance_alias`'s recovery cool-down window until
+    /// `until_unix_ms`, as a ladder that got the key would.
+    #[cfg(test)]
+    pub(crate) fn open_recovery_cooldown_for_test(
+        &self,
+        instance_alias: &str,
+        until_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let shared = self
+            .shared_ref(crate::codes::test_spellings::TestLocation::OpenRecoveryCooldownForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.open_cooldown_window_for_test(instance_id, until_unix_ms)
+    }
+
+    /// #503 LADDER-HOLD fix round 2: the end of `instance_alias`'s recovery cool-down window in
+    /// force (`0` while none was opened), as an admission reads it.
+    #[cfg(test)]
+    pub(crate) fn recovery_cooldown_until_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<u64> {
+        let shared = self
+            .shared_ref(crate::codes::test_spellings::TestLocation::OpenRecoveryCooldownForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.cooldown_window_until(instance_id)
+    }
+
+    /// FG-LOST fix round 1 (the review's S3): direction ①'s window of the trigger item `item` for
+    /// `instance_alias`, as the counter holds it in memory: when each failure it holds counted,
+    /// oldest first, and how many bursts of that item and instance are registered and not
+    /// admitted yet.
+    #[cfg(test)]
+    pub(crate) fn stability_window_for_test(
+        &self,
+        instance_alias: &str,
+        item: &str,
+    ) -> RuntimeHostResult<(Vec<u64>, usize)> {
+        let location = HostLocation::RecoveryStabilityAdmission;
+        let shared = self.shared_ref(location)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.stability_counter, location)?.window_for_test(instance_id, item))
+    }
+
+    /// Workflow #490 ENTRY-A: the next settlement of a scheduled run settles it as a run that failed
+    /// at its entry (its input's failure identity must not accumulate), as the live settlement does
+    /// for such a run.
+    #[cfg(test)]
+    pub(crate) fn settle_next_policy_run_at_entry_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::SettleAtEntryForTest)?
+            .settle_next_for_test(entry_blocks::SettleForTest::AtEntry)
+    }
+
+    /// Workflow #490 ENTRY-A2: the next settlement of a scheduled run settles it as a run whose
+    /// main package started (its entry worked), as the live settlement does for such a run.
+    #[cfg(test)]
+    pub(crate) fn settle_next_policy_run_past_its_entry_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::SettlePastEntryForTest)?
+            .settle_next_for_test(entry_blocks::SettleForTest::PastEntry)
+    }
+
+    /// Workflow #490 ENTRY-A: a recovery of `instance_alias` ended its entry block, as a ladder's
+    /// `recovered` end does, whichever rung recovered it.
+    #[cfg(test)]
+    pub(crate) fn recover_instance_for_test(&self, instance_alias: &str) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::RecoverInstanceForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.end_entry_block(instance_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 3: the climbs of `instance_alias`'s stretch, if one runs,
+    /// and when the latest ended (ruling 3).
+    #[cfg(test)]
+    pub(crate) fn entry_climbs_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<(u32, u64)>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_climbs_for_test(instance_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix rounds 2 and 3: a scheduled run was let in on `instance_alias`
+    /// (its main package started after its entry check), as its settlement tells the entry blocks.
+    #[cfg(test)]
+    pub(crate) fn let_run_in_for_test(&self, instance_alias: &str) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::LetRunInForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.note_entry_let_in_for_test(instance_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 2 (ruling 2): whether `instance_alias`'s entry block, if it
+    /// has one, climbs from the application restart.
+    #[cfg(test)]
+    pub(crate) fn entry_block_restarts_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<bool>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_block_restarts_for_test(instance_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 2 (ruling 6): `instance_alias`'s stretch of blocks, if one
+    /// runs: when it began and whether a person was told.
+    #[cfg(test)]
+    pub(crate) fn entry_stretch_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<(u64, bool)>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_stretch_for_test(instance_id)
+    }
+
+    /// #479 PERSON fix round 1: `instance_alias`'s stretch as a block's own recovery that met a
+    /// page for a person leaves it (one climb ended now, a person told, no climb again).
+    #[cfg(test)]
+    pub(crate) fn seed_person_stopped_stretch_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.seed_person_stopped_stretch_for_test(instance_id)
+    }
+
+    /// #479 PERSON fix round 1: how a block of `instance_alias` set now would climb: `None` at
+    /// once, else held until the time named.
+    #[cfg(test)]
+    pub(crate) fn entry_climb_paced_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_climb_paced_for_test(instance_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 2 (ruling 7): while `refuse`, the queue refuses every
+    /// ladder claim as a full queue does; returns the refusals so far.
+    #[cfg(test)]
+    pub(crate) fn refuse_ladder_claims_for_test(&self, refuse: bool) -> RuntimeHostResult<u64> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockTickForTest)?;
+        shared
+            .refuse_ladder_claims_for_test
+            .store(refuse, Ordering::Release);
+        Ok(shared
+            .ladder_claims_refused_for_test
+            .load(Ordering::Acquire))
+    }
+
+    /// Workflow #490 ENTRY-A fix round 2 (ruling 7): the ladder claims refused so far while a test
+    /// refused them.
+    #[cfg(test)]
+    pub(crate) fn ladder_claims_refused_for_test(&self) -> RuntimeHostResult<u64> {
+        Ok(self
+            .shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockTickForTest)?
+            .ladder_claims_refused_for_test
+            .load(Ordering::Acquire))
+    }
+
+    /// Workflow #490 ENTRY-A fix round 4 (rulings 2 and 3): the pair of `task_id` on
+    /// `instance_alias`, if its latest scheduled run failed at its entry: its failures at the entry
+    /// in a row and against it, when it may be dispatched again, and whether it is set aside.
+    #[cfg(test)]
+    pub(crate) fn entry_pair_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<entry_blocks::EntryPairForTest>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryPairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_pair_for_test(instance_id, task_id)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 6 (rulings 3 and 4): the pair of `task_id` on
+    /// `instance_alias` seeded as `in_a_row` failures at the entry in a row in an unknown window,
+    /// the latest observed at `latest_unix_ms` (fix round 7; `0`: the Runtime clock's time now),
+    /// waiting until `until_unix_ms`, and with `set_aside` set aside for a day (`(in_a_row,
+    /// latest_unix_ms, until_unix_ms, set_aside)`).
+    #[cfg(test)]
+    pub(crate) fn seed_entry_pair_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+        seeded: (u32, u64, u64, bool),
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryPairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.seed_entry_pair_for_test(instance_id, task_id, seeded)
+    }
+
+    /// SETASIDE-KEEP: every pair of `instance_alias` whose latest scheduled run failed at its entry
+    /// is released, as a catalogue that binds its task anew or a changed package of its game
+    /// releases it: its wait (fix round 1: but for the cool-down window its latest failure met the
+    /// ladder in) and its being set aside end, its evidence stays, and it is set aside again only
+    /// by a failure after the instance let another scheduled run in since.
+    #[cfg(test)]
+    pub(crate) fn release_entry_pairs_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryPairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.release_entry_pairs_for_test(instance_id)
+    }
+
+    /// #503 PACE: the pair of `task_id` on `instance_alias`, if its latest scheduled runs failed:
+    /// its failures in a row, those against it, the time before which it is not dispatched there
+    /// and whether it is set aside.
+    #[cfg(test)]
+    pub(crate) fn failure_pair_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<failure_pairs::FailurePairForTest>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.failure_pair_for_test(instance_id, task_id)
+    }
+
+    /// #503 PACE: the pair of `task_id` on `instance_alias` seeded as `in_a_row` failures in a row
+    /// in the window ending at `window_end`, the latest settled at `latest_unix_ms`, waiting until
+    /// `until_unix_ms`, and with `set_aside` set aside
+    /// (`(in_a_row, latest_unix_ms, until_unix_ms, window_end, set_aside)`).
+    #[cfg(test)]
+    pub(crate) fn seed_failure_pair_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+        seeded: (u32, u64, u64, u64, bool),
+    ) -> RuntimeHostResult<()> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.seed_failure_pair_for_test(instance_id, task_id, seeded)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 8 (ruling 1): `instance_alias`'s entry block counts
+    /// `task_id` among the tasks whose failures set or renewed it, as a failure at the entry of
+    /// that task settled while the block stands does; `false` when the instance is not blocked.
+    #[cfg(test)]
+    pub(crate) fn seed_entry_setter_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<bool> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryPairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.seed_entry_setter_for_test(instance_id, task_id)
+    }
+
+    /// Workflow #490 ENTRY-A: `instance_alias`'s entry block, if it has one: the gate the
+    /// evaluation reads, whether a person was told, and when its held recovery is due.
+    #[cfg(test)]
+    pub(crate) fn entry_block_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<entry_blocks::EntryBlockForTest>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.entry_block_for_test(instance_id)
+    }
+
+    /// #503 LADDER-HOLD: when the recovery the cool-down suppressed that `instance_alias` keeps is
+    /// due at the earliest, if it keeps one.
+    #[cfg(test)]
+    pub(crate) fn cooled_recovery_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.kept_cooled_recovery(instance_id)
+    }
+
+    /// #503 LADDER-HOLD fix round 1, test only: every pair whose scheduled runs keep failing starts
+    /// from nothing, as a catalogue that holds none of their tasks drops them (SETASIDE-KEEP).
+    #[cfg(test)]
+    pub(crate) fn clear_failure_pairs_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?
+            .change_failure_pairs(&|_: InstanceId, _: &str| crate::failure_pacing::PairChange::Gone)
+    }
+
+    /// #503 LADDER-HOLD: the end of the cool-down window the latest failure of `task_id`'s pair on
+    /// `instance_alias` met the ladder in (`0`: none), if the pair is kept.
+    #[cfg(test)]
+    pub(crate) fn failure_pair_ladder_hold_for_test(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::FailurePairForTest)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.failure_pair_ladder_hold_for_test(instance_id, task_id)
+    }
+
+    /// Workflow #490 ENTRY-A: one tick of the entry-blocked instances' held recoveries at the host
+    /// clock, as the lease sweep runs it.
+    #[cfg(test)]
+    pub(crate) fn entry_block_tick_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::EntryBlockTickForTest)?
+            .take_up_entry_recoveries()
+    }
+
+    /// Workflow #489 AVAIL-1: the idle action holds `instance_alias`'s emulator stopped (its
+    /// `stop_emulator` done, no wake planned), as a start restores an instance it closed.
+    #[cfg(test)]
+    pub(crate) fn hold_emulator_stopped_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared = self
+            .shared_ref(crate::codes::test_spellings::TestLocation::HoldEmulatorStoppedForTest)?;
+        lock(&shared.idle, crate::codes::IdleLocation::Check)?.restore(
+            instance_alias,
+            crate::idle_action::KeptIdle {
+                action: actingcommand_runtime_config::IdleAction::StopEmulator,
+                wake_at_unix_ms: None,
+                woken: false,
+            },
+        );
+        Ok(())
     }
 
     /// Workflow #398 RD-5b: one sample of every handset's device state at once, as the sampler
@@ -4801,6 +6229,171 @@ impl RuntimeHost {
         .frame_extent_fault_for_test
         .store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// The `ask`-th action seed runs ask for from now on (from 1) counts as handed out already in
+    /// its run, as a kernel that asked for that step's seed a second time would find it. No
+    /// kernel path asks twice, so only this hook reaches the check that refuses it.
+    #[cfg(test)]
+    pub(crate) fn inject_action_seed_reuse_for_test(&self, ask: u64) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestActionSeedReuse)?
+            .action_seed_reuse_for_test
+            .store(ask, Ordering::Release);
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests: runs `hook` once on the run object of the next contained run of
+    /// the instance `instance_alias`, after its diagnostic began and its first configuration record
+    /// was written, before its kernel's first request; the hook sends that run's requests as a
+    /// kernel would ([`RunObjectForTest`]).
+    #[cfg(test)]
+    pub(crate) fn before_run_kernel_for_test<F>(
+        &self,
+        instance_alias: &str,
+        hook: F,
+    ) -> RuntimeHostResult<()>
+    where
+        F: FnOnce(&mut RunObjectForTest<'_, '_>) + Send + 'static,
+    {
+        *lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .run_object_hook_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )? = Some((instance_alias.to_owned(), Box::new(hook)));
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests: the `start`-th step any run starts from now on (from 1) finds
+    /// its step open already, as a kernel that started that step a second time would leave it.
+    /// No kernel path does, so only this hook reaches the check that refuses it.
+    #[cfg(test)]
+    pub(crate) fn reopen_step_for_test(&self, start: u64) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .step_reopen_for_test
+            .store(start, Ordering::Release);
+        Ok(())
+    }
+
+    /// RUN-SCOPE (0.12.149), tests: the next `Finalizing` a run sends finds one step of the run
+    /// still open, as a kernel that finalized before it finished that step would leave it.
+    #[cfg(test)]
+    pub(crate) fn open_step_at_finalizing_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .finalizing_open_step_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// RUN-SCOPE fix round 1 (U3), tests only: the ledger refuses the next breach warning a run
+    /// writes, as it refuses a record it cannot write
+    /// (`run_breach_warning_injected_refusal`, fatal).
+    #[cfg(test)]
+    pub(crate) fn refuse_next_breach_warning_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .breach_warning_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// REC-CONTENT (the coordinator's ruling of 12-10, test 7), tests only: the ledger's write of
+    /// the next record of `event_type` fails after its draft passed the content check, as a
+    /// writer that gave up on it would (`run_record_write_injected_failure`, fatal, a
+    /// `ledger_failure`); nothing of it is written.
+    #[cfg(test)]
+    pub(crate) fn fail_next_record_write_for_test(
+        &self,
+        event_type: EventType,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .record_write_failure_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )? = Some(event_type);
+        Ok(())
+    }
+
+    /// REC-CONTENT (test 5), tests only: the next route a run's navigation plans is recorded from
+    /// an empty page, which the ledger's content check refuses (`invalid_task_semantic_label`). No
+    /// navigation plans a route from no page, so only this hook reaches that refusal there.
+    #[cfg(test)]
+    pub(crate) fn refuse_next_planned_route_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .route_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// REC-CONTENT (test 6), tests only: the next linear failure detail a run records ends with a
+    /// control character, which the ledger's content check refuses in a native detail
+    /// (`invalid_lifecycle_native_detail`). A detail the Runtime makes is cleaned where it is made
+    /// since NATIVE-DETAIL, so a screen's text in it has it refused no more; the detail is a value
+    /// read back, which with an empty detail is what is left to take that path.
+    #[cfg(test)]
+    pub(crate) fn refuse_next_linear_detail_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .linear_detail_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// REC-CONTENT (the coordinator's revision of 12-10, W2), tests only: the fact store's
+    /// synchronization after the next run's linear failure detail was written fails with the
+    /// content check's own code and operation (`invalid_lifecycle_native_detail` at
+    /// `sanitize_runtime_event`, fatal), as a refusal of an invalidation the synchronization
+    /// drafts would answer, after that record is in the ledger.
+    #[cfg(test)]
+    pub(crate) fn fail_next_run_failure_detail_sync_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+            .run_failure_detail_sync_failure_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// LEASE-GONE (the coordinator's ruling of 12-10, test 3), tests only: asks the run executing
+    /// on `instance_id` to stop at its next checkpoint, as its client's cancel (`pause` false) or
+    /// an instance pause's drain (`pause` true) asks it; `false` when no run executes there.
+    #[cfg(test)]
+    pub(crate) fn stop_executing_run_for_test(
+        &self,
+        instance_id: InstanceId,
+        pause: bool,
+    ) -> RuntimeHostResult<bool> {
+        self.shared_ref(HostLocation::ReadActiveContainedRun)?
+            .stop_executing_run_for_test(instance_id, pause)
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: from now on each host package run (a startup
+    /// package's, a ladder rung's, a rest's) issues two identifiers for the test, one as it begins
+    /// and one just before it executes, and keeps them
+    /// ([`Self::held_package_identifier_windows_for_test`]); every identifier the run issued in
+    /// between lies between the two.
+    #[cfg(test)]
+    pub(crate) fn watch_held_package_identifiers_for_test(&self) -> RuntimeHostResult<()> {
+        *lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .held_package_windows_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )? = Some(Vec::new());
+        Ok(())
+    }
+
+    /// RUN-SCOPE fix round 1 (U1), tests only: the two identifiers of each host package run since
+    /// [`Self::watch_held_package_identifiers_for_test`], in the order the runs began.
+    #[cfg(test)]
+    pub(crate) fn held_package_identifier_windows_for_test(
+        &self,
+    ) -> RuntimeHostResult<Vec<(ActionId, ActionId)>> {
+        Ok(lock(
+            &self
+                .shared_ref(crate::codes::test_spellings::TestLocation::InjectTestRunBreach)?
+                .held_package_windows_for_test,
+            crate::codes::test_spellings::TestLocation::InjectTestRunBreach,
+        )?
+        .clone()
+        .unwrap_or_default())
     }
 
     /// #411 A36c: runs `action` once, after the next PP-OCR diagnostic stream has written its
@@ -5095,6 +6688,20 @@ impl RuntimeHost {
             .reconcile_performance_control(observation)
     }
 
+    /// #503 PERF-GATE, test only: the controller's step of one performance tick at
+    /// `observed_at_unix_ms`, as the monitor's tick takes it from what the monitor read there:
+    /// `observation` (a fresh system sample or a fresh score), else `pipeline`.
+    #[cfg(test)]
+    pub(crate) fn performance_tick_for_test(
+        &self,
+        observed_at_unix_ms: u64,
+        observation: Option<crate::PerformanceControlObservation>,
+        pipeline: crate::performance::PipelineActivity,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::PerformanceTickForTest)?
+            .reconcile_tick_control(observed_at_unix_ms, observation, Some(pipeline))
+    }
+
     /// Workflow #386 SR-2a, test only: the next live policy settlement records `condition`, as
     /// SR-2b's writer will.
     #[cfg(test)]
@@ -5131,6 +6738,24 @@ impl RuntimeHost {
         self.shared_ref(crate::codes::test_spellings::TestLocation::FailPolicyRunBudgetEndForTest)?
             .fail_policy_run_budget_end_once_for_test
             .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Workflow #463 U1b fix round 3, test only: the next scheduled run of this host cannot
+    /// establish its break-in, taken once: `ContentUnmeasured`, its preparation's measurement of
+    /// the package's content fails as the containment's refusal without a code does;
+    /// `RecordUnread`, its read of the pair's break-in fails as a dispatch the decision memory
+    /// does not hold fails it.
+    #[cfg(test)]
+    pub(crate) fn fail_next_break_in_read_for_test(
+        &self,
+        problem: crate::codes::BreakInProblem,
+    ) -> RuntimeHostResult<()> {
+        *self
+            .shared_ref(crate::codes::test_spellings::TestLocation::FailBreakInReadForTest)?
+            .break_in_failure_for_test
+            .lock()
+            .expect("the break-in failure of the gate tests") = Some(problem);
         Ok(())
     }
 
@@ -5270,7 +6895,7 @@ impl RuntimeHost {
                     capture_summary: None,
                     task_timing: None,
                     resource_readings: None,
-                    store_update_alias: None,
+                    update_clear_alias: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -5360,7 +6985,7 @@ impl RuntimeHost {
                     capture_summary: None,
                     task_timing: None,
                     resource_readings: None,
-                    store_update_alias: None,
+                    update_clear_alias: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -5569,8 +7194,80 @@ impl RuntimeHost {
         }))
     }
 
+    /// #479 PERSON, test only: records `page_id` as the instance `alias`'s
+    /// `health.application.person_required` (the empty text: no wait) from `source`, as the end of
+    /// a run that met such a page writes it. Each value is to come from a source of its own, as two
+    /// runs' writes do (the store refuses one source that names two values).
+    #[cfg(test)]
+    pub(crate) fn record_person_required_for_test(
+        &self,
+        alias: &str,
+        page_id: &str,
+        source: &str,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?
+            .record_person_required(alias, page_id, source.to_owned())
+    }
+
+    /// #479 PERSON, test only: the instance `alias`'s wait for a person as the store holds it now
+    /// (`None` when its fact names no page), and the `source_snapshot_id` of its active record
+    /// (`None` without one).
+    #[cfg(test)]
+    pub(crate) fn person_required_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<(Option<crate::person_required::PersonWait>, Option<String>)> {
+        let shared = self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?;
+        let wait = shared.person_required_wait(alias)?;
+        let source = shared
+            .active_fact_revision(
+                &FactScope::Instance {
+                    instance_id: alias.to_owned(),
+                },
+                crate::person_required::PERSON_REQUIRED_FACT_KEY,
+            )?
+            .map(|(record, _, _)| record.source_snapshot_id);
+        Ok((wait, source))
+    }
+
+    /// MAINT-HOLD, test only: the instance `alias`'s `health.application.maintenance` one higher,
+    /// observed now on the Runtime clock, from `source`, as the end of a run that met a
+    /// maintenance page writes it. Each write is to come from a source of its own, as two runs'
+    /// writes do.
+    #[cfg(test)]
+    pub(crate) fn record_maintenance_for_test(
+        &self,
+        alias: &str,
+        source: &str,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?
+            .record_maintenance(alias, source.to_owned())
+    }
+
+    /// MAINT-HOLD, test only: the count the instance `alias`'s `health.application.maintenance`
+    /// holds now (0 without a record), its record's observation and its `source_snapshot_id`
+    /// (`None` without one).
+    #[cfg(test)]
+    pub(crate) fn maintenance_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<(u32, Option<u64>, Option<String>)> {
+        let shared = self.shared_ref(HostLocation::SeedPolicyInstanceFacts)?;
+        let (count, observed_at_unix_ms) = shared.maintenance_count(alias)?;
+        let source = shared
+            .active_fact_revision(
+                &FactScope::Instance {
+                    instance_id: alias.to_owned(),
+                },
+                crate::maintenance::MAINTENANCE_FACT_KEY,
+            )?
+            .map(|(record, _, _)| record.source_snapshot_id);
+        Ok((count, observed_at_unix_ms, source))
+    }
+
     /// SCH-M ED-2, test only: a scheduled run's preparation admitted `package_id` at `path`, as
-    /// the first preparation of a package since the start records it.
+    /// the first preparation of a package since the start records it. Workflow #392: with a place
+    /// no game names (an empty game), which no `DisplayRuleView` reads.
     #[cfg(test)]
     pub(crate) fn learn_package_for_test(
         &self,
@@ -5579,7 +7276,14 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<()> {
         self.shared_ref(crate::codes::RunDurationLocation::Project)?
             .pack_admission
-            .learn_prepared(path, package_id)
+            .learn_prepared(
+                path,
+                package_id,
+                crate::pack_admission::AdmittedPlace {
+                    game: String::new(),
+                    resolution: (1, 1),
+                },
+            )
     }
 
     /// Workflow #422 LN-4, test only: the monitor registry's state, and the same rebuilt by
@@ -5602,19 +7306,6 @@ impl RuntimeHost {
             &shared.ledger,
         )?;
         Ok((registry.state_for_test(), replayed.state_for_test()))
-    }
-
-    /// Workflow #422 LN-4, test only: whether the agent dispatcher's state equals today's
-    /// whole-ledger fold, and the sizes of its seven maps.
-    #[cfg(test)]
-    pub(crate) fn agent_dispatcher_state_for_test(&self) -> RuntimeHostResult<(bool, [usize; 7])> {
-        let replayed = self.recover_agent_dispatcher_for_test(None)?;
-        let shared = self.shared_ref(HostLocation::RecoverAgentDispatcher)?;
-        let state = lock(
-            &shared.agent_dispatcher,
-            HostLocation::RecoverAgentDispatcher,
-        )?;
-        Ok((*state == replayed, state.map_sizes_for_test()))
     }
 
     /// Workflow #406 T12, test only: the landing points `instance_alias` keeps for the box
@@ -5719,6 +7410,13 @@ impl RuntimeHost {
             &mut failure,
             join_runtime_thread(self.accept_thread.take(), HostLocation::JoinRuntimeAccept),
         );
+        // #480 PG-2c: the threads that carry standing pauses on end with the shutdown request
+        // (each keeps its pause), after the connections, which could still start one.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            shared.join_pause_carry_ons(),
+        );
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,
             &mut failure,
@@ -5793,6 +7491,13 @@ impl RuntimeHost {
                 self.pack_admission_thread.take(),
                 HostLocation::JoinRuntimePackAdmission,
             ),
+        );
+        // Workflow #513 B1-1b: the admissions of the games applied instances brought end with
+        // the shutdown request and are joined.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            shared.join_instance_change_admissions(),
         );
         if let Err(error) = fs::remove_file(&self.info_path)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -6045,6 +7750,31 @@ impl RegisteredInstance {
         self.provenance == ExecutionBackendProvenance::PhysicalDevice && self.adb_endpoint.is_some()
     }
 
+    /// Workflow #479 F-3a: the device system of this instance when it is a handset, bound or not;
+    /// `None` for an emulator and a fixture.
+    fn handset_system(&self) -> Option<actingcommand_contract::DeviceSystem> {
+        self.bound_adb_endpoint()
+            .and_then(ResolvedAdbEndpoint::handset)
+            .map(actingcommand_execution_kernel::HandsetEndpoint::system)
+    }
+
+    /// Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): the
+    /// device system of this instance when it is a handset of a system this build has no input
+    /// backend for (an iOS handset, bound or not); `None` for every other instance. Such an
+    /// instance is inert: no party acts on it without a person asking (the start's preparation,
+    /// the idle planner), and the host refuses every operation of it a person asks for that has
+    /// no backend at the front of its admission (`lease::device_system_refusal`). Workflow #479
+    /// F-3a: the predicate is split into the input's (this one) and the capture's
+    /// (`lease::DeviceOperation::has_backend_on`): an iOS handset has a read-only capture.
+    /// Workflow #479 IOS-RUN (the coordinator's ruling 5): such a handset is inert while its system
+    /// lacks any one of the four things scheduling needs (`lease::SchedulingNeeds`: an input, a
+    /// run's capture, a preparation and a foreground gate); an iOS handset has all four since
+    /// IOS-RUN, so it is scheduled like any instance.
+    fn device_system_not_schedulable(&self) -> Option<actingcommand_contract::DeviceSystem> {
+        self.handset_system()
+            .filter(|system| !lease::SchedulingNeeds::of(*system).all_met())
+    }
+
     /// Workflow #429 R-3 (register §1.272): whether an automatic emulator start may start this
     /// instance's emulator once its `start_emulator` is on: a physical instance bound by discovery
     /// (pending or bound), whose emulator the provider starts by its binding key. A fixture, a
@@ -6078,23 +7808,7 @@ fn initial_registered_instances(
                 RuntimeErrorCode::RuntimeHalted,
             )
         })?;
-        let emulator_state = match resolved.adb_endpoint() {
-            Some(endpoint) if endpoint.discovered_binding().is_some() => {
-                actingcommand_contract::EmulatorRunningState::observed(
-                    !endpoint.is_pending(),
-                    discovered_at_unix_ms,
-                )
-            }
-            _ => actingcommand_contract::EmulatorRunningState::Unknown,
-        };
-        let registration = RegisteredInstance {
-            instance_alias,
-            instance_id: resolved.instance_id(),
-            audit_endpoint: resolved.audit_endpoint().to_string(),
-            provenance: resolved.provenance(),
-            adb_endpoint: resolved.adb_endpoint().cloned(),
-            emulator_state,
-        };
+        let registration = registered_instance_of(instance_alias, &resolved, discovered_at_unix_ms);
         if instances
             .insert(registration.instance_id, registration)
             .is_some()
@@ -6107,6 +7821,34 @@ fn initial_registered_instances(
         }
     }
     Ok(instances)
+}
+
+/// The start's registration of one instance the provider resolves as `resolved` (Workflow #513
+/// B1-1b: the start's step for one instance, which an instance added while the Runtime runs takes
+/// too). A discovery-bound instance's emulator is as the discovery that ended at
+/// `discovered_at_unix_ms` read it; every other instance has no reading.
+fn registered_instance_of(
+    instance_alias: String,
+    resolved: &crate::ResolvedExecutionInstance,
+    discovered_at_unix_ms: u64,
+) -> RegisteredInstance {
+    let emulator_state = match resolved.adb_endpoint() {
+        Some(endpoint) if endpoint.discovered_binding().is_some() => {
+            actingcommand_contract::EmulatorRunningState::observed(
+                !endpoint.is_pending(),
+                discovered_at_unix_ms,
+            )
+        }
+        _ => actingcommand_contract::EmulatorRunningState::Unknown,
+    };
+    RegisteredInstance {
+        instance_alias,
+        instance_id: resolved.instance_id(),
+        audit_endpoint: resolved.audit_endpoint().to_string(),
+        provenance: resolved.provenance(),
+        adb_endpoint: resolved.adb_endpoint().cloned(),
+        emulator_state,
+    }
 }
 
 /// A scoped Runtime-owned policy admission; dropping it does not stop or close the host.
@@ -6147,6 +7889,7 @@ struct HostShared {
     policy: OnceLock<Mutex<PolicyHost>>,
     performance: Mutex<PerformanceMonitor>,
     performance_control: Mutex<PerformanceBalanceController>,
+    /// The frame cleaner; `None` only in a test that holds it (Workflow #513 A1).
     frame_retention: Mutex<Option<frame_retention::FrameRetention>>,
     /// #411 A67-R: the floor watch of every capture frame store's budget; the start's
     /// preparation and the sweep record the warnings of the budgets that entered the floor
@@ -6180,8 +7923,6 @@ struct HostShared {
     detection_write_gate: Mutex<()>,
     // State and release pointer changes are serialized with their ledger facts.
     state_write_gate: Mutex<()>,
-    // Agent session transitions are ledger-first and serialized across IPC and timeout sweeps.
-    agent_write_gate: Mutex<()>,
     // Proposal recompilation, approval checks, and catalog activation form one ordered gate.
     proposal_write_gate: Mutex<()>,
     // Lock order (Workflow #191 L1): policy_outcome_gate -> policy -> fact_write_gate -> facts.
@@ -6203,8 +7944,6 @@ struct HostShared {
     ledger: GlobalLedger,
     artifacts: Arc<ArtifactStore>,
     state: Arc<RuntimeStateStore>,
-    agent_dispatcher_config: Option<AgentDispatcherConfig>,
-    agent_dispatcher: Mutex<AgentDispatcherState>,
     owner: Mutex<OwnerGuard>,
     events: RuntimeEvents,
     /// Workflow #383 AO-7: the policy driver's wakes raised at the append points and not yet
@@ -6279,13 +8018,59 @@ struct HostShared {
     /// Workflow #361 B1: orders each pause, resume and restore with the record of the pauses
     /// it leads to.
     scheduling_pause_persist_gate: Mutex<()>,
-    // Slice #316-B3: startup packages by registered instance.
-    startup_packages: OnceLock<BTreeMap<InstanceId, ContainedTaskRequest>>,
-    // Workflow #369 S6c: the configured emulator starts (registered instance and alias) in
-    // configuration order, the start turn of their claims, and their report lines.
-    emulator_autostart: OnceLock<Vec<(InstanceId, String)>>,
+    // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
+    // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
+    // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its
+    // resource package; #437 MAPP-1b: its device key and group name; #453 S2: its `start_paused`;
+    // and its place in the configuration file), admitted once per instance at the start. A leaf
+    // lock: nothing else is taken while it is held, and it is held only to copy out of it.
+    instance_table: Mutex<instance_table::InstanceTable>,
+    // Workflow #513 B1-1a (`instance_change.rs`): the daemon's reader of its own configuration
+    // file, called under no lock of the host's.
+    instance_reassembler: Option<Arc<dyn InstanceReassembler>>,
+    // Workflow #513 B1-1b (`instance_add.rs`): the backend table's registration of one instance
+    // while the Runtime runs, set once at the start when the provider offered one.
+    instance_registry: OnceLock<Arc<dyn crate::InstanceRegistry>>,
+    // Workflow #513 B1-1b: one `ApplyInstanceChange` at a time, a dry run or an apply; taken
+    // before any other lock of the host and held through the whole request.
+    instance_change_gate: Mutex<()>,
+    // Workflow #513 B1-1b: the background task package admission of each game an
+    // applied instance brought, after the scheduler workbench's next check; the shutdown joins
+    // them.
+    instance_change_admissions: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
+    // Workflow #513 B1-1b, test only: the step after which the next apply stops, as a Runtime
+    // that ends there.
+    #[cfg(test)]
+    instance_change_stop_for_test: Mutex<Option<instance_add::ApplyStep>>,
+    // Workflow #513 B1-3a, test only: the hook the next removal runs once right after its door
+    // closed, still holding the instance's admission guard and the configuration's gate.
+    #[cfg(test)]
+    removal_door_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Workflow #513 B1-3a fix round 2, test only: the next removal meets a failure naming its
+    // instance right after its door (the coordinator's ruling 82); the hook the next keyless
+    // observation runs once right before it waits for its instance's admission guard, and the
+    // hook the next instance pause runs once right before it waits for the pause persist gate
+    // (ruling 86).
+    #[cfg(test)]
+    removal_instance_fault_for_test: AtomicBool,
+    // Workflow #513 B1-3a, test only: while set the queue's grant (`pump`) grants nothing. A test
+    // that queues a claim bare (`queue_bare_claim_for_test`: an entry with no context, which no
+    // request of the product makes) sets it under the device's queue-order lock with the entry,
+    // so that the sweep's pump, which reads the context of the entry it grants, never chooses it.
+    #[cfg(test)]
+    queue_grant_hold_for_test: AtomicBool,
+    #[cfg(test)]
+    observation_guard_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pause_persist_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
+    // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
     emulator_autostart_reports: EmulatorAutostartReports,
+    // Workflow #511 HOSTDESK-3: when the latest placement of the emulator host program was
+    // attempted; held through a placement, so placements run one at a time (taken under no other
+    // lock but an instance's admission guard, and it takes none but the leaf locks of a record).
+    emulator_host_placement: Mutex<emulator_host::PlacementAttempts>,
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,
@@ -6299,16 +8084,103 @@ struct HostShared {
     // IDLE-1, test only: notified when an idle action's worker ends.
     #[cfg(test)]
     idle_action_ended: Condvar,
+    /// #484 IDLE-W2 fix round 1, test only: the hook an idle action carried out runs once after
+    /// the planner learned its end and before its claim releases the key.
+    #[cfg(test)]
+    idle_action_finished_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     network_connectivity_for_test: Option<NetworkConnectivityForTest>,
+    /// #503 MEM, test only: see [`RuntimeHostConfig::with_commit_sample_for_test`].
+    #[cfg(test)]
+    commit_sample_for_test: Option<CommitSampleForTest>,
     /// EMU-BIND fix 1 (0.12.28), test only: see
     /// [`RuntimeHostConfig::with_adb_baseline_wait_for_test`].
     #[cfg(test)]
     adb_baseline_wait_for_test: Option<Duration>,
+    /// #480 PG-1, test only: see [`RuntimeHostConfig::with_scheduling_pause_deadlines_for_test`].
+    #[cfg(test)]
+    scheduling_pause_deadlines_for_test: Option<Duration>,
+    /// #480 PG-1, test only: the hook a configured emulator start runs once after its Start was
+    /// driven and before its claim ends its key.
+    #[cfg(test)]
+    configured_start_driven_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1, test only: the hook an instance pause's hand-back runs once when it finds its
+    /// instance's key held.
+    #[cfg(test)]
+    pause_release_lease_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1 fix round 1, test only: how many checks of instance pauses' hand-backs found
+    /// their instance's key held.
+    #[cfg(test)]
+    pause_release_lease_meetings_for_test: AtomicU64,
+    /// #480 PG-2c fix round 1, test only: see
+    /// [`RuntimeHostConfig::with_scheduling_pause_retry_for_test`].
+    #[cfg(test)]
+    scheduling_pause_retry_for_test: Option<Duration>,
+    /// #480 PG-2c fix round 1, test only: the hook a standing pause's continuation runs once when
+    /// it finds its instance's admission guard taken.
+    #[cfg(test)]
+    pause_guard_taken_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2c fix round 1, test only: the hook a standing pause runs once after a check of its
+    /// failed and its `check_failed` was noted.
+    #[cfg(test)]
+    pause_check_failed_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2c fix round 1, test only: how many of the next checks of pauses' hand-backs fail
+    /// as a failure that is not fatal does.
+    #[cfg(test)]
+    pause_check_failures_for_test: AtomicU64,
+    /// #480 PG-2c fix round 1, test only: the hook a person's resume of a pause not yet `released`
+    /// runs once between its read of the stage and its persist gate.
+    #[cfg(test)]
+    unquiet_resume_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2c fix round 1, test only: the refusals the next close leases of pauses'
+    /// hand-backs meet in the scheduler's place, one each, in order.
+    #[cfg(test)]
+    hand_back_close_refusals_for_test: Mutex<VecDeque<SchedulerError>>,
+    /// #480 PG-2c fix round 2, test only: the hook a `stand` pause's hand-back runs once just
+    /// before it asks whether it may close the session.
+    #[cfg(test)]
+    hand_back_question_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2c fix round 2, test only: the hook a person's resume runs once after it marked its
+    /// lift without a reconnect and before the lift.
+    #[cfg(test)]
+    resume_lifting_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2c fix round 2, test only: the hook a `stand` pause's request runs once when it
+    /// first finds its instance's admission guard taken.
+    #[cfg(test)]
+    pause_request_guard_taken_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2d fix round 1, test only: the hook an instance pause's request runs once when its
+    /// stages ended standing or kept at a shutdown, before it takes the persist gate to record it.
+    #[cfg(test)]
+    held_pause_record_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1 fix round 1, test only: the hook an autostart claim runs once just before it is
+    /// requested.
+    #[cfg(test)]
+    autostart_claim_request_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1 fix round 1, test only: the hook an automatic start's claim runs once after its
+    /// last status read, just before it asks the hold once more.
+    #[cfg(test)]
+    autostart_last_read_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1 fix round 2, test only: the hook an autostart claim runs once when it was
+    /// granted and holds its key, before its first check.
+    #[cfg(test)]
+    autostart_claim_granted_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-1 fix round 3, test only: the hook the watch's recognition runs once just before
+    /// its preparation takes the instance's admission guard.
+    #[cfg(test)]
+    recognition_admission_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// #480 PG-2b, test only: the hook a ladder's rung runs once just before its next holding
+    /// check before its application stop, its startup package run or (fix round 1) the settle
+    /// gate's rerun.
+    #[cfg(test)]
+    rung_step_check_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]
     contained_settlement_unrecorded_for_test: bool,
+    /// Workflow #485 START-1, test only: what this start's settlement of the direct runs of
+    /// earlier epochs read (`actingd contained_settlement`).
+    #[cfg(test)]
+    contained_settlement_reads_for_test: Mutex<contained_task::ContainedSettlementReads>,
     /// #405 IDLE-1P (review M-2), test only: see
     /// [`RuntimeHostConfig::with_idle_state_unkept_for_test`].
     #[cfg(test)]
@@ -6348,9 +8220,53 @@ struct HostShared {
     pause_lane_wait_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     worker_panic_for_test: AtomicBool,
+    // Workflow #490 ENTRY-A fix round 2, test only: while set, the queue refuses every ladder
+    // claim as a full queue does, and the refusals are counted.
+    #[cfg(test)]
+    refuse_ladder_claims_for_test: AtomicBool,
+    #[cfg(test)]
+    ladder_claims_refused_for_test: AtomicU64,
     // Workflow #387 D1c-G, test only: the next task frame's geometry reads a zero width.
     #[cfg(test)]
     frame_extent_fault_for_test: AtomicBool,
+    // Test only: how many action seeds runs ask for from now on before the one that counts as
+    // handed out already in its run (that one included); 0, none.
+    #[cfg(test)]
+    action_seed_reuse_for_test: AtomicU64,
+    // RUN-SCOPE (0.12.149), test only: the hook the next contained run of the instance named runs
+    // on its run object before its kernel's first request.
+    #[cfg(test)]
+    run_object_hook_for_test: Mutex<Option<(String, contained_task::RunObjectHookForTest)>>,
+    // RUN-SCOPE, test only: how many steps runs start from now on before the one that finds its
+    // step open already (that one included); 0, none.
+    #[cfg(test)]
+    step_reopen_for_test: AtomicU64,
+    // RUN-SCOPE, test only: the next `Finalizing` finds one step of its run still open.
+    #[cfg(test)]
+    finalizing_open_step_for_test: AtomicBool,
+    // RUN-SCOPE fix round 1 (U3), test only: the ledger refuses the next breach warning.
+    #[cfg(test)]
+    breach_warning_refusal_for_test: AtomicBool,
+    // REC-CONTENT (test 7), test only: the ledger's write of the next record of this type fails.
+    #[cfg(test)]
+    record_write_failure_for_test: Mutex<Option<EventType>>,
+    // REC-CONTENT (test 5), test only: the next planned route of a run's navigation names an empty
+    // page, which the ledger's content check refuses.
+    #[cfg(test)]
+    route_refusal_for_test: AtomicBool,
+    // REC-CONTENT (test 6), test only: the next linear failure detail a run records carries a
+    // control character (a value read back, which no constructor cleaned), which the ledger's
+    // content check refuses.
+    #[cfg(test)]
+    linear_detail_refusal_for_test: AtomicBool,
+    // REC-CONTENT (revision W2), test only: the fact store's synchronization after the next run's
+    // linear failure detail was written fails as a refusal of the content check would answer.
+    #[cfg(test)]
+    run_failure_detail_sync_failure_for_test: AtomicBool,
+    // RUN-SCOPE fix round 1 (U1), test only: while `Some`, each host package run keeps the two
+    // identifiers it issued for the test as it began and just before it executed.
+    #[cfg(test)]
+    held_package_windows_for_test: Mutex<Option<Vec<(ActionId, ActionId)>>>,
     // #411 A36c, test only: runs once between the writes of the next PP-OCR diagnostic stream
     // and its seal.
     #[cfg(test)]
@@ -6392,19 +8308,6 @@ struct HostShared {
     // a failure keeps its lease, as before the fix (`execute_contained_task_with_lease`).
     #[cfg(test)]
     direct_run_terminal_release_off_for_test: AtomicBool,
-    // Slice #324-r1: the admitted default resource package by instance alias (status only).
-    resource_packages: BTreeMap<String, actingcommand_contract::InstanceResourcePackage>,
-    // Workflow #437 MAPP-1b (`contracts/device-group.md`, "Derived, never stored"): the member →
-    // device key map of this start's configuration, as the scheduler keys its state (an instance it
-    // does not name is alone on its device), and the `device_group` each entry that names one
-    // names, by alias. Read only; the workers, the admission guards, the occupancy and the gates of
-    // a group read them (`device_group.rs`).
-    device_keys: BTreeMap<InstanceId, InstanceId>,
-    device_group_names: BTreeMap<String, String>,
-    // Workflow #453 S2 (`contracts/scheduling-pause.md`, "Pauses held at a first start"): the
-    // instance ids of the entries that declare `start_paused`; read once by the start
-    // (`start_pause.rs`).
-    start_paused: BTreeSet<InstanceId>,
     // Workflow #453 S2 fix 1: the entries of `start_paused` this start found held by a pause of
     // another reason, so their member is not applied yet; the release of that pause holds them
     // with `instance.added` instead (`start_pause.rs`). Memory only; empty without the member.
@@ -6413,14 +8316,17 @@ struct HostShared {
     // member of a device group of several whose switch failed, with the Runtime-clock (monotonic)
     // instant its switch cooldown ends. Memory only, never stored: a restart drops it.
     switch_cooldowns: Mutex<BTreeMap<InstanceId, u64>>,
+    // SWITCH-ALERT (`contracts/device-group.md`, "A switch that keeps failing"): each instance
+    // whose switches before a run keep failing, with its series (`switch.rs`). Memory only, never
+    // stored: a restart drops it. A leaf lock.
+    switch_failing: Mutex<BTreeMap<InstanceId, switch::SwitchFailing>>,
     // Workflow #437 ORD-1c (`contracts/device-group.md`, "The member in front"): the member the
     // host holds in front of each device of several, by device key, as the switch's own steps
     // left it (`switch.rs`, `HostShared::note_front`, its one writer). Memory only, never stored: a
     // start begins with none. A wrong entry is only a preference of the order within one device.
     device_fronts: Mutex<BTreeMap<InstanceId, InstanceId>>,
-    // Slice #316-B4: stuck-recovery settings by registered instance (absent = defaults) and the
-    // per-instance ladder window.
-    stuck_recovery: OnceLock<BTreeMap<InstanceId, actingcommand_contract::InstanceStuckRecovery>>,
+    // Slice #316-B4: the per-instance ladder window (each instance's stuck-recovery settings are
+    // in the instance table).
     recovery_ladders: Mutex<BTreeMap<InstanceId, recovery_ladder::RecoveryLadderWindow>>,
     // #411 A35-S5: the ladders whose busy hold waits, by instance, as the status shows them
     // (memory only). A leaf lock.
@@ -6428,6 +8334,30 @@ struct HostShared {
     // Workflow #403: the instances an unconfirmed close of their own resources fenced (memory
     // only; a restart prepares and self-checks every instance again). A leaf lock.
     resource_fences: Mutex<BTreeMap<InstanceId, resource_fence::ResourceFence>>,
+    // Workflow #489 AVAIL-1: the instances the backend self-check gate holds unavailable after a
+    // failed device self-check, with their probes, their attention and a recovery the ladder's
+    // cool-down held back (memory only; a restart starts it again at the gate's next decision).
+    // A leaf lock.
+    unavailable_instances: Mutex<BTreeMap<InstanceId, unavailable_probe::UnavailableInstance>>,
+    // Workflow #490 ENTRY-A: the instances a scheduled run's failure at its entry blocked, with
+    // a recovery the ladder's cool-down held back for them and the marks a run's settlement
+    // compares (memory only; a restart starts with no block). A leaf lock.
+    entry_blocks: Mutex<entry_blocks::EntryBlocks>,
+    // #479 PERSON fix round 1: the instances whose `health.application.person_required` names a
+    // page, with since when, kept beside the fact by its only writer (`record_person_required`,
+    // under the fact write gate) and loaded from the store at the start, so the gates that hold a
+    // waiting instance (the routine gate, the ladder's, the automatic start's) read it without the
+    // fact write gate. A leaf lock: nothing else is taken while it is held.
+    person_waits: Mutex<BTreeMap<InstanceId, u64>>,
+    // #503 PACE: the pairs (instance, catalog task) whose scheduled runs keep failing, with the
+    // scheduled runs that succeeded on each instance (memory only; a restart starts with none). A
+    // leaf lock.
+    failure_pairs: Mutex<crate::failure_pacing::FailurePairs>,
+    // MARK-LOUD (`contracts/resource-readings.md`, "A reading the run left unresolved"): per
+    // instance and package, the readings the last successful run that judged them did not read,
+    // with the problem each gave (memory only; a restart starts with none). A leaf lock: nothing
+    // else is taken while it is held, and no record is appended under it.
+    reading_misses: Mutex<reading_misses::ReadingMisses>,
     // ISO-2b (#419 R1): the instances whose device session died at a capture and has not
     // finished a capture since (memory only; `HostShared::session_died_again`). A leaf lock.
     session_deaths: Mutex<BTreeSet<InstanceId>>,
@@ -6452,6 +8382,11 @@ struct HostShared {
     // Workflow #386 SR-4a3: the active catalog's `maintenance` events the host's own entries read
     // their blackouts from (a leaf lock).
     blackout_silence: Mutex<blackout_silence::BlackoutSilence>,
+    // Workflow #503 FACT-R fix round 1 (`contracts/instance-fact-store.md`, "Expiry reclamations"):
+    // the facts the conditions of the active catalog read, which no reclamation takes; set at the
+    // start and by every catalog transition under `policy`, read by a publication that plans a
+    // reclamation under `fact_write_gate` (a leaf lock; empty without an active catalog).
+    catalog_read_facts: Mutex<Arc<crate::fact_store::CatalogReadFacts>>,
     // Workflow #387 D1c, test only: holds every instance back from performance release (§3.7),
     // the stand-in for performance control's suspension.
     #[cfg(test)]
@@ -6469,25 +8404,74 @@ struct HostShared {
     // before the slice.
     #[cfg(test)]
     mapp1d_off_for_test: AtomicBool,
+    // Workflow #437 G1, test only: the next read of whether a member's device is held for another
+    // member's unconfirmed close (`device_held_for`) fails as a poisoned lock does, a failure of
+    // the Runtime's own.
+    #[cfg(test)]
+    device_hold_failure_for_test: AtomicBool,
+    // Workflow #437 G1, test only: the members whose performance-control directive asks for
+    // suspension (`performance_control_withholds`), the stand-in for performance control's
+    // suspension of one member.
+    #[cfg(test)]
+    performance_suspended_for_test: Mutex<BTreeSet<InstanceId>>,
+    // Workflow #437 G1, test only: the members whose ladder claims start after performance
+    // release, as a ladder whose trigger item says `after_performance_release` does
+    // (`ladder_claim_awaits_release`).
+    #[cfg(test)]
+    ladder_after_release_for_test: Mutex<BTreeSet<InstanceId>>,
+    // Workflow #437 G1 fix rounds 1 and 2: the members of a device group of several whose start
+    // preparation the device's hold for another member's unconfirmed close refused, until a
+    // preparation of each is granted its key or lease (`queue_members_after_device_hold`, the
+    // lease sweep's step, queues that preparation on a self-check claim once the hold has ended,
+    // and the member's worker makes it). A leaf lock. Memory only: a restart prepares every
+    // member.
+    start_preparations_held: Mutex<BTreeMap<InstanceId, resource_close::HeldStartPreparation>>,
     // Workflow #458: the leases whose close at their expiry met the lapsed lease and fenced the
     // instance, until the lease's end closes the session (`close_expired_lease_session_guarded`).
-    // A leaf lock. Memory only: a restart opens no session it would owe.
-    expired_lease_closes: Mutex<BTreeSet<LeaseId>>,
-    // Workflows #456 and #458, test only: nothing of the two slices applies while set (a refused
-    // close at a lease's expiry or after a capture failure ends the Runtime), as before them.
+    // A leaf lock. Memory only: a restart opens no session it would owe. Workflow #475: by lease,
+    // the instances whose session it owes: its own, or another member of its device group whose
+    // session a switch closed under the key (`fence_expired_close_of`).
+    expired_lease_closes: Mutex<BTreeMap<LeaseId, BTreeSet<InstanceId>>>,
+    // Workflows #456, #458, #461 and #475, test only: nothing of the slices applies while set (a
+    // refused close at a lease's expiry, at a holder's own end, in a failed input's clean-up, under
+    // a held key or after a capture failure ends the Runtime), as before them.
     #[cfg(test)]
     close_isolates_off_for_test: AtomicBool,
     // Workflows #456 and #458, test only: while set, the record of a refused close that would
     // fence its instance cannot be appended (the ledger's failure, the Runtime's own).
     #[cfg(test)]
     refused_close_record_failure_for_test: AtomicBool,
+    // #503 GOAL-1, test only: while set, the record an `EditGoal` that sets a target composes does
+    // not read back (`HostShared::unreadable_edit_for_test`).
+    #[cfg(test)]
+    unreadable_goal_edit_for_test: AtomicBool,
+    // Workflow #455 RR3, test only: while set, what the needs computed from stored records read of
+    // each game root instead of the scheduler workbench's memory (`goal_record_roots`).
+    #[cfg(test)]
+    goal_record_roots_for_test: Mutex<Option<crate::goal_needs::RecordRoots>>,
+    // Workflow #475, test only: the hook the next close of an instance's resources that finds a
+    // session to close runs once, before it asks its write authority (`retire_instance_resources`).
+    #[cfg(test)]
+    resource_close_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Workflow #475 fix round 1, test only: how many failed runs' hand-overs of their key to their
+    // ladder withheld the key because the lease owed the close its lapsed lease refused
+    // (`hand_off_to_ladder`).
+    #[cfg(test)]
+    ladder_hand_offs_withheld_for_test: AtomicU64,
     // Workflow #437 MAPP-1d, test only: while set the resident monitor loop takes no probe, and a
     // test runs each round itself (`RuntimeHost::run_due_monitor_probe_for_test`).
     #[cfg(test)]
     monitor_loop_held_for_test: AtomicBool,
     // Workflow #384 D2-S4: by instance alias, the recognition maintenance package the start kept
-    // and the keys its marks write, read once at startup.
-    fact_refresh_bindings: BTreeMap<String, crate::fact_refresh::FactRefreshBinding>,
+    // and the keys its marks write, read at startup; #503 PLACE-R (register §1.569): read again by
+    // the scheduler workbench's check that finds the files of a game in use's packages changed
+    // (`HostShared::fact_refresh_bindings`). A leaf lock, held only to take the map or, by its two
+    // writers (that reread and, Workflow #513 B1-1b, an apply's insert of an added instance's
+    // binding), to change it within one hold.
+    fact_refresh_bindings: Mutex<Arc<crate::fact_refresh::FactRefreshBindings>>,
+    // Workflow #513 B1-1b, test only: the steps a test runs inside the two writers of that map.
+    #[cfg(test)]
+    fact_refresh_hooks_for_test: Mutex<standard_pack_schedule::FactRefreshHooksForTest>,
     // Workflow #384 D2-S4: L (D2 model §3.1), when this start finished loading the instance
     // facts.
     instance_facts_loaded_at_unix_ms: u64,
@@ -6537,6 +8521,10 @@ struct HostShared {
     // runtime budget end (`policy_run_budget_end_ms`) fails, taken once.
     #[cfg(test)]
     fail_policy_run_budget_end_once_for_test: AtomicBool,
+    // Workflow #463 U1b fix round 3, test only: the next read of a scheduled run's break-in with
+    // this problem fails (the content's measurement or the pair's break-in), taken once.
+    #[cfg(test)]
+    break_in_failure_for_test: Mutex<Option<crate::codes::BreakInProblem>>,
     // #385 P-k, test only: the pacing factor and extra rounds an instance's contained runs are
     // handed, by alias, in place of the shadow measurement's.
     #[cfg(test)]
@@ -6552,6 +8540,12 @@ struct HostShared {
     /// Test plan E-3 (EXEC-I3): the instant at which the clock read `clock_origin_monotonic_ms`.
     clock_origin_instant: Instant,
     fatal: FatalState,
+    /// #480 PG-2c (`contracts/scheduling-pause.md`, "Two modes"): the threads that carry the rest
+    /// of a standing pause's stages on after its request answered; each ends at `released`, at a
+    /// person's resume or at the shutdown, which joins them after the connections.
+    pause_carry_ons: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
+    /// #480 PG-2c: this host's own handle, given to those threads (weak, set once at the start).
+    own_handle: OnceLock<std::sync::Weak<HostShared>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -7126,6 +9120,25 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }
+        // Workflow #489 AVAIL-1: an instance its device self-check made unavailable queues its
+        // probe when one is due and its key is free (a recovery its ladder's cool-down held back
+        // at the cool-down's end), and is brought to a person's attention once it lasted.
+        if let Err(error) = shared.probe_unavailable_instances() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // Workflow #490 ENTRY-A: an entry-blocked instance's recovery its ladder's cool-down held
+        // back is taken up when the cool-down ends.
+        if let Err(error) = shared.take_up_entry_recoveries() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // SWITCH-ALERT (0.12.147): an instance whose switches before a run keep failing is brought
+        // to a person's attention once its series lasted.
+        if let Err(error) = shared.tell_failing_switches() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
         // Workflow #386 SR-4a3: the blackouts of every instance as the tick starts: direction ①
         // counts nothing made inside one, and the ladder claims that wait for a covered instance
         // are dropped before the sweep's pump could grant them.
@@ -7143,13 +9156,23 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }
-        if let Err(error) = shared.expire_agent_sessions() {
+        // Workflow #437 G1 fix rounds 1 and 2: a member whose start preparation the device's hold
+        // for another member's unconfirmed close refused has that preparation queued on a
+        // self-check claim once the hold has ended, on a free device; its worker makes it, so the
+        // sweep waits for no device step.
+        if let Err(error) = shared.queue_members_after_device_hold() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }
         // #411 A67-R: a capture frame store's budget that entered the floor since the last tick
         // (at an open or a frame's refresh) is recorded once.
         if let Err(error) = shared.record_frame_store_floor_entries() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // FOREIGN-WRITE fix round 1: the vendor output's warnings the device layer gave since the
+        // last tick are recorded once each.
+        if let Err(error) = shared.record_vendor_output_warnings() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }
@@ -7284,15 +9307,15 @@ type ValueRecordsForTest = BTreeMap<String, crate::policy_control::PolicyValueRe
 /// a start without the marker, the value records the index does not name yet, then the marker
 /// with the seeding's report (`ledger_tagged_state_seeded`, the keys seeded). The decision
 /// memory's records were written by the start's reconciliation, which found none recorded; any
-/// left are written here. The monitor registry's and the live wake obligations' are written
-/// here. Later starts load and never replay. A root's first start (`earlier_start` false: the
-/// ledger holds no `runtime.started` or `runtime.takeover` before it) has no earlier epoch to
-/// seed and writes no marker; the root's next start seeds what that epoch recorded.
+/// left are written here. The monitor registry's are written here (Workflow #513 A3 retired the
+/// agent dispatcher, whose live wake obligations were seeded here too). Later starts load and
+/// never replay. A root's first start (`earlier_start` false: the ledger holds no
+/// `runtime.started` or `runtime.takeover` before it) has no earlier epoch to seed and writes no
+/// marker; the root's next start seeds what that epoch recorded.
 fn seed_tagged_state(
     shared: &HostShared,
     policy: &mut PolicyHost,
     monitor_registry: &mut MonitorRegistry,
-    agent_dispatcher: &AgentDispatcherState,
     earlier_start: bool,
 ) -> RuntimeHostResult<()> {
     shared.record_policy_values(policy)?;
@@ -7301,40 +9324,8 @@ fn seed_tagged_state(
         .latest_sequence()
         .map_err(|_| ledger_error(HostLocation::RecoverPolicyControl))?;
     policy.mark_values_seeded(through)?;
-    let mut seeded = policy.recorded_value_count();
-    seeded += monitor_registry.seed(&shared.ledger, &shared.events)?;
-    let named = crate::tagged_state::index_records(
-        &shared.ledger,
-        actingcommand_ledger::LedgerIndexRole::State,
-        &[crate::agent_dispatcher::WAKE_KEY_PREFIX],
-    )?
-    .records
-    .into_iter()
-    .map(|record| record.key)
-    .collect::<BTreeSet<_>>();
-    for wake in agent_dispatcher.live_wakes() {
-        let key = format!(
-            "{}{}",
-            crate::agent_dispatcher::WAKE_KEY_PREFIX,
-            crate::failure_identity::identifier_text(&wake.data().wake_id())
-        );
-        if named.contains(&key) {
-            continue;
-        }
-        let draft = shared.events.draft(
-            EventSeverity::Info,
-            EventSource::Scheduler,
-            OriginModule::AgentDispatcher,
-            EventActor::Runtime,
-            shared.events.system_links()?,
-            AgentPayloadDraft::wake_obligation_recorded(wake.data().clone(), AuditInput::new()),
-        )?;
-        shared
-            .ledger
-            .append(shared.events.sanitize(draft)?)
-            .map_err(|_| ledger_error(HostLocation::AppendAgentWake))?;
-        seeded += 1;
-    }
+    let seeded =
+        policy.recorded_value_count() + monitor_registry.seed(&shared.ledger, &shared.events)?;
     if !earlier_start {
         return Ok(());
     }

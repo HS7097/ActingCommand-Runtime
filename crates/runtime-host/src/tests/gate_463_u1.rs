@@ -991,3 +991,359 @@ fn u1_the_new_code_admits_one_ladder_by_its_class_and_the_paused_pair_is_not_dis
     );
     host.close().expect("close runtime host");
 }
+
+// REC-CONTENT (the coordinator's ruling of 12-10, C6, test 6): the direct run of
+// `u1_a_direct_run_names_the_pinned_frame_and_pauses_nothing`, its linear failure's detail ending
+// with a control character (`RuntimeHost::refuse_next_linear_detail_for_test`). The run's terminal
+// is written before the detail's record, which the ledger's content check refuses
+// (`invalid_lifecycle_native_detail`): the record is dropped, and the run keeps its failure and
+// its terminal. The receipt is Failed with the run's own code, not fatal; its one `task.failed`
+// carries it; no `runtime.failed` of the run's failure is in the ledger; the Runtime is not
+// latched; one breach warning tells the refusal (its `failure_code` the check's code, its
+// operation the lifecycle record's append), in the ledger and in the daemon's log.
+#[test]
+fn rec_content_6_a_linear_detail_the_content_check_refuses_is_dropped() {
+    const DETAIL_REFUSED: &str = "invalid_lifecycle_native_detail";
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("u1-open");
+    write_package(&package, 10);
+    let state = device(AfterTap::Unrecorded);
+    // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some((2, 1));
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock)
+            .with_procedure_manifest(manifest_at(&package))
+            .with_daemon_reporter(log.clone()),
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("runtime host");
+    host.refuse_next_linear_detail_for_test()
+        .expect("taint the next linear failure detail");
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &ids,
+        RuntimeOperation::run_contained_task(
+            POLICY_INSTANCE_ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+                .expect("task request"),
+        ),
+    );
+    let receipt = host
+        .process_request_for_test(&run, ConnectionId::new(466).expect("connection"))
+        .expect("run receipt");
+
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), UNRECORDED_SCREEN);
+    assert!(
+        !receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    let events = all_events(&host);
+    let terminals = events
+        .iter()
+        .filter(|event| event.event_type() == EventType::TaskFailed)
+        .filter_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                TaskSemanticFact::TerminalCommitted {
+                    outcome: Some(outcome),
+                    ..
+                } => Some(outcome.code().as_str().to_owned()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(terminals, [UNRECORDED_SCREEN]);
+    let failed = events
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Runtime(actingcommand_contract::RuntimePayload::Failed(record)) => {
+                Some(record.outcome().clone())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        failed
+            .iter()
+            .all(|outcome| outcome.code().as_str() != UNRECORDED_SCREEN),
+        "the refused detail's record is not in the ledger: {failed:?}"
+    );
+    let warnings = super::gate_run_scope::recorded_breaches(&host);
+    let [(_, warning)] = warnings.as_slice() else {
+        panic!("one breach warning: {warnings:?}")
+    };
+    assert_eq!(
+        (warning.value("failure_code"), warning.value("operation")),
+        (
+            Some(&json!(DETAIL_REFUSED)),
+            Some(&json!("append_runtime_lifecycle_failure"))
+        )
+    );
+    assert_eq!(log.breaches().len(), 1);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
+}
+
+// REC-CONTENT fix round 1 (the coordinator's revision of 12-10): `start`, the host's daemon log
+// `log`.
+fn start_with_log(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    package: &Path,
+    state: &Arc<FakeState>,
+    log: &Arc<super::gate_run_scope::DaemonLog>,
+) -> RuntimeHost {
+    RuntimeHost::start(
+        config(root)
+            .with_runtime_clock(clock.clone())
+            .with_procedure_manifest(manifest_at(package))
+            .with_daemon_reporter(log.clone()),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host")
+}
+
+// REC-CONTENT fix round 1: the code of every `runtime.failed` record in the ledger, in order.
+fn runtime_failed_codes(host: &RuntimeHost) -> Vec<String> {
+    all_events(host)
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Runtime(actingcommand_contract::RuntimePayload::Failed(record)) => {
+                Some(record.outcome().code().as_str().to_owned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// REC-CONTENT fix round 1 (the coordinator's revision of 12-10, W1): test 6 on a scheduled run.
+// The fixture task's scheduled run under `on_failure` `continue` with no retry; the tap is
+// swallowed, so the run fails `page_confirmation_failed` with its linear detail, which ends with a
+// control character (`RuntimeHost::refuse_next_linear_detail_for_test`). The detail's record,
+// written after the run's terminal, is refused (`invalid_lifecycle_native_detail`) and dropped,
+// and the failure goes on without that detail, marked recorded by its terminal, so the scheduled
+// run's own failure record does not meet the text again. The run returns its own failure, not
+// fatal; its settlement is made with that code, disposition `continue`; no `runtime.failed` of the
+// run's failure is in the ledger; the Runtime is not latched; one breach warning tells the
+// refusal, in the ledger and the daemon's log.
+#[test]
+fn rec_content_6_a_scheduled_run_whose_linear_detail_is_refused_settles_alone() {
+    const DETAIL_REFUSED: &str = "invalid_lifecycle_native_detail";
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("u1-open");
+    write_package(&package, 10);
+    let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let state = device(AfterTap::OwnPage);
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = start_with_log(&root, &clock, &package, &state, &log);
+    host.activate_policy_catalog(&sources(Some(continue_without_retry()), false))
+        .expect("activate policy catalog");
+    host.refuse_next_linear_detail_for_test()
+        .expect("taint the next linear failure detail");
+
+    let (context, error) = failed_scheduled_run(&host, &clock, &request, POLICY_NOW_UNIX_MS, 7);
+
+    assert_eq!(error.code(), CONFIRMATION_FAILED);
+    assert_eq!(state.input_count.load(Ordering::Acquire), 2);
+    let failure = recorded_failure(&host, context.run_id());
+    assert_eq!(failure.outcome.code().as_str(), CONFIRMATION_FAILED);
+    assert_eq!(failure.disposition, PolicyFailureDisposition::Continue);
+    let failed = runtime_failed_codes(&host);
+    assert!(
+        failed.iter().all(|code| code != CONFIRMATION_FAILED),
+        "neither the refused detail's record nor a record of the failure again: {failed:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let warnings = super::gate_run_scope::recorded_breaches(&host);
+    let [(_, warning)] = warnings.as_slice() else {
+        panic!("one breach warning: {warnings:?}")
+    };
+    assert_eq!(
+        (warning.value("failure_code"), warning.value("operation")),
+        (
+            Some(&json!(DETAIL_REFUSED)),
+            Some(&json!("append_runtime_lifecycle_failure"))
+        )
+    );
+    assert_eq!(log.breaches().len(), 1);
+    host.close().expect("close runtime host");
+}
+
+// REC-CONTENT fix round 1 (the coordinator's revision of 12-10, W2): the direct run of
+// `rec_content_6_a_linear_detail_the_content_check_refuses_is_dropped`, its detail untouched, so
+// its record passes the content check and is written; then the fact store's synchronization after
+// that write fails with the content check's own code and operation
+// (`invalid_lifecycle_native_detail` at `sanitize_runtime_event`, fatal;
+// `RuntimeHost::fail_next_run_failure_detail_sync_for_test`), as a refusal of an invalidation it
+// drafts would. A failure after the record's write is the Runtime's, never a refused detail,
+// whatever its code: the receipt is Failed and fatal, the Runtime latched with that failure, the
+// detail's record is in the ledger, and no breach is told.
+#[test]
+fn rec_content_6_a_failure_after_the_linear_detail_is_written_stops_the_runtime() {
+    const SYNC_REFUSED: &str = "invalid_lifecycle_native_detail";
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("u1-open");
+    write_package(&package, 10);
+    let state = device(AfterTap::Unrecorded);
+    // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some((2, 1));
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock)
+            .with_procedure_manifest(manifest_at(&package))
+            .with_daemon_reporter(log.clone()),
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("runtime host");
+    host.fail_next_run_failure_detail_sync_for_test()
+        .expect("fail the synchronization after the next linear failure detail");
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &ids,
+        RuntimeOperation::run_contained_task(
+            POLICY_INSTANCE_ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+                .expect("task request"),
+        ),
+    );
+    let receipt = host
+        .process_request_for_test(&run, ConnectionId::new(467).expect("connection"))
+        .expect("run receipt");
+
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert!(
+        receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    let latched = host
+        .fatal_error()
+        .expect("runtime health")
+        .expect("the whole Runtime ended");
+    assert_eq!(
+        (latched.code(), latched.operation()),
+        (SYNC_REFUSED, "sanitize_runtime_event")
+    );
+    let failed = runtime_failed_codes(&host);
+    assert!(
+        failed.iter().any(|code| code == UNRECORDED_SCREEN),
+        "the detail's record was written: {failed:?}"
+    );
+    assert!(
+        super::gate_run_scope::recorded_breaches(&host).is_empty(),
+        "no breach"
+    );
+    assert!(log.breaches().is_empty(), "no breach");
+    assert!(host.close().is_err(), "the Runtime stopped");
+}
+
+// REC-CONTENT fix round 1 (the coordinator's revision of 12-10, W6; the ruling's C1): test 1 on a
+// scheduled run. On the run object of the fixture task's scheduled run (`on_failure` `continue`
+// with no retry), before its kernel, a frame is captured and a recognition started on it with no
+// candidate page, which the ledger's content check refuses (`invalid_task_candidate_pages`): the
+// run's breach, poisoning nothing. The run fails alone with that code, not fatal, before its tap;
+// its settlement records the code, disposition `continue`; the Runtime is not latched; one breach
+// warning, in the ledger and the daemon's log. The fixture task's trigger is an hourly clock, so at
+// its next occurrence (no earlier than the dispatch's next eligible time) the same task is
+// dispatched on the instance again, its pair not paused.
+#[test]
+fn rec_content_1_a_scheduled_run_whose_recognition_start_is_refused_settles_and_runs_again() {
+    const CANDIDATE_PAGES_REFUSED: &str = "invalid_task_candidate_pages";
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("u1-open");
+    write_package(&package, 10);
+    let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let state = device(AfterTap::Reached);
+    let log = Arc::new(super::gate_run_scope::DaemonLog::default());
+    let host = start_with_log(&root, &clock, &package, &state, &log);
+    host.activate_policy_catalog(&sources(Some(continue_without_retry()), false))
+        .expect("activate policy catalog");
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&answers);
+    host.before_run_kernel_for_test(POLICY_INSTANCE_ALIAS, move |run| {
+        *kept.lock().expect("the answers") = vec![
+            run.capture(),
+            run.record(
+                actingcommand_execution_kernel::ContainedTaskTrace::RecognitionStarted {
+                    candidate_pages: Vec::new(),
+                    width: 2,
+                    height: 1,
+                },
+            ),
+        ];
+    })
+    .expect("the run object hook");
+
+    let (context, error) = failed_scheduled_run(&host, &clock, &request, POLICY_NOW_UNIX_MS, 7);
+
+    let answers = answers.lock().expect("the answers").clone();
+    let [captured, refused] = answers.as_slice() else {
+        panic!("two answers: {answers:?}")
+    };
+    assert!(captured.is_ok(), "{captured:?}");
+    let refused = refused.clone().expect_err("the refused record");
+    assert_eq!(
+        (
+            refused.code.as_str(),
+            refused.poison_runtime,
+            refused.breach
+        ),
+        (CANDIDATE_PAGES_REFUSED, false, true),
+        "{refused:?}"
+    );
+    assert_eq!(error.code(), CANDIDATE_PAGES_REFUSED);
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "no tap");
+    let failure = recorded_failure(&host, context.run_id());
+    assert_eq!(failure.outcome.code().as_str(), CANDIDATE_PAGES_REFUSED);
+    assert_eq!(failure.disposition, PolicyFailureDisposition::Continue);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let warnings = super::gate_run_scope::recorded_breaches(&host);
+    let [(_, warning)] = warnings.as_slice() else {
+        panic!("one breach warning: {warnings:?}")
+    };
+    assert_eq!(
+        warning.value("failure_code"),
+        Some(&json!(CANDIDATE_PAGES_REFUSED))
+    );
+    assert_eq!(log.breaches().len(), 1);
+
+    let due = evaluate(
+        &host,
+        &clock,
+        NEXT_OCCURRENCE_UNIX_MS.max(context.admission().activity.next_eligible_unix_ms),
+        31,
+    );
+    assert!(!due.paused, "nothing pauses the pair");
+    assert_eq!(due.dispatched, [TASK]);
+    host.close().expect("close runtime host");
+}

@@ -14,70 +14,69 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1764
-locations are not in it, and 9 of the header's 39 owners have no fragment file and so no file here.
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1790
+locations are not in it, and 10 of the header's 39 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 3861 |
-| retired | 99 |
-| all | 3960 |
+| active | 4021 |
+| retired | 149 |
+| all | 4170 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
-| success | 120 |
-| info | 212 |
-| warning | 152 |
-| error | 3360 |
-| fatal | 17 |
+| success | 119 |
+| info | 263 |
+| warning | 227 |
+| error | 3397 |
+| fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 716 |
+| `common_causes` and `handling` both written | 983 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 3141 |
-| `settled` | 153 |
-| `pending` | 3708 |
-| all active codes | 3861 |
+| neither written (`TBD` or empty) | 3034 |
+| `settled` | 152 |
+| `pending` | 3869 |
+| all active codes | 4021 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingcommand-entry](actingcommand-entry.md) | 10 | 10 | 10 | 0 |
-| [actingctl](actingctl.md) | 204 | 191 | 39 | 7 |
-| [actingd](actingd.md) | 155 | 153 | 98 | 85 |
-| [actinglab](actinglab.md) | 43 | 42 | 42 | 0 |
-| [actinglab-mcp](actinglab-mcp.md) | 3 | 2 | 2 | 0 |
+| [actingctl](actingctl.md) | 210 | 197 | 42 | 7 |
+| [actingd](actingd.md) | 157 | 151 | 97 | 84 |
+| [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
+| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
-| [artifact-store](artifact-store.md) | 77 | 77 | 2 | 0 |
-| [contract](contract.md) | 918 | 894 | 152 | 32 |
-| [device](device.md) | 33 | 33 | 27 | 23 |
-| [display-adapter](display-adapter.md) | 2 | 2 | 0 | 0 |
-| [execution-kernel](execution-kernel.md) | 204 | 201 | 30 | 0 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
+| [contract](contract.md) | 934 | 903 | 169 | 32 |
+| [device](device.md) | 39 | 39 | 33 | 23 |
+| [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
+| [execution-kernel](execution-kernel.md) | 218 | 215 | 45 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 0 | 0 |
-| [lab](lab.md) | 12 | 12 | 10 | 0 |
+| [lab](lab.md) | 36 | 36 | 34 | 0 |
 | [ledger](ledger.md) | 293 | 292 | 26 | 0 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 0 | 0 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 0 |
-| [pack-containment](pack-containment.md) | 40 | 40 | 0 | 0 |
+| [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 0 |
-| [policy](policy.md) | 119 | 117 | 56 | 0 |
+| [policy](policy.md) | 135 | 132 | 72 | 0 |
 | [recognition](recognition.md) | 6 | 6 | 0 | 0 |
 | [recognition-pack](recognition-pack.md) | 22 | 22 | 0 | 0 |
-| [resource-tooling](resource-tooling.md) | 87 | 87 | 11 | 0 |
-| [runtime-client](runtime-client.md) | 211 | 209 | 5 | 0 |
+| [resource-tooling](resource-tooling.md) | 116 | 114 | 38 | 0 |
+| [runtime-client](runtime-client.md) | 211 | 208 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1157 | 1110 | 187 | 6 |
+| [runtime-host](runtime-host.md) | 1256 | 1174 | 348 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 3960 | 3861 | 716 | 153 |
+| all | 4170 | 4021 | 983 | 152 |

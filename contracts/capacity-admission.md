@@ -200,7 +200,7 @@ material candidate refreshes the budget and includes both live charges alongside
 resident bytes, verified-read material and the publication buffer. Encoding checks
 that same live set with its codec workspace before allocating it. The original
 charge is released only when the synchronous material operation returns.
-RGB8/RGBA8 Fast/NoFilter
+RGB8/RGBA8 Fast/Up
 encoding reserves the locked codec's rows and both compression outputs, including
 allocation overlap, and writes to a fixed output slice. Supplied original PNGs
 are borrowed. No batch of encoded frames is assembled. Completed encoding releases

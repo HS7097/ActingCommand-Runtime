@@ -27,12 +27,58 @@ impl HostShared {
         })
     }
 
+    /// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 8 of 12-05;
+    /// `contracts/device-binding.md`, "The black picture"): the opens `error`, a run's failed
+    /// capture, carries. A capture that saw no picture (a picture its backend refused as no frame,
+    /// nothing unconfirmed: `ExecutionKernelError::frame_refused_holding_nothing`) says nothing of
+    /// its backend: its opens are recorded as every open is (`backend.open_observed`), but none
+    /// becomes its instance's self-check facts or its `device.self_check` hint, and its policy
+    /// availability is left as it was. Every other failure's opens are recorded as before
+    /// ([`Self::append_backend_open_failure_observations`]).
+    pub(super) fn append_run_capture_failure_observations(
+        &self,
+        error: &ExecutionKernelError,
+        links: EventLinksDraft,
+        source: EventSource,
+        module: OriginModule,
+    ) -> RuntimeHostResult<()> {
+        if !error.frame_refused_holding_nothing() {
+            return self.append_backend_open_failure_observations(error, links, source, module);
+        }
+        self.append_backend_open_records(
+            error.failure_context().backend_open_observations(),
+            links,
+            source,
+            module,
+            false,
+        )
+        .map_err(|writer| {
+            writer.with_complete_failure(
+                crate::error::RuntimeFailureRelation::DiagnosticArchive,
+                RuntimeHostError::execution(HostLocation::BackendOpenSource, error),
+            )
+        })
+    }
+
     pub(super) fn append_backend_open_observations(
         &self,
         observations: &[BackendOpenObservation],
         links: EventLinksDraft,
         source: EventSource,
         module: OriginModule,
+    ) -> RuntimeHostResult<()> {
+        self.append_backend_open_records(observations, links, source, module, true)
+    }
+
+    /// The records of `observations`; with `self_check`, each recorded open then becomes its
+    /// instance's self-check facts as well.
+    fn append_backend_open_records(
+        &self,
+        observations: &[BackendOpenObservation],
+        links: EventLinksDraft,
+        source: EventSource,
+        module: OriginModule,
+        self_check: bool,
     ) -> RuntimeHostResult<()> {
         if observations.is_empty() {
             return Ok(());
@@ -85,7 +131,7 @@ impl HostShared {
         for event in persisted {
             self.observe_pipeline_event(&event)?;
         }
-        if recorded.is_empty() {
+        if recorded.is_empty() || !self_check {
             return Ok(());
         }
         // Workflow #317 sc1: every recorded open becomes its instance's self-check facts and,

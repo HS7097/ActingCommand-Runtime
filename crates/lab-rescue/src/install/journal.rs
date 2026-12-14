@@ -13,15 +13,14 @@ use crate::codes::{ActingctlCode, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{Detail, Outcome, OutcomeEnvelope};
 use actingcommand_lab_ops::initiator::Initiator;
 // Workflow #434 LAB-4: the operation id's form (`op-<unix_ms>`) moved to `crates/watchdog` with
-// `current.json`, which watchdog row 7a″ reads; `operation_ms` is named here as before.
-use actingcommand_watchdog::install_state::OPERATION_PREFIX;
+// `current.json`, which watchdog row 7a″ reads; `operation_ms` is named here as before. C3 fix
+// round 1 (M1): so did the journal's schema, which row 7a″ reads for an unfinished placement.
 pub(crate) use actingcommand_watchdog::install_state::operation_ms;
+use actingcommand_watchdog::install_state::{OPERATION_PREFIX, OPERATION_SCHEMA};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-
-pub(crate) const OPERATION_SCHEMA: &str = "actingcommand.install-operation.v1";
 
 /// The kind of a journalled step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +61,13 @@ pub(crate) enum StepKind {
     // person gave to `.part`, a file in its place kept as `.old-<ms>`, the part renamed in, each
     // checked against the manifest's pin.
     VisionFile,
+    // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
+    // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
+    ApplyChange,
+    // #503 INST-KEEP: the last step of an update that succeeded, journalled when it is reached:
+    // the kept builds and the renamed program files beyond their limits removed, the listing of
+    // kept builds aligned with their folders (`super::keep`).
+    Prune,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +124,22 @@ pub(crate) struct UndoRecord {
     /// the Lab's rescue module did; absent for `actingctl install undo`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) initiator: Option<Initiator>,
+    /// Workflow #463 S3-18: of the undo of a `pack_place` operation, the packages it makes enter
+    /// and leave scheduling, as computed before its first step; absent for the undo of any other
+    /// kind, and in a record an earlier build wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) schedule_changes: Option<UndoSchedule>,
+}
+
+/// Workflow #463 S3-18: what the undo of a `pack_place` operation makes enter and leave its game's
+/// scheduling (`crate::install::place::undone`): the sorted package ids it lets enter (or take a
+/// role again), `enters`, and those that leave, `leaves`; both `None` (`null`) when the game root
+/// as the undo leaves it could not be read, so that neither is known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UndoSchedule {
+    pub(crate) enters: Option<Vec<String>>,
+    pub(crate) leaves: Option<Vec<String>>,
 }
 
 /// Workflow #421 INST-2 (#421 deploy design §4, decision 74 A): the automatic rollback of a
@@ -405,6 +427,16 @@ impl<'h> Operation<'h> {
         step.evidence = Some(evidence);
     }
 
+    /// Workflow #479 INST-H: records step `n` started again with `evidence`: a swap of a
+    /// `config_replace` put back as it was before the operation once the swap after it failed,
+    /// which `resume` swaps again and `undo` sets the part of aside.
+    pub(crate) fn started_again(&mut self, n: usize, evidence: Value) -> Result<(), Outcome> {
+        let step = &mut self.journal.steps[n - 1];
+        step.state = StepState::Started;
+        step.evidence = Some(evidence);
+        self.write()
+    }
+
     /// Records step `n` undone (its part abandoned, its change reversed) with its evidence.
     pub(crate) fn undone(&mut self, n: usize, evidence: Option<Value>) -> Result<(), Outcome> {
         let step = &mut self.journal.steps[n - 1];
@@ -524,6 +556,16 @@ impl<'h> Operation<'h> {
     /// `initiator` when the rescue module undoes it (Workflow #434 LAB-3). The undo's own
     /// milliseconds name what it moves aside.
     pub(crate) fn begin_undo(&mut self, initiator: Option<Initiator>) -> Result<u64, Outcome> {
+        self.begin_undo_with(initiator, None)
+    }
+
+    /// Workflow #463 S3-18: [`Self::begin_undo`], the record it writes carrying `schedule_changes`
+    /// (the undo of a `pack_place` operation). An undo already under way keeps the record it has.
+    pub(crate) fn begin_undo_with(
+        &mut self,
+        initiator: Option<Initiator>,
+        schedule_changes: Option<UndoSchedule>,
+    ) -> Result<u64, Outcome> {
         if let Some(undo) = &self.journal.undo {
             return Ok(undo.started_at_unix_ms);
         }
@@ -550,6 +592,7 @@ impl<'h> Operation<'h> {
             started_at_unix_ms: now,
             finished_at_unix_ms: None,
             initiator,
+            schedule_changes,
         });
         self.write()?;
         Ok(now)

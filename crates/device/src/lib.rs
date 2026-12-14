@@ -22,6 +22,22 @@ mod tests {
     // EMU-BIND A and C (0.12.28): a Start's failed `info` read is no observation yet, and a
     // failure carries the failing read's own text.
     mod gate_emu_bind;
+    // Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake
+    // desktop system.
+    mod gate_511_hostdesk1;
+    // Workflow #511 HOSTDESK-2 (0.12.114): each desktop's emulators and the Runtime's own desktop
+    // in the read, the two danger states and the mismatch with the setting.
+    mod gate_511_hostdesk2;
+    // Workflow #511 HOSTDESK-3 (0.12.115): the placement of a host program on its desktop through
+    // a fake desktop system that changes as the placement acts.
+    mod gate_511_hostdesk3;
+    // Workflow #511 HOSTDESK-4 (0.12.116): a host program started by plain paths, a placement on
+    // the default desktop that starts nothing, and the rule of the withdrawal (fix round 2).
+    mod gate_511_hostdesk4;
+    // Workflow #511 HOSTDESK-HELD: a placement held only by a busy process waits for it until a
+    // third of its bound (fix round 1), and acts after such a wait on two quiet listings; an
+    // emulator holds it at once; within the spacing it does not wait.
+    mod gate_511_hostdesk_held;
 }
 
 pub mod adb;
@@ -29,6 +45,9 @@ mod adb_bounds_diagnostic;
 mod backend_open;
 pub mod capture;
 pub mod codes;
+// Workflow #511 HOSTDESK-1: the window station's desktops, read only; HOSTDESK-3: and the
+// placement of a host program on one of them.
+mod desktop;
 mod device_serial;
 mod device_state;
 pub mod discovery;
@@ -40,6 +59,7 @@ mod link_watch;
 pub mod maatouch;
 pub mod minitouch;
 mod mumu;
+mod mumu_host;
 pub mod mumu_manager;
 mod nemu_diagnostic;
 pub mod replay;
@@ -51,7 +71,21 @@ pub use adb::*;
 pub use adb_bounds_diagnostic::*;
 pub use backend_open::*;
 pub use capture::*;
-pub use codes::{DeviceLocation, NemuResolutionReason, StreamCaptureCode};
+pub use codes::{
+    AcibApplicationStage, AcibProblem, AcibStage, DeviceLocation, IosApplicationProblem,
+    IosCaptureProblem, IosFrontMismatch, IosFrontProblem, IosInputProblem, NemuResolutionReason,
+    StreamCaptureCode,
+};
+pub use desktop::{
+    DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,
+    HostPlacementReport, HostPlacementRequest, HostProgram, HostProgramProcesses, HostProgramRoles,
+    HostWithdrawal, INTERACTIVE_WINDOW_STATION, InstanceProcess, InstanceProcessEnd,
+    InstanceProcessProblem, InstanceProcessRead, InstanceProcessRoles, PlacementHazard, ProcessEnd,
+    ProcessSnapshotEntry, ProcessStart, StartError, StartedProcess, SystemDesktop,
+    end_instance_process, landing_desktop, place_host_program, placement_hazard,
+    placement_mismatch, read_host_placement, read_instance_processes, target_desktop,
+    withdraw_host_program, withdrawal_desktop,
+};
 pub use device_serial::{DeviceSerial, handset_label};
 pub use device_state::*;
 pub use discovery::*;
@@ -62,7 +96,13 @@ pub use input::*;
 pub use link_watch::*;
 pub use maatouch::*;
 pub use minitouch::*;
-pub use mumu::MumuInstallSource;
+pub use mumu::{
+    MumuInstallSource, MumuInstanceImages, mumu_installation_root, mumu_instance_images,
+};
+pub use mumu_host::{
+    end_mumu_instance_process, place_mumu_host, read_mumu_host_placement,
+    read_mumu_instance_processes, withdraw_mumu_host,
+};
 pub use mumu_manager::{
     BoundedMumuManagerReads, DeviceProcessPresence, DiscoveredMumuInstance, EmulatorControlFailure,
     EmulatorControlOutcome, EmulatorControlResult, InstanceState, MAX_MUMU_INSTANCE_NAME_BYTES,
@@ -74,10 +114,13 @@ pub use mumu_manager::{
     ResolvedMumuManager, SystemMumuManagerReads, application_state_read_problem, control_instance,
     discover_mumu_installation, discover_mumu_instances, mumu_capability_profile, mumu_state_wait,
     parse_application_state, query_instances, query_version, read_application_state,
-    read_instance_state, resolve_mumu_manager,
+    read_instance_state, resolve_mumu_manager, resolve_mumu_manager_with,
 };
 pub use nemu_diagnostic::*;
 pub use replay::*;
 pub use touch::*;
-pub use vendor_stdio::vendor_stdio_session_diagnostic;
+pub use vendor_stdio::{
+    VendorOutputStart, open_vendor_output_sink, take_vendor_output_warnings,
+    vendor_stdio_session_diagnostic,
+};
 pub use vendor_stdio_facts::*;

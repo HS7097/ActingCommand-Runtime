@@ -75,7 +75,11 @@
 //! after the blackout, and direction ① counts no record made inside one. A person's self-check
 //! still runs; a ladder its failure would raise is dropped.
 
-use super::contained_task::{BusyEnd, ConfiguredReturnHome, FailedTaskTerminal, PackageIdentity};
+use super::contained_task::{
+    BusyEnd, ConfiguredReturnHome, FailedTaskTerminal, PackageIdentity, RunEntry,
+};
+use super::emulator_autostart::RungGate;
+use super::entry_blocks::EntryClimb;
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::{ClaimGrantSlot, HostClaim, HostClaimAdmission};
 use super::resource_fence::manual_claim;
@@ -83,8 +87,11 @@ use super::runtime_config::ladder_profile;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
 use crate::codes::ApplicationUpdateCode;
+use crate::codes::EntryRecoveryEnd;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
+use crate::codes::MaintenanceCode;
+use crate::codes::PersonRequiredCode;
 use crate::error::spelled;
 use crate::failure_identity::identifier_text;
 use actingcommand_contract::codes::SharedCode;
@@ -357,6 +364,14 @@ pub(super) struct PendingRecoveryLadder {
     /// Workflow #390 DRILL-1: a person's drill, and what it may do; `None` for a ladder a
     /// trigger started. A drill's own records are tagged `drill`.
     drill: Option<RecoveryDrillMode>,
+    /// Workflow #490 ENTRY-A fix round 1: its trigger is a scheduled run's failed lease end, whose
+    /// settlement takes a recovery held back for it (a direct run's, and every other trigger's,
+    /// is no such run).
+    scheduled_run: bool,
+    /// Workflow #490 ENTRY-A fix round 4 (ruling 4): a ladder of its instance's stretch of entry
+    /// blocks ran the rung that restarts the emulator already, so this climb skips that rung
+    /// (`recovery_rung_skipped_emulator_restarted_in_stretch`).
+    skip_emulator: bool,
 }
 
 impl PendingRecoveryLadder {
@@ -368,6 +383,74 @@ impl PendingRecoveryLadder {
 
     pub(super) const fn claim(&self) -> &RuntimeRequest {
         &self.claim
+    }
+
+    /// Workflow #490 ENTRY-A: the failed scheduled run a task-stage trigger names, whose
+    /// settlement is still to come when the ladder is held back; fix round 1: `None` for a direct
+    /// run's trigger too (it settles nothing that could take the recovery), and for any other
+    /// trigger (a preparation's, a burst's, a fence's, a drill's).
+    pub(super) fn task_run(&self) -> Option<RunId> {
+        self.trigger
+            .run_id
+            .filter(|_| self.scheduled_run && self.trigger.stage == RecoveryTriggerStage::Task)
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1: the instance it recovers.
+    pub(super) const fn instance_id(&self) -> InstanceId {
+        self.instance_id
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1: its trigger's correlation, which a ladder admitted again
+    /// from a hold keeps: how an entry block knows its own recoveries.
+    pub(super) const fn correlation(&self) -> CorrelationId {
+        *self.correlation_id.transport()
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1: the trigger item it was admitted under, if any
+    /// (`instance_entry_blocked_recovery_failed`'s `trigger_rule`).
+    pub(super) fn rule(&self) -> Option<&str> {
+        self.trigger.rule.as_deref()
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1: whether the cool-down window holds it back (§4.6).
+    pub(super) const fn respects_cooldown(&self) -> bool {
+        self.respect_cooldown
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1: whether it is a person's drill, which no entry block
+    /// takes as its recovery.
+    pub(super) const fn is_drill(&self) -> bool {
+        self.drill.is_some()
+    }
+
+    /// Workflow #490 ENTRY-A fix round 2 (ruling 2; `contracts/policy-suspension.md`, "Where a
+    /// block's recovery starts"): the climb starts at the first rung, in the rungs it climbs (its
+    /// profile's, else the section's), whose kind restarts the application
+    /// (`application_restart`, or `emulator_restart`, which restarts it with the emulator), the
+    /// rungs before it skipped `before_start_rung`; a later start its trigger item names is kept.
+    /// Told by each rung's kind (`RungConfig::action`), never by a name or a position. Rungs that
+    /// hold no such kind leave the start as configured.
+    pub(super) fn start_at_application_restart(&mut self) {
+        let configured = self
+            .profile
+            .as_ref()
+            .map_or(&self.config.rungs, |profile| &profile.rungs);
+        if let Some(index) = configured
+            .iter()
+            .position(|rung| restarts_application(rung.action()))
+        {
+            self.start_rung = self.start_rung.max(index + 1);
+        }
+    }
+
+    /// Workflow #490 ENTRY-A fix round 4 (ruling 4; `contracts/policy-suspension.md`, "Where a
+    /// block's recovery starts and when"): the climb does not run the rung that restarts the
+    /// emulator, which a ladder of its instance's stretch of entry blocks ran already; the rung's
+    /// `recovery_rung_finished` records it `skipped` with the outcome
+    /// `recovery_rung_skipped_emulator_restarted_in_stretch` (its plan lists it pending, as a plan
+    /// drill's does), so the climb ends after the application's restart.
+    pub(super) fn skip_emulator_restart(&mut self) {
+        self.skip_emulator = true;
     }
 
     pub(super) const fn holder_id(&self) -> HolderId {
@@ -400,6 +483,10 @@ impl PendingRecoveryLadder {
 /// `recovery_ladder_suppressed` record names.
 type LadderAdmission = Result<PendingRecoveryLadder, (RecoveryLadderSuppression, u64)>;
 
+/// A task-stage trigger's match on one instance: the instance's `stuck_recovery` settings, the
+/// trigger item and how it matched.
+type TaskTriggerMatch<'a> = (InstanceStuckRecovery, &'a TriggerItem, RecoveryTriggerMatch);
+
 /// Per instance: where the cool-down window ends, and the identity of the latest preparation
 /// attempt (`PreparationSuperseded`). Whether a ladder holds or waits is the scheduler's
 /// (Workflow #369 §3.5).
@@ -427,6 +514,9 @@ pub(super) struct LadderTrigger {
     recovery: Option<ContainedTaskRecoveryBinding>,
     package: Option<PackageIdentity>,
     direct: bool,
+    /// Workflow #490 ENTRY-A fix round 3 (ruling 6): what the run's own entry facts said, as its
+    /// control noted them in memory when they were recorded.
+    entry: RunEntry,
 }
 
 impl LadderTrigger {
@@ -434,6 +524,7 @@ impl LadderTrigger {
         terminal: FailedTaskTerminal,
         source: &LadderSource,
         package: Option<PackageIdentity>,
+        entry: RunEntry,
     ) -> Self {
         Self {
             terminal,
@@ -441,6 +532,7 @@ impl LadderTrigger {
             recovery: source.recovery.clone(),
             package,
             direct: source.direct,
+            entry,
         }
     }
 }
@@ -490,6 +582,20 @@ enum RungAttempt {
     Busy {
         run_id: RunId,
         busy: BusyEnd,
+    },
+    /// #503 MEM-3 (register §1.573, ruling 5): the start gate held the emulator rung's Start,
+    /// asked before its Stop on an instance its wake could not bring back: the rung stopped
+    /// nothing and is recorded skipped with this outcome (`recovery_rung_skipped_start_held`,
+    /// caused by what held it).
+    GateSkipped {
+        outcome: Outcome,
+    },
+    /// #503 MEM-3 (rulings 3 and 4): the start gate held the emulator rung's Start after its Stop,
+    /// and the stopped instance was handed to the idle planner: the rung is recorded failed with
+    /// `recovery_ladder_interrupted` caused by `outcome`, and the climb ends there as an interrupted
+    /// climb.
+    GateHeld {
+        outcome: Outcome,
     },
 }
 
@@ -705,6 +811,18 @@ impl StabilityCounter {
         self.config = Some(config);
     }
 
+    /// Workflow #513 B1-3a: everything of `instance_id`, an instance removed while the Runtime
+    /// runs, as a start (with empty windows) holds nothing of it: its climb, its key's holder, its
+    /// windows and failures, its bursts not admitted yet and its blackout.
+    pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
+        self.climbing.remove(&instance_id);
+        self.key_holders.remove(&instance_id);
+        self.windows.remove(&instance_id);
+        self.failures.remove(&instance_id);
+        self.bursts.retain(|burst| burst.instance_id != instance_id);
+        self.silenced.remove(&instance_id);
+    }
+
     /// A ladder starts or ends its climb on `instance_id`.
     pub(super) fn set_climbing(&mut self, instance_id: InstanceId, climbing: bool) {
         if climbing {
@@ -863,6 +981,33 @@ impl StabilityCounter {
             std::mem::take(&mut self.bursts),
             std::mem::take(&mut self.unclassified),
         )
+    }
+
+    /// FG-LOST fix round 1 (the review's S3), tests: when each failure `instance_id`'s window of
+    /// the trigger item `item` holds counted, oldest first, and how many bursts of that item and
+    /// instance are registered and not admitted yet. A burst empties every window of its
+    /// instance, so a window that still holds its failures registered none from them.
+    #[cfg(test)]
+    pub(super) fn window_for_test(&self, instance_id: InstanceId, item: &str) -> (Vec<u64>, usize) {
+        let window: Vec<u64> = self
+            .windows
+            .get(&instance_id)
+            .and_then(|windows| windows.get(item))
+            .map(|window| window.iter().copied().collect())
+            .unwrap_or_default();
+        let pending = self
+            .bursts
+            .iter()
+            .filter(|burst| {
+                burst.instance_id == instance_id
+                    && burst
+                        .config
+                        .triggers
+                        .get(burst.item)
+                        .is_some_and(|matched| matched.id == item)
+            })
+            .count();
+        (window, pending)
     }
 }
 
@@ -1168,6 +1313,8 @@ impl HostShared {
             config: Arc::clone(&config),
             profile,
             drill: None,
+            scheduled_run: false,
+            skip_emulator: false,
         };
         Ok((event, self.admit_recovery_ladder(pending)?))
     }
@@ -1256,6 +1403,8 @@ impl HostShared {
             config: Arc::clone(&config),
             profile,
             drill: None,
+            scheduled_run: false,
+            skip_emulator: false,
         };
         self.admit_recovery_ladder(pending)
     }
@@ -1359,6 +1508,8 @@ impl HostShared {
                 config: Arc::clone(&burst.config),
                 profile,
                 drill: None,
+                scheduled_run: false,
+                skip_emulator: false,
             };
             if let Some(ladder) = self.admit_recovery_ladder(pending)? {
                 self.enqueue_ladder_claim(ladder)?;
@@ -1451,14 +1602,15 @@ impl HostShared {
     }
 
     /// The two parts of a ladder's admission that can change while it holds (A6 the
-    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded.
+    /// scheduling pause, A5 business capacity), read into `facts`. Nothing is recorded. #479
+    /// PERSON fix round 1: A6 also holds while a person's wait holds the instance, its own or
+    /// another member's of its device ([`Self::ladder_paused`]).
     fn recovery_gate_open(
         &self,
         pending: &PendingRecoveryLadder,
         facts: &mut LadderFacts,
     ) -> RuntimeHostResult<()> {
-        facts.paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-            .pauses(&pending.instance_alias);
+        facts.paused = self.ladder_paused(pending)?;
         if ladder_invariants(facts).is_some() {
             return Ok(());
         }
@@ -1468,6 +1620,17 @@ impl HostShared {
             Err(_) => false,
         };
         Ok(())
+    }
+
+    /// A6 of `pending`'s ladder: a scheduling pause holds its instance or, #479 PERSON fix round 1
+    /// (`contracts/emulator-control.md`, "A page for a person"), a person's wait holds it (its own
+    /// `health.application.person_required` names a page, or another member's of its device does):
+    /// a waiting instance is left to the person as a paused one is, so no ladder is admitted, none
+    /// climbs on, and nothing restarts the application or the emulator, whatever started it.
+    fn ladder_paused(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<bool> {
+        let paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
+            .pauses(&pending.instance_alias);
+        Ok(paused || self.person_wait_holds(pending.instance_id)?)
     }
 
     /// A ladder's admission (A3 shutdown, A6 the scheduling pause, A5 business capacity, A7 a
@@ -1481,8 +1644,7 @@ impl HostShared {
     ) -> RuntimeHostResult<Option<(RecoveryLadderSuppression, u64)>> {
         let mut facts = LadderFacts {
             shutdown: self.fatal.is_shutdown_requested(),
-            paused: lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
-                .pauses(&pending.instance_alias),
+            paused: self.ladder_paused(pending)?,
             ..LadderFacts::PASSING
         };
         if ladder_invariants(&facts).is_none() {
@@ -1589,8 +1751,8 @@ impl HostShared {
         rung: &RungConfig,
     ) -> RuntimeHostResult<Option<actingcommand_policy::Blackout>> {
         let startup_ms = self
-            .startup_packages()?
-            .get(&pending.instance_id)
+            .startup_package(pending.instance_id)?
+            .as_ref()
             .map_or(0, ContainedTaskRequest::response_deadline_ms);
         let limit_ms = match rung {
             RungConfig::ReturnHome {
@@ -1651,22 +1813,19 @@ impl HostShared {
         }
     }
 
-    /// Workflow #369 H-1: decides, inside a run's failed lease end, whether its trigger starts
-    /// a ladder: not a direct run under `rules.direct_runs = exempt` (B1), a physical instance
-    /// (A1), `stuck_recovery` on, a trigger item that matches the code at the task stage, then
-    /// the admission. Returns the admitted ladder.
-    pub(super) fn ladder_at_lease_end(
+    /// Workflow #369 H-1: the instance's `stuck_recovery` settings when a run's failure on
+    /// `resolved` may start a ladder at the task stage at all: not a direct run under
+    /// `rules.direct_runs = exempt` (B1), a physical instance (A1), `stuck_recovery` on.
+    fn task_trigger_settings(
         &self,
-        request: &ValidatedRuntimeRequest<'_>,
+        config: &LadderConfig,
         resolved: &RegisteredInstance,
-        trigger: LadderTrigger,
-    ) -> RuntimeHostResult<Option<PendingRecoveryLadder>> {
-        let instance_id = resolved.instance_id();
-        let config = self.ladder_config()?;
-        if direct_run_exempt(&config.rules, trigger.direct) {
+        direct: bool,
+    ) -> RuntimeHostResult<Option<InstanceStuckRecovery>> {
+        if direct_run_exempt(&config.rules, direct) {
             return Ok(None);
         }
-        let settings = self.instance_stuck_recovery(instance_id, &config)?;
+        let settings = self.instance_stuck_recovery(resolved.instance_id(), config)?;
         let physical = resolved.provenance() == ExecutionBackendProvenance::PhysicalDevice;
         if !settings.enabled
             || ladder_invariants(&LadderFacts {
@@ -1677,14 +1836,221 @@ impl HostShared {
         {
             return Ok(None);
         }
-        let Some((item, matched)) = self.match_trigger(
+        Ok(Some(settings))
+    }
+
+    /// Workflow #369 H-1 (Workflow #490 ENTRY-A: one rule for the lease end and the settlement):
+    /// whether a run's failure `failure_code` on `resolved` starts a ladder at the run's lease end,
+    /// before its admission: [`Self::task_trigger_settings`], then a trigger item of `config` that
+    /// matches the code at the task stage, the exclusion list read first. Returns the instance's
+    /// settings and the item with how it matched.
+    fn task_trigger_item<'a>(
+        &self,
+        config: &'a LadderConfig,
+        resolved: &RegisteredInstance,
+        direct: bool,
+        failure_code: &CodeStr,
+    ) -> RuntimeHostResult<Option<TaskTriggerMatch<'a>>> {
+        let Some(settings) = self.task_trigger_settings(config, resolved, direct)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .match_trigger(config, RecoveryTriggerStage::Task, failure_code)?
+            .map(|(item, matched)| (settings, item, matched)))
+    }
+
+    /// Workflow #490 ENTRY-A fix round 1 (`contracts/policy-suspension.md`, "A failure at the
+    /// entry"): the trigger item a scheduled run's failure `failure_code` at its entry is recovered
+    /// under on `resolved` once it blocks the instance. A failure of class `pack_logic_mismatch`
+    /// (the entry's own layers found the screen not what their packages expect) is matched with the
+    /// exclusion list not read (`classify_unexcluded`): the block's recovery is the block's own
+    /// trigger, whatever `exclude_codes` says of the code, which only keeps it from starting a
+    /// ladder by itself at the run's lease end; with the shipped triggers that is `pack_logic`,
+    /// the item that takes a page-unknown failure of a task. Fix round 2 (ruling 1): a failure of
+    /// any other class (the capture backend's, the device link's, a fence's, a configuration's)
+    /// is no failure at the entry, whatever the triggers say of it: `None`, so it blocks nothing
+    /// and is settled as before ENTRY-A. The class is the code's own (`ladder_class_of`); no code
+    /// is named.
+    fn entry_trigger_item<'a>(
+        &self,
+        config: &'a LadderConfig,
+        resolved: &RegisteredInstance,
+        failure_code: &CodeStr,
+    ) -> RuntimeHostResult<Option<TaskTriggerMatch<'a>>> {
+        if !entry_class(failure_code) {
+            return Ok(None);
+        }
+        let Some(settings) = self.task_trigger_settings(config, resolved, false)? else {
+            return Ok(None);
+        };
+        Ok(
+            match config.classify_unexcluded(RecoveryTriggerStage::Task, failure_code.as_str()) {
+                TriggerVerdict::Matched { item, by } => Some((settings, item, trigger_match(by))),
+                TriggerVerdict::Excluded | TriggerVerdict::Unmatched => None,
+            },
+        )
+    }
+
+    /// Workflow #490 ENTRY-A (`contracts/policy-suspension.md`, "A failure at the entry"): whether
+    /// a scheduled run's failure `failure_code` at its entry on `instance_id` has a recovery its
+    /// instance's block is recovered by ([`Self::entry_trigger_item`] under the `recovery_ladder`
+    /// section in effect). Only such a failure at the entry blocks its instance, so a blocked
+    /// instance always has a recovery coming, held or ended.
+    pub(super) fn entry_failure_recovered(
+        &self,
+        instance_id: InstanceId,
+        failure_code: &CodeStr,
+    ) -> RuntimeHostResult<bool> {
+        let Some(resolved) = lock(
+            &self.registered_instances,
+            HostLocation::ReadRecoveryLadderInstance,
+        )?
+        .get(&instance_id)
+        .cloned() else {
+            return Ok(false);
+        };
+        let config = self.ladder_config()?;
+        Ok(self
+            .entry_trigger_item(&config, &resolved, failure_code)?
+            .is_some())
+    }
+
+    /// Workflow #369 H-1: decides, inside a run's failed lease end, whether its trigger starts
+    /// a ladder: not a direct run under `rules.direct_runs = exempt` (B1), a physical instance
+    /// (A1), `stuck_recovery` on, a trigger item that matches the code at the task stage, then
+    /// the admission. Returns the admitted ladder. Workflow #490 ENTRY-A fix round 1: a scheduled
+    /// run's failure the exclusion list keeps from starting a ladder, whose class the block's own
+    /// trigger takes ([`Self::entry_trigger_item`]), starts none here; its ladder is prepared and
+    /// kept for the run's settlement, which takes it as the recovery of the block it sets (taken
+    /// up at the lease sweep's next tick, `take_up_entry_recoveries`) or lets it go when the run did
+    /// not fail at its entry. A scheduled run's failure that will block its instance
+    /// ([`Self::lease_end_entry_climb`]) climbs from the first rung that restarts the application
+    /// (`start_at_application_restart`) when nothing was let in on the instance since its
+    /// previous block ended (fix round 2, ruling 2, kept by fix round 3's ruling 5), and (fix round
+    /// 3, ruling 3) is held, never admitted here, when it would be a later climb of the
+    /// instance's stretch: the lease sweep takes it up once the stretch's interval from the
+    /// previous climb's end and the cool-down window allow. #503 LADDER-HOLD: a scheduled run's
+    /// failure whose ladder is admitted here, or suppressed by the cool-down window, notes for the
+    /// run's settlement the end of that window (for an admitted ladder, the window it opens at the
+    /// earliest: now and the instance's cool-down), which the run's pair waits for
+    /// (`note_laddered_run`).
+    pub(super) fn ladder_at_lease_end(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        resolved: &RegisteredInstance,
+        trigger: LadderTrigger,
+    ) -> RuntimeHostResult<Option<PendingRecoveryLadder>> {
+        let config = self.ladder_config()?;
+        let scheduled_run = if trigger.direct {
+            None
+        } else {
+            Some(*trigger.terminal.run_id.transport())
+        };
+        let climb = self.lease_end_entry_climb(resolved.instance_id(), &trigger)?;
+        let Some(matched) = self.task_trigger_item(
             &config,
-            RecoveryTriggerStage::Task,
+            resolved,
+            trigger.direct,
             &trigger.terminal.failure_code,
         )?
         else {
+            // Fix round 5 (CI on fix round 4's head): staged only for a run that checked its entry
+            // and never started its main package; one that started it blocks nothing, so nothing
+            // is staged and nothing let go (recorded) at its settlement.
+            if !trigger.direct
+                && self
+                    .scheduled_run_entry_checked(
+                        *trigger.terminal.run_id.transport(),
+                        trigger.entry,
+                    )?
+                    .is_some()
+                && let Some(matched) =
+                    self.entry_trigger_item(&config, resolved, &trigger.terminal.failure_code)?
+            {
+                let mut pending = self.task_ladder(request, resolved, trigger, &config, matched)?;
+                if climb.restarts {
+                    pending.start_at_application_restart();
+                }
+                if climb.skip_emulator {
+                    pending.skip_emulator_restart();
+                }
+                self.hold_entry_recovery(
+                    resolved.instance_id(),
+                    pending,
+                    climb.paced.unwrap_or(0),
+                )?;
+            }
             return Ok(None);
         };
+        let mut pending = self.task_ladder(request, resolved, trigger, &config, matched)?;
+        if climb.restarts {
+            pending.start_at_application_restart();
+        }
+        if climb.skip_emulator {
+            pending.skip_emulator_restart();
+        }
+        if let Some(until_unix_ms) = climb.paced {
+            self.hold_entry_recovery(resolved.instance_id(), pending, until_unix_ms)?;
+            return Ok(None);
+        }
+        let cooldown_ms = pending.cooldown_ms;
+        let admitted = self.admit_or_suppress_ladder(pending)?;
+        if let Some(run_id) = scheduled_run {
+            let window_end = match &admitted {
+                Ok(_) => Some(self.clock.sample()?.unix_ms.saturating_add(cooldown_ms)),
+                Err((RecoveryLadderSuppression::Cooldown, until_unix_ms)) => Some(*until_unix_ms),
+                Err(_) => None,
+            };
+            if let Some(until_unix_ms) = window_end {
+                self.note_laddered_run(run_id, until_unix_ms)?;
+            }
+        }
+        Ok(admitted.ok())
+    }
+
+    /// Workflow #490 ENTRY-A fix rounds 2 and 3 (rulings 3, 5 and 6; `contracts/policy-suspension.md`,
+    /// "A failure at the entry", "Where a block's recovery starts and when"): how the ladder of the
+    /// failure `trigger` names, at a scheduled run's failed lease end on `instance_id`, climbs
+    /// ([`HostShared::entry_climb`]) when its settlement will judge it a failure at the entry: its
+    /// code's class `pack_logic_mismatch`, and from what the host holds of the run in memory
+    /// (`scheduled_run_at_entry`: its chain, its entry facts as its control noted them) its main
+    /// package never started after an entry it checked and the code does not accumulate there. No
+    /// ledger is read here, under the instance's admission lock. Any other failure climbs as
+    /// configured.
+    fn lease_end_entry_climb(
+        &self,
+        instance_id: InstanceId,
+        trigger: &LadderTrigger,
+    ) -> RuntimeHostResult<EntryClimb> {
+        if trigger.direct || !entry_class(&trigger.terminal.failure_code) {
+            return Ok(EntryClimb::default());
+        }
+        let climb = self.entry_climb(instance_id)?;
+        if climb == EntryClimb::default()
+            || !self.scheduled_run_at_entry(
+                *trigger.terminal.run_id.transport(),
+                &trigger.terminal.failure_code,
+                trigger.entry,
+            )?
+        {
+            return Ok(EntryClimb::default());
+        }
+        Ok(climb)
+    }
+
+    /// Workflow #369 H-1: the ladder a run's failed lease end `trigger` starts on `resolved` under
+    /// the item `matched` names, not yet admitted. Workflow #490 ENTRY-A fix round 1: a scheduled
+    /// run's (not a direct run's) is marked so, whose settlement may take it when it is held.
+    fn task_ladder(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        resolved: &RegisteredInstance,
+        trigger: LadderTrigger,
+        config: &Arc<LadderConfig>,
+        matched: TaskTriggerMatch<'_>,
+    ) -> RuntimeHostResult<PendingRecoveryLadder> {
+        let (settings, item, matched) = matched;
+        let instance_id = resolved.instance_id();
         // Workflow #336 L2d (R23): a run that binds no recovery package takes the return-home
         // package of its package's game and server: Workflow #373 NAV-3a, the one the
         // standard-pack registry of its game names.
@@ -1706,7 +2072,7 @@ impl HostShared {
                 }
             }
         };
-        let profile = ladder_profile(resolved, &config)?;
+        let profile = ladder_profile(resolved, config)?;
         let issuer = self.events.issuer();
         let request_id = issuer
             .mint_request_id()
@@ -1725,7 +2091,7 @@ impl HostShared {
             causation_id,
             holder_id,
         )?;
-        let pending = PendingRecoveryLadder {
+        Ok(PendingRecoveryLadder {
             instance_id,
             instance_alias: resolved.instance_alias.clone(),
             trigger: RecoveryLadderTrigger {
@@ -1753,11 +2119,12 @@ impl HostShared {
             start_rung: item.start_rung,
             respect_cooldown: item.respect_cooldown,
             behind_ladder: false,
-            config: Arc::clone(&config),
+            config: Arc::clone(config),
             profile,
             drill: None,
-        };
-        self.admit_recovery_ladder(pending)
+            scheduled_run: !trigger.direct,
+            skip_emulator: false,
+        })
     }
 
     /// Workflow #387 D1c (B1 `trigger`): after a direct run's failed end released its key, the
@@ -1813,6 +2180,18 @@ impl HostShared {
             EventAction::RuntimeAction,
             None,
         )?;
+        // Workflow #479 F-2 fix round 2 (`contracts/device-binding.md`, "An iOS handset"): a drill
+        // of an instance whose device system has no backend in this build is refused here, after
+        // its command and before any ladder is admitted, so neither a plan nor a rung, nor the
+        // readiness's baseline probe and foreground query, meets its stand-in registration:
+        // `recovery_ladder_drill_unsupported` caused by `device_system_backend_missing`.
+        if let Some(refused) = super::lease::device_system_refusal(
+            &resolved,
+            super::lease::DeviceOperation::Drill,
+            HostLocation::RecoveryLadderDrill,
+        ) {
+            return Err(self.refuse_drill(links, refused));
+        }
         let config = self.ladder_config()?;
         let settings = self.instance_stuck_recovery(instance_id, &config)?;
         if !settings.enabled {
@@ -1878,6 +2257,8 @@ impl HostShared {
             config: Arc::clone(&config),
             profile,
             drill: Some(mode),
+            scheduled_run: false,
+            skip_emulator: false,
         };
         let pending = match self.admit_or_suppress_ladder(pending)? {
             Ok(pending) => pending,
@@ -2022,7 +2403,131 @@ impl HostShared {
                 rule: pending.trigger.rule.clone(),
             },
         )?;
+        // Workflow #489 AVAIL-1 (item 1): a recovery the cool-down holds back while its instance
+        // is unavailable by its device self-check is taken up when the cool-down ends. A drill is
+        // a person's and is refused to them instead.
+        if reason == RecoveryLadderSuppression::Cooldown && pending.drill.is_none() {
+            self.hold_cooled_down_recovery(pending.instance_id, pending, until_unix_ms)?;
+        }
         Ok(Err((reason, until_unix_ms)))
+    }
+
+    /// Workflow #489 AVAIL-1 (item 1): a recovery its cool-down held back while the instance was
+    /// unavailable, whose cool-down has ended and whose instance a probe found still unavailable:
+    /// admitted as it would have been without the cool-down (every other admission rule as for
+    /// every ladder: a scheduling pause, business capacity, a blackout, a ladder that holds or
+    /// waits for the instance), its claim queued; a refused admission is recorded as for every
+    /// ladder. A preparation's ladder names the probe's preparation, the instance's latest, as the
+    /// one it recovers from: B2 would otherwise read the probe's failed preparation as a later one
+    /// that superseded the ladder's own and suppress it at its climb. Fix round 1 (item 7a): it is
+    /// admitted as a new ladder of the same trigger, with a request id, a causation id and a
+    /// holder of its own and its claim's request for them; a ladder suppressed on its key (B3
+    /// `queue`) had its claim granted and released under the ids it was admitted with, which
+    /// therefore name no second claim.
+    pub(super) fn admit_held_recovery(
+        &self,
+        mut pending: PendingRecoveryLadder,
+    ) -> RuntimeHostResult<()> {
+        pending.respect_cooldown = false;
+        let resolved = lock(
+            &self.registered_instances,
+            HostLocation::ReadRecoveryLadderInstance,
+        )?
+        .get(&pending.instance_id)
+        .cloned()
+        .ok_or_else(|| ladder_invariant(HostCode::RecoveryLadderInstanceMissing))?;
+        let issuer = self.events.issuer();
+        let request_id = issuer
+            .mint_request_id()
+            .map_err(|_| runtime_identifier_error())?;
+        let causation_id = issuer
+            .mint_causation_id()
+            .map_err(|_| runtime_identifier_error())?;
+        let holder_id = *issuer
+            .mint_holder_id()
+            .map_err(|_| runtime_identifier_error())?
+            .transport();
+        pending.claim = self.ladder_claim_request(
+            &resolved,
+            request_id,
+            pending.correlation_id,
+            causation_id,
+            holder_id,
+        )?;
+        pending.links = pending
+            .links
+            .with_request_id(request_id)
+            .with_causation_id(causation_id);
+        pending.request_id = *request_id.transport();
+        pending.causation_id = causation_id;
+        pending.holder_id = holder_id;
+        if pending.trigger.preparation.is_some() {
+            let latest = lock(
+                &self.recovery_ladders,
+                HostLocation::GateRecoveryPreparation,
+            )?
+            .get(&pending.instance_id)
+            .and_then(|window| window.preparation);
+            if latest.is_some() {
+                pending.trigger.preparation = latest;
+            }
+        }
+        match self.admit_recovery_ladder(pending)? {
+            Some(admitted) => self.enqueue_ladder_claim(admitted),
+            None => Ok(()),
+        }
+    }
+
+    /// Workflow #489 AVAIL-1 fix round 2 (item 4): a recovery its cool-down held back with an
+    /// unavailable instance is dropped without being taken up (a later suppression replaced it,
+    /// the instance left the unavailable instances, or a pause, a fence or an idle stop took the
+    /// instance). Its trigger ends in a record: its own `recovery_ladder_suppressed` `cooldown`
+    /// once more (info, under the ladder's links, `until_unix_ms` the end it was held to, the
+    /// trigger item that matched): the cool-down suppressed it and nothing starts from it. No code,
+    /// word or member is added; a held recovery taken up writes `recovery_ladder_started`, and one
+    /// whose admission is refused when it is released writes that refusal's own suppression.
+    pub(super) fn record_dropped_held_recovery(
+        &self,
+        pending: &PendingRecoveryLadder,
+        until_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        self.append_recovery_ladder_fact(
+            pending,
+            EventSeverity::Info,
+            RuntimeLifecyclePhase::RecoveryLadderSuppressed {
+                reason: RecoveryLadderSuppression::Cooldown,
+                until_unix_ms,
+                rule: pending.trigger.rule.clone(),
+            },
+        )
+    }
+
+    /// Workflow #489 AVAIL-1 fix round 1 (item 3): the end of `instance_id`'s cool-down window in
+    /// force now, as an admission reads it (`0` while none was opened).
+    pub(super) fn cooldown_window_until(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        Ok(
+            lock(&self.recovery_ladders, HostLocation::AdmitRecoveryLadder)?
+                .get(&instance_id)
+                .map_or(0, |window| window.until_unix_ms),
+        )
+    }
+
+    /// Workflow #489 AVAIL-1, test builds: opens `instance_id`'s cool-down window until
+    /// `until_unix_ms`, as a ladder that got the key would.
+    #[cfg(test)]
+    pub(super) fn open_cooldown_window_for_test(
+        &self,
+        instance_id: InstanceId,
+        until_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        lock(
+            &self.recovery_ladders,
+            HostLocation::OpenRecoveryLadderWindow,
+        )?
+        .entry(instance_id)
+        .or_default()
+        .until_unix_ms = until_unix_ms;
+        Ok(())
     }
 
     /// Workflow #369 H-1, P1 (review #716 follow-up): the explicit release `request_id` of the
@@ -2110,7 +2615,12 @@ impl HostShared {
         let instance_alias = pending.instance_alias.clone();
         let holder_id = pending.holder_id;
         let lease_ttl_ms = pending.claim_ttl_ms();
-        match self.request_host_claim_work(
+        // Workflow #490 ENTRY-A fix round 1: a claim the queue refuses is a transient obstacle to an
+        // entry block's recovery, which keeps it held and tries its admission again. Fix round 2
+        // (ruling 7): on a growing interval, its refusal recorded when it first occurs in the
+        // block and when its cause changes, none per retry (`hold_refused_entry_recovery`).
+        let retry = pending.clone();
+        match self.request_ladder_claim(
             HostClaim {
                 request: &claim,
                 instance_alias: &instance_alias,
@@ -2126,13 +2636,43 @@ impl HostShared {
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                 Err(*failure.error)
             }
-            Err(failure) => self.append_lifecycle_failure(
-                RuntimeLifecycleFailureStage::OperationCleanup,
-                RuntimeLifecycleFailure::Host(&failure.error),
-                links,
-                None,
-            ),
+            Err(failure) => {
+                if self.hold_refused_entry_recovery(retry, failure.error.code())? {
+                    self.append_lifecycle_failure(
+                        RuntimeLifecycleFailureStage::OperationCleanup,
+                        RuntimeLifecycleFailure::Host(&failure.error),
+                        links,
+                        None,
+                    )?;
+                }
+                Ok(())
+            }
         }
+    }
+
+    /// A ladder's claim requested of its instance's queue (`request_host_claim_work`). Workflow
+    /// #490 ENTRY-A fix round 2, test builds: while a test refuses ladder claims, the queue's
+    /// refusal of a full queue (`lease_queue_full`) is answered instead, recording nothing, and
+    /// counted.
+    fn request_ladder_claim(
+        &self,
+        claim: HostClaim<'_>,
+        work: HostClaimWork,
+    ) -> Result<(), RequestFailure> {
+        #[cfg(test)]
+        if self.refuse_ladder_claims_for_test.load(Ordering::Acquire) {
+            self.ladder_claims_refused_for_test
+                .fetch_add(1, Ordering::AcqRel);
+            return Err(RequestFailure::request(
+                RuntimeHostError::scheduler(
+                    HostLocation::SchedulerAdmission,
+                    &actingcommand_scheduler::SchedulerError::QueueFull,
+                ),
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
+        self.request_host_claim_work(claim, work)
     }
 
     /// Climbs one ladder on its instance's worker, holding `key`, and releases the key once
@@ -2226,7 +2766,7 @@ impl HostShared {
                 .get(&pending.instance_id)
                 .map_or(0, |window| window.until_unix_ms);
             if now_unix_ms < until_unix_ms {
-                return self.append_recovery_ladder_fact(
+                self.append_recovery_ladder_fact(
                     pending,
                     EventSeverity::Info,
                     RuntimeLifecyclePhase::RecoveryLadderSuppressed {
@@ -2234,7 +2774,18 @@ impl HostShared {
                         until_unix_ms,
                         rule: pending.trigger.rule.clone(),
                     },
-                );
+                )?;
+                // Workflow #489 AVAIL-1 (item 1): taken up when the cool-down ends while the
+                // instance is unavailable by its device self-check.
+                return if pending.drill.is_none() {
+                    self.hold_cooled_down_recovery(
+                        pending.instance_id,
+                        pending.clone(),
+                        until_unix_ms,
+                    )
+                } else {
+                    Ok(())
+                };
             }
         }
         // B4 `admitted` (Workflow #369 §5.3): only a ladder that got the key opens its window;
@@ -2264,13 +2815,15 @@ impl HostShared {
         let mut recovery_resolution_error = None;
         if pending.trigger.run_id.is_none()
             && !fence_ladder
-            && let Some(startup) = self.startup_packages()?.get(&pending.instance_id)
+            && let Some(startup) = self.startup_package(pending.instance_id)?
         {
+            let templates = self.instance_templates(&pending.instance_alias)?;
             match super::contained_task::prepare_contained_task(
                 &pending.instance_alias,
-                startup,
+                &startup,
                 self.execution()?.vision_provider(),
                 Instant::now() + Duration::from_millis(startup.response_deadline_ms()),
+                &templates,
             ) {
                 Ok(prepared) => {
                     if let Some(binding) = startup.recovery() {
@@ -2300,7 +2853,7 @@ impl HostShared {
             }
         }
         let pending = &effective;
-        let startup_package = self.startup_packages()?.contains_key(&pending.instance_id);
+        let startup_package = self.has_startup_package(pending.instance_id)?;
         let emulator_control = resolved
             .adb_endpoint
             .as_ref()
@@ -2408,6 +2961,23 @@ impl HostShared {
                     tried.count(),
                 );
             }
+            // Workflow #490 ENTRY-A fix round 4 (ruling 4): the emulator is restarted at most once
+            // in a stretch of entry blocks. A climb a ladder of the stretch already restarted the
+            // emulator in does not run that rung: it is recorded skipped (its plan, as a plan
+            // drill's, lists it pending), and the climb ends after the application's restart.
+            if skipped.is_none() && rung == RecoveryRung::EmulatorRestart && pending.skip_emulator {
+                self.append_recovery_rung_finished(
+                    pending,
+                    rung,
+                    RecoveryRungOutcome::Skipped,
+                    None,
+                    Some(Outcome::new(
+                        HostCode::RecoveryRungSkippedEmulatorRestartedInStretch,
+                    )),
+                    None,
+                )?;
+                continue;
+            }
             // Workflow #386 SR-4a3 (T17b): a rung that would run into a blackout, or that a
             // blackout covers, does not start: the ladder ends with the suppression `blackout`
             // and releases its key (the caller), and is not continued after the blackout. A
@@ -2463,6 +3033,9 @@ impl HostShared {
                     (*adb_probe_ms, *entry_hold_ms),
                     key,
                 )?,
+                // #503 MEM-3 (register §1.573, ruling 6): the instance's stretch of entry blocks
+                // notes that one of its ladders restarted the emulator once the rung's Stop is
+                // dispatched (`recovery_emulator_restart`), not before.
                 RungConfig::EmulatorRestart {
                     stop_bound_ms,
                     start_bound_ms,
@@ -2485,7 +3058,10 @@ impl HostShared {
             // #411 B37 (A35-S1): a busy end may run the return-home rung again after a hold;
             // each run's attempt is handled here, until one that is not busy.
             loop {
-                if !matches!(attempt, RungAttempt::Skipped { .. }) {
+                if !matches!(
+                    attempt,
+                    RungAttempt::Skipped { .. } | RungAttempt::GateSkipped { .. }
+                ) {
                     tried.note(rung);
                 }
                 match attempt {
@@ -2498,6 +3074,10 @@ impl HostShared {
                             None,
                             None,
                         )?;
+                        // FG-LOST fix round 1 (the review's M1; `contracts/device-group.md`, "A
+                        // switch that keeps failing"): the ladder brought the instance back, so
+                        // its series of failed switches ends, before its end is recorded.
+                        self.end_switch_failing(pending.instance_id)?;
                         return self.append_recovery_ladder_fact(
                             pending,
                             EventSeverity::Info,
@@ -2538,14 +3118,70 @@ impl HostShared {
                         )?;
                         break;
                     }
+                    // #503 MEM-3 (register §1.573, ruling 5): skipped before its Stop, as ENTRY-A's
+                    // skip in a stretch is recorded (no skip reason word), and the climb goes on.
+                    RungAttempt::GateSkipped { outcome } => {
+                        self.append_recovery_rung_finished(
+                            pending,
+                            rung,
+                            RecoveryRungOutcome::Skipped,
+                            None,
+                            Some(outcome),
+                            None,
+                        )?;
+                        break;
+                    }
+                    // #503 MEM-3 (rulings 3 and 4): the instance sleeps, handed to the idle
+                    // planner; the rung is recorded failed with `recovery_ladder_interrupted`
+                    // caused by what held its Start, and the climb ends there as an interrupted
+                    // climb (`exhausted` at Warning, no failure of the game; an entry block holds
+                    // its recovery again as after any interruption), climbing no further.
+                    // FG-LOST fix round 1 (the review's M1; `contracts/device-group.md`, "A
+                    // switch that keeps failing"): handed to the idle plan, whose wake runs its
+                    // startup package before its next run, the instance's series of failed
+                    // switches ends, before the rung's end is recorded.
+                    RungAttempt::GateHeld { outcome } => {
+                        self.end_switch_failing(pending.instance_id)?;
+                        self.append_recovery_rung_finished(
+                            pending,
+                            rung,
+                            RecoveryRungOutcome::Failed,
+                            None,
+                            Some(interrupted(outcome.clone())),
+                            None,
+                        )?;
+                        return self.finish_interrupted_ladder_as(
+                            pending,
+                            outcome,
+                            tried.count(),
+                            ClimbEnd::Interrupted,
+                        );
+                    }
                     // UPD-1 (design §5.2 item 2; contracts/emulator-control.md): a rung's package
                     // run that the game's update dialog ended stops the ladder there: an old
                     // client is cured by no restart. The rung is recorded failed with
                     // `recovery_ladder_interrupted` caused by the run's code, and the ladder ends
-                    // `exhausted` at Warning without climbing on (no emulator restart).
+                    // `exhausted` at Warning without climbing on (no emulator restart). Workflow
+                    // #490 ENTRY-A fix round 3 (ruling 4): an entry block's recovery that ended so
+                    // is not climbed again in its stretch (`ClimbEnd::UpdateDialog`). #479 PERSON:
+                    // so does a page only a person can deal with (`contained_task_person_required`):
+                    // no restart cures it, and the screen is left to the person as it is
+                    // (`ClimbEnd::PersonRequired`).
+                    // MAINT-HOLD (H8): so does a page of a game closed for maintenance
+                    // (`contained_task_maintenance`): no restart opens the game before the
+                    // maintenance ends (`ClimbEnd::Maintenance`).
                     RungAttempt::Failed { run_id, reason }
-                        if reason == ApplicationUpdateCode::RunEnded.as_str() =>
+                        if reason == ApplicationUpdateCode::RunEnded.as_str()
+                            || reason == PersonRequiredCode::RunEnded.as_str()
+                            || reason == MaintenanceCode::RunEnded.as_str() =>
                     {
+                        let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
+                            ClimbEnd::PersonRequired
+                        } else if reason == MaintenanceCode::RunEnded.as_str() {
+                            ClimbEnd::Maintenance
+                        } else {
+                            ClimbEnd::UpdateDialog
+                        };
                         self.append_recovery_rung_finished(
                             pending,
                             rung,
@@ -2554,12 +3190,11 @@ impl HostShared {
                             Some(interrupted(rung_reason_outcome(pending, key, reason))),
                             None,
                         )?;
-                        return self.finish_interrupted_ladder(
+                        return self.finish_interrupted_ladder_as(
                             pending,
-                            key,
-                            None,
-                            reason,
+                            rung_reason_outcome(pending, key, reason),
                             tried.count(),
+                            climb,
                         );
                     }
                     RungAttempt::Failed { run_id, reason } => {
@@ -2691,6 +3326,18 @@ impl HostShared {
         pending: &PendingRecoveryLadder,
         key: &HostKey,
     ) -> RuntimeHostResult<Option<&'static str>> {
+        Ok(self
+            .ladder_hold_invariant(pending, key)?
+            .map(LadderInvariant::interruption))
+    }
+
+    /// The holding check's rule (`ladder_hold_interrupted`): the first rule of §2.2b that stops
+    /// the ladder now, before it is spelled as an interruption.
+    fn ladder_hold_invariant(
+        &self,
+        pending: &PendingRecoveryLadder,
+        key: &HostKey,
+    ) -> RuntimeHostResult<Option<LadderInvariant>> {
         let mut facts = LadderFacts {
             shutdown: self.fatal.is_shutdown_requested(),
             ..LadderFacts::PASSING
@@ -2708,7 +3355,127 @@ impl HostShared {
         if ladder_invariants(&facts).is_none() {
             facts.device_linked = self.device_link_hold(pending.instance_id)?.is_none();
         }
-        Ok(ladder_invariants(&facts).map(LadderInvariant::interruption))
+        Ok(ladder_invariants(&facts))
+    }
+
+    /// #480 PG-2b (`contracts/scheduling-pause.md`, "The dispatch gate"; board #480: a pause a
+    /// person asked for stands, and the Runtime starts nothing after it): the holding check a rung
+    /// makes just before a step that would act on the game where no check came right before it:
+    /// the application rung's first step that stops something (fix round 1, item 3: on a member of
+    /// a device group of several the stop of the other members, else the stop of the assigned
+    /// application), and each rung's startup package run (before its `startup_package_scheduled`).
+    /// An interruption ends the rung as an interrupted Stop or Start of the emulator rung ends it:
+    /// `RungAttempt::Failed` with the interruption's reason and no run, which the climb records as
+    /// the rung failed with `recovery_ladder_interrupted` and then ends at its next holding check
+    /// (`finish_interrupted_ladder`), no error point. With `owes_startup` (the rung took the
+    /// application down or brought the emulator up and has not run its startup package), a pause
+    /// that interrupts it hands that run off (`rung_hold_interrupted`). Otherwise nothing is
+    /// recorded here, so a ladder that nothing interrupts records what it recorded before.
+    fn rung_step_interrupted(
+        &self,
+        pending: &PendingRecoveryLadder,
+        key: &HostKey,
+        owes_startup: bool,
+    ) -> RuntimeHostResult<Option<RungAttempt>> {
+        #[cfg(test)]
+        self.before_rung_step_check_for_test()?;
+        Ok(self
+            .rung_hold_interrupted(pending, key, owes_startup)?
+            .map(|reason| RungAttempt::Failed {
+                run_id: None,
+                reason,
+            }))
+    }
+
+    /// #480 PG-2b fix round 1 (the coordinator's ruling, item 4: an interrupted rung owes the
+    /// startup run, by the existing way): the holding check (`ladder_hold_interrupted`) of a rung
+    /// that, with `owes_startup`, has taken the application down (the application rung after its
+    /// stop) or brought the emulator up (the emulator rung after its Start: every readiness
+    /// attempt and poll, and the check before its startup run) and not yet run its startup package.
+    /// A scheduling pause that interrupts it there (`LadderInvariant::Paused`) leaves the startup
+    /// run owed, and the rung hands it off as an emulator start under a pause hands off its own
+    /// (`hand_off_startup_package` behind a closed gate): its scheduling intent
+    /// (`startup_package_scheduled` under the ladder's links), its claim queued as a routine entry
+    /// the pause holds back (`schedule_startup_package`, which first cancels one still queued for
+    /// the instance), and the claim kept in `host.idle_state` while the ladder still holds the key
+    /// (`keep_startup_package`), so a restart before the resume queues it again. The ladder's one
+    /// release hands nothing on to it while the pause holds; after the resume it is granted as
+    /// queued. Any other interruption, a check without `owes_startup` (nothing stopped yet; the
+    /// emulator rung between its Stop and its Start, which leaves the emulator stopped, where a
+    /// startup run is meaningless, as an emulator stop cancels one: `end_emulator_control_hold`),
+    /// and an instance without a startup package, hands nothing off.
+    fn rung_hold_interrupted(
+        &self,
+        pending: &PendingRecoveryLadder,
+        key: &HostKey,
+        owes_startup: bool,
+    ) -> RuntimeHostResult<Option<&'static str>> {
+        let invariant = self.ladder_hold_invariant(pending, key)?;
+        if owes_startup && invariant == Some(LadderInvariant::Paused) {
+            self.hand_off_owed_startup_run(pending)?;
+        }
+        Ok(invariant.map(LadderInvariant::interruption))
+    }
+
+    /// #480 PG-2b fix round 1: the hand-off of `rung_hold_interrupted`, on the ladder's worker
+    /// while the ladder holds its key. A failure that poisons the Runtime is fatal.
+    fn hand_off_owed_startup_run(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<()> {
+        let resolved = self
+            .resolve_instance(&pending.instance_alias)
+            .map_err(owed_startup_failure)?;
+        let Some(owed) = self
+            .prepare_startup_package(&resolved, pending.links.clone(), pending.request_id)
+            .map_err(owed_startup_failure)?
+        else {
+            return Ok(());
+        };
+        self.schedule_startup_package(Some(owed))
+            .map_err(owed_startup_failure)?;
+        self.keep_startup_package(pending.instance_id, &pending.instance_alias)
+    }
+
+    /// #480 PG-2b fix round 1 (the review's second must-fix): the holding check right before the
+    /// settle gate runs the return-home rung again after its probe (`climb_screen_gate`: settled
+    /// on a recheck, or an entry page shown), as the busy hold's rerun has its hold's last check
+    /// right before it. An interruption ends the climb as one during the hold does: the
+    /// return-home rung it was about to run recorded failed with it, the ladder `exhausted` at
+    /// warning (`finish_interrupted_ladder`), no error point; `true` when it ended.
+    fn settle_rerun_interrupted(
+        &self,
+        pending: &PendingRecoveryLadder,
+        key: &HostKey,
+        rungs_tried: u8,
+    ) -> RuntimeHostResult<bool> {
+        #[cfg(test)]
+        self.before_rung_step_check_for_test()?;
+        let Some(interruption) = self.ladder_hold_interrupted(pending, key)? else {
+            return Ok(false);
+        };
+        self.finish_interrupted_ladder(
+            pending,
+            key,
+            Some(RecoveryRung::ReturnHome),
+            interruption,
+            rungs_tried,
+        )?;
+        Ok(true)
+    }
+
+    /// #480 PG-2b, test builds: runs, once, the hook a test set for the next holding check a rung
+    /// makes before a step that acts on the game where no check came right before it
+    /// (`rung_step_interrupted`; fix round 1: and the settle gate's rerun,
+    /// `settle_rerun_interrupted`), on the ladder's worker, which holds the ladder's key.
+    #[cfg(test)]
+    fn before_rung_step_check_for_test(&self) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.rung_step_check_hook_for_test,
+            HostLocation::GateRecoveryPause,
+        )?
+        .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
     }
 
     /// Workflow #369 H-3 (ruling Q8; review L-7): an interrupted climb records the current rung
@@ -2733,16 +3500,39 @@ impl HostShared {
                 None,
             )?;
         }
-        // Ledger revision 3: the interrupted climb's outcome (category warning) carries the
-        // interruption as its cause.
-        self.append_recovery_ladder_fact(
+        // Workflow #490 ENTRY-A fix round 2: an interruption is no failure of an entry block's
+        // recovery, which is held again (fix round 3: as a later climb of its stretch).
+        self.finish_interrupted_ladder_as(
+            pending,
+            rung_reason_outcome(pending, key, reason),
+            rungs_tried,
+            ClimbEnd::Interrupted,
+        )
+    }
+
+    /// The end of an interrupted climb (`finish_interrupted_ladder`), its rung recorded already:
+    /// `recovery_ladder_finished` `exhausted` at Warning, whose outcome (ledger revision 3,
+    /// category warning) carries the interruption's outcome `cause` (the rung's reason as
+    /// `rung_reason_outcome` builds it) as its cause; `climb` says what ended it for an entry block
+    /// (Workflow #490 ENTRY-A fix round 3: a holding interruption, or the game's update dialog,
+    /// after which the block's ladder is not climbed again in its stretch). Fix round 4: it takes
+    /// the outcome, not the reason's spelling (the outcome guard's G2).
+    fn finish_interrupted_ladder_as(
+        &self,
+        pending: &PendingRecoveryLadder,
+        cause: Outcome,
+        rungs_tried: u8,
+        climb: ClimbEnd,
+    ) -> RuntimeHostResult<()> {
+        self.append_ladder_fact_as(
             pending,
             ladder_exhausted_severity(true),
             RuntimeLifecyclePhase::RecoveryLadderFinished {
                 ladder_result: RecoveryLadderOutcome::Exhausted,
                 rungs_tried,
-                outcome: Some(interrupted(rung_reason_outcome(pending, key, reason))),
+                outcome: Some(interrupted(cause)),
             },
+            climb,
         )
     }
 
@@ -2899,16 +3689,19 @@ impl HostShared {
     /// `busy.screen.max_wait_ms` since its first "changing" verdict, the ladder holds
     /// `busy.screen.recheck_ms`, no longer than what is left (S1's hold,
     /// `ladder_hold_until`), and probes again: settled, it runs the return-home rung again with
-    /// `deadline_ms` (`Rerun`); changing, it first compares the probe's last frame with the
-    /// return-home package's entry pages (#411 A56, `return_home_entry_shown`) and runs the rung
-    /// again when the frame shows one (`Rerun`), else it holds again; a probe that cannot be made
-    /// goes on to the next rung (`Escalate`). The first probe makes no comparison: the run that
-    /// just failed saw that screen. At the limit `busy.screen.on_exhausted` decides: `stop` ends
+    /// `deadline_ms` (`Rerun`); changing, it first compares the probe's last frame with the pages
+    /// the return-home package recognises at its entry (#411 A56, LADDER-ANY:
+    /// `return_home_entry_shown`) and runs the rung again when the frame shows one (`Rerun`),
+    /// else it holds again; a probe that cannot be made goes on to the next rung (`Escalate`).
+    /// The first probe makes no comparison: the run that just failed saw that screen. At the
+    /// limit `busy.screen.on_exhausted` decides: `stop` ends
     /// the ladder `exhausted` with `recovery_ladder_hold_exhausted` and no restart (`Ended`),
     /// `escalate` goes on to the next rung (`Escalate`). A holding interruption during a hold,
     /// or a renewal refused before a later probe or before an entry page's rerun (renewed to
     /// `hold.margin_ms` after the comparison), ends the climb as at every rung boundary, the
-    /// return-home rung recorded failed with it (`Ended`).
+    /// return-home rung recorded failed with it (`Ended`). #480 PG-2b fix round 1: so does a
+    /// holding interruption found by the check right before either rerun
+    /// (`settle_rerun_interrupted`), after the probe and its comparison.
     fn climb_screen_gate(
         &self,
         pending: &PendingRecoveryLadder,
@@ -2967,6 +3760,10 @@ impl HostShared {
                             )?;
                             return Ok(ScreenStep::Ended);
                         }
+                        // #480 PG-2b fix round 1: the holding check right before the rerun.
+                        if self.settle_rerun_interrupted(pending, key, rungs_tried)? {
+                            return Ok(ScreenStep::Ended);
+                        }
                         let attempt = self.recovery_return_home(pending, deadline_ms, key)?;
                         return Ok(ScreenStep::Rerun { failure, attempt });
                     }
@@ -2992,6 +3789,10 @@ impl HostShared {
                 }
                 (ScreenProbe::Settled, Some(failure)) => {
                     if self.ladder_rerun_suppressed(pending, deadline_ms)? {
+                        return Ok(ScreenStep::Ended);
+                    }
+                    // #480 PG-2b fix round 1: the holding check right before the rerun.
+                    if self.settle_rerun_interrupted(pending, key, rungs_tried)? {
                         return Ok(ScreenStep::Ended);
                     }
                     let attempt = self.recovery_return_home(pending, deadline_ms, key)?;
@@ -3200,17 +4001,22 @@ impl HostShared {
     }
 
     /// #411 A56 (P10; Friday review item 8; #411 comment 6355995369, fix 1): whether `frame`, the
-    /// last frame of a recheck's changing probe, shows a page of the return-home package's entry
-    /// (its declared `entry_page`, one page or an entry page set; a `linear_steps` package's first
-    /// step page), recognised as the package recognises its pages: the climb's return-home
-    /// package (the one its rung runs) admitted again, the frame read back from its artifact, as a
-    /// Lab operation reads its frames, and compared through the display adapter's frame gate under
-    /// the game's declaration (`PreparedContainedTask::entry_pages_on_frame`). A package whose
-    /// entry lists no page (`any`, or none) shows none, and no frame is read. A comparison that
-    /// cannot be made (the package not admitted, the game's standard-pack root refused, the frame
-    /// unreadable, refused by the gate or not evaluated) is recorded under the frame's links and
-    /// shows none, so the hold goes on as before; only a failure that poisons the Runtime is
-    /// returned.
+    /// last frame of a recheck's changing probe, shows a page the return-home package's run
+    /// recognises at its entry: a page of its entry (its declared `entry_page`, one page or an
+    /// entry page set; a `linear_steps` package's first step page), or, LADDER-ANY (the
+    /// coordinator's ruling of 12-10), for a page-graph package whose `entry_page` is `any` and
+    /// whose run looks before it acts, the one page of the package its first wait for any page
+    /// would take, recognised as the package recognises its pages: the climb's return-home package
+    /// (the one its rung runs) admitted again, the frame read back from its artifact, as a Lab
+    /// operation reads its frames, and compared through the display adapter's frame gate under the
+    /// game's declaration (`PreparedContainedTask::entry_pages_on_frame`). A package whose run
+    /// recognises no page before it acts (a `linear_steps` package whose first step starts from
+    /// `any`, a page-graph application entry) or has no entry to recognise (a page-graph package
+    /// without `entry_page`) shows none, and no frame is read
+    /// (`PreparedContainedTask::recognises_entry_on_frame`). A comparison that cannot be made (the
+    /// package not admitted, the game's standard-pack root refused, the frame unreadable, refused
+    /// by the gate or not evaluated) is recorded under the frame's links and shows none, so the
+    /// hold goes on as before; only a failure that poisons the Runtime is returned.
     fn return_home_entry_shown(
         &self,
         pending: &PendingRecoveryLadder,
@@ -3246,19 +4052,24 @@ impl HostShared {
                 ));
             }
         };
+        let templates = self.instance_templates(&pending.instance_alias)?;
         let prepared = match super::contained_task::prepare_contained_task(
             &pending.instance_alias,
             &request,
             self.execution()?.vision_provider(),
             Instant::now() + Duration::from_millis(request.response_deadline_ms()),
+            &templates,
         ) {
             Ok(prepared) => prepared,
             Err(failure) => return not_compared(failure),
         };
-        if prepared.navigation_entry_pages().is_none() {
+        if !prepared.recognises_entry_on_frame() {
             return Ok(false);
         }
-        let layout = match self.prepare_run_interrupts(&prepared) {
+        // Workflow #392 DA-2b-B: the frame is compared under the declaration a run of the
+        // instance maps under: the game's, else the instance's own rule (fix round 1: settled in
+        // the one place every run's preparation settles it).
+        let layout = match self.prepare_run_interrupts(&pending.instance_alias, &prepared) {
             Ok(standard_pack) => standard_pack.display_layout,
             Err(failure) => return not_compared(failure),
         };
@@ -3359,9 +4170,7 @@ impl HostShared {
         let (adb_probe_ms, entry_hold_ms) = bounds;
         let margin_ms = pending.config.hold.margin_ms;
         let request = self
-            .startup_packages()?
-            .get(&pending.instance_id)
-            .cloned()
+            .startup_package(pending.instance_id)?
             .ok_or_else(|| ladder_invariant(HostCode::RecoveryLadderStartupPackageMissing))?;
         // Workflow #369 Q-5 (B1): the entry's ADB probe and the stop run on the key.
         if let Some(failed) =
@@ -3382,6 +4191,14 @@ impl HostShared {
             RestartEntry::Stop => true,
             RestartEntry::RunOnly => false,
         };
+        // #480 PG-2b (fix round 1, item 3, ruled by the coordinator): the holding check comes just
+        // before the rung's first step that stops something: on a member of a device group of
+        // several the stop of the other members below, else the stop of the assigned application.
+        // Interrupted here, the rung has stopped nothing: it owes nothing, and nothing is
+        // forgotten.
+        if stops && let Some(interrupted) = self.rung_step_interrupted(pending, key, false)? {
+            return Ok(interrupted);
+        }
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run", "Where the
         // switch runs"): on a member of a device group of several the rung first stops the member
         // in front (every other member with the front unknown) on the ladder's key, before it
@@ -3418,7 +4235,11 @@ impl HostShared {
     /// The application restart rung after its entry and, on a member of a device group of
     /// several, after the member in front was stopped ([`Self::recovery_application_restart`]):
     /// with `stops`, the assigned application stopped on the key and a fenced instance prepared
-    /// again (each step renewed to `hold_ms`), then the startup package's run.
+    /// again (each step renewed to `hold_ms`), then the startup package's run. #480 PG-2b: the
+    /// holding check comes just before the startup package's run (`rung_step_interrupted`; the
+    /// one before the stop is made by the caller, fix round 1); an interruption ends the rung
+    /// there, before anything more is done to the game, and a pause that interrupts it after the
+    /// stop hands the startup run off (fix round 1, item 4).
     fn restart_assigned_application(
         &self,
         pending: &PendingRecoveryLadder,
@@ -3454,6 +4275,9 @@ impl HostShared {
                 });
             }
         }
+        if let Some(interrupted) = self.rung_step_interrupted(pending, key, stops)? {
+            return Ok(interrupted);
+        }
         let mut startup = self
             .prepare_startup_package(resolved, pending.links.clone(), pending.request_id)
             .map_err(|failure| *failure.error)?
@@ -3476,11 +4300,13 @@ impl HostShared {
     ) -> RuntimeHostResult<RestartEntry> {
         let material_deadline =
             Instant::now() + Duration::from_millis(request.response_deadline_ms());
+        let templates = self.instance_templates(&pending.instance_alias)?;
         let prepared = match super::contained_task::prepare_contained_task(
             &pending.instance_alias,
             request,
             self.execution()?.vision_provider(),
             material_deadline,
+            &templates,
         ) {
             Ok(prepared) => prepared,
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
@@ -3655,7 +4481,40 @@ impl HostShared {
     /// configured bound and the margin (review L-3; Workflow #387 D1c); the readiness wait
     /// renews to its window's end. Workflow #369-1: the rung then waits for a usable environment
     /// (`await_recovery_readiness`), records `recovery_environment_ready`, and runs the
-    /// instance's startup package on the key; only that run's success recovers the rung.
+    /// instance's startup package on the key; only that run's success recovers the rung. #480
+    /// PG-2b: the holding check comes again just before that run (`rung_step_interrupted`). Fix
+    /// round 1 (item 4): from the Start on (each readiness attempt and poll, and that check), a
+    /// pause that interrupts the rung hands its startup run off (`rung_hold_interrupted`); the
+    /// checks before the Stop and before the Start hand nothing off.
+    ///
+    /// #503 MEM-3 (register §1.573; `contracts/emulator-control.md`, "Rungs"): the rung asks the
+    /// start gate once, through the one gate function (`rung_start_gate`). At the holding check
+    /// before its Stop it judges, once, whether the instance's wake could bring it back
+    /// (`rung_wake_brings_back`). Where it could, the gate is asked at the holding check before the
+    /// Start (the Stop confirmed, or a timed-out Stop's old process gone); held, the emulator stays
+    /// stopped, the instance is handed to the idle planner (`sleep_after_rung`) and the rung ends
+    /// `GateHeld` (ruling 3); should the planner not take it (fix round 1: an instruction or a
+    /// fence since the Stop, which the hand-off's own look sees; by reading never its phase), the
+    /// Start goes on as before this slice, so the emulator is never left stopped with nothing
+    /// owning it, and one record says so (`recovery_emulator_start_hand_off_refused`, ruling 4).
+    /// Where it could not, the gate is asked at the holding check before the Stop; held, the rung
+    /// stops nothing and ends `GateSkipped` (ruling 5). Fix round 1 (ruling 1): a pass hands the
+    /// rung the mark of its Start under way (`RungStartMark`), which it keeps from the pass (after
+    /// the Stop where the wake could bring the instance back, before it otherwise, so across the
+    /// Stop too) until its Start has returned (where the Start's stamp of the spacing clears it,
+    /// and the guard is dropped right after) or the rung ends in any other way (every `return` and
+    /// `?` below, and a panic's unwinding, drop it); while it is kept no automatic start goes on
+    /// and no other rung passes. With the gate open, no turn held and no other rung starting, the
+    /// rung restarts as before. The stretch of entry blocks is marked once the Stop is dispatched
+    /// (`note_entry_emulator_restart`, ruling 6).
+    ///
+    /// EMU-HANG H3 (the coordinator's rulings of 12-06): where the wake could not bring the
+    /// instance back (a fence's ladder is such a rung), the ask before the Stop counts the commit
+    /// that Stop frees while the emulator reads running in the registry
+    /// (`emulator_reads_running`): a restart stops before it starts, so it takes no more than it
+    /// frees. Passed only by it, the rung goes on as on any pass and keeps its mark from that pass
+    /// to its Start's return (`recovery_emulator_start_stop_credited` says so); held all the same,
+    /// it is skipped as before.
     fn recovery_emulator_restart(
         &self,
         pending: &PendingRecoveryLadder,
@@ -3672,12 +4531,52 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
         let mut stopped = None;
+        // #503 MEM-3: whether the instance's wake could bring it back, judged at the holding check
+        // before the Stop.
+        let mut sleeps = false;
+        // #503 MEM-3 fix round 1 (ruling 1): the mark of this rung's Start under way, from its
+        // pass to its Start's return; dropped on every way out of the rung.
+        let mut under_way = None;
         for action in [EmulatorInstanceAction::Stop, EmulatorInstanceAction::Start] {
             if let Some(reason) = self.ladder_hold_interrupted(pending, key)? {
                 return Ok(RungAttempt::Failed {
                     run_id: None,
                     reason,
                 });
+            }
+            if action == EmulatorInstanceAction::Stop {
+                sleeps =
+                    self.rung_wake_brings_back(pending.instance_id, &pending.instance_alias)?;
+                if !sleeps {
+                    // EMU-HANG H3: asked before the Stop, the gate counts what that Stop frees
+                    // while the emulator reads running.
+                    let own_stop = self.emulator_reads_running(pending.instance_id)?;
+                    match self.rung_start_gate(
+                        pending.instance_id,
+                        &pending.instance_alias,
+                        own_stop,
+                    )? {
+                        RungGate::Pass(mark) => under_way = mark,
+                        RungGate::Held(held) => {
+                            return Ok(RungAttempt::GateSkipped {
+                                outcome: Outcome::new(HostCode::RecoveryRungSkippedStartHeld)
+                                    .caused_by(held),
+                            });
+                        }
+                    }
+                }
+            } else if sleeps {
+                match self.rung_start_gate(pending.instance_id, &pending.instance_alias, false)? {
+                    RungGate::Pass(mark) => under_way = mark,
+                    RungGate::Held(held) => {
+                        if self.sleep_after_rung(pending.instance_id, &pending.instance_alias)? {
+                            return Ok(RungAttempt::GateHeld { outcome: held });
+                        }
+                        // Fix round 1 (ruling 4): the planner would not take the stopped
+                        // instance, so the Start goes on as before this slice, and is told.
+                        self.record_rung_start_unheld(pending, held)?;
+                    }
+                }
             }
             let bound_ms = if action == EmulatorInstanceAction::Stop {
                 bounds.stop_bound_ms
@@ -3697,10 +4596,20 @@ impl HostShared {
                 pending.links.clone(),
                 CommandPayloadDraft::received(action.event_action(), AuditInput::new()),
             )?;
+            // Workflow #490 ENTRY-A fix round 4 (ruling 4): the instance's stretch of entry blocks
+            // notes that one of its ladders restarted the emulator; #503 MEM-3 (ruling 6): once
+            // the rung's Stop is dispatched, so a rung skipped before it leaves the stretch
+            // unmarked.
+            if action == EmulatorInstanceAction::Stop {
+                self.note_entry_emulator_restart(pending)?;
+            }
             // Read the registered binding again after Stop; Start discovers its new port.
             let current = self
                 .resolve_instance(&resolved.instance_alias)
                 .map_err(|failure| *failure.error)?;
+            // #503 MEM-3 fix round 1, tests: a hook a test set for this control of the rung.
+            #[cfg(test)]
+            self.before_rung_control_for_test(action)?;
             let driven = match self.drive_emulator_control_while_guarded(
                 &current,
                 pending.links.clone(),
@@ -3751,6 +4660,10 @@ impl HostShared {
                 )?;
                 continue;
             }
+            // #503 MEM-3 fix round 1 (ruling 1): the Start returned; its stamp of the spacing
+            // cleared the mark of it under way where it met the provider, and the guard goes now,
+            // before the readiness wait.
+            drop(under_way.take());
             if !driven.outcome.running {
                 return Ok(RungAttempt::Failed {
                     run_id: None,
@@ -3789,6 +4702,15 @@ impl HostShared {
                     },
                 ),
             )?;
+            // #480 PG-2b: the holding check before the startup package's run, as before the Stop
+            // and the Start; an instance without a startup package runs nothing here and ends
+            // `environment_ready` as before. Fix round 1 (item 4): a pause that interrupts it
+            // hands the startup run off.
+            if self.has_startup_package(pending.instance_id)?
+                && let Some(interrupted) = self.rung_step_interrupted(pending, key, true)?
+            {
+                return Ok(interrupted);
+            }
             let startup = self
                 .prepare_startup_package(&current, pending.links.clone(), pending.request_id)
                 .map_err(|failure| *failure.error)?;
@@ -3803,6 +4725,44 @@ impl HostShared {
             };
         }
         Err(ladder_invariant(HostCode::RecoveryStartMissing))
+    }
+
+    /// #503 MEM-3 fix round 1 (register §1.573, ruling 4): the emulator-restart rung of `pending`,
+    /// whose Start the start gate held after its Stop, starts the emulator all the same because the
+    /// idle planner would not take the stopped instance (`sleep_after_rung` answered `false`), so
+    /// that it is not left stopped with nothing owning it. One `runtime.failed` record at warning
+    /// under the instance (fresh system links, as the gate's own records: no record of the ladder's
+    /// request), `recovery_emulator_start_hand_off_refused` with the instance's alias, caused by
+    /// what held the Start (`held`: the commit with its read and the reserve, or another start
+    /// under way, `retry_after_ms` when the spacing held it).
+    fn record_rung_start_unheld(
+        &self,
+        pending: &PendingRecoveryLadder,
+        held: Outcome,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::RunRecoveryLadder;
+        let links = self.events.system_links()?.with_instance_id(
+            self.events
+                .issuer()
+                .issue_registered_instance(pending.instance_id),
+        );
+        self.append_event_raw(
+            EventSeverity::Warning,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                Outcome::new(HostCode::RecoveryEmulatorStartHandOffRefused)
+                    .alias(pending.instance_alias.as_str())
+                    .caused_by(held),
+                DiagnosticDetailDraft::new("recovery_ladder", at, "runtime_host", at.as_str()),
+                AuditInput::new(),
+            ),
+        )
+        .map(|_| ())
     }
 
     /// Workflow #369-1: after a confirmed Start, waits until Android reports a resumed activity
@@ -3822,7 +4782,10 @@ impl HostShared {
     /// when the window ends before the boot check ever passed (so no preparation ran, review
     /// L-R4-2), otherwise `recovery_environment_not_ready`. The window, the backoff and every
     /// poll's verdict read the host's `RuntimeClock` (test plan v2.2 section 3.10 H-1-rest,
-    /// HOST-I2); a poll still sleeps `readiness_poll_ms` and reads the clock when it wakes.
+    /// HOST-I2); a poll still sleeps `readiness_poll_ms` and reads the clock when it wakes. #480
+    /// PG-2b fix round 1 (item 4): the emulator is up, so each of these holding checks, and every
+    /// one of the retry wait (`await_recovery_retry`), owes the startup run: a pause that
+    /// interrupts it hands that run off (`rung_hold_interrupted`).
     fn await_recovery_readiness<'guard>(
         &self,
         pending: &PendingRecoveryLadder,
@@ -3839,7 +4802,7 @@ impl HostShared {
         let mut retries = 0_usize;
         let mut prepared = false;
         loop {
-            if let Some(reason) = self.ladder_hold_interrupted(pending, key)? {
+            if let Some(reason) = self.rung_hold_interrupted(pending, key, true)? {
                 return Ok(Err(reason));
             }
             let window_ms = deadline_ms.saturating_sub(self.monotonic_ms()?);
@@ -3978,7 +4941,8 @@ impl HostShared {
         let alias = pending.instance_alias.as_str();
         let stopped = || self.fatal.is_shutdown_requested();
         loop {
-            if let Some(reason) = self.ladder_hold_interrupted(pending, key)? {
+            // #480 PG-2b fix round 1 (item 4): after the Start; a pause hands the startup run off.
+            if let Some(reason) = self.rung_hold_interrupted(pending, key, true)? {
                 return Ok(Some(reason));
             }
             let now_ms = self.monotonic_ms()?;
@@ -4012,7 +4976,7 @@ impl HostShared {
             return Ok(Some(not_ready));
         }
         loop {
-            if let Some(reason) = self.ladder_hold_interrupted(pending, key)? {
+            if let Some(reason) = self.rung_hold_interrupted(pending, key, true)? {
                 return Ok(Some(reason));
             }
             let now_ms = self.monotonic_ms()?;
@@ -4172,6 +5136,26 @@ impl HostShared {
         severity: EventSeverity,
         phase: RuntimeLifecyclePhase,
     ) -> RuntimeHostResult<()> {
+        self.append_ladder_fact_as(pending, severity, phase, ClimbEnd::default())
+    }
+
+    /// [`Self::append_recovery_ladder_fact`] of a climb's end that `climb` describes further
+    /// (Workflow #490 ENTRY-A fix rounds 2 and 3: whether a holding interruption or the game's
+    /// update dialog ended it).
+    fn append_ladder_fact_as(
+        &self,
+        pending: &PendingRecoveryLadder,
+        severity: EventSeverity,
+        phase: RuntimeLifecyclePhase,
+        climb: ClimbEnd,
+    ) -> RuntimeHostResult<()> {
+        // Workflow #490 ENTRY-A and fix round 1 (`entry_blocks.rs`): what the fact tells its
+        // instance's entry block. A plan drill acted on nothing and tells it nothing.
+        let effect = if pending.plan_drill() {
+            None
+        } else {
+            entry_effect(&phase, climb)
+        };
         self.append_event_raw(
             severity,
             EventSource::Runtime,
@@ -4179,8 +5163,154 @@ impl HostShared {
             EventActor::Runtime,
             pending.links.clone(),
             ladder_fact_payload(self.owner_epoch, pending, phase),
-        )
-        .map(|_| ())
+        )?;
+        match effect {
+            Some(EntryEffect::Ended) => self.note_entry_climb_ended_block(pending),
+            Some(EntryEffect::Failed) => {
+                self.note_entry_recovery_failed(pending, EntryRecoveryEnd::Exhausted)
+            }
+            Some(EntryEffect::UpdateDialog) => {
+                self.note_entry_recovery_failed(pending, EntryRecoveryEnd::UpdateDialog)
+            }
+            Some(EntryEffect::PersonRequired) => {
+                self.note_entry_recovery_failed(pending, EntryRecoveryEnd::PersonRequired)
+            }
+            // MAINT-HOLD (H8): the instance's entry block ends with its held recovery dropped (with
+            // its record), so once the maintenance deferral's time has passed a candidate is
+            // dispatched, which is the try; the stretch is not closed to later climbs.
+            Some(EntryEffect::Maintenance) => self.end_entry_block(pending.instance_id),
+            // A blackout that covers the instance ends its block there and drops the recovery
+            // (nothing is dispatched inside it, and SR-4a3 raises nothing after it); one that only
+            // comes within the rung's time limit holds the recovery until its end, and the block
+            // ends once the blackout covers the instance (`take_up_entry_recoveries`).
+            Some(EntryEffect::Blackout { until_unix_ms }) => {
+                if self
+                    .blackout_covering(pending.instance_id, &pending.instance_alias)?
+                    .is_some()
+                {
+                    self.end_entry_block(pending.instance_id)
+                } else if pending.drill.is_none() {
+                    self.hold_entry_recovery(pending.instance_id, pending.clone(), until_unix_ms)
+                } else {
+                    Ok(())
+                }
+            }
+            Some(EntryEffect::Transient) => self.hold_entry_recovery_again(pending.clone()),
+            Some(EntryEffect::Interrupted) => self.hold_interrupted_entry_recovery(pending.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Workflow #490 ENTRY-A fix round 2 (ruling 2): whether a rung of kind `rung` restarts the
+/// application: the application restart, and the emulator restart above it.
+const fn restarts_application(rung: RecoveryRung) -> bool {
+    match rung {
+        RecoveryRung::ReturnHome => false,
+        RecoveryRung::ApplicationRestart | RecoveryRung::EmulatorRestart => true,
+    }
+}
+
+/// Workflow #490 ENTRY-A fix round 2 (ruling 1; `contracts/policy-suspension.md`, "A failure at
+/// the entry"): whether a code's class is `pack_logic_mismatch`, the one class a failure at the
+/// entry has (the entry's own layers found the screen not what their packages expect). Decided by
+/// the code's class (`ladder_class_of`), never by its name.
+fn entry_class(code: &CodeStr) -> bool {
+    ladder_class_of(code.as_str())
+        == Some(actingcommand_contract::outcome::LadderClass::PackLogicMismatch)
+}
+
+/// Workflow #490 ENTRY-A fix rounds 2 and 3: what ended a climb that its `exhausted` end fact does
+/// not say and the entry block reads.
+#[derive(Clone, Copy, Default)]
+enum ClimbEnd {
+    /// Its own course: its rungs ran and failed, or a busy or screen hold's limit stopped it.
+    #[default]
+    Ran,
+    /// A holding interruption (a pause, business capacity, a drain or a shutdown): no failure of
+    /// the recovery.
+    Interrupted,
+    /// Fix round 3 (ruling 4): the game's update dialog ended a rung's run (UPD-1): no climb again
+    /// in the stretch.
+    UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run: no climb again in the
+    /// stretch, as after the update dialog.
+    PersonRequired,
+    /// MAINT-HOLD (H8): a page of a game closed for maintenance ended a rung's run: the instance's
+    /// entry block ends, its held recovery dropped.
+    Maintenance,
+}
+
+/// Workflow #490 ENTRY-A fix round 1 (`entry_blocks.rs`): what one of a ladder's facts tells the
+/// entry block of its instance.
+enum EntryEffect {
+    /// The ladder ended `recovered` or `environment_ready`: its climb counts in the instance's
+    /// stretch and it ends the block. Fix round 3 (ruling 1): no evidence against a pair, at any
+    /// rung.
+    Ended,
+    /// The ladder ended without recovering (`exhausted`), its rungs having run and failed (or a
+    /// busy or screen hold's limit stopped it).
+    Failed,
+    /// Fix round 3 (ruling 4): the game's update dialog ended a rung's run, which ends the ladder
+    /// `exhausted` at Warning: a person is told, and the block's ladder is not climbed again in its
+    /// stretch.
+    UpdateDialog,
+    /// #479 PERSON: a page only a person can deal with ended a rung's run, which ends the ladder
+    /// `exhausted` at Warning: the block's ladder is not climbed again in its stretch.
+    PersonRequired,
+    /// MAINT-HOLD (H8): a page of a game closed for maintenance ended a rung's run, which ends the
+    /// ladder `exhausted` at Warning: the block ends and its held recovery is dropped, so the
+    /// instance is held by the maintenance deferral alone and a candidate is let through once its
+    /// time has passed.
+    Maintenance,
+    /// A blackout dropped the ladder; `until_unix_ms` is the blackout's end.
+    Blackout { until_unix_ms: u64 },
+    /// A transient obstacle refused the ladder (its admission's refusal, another ladder that holds
+    /// or waits for the instance, a later preparation that superseded its own): no failure of the
+    /// recovery, which is held again and tried at the lease sweep's next tick once nothing holds
+    /// the instance.
+    Transient,
+    /// Fix round 2: a holding interruption ended the ladder's climb (`exhausted` at Warning,
+    /// `recovery_ladder_interrupted`: a pause, business capacity, a drain or a shutdown): no
+    /// failure of the recovery either, which is held again; fix round 3 (ruling 3): as a later
+    /// climb of its stretch, paced from this end.
+    Interrupted,
+}
+
+/// The entry block's reading of the ladder fact `phase`, `climb` saying what its end fact does not;
+/// `None` for every fact that tells it nothing (a start, a rung, a cool-down's suppression, which
+/// holds the recovery by itself).
+fn entry_effect(phase: &RuntimeLifecyclePhase, climb: ClimbEnd) -> Option<EntryEffect> {
+    match phase {
+        RuntimeLifecyclePhase::RecoveryLadderFinished { ladder_result, .. } => {
+            match ladder_result {
+                RecoveryLadderOutcome::Recovered | RecoveryLadderOutcome::EnvironmentReady => {
+                    Some(EntryEffect::Ended)
+                }
+                RecoveryLadderOutcome::Exhausted => Some(match climb {
+                    ClimbEnd::Ran => EntryEffect::Failed,
+                    ClimbEnd::Interrupted => EntryEffect::Interrupted,
+                    ClimbEnd::UpdateDialog => EntryEffect::UpdateDialog,
+                    ClimbEnd::PersonRequired => EntryEffect::PersonRequired,
+                    ClimbEnd::Maintenance => EntryEffect::Maintenance,
+                }),
+                RecoveryLadderOutcome::Planned => None,
+            }
+        }
+        RuntimeLifecyclePhase::RecoveryLadderSuppressed {
+            reason,
+            until_unix_ms,
+            ..
+        } => match reason {
+            RecoveryLadderSuppression::Blackout => Some(EntryEffect::Blackout {
+                until_unix_ms: *until_unix_ms,
+            }),
+            RecoveryLadderSuppression::AdmissionDenied
+            | RecoveryLadderSuppression::AlreadyRunning
+            | RecoveryLadderSuppression::PreparationSuperseded => Some(EntryEffect::Transient),
+            RecoveryLadderSuppression::Cooldown => None,
+        },
+        _ => None,
     }
 }
 
@@ -4344,6 +5474,17 @@ fn drill_suppressed(reason: RecoveryLadderSuppression, until_unix_ms: u64) -> Ru
             HostLocation::RecoveryLadderDrill,
             RuntimeErrorCode::RuntimeBusy,
         ),
+    }
+}
+
+/// #480 PG-2b fix round 1: a failure of a rung's hand-off of its owed startup run
+/// (`hand_off_owed_startup_run`), where the ladder can return a Runtime error only: one that
+/// poisons the Runtime is fatal.
+fn owed_startup_failure(failure: RequestFailure) -> RuntimeHostError {
+    if failure.poison_runtime {
+        (*failure.error).into_fatal()
+    } else {
+        *failure.error
     }
 }
 

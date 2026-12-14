@@ -152,6 +152,277 @@ actingcommand_contract::outcome_codes! {
         /// readiness was given, or (item `unrecorded_screen_code`) an information line that never
         /// stops a pack (keys `package_id`, `readiness_item`, `readiness_unjudged`).
         PackageReadinessUnjudged => "package_readiness_unjudged": info / none,
+        // Workflow #463 S3-10: `actinglab standard-pack trial`, its plan and its record
+        // (`standard_pack_trial`, contracts/standard-pack-trial.md). Its malformed arguments are
+        // `validation_failed`, as the command line's are (fix round 2).
+        /// Workflow #463 S3-10: the state directory is, or lies inside, a repository or an
+        /// installed root (keys `path`, `trial_state_place`).
+        TrialStateDirRefused => "trial_state_dir_refused": error / none,
+        /// Workflow #463 S3-10 fix round 2: a trial record of that name, or the `.part` of one,
+        /// is there already and is never replaced (key `path`, the file that is there). Workflow
+        /// #463 S3-11 fix round 2: or the run being recorded has its record already, whatever
+        /// content that record names (`path` that record): a run has one record.
+        TrialRecordExists => "trial_record_exists": error / none,
+        /// Workflow #463 S3-10: the operating system refused a step of writing a trial record,
+        /// and no record was written (key `path`; its refusal as the cause; fix round 3: a file
+        /// the write created and could not remove after it, named by a `cleanup` link).
+        TrialRecordWriteFailed => "trial_record_write_failed": error / none,
+        /// Workflow #463 S3-10: a file of a trial record's name does not read as that record (keys
+        /// `path`, `trial_record_problem`; the refusal of the read or of the decoder as its
+        /// cause).
+        TrialRecordUnreadable => "trial_record_unreadable": error / none,
+        /// Warning (Workflow #463 S3-10 fix round 3): a trial record is written and in place, but
+        /// the `.part` its write created is left beside it, its removal refused (key `path`, the
+        /// `.part`; the refusal as its cause). The writer answers success with it in `warnings`.
+        TrialRecordPartLeft => "trial_record_part_left": warning / none,
+        // Workflow #463 S3-11: the run of `actinglab standard-pack trial`
+        // (contracts/standard-pack-trial.md, "The run"). The first is the refusal only the run
+        // needs, before anything is sent or written (`check_trial_run`).
+        /// Workflow #463 S3-11: a trial's run was asked for without `--authorization` (key
+        /// `package_id`); a plan needs none.
+        TrialAuthorizationMissing => "trial_authorization_missing": error / none,
+        // Workflow #503 TRIAL: `trial_irreversible_unacknowledged` is retired in 0.12.101: the run
+        // asks for no acknowledgement of a package the irreversible mark flags.
+        // Workflow #463 S3-8, S3-9: `trial_variables_not_carried` is retired in 0.12.68: a direct
+        // run carries the values `--variable` gives.
+        /// Warning (Workflow #463 S3-11): the trial's run ended normally on another end than the
+        /// one `--expect` named (key `package_id`; optional `outcome_key`, the end's key). The
+        /// command succeeds with `matched` false.
+        TrialEndUnexpected => "trial_end_unexpected": warning / none,
+        /// Workflow #463 S3-11: the read of the trial's run shows that it has not ended yet (keys
+        /// `request_id`, `run_state`: `not_found`, `admitted` or `running`), so no record was
+        /// written; it is read again later (fix round 2: its one cause; an interrupted run and a
+        /// terminal whose record was not found have their own codes).
+        TrialEndUnread => "trial_end_unread": error / none,
+        /// Workflow #463 S3-11: `--collect` names a run that is not a trial's run of the trial's
+        /// package on its instance (keys `request_id`, `trial_collect_problem`).
+        TrialCollectMismatch => "trial_collect_mismatch": error / none,
+        /// Workflow #463 S3-11 fix round 2: the trial's run was interrupted: the Runtime started or
+        /// took over after its first fact, or (RUN-LEASE-END) its lease was released or expired,
+        /// and it has no terminal (`interrupted_unterminated`), so it has no end to record (key
+        /// `request_id`); no record was written.
+        TrialRunInterrupted => "trial_run_interrupted": error / none,
+        /// Workflow #463 S3-11 fix round 2: the read of the trial's run names its terminal (key
+        /// `run_state`, the end it names), but the ledger's record of that terminal was not found
+        /// by its request at its sequence (key `request_id`); no record was written.
+        TrialTerminalUnrecorded => "trial_terminal_unrecorded": error / none,
+        /// Workflow #463 S3-11 fix round 2: the trial's run ended failed or cancelled (keys
+        /// `request_id`, `run_state`) and its terminal names no failure code; its record is written
+        /// and the command fails as for a failed run.
+        TrialEndUncoded => "trial_end_uncoded": error / none,
+        // Workflow #463 S3-12: what `actinglab standard-pack adopt` says before a package is
+        // enabled (contracts/standard-pack-authoring.md, "The trial and the two warnings"). Both
+        // ride in the adoption's `warnings` and refuse nothing.
+        /// Warning (Workflow #463 S3-12): the decision adopts the package in a class that runs
+        /// (business or maintenance), lifting its hold where it had one, so the placement that
+        /// enables it asks for `--authorization` and for `--enables` naming it (key `package_id`).
+        EnablingNeedsAuthorization => "enabling_needs_authorization": warning / none,
+        /// Warning (Workflow #463 S3-12): no passed trial of the content the adoption writes is on
+        /// record in its state directory (key `package_id`; the review's `trial` says what is).
+        NotTried => "not_tried": warning / none,
+        /// Warning (Workflow #463 AC-1 fix round 1): the adoption took no case (`cases.state`
+        /// `none_found` or `package_path`), and `regression/<game>/` holds cases of the package it
+        /// left as they are, neither moved nor run on the content it writes: cases an earlier
+        /// adoption took from a recording and the `.part` of a case an interrupted adoption left
+        /// (keys `package_id`, `paths` those directories relative to `--repo`). It moves and
+        /// removes nothing.
+        AdoptCasesLeft => "adopt_cases_left": warning / none,
+        /// Warning (Workflow #463 AD-1 fix round 1): the check tree's game root could not be read
+        /// again to tell which package each warning of the adoption names (key `path`, that root;
+        /// the reader's refusal as its cause), so every warning is answered whole in `warnings`
+        /// and `other_packages_warnings` is absent. Nothing is refused.
+        AdoptWarningsNotSplit => "adopt_warnings_not_split": warning / none,
+        /// Warning (Workflow #392 V5b): `--replace` replaces a pack directory that carries template
+        /// variants (`resources/template_variants/`) with a package that carries none, so the
+        /// variant images are no longer in the pack (keys `package_id`, `entry` that tree relative
+        /// to `--repo`, `count` the variants it held, or the reading's refusal as its cause).
+        /// Nothing is refused and nothing else of the adoption changes.
+        AdoptTemplateVariantsDropped => "adopt_template_variants_dropped": warning / none,
+        // Workflow #463 S3-15a: the refusals of `actinglab standard-pack status --installation`
+        // (contracts/standard-pack-schedule.md, "Where a pack stands"), each before the game
+        // root, a journal or the suspension report is read.
+        /// Workflow #463 S3-15a: `--root` is not the installed game root of its game in the
+        /// installation actinglab runs from, `<standard_packs.root>\<game>` (key `path`, the root
+        /// given).
+        PackageStatusRootNotInstalled => "package_status_root_not_installed": error / none,
+        /// Workflow #463 S3-15a: this build of actinglab holds no rescue module (it is built for
+        /// Windows only), so it reads no installation for `--installation`.
+        PackageStatusInstallationUnbuilt => "package_status_installation_unbuilt": error / none,
+        // #463 PRIV-1 (`contracts/privacy-zones.md`, "Codes"): the privacy step of a package whose
+        // destination is public, declared ahead of their first answer: in 0.12.74 no command
+        // answers them; the privacy step of `resource verify` and `standard-pack build` and that
+        // of `standard-pack adopt` (later slices of #463 PRIV) answer them from the comparison's
+        // findings (`privacy_zones`).
+        /// #463 PRIV-1, declared ahead: a region of the package, or a rectangle of a case's scene,
+        /// meets a sensitive zone (a region by its reach, or by the bound a region with no fixed
+        /// rectangle is confined to; keys `package_id`, `privacy_rect_kind`, `privacy_zone_id`,
+        /// `privacy_zone_kind`, `privacy_reading`; optional `target_id`, `path`, `json_pointer`).
+        PrivacyZoneMet => "privacy_zone_met": error / none,
+        /// #463 PRIV-1, declared ahead: a region or a scene's rectangle covers the whole base
+        /// (keys `package_id`, `privacy_rect_kind`; optional `target_id`, `path`, `json_pointer`).
+        PrivacyWholeFrame => "privacy_whole_frame": error / none,
+        /// #463 PRIV-1, declared ahead: a region is no fixed rectangle and nothing confines it to
+        /// one (keys `package_id`, `privacy_rect_kind`, `target_id`; optional `path`,
+        /// `json_pointer`).
+        PrivacyRegionUnbounded => "privacy_region_unbounded": error / none,
+        /// #463 PRIV-1, declared ahead: the package's base size is no base of the root's
+        /// declaration (keys `package_id`, `base_width`, `base_height`).
+        PrivacyBaseUndeclared => "privacy_base_undeclared": error / none,
+        /// #463 PRIV-1, declared ahead: a package marked for local use only is in a root that is
+        /// public, as the caller establishes it (key `package_id`; optional `path`).
+        PrivacyDestinationLocal => "privacy_destination_local": error / none,
+        /// Warning (#463 PRIV-1, declared ahead): the root holds no `privacy-zones.json`, so no
+        /// zone of it is compared (optional `path`).
+        PrivacyUndeclared => "privacy_undeclared": warning / none,
+        /// Warning (#463 PRIV-1, declared ahead): what a rectangle check of the package cannot
+        /// see, by kind and count (keys `package_id`, `privacy_unseen_counts`); never a pass.
+        PrivacyUnseen => "privacy_unseen": warning / none,
+        /// Warning (#463 PRIV-1, declared ahead): a finding of a package the transition list names
+        /// with its present content (keys `package_id`, `failure_code`, the finding's code;
+        /// optional `path`, `json_pointer`).
+        PrivacyExempt => "privacy_exempt": warning / none,
+    }
+}
+
+// ---- #463 PRIV-1 (`contracts/privacy-zones.md`): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// #463 PRIV-1: which rectangle of a package a privacy finding names (the vocabulary
+    /// `privacy_rect_kind`): the kind of a read region of the package, or a case's scene.
+    pub enum PrivacyRectKind: "privacy_rect_kind" {
+        /// A template target's search area, which holds its crop.
+        TemplateSearch => "template_search",
+        /// A template target's colour check.
+        ColorCheck => "color_check",
+        /// A colour probe's region.
+        Color => "color",
+        /// A colour digest's region.
+        ColorDigest => "color_digest",
+        /// An OCR target's region.
+        Ocr => "ocr",
+        /// An NN target's region.
+        Nn => "nn",
+        /// A candidate layout's shared OCR read.
+        SharedOcr => "shared_ocr",
+        /// An OCR target a candidate layout reads as a feature, and none as an integer: a
+        /// select's name region.
+        SelectName => "select_name",
+        /// Fix round 1: an OCR target a candidate layout reads as an integer feature
+        /// (`ocr_integer`): a select's quantity column, a list's integer column.
+        SelectQuantity => "select_quantity",
+        /// A rectangle of a regression case's scene.
+        SceneRect => "scene_rect",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// #463 PRIV-1 amendment 1 (the owner's ruling of 11-18): what a sensitive zone holds (the
+    /// vocabulary `privacy_zone_kind`, a zone's `kind` in `privacy-zones.json`).
+    pub enum PrivacyZoneKind: "privacy_zone_kind" {
+        /// Who the account is (a nickname, an account number, a server name): nothing may read
+        /// there. A zone without `kind` is of this kind.
+        Identity => "identity",
+        /// A quantity the account holds: only a reading (a region the kernel reads as a number at
+        /// run time) may read there, and no scene may hold its pixels.
+        Value => "value",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// #463 PRIV-1: what a rectangle check of a package cannot see (the vocabulary
+    /// `privacy_unseen_kind`).
+    pub enum PrivacyUnseenKind: "privacy_unseen_kind" {
+        /// A text an OCR target of the package expects.
+        ExpectedText => "expected_text",
+        /// An alias an identity entry of a candidate layout is read as.
+        Alias => "alias",
+        /// A regression case of another schema, or of none, whose scene was not compared.
+        CaseOtherSchema => "case_other_schema",
+    }
+}
+// ---- #463 PRIV-1: end ----
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-12: the latest trial of the content an adoption writes, as the trial
+    /// records keep it (vocabulary `trial_state`, the member `review.trial.state` of `standard-pack
+    /// adopt`). The train of S3-12 and S3-14 (rulings R1, R2): the one vocabulary of a content's
+    /// trials, the `state` of the trial module's `TrialSummary`, which `standard-pack status`
+    /// answers as `trial.state` too; each record judged by `PackTrialRecord::passed`.
+    pub enum TrialState: "trial_state" {
+        /// The latest record of this content passed (`PackTrialRecord::passed`): its run ended on
+        /// an end the package declares and, when the trial named the end it expected, on that end.
+        Passed => "passed",
+        /// The latest record of this content is of a run that failed or was cancelled, or that
+        /// ended normally on another end than the one the trial expected.
+        Failed => "failed",
+        /// No record of this content is on record.
+        NoRecord => "none",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-11: why the run `--collect` names is not a trial's run (vocabulary
+    /// `trial_collect_problem`, the value `trial_collect_problem` of `trial_collect_mismatch`).
+    pub enum TrialCollectProblem: "trial_collect_problem" {
+        /// The run's facts do not name the trial's package as the package it admitted (another
+        /// one, or none).
+        OtherPackage => "other_package",
+        /// The run's facts do not name the instance the trial is for (another one, or none).
+        OtherInstance => "other_instance",
+        /// Fix round 2: the run is the scheduler's (`dispatch` `scheduled`); a trial's run is sent
+        /// by hand.
+        Scheduled => "scheduled",
+        /// Fix round 2: the run's facts hold no record of its request's origin (`dispatch`
+        /// `unknown`), so whether it was sent by hand is not known.
+        OriginUnknown => "origin_unknown",
+        /// Fix round 2: the run was sent by hand on another channel than the Lab's (`origin` `cli`
+        /// or `ui`); a trial's run is sent on the Lab's channel.
+        OtherChannel => "other_channel",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-8, S3-9 fix round 1 (contracts/standard-pack-trial.md, "The run"): what
+    /// the answer of a trial's run knows of a run the Runtime confirmed nothing of (vocabulary
+    /// `trial_run_unconfirmed`, the member `next.unconfirmed`), said in the place of the line that
+    /// reads the end later, which such a run may never have.
+    pub enum TrialRunUnconfirmed: "trial_run_unconfirmed" {
+        /// The run's request was written and the connection that carried it ended before any of
+        /// its receipt came back: the Runtime confirmed nothing of the run, and whether it was
+        /// accepted or started is not known. A Runtime below `runtime-client` revision 11 ends the
+        /// connection so on a run with values, running nothing; one that stopped while the run was
+        /// in it ends it too.
+        NoReceipt => "no_receipt",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-10: where a state directory refused for trial records lies (vocabulary
+    /// `trial_state_place`, the value `trial_state_place` of `trial_state_dir_refused`).
+    pub enum TrialStatePlace: "trial_state_place" {
+        /// It is, or lies inside, a Git work tree: a directory along its path holds `.git`.
+        Repository => "repository",
+        /// It is, or lies inside, an installed root: a directory along its path holds the
+        /// installer's own state file `install\state.json` (fix round 2).
+        InstalledRoot => "installed_root",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-10 fix round 2: why a file of a trial record's name is not read as that
+    /// record (vocabulary `trial_record_problem`, the value `trial_record_problem` of
+    /// `trial_record_unreadable`).
+    pub enum TrialRecordProblem: "trial_record_problem" {
+        /// The operating system refused to open or read the file, or to list its directory (its
+        /// refusal as the cause).
+        ReadFailed => "read_failed",
+        /// The file is larger than a record is read up to (1 MiB).
+        TooLarge => "too_large",
+        /// The file does not decode as `actingcommand.pack-trial.v1` (the decoder's refusal as
+        /// the cause).
+        Undecodable => "undecodable",
+        /// The file decodes, but is not the record of the package, the content and the time its
+        /// name says.
+        NameMismatch => "name_mismatch",
     }
 }
 
@@ -189,6 +460,37 @@ actingcommand_contract::outcome_vocabulary! {
         /// composer judges by its value, fix round 3), which adopt does not turn into a
         /// maintenance rule (fix round 2).
         BusinessRuleInTheWay => "business_rule_in_the_way",
+        /// Workflow #463 AC-1: the name of a case of the recording's set gives no directory
+        /// `<package_id>.<case>` of the checkout: it holds a dot, is not one path segment, or the
+        /// name with its `.part` is longer than a file name takes (255 bytes).
+        CaseNameInvalid => "case_name_invalid",
+        /// Workflow #463 AC-1: the directory a case of the recording would be written to,
+        /// `regression/<game>/<package_id>.<case>`, is there and is no case an adoption took from
+        /// a recording of this package.
+        CasePlaceTaken => "case_place_taken",
+        /// Workflow #463 AC-1: a case of the recording fails on the package as this adoption
+        /// writes it (the one runner's verdict `failed`); fix round 1: the details list the cases
+        /// that did not pass as `resource regression` lists them, by its one rule.
+        CaseFailed => "case_failed",
+        /// Workflow #463 AC-1 fix round 1: `record ready`'s one function refused the recording
+        /// otherwise than as one the Lab cannot read whole (the state not read, the recording's
+        /// identity not its own, its answer not serialized): the recording is not judged, and
+        /// adoption takes none it did not judge (that refusal the cause).
+        RecordingNotJudged => "recording_not_judged",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 AC-1: which regression cases `standard-pack adopt` took (the vocabulary
+    /// `adopt_cases`, the member `cases.state` of its answer).
+    pub enum AdoptCasesState: "adopt_cases" {
+        /// The cases of the recording's last stop, read from its `out/<package_id>.cases/`.
+        Taken => "taken",
+        /// The recording's last stop wrote no cases beside its package (a stop of a build before
+        /// #463 S2-10): none is taken.
+        NoneFound => "none_found",
+        /// The package was given by its path (`--package`), which carries no case: none is read.
+        PackagePath => "package_path",
     }
 }
 
@@ -241,7 +543,8 @@ actingcommand_contract::outcome_vocabulary! {
         AdmissionRefused => "admission_refused",
         /// S2: the game root holds no `schedule.json` and no root file gives the pack a role.
         ScheduleMissing => "schedule_missing",
-        /// S2: no rule names the pack and no root file gives it a role.
+        /// S2: no rule names the pack, no root file gives it a role and (Workflow #482 P) no other
+        /// pack names it as its prerequisite.
         Unclassified => "unclassified",
         /// S2: `schedule.json` holds the pack (`held`).
         Held => "held",
@@ -352,7 +655,7 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Fix round 1: the supporting part a root file gives a pack (the vocabulary
     /// `readiness_role`, the member `roles`), the parts of
-    /// `standard_pack_maintenance_packages`.
+    /// `standard_pack_maintenance_packages`; Workflow #482 P: or another pack's `control.json`.
     pub enum ReadinessRole: "readiness_role" {
         /// A `bundle.json` `maintenance[]` entry's use `startup`.
         Startup => "startup",
@@ -370,6 +673,107 @@ actingcommand_contract::outcome_vocabulary! {
         Handler => "handler",
         /// A package an `interrupts.json` `then.run` names.
         ThenRun => "then_run",
+        /// Workflow #482 P: a package another pack of the root names in its `control.json`
+        /// `prerequisite_package_id`, which no rule names, no hold lists and no root file gives a
+        /// role: other packs' runs run it first.
+        Prerequisite => "prerequisite",
     }
 }
 // ---- Workflow #464 P3: end ----
+
+// ---- Workflow #463 S3-14 (`contracts/standard-pack-schedule.md`, "Where a pack stands"): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-14: where a pack stands in stage three of package making (the vocabulary
+    /// `stage_state`, the member `stage_state` of `standard-pack status`). The train of S3-12 and
+    /// S3-14 (ruling R5): it says only what the row knows.
+    pub enum StageState: "stage_state" {
+        /// Its readiness item S1 does not hold: the loader, or `standard-pack check`, refuses it.
+        NotAdmitted => "not_admitted",
+        /// The train (R5): admitted, and the composer refuses the root's `schedule.json`
+        /// (`enabled.state` `not_judged`): the Runtime keeps the last schedule it accepted, which
+        /// the root does not tell.
+        NotJudged => "not_judged",
+        /// Admitted, and nothing of the root's accepted `schedule.json` enables it: it is held
+        /// (`enabled.state` `held`), or no rule names it (`not_placed`).
+        CanBeTried => "can_be_tried",
+        /// The train (R5): admitted, and it plays a supporting part a root file gives it, used by
+        /// other packs' runs, and no rule names it (`enabled.state` `not_scheduled`).
+        Supporting => "supporting",
+        /// Admitted, and a rule of the root's `schedule.json` enables it (`enabled.state`
+        /// `enabled`).
+        Enabled => "enabled",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-14: whether the root's `schedule.json` enables a pack, judged from the
+    /// classification its readiness item S2 reads (the vocabulary `enabled_state`, the member
+    /// `enabled.state` of `standard-pack status`).
+    pub enum EnabledState: "enabled_state" {
+        /// A rule names it and it is not held: the scheduler dispatches it by that rule.
+        Enabled => "enabled",
+        /// `schedule.json` holds it, and no root file gives it a supporting part.
+        Held => "held",
+        /// No rule names it, it is not held and no root file gives it a supporting part, or the
+        /// root holds no `schedule.json`: nothing places it into scheduling.
+        NotPlaced => "not_placed",
+        /// It plays a supporting part a root file gives it and no rule dispatches it (the
+        /// readiness's `not_scheduled`).
+        NotScheduled => "not_scheduled",
+        /// The composer refuses the root's `schedule.json`, so no rule is classified (S2
+        /// `composition_refused`); the Runtime keeps the last schedule it accepted, which this root
+        /// does not tell.
+        NotJudged => "not_judged",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-14: what `standard-pack status` says of the authorization a pack was
+    /// enabled under (the vocabulary `pack_authorization`, the member `enabled.authorization`).
+    pub enum PackAuthorization: "pack_authorization" {
+        /// No placement journal read names the pack: the tool never infers an authorization.
+        NotRecorded => "not_recorded",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-14: why no authorization is recorded for a pack (the vocabulary
+    /// `authorization_unrecorded`, the member `enabled.authorization_unrecorded`). Workflow #463
+    /// S3-15a: one word per cause.
+    pub enum AuthorizationUnrecorded: "authorization_unrecorded" {
+        /// The placement journals were not read: the row was not asked to read the installation
+        /// (`--installation`).
+        JournalsNotRead => "journals_not_read",
+        /// Workflow #463 S3-15a: every journal of the installation was read and no placement that
+        /// counts names the pack in its `enabled` (none that finished with its items placed and
+        /// was neither undone nor rolled back).
+        NoJournalNamesIt => "no_journal_names_it",
+        /// Workflow #463 S3-15a: no journal that was read names the pack, and some journals could
+        /// not be read (the root's `installation.operations_unread`): one of them may.
+        JournalsUnreadable => "journals_unreadable",
+    }
+}
+// ---- Workflow #463 S3-14: end ----
+
+// ---- Workflow #463 S3-15a (`contracts/standard-pack-schedule.md`, "Where a pack stands"): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #463 S3-15a: why `standard-pack status --installation` answers no pairs (the
+    /// vocabulary `pairs_unread`: each pack's `pairs` in place of its list, and the root's
+    /// `installation.pairs_unread` beside the outcome that says why).
+    pub enum PairsUnread: "pairs_unread" {
+        /// The installation's `actingd suspended` gave no report: it could not be started, it
+        /// failed or printed no report, it read another state root, or it was ended at its
+        /// deadline (the outcome a diagnosis gives the same child).
+        SuspensionReportNotRead => "suspension_report_not_read",
+        /// The report was read, but the composed bindings that name the package each catalog task
+        /// runs could not be read (the Lab's `packs` reading of the installation's configuration).
+        BindingsNotRead => "bindings_not_read",
+        /// Fix round 1: the report and the composed bindings were read, and the bindings hold no
+        /// task that runs this pack (a configuration that binds its procedures itself, whose rows
+        /// name no task; a game the composition left out, its warnings in the answer's
+        /// `warnings`; a pack no composed rule runs), so no row of the report can be the pack's.
+        /// A pack's own word, never the root's.
+        NoTaskBound => "no_task_bound",
+    }
+}
+// ---- Workflow #463 S3-15a: end ----

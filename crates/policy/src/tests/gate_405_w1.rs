@@ -400,6 +400,7 @@ fn served_at(at: u64) -> TaskRuntimeSnapshot {
         failure_streak: None,
         expected_runtime_ms: None,
         expected_runtime_runs: None,
+        clock_owed: false,
     }
 }
 
@@ -558,6 +559,7 @@ fn evaluate_at(
             dispatched_today: 0,
             last_failure_code: None,
             problem: None,
+            runs: Vec::new(),
         }],
         instance_facts_loaded_at_unix_ms: Some(NOW - DAY_MS),
         instance_holds: BTreeMap::new(),
