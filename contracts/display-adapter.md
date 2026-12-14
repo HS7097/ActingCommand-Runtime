@@ -23,6 +23,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | F-3b | without a rule, a display within a pixel of the base's shape is the base's display scaled, each axis by its own factor (Workflow #479) | section 13, 0.12.75 |
 | DA-L0 | the Lab's layout probe: where each template mark of a page went on a saved frame of the base's ratio or wider, offline | section 14, 0.12.83 |
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
+| #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -454,7 +455,9 @@ DA-3.
   and offline readings take their scenes from that one place (`ScaleFrame::scene`), so all are
   marked alike; the two that resample by themselves, the layout probe (section 14) and the
   conversion of a recording's end frames (section 12), are not; a scene that is not marked keeps
-  nothing for it. On a marked scene a template target's evaluation (a page's `required`, `any_of`,
+  nothing for it. Workflow #522 S2: under a rule given the layout probe takes its scene from that
+  place too, marked, and still compares once (section 14, it searches the exact score maps
+  itself). On a marked scene a template target's evaluation (a page's `required`, `any_of`,
   `optional` and `forbidden` targets, a check's members, a guard, an `expect_after` target, a
   relative OCR region's anchor) of a pack that compares by `ccoeff_normed` first compares as
   before; when a candidate of that search reaches its bar in gray (its threshold less the
@@ -1236,6 +1239,26 @@ presses on such a display are section 11's.
   anything); `record_frame_size_mismatch`, a frame of another size than the recording already has
   (the display changed during the recording). Recording on a display that is not the base size
   stays refused: no recording is made of reduced frames.
+- **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). `recognize`,
+  `detect-page`, `current-page` and `is-visible` take a display rule for their saved frames, the
+  rule an instance writes by `factor` (section 2.3): `--factor-milli <n>` (MCP `factor_milli`,
+  1000 to 8000, the range of `instance.<id>.display_layout.scale.factor_milli`), `--anchor-area
+  screen|safe_area` (the screen without it) and, for the safe area, `--inset-left-px`,
+  `--inset-top-px`, `--inset-right-px` and `--inset-bottom-px` (the frame's own pixels, 0 without
+  them; a saved frame shows itself, so they are its display's insets). With it every frame of the
+  set is brought by the kernel's frame gate under that rule (`lab_scene_under`: the map built with
+  the rule and its one resample, the code a run of such an instance takes), whatever its size, and
+  read on its scale frame, every region placed by the map as a run's (section 8, "Translations");
+  `frame_coordinates` are the base form under a pure scale, the scale frame's form under a
+  translation (section 11, "On a translation") and absent under the identity; the answer carries
+  `display_rule {factor_milli, anchor_area, insets{left, top, right, bottom}}` after its other
+  members. A frame the gate refuses under the rule is `lab_scene_size_unsupported` with the gate's
+  word (a frame of the base's other orientation `orientation_mismatch`, insets that leave no width
+  or height `collapsed`). Refused `validation_failed` before the package is loaded: a factor
+  outside its range (`out_of_range`, with `range_min` and `range_max`), the anchor area or an inset
+  without a factor and an inset above 0 with the anchors on the screen (`conflicting`). A package
+  that declares no base is `package_invalid`. Without the options every reading and every answer is
+  as before, byte for byte, and such a frame is still refused.
 - **Still open.** Converting such a recording, or recording on a scaled display in base
   coordinates (its frames reduced as they arrive, its presses mapped by section 10), is not done:
   the study behind this slice proposes it as the larger form of its slice (c), and the recording's
@@ -1452,6 +1475,56 @@ as a translation, section 8, "Translations").
   The answer's first member, `pages_by_share`, orders the chosen pages by the share of their
   template marks found, the highest first, pages of one share in the package's order: the frame
   shows one page, and the caller reads the best.
+- **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). With
+  `factor_milli` (`--factor-milli`, 1000 to 8000), `anchor_area` (`screen`, the default, or
+  `safe_area`) and the safe area's four insets (`inset_left_px`, `inset_top_px`, `inset_right_px`,
+  `inset_bottom_px`, the frame's pixels, default 0), the rule an instance writes by `factor`
+  (section 2.3), the frame is brought by the kernel's frame gate under that rule
+  (`lab_scene_under`, the map and the one resample a run of such an instance takes), whatever its
+  size, and measured on that scale frame. Each axis has its room, the anchor area's length less
+  the base's, of either sign (`room` across, `room_down` down), and its places, the anchor area's
+  start plus 0, `⌊R / 2⌋` (towards negative infinity) and `R` (`places`, `places_down`). A found
+  mark whose `dy` (when known) lies within the tolerance of a place down is classed across as
+  above, by the places across; one whose `dy` lies at no place down is `other`. Too small: either
+  axis's room not 0 with its two nearest places at most twice the tolerance apart. Each mark also
+  answers `across` and `down`, `{place, off_by}`: the place its offset lies nearest (`start`,
+  `centre` or `end`, the earlier at a tie) and how far from it, signed (both null where that axis's
+  base place is unknown). The answer names `rule {factor_milli, anchor_area, insets{left, top,
+  right, bottom}}` after `base`; a frame the gate refuses under the rule is
+  `lab_scene_size_unsupported` with the gate's word. The anchor area or an inset without a factor
+  or a sweep, and an inset above 0 with the anchors on the screen, are `validation_failed`
+  (`conflicting`) before anything is read.
+- **The sweep** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). With `sweep`
+  the factor is not given but found. The range is `sweep_from_milli` to `sweep_to_milli`, by
+  default the lower of the frame's width and height over the base's, rounded down, to the higher,
+  rounded up, each held to 1000 to 8000. The coarse scan takes the range's start, then
+  `sweep_coarse_milli` (default 10) at a time, and its end where no step lands on it; the fine
+  scan takes, `sweep_fine_milli` (default 1, no longer than the coarse step) at a time, the
+  factors within a coarse step either side of the coarse scan's best that it has not scored. Each
+  candidate brings the frame by the frame gate under the rule of that factor (with the anchor area
+  and the insets given) once, and searches each mark it judges by once as a mark is searched above:
+  the same resample, the same comparison (the exact score maps with the pack's metric, mask and
+  factors), the same threshold and the same allowance as a run's recognition, and never the second
+  comparison on a resampled frame (section 8), which would widen the peak. The marks it judges by
+  are `sweep_marks` (comma-separated template marks of the pack), else the template marks the page
+  `page` requires; neither is `validation_failed`, as is a mark the pack does not hold as a
+  template this build searches, before the frame is read. A candidate's score is the lowest of its
+  marks' scores; it **qualifies** when each of them is found (its score reaches its threshold, under
+  the allowance) and found exactly once (`matches` 1). **Early stop:** the coarse scan, smallest
+  first, stops once its best score so far is at least 0.800 and two coarse steps in a row lie more
+  than 0.050 below it; a step that does not lie so far below starts the count again, since
+  neighbouring steps jitter. The constants are the Lab's (`LAYOUT_PROBE_SWEEP_HIGH_MILLI`,
+  `LAYOUT_PROBE_SWEEP_DROP_MILLI`, `LAYOUT_PROBE_SWEEP_DROP_STEPS`). **The best** is the highest
+  score; factors that bring the frame to the same scale frame score alike, so of a run of
+  neighbouring candidates of that score the middle one (the lower of two middles). **The time
+  limit** `sweep_limit_s` (1 to 600, default 60) holds for the whole sweep, read on the Lab's clock
+  before each candidate but the first: past it no further candidate is scored and the sweep is not
+  complete. The answer is the whole answer of a rule given at the best factor, with `sweep
+  {from_milli, to_milli, coarse_step_milli, fine_step_milli, limit_s, marks, curve[{factor_milli,
+  score, qualified}], best{factor_milli, score, qualified}, stopped_early, complete}` last: every
+  candidate scored, by factor; whether the coarse scan stopped early; `complete` false where the
+  time limit ended the sweep where it got. A best that does not qualify is answered as it is. With
+  `factor_milli` it is `validation_failed` (`conflicting`), as is a sweep option without `sweep`.
 - **What the answer holds.** Mark and page ids, rectangles, offsets, scores and thresholds,
   counts, the frame's size, the base's, the factor and the scale frame's size, the room, the
   tolerance, the places, the classes and the readings; no pixel, no text read from the frame and no
@@ -1461,11 +1534,17 @@ as a translation, section 8, "Translations").
   `pages[{page, marks[{id, rule, region, template{width, height}, base{x{at, by}, y{at, by}},
   best, score, threshold, matches, repeated, dx, dy, class}], not_probed[{id, rule, kind,
   region}], summary}]` and `overall`; a summary is `{probed, found, counts{as_mapped, start,
-  centre, end, other, missing, unknown}, dx_values[{dx, count}], reading}`.
+  centre, end, other, missing, unknown}, dx_values[{dx, count}], reading}`. Workflow #522 S2:
+  under a rule given (or swept) also `rule` after `base`, `room_down` after `room`,
+  `places_down` after `places`, each mark's `across` and `down` after `class`, and with a sweep
+  `sweep` last; without one none of them, so the answer is as before, byte for byte.
 - **What is not changed.** The kernel's frame gate (section 8), the host's input and the adapter's
   admission (section 10) and every run: a run on a frame wider than the base's ratio is refused at
   its first frame exactly as before (DA-2b-A: without a declaration that maps it as a translation,
   section 8). The recognition pack scores as before: fix round 1 made its
   `scored_mask` and `searched_factors` public and wrote the order of a template's threshold once
   (`RecognitionPack::template_threshold`), which its own evaluations, the kernel's selection check
-  and the probe call. No interface revision moves and no configuration key is added.
+  and the probe call. No interface revision moves and no configuration key is added. Workflow #522
+  S2 the same: the rule given and the sweep are the Lab's, offline; they write no record, no fact
+  and no declaration, and no code is added (the refusals are `validation_failed` and
+  `lab_scene_size_unsupported`, an unfinished sweep the answer's `complete`).

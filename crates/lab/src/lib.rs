@@ -226,6 +226,10 @@ mod gate_392_nearest;
 // no recording.
 #[cfg(test)]
 mod gate_517_look;
+// Workflow #522 S2: the layout probe's sweep of the factor: its candidates, its early stop, its
+// best and its time limit, on scores given by hand.
+#[cfg(test)]
+mod gate_522_s2;
 mod lab_run;
 mod lab_run_api;
 // Workflow #392 DA-L0: the layout probe, where each template mark of a page went on a saved frame
@@ -267,6 +271,9 @@ pub use display_base::{
     RECORDING_BASE_SIZE, client_frame_under_rule, client_translation_refused, frames_in_base,
     is_base_size, package_base, record_display_not_base, scene_in_base, scene_png,
 };
+// Workflow #522 S2: a display rule an offline reading of a saved frame is given, and the frames
+// brought under it by the kernel's frame gate.
+pub use display_base::{OfflineDisplayRule, frames_in_base_under, scene_under_rule};
 pub use drive::*;
 pub use drive_api::*;
 pub use env_api::*;
@@ -280,6 +287,14 @@ pub use layout_probe::{
     AxisPlace, BasePlaceBy, ClassCounts, DxCount, LAYOUT_PROBE_DEFAULT_TOLERANCE_PX,
     LayoutProbeRequest, LayoutProbeResponse, MarkClass, MarkProbe, MarkRule, NotProbedMark,
     PageProbe, PageShare, ProbeBase, ProbeFactor, ProbePlaces, ProbeRect, ProbeSize, ProbeSummary,
+};
+// Workflow #522 S2: the probe under a given rule and its sweep of the factor: how it scales, the
+// sweep's request and answer, its defaults and its constants.
+pub use layout_probe::{
+    AxisReading, LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI, LAYOUT_PROBE_SWEEP_DROP_MILLI,
+    LAYOUT_PROBE_SWEEP_DROP_STEPS, LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI,
+    LAYOUT_PROBE_SWEEP_HIGH_MILLI, LAYOUT_PROBE_SWEEP_LIMIT_S, LayoutSweep, ProbePlace, ProbeScale,
+    SweepAnswer, SweepPoint,
 };
 pub use ledger_port::*;
 // #517 LOOK: the look's loop and what it took.

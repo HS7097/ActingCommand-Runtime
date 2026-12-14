@@ -124,7 +124,15 @@ room; none for a found mark whose base place across is unknown, counted `unknown
 the distinct `dx` values and one line of reading per page and overall, and lists every other mark
 as not probed. Every option is given once; the line is parsed by its read list. A frame of another
 orientation, lower than the base or narrower than its ratio is refused `lab_scene_size_unsupported`
-with `orientation_mismatch`, `scale_below_base` or `ratio_below_base`.
+with `orientation_mismatch`, `scale_below_base` or `ratio_below_base`. Workflow #522 S2
+([display-adapter.md](display-adapter.md) sections 12 and 14): `[--factor-milli <n>]
+[--anchor-area screen|safe_area] [--inset-left-px <n>] [--inset-top-px <n>] [--inset-right-px
+<n>] [--inset-bottom-px <n>]` measure under a display rule by factor, any frame the frame gate
+takes under it, both rooms and each mark's place along each axis answered; `--sweep
+[--sweep-from-milli <n>] [--sweep-to-milli <n>] [--sweep-coarse-milli <n>] [--sweep-fine-milli
+<n>] [--sweep-marks <id>[,<id>...]] [--sweep-limit-s <n>]` sweeps the factor and answers at the
+best, with the curve. `recognize`, `detect-page`, `current-page` and `is-visible` take the same
+rule's options and read their saved frames under it, their answers naming `display_rule`.
 
 #463 SEL-F (0.12.83; [lab-recording.md](lab-recording.md), "Converting a package from its own
 files"): `package fix-select --package <directory> --variable <name> [--fixed <name,name,...>]`

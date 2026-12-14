@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #522 S2 (`contracts/display-adapter.md` sections 12 and 14; the coordinator's ruling of
+//! 12-14 on board #522): the display layout rule an offline reading of a saved frame is given, the
+//! rule an instance writes by `factor`: `--factor-milli <n>` (MCP `factor_milli`, 1000 to 8000, the
+//! range of `instance.<instance id>.display_layout.scale.factor_milli`), `--anchor-area
+//! screen|safe_area` (the screen without it) and, for the safe area, `--inset-left-px`,
+//! `--inset-top-px`, `--inset-right-px` and `--inset-bottom-px` (the saved frame's pixels, 0 without
+//! them). `recognize`, `detect-page`, `current-page` and `is-visible` take it ([`reader_rule`]) and
+//! read every frame under it; their answers then name it (`display_rule`). `layout probe` takes it
+//! too, and the sweep of the factor ([`SWEEP_READS`]). Without the options every reading and every
+//! answer is as before. Each option is refused before the package is loaded or the scene read.
+
+use super::{CliError, CliOutcome, FlagArgs};
+use crate::flag_args::reads::ReadPart;
+use actingcommand_contract::{CaptureInsets, DisplayArea};
+use actingcommand_lab::OfflineDisplayRule;
+use serde_json::{Value, json};
+
+/// The option that gives the factor, in thousandths.
+pub(super) const FACTOR_FLAG: &str = "--factor-milli";
+/// The option that names the area the nine anchors lie on.
+pub(super) const ANCHOR_AREA_FLAG: &str = "--anchor-area";
+/// The options of the safe area's insets, in the order left, top, right, bottom.
+pub(super) const INSET_FLAGS: [&str; 4] = [
+    "--inset-left-px",
+    "--inset-top-px",
+    "--inset-right-px",
+    "--inset-bottom-px",
+];
+
+/// The member of an answer of the four readers given [`FACTOR_FLAG`]: the rule it read under,
+/// `{factor_milli, anchor_area, insets{left, top, right, bottom}}`. No answer without it has it.
+pub(super) const DISPLAY_RULE_MEMBER: &str = "display_rule";
+
+/// The part of the read lists of the four readers and `layout probe` that reads the rule.
+pub(super) const DISPLAY_RULE_READS: ReadPart = ReadPart {
+    options: &[
+        FACTOR_FLAG,
+        ANCHOR_AREA_FLAG,
+        "--inset-left-px",
+        "--inset-top-px",
+        "--inset-right-px",
+        "--inset-bottom-px",
+    ],
+    switches: &[],
+    refused: &[],
+};
+
+/// The switch that sweeps the factor (`layout probe`).
+pub(super) const SWEEP_FLAG: &str = "--sweep";
+/// The sweep's options: its range, its steps, its marks and its time limit.
+pub(super) const SWEEP_FROM_FLAG: &str = "--sweep-from-milli";
+pub(super) const SWEEP_TO_FLAG: &str = "--sweep-to-milli";
+pub(super) const SWEEP_COARSE_FLAG: &str = "--sweep-coarse-milli";
+pub(super) const SWEEP_FINE_FLAG: &str = "--sweep-fine-milli";
+pub(super) const SWEEP_MARKS_FLAG: &str = "--sweep-marks";
+pub(super) const SWEEP_LIMIT_FLAG: &str = "--sweep-limit-s";
+/// The bounds of the sweep's time limit, in seconds.
+const SWEEP_LIMIT_RANGE_S: (u32, u32) = (1, 600);
+
+/// The part of the read list of `layout probe` that reads the sweep.
+pub(super) const SWEEP_READS: ReadPart = ReadPart {
+    options: &[
+        SWEEP_FROM_FLAG,
+        SWEEP_TO_FLAG,
+        SWEEP_COARSE_FLAG,
+        SWEEP_FINE_FLAG,
+        SWEEP_MARKS_FLAG,
+        SWEEP_LIMIT_FLAG,
+    ],
+    switches: &[SWEEP_FLAG],
+    refused: &[],
+};
+
+/// The parts of a rule the command line gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RuleOptions {
+    pub(super) factor_milli: Option<u32>,
+    /// The area the anchors lie on: the screen without `--anchor-area`.
+    pub(super) anchor_area: DisplayArea,
+    /// The safe area's insets: 0 where not given.
+    pub(super) insets: CaptureInsets,
+    /// The first of `--anchor-area` and the insets given, which a rule needs a factor (or a sweep)
+    /// for.
+    pub(super) anchors_given: Option<&'static str>,
+}
+
+/// The refusal of `flag`'s value: `validation_failed` naming it with its `problem`, and the range
+/// where one is given.
+fn refused(flag: &str, problem: &str, message: String, range: Option<(u32, u32)>) -> CliError {
+    let mut details = json!({"argument": flag, "argument_problem": problem});
+    if let Some((least, most)) = range {
+        details["range_min"] = json!(least);
+        details["range_max"] = json!(most);
+    }
+    CliError::usage(message).with_details(details)
+}
+
+/// The whole number `flag` gives, from `least` to `most`; `None` without it. Written without its
+/// value `value_missing`, no whole number `wrong_type`, outside the range `out_of_range` with
+/// `range_min` and `range_max`.
+fn whole(
+    flags: &FlagArgs,
+    flag: &str,
+    (least, most): (u32, u32),
+    what: &str,
+) -> CliOutcome<Option<u32>> {
+    let Some(text) = flags.optional(flag) else {
+        return Ok(None);
+    };
+    let message =
+        || format!("{flag} takes {what}, a whole number from {least} to {most}; got {text}");
+    // An option written without its value reads `true` (`FlagArgs`).
+    if text == "true" {
+        return Err(refused(flag, "value_missing", message(), None));
+    }
+    let value = text
+        .parse::<i64>()
+        .map_err(|_| refused(flag, "wrong_type", message(), None))?;
+    u32::try_from(value)
+        .ok()
+        .filter(|value| (least..=most).contains(value))
+        .map(Some)
+        .ok_or_else(|| refused(flag, "out_of_range", message(), Some((least, most))))
+}
+
+/// The rule's parts the command line gave: the factor (`--factor-milli`, within the instance key's
+/// range, `actingcommand_lab::display_factor_bounds`), the anchor area (`screen` or `safe_area`,
+/// `not_recognised` otherwise) and the insets, each a whole number of pixels. An inset above 0 with
+/// the anchors on the screen is `conflicting`: the insets are the safe area's.
+pub(super) fn rule_options(flags: &FlagArgs) -> CliOutcome<RuleOptions> {
+    let factor_milli = whole(
+        flags,
+        FACTOR_FLAG,
+        actingcommand_lab::display_factor_bounds(),
+        "the factor of an instance's rule by factor, in thousandths",
+    )?;
+    let mut anchors_given = None;
+    let anchor_area = match flags.optional(ANCHOR_AREA_FLAG) {
+        None => DisplayArea::Screen,
+        Some(text) => {
+            anchors_given = Some(ANCHOR_AREA_FLAG);
+            match text.as_str() {
+                "screen" => DisplayArea::Screen,
+                "safe_area" => DisplayArea::SafeArea,
+                other => {
+                    let problem = if other == "true" {
+                        "value_missing"
+                    } else {
+                        "not_recognised"
+                    };
+                    return Err(refused(
+                        ANCHOR_AREA_FLAG,
+                        problem,
+                        format!(
+                            "{ANCHOR_AREA_FLAG} names the area the anchors lie on, screen or \
+                             safe_area; got {text}"
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
+    };
+    let mut insets = [0_u32; 4];
+    for (inset, flag) in insets.iter_mut().zip(INSET_FLAGS) {
+        if let Some(value) = whole(
+            flags,
+            flag,
+            (0, u32::MAX),
+            "the safe area's inset, in pixels",
+        )? {
+            *inset = value;
+            anchors_given = anchors_given.or(Some(flag));
+            if value > 0 && anchor_area != DisplayArea::SafeArea {
+                return Err(refused(
+                    flag,
+                    "conflicting",
+                    format!(
+                        "{flag} is an inset of the safe area: give it with {ANCHOR_AREA_FLAG} \
+                         safe_area"
+                    ),
+                    None,
+                ));
+            }
+        }
+    }
+    let [left, top, right, bottom] = insets;
+    Ok(RuleOptions {
+        factor_milli,
+        anchor_area,
+        insets: CaptureInsets {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        anchors_given,
+    })
+}
+
+/// The rule of `recognize`, `detect-page`, `current-page` and `is-visible`: none without
+/// `--factor-milli`, the anchor area and the insets then refused (`conflicting`, naming the first
+/// given): they belong to a rule by a factor.
+pub(super) fn reader_rule(flags: &FlagArgs) -> CliOutcome<Option<OfflineDisplayRule>> {
+    let options = rule_options(flags)?;
+    match (options.factor_milli, options.anchors_given) {
+        (Some(factor_milli), _) => Ok(Some(OfflineDisplayRule {
+            factor_milli,
+            anchor_area: options.anchor_area,
+            insets: options.insets,
+        })),
+        (None, Some(flag)) => Err(needs_factor(flag, "")),
+        (None, None) => Ok(None),
+    }
+}
+
+/// `conflicting` for `flag`, given without `--factor-milli` (`or` names what else would take it).
+fn needs_factor(flag: &str, or: &str) -> CliError {
+    refused(
+        flag,
+        "conflicting",
+        format!("{flag} belongs to a display rule: give it with {FACTOR_FLAG}{or}"),
+        None,
+    )
+}
+
+/// `layout probe`'s scale: by height without the rule's options and `--sweep`; under the rule
+/// with `--factor-milli`; the factor swept with `--sweep` (its options defaulted as
+/// `actingcommand_lab`'s constants say). `--sweep` with `--factor-milli` is `conflicting`, as is a
+/// sweep option without `--sweep` and the anchor area or an inset with neither.
+pub(super) fn probe_scale(flags: &FlagArgs) -> CliOutcome<actingcommand_lab::ProbeScale> {
+    use actingcommand_lab::{LayoutSweep, ProbeScale};
+    let options = rule_options(flags)?;
+    let sweep = flags.bool(SWEEP_FLAG);
+    let (least, most) = actingcommand_lab::display_factor_bounds();
+    let from_milli = whole(
+        flags,
+        SWEEP_FROM_FLAG,
+        (least, most),
+        "the sweep's first factor, in thousandths",
+    )?;
+    let to_milli = whole(
+        flags,
+        SWEEP_TO_FLAG,
+        (least, most),
+        "the sweep's last factor, in thousandths",
+    )?;
+    let coarse = whole(
+        flags,
+        SWEEP_COARSE_FLAG,
+        (1, most - least),
+        "the sweep's coarse step, in thousandths",
+    )?;
+    let fine = whole(
+        flags,
+        SWEEP_FINE_FLAG,
+        (1, most - least),
+        "the sweep's fine step, in thousandths",
+    )?;
+    let marks = sweep_marks(flags)?;
+    let limit_s = whole(
+        flags,
+        SWEEP_LIMIT_FLAG,
+        SWEEP_LIMIT_RANGE_S,
+        "the sweep's time limit, in seconds",
+    )?;
+    if !sweep {
+        let given = [
+            (SWEEP_FROM_FLAG, from_milli.is_some()),
+            (SWEEP_TO_FLAG, to_milli.is_some()),
+            (SWEEP_COARSE_FLAG, coarse.is_some()),
+            (SWEEP_FINE_FLAG, fine.is_some()),
+            (SWEEP_MARKS_FLAG, marks.is_some()),
+            (SWEEP_LIMIT_FLAG, limit_s.is_some()),
+        ];
+        if let Some((flag, _)) = given.into_iter().find(|(_, given)| *given) {
+            return Err(refused(
+                flag,
+                "conflicting",
+                format!("{flag} belongs to the sweep: give it with {SWEEP_FLAG}"),
+                None,
+            ));
+        }
+        return match (options.factor_milli, options.anchors_given) {
+            (Some(factor_milli), _) => Ok(ProbeScale::Rule(OfflineDisplayRule {
+                factor_milli,
+                anchor_area: options.anchor_area,
+                insets: options.insets,
+            })),
+            (None, Some(flag)) => Err(needs_factor(flag, " or --sweep")),
+            (None, None) => Ok(ProbeScale::ByHeight),
+        };
+    }
+    if options.factor_milli.is_some() {
+        return Err(refused(
+            FACTOR_FLAG,
+            "conflicting",
+            format!(
+                "{SWEEP_FLAG} finds the factor and {FACTOR_FLAG} gives one: give one of the two"
+            ),
+            None,
+        ));
+    }
+    Ok(ProbeScale::Sweep(LayoutSweep {
+        anchor_area: options.anchor_area,
+        insets: options.insets,
+        from_milli,
+        to_milli,
+        coarse_step_milli: coarse
+            .unwrap_or(actingcommand_lab::LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI),
+        fine_step_milli: fine.unwrap_or(actingcommand_lab::LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI),
+        marks,
+        limit_s: limit_s.unwrap_or(actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S),
+    }))
+}
+
+/// The marks `--sweep-marks` names, comma-separated, in order; none without it. Written without its
+/// value `value_missing`, an empty name `not_recognised`, a name given twice `repeated`.
+fn sweep_marks(flags: &FlagArgs) -> CliOutcome<Option<Vec<String>>> {
+    let Some(text) = flags.optional(SWEEP_MARKS_FLAG) else {
+        return Ok(None);
+    };
+    let message = || {
+        format!(
+            "{SWEEP_MARKS_FLAG} names the template marks the sweep judges by, comma-separated, \
+             none empty and none twice; got {text}"
+        )
+    };
+    if text == "true" {
+        return Err(refused(SWEEP_MARKS_FLAG, "value_missing", message(), None));
+    }
+    let names = text.split(',').map(str::to_owned).collect::<Vec<_>>();
+    for (index, name) in names.iter().enumerate() {
+        if name.is_empty() {
+            return Err(refused(SWEEP_MARKS_FLAG, "not_recognised", message(), None));
+        }
+        if names[..index].contains(name) {
+            return Err(refused(SWEEP_MARKS_FLAG, "repeated", message(), None));
+        }
+    }
+    Ok(Some(names))
+}
+
+/// `answer` with [`DISPLAY_RULE_MEMBER`], the rule it was read under, when one was given; unchanged
+/// otherwise. An answer the member cannot go into, one that is no JSON object, is refused, never
+/// answered without it.
+pub(super) fn answer_with_rule(
+    answer: Value,
+    rule: Option<&OfflineDisplayRule>,
+) -> CliOutcome<Value> {
+    let Some(rule) = rule else {
+        return Ok(answer);
+    };
+    let Value::Object(mut members) = answer else {
+        return Err(CliError::device(format!(
+            "an answer that is no JSON object cannot carry {DISPLAY_RULE_MEMBER}"
+        )));
+    };
+    let rule = serde_json::to_value(rule).map_err(|error| {
+        CliError::device(format!(
+            "failed to serialize {DISPLAY_RULE_MEMBER}: {error}"
+        ))
+    })?;
+    members.insert(DISPLAY_RULE_MEMBER.to_owned(), rule);
+    Ok(Value::Object(members))
+}
