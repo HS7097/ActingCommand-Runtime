@@ -2260,7 +2260,7 @@ impl HostShared {
     ) -> RuntimeHostResult<bool> {
         let connection_id =
             ConnectionId::new(STARTUP_PACKAGE_CONNECTION_VALUE).map_err(|error| {
-                RuntimeHostError::scheduler(HostLocation::DeferResumeReconnect, &error)
+                RuntimeHostError::scheduler(HostLocation::ResumeDeferReconnect, &error)
             })?;
         self.cancel_host_claim(instance_id, claim, connection_id)
     }

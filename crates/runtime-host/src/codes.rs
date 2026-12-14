@@ -3160,7 +3160,7 @@ actingcommand_contract::outcome_locations! {
         // it (the read of that holder and the resume's hold until its lift is done), the queueing
         // of the reconnect on a claim of the Runtime's own, its run on the device's worker, and
         // the routine gate's read of whether one waits.
-        DeferResumeReconnect => "defer_resume_reconnect",
+        ResumeDeferReconnect => "resume_defer_reconnect",
         QueueDeferredResumeReconnect => "queue_deferred_resume_reconnect",
         RunDeferredResumeReconnect => "run_deferred_resume_reconnect",
         ReadDeferredResumeReconnect => "read_deferred_resume_reconnect",

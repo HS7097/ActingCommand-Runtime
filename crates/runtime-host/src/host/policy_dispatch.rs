@@ -5708,7 +5708,7 @@ impl HostShared {
                 // or any other return below), a reconnect granted meanwhile prepares nothing and
                 // releases its key, as the resume's own claim is released then.
                 let resumed = Arc::new(std::sync::Mutex::new(false));
-                let mut resuming = lock(&resumed, HostLocation::DeferResumeReconnect)?;
+                let mut resuming = lock(&resumed, HostLocation::ResumeDeferReconnect)?;
                 let (deferred, claim) = self.resume_deferring_reconnect(
                     scope,
                     (instance_alias.as_str(), instance_id),
@@ -6103,7 +6103,7 @@ impl HostShared {
         if self.resource_fenced(instance_id)? || self.device_held_for(instance_id)?.is_some() {
             return Ok(None);
         }
-        Ok(lock(&self.scheduler, HostLocation::DeferResumeReconnect)?
+        Ok(lock(&self.scheduler, HostLocation::ResumeDeferReconnect)?
             .active_lease(instance_id)
             .filter(|lease| lease.token().instance_id() != instance_id)
             .map(|lease| lease.kind()))
