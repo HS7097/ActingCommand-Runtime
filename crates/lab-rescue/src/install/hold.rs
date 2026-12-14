@@ -44,9 +44,11 @@ use super::Flags;
 use super::host::Host;
 use super::journal::S0;
 use super::runtime::{
-    ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, Resumed, RuntimeLink, RuntimeSeen,
+    ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink,
+    RuntimeSeen,
 };
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
 use actingcommand_runtime_config::IdleAction;
@@ -768,23 +770,154 @@ pub(crate) fn run_close(
     ))
 }
 
+/// INSTALL-BUSY (the coordinator's HR1 of 12-14): a release of a hold that could not hand every
+/// pause back: its refusal ([`unreleased_refusal`], or `runtime_not_running` when the status it
+/// reads first found no Runtime or could not be read) and, once it asked the Runtime anything, what
+/// it did as a kept hold's `release` reports it ([`release_value`]).
+#[derive(Debug)]
+pub(crate) struct ReleaseFailed {
+    pub(crate) refusal: Outcome,
+    pub(crate) release: Option<Value>,
+}
+
+impl ReleaseFailed {
+    /// A release that asked the Runtime nothing: its refusal alone.
+    pub(crate) fn before_any(refusal: Outcome) -> Self {
+        Self {
+            refusal,
+            release: None,
+        }
+    }
+}
+
+/// The status a release reads before it asks anything: none (no Runtime holds the owner lock), or a
+/// read that fails, refuses `runtime_not_running` of `operation`, the failure its cause.
+fn release_status(
+    runtime: &dyn RuntimeLink,
+    state_root: &Path,
+    operation: InstallLocation,
+) -> Result<RuntimeSeen, ReleaseFailed> {
+    match runtime.status(state_root) {
+        Ok(Some(seen)) => Ok(seen),
+        Ok(None) => Err(ReleaseFailed::before_any(super::refusal(
+            operation,
+            InstallRefusal::RuntimeNotRunning,
+        ))),
+        Err(cause) => Err(ReleaseFailed::before_any(
+            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
+                .joined(CauseRelation::CausedBy, cause),
+        )),
+    }
+}
+
+/// INSTALL-BUSY (HR2, one code for one cause): the refusal of the command `operation` for the
+/// resumes of the hold `reason` that lifted nothing (`failed`, each with its instance, none for the
+/// global pause, in the order asked); `None` when none failed. A resume no Runtime answered (no
+/// receipt came back) is `runtime_not_running` (`alias`), the client's failure its cause. One an
+/// answering Runtime refused `lease_queue_expired` (a run held the device and the reconnect's turn
+/// did not come within the Runtime's own wait) is `instances_not_idle` (`hold_reason`, and `aliases`
+/// and `count` every such instance, the last refusal its cause), as a placement's release owed names
+/// them. Any other refusal of an answering Runtime is `hold_release_refused` (`alias`), the
+/// Runtime's refusal its cause. The first of these, in that order, is the refusal and every other
+/// one a `related` link of it, so every pause not handed back is named.
+fn unreleased_refusal(
+    operation: InstallLocation,
+    reason: &SchedulingPauseReason,
+    failed: Vec<(Option<String>, ResumeFailed)>,
+) -> Option<Outcome> {
+    let named = |refusal: InstallRefusal, alias: Option<String>, cause: Outcome| {
+        let refused = super::refusal(operation, refusal);
+        let refused = match alias {
+            Some(alias) => refused.alias(alias),
+            None => refused,
+        };
+        refused.joined(CauseRelation::CausedBy, cause)
+    };
+    let mut unanswered = Vec::new();
+    let mut refused = Vec::new();
+    let mut busy = Vec::new();
+    let mut busy_cause = None;
+    for (alias, failure) in failed {
+        match failure {
+            ResumeFailed::Unanswered(cause) => {
+                unanswered.push(named(InstallRefusal::RuntimeNotRunning, alias, cause));
+            }
+            ResumeFailed::Refused(cause) => match alias {
+                Some(alias) if cause.is(SharedCode::LeaseQueueExpired) => {
+                    busy.push(alias);
+                    busy_cause = Some(cause);
+                }
+                alias => refused.push(named(InstallRefusal::HoldReleaseRefused, alias, cause)),
+            },
+        }
+    }
+    let not_idle = busy_cause.map(|cause| {
+        super::refusal(operation, InstallRefusal::InstancesNotIdle)
+            .hold_reason(reason.as_str().to_owned())
+            .count(busy.len())
+            .aliases(busy)
+            .joined(CauseRelation::CausedBy, cause)
+    });
+    let mut all = unanswered.into_iter().chain(refused).chain(not_idle);
+    let first = all.next()?;
+    Some(all.fold(first, |refusal, other| {
+        refusal.joined(CauseRelation::Related, other)
+    }))
+}
+
+/// INSTALL-BUSY (HR1): what a release that asked the Runtime did, as a kept hold's `release` reports
+/// it: the instances it resumed (`resumed`), and those it did not hand back (`unreleased`, in the
+/// order asked); the rescue module's `left`, `global` and `held_again` as [`OwnRelease`] names them,
+/// each only when there is one.
+fn release_value(released: &OwnRelease, unreleased: &[String]) -> Value {
+    let mut value = json!({"resumed": released.resumed, "unreleased": unreleased});
+    if !released.left.is_empty() {
+        value["left"] = json!(released.left);
+    }
+    if released.global {
+        value["global"] = Value::Bool(true);
+    }
+    if !released.held_again.is_empty() {
+        value["held_again"] = json!(released.held_again);
+    }
+    value
+}
+
+/// INSTALL-BUSY (HR1): the end of a release that asked every pause it was to hand back: what it
+/// handed back, or, when a resume lifted nothing (`failed`), its refusal with what it did.
+fn released_or_refused(
+    operation: InstallLocation,
+    reason: &SchedulingPauseReason,
+    released: OwnRelease,
+    failed: Vec<(Option<String>, ResumeFailed)>,
+) -> Result<OwnRelease, ReleaseFailed> {
+    let unreleased = failed
+        .iter()
+        .filter_map(|(alias, _)| alias.clone())
+        .collect::<Vec<_>>();
+    match unreleased_refusal(operation, reason, failed) {
+        None => Ok(released),
+        Some(refusal) => Err(ReleaseFailed {
+            refusal,
+            release: Some(release_value(&released, &unreleased)),
+        }),
+    }
+}
+
 /// The release of the hold: every instance paused with exactly `reason` resumed by the pause
 /// it shows (its owner epoch and revision); another party's pause is never touched. The aliases
-/// resumed, in alias order.
+/// resumed, in alias order. INSTALL-BUSY (the coordinator's HR1 and HR2 of 12-14): every such
+/// instance is asked, a resume that lifted nothing never stopping the others, and then a release
+/// that could not hand each back refuses as [`unreleased_refusal`] says, with what it did.
 pub(crate) fn release(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,
     reason: &SchedulingPauseReason,
-) -> Result<Vec<String>, Outcome> {
-    let seen = runtime
-        .status(state_root)
-        .map_err(|cause| {
-            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                .joined(CauseRelation::CausedBy, cause)
-        })?
-        .ok_or_else(|| super::refusal(operation, InstallRefusal::RuntimeNotRunning))?;
-    let mut resumed = Vec::new();
+) -> Result<Vec<String>, ReleaseFailed> {
+    let seen = release_status(runtime, state_root, operation)?;
+    let mut released = OwnRelease::default();
+    let mut failed = Vec::new();
     for instance in &seen.instances {
         let Some(pause) = instance
             .pause
@@ -793,21 +926,17 @@ pub(crate) fn release(
         else {
             continue;
         };
-        runtime
-            .resume(
-                state_root,
-                &instance.alias,
-                &seen.owner_epoch,
-                pause.revision,
-            )
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .alias(instance.alias.clone())
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        resumed.push(instance.alias.clone());
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(_) => released.resumed.push(instance.alias.clone()),
+            Err(failure) => failed.push((Some(instance.alias.clone()), failure)),
+        }
     }
-    Ok(resumed)
+    released_or_refused(operation, reason, released, failed).map(|released| released.resumed)
 }
 
 /// The evidence member of a pause step that holds an [`OwnPauses`] record.
@@ -948,30 +1077,23 @@ pub(crate) struct OwnRelease {
 /// owner epoch and the revision the Runtime shows; no other global pause. Workflow #453 S3: an
 /// instance the Runtime holds again at its resume ([`Resumed::HeldAgain`]) is recorded in
 /// `held_again` with `instance.added` and the revision it answered, not in `resumed`. A failure as
-/// [`release`]'s.
+/// [`release`]'s: INSTALL-BUSY (HR1, HR2), the global pause and every instance are asked, whatever
+/// became of the ones before.
 pub(crate) fn release_own(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,
     reason: &SchedulingPauseReason,
     owned: &OwnedHold,
-) -> Result<OwnRelease, Outcome> {
-    let seen = runtime
-        .status(state_root)
-        .map_err(|cause| {
-            super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                .joined(CauseRelation::CausedBy, cause)
-        })?
-        .ok_or_else(|| super::refusal(operation, InstallRefusal::RuntimeNotRunning))?;
+) -> Result<OwnRelease, ReleaseFailed> {
+    let seen = release_status(runtime, state_root, operation)?;
     let mut released = OwnRelease::default();
+    let mut failed = Vec::new();
     if let Some(pause) = own_global(&seen, reason, owned) {
-        runtime
-            .resume_global(state_root, &seen.owner_epoch, pause.revision)
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        released.global = true;
+        match runtime.resume_global(state_root, &seen.owner_epoch, pause.revision) {
+            Ok(()) => released.global = true,
+            Err(failure) => failed.push((None, failure)),
+        }
     }
     for instance in &seen.instances {
         let Some(pause) = instance
@@ -987,28 +1109,22 @@ pub(crate) fn release_own(
             }
             continue;
         }
-        let resumed = runtime
-            .resume(
-                state_root,
-                &instance.alias,
-                &seen.owner_epoch,
-                pause.revision,
-            )
-            .map_err(|cause| {
-                super::refusal(operation, InstallRefusal::RuntimeNotRunning)
-                    .alias(instance.alias.clone())
-                    .joined(CauseRelation::CausedBy, cause)
-            })?;
-        match resumed {
-            Resumed::Lifted => released.resumed.push(instance.alias.clone()),
-            Resumed::HeldAgain { revision } => released.held_again.push(HeldAgain {
+        match runtime.resume(
+            state_root,
+            &instance.alias,
+            &seen.owner_epoch,
+            pause.revision,
+        ) {
+            Ok(Resumed::Lifted) => released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::HeldAgain { revision }) => released.held_again.push(HeldAgain {
                 alias: instance.alias.clone(),
-                reason: super::instance_add::pause_reason()?,
+                reason: super::instance_add::pause_reason().map_err(ReleaseFailed::before_any)?,
                 revision,
             }),
+            Err(failure) => failed.push((Some(instance.alias.clone()), failure)),
         }
     }
-    Ok(released)
+    released_or_refused(operation, reason, released, failed)
 }
 
 /// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): what one pass of
@@ -1068,7 +1184,9 @@ pub(crate) fn release_own_pass(
                 reason: super::instance_add::pause_reason()?,
                 revision,
             }),
-            Err(refusal) => pass.refused.push((instance.alias.clone(), refusal)),
+            Err(refusal) => pass
+                .refused
+                .push((instance.alias.clone(), refusal.into_outcome())),
         }
     }
     Ok(pass)

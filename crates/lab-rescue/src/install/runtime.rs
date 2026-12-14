@@ -310,6 +310,43 @@ pub(crate) enum Resumed {
     HeldAgain { revision: u64 },
 }
 
+/// INSTALL-BUSY (the coordinator's HR2 of 12-14): why a resume, an instance's or the global one,
+/// lifted nothing, told apart as a recording's pause is (the Lab's `failed_pause`), by whether the
+/// Runtime's receipt of it came back. A release names the two apart: only a resume no Runtime
+/// answered is `runtime_not_running`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ResumeFailed {
+    /// A Runtime answered and refused it (its receipt Denied or Failed: `lease_queue_expired` when
+    /// the reconnect's turn in the device's queue did not come within the Runtime's own wait, or
+    /// another refusal): the Runtime's outcome. The pause stays.
+    Refused(Outcome),
+    /// No receipt of the Runtime's came back (no connection, the wait for the receipt ended, a
+    /// receipt that did not match the request): the client's own outcome.
+    Unanswered(Outcome),
+}
+
+impl ResumeFailed {
+    /// The failure `error` of a resume, by the receipt it carries.
+    fn of(error: &actingcommand_runtime_client::RuntimeClientError) -> Self {
+        match actingcommand_lab_ops::scheduling::failed_pause(error) {
+            actingcommand_lab_ops::scheduling::FailedPause::Unanswered => {
+                Self::Unanswered(error.outcome())
+            }
+            actingcommand_lab_ops::scheduling::FailedPause::Refused
+            | actingcommand_lab_ops::scheduling::FailedPause::Failed => {
+                Self::Refused(error.outcome())
+            }
+        }
+    }
+
+    /// The failure's outcome, whichever it is.
+    pub(crate) fn into_outcome(self) -> Outcome {
+        match self {
+            Self::Refused(outcome) | Self::Unanswered(outcome) => outcome,
+        }
+    }
+}
+
 /// Workflow #453 S3: an instance resume's answer as [`Resumed`] reads it.
 fn resumed_of(answered: &RuntimeResult) -> Resumed {
     match answered {
@@ -390,14 +427,15 @@ pub(crate) trait RuntimeLink {
             .collect()
     }
     /// Lifts exactly the pause of `alias` the caller saw: in `owner_epoch` at `revision`; what the
-    /// Runtime did (Workflow #453 S3: it may hold the instance again, [`Resumed`]).
+    /// Runtime did (Workflow #453 S3: it may hold the instance again, [`Resumed`]). INSTALL-BUSY: a
+    /// failure says whether a Runtime answered it ([`ResumeFailed`]).
     fn resume(
         &self,
         state_root: &Path,
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome>;
+    ) -> Result<Resumed, ResumeFailed>;
     /// Workflow #421 INST-5b: sets the global pause with `reason` (`drain_timeout_ms` is checked
     /// as for every pause; a global pause drains nothing); the revision it answers.
     fn pause_global(
@@ -407,13 +445,13 @@ pub(crate) trait RuntimeLink {
         drain_timeout_ms: u64,
     ) -> Result<u64, Outcome>;
     /// Workflow #421 INST-5b: lifts exactly the global pause the caller saw: in `owner_epoch` at
-    /// `revision`.
+    /// `revision`. INSTALL-BUSY: a failure as [`Self::resume`]'s.
     fn resume_global(
         &self,
         state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome>;
+    ) -> Result<(), ResumeFailed>;
     /// The formal close (`request-shutdown`), asked once, then the wait until the owner record
     /// closed and the process exited, at most `wait_ms`; nothing is killed. The terminal outcome
     /// is read from the logs of `root`. A refused request is the Runtime's refusal as its receipt's
@@ -500,17 +538,20 @@ fn start_row(row: &BTreeMap<String, FactScalar>) -> Value {
 }
 
 /// Lifts exactly the pause of `scope` the caller saw: in `owner_epoch` at `revision`, on a
-/// connection that declares `initiator`; the Runtime's answer.
+/// connection that declares `initiator`; the Runtime's answer. INSTALL-BUSY: a failure says whether
+/// a Runtime answered ([`ResumeFailed::of`]); an epoch that does not read, and a connection not
+/// made, sent nothing, so no Runtime answered.
 fn resume_seen(
     state_root: &Path,
     initiator: Option<Initiator>,
     scope: SchedulingPauseScope,
     owner_epoch: &str,
     revision: u64,
-) -> Result<RuntimeResult, Outcome> {
-    let owner_epoch = serde_json::from_value::<OwnerEpoch>(Value::String(owner_epoch.to_owned()))
-        .map_err(|error| super::files::json_failure(&error))?;
-    let client = connect(state_root, initiator)?;
+) -> Result<RuntimeResult, ResumeFailed> {
+    let owner_epoch =
+        serde_json::from_value::<OwnerEpoch>(Value::String(owner_epoch.to_owned()))
+            .map_err(|error| ResumeFailed::Unanswered(super::files::json_failure(&error)))?;
+    let client = connect(state_root, initiator).map_err(ResumeFailed::Unanswered)?;
     client
         .resume_scheduling_expected(
             scope,
@@ -519,7 +560,7 @@ fn resume_seen(
                 revision,
             },
         )
-        .map_err(|error| error.outcome())
+        .map_err(|error| ResumeFailed::of(&error))
 }
 
 impl RuntimeLink for SystemRuntime {
@@ -669,7 +710,7 @@ impl RuntimeLink for SystemRuntime {
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome> {
+    ) -> Result<Resumed, ResumeFailed> {
         resume_seen(
             state_root,
             self.initiator,
@@ -713,7 +754,7 @@ impl RuntimeLink for SystemRuntime {
         state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome> {
+    ) -> Result<(), ResumeFailed> {
         resume_seen(
             state_root,
             self.initiator,

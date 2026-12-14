@@ -360,8 +360,13 @@ stopped, and until INST-3 it leaves the configuration alone.
   replaced while running: `actingctl.exe` and, since 0.12.57 (Workflow #434 LAB-5G6), the Lab's
   MCP server `actinglab-mcp.exe`, in `tools\` or `runtime\`, are renamed aside and keep running
   (listed as `running_renamed`); `adb.exe` is never moved and any other image waits
-  (`running_image_blocks`, `path`, `pid`). A `.part` of another operation under
-  `runtime\` or `tools\` refuses `foreign_part` (`path`).
+  (`running_image_blocks`, `path`, `pid`). INSTALL-BUSY: but a short-lived helper, the iOS bridge
+  `acib.exe` (the Runtime and the Lab start one per command), is renamed aside as `actingctl.exe`
+  is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
+  `running.renamed_helpers` (absent when none runs), never in `running.renamed`, so it asks no MCP
+  client to reconnect. It rests on one premise, read from the helper's own source: each of its
+  commands ends by its own deadline (`--timeout-ms`, which every caller gives). A `.part` of
+  another operation under `runtime\` or `tools\` refuses `foreign_part` (`path`).
 - **State disk** (#503 INST-DISK, since 0.12.132). With `--preview`, the plan of an apply with
   `--stop`, the free space of the state root's volume is held to the configuration's soft line
   after everything above and before a rollback's gate: `state_disk_low` or
@@ -656,7 +661,20 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
   evaluates the deferred dispatches again from its next cycle; the installer sends nothing the
   record names, so no operation already sent is replayed. Result: done (`count` the instances
   resumed) with `release`. `install.hold_after_start` (default `true`) keeps a composite `update
-  apply --stop --start` held until the person releases it.
+  apply --stop --start` held until the person releases it. INSTALL-BUSY: every release of a hold
+  (`release-hold`, a composite's release, the hand-back after a refusal) asks every instance it
+  is to resume, one at a time, a resume that lifts nothing never stopping the others, and waits
+  for nothing more (no wait for an idle device: a resume the Runtime refuses is not asked again).
+  One that could not hand each back ends refused, the hold kept, its `release` naming the
+  instances resumed (`resumed`) and those still paused with the reason (`unreleased`); one code
+  for one cause: a resume no Runtime answered (no receipt came back) is `runtime_not_running`
+  (`alias`, the client's failure the cause), as is a status read that finds no Runtime or fails;
+  one an answering Runtime refused `lease_queue_expired` (a run held the device and the
+  reconnect's turn did not come within the Runtime's own wait) is `instances_not_idle`
+  (`hold_reason`, and `aliases` and `count` every such instance, the last refusal the cause); any
+  other refusal of an answering Runtime is `hold_release_refused` (`alias`, the Runtime's refusal
+  the cause). The first of these in that order is the refusal and every other one a `related`
+  link of it.
 - **guards** reports the guards a `stop` (`foreign_pauses` and `schedule_near` from the running
   Runtime, `not_evaluated` without one; `adb`) or a `start` (`memory`, `adb`) would evaluate now
   and changes nothing (done, `count` the guards that would refuse, with `guards`; the
@@ -664,7 +682,8 @@ does not read the journals of kind `stop` or `start` or with `rollback` (review 
 - **The composite update** `update apply … --stop --hold <reason> [--start]`. Its plan is made
   with `update plan … --preview` while the Runtime runs (the plan document does not hold the
   running state, so the ids agree); apply recomputes it as a preview, refuses a running image that
-  would change and may not be renamed (`running_image_blocks`), takes `writer.lock` before the
+  would change and may not be renamed (`running_image_blocks`; INSTALL-BUSY: a running helper
+  `acib.exe`, whoever started it, is renamed aside and never refused), takes `writer.lock` before the
   hold and keeps it to the end, evaluates the guards (`foreign_pauses`, `schedule_near` (listed
   only), `adb`, and with `--start` `memory`, where the working set of the running Runtime, which
   the stop releases, counts as available), and journals one operation: `pause`, `close`, the
@@ -1547,6 +1566,12 @@ the rescue face:
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
+  INSTALL-BUSY: a release of the module's own hold (`release-hold`, the hand-back after a refusal)
+  asks the hold's global pause and every instance as `actingctl install`'s does and refuses by
+  the same rule ("Formal stop, start and the hold", `release-hold`): `runtime_not_running` only
+  when no Runtime answered, `instances_not_idle` for a busy device, `hold_release_refused` for
+  another refusal of an answering Runtime, `kept: true` with `release` naming `resumed` and
+  `unreleased`.
 - **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps; fix
   round 1, the coordinator's ruling on its review). Once `place` has placed its items and its checks
   passed, its step `release_hold` hands back each instance its hold paused one at a time: an
@@ -2418,7 +2443,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
-| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actingctl.exe` and `actinglab-mcp.exe`; a running `adb.exe` never changes |
+| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actingctl.exe`, `actinglab-mcp.exe` and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
 | with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
@@ -2484,7 +2509,15 @@ of the
 process that plans, matched by its process id (`<root>\tools\actinglab.exe` running the module),
 is renamed aside the same way and listed as `running.renamed_own`; another running
 `actinglab.exe` still refuses. `actingctl install`'s planning is unchanged: its own image is
-`actingctl.exe`.
+`actingctl.exe`. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in `tools\` or
+`runtime\`, by its file name and whoever started it (the Runtime starts one per screenshot, touch
+and application command of an iOS handset, the Lab one per listing), is renamed aside as an
+`actingctl.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
+caveat, no `mcp_clients_reconnect`. The premise, read from its own source: every command it takes
+ends by its own deadline (`--timeout-ms`, which every caller gives; the Runtime's are seconds, a
+gesture's at most its length and a margin), so the old image ends by itself. Only its name puts it
+on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
+its id do not change.
 
 ### The rollback gate
 
@@ -3204,6 +3237,13 @@ the fragment registers, names the command.
 - **C2 fix round 1** (since 0.12.145; "`place --check`"): `install_caveat` `check_not_evaluated`
   (`game`, `count`, `names` the rows), a note of the top of `place --check` with a row
   `not_evaluated`; no code, location or key is new.
+- **INSTALL-BUSY** ("Formal stop, start and the hold", `release-hold`; "Running images"):
+  `install_refusal` `hold_release_refused` (`alias`, none for the global pause; the answering
+  Runtime's refusal the cause) of every release of a hold; such a release answers the existing
+  `instances_not_idle` (`hold_reason`, `aliases`, `count`) for a busy device and
+  `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
+  handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
+  no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,
