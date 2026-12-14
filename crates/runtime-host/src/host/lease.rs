@@ -3768,6 +3768,11 @@ impl HostShared {
     /// person's wait): a person's wait of the instance, or of another member of its device, holds
     /// its routine entries as a pause does (its dispatches, its ladders, its startup package, after
     /// an emulator start and an idle wake alike), until a person's word ends the wait.
+    ///
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's ruling RD3): so
+    /// does the deferred reconnect of the instance's resume while its claim waits in the device's
+    /// queue (`resume_reconnect_deferred`), so the reconnect comes before the startup package, the
+    /// ladder and the dispatch the resume's lift made eligible, as the resume's own reconnect does.
     pub(super) fn routine_gate(&self, instance_id: InstanceId) -> RuntimeHostResult<ClaimGate> {
         self.routine_gate_as(instance_id, true)
     }
@@ -3796,6 +3801,8 @@ impl HostShared {
         // Workflow #403: a resource fence holds the instance's routine claims until it is
         // handed to a ladder, whose claim it lets through, and again once it waits for a person.
         let held = held || self.resource_fence_holds_routine(instance_id)?;
+        // RESUME-DEFER (RD3): a deferred reconnect of the instance's resume that still waits.
+        let held = held || self.resume_reconnect_deferred(instance_id)?;
         let held = held || (person && self.person_wait_holds(instance_id)?);
         let gate = if held {
             ClaimGate::RoutineHeld

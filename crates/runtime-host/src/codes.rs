@@ -2154,6 +2154,19 @@ actingcommand_contract::outcome_codes! {
         /// daemon's log say so (keys `task_id`, `instance_id` the alias, `decision_id`).
         PolicyTaskPauseUnread => "policy_task_pause_unread": info / none,
         // ---- PAUSE-LOUD: end
+        // ---- RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): begin
+        /// Info (since 0.12.164). The resume of a member of a device group of several whose
+        /// reconnect claim was not granted within its wait while another member held the device:
+        /// the pause was lifted (or, with a person's word, the wait ended) without the reconnect,
+        /// which a claim of the Runtime's own makes once the device is free, before the member's
+        /// startup package and dispatch. The cause of the resume's success code and one
+        /// `device_state_observed` record under the pause's links (keys `holder_kind` the other
+        /// member's holder, `timeout_ms` the claim's wait, fix round 1 `request_id` the resume's
+        /// request); its self-check has both sides `ok: false`, no values and no `failure_code`.
+        /// Nothing failed. The member's status shows nothing of the waiting reconnect: this record
+        /// does.
+        SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
+        // ---- RESUME-DEFER: end
     }
 }
 
@@ -3145,6 +3158,15 @@ actingcommand_contract::outcome_locations! {
         // #479 PERSON fix round 1: the instances that wait for a person, as the host keeps them
         // beside their fact for its gates.
         ReadPersonWaits => "read_person_waits",
+        // RESUME-DEFER: a member's resume whose reconnect claim another member's holder kept from
+        // it (the read of that holder and the resume's hold until its lift is done), the queueing
+        // of the reconnect on a claim of the Runtime's own, its run on the device's worker, and
+        // the routine gate's read of whether one waits (fix round 1: and an instance pause's read
+        // of the ones it cancels).
+        ResumeDeferReconnect => "resume_defer_reconnect",
+        QueueDeferredResumeReconnect => "queue_deferred_resume_reconnect",
+        RunDeferredResumeReconnect => "run_deferred_resume_reconnect",
+        ReadDeferredResumeReconnect => "read_deferred_resume_reconnect",
     }
 }
 
