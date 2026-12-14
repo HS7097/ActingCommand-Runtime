@@ -31,7 +31,10 @@
 //!
 //! Fix round 1: a package with an external step is no prerequisite, return-home or entry recovery
 //! package ([`EXTERNAL_STEP`]): a layer runs to its dependent package's entry, and lends the instance
-//! to no runner on the way.
+//! to no runner on the way. Fix round 2: nor is it a startup package or a ladder rung
+//! ([`EXTERNAL_STEP`] again), nor a recognition maintenance package (the reader problem
+//! `external_step`): an external step runs only in the run's own package, one a catalog task's
+//! dispatch or a direct run names, never in a run the Runtime starts for its own ends.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::ExecutionKernelCode;
@@ -44,7 +47,8 @@ pub(super) const EXTERNAL_MEMBER: &str = "external";
 
 /// Fix round 1 (the coordinator's ruling): the incompatibility word of a package whose step plan
 /// holds an external step, which is no prerequisite, return-home or entry recovery package
-/// (`contained_task_prerequisite_incompatible`, `reason=external_step`).
+/// (`contained_task_prerequisite_incompatible`, `reason=external_step`); fix round 2: nor a startup
+/// package or ladder rung (the `startup` use's `reason=external_step`).
 pub(super) const EXTERNAL_STEP: &str = "external_step";
 
 /// The longest a runner's identifier is, in bytes (lowercase ASCII letters, digits and `_`).

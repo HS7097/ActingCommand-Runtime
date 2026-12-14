@@ -4125,6 +4125,10 @@ impl PreparedContainedTask {
         } else if self.program.again.is_some() {
             // LINEAR-AGAIN: nor does it go through a block of its steps again.
             Some(ReaderProblem::LinearAgain)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 2 (`contracts/linear-steps.md`, "External steps"): nor
+            // does it lend the instance to an external runner; only a run of its own package does.
+            Some(ReaderProblem::ExternalStep)
         } else {
             None
         }
@@ -4171,6 +4175,10 @@ impl PreparedContainedTask {
             // Workflow #506 S4, fix round 1: nor does it press a dialog's maximum. It is no policy
             // dispatch, so its rounds' source would read `requested` and the press would be made.
             Some(linear::PRESSES_MAXIMUM)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 2 (`contracts/linear-steps.md`, "External steps"): nor
+            // does it lend the instance to an external runner; only a run of its own package does.
+            Some(external_step::EXTERNAL_STEP)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program

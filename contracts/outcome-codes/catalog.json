@@ -4167,6 +4167,9 @@
         },
         "linear_again": {
           "description": "The bound package's step plan declares again, a block it goes through again when the screen comes back to the block's first page, whose rounds a reader's run has no use for (LINEAR-AGAIN, contracts/linear-steps.md \"Going again\", since 0.12.154)."
+        },
+        "external_step": {
+          "description": "The bound package's step plan holds an external step, which lends the instance to an external runner; a fact refresh's reading run is one the Runtime starts for its own ends, and such a run lends the instance to none (Workflow #501 S3 fix round 2, contracts/linear-steps.md \"External steps\", since 0.12.165)."
         }
       }
     },

@@ -1750,6 +1750,26 @@ records there are (`StepStarted`, `EffectCompleted`, `StepFinished`), with no me
 the device, the process, its output and their records are the host's, and this build's host runs
 no external step (it names no runner, above).
 
+**Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
+step lends the instance only in a run of the package a catalog task's dispatch or a direct run
+names; a run the Runtime starts for its own ends (a startup run, a ladder rung, an idle rest, a
+fact refresh's reading run) and a layer run before a package lend it to no runner. A package with
+one is therefore no prerequisite, return-home or entry recovery package ("Prerequisite packages",
+"Return-home fallback"), no startup package or ladder rung, and no recognition package (the
+incompatibility word `external_step`, as `linear_loop` is a loop's; for a reader the
+`reader_problem` `external_step`). The bundle's maintenance check refuses each of its uses so
+(`bundle_maintenance_invalid`, `reason=external_step`); `check-config` refuses an instance's
+`recognition_package` bound to it, and a fact refresh's dispatch refuses it before any input
+(`fact_reader_binding_invalid`, `reader_problem` `external_step`); and a run the host starts of it
+(a startup run, on its own or on a ladder rung, a ladder's return-home run of a request's own
+recovery package, an idle rest) is refused after its admission and before any lease and any input,
+as one with readings is (`contained_task_resource_reading_run_kind_unsupported`,
+[resource-readings.md](resource-readings.md), "Run kinds"), a configured return-home package by
+its layer check first (`contained_task_prerequisite_incompatible`, `reason=external_step
+source=return_home`), and a ladder's application restart then stops no game. An instance's
+`startup_package` is a locator nothing opens where it is configured, so that run's refusal is the
+first a package bound there meets.
+
 ## Prerequisite packages
 
 Workflow #336 R14 and R15. A linear package records its path from its first step; a package

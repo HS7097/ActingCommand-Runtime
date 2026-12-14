@@ -273,6 +273,10 @@ crate::outcome_vocabulary! {
         /// LINEAR-AGAIN: the bound package's step plan declares `again`, whose rounds a reader's
         /// run has no use for either.
         LinearAgain => "linear_again",
+        /// Workflow #501 S3, fix round 2: the bound package's step plan holds an external step;
+        /// a fact refresh's reading run is one the Runtime starts for its own ends, which lends
+        /// the instance to no runner.
+        ExternalStep => "external_step",
     }
 }
 

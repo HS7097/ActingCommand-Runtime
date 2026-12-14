@@ -14,7 +14,10 @@
 // fails it with its own code and no effect completion. Admission holds K2 and K3, each refusal its
 // own `reason`; a page graph refuses the step; a package with one needs `package` 47. Fix round 1
 // (the coordinator's ruling): a package with one is no prerequisite, return-home or entry recovery
-// package (`contained_task_prerequisite_incompatible`, `reason=external_step`).
+// package (`contained_task_prerequisite_incompatible`, `reason=external_step`). Fix round 2 (the
+// coordinator's ruling after the independent review): nor is it a startup package or ladder rung,
+// nor a recognition maintenance package (`reason=external_step`, the reader problem
+// `external_step`); an external step runs only in the run's own package.
 //
 // Every expected value comes from those lines and the package values below, never from the code.
 // The packages are synthetic `neutral` packages admitted by the kernel's whole admission
@@ -28,8 +31,15 @@
 use super::tests::admission_deadline;
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
-use actingcommand_contract::{MaintenanceUse, package_edge_holds};
+use actingcommand_contract::{
+    BundleIndex, BundleIndexVersion, BundleMaintenance, BundlePack, MaintenanceUse, ReaderProblem,
+    package_edge_holds,
+};
 use actingcommand_device::CaptureBackendName;
+use actingcommand_recognition_pack::{
+    NnProviderRequest, NnProviderResult, OcrProviderRequest, OcrProviderResult,
+    VisionProviderError, VisionProviderErrorCode,
+};
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
@@ -226,6 +236,11 @@ fn bytes(value: &Value) -> Vec<u8> {
 
 // The package of `task` under `control`.
 fn package(control: &Value, task: &Value) -> Vec<u8> {
+    package_of(control, task, &pack())
+}
+
+// The package of `task` under `control`, with the recognition pack `pack`.
+fn package_of(control: &Value, task: &Value, pack: &Value) -> Vec<u8> {
     let entries = [
         ("control.json", bytes(control)),
         (
@@ -233,10 +248,7 @@ fn package(control: &Value, task: &Value) -> Vec<u8> {
             bytes(&json!({"schema_version": "0.3", "entry_task_id": "task"})),
         ),
         ("resources/operations/task/task.json", bytes(task)),
-        (
-            "resources/recognition/neutral.test.pack.json",
-            bytes(&pack()),
-        ),
+        ("resources/recognition/neutral.test.pack.json", bytes(pack)),
         (
             "resources/recognition/neutral.test.pages.json",
             bytes(&pages()),
@@ -1012,4 +1024,204 @@ fn s3_fix1_a_package_with_an_external_step_is_no_return_home_package() {
     let (link, admission) = first_layer_admission(&falls_back, Some(LAYER), &tapped);
     assert_eq!(link, (LAYER.to_owned(), true));
     admission.unwrap_or_else(|error| panic!("a return-home package with a tap: refused: {error}"));
+}
+
+const BUNDLE_MAINTENANCE_INVALID: &str = ExecutionKernelCode::BundleMaintenanceInvalid.as_str();
+// The OCR target a reader's reading mark reads, on the frame's one pixel, and its model's identity.
+const TEXT: &str = "text/stock";
+const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+// Reads no text: a reader's OCR target is only declared, for its reading mark's admission.
+#[derive(Debug)]
+struct Unread;
+
+impl VisionProvider for Unread {
+    fn require_ocr_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Ok(())
+    }
+
+    fn require_nn_model(
+        &self,
+        _model_ref: &str,
+        _model_sha256: &str,
+    ) -> Result<(), VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+
+    fn read_text(
+        &self,
+        _request: OcrProviderRequest<'_>,
+    ) -> Result<OcrProviderResult, VisionProviderError> {
+        Ok(OcrProviderResult {
+            ppocr_diagnostics: Vec::new(),
+            text: String::new(),
+            blocks: Vec::new(),
+            confidence: None,
+            detection: None,
+        })
+    }
+
+    fn classify(
+        &self,
+        _request: NnProviderRequest<'_>,
+    ) -> Result<NnProviderResult, VisionProviderError> {
+        Err(VisionProviderError::new(
+            VisionProviderErrorCode::Unavailable,
+            "no NN model in this fixture",
+        ))
+    }
+}
+
+// The base path as a reader: `run` as its step, a reading mark on the end page that the OCR target
+// `text/stock` reads, and a scheduling outcome that ends there with no designated effect, admitted
+// with the pack and that target by a provider that reads no text.
+fn reader(case: &str, run: Value) -> PreparedContainedTask {
+    let mut task = path_task(run);
+    task["resource_readings"] = json!([{
+        "id": "stock", "fact_key": "resource.external_stock", "page_id": "end",
+        "target_id": TEXT, "trim": "whitespace_v1",
+        "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+        "minimum_confidence_milli": 900, "valid_for_ms": 60000
+    }]);
+    task["scheduling_outcome"] = json!({"mappings": [{"outcome_key": "task_done",
+                                                      "effect": "no_designated_effect",
+                                                      "terminal_pages": ["end"]}]});
+    let mut pack = pack();
+    pack["targets"]
+        .as_array_mut()
+        .expect("the pack's targets")
+        .push(json!({"type": "ocr", "id": TEXT,
+                     "region": {"x": 0, "y": 0, "width": 1, "height": 1},
+                     "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact",
+                     "expected": ["0"], "case_sensitive": false, "minimum_confidence": 0.9,
+                     "model_ref": "PP-OCRv6_medium", "model_sha256": MODEL_SHA256}));
+    PreparedContainedTask::load_with_vision_provider(
+        "neutral.instance",
+        &package_of(&control(3), &task, &pack),
+        Arc::new(Unread),
+    )
+    .unwrap_or_else(|error| panic!("{case}: refused: {error}"))
+}
+
+// A bundle index of game `neutral` whose one pack is the base path's package, on server `test`,
+// declared as that server's `purpose` package.
+fn bundle_declaring(purpose: MaintenanceUse) -> BundleIndex {
+    BundleIndex {
+        schema_version: BundleIndexVersion::V4,
+        game: "neutral".to_owned(),
+        source: None,
+        packs: vec![BundlePack {
+            package_id: LAYER.to_owned(),
+            server: "test".to_owned(),
+            entry_task_id: "task".to_owned(),
+            path: format!("packs/{LAYER}"),
+            file_count: 3,
+            byte_count: 64,
+        }],
+        maintenance: Some(vec![BundleMaintenance {
+            package_id: LAYER.to_owned(),
+            server: "test".to_owned(),
+            uses: vec![purpose],
+        }]),
+        tables: None,
+    }
+}
+
+// The kernel's bundle maintenance check of `bundle_declaring(purpose)` over the package `package`.
+fn bundle_check(
+    purpose: MaintenanceUse,
+    package: &PreparedContainedTask,
+) -> Result<(), ContainedTaskError> {
+    crate::validate_bundle_maintenance(&bundle_declaring(purpose), &[package.package_descriptor()])
+}
+
+// Fix round 2 (the coordinator's ruling; contracts/linear-steps.md, "External steps"; contracts/
+// package-reference.md, "Maintenance declarations"): a package with an external step is no startup
+// package or ladder rung (`external_step`), as a package with a loop is none. Its startup
+// incompatibility, which the host reads before the lease of every run it starts itself (a startup
+// run, a ladder rung's, an idle rest's), and its startup use answer `external_step`, and a bundle
+// that declares it its server's startup package is refused at the bundle maintenance check,
+// `bundle_maintenance_invalid`, detail `package_id=neutral.linear.external use=Startup
+// reason=external_step`. The same path with a tap in place of the step is a startup package, and
+// the same bundle passes.
+#[test]
+fn s3_fix2_a_package_with_an_external_step_is_no_startup_package_or_ladder_rung() {
+    let with = admitted("an external step", &path_task(external_step()));
+    assert_eq!(with.startup_incompatibility(), Some("external_step"));
+    assert_eq!(
+        with.package_descriptor()
+            .use_incompatibility(MaintenanceUse::Startup),
+        Some("external_step")
+    );
+    let error = bundle_check(MaintenanceUse::Startup, &with)
+        .expect_err("a startup package with an external step: admitted");
+    assert_eq!(error.code().as_str(), BUNDLE_MAINTENANCE_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("package_id=neutral.linear.external use=Startup reason=external_step"),
+        "{error}"
+    );
+
+    let tapped = tapped_layer();
+    assert_eq!(tapped.startup_incompatibility(), None);
+    assert_eq!(
+        tapped
+            .package_descriptor()
+            .use_incompatibility(MaintenanceUse::Startup),
+        None
+    );
+    bundle_check(MaintenanceUse::Startup, &tapped)
+        .unwrap_or_else(|error| panic!("a startup package with a tap: refused: {error}"));
+}
+
+// Fix round 2 (contracts/linear-steps.md, "External steps"; contracts/resource-readings.md,
+// "Recognition maintenance packages"): nor is it a recognition maintenance package. The base path
+// as a reader, its step the external step, has the reader problem `external_step`: its descriptor
+// answers it to the binding checks (`check-config`'s of an instance's `recognition_package`, a fact
+// refresh's at its dispatch) and its recognition use answers `external_step`, and a bundle that
+// declares it its server's recognition package is refused at the bundle maintenance check, detail
+// `package_id=neutral.linear.external use=Recognition reason=external_step`. The same reader with a
+// tap in place of the step is a reader, and the same bundle passes.
+#[test]
+fn s3_fix2_a_package_with_an_external_step_is_no_recognition_package() {
+    let with = reader("a reader with an external step", external_step());
+    assert_eq!(
+        with.recognition_incompatibility(),
+        Some(ReaderProblem::ExternalStep)
+    );
+    let descriptor = with.package_descriptor();
+    assert_eq!(
+        descriptor.recognition_problem(),
+        Some(ReaderProblem::ExternalStep)
+    );
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Recognition),
+        Some("external_step")
+    );
+    let error = bundle_check(MaintenanceUse::Recognition, &with)
+        .expect_err("a recognition package with an external step: admitted");
+    assert_eq!(error.code().as_str(), BUNDLE_MAINTENANCE_INVALID, "{error}");
+    assert_eq!(
+        error.detail(),
+        Some("package_id=neutral.linear.external use=Recognition reason=external_step"),
+        "{error}"
+    );
+
+    let tapped = reader("a reader with a tap", tap("run", "list", "done"));
+    assert_eq!(tapped.recognition_incompatibility(), None);
+    let descriptor = tapped.package_descriptor();
+    assert_eq!(descriptor.recognition_problem(), None);
+    assert_eq!(
+        descriptor.use_incompatibility(MaintenanceUse::Recognition),
+        None
+    );
+    bundle_check(MaintenanceUse::Recognition, &tapped)
+        .unwrap_or_else(|error| panic!("a recognition package with a tap: refused: {error}"));
 }

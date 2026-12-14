@@ -5670,3 +5670,12 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_501_s3::s3_fix1_a_package_with_an_external_step_is_no_return_home_package",
 ]
 incident = ["#501 S3"]
+
+# Workflow #501 S3 fix round 2 (the coordinator's ruling after the independent review; contracts/linear-steps.md, "External steps"; contracts/package-reference.md, "Maintenance declarations"; contracts/resource-readings.md, "Recognition maintenance packages"): an external step runs only in the run's own package, so a package whose step plan holds one is no startup package or ladder rung and no recognition maintenance package either. On the base path (package neutral.linear.external, the external step run): its startup incompatibility, which the host reads before the lease of every run it starts itself, and its startup use answer external_step, and a one-pack bundle that declares it its server's startup package is refused by the kernel's bundle maintenance check, bundle_maintenance_invalid, detail package_id=neutral.linear.external use=Startup reason=external_step (1); as a reader (a reading mark on its end page, a scheduling outcome without a designated effect) its reader problem, the one the binding checks read, is external_step, its recognition use answers external_step, and the same bundle declaring it the recognition package is refused with detail ... use=Recognition reason=external_step (2); the same path with a tap in place of the step qualifies for each use and each bundle passes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_501_s3::s3_fix2_a_package_with_an_external_step_is_no_startup_package_or_ladder_rung",
+    "actingcommand-execution-kernel::lib::contained_task::gate_501_s3::s3_fix2_a_package_with_an_external_step_is_no_recognition_package",
+]
+incident = ["#501 S3"]
