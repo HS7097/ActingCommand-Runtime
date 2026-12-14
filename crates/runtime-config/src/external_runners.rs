@@ -60,7 +60,8 @@ use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
 };
 use actingcommand_contract::FactScalar;
-use actingcommand_contract::outcome::{FileState, IoOp, Outcome};
+use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::{Code, FileState, IoOp, Outcome};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -338,10 +339,10 @@ impl VerifiedRunner {
 
 /// Why a runner may not start: `external_runner_unknown`, or `external_runner_hash_mismatch` with
 /// the file's place and state (and, for a file that cannot be read, the operating system's failure
-/// as the cause).
+/// as the cause). Both are the contract's shared codes, which a run's external step emits too.
 #[derive(Debug, Clone)]
 pub struct RunnerRefusal {
-    code: ConfigCode,
+    code: SharedCode,
     runner: String,
     file: Option<(usize, FileState)>,
     os_cause: Option<Outcome>,
@@ -350,7 +351,7 @@ pub struct RunnerRefusal {
 impl RunnerRefusal {
     fn unknown(runner: &str) -> Self {
         Self {
-            code: ConfigCode::ExternalRunnerUnknown,
+            code: SharedCode::ExternalRunnerUnknown,
             runner: runner.to_owned(),
             file: None,
             os_cause: None,
@@ -359,14 +360,14 @@ impl RunnerRefusal {
 
     fn file(runner: &str, index: usize, problem: FileProblem) -> Self {
         Self {
-            code: ConfigCode::ExternalRunnerHashMismatch,
+            code: SharedCode::ExternalRunnerHashMismatch,
             runner: runner.to_owned(),
             file: Some((index, problem.state)),
             os_cause: problem.os_cause,
         }
     }
 
-    pub const fn code(&self) -> ConfigCode {
+    pub const fn code(&self) -> SharedCode {
         self.code
     }
 
@@ -397,7 +398,7 @@ impl RunnerRefusal {
         self.outcome_as(ConfigCode::ExternalRunnerUnavailable)
     }
 
-    fn outcome_as(&self, code: ConfigCode) -> Outcome {
+    fn outcome_as(&self, code: impl Into<Code>) -> Outcome {
         let mut outcome = Outcome::new(code);
         if runner_id_valid(&self.runner) {
             outcome = outcome.external_runner(self.runner.clone());

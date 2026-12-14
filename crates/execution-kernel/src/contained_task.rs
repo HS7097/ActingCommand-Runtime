@@ -107,6 +107,11 @@ mod linear_again;
 // LINEAR-AGAIN: the kernel's gates of `again`.
 #[cfg(test)]
 mod gate_linear_again;
+// Workflow #501 S3: a step of a linear plan lends the instance to an external runner's one process.
+mod external_step;
+// Workflow #501 S3: the kernel's gates of the external step.
+#[cfg(test)]
+mod gate_501_s3;
 // Workflow #428 S168-4: a list read from a page, written whole as a record-list fact.
 mod list_reading;
 // Workflow #428 S168-4: the list reading's named tests, the kernel's halves.
@@ -461,6 +466,9 @@ pub use actingcommand_selection_policy::LoadedTable;
 use actingcommand_selection_policy::SelectionPolicy;
 pub use capture_cadence::CaptureCadence;
 pub use declared_operation::{DeclaredOperation, DeclaredOperationOutcome};
+pub use external_step::{
+    ExternalArgument, ExternalRunnerSupport, ExternalStepAnswer, ExternalStepRequest,
+};
 pub use linear::linear_main_interface;
 pub use list_reading::{
     ListDryRunPosition, ListDryRunSummary, ListDryRunUnknown, ListPassedOverPosition,
@@ -3085,6 +3093,33 @@ pub trait ContainedTaskRuntime {
         Ok(KeyInputSupport::Supported)
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this
+    /// runtime's configuration names the external runner `runner`, asked once for each runner a
+    /// package's external steps name, in path order, after `RunStarted` and before any capture,
+    /// input or effect intent; `Unknown` refuses the run there (`external_runner_unknown`), as an
+    /// instance without an assigned application refuses an application step. A runtime without
+    /// external runners (the offline simulation, fixtures) names none.
+    fn external_runner_support(
+        &mut self,
+        _runner: &str,
+    ) -> Result<ExternalRunnerSupport, Self::Error> {
+        Ok(ExternalRunnerSupport::Unknown)
+    }
+
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): runs an external step's
+    /// one process on this runtime's instance, lent to it for that time, and answers how it ended,
+    /// as [`Self::control_application`] performs an application step: the runtime fills the
+    /// request's placeholders, passes the foreground gate as for a tap, starts the process and
+    /// ends it, and every process it started, at the request's `max` or at the run's own stop (an
+    /// error of the runtime then, by the run's stop path). The kernel only orders the step. A
+    /// runtime without that surface answers `Unsupported`.
+    fn run_external(
+        &mut self,
+        _request: &ExternalStepRequest,
+    ) -> Result<ExternalStepAnswer, Self::Error> {
+        Ok(ExternalStepAnswer::Unsupported)
+    }
+
     /// Workflow #308: the instance fact snapshot and the evaluation instant of one select step.
     /// A runtime without them reports `Unavailable`, and the interpreter fails the step with
     /// `selection_state_unavailable` before any input.
@@ -4090,6 +4125,10 @@ impl PreparedContainedTask {
         } else if self.program.again.is_some() {
             // LINEAR-AGAIN: nor does it go through a block of its steps again.
             Some(ReaderProblem::LinearAgain)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 2 (`contracts/linear-steps.md`, "External steps"): nor
+            // does it lend the instance to an external runner; only a run of its own package does.
+            Some(ReaderProblem::ExternalStep)
         } else {
             None
         }
@@ -4136,6 +4175,10 @@ impl PreparedContainedTask {
             // Workflow #506 S4, fix round 1: nor does it press a dialog's maximum. It is no policy
             // dispatch, so its rounds' source would read `requested` and the press would be made.
             Some(linear::PRESSES_MAXIMUM)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 2 (`contracts/linear-steps.md`, "External steps"): nor
+            // does it lend the instance to an external runner; only a run of its own package does.
+            Some(external_step::EXTERNAL_STEP)
         } else {
             // Workflow #450 FL-1b: so is a field list.
             self.program
@@ -4288,6 +4331,8 @@ impl PreparedContainedTask {
             && self.program.again.is_none()
             // Workflow #506 S4, fix round 1: nor one that presses a dialog's maximum.
             && !self.presses_maximum()
+            // Workflow #501 S3, fix round 1: nor one with an external step.
+            && !self.declares_external_steps()
             && self.control.stability_termination.is_none()
             && self.post_admission_ocr.is_none()
             && self.post_admission_fields.is_none()
@@ -4488,6 +4533,10 @@ impl PreparedContainedTask {
             // runs to its dependent package's entry and spends nothing; the refusal before the
             // run's first capture asks the run's own package only.
             Some(linear::PRESSES_MAXIMUM)
+        } else if self.declares_external_steps() {
+            // Workflow #501 S3, fix round 1 (`contracts/linear-steps.md`, "Prerequisite packages",
+            // "Return-home fallback"): nor does a layer lend the instance to an external runner.
+            Some(external_step::EXTERNAL_STEP)
         } else {
             self.scheduling_outcome_incompatibility()
         }
@@ -4502,6 +4551,14 @@ impl PreparedContainedTask {
                 .as_ref()
                 .is_some_and(linear::TaskPresses::asks_maximum)
         })
+    }
+
+    /// Workflow #501 S3, fix round 1: whether the task's step plan holds an external step.
+    fn declares_external_steps(&self) -> bool {
+        self.program
+            .operations
+            .iter()
+            .any(|operation| operation.external.is_some())
     }
 
     /// #433 RH-1 (board #433 A2, register §1.269): the one rule an entry layer's
@@ -5845,6 +5902,9 @@ impl PreparedContainedTask {
             // Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): a key the instance's
             // input cannot send refuses the run here, before any capture, input or effect intent.
             self.refuse_unsendable_key(runtime, &plan)?;
+            // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): so does a
+            // runner the runtime's configuration does not name.
+            self.refuse_unknown_runner(runtime, &plan)?;
             // Workflow #506 S4 (`contracts/linear-steps.md`, "The maximum"): a press of a dialog's
             // maximum in a run whose spending something may bound refuses the run here, before any
             // capture, input or effect intent.
@@ -10650,6 +10710,18 @@ impl TaskProgram {
                     ),
                 ));
             }
+            // Workflow #501 S3 (E2): so is an external step.
+            if operation.external.is_some() {
+                return Err(ContainedTaskError::with_detail(
+                    ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
+                    format!(
+                        "operation={} {} requires {}",
+                        operation.id,
+                        external_step::EXTERNAL_MEMBER,
+                        linear::LINEAR_STEPS
+                    ),
+                ));
+            }
             // Workflow #477 LR-1: so is a press count.
             if operation.presses.is_some() {
                 return Err(ContainedTaskError::with_detail(
@@ -12658,6 +12730,10 @@ struct TaskOperation {
     /// Workflow #463 KP-1: a key step presses one key of the vocabulary on its page.
     #[serde(default)]
     key: Option<TaskKeyEffect>,
+    /// Workflow #501 S3: an external step lends the instance to an external runner's one
+    /// process; admitted only under `linear_steps`.
+    #[serde(default)]
+    external: Option<external_step::TaskExternalEffect>,
     /// A select step (Workflow #308): a candidate of a layout chosen by a policy document.
     #[serde(default)]
     select: Option<selection::TaskSelect>,
@@ -12919,6 +12995,16 @@ impl TaskOperation {
                         ExecutionKernelCode::ContainedTaskGuardMissing.code(),
                     )),
                 }
+            }
+            // Workflow #501 S3: an external step makes no input of the kernel's, as an application
+            // effect: nothing to guard, nothing to trust. Its values and its mode are the step
+            // plan's (`validate_linear`, the page-graph refusal).
+            (None, None, None)
+                if self.external.is_some()
+                    && self.guard.is_none()
+                    && !self.unguarded_trusted_coordinate =>
+            {
+                Ok(())
             }
             _ => Err(ContainedTaskError::new(
                 ExecutionKernelCode::ContainedTaskOperationInvalid.code(),

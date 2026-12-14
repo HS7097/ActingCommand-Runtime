@@ -3817,6 +3817,14 @@ tests = [
 ]
 incident = ["INSTALL-BUSY"]
 
+# Workflow #501 S3 (contracts/component-interfaces.md, the package row 47; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts an operation's external in a linear_steps pack as 47, a declared step or null alike, the same task without it 3 and the member in a navigable_route pack nothing; the build declares [3, 47], which holds [47, 47] while [3, 46] refuses it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_501_s3::s3_an_external_step_of_a_linear_steps_pack_needs_revision_47_and_nothing_else_does",
+]
+incident = ["#501 S3"]
+
 # Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14 on external execution, LD3; contracts/lab-operations.json, the notes of runs, run show and run evidence): on made-up runs and records, no Runtime, no clock, no file. A run row carries external, the run's tags in order, right after origin, and no probe summary although the run's status holds one, and a native run's row holds exactly the members it held before; the answer of run show carries the same list and the run's probe summaries (external_probes) as they are, and a native run's answer is byte for byte the one it had; from a run's records, an external step's whole, referenced and summary rows carry its tag right after page and then the probe summary its effect recorded (the coordinator's addition of 12-14), an external step whose probe was off its tag alone, and a native step's rows carry neither, its whole row byte for byte as before.
 [[gate]]
 coverage = "Y"

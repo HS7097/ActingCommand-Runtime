@@ -195,10 +195,10 @@ fn set_aside(root: &TempDir, section: &Value, index: usize, state: &str) -> Runt
         .expect("the section in effect")
         .recheck(RUNNER)
         .expect_err("the recheck refuses it");
-    assert_eq!(refusal.code(), ConfigCode::ExternalRunnerHashMismatch);
+    assert_eq!(refusal.code(), SharedCode::ExternalRunnerHashMismatch);
     assert_eq!(refusal.file_index(), Some(index));
     let outcome = refusal.outcome();
-    assert!(outcome.is(ConfigCode::ExternalRunnerHashMismatch));
+    assert!(outcome.is(SharedCode::ExternalRunnerHashMismatch));
     names_the_file(root, &outcome, index, state);
     assembly
 }
@@ -340,7 +340,7 @@ fn s2_a_file_of_another_digest_leaves_the_start_going_and_the_runner_unavailable
         .expect("the section in effect");
     assert!(runners.recheck("neutral_plain").is_ok(), "the other runner");
     let refusal = runners.recheck(RUNNER).expect_err("the updated script");
-    assert_eq!(refusal.code(), ConfigCode::ExternalRunnerHashMismatch);
+    assert_eq!(refusal.code(), SharedCode::ExternalRunnerHashMismatch);
 }
 
 // Fix round 2 of the review: the script, then the program, moved away after the section named
@@ -686,7 +686,7 @@ fn s2_the_recheck_refuses_a_file_replaced_after_the_start() {
 
     fs::write(root.path().join(SCRIPT_NAME), b"a replaced script").expect("replace the script");
     let refusal = runners.recheck(RUNNER).expect_err("the replaced script");
-    assert_eq!(refusal.code(), ConfigCode::ExternalRunnerHashMismatch);
+    assert_eq!(refusal.code(), SharedCode::ExternalRunnerHashMismatch);
     assert_eq!(refusal.file_index(), Some(1));
     let outcome = refusal.outcome();
     assert_eq!(outcome.value("external_runner"), Some(&json!(RUNNER)));
@@ -696,7 +696,7 @@ fn s2_the_recheck_refuses_a_file_replaced_after_the_start() {
     let unknown = runners
         .recheck("neutral_other")
         .expect_err("a runner the section does not have");
-    assert_eq!(unknown.code(), ConfigCode::ExternalRunnerUnknown);
+    assert_eq!(unknown.code(), SharedCode::ExternalRunnerUnknown);
     assert_eq!(
         unknown.outcome().value("external_runner"),
         Some(&json!("neutral_other"))

@@ -459,6 +459,10 @@ mod gate_linear_again;
 // `on_unresolved` as `package` 46, in a pack of either mode, and nothing else so.
 #[path = "gate_read_loud.rs"]
 mod gate_read_loud;
+// Workflow #501 S3: the revision table counts an operation's `external` as `package` 47, in a
+// `linear_steps` pack, and nothing else so.
+#[path = "gate_501_s3.rs"]
+mod gate_501_s3;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

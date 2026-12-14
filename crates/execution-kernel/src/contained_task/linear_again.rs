@@ -106,8 +106,8 @@ impl TaskAgain {
     /// built by `invalid`, the step plan's own refusal. In this order: `again_bounds` (`first` and
     /// `last` name operations, `first` not after `last`), `again_page` (P, `first`'s page, is no
     /// `any` and not the target page), `again_last` (`last` does not arrive on P), `again_member`
-    /// (no application step, no list reading and no select step that declares `on_empty` in the
-    /// block), `again_optional` (no optional step in the block, nor right after `last`),
+    /// (no application step, no list reading, no select step that declares `on_empty` and
+    /// (Workflow #501 S3) no external step in the block), `again_optional` (no optional step in the block, nor right after `last`),
     /// `again_retry` (a step of the block that leaves P declares no retry), `again_transition` (a
     /// step of the block that leaves another page declares no intermediate page), `again_loading`
     /// (nor names P among its confirmation's loading pages), `again_spend` (no resource adjustment
@@ -137,10 +137,11 @@ impl TaskAgain {
             return Err(invalid("again_last", Some(&operations[last])));
         }
         let block = first..=last;
+        // Workflow #501 S3 (K3): nor an external step.
         if let Some(member) = block.clone().find(|index| {
             matches!(
                 steps[*index].effect,
-                LinearEffect::Application(_) | LinearEffect::ReadList
+                LinearEffect::Application(_) | LinearEffect::ReadList | LinearEffect::External
             ) || operations[*index].on_empty_key().is_some()
         }) {
             return Err(invalid("again_member", Some(&operations[member])));

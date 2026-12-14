@@ -119,8 +119,20 @@ const READ_LIST_REFUSED_MEMBERS: &[&str] = &[
 
 /// Workflow #428 S168-4: the effects a `read_list` step never declares beside it. Workflow #428
 /// S168-LK: a key step's `key` among them, in a task of either execution mode (the gate reads no
-/// mode), since a step plan admits a list reading.
-const READ_LIST_OTHER_EFFECTS: &[&str] = &["click", "application", "select", "wait", "key"];
+/// mode), since a step plan admits a list reading; and (Workflow #501 S3) an external step's.
+const READ_LIST_OTHER_EFFECTS: &[&str] = &[
+    "click",
+    "application",
+    "select",
+    "wait",
+    "key",
+    EXTERNAL_MEMBER,
+];
+
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the operation member that
+/// declares an external step, and its members.
+const EXTERNAL_MEMBER: &str = "external";
+const EXTERNAL_MEMBERS: &[&str] = &["runner", "args", "max_ms"];
 
 /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"): the operation member
 /// that declares how often a press step presses on its page, and the members of its parameter
@@ -142,7 +154,7 @@ const PRESS_CLICK_KINDS: &[&str] = &[
 ];
 /// Workflow #477 LR-1: the effects beside which a press count is refused (a list reading's too,
 /// [`read_list_member`]).
-const PRESS_OTHER_EFFECTS: &[&str] = &["application", "select", "wait", "key"];
+const PRESS_OTHER_EFFECTS: &[&str] = &["application", "select", "wait", "key", EXTERNAL_MEMBER];
 /// Workflow #477 LR-1: the `from` of an application entry, any screen, which is no page.
 const ANY_PAGE: &str = "any";
 
@@ -690,6 +702,8 @@ impl Declaration<'_> {
                 "key",
                 // Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page").
                 PRESSES_MEMBER,
+                // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps").
+                EXTERNAL_MEMBER,
             ],
         )?;
         if object.get("verify_template").is_none_or(Value::is_null) {
@@ -742,6 +756,10 @@ impl Declaration<'_> {
         // "<word>"}` (its shape below); Runtime admission holds its word to the vocabulary, its
         // mode to `linear_steps` and a key beside another effect to `operation_effect`.
         let key = object.get("key").filter(|value| !value.is_null());
+        // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): or an external step
+        // (its shape below); Runtime admission holds its values, its mode to `linear_steps` and
+        // another effect beside it to `operation_effect`.
+        let external = object.get(EXTERNAL_MEMBER).filter(|value| !value.is_null());
         match (
             object.get("click").filter(|value| !value.is_null()),
             object.get("application").filter(|value| !value.is_null()),
@@ -764,7 +782,9 @@ impl Declaration<'_> {
                     ResourceDeclarationReason::InvalidValue,
                 ));
             }
-            (None, None, None) if wait.is_some() || read_list.is_some() || key.is_some() => {}
+            (None, None, None)
+                if wait.is_some() || read_list.is_some() || key.is_some() || external.is_some() => {
+            }
             (None, None, None) => {
                 let click = self.required(object, pointer, "click")?;
                 self.click(click, &child(pointer, "click"), canonical)?;
@@ -925,6 +945,7 @@ impl Declaration<'_> {
                 "max_runs" if !value.is_null() => self.max_runs(value, &pointer)?,
                 "on_max_runs" if !value.is_null() => self.on_max_runs(value, &pointer)?,
                 "key" if !value.is_null() => self.key_effect(value, &pointer)?,
+                EXTERNAL_MEMBER if !value.is_null() => self.external_effect(value, &pointer)?,
                 _ => {}
             }
         }
@@ -1061,6 +1082,27 @@ impl Declaration<'_> {
             self.required(object, pointer, "key")?,
             &child(pointer, "key"),
         )
+    }
+
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): an external step's
+    /// `external`, `{"runner": "<id>", "args"?: ["<text>", ...], "max_ms": <unsigned>}`, nothing
+    /// else (`UnknownField`, `MissingField`, `InvalidType` at their members). Runtime admission holds
+    /// the runner's form, the limit's range and each argument's spelling, so none of them is a
+    /// shape error here.
+    fn external_effect(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        let object = self.object(value, pointer, EXTERNAL_MEMBERS)?;
+        self.string(
+            self.required(object, pointer, "runner")?,
+            &child(pointer, "runner"),
+        )?;
+        self.unsigned(
+            self.required(object, pointer, "max_ms")?,
+            &child(pointer, "max_ms"),
+        )?;
+        if let Some(args) = object.get("args").filter(|value| !value.is_null()) {
+            self.strings(args, &child(pointer, "args"))?;
+        }
+        Ok(())
     }
 
     /// #411 B36/B19 (A35-S3): a wait step's `wait`, task schema `0.9` only (`UnconsumedField`

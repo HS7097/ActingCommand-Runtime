@@ -156,6 +156,23 @@ actingcommand_contract::outcome_codes! {
         // does not send that key, as its capability table declares; refused after `RunStarted` and
         // before any capture, input or effect intent (key `pack_operation_id`, the first key step).
         ContainedTaskLinearKeyUnsupported => "contained_task_linear_key_unsupported": error / declaration_error,
+        // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the ends of a linear
+        // external step (keys `pack_operation_id`, `external_runner`; `exit_code` of an exit with
+        // another code than 0, `timeout_ms` of the limit reached). The runtime runs no external
+        // step; an exit with 0 whose destination did not pass; the instance's backend gives no adb
+        // path or device address an argument names; the process did not start; it started and did
+        // not answer the Runtime's handshake as its rule says within its time; it ran to its
+        // limit; it exited with another code than 0. A runner the configuration does not name and
+        // a file of it missing or hashing otherwise end the step with the contract's shared
+        // `external_runner_unknown` and `external_runner_hash_mismatch`, which the configuration's
+        // recheck emits too.
+        ContainedTaskLinearExternalUnsupported => "contained_task_linear_external_unsupported": error / declaration_error,
+        ContainedTaskLinearExternalUnconfirmed => "contained_task_linear_external_unconfirmed": error / pack_logic_mismatch,
+        ExternalRunUnsupportedBackend => "external_run_unsupported_backend": error / declaration_error,
+        ExternalRunSpawnFailed => "external_run_spawn_failed": error / environment_fault,
+        ExternalRunHandshakeFailed => "external_run_handshake_failed": error / environment_fault,
+        ExternalRunTimedOut => "external_run_timed_out": error / environment_fault,
+        ExternalRunExitNonzero => "external_run_exit_nonzero": error / pack_logic_mismatch,
         // Workflow #390 EXEC-2: a declared stability wait ended before its frames held (keys
         // `pack_operation_id`, `timeout_ms`).
         ContainedTaskInputStabilityUnconfirmed => "contained_task_input_stability_unconfirmed": error / pack_logic_mismatch,

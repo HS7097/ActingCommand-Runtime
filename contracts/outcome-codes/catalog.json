@@ -3179,11 +3179,11 @@
     },
     "external_runner": {
       "type": "token",
-      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _; Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165)."
+      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165)."
     },
     "external_runner_file": {
       "type": "integer",
-      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable)."
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
     }
   },
   "vocabularies": {
@@ -4171,6 +4171,9 @@
         },
         "linear_again": {
           "description": "The bound package's step plan declares again, a block it goes through again when the screen comes back to the block's first page, whose rounds a reader's run has no use for (LINEAR-AGAIN, contracts/linear-steps.md \"Going again\", since 0.12.154)."
+        },
+        "external_step": {
+          "description": "The bound package's step plan holds an external step, which lends the instance to an external runner; a fact refresh's reading run is one the Runtime starts for its own ends, and such a run lends the instance to none (Workflow #501 S3 fix round 2, contracts/linear-steps.md \"External steps\", since 0.12.165)."
         }
       }
     },
@@ -13191,10 +13194,14 @@
       "contract",
       "runtime-host"
     ],
+    "external_": [
+      "execution-kernel"
+    ],
     "external_proxy_": [
       "contract"
     ],
     "external_runner_": [
+      "contract",
       "runtime-config"
     ],
     "fact_": [

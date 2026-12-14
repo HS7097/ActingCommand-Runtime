@@ -3070,9 +3070,11 @@ Owner `runtime-config`: `config_key_unknown`, `config_key_not_settable`, `config
 `blackout_config_invalid` (registered by SR-0; host blackout entries are parsed in this crate,
 so the code moved here; SR-1 emits it at start and in `check-config`), `perf_config_invalid`
 (Workflow #385 P-c; domain `perf_`), `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
-`agent_`), and `external_runner_unknown`, `external_runner_hash_mismatch` and (fix round 2, a
-warning) `external_runner_unavailable` (Workflow #501 S2, since 0.12.165; domain
-`external_runner_`; values `external_runner`, `external_runner_file`, `state`). Owner
+`agent_`), and (fix round 2, a warning) `external_runner_unavailable` (Workflow #501 S2, since
+0.12.165; domain `external_runner_`, shared with the contract; values `external_runner`,
+`external_runner_file`, `state`). The recheck's `external_runner_unknown` and
+`external_runner_hash_mismatch` (same values) are the contract's shared codes, which a run's
+external step also emits ([linear-steps.md](linear-steps.md), "External steps"). Owner
 `runtime-host`:
 `host_config_overrides_fact_invalid`, `host_config_overrides_persist_failed`,
 `host_config_overrides_fact_clock_overflow`, `host_config_value_type_invalid`, and (Workflow

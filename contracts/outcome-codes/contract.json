@@ -18562,6 +18562,52 @@
       "description": "The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or an input the instance's backend cannot send (contracts/external-proxy.md, Workflow #501 P1). The operation: the Runtime does nothing on the device, answers the request unsupported and goes on serving the step. Registered ahead of the host that serves the protocol.",
       "common_causes": "The adapter forwards a key other than the vocabulary's, or an input the instance's touch backend does not perform.",
       "handling": "None for the run; if the external step needs the action, configure a backend that performs it or change the adapter so it does not ask for it."
+    },
+    "external_runner_unknown": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "external_runner": "optional",
+        "pack_operation_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "A code two owners emit with one meaning (contract-owned, Workflow #501 S2 and S3; contracts/runtime-config.md \"External runners\", contracts/linear-steps.md \"External steps\"): the result: an external step names a runner the configuration's external_runners does not declare; external_runner names it, left out when it is no identifier the section's form takes (1 to 32 bytes of a-z, 0-9 and _), and pack_operation_id names the step when a run gives it. The operation: the host's check of the runner before a start of its program, which then is not started and touches no device; and a linear_steps run (K4), which asks once for each runner its external steps name, after RunStarted and before any capture, input or effect intent, so nothing was captured, sent or lent (detail operation=<id> runner=<id>, pack_operation_id the first step of that runner); this build's host reads no configured runners yet and lists none, the offline simulation and a fixture list none either and refuse the same way, and a runtime may also answer so at the step itself. The run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause. Nothing else changes.",
+      "common_causes": "The package names a runner this machine's configuration does not list, or lists it under another identifier; the configuration was changed and the Runtime restarted without it; the installed build reads no configured runners yet.",
+      "handling": "Add the runner to external_runners in the configuration file, under the identifier the package names, with its program and files (and their digests where wanted), commit it and restart the Runtime; or correct the identifier in the package."
+    },
+    "external_runner_hash_mismatch": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "external_runner": "required",
+        "external_runner_file": "required",
+        "state": "required",
+        "pack_operation_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "A code two owners emit with one meaning (contract-owned, Workflow #501 S2 and S3; contracts/runtime-config.md \"External runners\", contracts/linear-steps.md \"External steps\"): the result: a file of an external runner the configuration's external_runners declares is not as the section names it; external_runner names the runner, external_runner_file the file by its place (0 the program, n the n-th entry of its files), never by its path, and state says how: missing (no regular file at the place: nothing, a folder or another thing), unreadable (its caused_by the operating system's failure) or sha256_mismatch (another digest than the one the section writes for it; a file without one is only checked to be there); pack_operation_id names the step when a run gives it. The operation: the host's check of the runner's program and files before each start of the program, which opens each for reading only and reads the SHA-256 of each that has one written; the program then is not started and no device is touched. At a linear_steps external step the run ends there with no effect completion (detail operation=<id> runner=<id>); the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause. A start and check-config refuse nothing for it (S2 fix round 2): they set the runner aside with external_runner_unavailable. Nothing else changes.",
+      "common_causes": "The program or a script or profile it reads was updated, moved or deleted after its digest was written into the configuration, or the digest was copied wrong.",
+      "handling": "Check that the file at that place is the one wanted. If it is back as it was, the next start of the program passes; otherwise write its SHA-256 (64 lowercase hexadecimal digits) into external_runners, or leave the digest out to check only that the file is there, commit the configuration and restart the Runtime (the key is not settable while it runs)."
     }
   },
   "locations": {
