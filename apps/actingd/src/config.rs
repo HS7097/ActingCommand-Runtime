@@ -1327,6 +1327,12 @@ pub(super) struct RuntimeAssembly {
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
+    /// Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"): one
+    /// `external_runner_unavailable` per external runner one of whose files the assembly found
+    /// missing, unreadable or of another digest, in identifier order (the manifest's
+    /// `external_runners` row carries the same as `note` links): a start writes each as a warning
+    /// daemon line and goes on, check-config notes each.
+    pub(super) external_runners_unavailable: Vec<Outcome>,
 }
 
 /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): the configured iOS
@@ -2242,6 +2248,9 @@ impl ActingdConfigFile {
                 .with_policy_cadence(policy_cadence.clone())
                 .with_governance_policy(governance_policy);
         let instances_startup_package_count = startup_packages.len();
+        // Workflow #501 S2 fix round 2: a file that names `external_runners`, even `{}`, has the
+        // subsystem row of it.
+        let external_runners_named = self.external_runners.is_some();
         // Workflow #387 D1c: the sections the configuration mechanism resolves, as the file
         // names them, before the standard-pack root is resolved against the file's directory.
         let file_layer = serde_json::json!({
@@ -2475,15 +2484,27 @@ impl ActingdConfigFile {
                     failure.failure_code().code()
                 })?;
         // Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): each external
-        // runner's program and files are there, each with the digest the section writes for it
-        // (a digest is optional), read here once; the host reads them again before each start of
-        // a program.
-        external_runners.verify().map_err(|refusal| {
-            *refused = Some(refusal.outcome());
-            refusal.code().code()
-        })?;
+        // runner's program and files read here once, each with the digest the section writes for
+        // it (a digest is optional). Fix round 2 of the review: a file that is not there, cannot
+        // be read or has another digest refuses nothing; that runner is set aside as unavailable,
+        // in the `external_runners` row and as one warning, and the Runtime starts. The host's
+        // recheck before each start of a program, which reads them again, is what keeps a program
+        // from running.
+        let external_runners_unavailable = external_runners
+            .unavailable()
+            .iter()
+            .map(actingcommand_runtime_config::RunnerRefusal::unavailable_warning)
+            .collect::<Vec<_>>();
         if let Some(row) = agent_wake_row {
             manifest::insert_agent_wake(&mut manifest, row);
+        }
+        if external_runners_named {
+            manifest
+                .subsystems
+                .push(manifest::external_runners_subsystem(
+                    external_runners.runners().len(),
+                    &external_runners_unavailable,
+                ));
         }
         host = host.with_config_manifest(manifest.clone());
         if let Some(selection) = &config_selection {
@@ -2529,6 +2550,7 @@ impl ActingdConfigFile {
             emulator_autostart,
             process_priority,
             device_groups,
+            external_runners_unavailable,
         })
     }
 

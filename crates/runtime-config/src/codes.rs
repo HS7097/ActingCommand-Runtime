@@ -54,9 +54,16 @@ actingcommand_contract::outcome_codes! {
         ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
         /// Error (Workflow #501 S2, since 0.12.165). An external runner's program or one of its
         /// files is missing, cannot be read, or has another SHA-256 than the one the section
-        /// writes for it (keys `external_runner`, `external_runner_file`, `state`); a start,
-        /// check-config and the host's recheck before a start of the program refuse it.
+        /// writes for it (keys `external_runner`, `external_runner_file`, `state`); the host's
+        /// recheck before a start of the program refuses it (fix round 2: a start and
+        /// check-config set the runner aside instead, `external_runner_unavailable`).
         ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
+        /// Warning (Workflow #501 S2 fix round 2, since 0.12.165). A start or check-config found
+        /// an external runner's program or one of its files missing, unreadable or of another
+        /// SHA-256 than the one the section writes for it, and set the runner aside as
+        /// unavailable (keys `external_runner`, `external_runner_file`, `state`); the Runtime
+        /// starts all the same.
+        ExternalRunnerUnavailable => "external_runner_unavailable": warning / none,
     }
 }
 

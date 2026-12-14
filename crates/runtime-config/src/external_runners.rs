@@ -31,18 +31,26 @@
 //!   `probe.max_bytes` outside its bounds, `out_of_range` (with the range); a `device_access` other
 //!   than `lent` `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
 //!   `probe_level_unknown`. A member `probe` does not take is `member_unknown`, as one a runner
-//!   or a file does not take.
-//! - **The files.** [`ExternalRunners::verify`] (actingd's assembly: a start and check-config)
-//!   and [`ExternalRunners::recheck`] (the host, before each start of a program) open the program
-//!   and each file for reading, on Windows sharing them for reading only, and compare the SHA-256
-//!   of each that has one written, read in bounded chunks, with it. A file that is missing (or no
-//!   regular file), cannot be read or has another digest is `external_runner_hash_mismatch`,
-//!   naming the runner and the file by its place (`external_runner_file`: 0 the program, n the
-//!   n-th entry of `files`), never by its path; an identifier the section does not have is
-//!   `external_runner_unknown`. The recheck hands back the program, its fixed leading arguments,
-//!   the longest a run may take, the device access, the probe in effect and whether the program's
-//!   digest was checked, with every file still open, so that none can be written, renamed or
-//!   deleted until the caller drops it (once the program has started).
+//!   or a file does not take. Every refusal but `runner_id_invalid` (whose identifier no token can
+//!   carry) and one of the whole section's type names the runner (`external_runner`) and, for a
+//!   mistake of its program or of an entry of `files`, the file by its place
+//!   (`external_runner_file`), never by its path.
+//! - **The files.** [`ExternalRunners::unavailable`] (actingd's assembly: a start and
+//!   check-config) and [`ExternalRunners::recheck`] (the host, before each start of a program)
+//!   look at what is at each place first, then open the program and each file for reading, on
+//!   Windows sharing them for reading only, and compare the SHA-256 of each that has one written,
+//!   read in bounded chunks, with it. A place where no file is, or where a folder or another thing
+//!   that is no regular file is, is `missing`; a file that cannot be read `unreadable`; another
+//!   digest `sha256_mismatch`. The assembly refuses none of them (fix round 2 of the review): it
+//!   sets each runner with such a file aside as unavailable, naming the runner, the file by its
+//!   place (`external_runner_file`: 0 the program, n the n-th entry of `files`) and the state,
+//!   never the path, and the Runtime starts. The recheck refuses such a file as
+//!   `external_runner_hash_mismatch` with the same values, and an identifier the section does not
+//!   have as `external_runner_unknown`; it is the check that keeps a program from running. On a
+//!   match it hands back the program, its fixed leading arguments, the longest a run may take,
+//!   the device access, the probe in effect and whether the program's digest was checked, with
+//!   every file still open, so that none can be written, renamed or deleted until the caller drops
+//!   it (once the program has started).
 //!
 //! This module starts no process; nothing calls the recheck yet.
 
@@ -380,7 +388,17 @@ impl RunnerRefusal {
     /// The refusal as an outcome: `external_runner` (left out for an identifier the section's form
     /// does not take), and for a file `external_runner_file` and `state`, never its path.
     pub fn outcome(&self) -> Outcome {
-        let mut outcome = Outcome::new(self.code);
+        self.outcome_as(self.code)
+    }
+
+    /// The start's warning for a runner its assembly set aside ([`ExternalRunners::unavailable`]):
+    /// `external_runner_unavailable` with this refusal's values and cause.
+    pub fn unavailable_warning(&self) -> Outcome {
+        self.outcome_as(ConfigCode::ExternalRunnerUnavailable)
+    }
+
+    fn outcome_as(&self, code: ConfigCode) -> Outcome {
+        let mut outcome = Outcome::new(code);
         if runner_id_valid(&self.runner) {
             outcome = outcome.external_runner(self.runner.clone());
         }
@@ -519,24 +537,49 @@ fn probe(value: Option<&Value>) -> Result<RunnerProbe, ConfigFailure> {
     })
 }
 
+/// A refusal of runner `id`'s shape naming the runner and, for a mistake of its program (0) or of
+/// the n-th entry of its `files` (n), the file by its place, never by its path (fix round 2 of the
+/// review: with several runners, the refusal says which one and where).
+fn of_runner(id: &str, file: Option<usize>) -> impl Fn(ConfigFailure) -> ConfigFailure + '_ {
+    move |failure| failure.with_external_runner(id, file)
+}
+
 fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure> {
     if !runner_id_valid(id) {
+        // The identifier is the mistake, and `external_runner` takes only one of its form.
         return Err(invalid(ConfigValueProblem::RunnerIdInvalid));
     }
-    let members = object(entry, &RUNNER_MEMBERS)?;
-    let program = runner_file(members, PROGRAM)?;
-    let files = list(members, FILES)?
+    let members = object(entry, &RUNNER_MEMBERS).map_err(of_runner(id, None))?;
+    let program = runner_file(members, PROGRAM).map_err(of_runner(id, Some(0)))?;
+    let files = list(members, FILES)
+        .map_err(of_runner(id, None))?
         .iter()
-        .map(|item| runner_file(object(item, &FILE_MEMBERS)?, PATH))
+        .enumerate()
+        .map(|(at, item)| {
+            object(item, &FILE_MEMBERS)
+                .and_then(|file| runner_file(file, PATH))
+                .map_err(of_runner(id, Some(at + 1)))
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    let args = list(members, ARGS)?
-        .iter()
-        .map(|item| text(item).map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()?;
-    let max_ms = max_ms(required(members, MAX_MS)?)?;
-    let device_access = DeviceAccess::parse(text(required(members, DEVICE_ACCESS)?)?)
-        .ok_or_else(|| invalid(ConfigValueProblem::DeviceAccessUnknown))?;
-    let probe = probe(members.get(PROBE))?;
+    let args = list(members, ARGS)
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| text(item).map(str::to_owned))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(of_runner(id, None))?;
+    let max_ms = required(members, MAX_MS)
+        .and_then(max_ms)
+        .map_err(of_runner(id, None))?;
+    let device_access = required(members, DEVICE_ACCESS)
+        .and_then(text)
+        .and_then(|word| {
+            DeviceAccess::parse(word)
+                .ok_or_else(|| invalid(ConfigValueProblem::DeviceAccessUnknown))
+        })
+        .map_err(of_runner(id, None))?;
+    let probe = probe(members.get(PROBE)).map_err(of_runner(id, None))?;
     Ok(ExternalRunner {
         id: id.to_owned(),
         program,
@@ -570,6 +613,17 @@ fn open_read_only_shared(path: &Path) -> std::io::Result<File> {
 /// The file opened by [`open_read_only_shared`] when it is a regular file and, when `file` names
 /// a SHA-256, has that digest; a file without one is not read.
 fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
+    // What is at the place, before it is opened (fix round 2 of the review): Windows refuses to
+    // open a folder for reading (access denied), which would read as `unreadable`; a folder, like
+    // anything else that is no regular file, is no file there.
+    match std::fs::metadata(&file.path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(FileProblem::of(FileState::Missing)),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(FileProblem::of(FileState::Missing));
+        }
+        Err(error) => return Err(FileProblem::unreadable(&error, IoOp::Metadata)),
+    }
     let mut handle = match open_read_only_shared(&file.path) {
         Ok(handle) => handle,
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -579,7 +633,8 @@ fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
     };
     match handle.metadata() {
         Ok(metadata) if metadata.is_file() => {}
-        // A folder or a device at the place: no file is there.
+        // What was opened is no regular file (the place changed since it was looked at): no file
+        // is there.
         Ok(_) => return Err(FileProblem::of(FileState::Missing)),
         Err(error) => return Err(FileProblem::unreadable(&error, IoOp::Metadata)),
     }
@@ -652,20 +707,25 @@ impl ExternalRunners {
         self.runners.iter().find(|runner| runner.id == id)
     }
 
-    /// actingd's assembly (a start and check-config): every runner's program and files are there
-    /// and those the section writes a digest for have it, in identifier order; the first that does
-    /// not refuses (`external_runner_hash_mismatch`). Nothing stays open.
-    pub fn verify(&self) -> Result<(), RunnerRefusal> {
+    /// actingd's assembly (a start and check-config; fix round 2 of the review): each runner's
+    /// program and files read as [`Self::recheck`] reads them, in identifier order, and for each
+    /// runner one of whose files does not pass now the refusal of its first such file: the runners
+    /// the assembly sets aside as unavailable. It refuses no configuration: a program or a file
+    /// updated, moved or deleted never keeps the Runtime from starting; the recheck before each
+    /// start of a program keeps that program from running. Nothing stays open.
+    pub fn unavailable(&self) -> Vec<RunnerRefusal> {
         self.runners
             .iter()
-            .try_for_each(|runner| runner.open_files().map(drop))
+            .filter_map(|runner| runner.open_files().err())
+            .collect()
     }
 
     /// The host's check before each start of the program of the runner named `id`: its program
-    /// and files read again as [`Self::verify`] reads them, and on a match what a start takes, the
-    /// probe in effect and whether the program's digest was compared, the files still open
-    /// (`VerifiedRunner`). An identifier the section does not have is `external_runner_unknown`;
-    /// a file that does not match `external_runner_hash_mismatch`.
+    /// and files read again as [`Self::unavailable`] reads them, and on a match what a start
+    /// takes, the probe in effect and whether the program's digest was compared, the files still
+    /// open (`VerifiedRunner`). An identifier the section does not have is
+    /// `external_runner_unknown`; a file that does not match `external_runner_hash_mismatch`,
+    /// whatever the assembly found for the runner at the start.
     pub fn recheck(&self, id: &str) -> Result<VerifiedRunner, RunnerRefusal> {
         let runner = self.get(id).ok_or_else(|| RunnerRefusal::unknown(id))?;
         let held = runner.open_files()?;

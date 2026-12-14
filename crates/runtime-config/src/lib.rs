@@ -40,8 +40,8 @@
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;
-//!   the one section whose files this crate reads, read-only, [`ExternalRunners::verify`] and
-//!   [`ExternalRunners::recheck`]).
+//!   the one section whose files this crate reads, read-only, [`ExternalRunners::unavailable`]
+//!   and [`ExternalRunners::recheck`]).
 //!
 //! - Workflow #429 R-4 (since 0.12.36): the settings' version ([`EffectiveConfig::version`]), the
 //!   token `ConfigureSettings.expected_version` compares, and the console's three tiers of the

@@ -3,23 +3,31 @@
 // Workflow #501 S2 (the coordinator's rulings of 12-14, C1 to C4; `contracts/runtime-config.md`,
 // "External runners"; `actingd-config` revision 49): the configuration's `external_runners`. Each
 // mistake of its shape refuses the start and check-config (which assembles the same way) as
-// `config_value_invalid` naming the key, with its own `config_value_problem`; a program or file
-// that is missing or has another digest than the one written refuses them as
-// `external_runner_hash_mismatch`, naming the runner and the file by its place, never by its
-// path; a digest left out is no mistake and only the file is checked (the owner's direction of
-// 12-14); an empty section and no section assemble as before; the host's recheck hands back what
-// a start takes and, once a file was replaced, refuses naming that file; check-config passes a
-// configuration with the section. A runner's optional `probe` (`level` `events`, `max_events`
-// 10000 and `max_bytes` 1073741824 when left out) is refused member by member as the runner is,
-// and the recheck hands back the values in effect. Every program and file is one the test writes
-// into its own temporary folder, and nothing is started. The identifiers and contents are made
-// up; the instance is a fixture (no device).
+// `config_value_invalid` naming the key, with its own `config_value_problem` and (fix round 2)
+// the runner and the file by its place, never a path. Fix round 2 of the review: a program or file
+// that is missing (a folder at its place too), or has another digest than the one written, refuses
+// neither: the Runtime assembles, that runner alone is set aside as unavailable (one warning
+// `external_runner_unavailable` naming the runner, the file by its place and its state, never a
+// path, also a note link of the `external_runners` subsystem row and a note of check-config),
+// and the host's recheck refuses it as `external_runner_hash_mismatch` with the same values. A
+// digest left out is no mistake and only the file is checked (the owner's direction of 12-14);
+// an empty section and no section assemble as before; the host's recheck hands back what a start
+// takes and, once a file was replaced, refuses naming that file; check-config passes a
+// configuration with the section; an instruction never sets the key (`config_key_unknown` without
+// the section, `config_key_not_settable` with it). A runner's optional `probe` (`level`
+// `events`, `max_events` 10000 and `max_bytes` 1073741824 when left out) is refused member by
+// member as the runner is, and the recheck hands back the values in effect. Every program, file
+// and folder is one the test makes in its own temporary folder, and nothing is started. The
+// identifiers and contents are made up; the instance is a fixture (no device).
 
 use super::*;
-use actingcommand_contract::{ConfigParameterSource, FactScalar, IdentifierIssuer};
+use actingcommand_contract::outcome::{Category, CauseRelation};
+use actingcommand_contract::{
+    ConfigParameterSource, ConfigSettingChange, ConfigSubsystem, FactScalar, IdentifierIssuer,
+};
 use actingcommand_runtime_config::{
-    ConfigCode, DeviceAccess, EXTERNAL_RUNNERS, EffectiveConfig, ExternalRunners, ProbeLevel,
-    RunnerProbe,
+    CheckContext, ConfigCode, DeviceAccess, DeviceBounds, EXTERNAL_RUNNERS, EffectiveConfig,
+    ExternalRunners, InstructionStamp, ProbeLevel, RunnerProbe,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -121,33 +129,78 @@ fn refused_as(root: &TempDir, section: &Value, problem: &str) -> Outcome {
     outcome
 }
 
-/// Asserts that a start and check-config refuse `section` as `external_runner_hash_mismatch`
-/// naming [`RUNNER`], the file at `index` and `state`, and no path.
-fn mismatched(root: &TempDir, section: &Value, index: usize, state: &str) {
-    let Err((code, outcome)) = assemble(root, instance_id(), Some(section.clone())) else {
-        panic!("{section} is refused");
-    };
-    assert_eq!(
-        code,
-        ConfigCode::ExternalRunnerHashMismatch.code(),
-        "{section}"
-    );
-    assert_eq!(
-        outcome.value("external_runner"),
-        Some(&json!(RUNNER)),
-        "{section}"
-    );
-    assert_eq!(
-        outcome.value("external_runner_file"),
-        Some(&json!(index)),
-        "{section}"
-    );
-    assert_eq!(outcome.value("state"), Some(&json!(state)), "{section}");
-    let values = serde_json::to_string(outcome.values()).expect("the values' JSON");
+/// Asserts that `outcome` names [`RUNNER`], the file at `index` and `state`, and no path of the
+/// test's folder anywhere, its links included.
+fn names_the_file(root: &TempDir, outcome: &Outcome, index: usize, state: &str) {
+    assert_eq!(outcome.value("external_runner"), Some(&json!(RUNNER)));
+    assert_eq!(outcome.value("external_runner_file"), Some(&json!(index)));
+    assert_eq!(outcome.value("state"), Some(&json!(state)));
+    let text = format!("{outcome:?}");
+    // The test folder's own name: a path in it would carry that name, however it is escaped.
+    let folder = root
+        .path()
+        .file_name()
+        .expect("the folder's name")
+        .to_string_lossy();
     assert!(
-        !values.contains(PROGRAM_NAME) && !values.contains(SCRIPT_NAME),
-        "no path in {values}"
+        !text.contains(PROGRAM_NAME)
+            && !text.contains(SCRIPT_NAME)
+            && !text.contains(folder.as_ref()),
+        "no path in {text}"
     );
+}
+
+/// The `external_runners` row of an assembly's manifest, when it has one.
+fn runners_row(assembly: &RuntimeAssembly) -> Option<&ConfigSubsystem> {
+    assembly
+        .manifest
+        .subsystems
+        .iter()
+        .find(|subsystem| subsystem.name == EXTERNAL_RUNNERS)
+}
+
+/// The `note` links of `outcome`, in order.
+fn notes_of(outcome: &Outcome) -> Vec<Outcome> {
+    outcome
+        .causes()
+        .iter()
+        .filter(|link| link.relation().as_str() == CauseRelation::Note.as_str())
+        .map(|link| link.outcome().clone())
+        .collect()
+}
+
+/// Asserts that a start (and so check-config) assembles `section`, of the one runner [`RUNNER`],
+/// and sets that runner aside as unavailable: one warning `external_runner_unavailable` naming it,
+/// the file at `index` and `state`, and no path; the `external_runners` row, disabled, with that
+/// warning as its one note link; and the host's recheck, read from the section in effect, refuses
+/// it as before, `external_runner_hash_mismatch` with the same values.
+fn set_aside(root: &TempDir, section: &Value, index: usize, state: &str) -> RuntimeAssembly {
+    let assembly = assemble(root, instance_id(), Some(section.clone()))
+        .unwrap_or_else(|(code, outcome)| panic!("{section} assembles: {code:?} {outcome}"));
+    let [warning] = assembly.external_runners_unavailable.as_slice() else {
+        panic!("one warning: {:?}", assembly.external_runners_unavailable);
+    };
+    assert!(
+        warning.is(ConfigCode::ExternalRunnerUnavailable),
+        "{warning}"
+    );
+    assert_eq!(warning.category(), Category::Warning);
+    names_the_file(root, warning, index, state);
+    let row = runners_row(&assembly).expect("the external_runners row");
+    assert!(!row.enabled, "its one runner is set aside");
+    assert_eq!(notes_of(&row.outcome), vec![warning.clone()]);
+
+    let refusal = EffectiveConfig::from_manifest(&assembly.manifest)
+        .and_then(|effective| effective.external_runners())
+        .expect("the section in effect")
+        .recheck(RUNNER)
+        .expect_err("the recheck refuses it");
+    assert_eq!(refusal.code(), ConfigCode::ExternalRunnerHashMismatch);
+    assert_eq!(refusal.file_index(), Some(index));
+    let outcome = refusal.outcome();
+    assert!(outcome.is(ConfigCode::ExternalRunnerHashMismatch));
+    names_the_file(root, &outcome, index, state);
+    assembly
 }
 
 // An identifier with a capital, a hyphen, none at all or more than 32 bytes.
@@ -239,28 +292,275 @@ fn s2_a_member_the_entry_does_not_take_is_member_unknown() {
     refused_as(&root, &section(file), "member_unknown");
 }
 
-// The program, then the script, written with another digest than the section names.
+// Fix round 2 of the review: the program, then the script, rewritten after the section named
+// their digests. The start assembles; the runner is set aside (`sha256_mismatch`, file 0, then
+// file 1) and its recheck refuses it as `external_runner_hash_mismatch`. A second runner of the
+// same section, naming the same files without a digest, stays available: the row is enabled, with
+// the one note, and its recheck passes.
 #[test]
-fn s2_a_program_or_file_of_another_digest_is_external_runner_hash_mismatch() {
+fn s2_a_file_of_another_digest_leaves_the_start_going_and_the_runner_unavailable() {
     let root = TempDir::new().expect("tempdir");
-    let mut program = entry(&root);
-    program["sha256"] = json!(sha256(SCRIPT_BYTES));
-    mismatched(&root, &section(program), 0, "sha256_mismatch");
-    let mut script = entry(&root);
-    script["files"][0]["sha256"] = json!(sha256(PROGRAM_BYTES));
-    mismatched(&root, &section(script), 1, "sha256_mismatch");
+    let runner = entry(&root);
+    fs::write(root.path().join(PROGRAM_NAME), b"an updated program").expect("update");
+    set_aside(&root, &section(runner.clone()), 0, "sha256_mismatch");
+
+    fs::write(root.path().join(PROGRAM_NAME), PROGRAM_BYTES).expect("put the program back");
+    fs::write(root.path().join(SCRIPT_NAME), b"an updated script").expect("update");
+    set_aside(&root, &section(runner.clone()), 1, "sha256_mismatch");
+
+    // Beside a runner that names no digest, which the update does not touch.
+    let mut plain = runner.clone();
+    plain
+        .as_object_mut()
+        .and_then(|members| members.remove("sha256"))
+        .expect("the runner names its program's digest");
+    plain["files"][0]
+        .as_object_mut()
+        .and_then(|members| members.remove("sha256"))
+        .expect("the file names its digest");
+    let assembly = assemble(
+        &root,
+        instance_id(),
+        Some(json!({ RUNNER: runner, "neutral_plain": plain })),
+    )
+    .unwrap_or_else(|(code, outcome)| panic!("the section assembles: {code:?} {outcome}"));
+    let [warning] = assembly.external_runners_unavailable.as_slice() else {
+        panic!("one warning: {:?}", assembly.external_runners_unavailable);
+    };
+    names_the_file(&root, warning, 1, "sha256_mismatch");
+    let row = runners_row(&assembly).expect("the external_runners row");
+    assert!(row.enabled, "the other runner is available");
+    assert!(
+        row.outcome
+            .is(ActingdCode::ConfigSubsystemConfigured.code())
+    );
+    assert_eq!(notes_of(&row.outcome), vec![warning.clone()]);
+    let runners = EffectiveConfig::from_manifest(&assembly.manifest)
+        .and_then(|effective| effective.external_runners())
+        .expect("the section in effect");
+    assert!(runners.recheck("neutral_plain").is_ok(), "the other runner");
+    let refusal = runners.recheck(RUNNER).expect_err("the updated script");
+    assert_eq!(refusal.code(), ConfigCode::ExternalRunnerHashMismatch);
 }
 
-// The program, then the script, named at a place where no file is.
+// Fix round 2 of the review: the script, then the program, moved away after the section named
+// them. The start assembles; the runner is set aside (`missing`, file 1, then file 0), its recheck
+// refuses it as `external_runner_hash_mismatch`, and check-config passes with the warning as a
+// note and the row in its manifest. Once both are back, the same section in effect rechecks
+// clean: the recheck, not the start's finding, decides each run.
 #[test]
-fn s2_a_missing_program_or_file_is_external_runner_hash_mismatch() {
+fn s2_a_moved_file_leaves_the_start_going_and_the_runner_unavailable() {
     let root = TempDir::new().expect("tempdir");
+    let runner = entry(&root);
+    let moved = root.path().join("moved-away.bin");
+    fs::rename(root.path().join(SCRIPT_NAME), &moved).expect("move the script away");
+    let assembly = set_aside(&root, &section(runner.clone()), 1, "missing");
+
+    let path = root.path().join("actingd.config.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&file(&root, instance_id(), Some(section(runner.clone()))))
+            .expect("the configuration JSON"),
+    )
+    .expect("write the configuration");
+    let reported = crate::check_config::run(vec![
+        OsString::from("check-config"),
+        OsString::from("--config"),
+        path.as_os_str().to_owned(),
+    ])
+    .unwrap_or_else(|error| panic!("check-config passes: {}", error.outcome()));
+    let noted = notes_of(&reported.outcome)
+        .into_iter()
+        .filter(|note| note.is(ConfigCode::ExternalRunnerUnavailable))
+        .collect::<Vec<_>>();
+    assert_eq!(noted, assembly.external_runners_unavailable);
+    let report = reported.data.get("report").expect("the report");
+    let rows = report["config_manifest"]["subsystems"]
+        .as_array()
+        .expect("the manifest's subsystems");
+    assert!(
+        rows.iter()
+            .any(|row| row["name"] == EXTERNAL_RUNNERS && row["enabled"] == json!(false)),
+        "{report}"
+    );
+
+    fs::rename(&moved, root.path().join(SCRIPT_NAME)).expect("put the script back");
+    fs::rename(
+        root.path().join(PROGRAM_NAME),
+        root.path().join("moved-away.exe"),
+    )
+    .expect("move the program away");
+    set_aside(&root, &section(runner), 0, "missing");
+
+    fs::rename(
+        root.path().join("moved-away.exe"),
+        root.path().join(PROGRAM_NAME),
+    )
+    .expect("put the program back");
+    let runners = EffectiveConfig::from_manifest(&assembly.manifest)
+        .and_then(|effective| effective.external_runners())
+        .expect("the section in effect");
+    assert!(
+        runners.recheck(RUNNER).is_ok(),
+        "both files are back as written"
+    );
+}
+
+// Fix round 2 of the review: a folder at the program's place, then at the script's. No regular
+// file is there, so it is `missing`, never `unreadable` (which Windows' refusal to open a folder
+// for reading gave before), at the start and in the recheck alike.
+#[test]
+fn s2_a_folder_at_a_file_place_is_missing() {
+    let root = TempDir::new().expect("tempdir");
+    let folder = root.path().join("a-folder");
+    fs::create_dir(&folder).expect("the folder");
     let mut program = entry(&root);
-    program["program"] = json!(root.path().join("absent.exe"));
-    mismatched(&root, &section(program), 0, "missing");
+    program["program"] = json!(folder);
+    set_aside(&root, &section(program), 0, "missing");
     let mut script = entry(&root);
-    script["files"][0]["path"] = json!(root.path().join("absent.txt"));
-    mismatched(&root, &section(script), 1, "missing");
+    script["files"][0]["path"] = json!(folder);
+    set_aside(&root, &section(script), 1, "missing");
+    // Without a digest too: a folder is no file there.
+    let mut plain = entry(&root);
+    plain["files"][0] = json!({ "path": folder });
+    set_aside(&root, &section(plain), 1, "missing");
+}
+
+// Fix round 2 of the review: a refusal of the section's shape names the runner and, for a mistake
+// of its program or of an entry of its `files`, the file by its place, never its path; with two
+// runners it names the one that is wrong. A mistake of the runner itself names no file, and an
+// identifier outside its form (the mistake itself) no runner.
+#[test]
+fn s2_a_shape_refusal_names_the_runner_and_the_file() {
+    let root = TempDir::new().expect("tempdir");
+    let named = |outcome: &Outcome, file: Option<usize>| {
+        assert_eq!(outcome.value("external_runner"), Some(&json!(RUNNER)));
+        assert_eq!(
+            outcome.value("external_runner_file"),
+            file.map(|file| json!(file)).as_ref()
+        );
+        let text = format!("{outcome:?}");
+        assert!(
+            !text.contains(PROGRAM_NAME) && !text.contains(SCRIPT_NAME),
+            "no path in {text}"
+        );
+    };
+    let beside = |runner: Value| json!({ "neutral_plain": entry(&root), RUNNER: runner });
+
+    let mut program = entry(&root);
+    program["sha256"] = json!("0".repeat(63));
+    named(
+        &refused_as(&root, &beside(program), "sha256_invalid"),
+        Some(0),
+    );
+    let mut relative = entry(&root);
+    relative["program"] = json!(PROGRAM_NAME);
+    named(
+        &refused_as(&root, &beside(relative), "path_not_absolute"),
+        Some(0),
+    );
+    let mut no_program = entry(&root);
+    no_program
+        .as_object_mut()
+        .and_then(|members| members.remove("program"))
+        .expect("the runner names its program");
+    named(
+        &refused_as(&root, &beside(no_program), "required_missing"),
+        Some(0),
+    );
+
+    let mut second = entry(&root);
+    second["files"] = json!([
+        { "path": root.path().join(SCRIPT_NAME) },
+        { "path": SCRIPT_NAME },
+    ]);
+    named(
+        &refused_as(&root, &beside(second), "path_not_absolute"),
+        Some(2),
+    );
+    let mut member = entry(&root);
+    member["files"][0]["size"] = json!(1);
+    named(
+        &refused_as(&root, &beside(member), "member_unknown"),
+        Some(1),
+    );
+
+    let mut max_ms = entry(&root);
+    max_ms["max_ms"] = json!(0);
+    named(&refused_as(&root, &beside(max_ms), "out_of_range"), None);
+    let mut probe = entry(&root);
+    probe["probe"] = json!({"level": "all"});
+    named(
+        &refused_as(&root, &beside(probe), "probe_level_unknown"),
+        None,
+    );
+    let mut work_dir = entry(&root);
+    work_dir["work_dir"] = json!(root.path());
+    named(
+        &refused_as(&root, &beside(work_dir), "member_unknown"),
+        None,
+    );
+
+    let outcome = refused_as(
+        &root,
+        &json!({ "Neutral_runner": entry(&root) }),
+        "runner_id_invalid",
+    );
+    assert_eq!(outcome.value("external_runner"), None);
+    assert_eq!(outcome.value("external_runner_file"), None);
+}
+
+// The key is never set by an instruction: without the section it has no row and an instruction
+// naming it is `config_key_unknown`; with it, `config_key_not_settable`. The row the start
+// records carries the section as written, its fixed arguments among them.
+#[test]
+fn s2_an_instruction_never_sets_the_section() {
+    let root = TempDir::new().expect("tempdir");
+    let stamp = InstructionStamp {
+        set_unix_ms: 1,
+        set_in_owner_epoch: "epoch".to_owned(),
+        request_id: "request".to_owned(),
+        channel: None,
+    };
+    let context = CheckContext::new(
+        5_000,
+        DeviceBounds {
+            application_stop_ms: 60_000,
+            emulator_stop_ms: 200_000,
+            emulator_start_ms: 190_000,
+        },
+    );
+    let change = [ConfigSettingChange {
+        key: EXTERNAL_RUNNERS.to_owned(),
+        value: Some(json!({})),
+    }];
+    let refused = |assembly: &RuntimeAssembly| {
+        EffectiveConfig::from_manifest(&assembly.manifest)
+            .expect("the configuration in effect")
+            .apply(&change, &stamp, &context)
+            .expect_err("no instruction sets the key")
+            .failure_code()
+    };
+
+    let without = assemble(&root, instance_id(), None).expect("no section assembles");
+    assert_eq!(refused(&without), ConfigCode::ConfigKeyUnknown);
+
+    let runner = entry(&root);
+    let with = assemble(&root, instance_id(), Some(section(runner.clone())))
+        .unwrap_or_else(|(code, outcome)| panic!("the section assembles: {code:?} {outcome}"));
+    assert_eq!(refused(&with), ConfigCode::ConfigKeyNotSettable);
+    let row = with
+        .manifest
+        .parameters
+        .iter()
+        .find(|parameter| parameter.key == EXTERNAL_RUNNERS)
+        .expect("the row");
+    let FactScalar::String(text) = &row.value else {
+        panic!("the row is the section's JSON: {:?}", row.value);
+    };
+    let recorded = serde_json::from_str::<Value>(text).expect("the row's JSON");
+    assert_eq!(recorded, section(runner));
+    assert_eq!(recorded[RUNNER]["args"], json!(["--neutral-flag", "first"]));
 }
 
 // The owner's direction of 12-14: a digest is optional. A runner whose program and script name
@@ -292,7 +592,7 @@ fn s2_a_digest_left_out_is_no_mistake_and_only_the_file_is_checked() {
 
     let mut absent = runner;
     absent["files"][0]["path"] = json!(root.path().join("absent.txt"));
-    mismatched(&root, &section(absent), 1, "missing");
+    set_aside(&root, &section(absent), 1, "missing");
 }
 
 // No section: no row, and no runner in effect. An empty section: the row `{}`, explicit and not
@@ -330,7 +630,15 @@ fn s2_an_empty_section_and_no_section_assemble_as_before() {
             .and_then(|effective| effective.external_runners())
             .expect("the section in effect");
         assert_eq!(runners, ExternalRunners::default());
+        assert!(assembly.external_runners_unavailable.is_empty());
     }
+    // Fix round 2: the subsystem row is there only for a file that names the key, the assembly's
+    // last row; an empty section's is disabled and notes nothing.
+    assert!(runners_row(&without).is_none(), "no section, no row");
+    let subsystem = empty.manifest.subsystems.last().expect("the rows");
+    assert_eq!(subsystem.name, EXTERNAL_RUNNERS);
+    assert!(!subsystem.enabled);
+    assert!(notes_of(&subsystem.outcome).is_empty());
 
     let (row, _) = actingcommand_runtime_config::find_row(EXTERNAL_RUNNERS).expect("the row");
     assert_eq!(

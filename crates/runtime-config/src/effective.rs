@@ -166,12 +166,16 @@ pub struct ConfigFailure {
     /// the configuration file), the entry's id when it has a usable one and (Workflow #386
     /// SR-4a1) the list it is in, the values of `blackout_config_invalid`. This member and
     /// `pointer` are rarely set, so both are boxed: that keeps the failure well under clippy's
-    /// `result_large_err` size (80 of 128 bytes on 64-bit).
+    /// `result_large_err` size (88 of 128 bytes on 64-bit, with `external_runner`).
     blackout: Option<Box<(String, Option<String>, BlackoutSource)>>,
     /// Workflow #411 B15 R3: the JSON pointer, into the refused key's value, of the remedy choice
     /// row (and member) that breaks a rule. Not an outcome value: `config_value_invalid` declares
     /// no pointer key.
     pointer: Option<Box<str>>,
+    /// Workflow #501 S2 fix round 2: the external runner a refusal of the `external_runners`
+    /// section's shape concerns and, for its program or an entry of its `files`, the file's place
+    /// (`external_runner`, `external_runner_file`). Boxed as `blackout` is.
+    external_runner: Option<Box<(String, Option<usize>)>>,
 }
 
 impl ConfigFailure {
@@ -183,7 +187,16 @@ impl ConfigFailure {
             range: None,
             blackout: None,
             pointer: None,
+            external_runner: None,
         }
+    }
+
+    /// Workflow #501 S2 fix round 2: the failure naming the external runner `runner` and, for a
+    /// mistake of one of its files, the file by its place (0 the program, n the n-th entry of
+    /// `files`), never by its path.
+    pub fn with_external_runner(mut self, runner: &str, file: Option<usize>) -> Self {
+        self.external_runner = Some(Box::new((runner.to_owned(), file)));
+        self
     }
 
     /// Workflow #411 B15 R3: the failure with the JSON pointer, into the key's value, of the
@@ -289,7 +302,9 @@ impl ConfigFailure {
     /// `outcome` with this failure's values: `config_key`, `config_value_problem` when the value
     /// is refused and, for a bounded key, `range_min` and `range_max`; for
     /// `blackout_config_invalid` (Workflow #386 SR-1) `field`, `blackout_id` and (SR-4a1)
-    /// `blackout_source` instead, the keys that code declares.
+    /// `blackout_source` instead, the keys that code declares. Workflow #501 S2 fix round 2: for a
+    /// refusal of an external runner's shape also `external_runner` and, for one of its files,
+    /// `external_runner_file`.
     pub fn with_values(&self, outcome: Outcome) -> Outcome {
         if let Some((field, blackout_id, source)) = self.blackout.as_deref() {
             let outcome = outcome.field(field.clone()).blackout_source(*source);
@@ -301,6 +316,13 @@ impl ConfigFailure {
         let outcome = outcome.config_key(self.config_key.clone());
         let outcome = match self.problem {
             Some(problem) => outcome.config_value_problem(problem),
+            None => outcome,
+        };
+        let outcome = match self.external_runner.as_deref() {
+            Some((runner, Some(file))) => outcome
+                .external_runner(runner.clone())
+                .external_runner_file(*file),
+            Some((runner, None)) => outcome.external_runner(runner.clone()),
             None => outcome,
         };
         match self.range {

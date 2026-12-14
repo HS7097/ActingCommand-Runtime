@@ -872,7 +872,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch names by external_runner_file)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
     },
     "files": {
       "type": "records",
@@ -3183,7 +3183,7 @@
     },
     "external_runner_file": {
       "type": "integer",
-      "description": "Which file of an external runner a refusal names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165)."
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable)."
     }
   },
   "vocabularies": {
