@@ -666,7 +666,8 @@ reconnect claim (`ResumeReconnect`) in the instance's one queue, at most
 `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (`3_000` ms), before anything changes. It is an operator
 entry, so the closed gate does not hold it back, while every routine entry stays held back. Not
 granted in time, the resume is refused `lease_queue_expired` (`QueueExpired`) before the gate is
-lifted: nothing has changed, and the operator retries. Once the claim is granted the resume
+lifted: nothing has changed, and the operator retries (but on a member whose device another member
+holds, "A member whose device another member holds" below). Once the claim is granted the resume
 lifts the gate (the stage and the expectation are checked again, since the pause can change
 while the claim waits; a refusal then releases the claim and lifts nothing) and then reconnects
 the device at once instead of at the next lazy open. Since Workflow #317 sc3 the reconnect is the
@@ -732,6 +733,41 @@ the claim's wait `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (`3_000` ms), that is `3
 its IO timeout (Workflow #191 h2, #369 S5); a global resume keeps the IO timeout. A resume triggers no
 extra policy evaluation: the next cycle runs on its ordinary trigger.
 
+**A member whose device another member holds** (RESUME-DEFER, since 0.12.164). On a member of a
+device group of several ([device-group.md](device-group.md)), a reconnect claim not granted in time
+while the device's lease is another member's (its token names another member: that member's run,
+its resume's reconnect, a person's lease of it) does not refuse the resume. Past the same refusals,
+under the persist gate, the resume queues the reconnect on a claim of the Runtime's own (a minted
+holder on the Runtime's fixed connection, the resume's own kind `resume_reconnect`: no new claim
+kind), then lifts the pause (a pause held again with `instance.added` queues nothing and answers as
+on every instance), and with `person_dealt_with` ends the wait after the lift, as every resume does.
+It answers `SchedulingResumed` with the new revision, a `selfcheck` of both sides `ok: false`, no
+values and no `failure_code` (no reconnect ran yet), and the informing
+`scheduling_resume_reconnect_deferred` (`holder_kind` the other member's lease, `timeout_ms` the
+claim's wait) as the success code's cause, and the lift writes that row's record ("A pause's life
+in the ledger"); nothing failed. The queued claim waits in the device's queue in its place; once it
+is granted, the device's worker makes the reconnect on its key as the resume's own reconnect would,
+under that claim's own request, after the resume's lift and the end of a person's wait, and the
+key's release hands the device on. **The reconnect still comes first**: while its claim waits, the
+member's routine gate stays closed as a pause closes it, so the startup package the lift made
+eligible, a ladder and a dispatch of the member wait behind it; the claim is then the device's
+first eligible entry, which no dispatch of any member passes, and its lease holds the device while
+the reconnect runs. The gate was chosen over a place ahead in the queue because the queue orders by
+priority, then arrival, and the member's startup claim is queued earlier at `High`: no priority of
+the new claim puts it ahead without changing that order for every device. A failed deferred
+reconnect is a failed reconnect (the paragraph above): the resume is not rolled back, the failure is
+recorded, the member stays unavailable until a self-check passes, and with no ladder admitted its
+queued startup claim is cancelled before the key's release. A queue that refuses the claim refuses
+the resume `lease_queue_expired` as before, nothing changed; a lift that fails cancels the claim.
+The claim is memory only: after a restart before it ran, the start prepares every member, as every
+start does ([runtime-fact-store.md](runtime-fact-store.md), "Triggers"). **Still refused
+`lease_queue_expired`, nothing changed**: a fenced member (its resume is a person's re-proof of its
+close), a member whose own work holds the device, a device held for another member's unconfirmed
+close (`caused_by device_held_for_member_close`), a device no lease held when the wait ended or that
+was freed right after it, and an instance alone on its device. A `SelfCheckInstance` and a backend
+switch keep their refusals, and neither `CONNECTION_PREPARATION_CLAIM_WAIT_MS` nor a client's
+receipt wait changes. The request and the result keep their shapes; the cause is a code.
+
 ## Conditional resume (Workflow #338 R4)
 
 `ResumeScheduling` may carry `expected: { owner_epoch, revision }`, the owner epoch the caller
@@ -792,6 +828,7 @@ try:
 | that pause later became quiet by itself (stage `released`) | `scheduling_pause_settled` (info, no member) | the continuation; since #480 PG-2e (0.12.75) under the persist gate, only while the pause still holds, as the request writes its own |
 | a person's resume lifted a `stand` pause in `draining` or `paused` without a reconnect | `scheduling_resume_without_reconnect` (info): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it |
 | Workflow #479 F-2 ([device-binding.md](device-binding.md), "An iOS handset"): an instance whose device system has no backend in this build (an iOS handset, bound or not) is resumed, a person's resume or a tool's, its pause in stage `released` (a restored one and a start's hold included) or, fenced, in any stage or none, and no reconnect is attempted (a pause held again with `instance.added` writes none) | `scheduling_resume_without_backend` (info, no member): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else (no request set the pause, or none holds) the instance's own under fresh system links |
+| RESUME-DEFER (since 0.12.164; "Resume", "A member whose device another member holds"): a member of a device group of several is resumed, a person's resume or a tool's, while another member's lease keeps its reconnect claim past its wait, and its reconnect is queued on a claim of the Runtime's own (a pause held again with `instance.added` writes none) | `scheduling_resume_reconnect_deferred` (info, `holder_kind`, `timeout_ms`): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links |
 | a shutdown kept a `stand` pause before `released` | `scheduling_pause_kept_at_shutdown` (info, `pause_stage`): the cause its request answers, or would have answered | the request within its caller's time (as it writes the standing record: under the persist gate, only while the pause still holds), else the continuation (since #480 PG-2e the same way) |
 | a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace with runs still in flight, which since HOLD-WAIT it asked nothing and which go on, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
 
@@ -808,7 +845,10 @@ restored pause, at the restart or later (the restore's fact record and stdout li
 pause has no stages and writes none. An iOS handset is the exception to the resume of a pause
 already `released` and of a fenced instance ([device-binding.md](device-binding.md), "An iOS
 handset"): its resume runs no reconnect, its receipt has the cause
-`scheduling_resume_without_backend` and it writes that row's record.
+`scheduling_resume_without_backend` and it writes that row's record. So is a member whose
+reconnect another member's lease deferred (RESUME-DEFER): its resume writes
+`scheduling_resume_reconnect_deferred`'s row, and its reconnect's records follow under its own
+claim's request.
 
 **The order of a pause's records** (#480 PG-2e, since 0.12.75, after PG-2d's fix round 1; what the
 code guarantees, no more). Every record that says a pause still holds is decided and written under

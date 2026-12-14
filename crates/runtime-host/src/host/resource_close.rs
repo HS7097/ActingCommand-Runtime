@@ -2161,6 +2161,154 @@ impl HostShared {
         }
     }
 
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD2,
+    /// RD3): queues the reconnect of `instance_alias`'s resume, which another member's holder of
+    /// the device kept from its claim, on one claim of the Runtime's own: a minted holder on the
+    /// Runtime's fixed connection, the scheduler's lease time and the resume's own claim kind
+    /// (`resume_reconnect`, an operator's: no new claim kind), as `queue_held_start_preparation`
+    /// queues a member's start preparation. Granted at once on a free device or later in its place
+    /// by the device's queue, it goes to the device's worker
+    /// (`HostClaimWork::DeferredResumeReconnect`, `run_deferred_resume_reconnect`). Its payload is
+    /// registered before the claim, so the member's routine gate is closed from then until the
+    /// claim's grant (`resume_reconnect_deferred`). `resumed` is the resume's hold, which the
+    /// reconnect waits for before its preparation. A refusal of the queue is returned as it is:
+    /// the claim's `lease.requested` and `scheduler.denied` are recorded and its payload is
+    /// forgotten (`request_host_claim_work`). Returns the claim's request.
+    pub(super) fn queue_deferred_resume_reconnect(
+        &self,
+        instance_alias: &str,
+        instance_id: InstanceId,
+        resume_request_id: RequestId,
+        resumed: &Arc<Mutex<()>>,
+    ) -> Result<RequestId, RequestFailure> {
+        let resolved = self.resolve_instance(instance_alias)?;
+        let issuer = self.events.issuer();
+        let identifier = || RequestFailure::poison_without_terminal(runtime_identifier_error());
+        let holder_id = *issuer
+            .mint_holder_id()
+            .map_err(|_| identifier())?
+            .transport();
+        let causation_id = issuer.mint_causation_id().map_err(|_| identifier())?;
+        let (actor, source) = scheduled_request_transport_origin(resolved.provenance());
+        let request = RuntimeRequest::new(
+            issuer.mint_request_id().map_err(|_| identifier())?,
+            issuer.mint_correlation_id().map_err(|_| identifier())?,
+            Some(causation_id),
+            actor,
+            source,
+            unix_ms_now().map_err(RequestFailure::poison_without_terminal)?,
+            RuntimeOperation::AcquireLease {
+                instance_alias: instance_alias.to_owned(),
+                holder_id,
+            },
+        )
+        .map_err(|_| {
+            RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
+                HostCode::HostKeyRequestInvalid,
+                HostLocation::QueueDeferredResumeReconnect,
+                RuntimeErrorCode::RuntimeHalted,
+            ))
+        })?;
+        let connection_id =
+            ConnectionId::new(STARTUP_PACKAGE_CONNECTION_VALUE).map_err(|error| {
+                RequestFailure::poison_without_terminal(RuntimeHostError::scheduler(
+                    HostLocation::QueueDeferredResumeReconnect,
+                    &error,
+                ))
+            })?;
+        let lease_ttl_ms = lock(&self.scheduler, HostLocation::QueueDeferredResumeReconnect)?
+            .config()
+            .lease_ttl_ms;
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(issuer.issue_registered_instance(instance_id))
+            .with_causation_id(causation_id);
+        let claim_request_id = request.request_id();
+        self.request_host_claim_work(
+            HostClaim {
+                request: &request,
+                instance_alias,
+                holder_id,
+                connection_id,
+                kind: ClaimKind::ResumeReconnect,
+                priority: actingcommand_contract::LeasePriority::Normal,
+                lease_ttl_ms,
+            },
+            HostClaimWork::DeferredResumeReconnect(PendingDeferredResumeReconnect {
+                instance_alias: instance_alias.to_owned(),
+                instance_id,
+                resume_request_id,
+                resumed: Arc::clone(resumed),
+                links,
+            }),
+        )?;
+        Ok(claim_request_id)
+    }
+
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD3,
+    /// RD7): a granted claim of [`Self::queue_deferred_resume_reconnect`] on the device's worker.
+    /// It first waits for the resume's hold (`resumed`), so it starts after the resume's lift and,
+    /// with a person's word, after the wait's end, as the resume's own reconnect does; then it is
+    /// the resume's reconnect on the claim's key (`prepare_on_operator_claim`, shown as the
+    /// resume's reconnect): the emulator status read, the close of a session the member still
+    /// holds, the opens, the self-check facts and the availability they gate, and the key's
+    /// release, to the ladder a failed preparation admitted or, when it admitted none, after the
+    /// member's queued startup claim is cancelled. A failed reconnect does not roll the resume
+    /// back and is not retried; its records say it, and the member stays unavailable until a
+    /// self-check passes. A failure of the request's own kind (a refused release) is recorded
+    /// once (`runtime.failed`, stage `operation_cleanup`) and the key, if still held, is
+    /// released; only a fatal one is returned, the key left as the preparation leaves it.
+    pub(super) fn run_deferred_resume_reconnect(
+        &self,
+        pending: &PendingDeferredResumeReconnect,
+        key: super::host_claims::HostKey,
+    ) -> RuntimeHostResult<()> {
+        drop(lock(
+            &pending.resumed,
+            HostLocation::RunDeferredResumeReconnect,
+        )?);
+        let validated = key.request.validate().map_err(|_| {
+            RuntimeHostError::fatal(
+                HostCode::HostKeyRequestInvalid,
+                HostLocation::RunDeferredResumeReconnect,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let reconnected = {
+            // Workflow #429 R-0b: the reconnect shows as the resume's, while it holds the key.
+            let _activity = self.begin_instance_activity(
+                pending.instance_id,
+                super::instance_activity::ActivityStart::Reconnect {
+                    request_id: pending.resume_request_id,
+                },
+            )?;
+            self.prepare_on_operator_claim(
+                &validated,
+                key.request.request_id(),
+                &pending.instance_alias,
+                pending.instance_id,
+                &key.token,
+                key.connection_id,
+            )
+        };
+        match reconnected {
+            Ok(_) => Ok(()),
+            Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
+                Err(*failure.error)
+            }
+            Err(failure) => {
+                self.append_lifecycle_failure(
+                    RuntimeLifecycleFailureStage::OperationCleanup,
+                    RuntimeLifecycleFailure::Host(&failure.error),
+                    pending.links.clone(),
+                    None,
+                )?;
+                self.release_host_key(&key)
+            }
+        }
+    }
+
     /// Trigger (d): `SelfCheckInstance` — the operator's manual reconnect and self-check of one
     /// physical instance; the receipt carries the self-check in the resume receipt's shape.
     /// Workflow #369 W-3: a `SelfCheck` claim waits at most
@@ -3132,6 +3280,24 @@ pub(super) struct HeldStartPreparation {
 pub(super) struct PendingHeldStartPreparation {
     pub(super) instance_alias: String,
     pub(super) instance_id: InstanceId,
+    /// The member and the claim's causation: what a worker failure is recorded under.
+    pub(super) links: EventLinksDraft,
+}
+
+/// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): the reconnect of a member's resume
+/// that another member's holder of the device kept from its claim, queued by the resume on a claim
+/// of the Runtime's own (`HostShared::queue_deferred_resume_reconnect`, of the resume's own kind,
+/// no new claim kind) and made on that claim's key by the device's worker
+/// (`HostShared::run_deferred_resume_reconnect`). Memory only: a restart prepares every member.
+pub(super) struct PendingDeferredResumeReconnect {
+    pub(super) instance_alias: String,
+    pub(super) instance_id: InstanceId,
+    /// The resume's request, which the reconnect shows as its activity's, as the resume's own
+    /// reconnect does.
+    pub(super) resume_request_id: RequestId,
+    /// Held by the resume until its lift is done and, with a person's word, the wait ended: the
+    /// reconnect starts after them, as the resume's own reconnect does (RD3, RD5).
+    pub(super) resumed: Arc<Mutex<()>>,
     /// The member and the claim's causation: what a worker failure is recorded under.
     pub(super) links: EventLinksDraft,
 }

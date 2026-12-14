@@ -26078,6 +26078,23 @@
       "description": "PAUSE-LOUD (contracts/policy-suspension.md, \"Telling a pause\"): the result: a start restored a pair (task_id, instance_id the instance's alias) paused by the dispatch decision_id whose signal:task_pause:held: record the planning-signal projection lacks, and the dispatch journal holds no execution record of that dispatch to write the record from, so nothing of the pause is written or told; the operation: the start's telling of the pauses it restored. One info runtime.failed record under the instance's links, also handed to the daemon's log, at each start that finds it so.",
       "common_causes": "A pause settled before 0.12.163 that a package change lifted since, after which runs a condition ended kept the pair's streak while the journal let the paused dispatch go.",
       "handling": "actingd suspended lists the pair from the ledger. Nothing to repair: the pair's next settlement replaces its streak."
+    },
+    "scheduling_resume_reconnect_deferred": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "holder_kind": "required",
+        "timeout_ms": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.164",
+      "description": "RESUME-DEFER (contracts/scheduling-pause.md, \"Resume\"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in stage released (or, with person_dealt_with, a member that waits for a person), whose reconnect claim was not granted within its wait (timeout_ms) while another member's lease held the device (holder_kind that lease's kind), lifted the pause, and with person_dealt_with ended the wait, without the reconnect; the operation: the resume. The reconnect is queued on a claim of the Runtime's own of the resume's kind (resume_reconnect), which keeps the member's routine gate closed until it is granted: it runs once the device is free, before the member's startup package and dispatch, under that claim's own request. The cause of the resume's success code and one device_state_observed record under the pause's links; the answer's self-check has both sides ok false, no values and no failure_code. A fenced member, a member alone on its device, a device the member holds itself and a device held for another member's unconfirmed close are still refused lease_queue_expired. Nothing failed.",
+      "common_causes": "Another application of the same device held it when the resume came: its scheduled run, its own resume's reconnect (a console resuming several applications of one device at once), or a tool's release of its holds one application after another.",
+      "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway."
     }
   },
   "locations": {
@@ -33443,6 +33460,38 @@
       "status": "active",
       "since": "0.12.159",
       "description": "A Runtime host operation or stage (FOREIGN-WRITE fix round 1, contracts/nemu-owned-resource-close.md \"Vendor output\"): take the warnings the device layer gave about the vendor output since the last take, at the start and at each tick of the sweep, and write each as its daemon lines and a Warning runtime.failed record."
+    },
+    "defer_resume_reconnect": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.164",
+      "description": "A Runtime host operation (RESUME-DEFER, contracts/scheduling-pause.md \"Resume\"): a member's resume whose reconnect claim another member's lease kept past its wait: the read of the device's lease right after that wait, the resume's hold that the deferred reconnect waits for until the lift is done, and the cancellation of the queued reconnect when the lift fails."
+    },
+    "queue_deferred_resume_reconnect": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.164",
+      "description": "A Runtime host operation (RESUME-DEFER): the queueing of such a resume's reconnect on one claim of the Runtime's own on the device's queue (kind resume_reconnect), and the read of the scheduler's lease time for it."
+    },
+    "run_deferred_resume_reconnect": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.164",
+      "description": "A Runtime host operation (RESUME-DEFER): such a resume's reconnect on its claim's key on the device's worker, once the resume's hold is let go: the preparation phase of an instance resume's reconnect, and the key's release."
+    },
+    "read_deferred_resume_reconnect": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.164",
+      "description": "A Runtime host operation (RESUME-DEFER): the routine gate's read of whether a deferred reconnect of the member's resume still waits for its claim's grant, while which the member's routine entries stay held."
     }
   }
 }
