@@ -178,7 +178,7 @@ fn the_runtime_keeps_serving_after_a_subscriber_lags() {
     assert!(recorded_at > lagged_at, "{recorded:?}");
 
     // The door keeps answering reads.
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     let status = client.send(&status);
     assert!(
         matches!(status.result(), Some(RuntimeResult::Status { .. })),

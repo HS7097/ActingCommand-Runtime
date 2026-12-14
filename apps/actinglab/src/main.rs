@@ -205,6 +205,9 @@ mod look;
 mod maa_task_graph;
 mod monitor_stream;
 mod offline_ocr;
+// Workflow #522 S2: the display rule an offline reading of a saved frame is given, and the layout
+// probe's sweep of the factor.
+mod offline_rule;
 // Workflow #392 V5b: the template variants an offline reading of a saved frame reads its package
 // for.
 mod offline_variants;

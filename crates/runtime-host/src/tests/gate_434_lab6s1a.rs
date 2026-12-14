@@ -139,7 +139,7 @@ fn lab6s1a_lab_with_each_lab_word_is_bound_echoed_and_carried_by_its_receipts() 
         // Workflow #434 LAB-6S2-M (rule R): a request from the Lab is receipted with the word; one
         // with the CLI's envelope, as `client.request` builds, with the channel the host records
         // for it and no word (`gate_434_lab6s2m`).
-        for operation in [RuntimeOperation::Status, RuntimeOperation::Health] {
+        for operation in [RuntimeOperation::status(), RuntimeOperation::Health] {
             let request = request_as(&client, EventActor::Lab, EventSource::Lab, operation);
             let receipt = client.send(&request);
             assert_eq!(receipt.state(), RuntimeReceiptState::Completed, "{word:?}");
@@ -230,7 +230,7 @@ fn lab6s1a_a_binding_without_a_word_answers_byte_for_byte_as_before() {
         (EventActor::Cli, EventSource::Cli, r#""channel":"cli""#),
     ] {
         let mut client = TestClient::connect(&host);
-        let status = request_as(&client, actor, source, RuntimeOperation::Status);
+        let status = request_as(&client, actor, source, RuntimeOperation::status());
         assert_eq!(
             client.send(&status).state(),
             RuntimeReceiptState::Completed,

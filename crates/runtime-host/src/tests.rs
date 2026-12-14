@@ -1115,7 +1115,8 @@ mod gate_501_s3;
 // observation refused; a run without an external step writes no external member.
 mod gate_501_s4;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
-// for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
+// for the answer, where the provider has an emulator host and the connection is not bound to `ui`
+// (FGBG-1: a `ui` connection is answered the kept read, reading nothing).
 mod gate_511_hostdesk1;
 // Workflow #511 HOSTDESK-2 (0.12.114): a danger state of where the emulator host program runs holds
 // an automatic start until it is gone and refuses a person's; a read that cannot tell and a setting
@@ -1130,6 +1131,9 @@ mod gate_511_hostdesk4;
 // Workflow #511 HOSTDESK-HELD: a held placement is one warning per word within the spacing, and the
 // emulator watch reads every instance before a restart it requests places the host program.
 mod gate_511_hostdesk_held;
+// FGBG-1 (`runtime-client` [18, 25]): the move `emulator_host.next_start` asks for is shown with
+// what holds each running application; the console is answered the kept read, reading nothing.
+mod gate_fgbg_b1;
 mod home_entry;
 mod input;
 mod input_failure;

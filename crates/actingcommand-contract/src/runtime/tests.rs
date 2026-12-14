@@ -1413,7 +1413,7 @@ fn runtime_status_is_sorted_strict_and_state_aware() {
         1,
     );
     assert!(serde_json::from_str::<RuntimeInstanceStatus>(&duplicate_json).is_err());
-    let request = request(RuntimeOperation::Status);
+    let request = request(RuntimeOperation::status());
     RuntimeReceipt::success(
         &request,
         RuntimeReceiptState::Completed,
@@ -2919,7 +2919,7 @@ fn a4_request_v4_names_its_receipt_detail_or_takes_its_class_default() {
             actor,
             source,
             1,
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         )
         .expect("status request")
     };

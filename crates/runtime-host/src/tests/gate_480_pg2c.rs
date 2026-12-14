@@ -870,7 +870,7 @@ fn pg2c_the_status_of_a_standing_pause_carries_revision_12s_members() {
     let token = acquire(&host, CLIENT, 2131);
     completed(&process(&host, &instance_pause_as(CLIENT, STAND), 2132));
 
-    let read = send(&host, RuntimeOperation::Status, 2133);
+    let read = send(&host, RuntimeOperation::status(), 2133);
 
     let Some(RuntimeResult::Status { status }) = read.result() else {
         panic!("a status: {read:?}");

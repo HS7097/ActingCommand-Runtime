@@ -414,7 +414,7 @@ fn read_forms(host: &RuntimeHost, root: &Path, records: u64) -> Value {
         // ledger's head has answered, the page's command is recorded.
         let status = host
             .process_request_for_test(
-                &runtime_request(&ids, RuntimeOperation::Status),
+                &runtime_request(&ids, RuntimeOperation::status()),
                 ConnectionId::new(9_100 + index as u64).expect("connection"),
             )
             .unwrap_or_else(|error| panic!("{form}: a status receipt: {error:?}"));

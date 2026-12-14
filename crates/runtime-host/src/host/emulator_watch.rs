@@ -24,7 +24,9 @@
 //!   the instance. A failed read is `emulator_state_read_failed` (warning), once per failing
 //!   streak; the reading stays. Workflow #511 HOSTDESK-HELD: a poll reads every instance first
 //!   and requests the restarts and recognitions below only after the last read, so the first
-//!   start it requests does not place the emulator host program while its own reads run.
+//!   start it requests does not place the emulator host program while its own reads run. FGBG-1
+//!   (`emulator_host_move.rs`): last, the poll reads where the emulator host program runs once
+//!   and keeps it as the latest, the read a console's `Status` is answered with.
 //! - **Restarts (R3).** A configured instance (`start_emulator` on in effect at the poll, Workflow
 //!   #429 R-3: the file's value or an instruction's, read at every poll; its claim reads it once
 //!   more on its key) whose read shows no emulator
@@ -459,6 +461,11 @@ impl HostShared {
             {
                 self.note_watch_failure(instance_id, error)?;
             }
+        }
+        // FGBG-1: one read of where the emulator host program runs, kept as the latest, after the
+        // instances' reads and the requests they called for, so it holds back no request.
+        if !self.fatal.is_shutdown_requested() {
+            self.read_and_keep_emulator_host()?;
         }
         #[cfg(test)]
         {

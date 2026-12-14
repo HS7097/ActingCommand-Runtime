@@ -173,7 +173,7 @@ fn lab6s1a_a_reconnect_and_the_temporary_client_declare_the_same_word() {
     let new = ScriptedRuntime::start(root.path(), |owner_epoch| {
         vec![ScriptedConnection::new().request(move |request| {
             assert!(
-                matches!(request.operation(), RuntimeOperation::Status),
+                matches!(request.operation(), RuntimeOperation::Status { .. }),
                 "a status read, got {:?}",
                 request.operation()
             );

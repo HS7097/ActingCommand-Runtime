@@ -71,7 +71,7 @@ fn manifest() -> RuntimeConfigManifest {
 
 fn status(host: &RuntimeHost, ids: &IdentifierIssuer, connection: u64) -> RuntimeReceipt {
     host.process_request_for_test(
-        &runtime_request(ids, RuntimeOperation::Status),
+        &runtime_request(ids, RuntimeOperation::status()),
         ConnectionId::new(connection).expect("connection"),
     )
     .expect("a status receipt")

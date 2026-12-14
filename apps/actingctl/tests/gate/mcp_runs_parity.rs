@@ -686,7 +686,7 @@ fn serve(mut stream: TcpStream, owner_epoch: OwnerEpoch, ledger: &Ledger) {
                     .as_ref()
                     .and_then(actingcommand_contract::DeclaredInitiator::initiator),
             },
-            RuntimeOperation::Status => RuntimeResult::Status {
+            RuntimeOperation::Status { .. } => RuntimeResult::Status {
                 status: RuntimeControlPlaneStatus::new(owner_epoch, ledger.instances.clone())
                     .expect("scripted status"),
             },

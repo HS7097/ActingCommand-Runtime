@@ -961,7 +961,7 @@ tests = [
 ]
 incident = ["#392 DA-2b-B"]
 
-# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused
+# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused (Workflow #522 S1: the 1440x1080 frame is sent under, the tap (22, 234) at (33, 351))
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1087,3 +1087,11 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t4_a_run_with_its_terminal_and_its_lease_held_holds_nothing_as_before",
 ]
 incident = ["RUN-LEASE-END"]
+
+# Workflow #522 S1 (ledger revision 14; the coordinator's ruling of 12-14, items 6 and 9; contracts/display-adapter.md section 10, "The task evidence"): input_as_sent builds the map of a record by factor again from its record (347/200 on 2400x1080, rooms 103 and -98): (120, 320) in (100, 300, 40, 40) at (208, 470), (1200, 600) in (1180, 580, 40, 40) at (2261, 871), (640, 360) in (620, 340, 40, 40) at (1199, 540), and the pairing pairs each with that input, not with the input asked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::s1_input_as_sent_builds_the_map_of_a_rule_by_a_factor_again_from_its_record",
+]
+incident = ["#522 S1"]

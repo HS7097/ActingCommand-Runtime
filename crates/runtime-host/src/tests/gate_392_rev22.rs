@@ -429,13 +429,24 @@ fn rev22_a_rule_on_the_safe_area_is_answered_with_the_insets_a_lab_request_takes
 /// insets 0 at `r0` and a top inset of 40 at `r90`, and no form at `r180`. Each rotation is asked
 /// with the display's rotation stated, and a run of the package on the device whose capture
 /// geometry records that rotation is judged by the frame gate; the two agree: at `r0` the identity
-/// (the run completes), at `r90` `translation_unsupported` (the anchors on the safe area are below
-/// the base; the run ends at its first frame), at `r180` `safe_area_form_undeclared` naming the file
-/// (the run ends at its first frame), each refusal at `display_map_build` with the frame's size.
+/// (the run completes), at `r90` a translation, at `r180` `safe_area_form_undeclared` naming the
+/// file (the run ends at its first frame), the refusal at `display_map_build` with the frame's size.
+/// At `r90` the anchors on the safe area are below the base: until Workflow #522 S1 the gate refused
+/// such a frame (`translation_unsupported`, the run ending at its first frame); from it the gate
+/// passes it (the coordinator's ruling of 12-14, item 3), and the run reads its pages where the
+/// anchors put them, from row 40, which the device shows as it shows them from row 0, and completes.
 #[test]
 fn rev22_a_declared_model_at_a_stated_rotation_is_answered_as_a_run_judges_its_frame() {
     const SIZE: (u32, u32) = (720, 1280);
     const MODEL: &str = "neutral-model-a";
+    /// The pages at the top of the frame and at the top of the safe area under the top inset of 40
+    /// of `r90`: `home` before the run's input, `terminal` after it.
+    const ROWS: da4bd::Paint = &[
+        (0, da2a::HOME, da2a::TERMINAL),
+        (1, da2a::HOME, da2a::TERMINAL),
+        (40, da2a::HOME, da2a::TERMINAL),
+        (41, da2a::HOME, da2a::TERMINAL),
+    ];
     for (rotation, expected) in [
         (
             CaptureRotation::R0,
@@ -443,7 +454,7 @@ fn rev22_a_declared_model_at_a_stated_rotation_is_answered_as_a_run_judges_its_f
         ),
         (
             CaptureRotation::R90,
-            Judgement::unresolved(DisplayProblem::TranslationUnsupported),
+            Judgement::Mapped(DisplayMapKind::Translate),
         ),
         (
             CaptureRotation::R180,
@@ -468,12 +479,13 @@ fn rev22_a_declared_model_at_a_stated_rotation_is_answered_as_a_run_judges_its_f
                 "forms": [form("r0", 0), form("r90", 40)]
             }),
         );
-        let (host, state, _) = da4bd::device_host(
+        let (host, state, _) = da4bd::device_host_on(
             &temp,
             &root,
-            da4bd::Device::Handset,
-            Some(MODEL),
+            (da4bd::Device::Handset, Some(MODEL)),
             Box::new(|| {}),
+            SIZE,
+            ROWS,
         );
         *state
             .physical_task_rotation

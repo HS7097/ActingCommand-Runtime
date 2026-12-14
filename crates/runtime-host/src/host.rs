@@ -190,6 +190,9 @@ pub use emulator_autostart::EmulatorAutostartReports;
 // Workflow #511 HOSTDESK-2: where the emulator host program runs, at a decision to start an
 // emulator: a danger state holds an automatic start and refuses a person's.
 mod emulator_host;
+// FGBG-1 (`runtime-client` [18, 25]): the latest read of where the emulator host program runs,
+// kept in memory, and the move the setting asks for while it is not met, shown in the status.
+mod emulator_host_move;
 mod emulator_instance;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
@@ -2440,6 +2443,7 @@ impl RuntimeHost {
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
+            emulator_host_kept: Mutex::new(None),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
@@ -8114,6 +8118,10 @@ struct HostShared {
     // attempted; held through a placement, so placements run one at a time (taken under no other
     // lock but an instance's admission guard, and it takes none but the leaf locks of a record).
     emulator_host_placement: Mutex<emulator_host::PlacementAttempts>,
+    // FGBG-1: the latest read of where the emulator host program runs that a poll of the emulator
+    // watch or a `Status` answer read for itself made, in memory only (a leaf lock); `None` before
+    // the first, and after a read that found no emulator host.
+    emulator_host_kept: Mutex<Option<emulator_host_move::KeptHostRead>>,
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,

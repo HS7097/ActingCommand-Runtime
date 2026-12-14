@@ -8,9 +8,11 @@
 //!   from the operation table it embeds, `ac_layout_probe` is offered, its row served by a `serve`
 //!   child, listed with the authoring module, read-only and not destructive; its input schema lists
 //!   exactly `scene`, `package`, `zip`, `page`, `tolerance_px`, (#479 TPL-ALLOW)
-//!   `template_allowance_milli` and (Workflow #392 V5b) `template_variants`, in that order, `scene`
-//!   alone required, `tolerance_px` an integer from 0 with the default 4,
-//!   `template_allowance_milli` one from 0 with the default 0. No Runtime, no clock.
+//!   `template_allowance_milli`, (Workflow #392 V5b) `template_variants` and (Workflow #522 S2) the
+//!   rule's `factor_milli`, `anchor_area` and four insets and the sweep's `sweep` and six options,
+//!   in that order, `scene` alone required, `tolerance_px` an integer from 0 with the default 4,
+//!   `template_allowance_milli` one from 0 with the default 0, `anchor_area` one of `screen` and
+//!   `safe_area` with the default `screen`, `sweep` a boolean. No Runtime, no clock.
 
 use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
@@ -51,7 +53,8 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
         .map(|properties| properties.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     // #479 TPL-ALLOW: and the template allowance, after the tolerance. Workflow #392 V5b: and the
-    // template variants, after the allowance.
+    // template variants, after the allowance. Workflow #522 S2: and the rule given and the sweep,
+    // after the variants.
     assert_eq!(
         names,
         [
@@ -61,7 +64,20 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
             "page",
             "tolerance_px",
             "template_allowance_milli",
-            "template_variants"
+            "template_variants",
+            "factor_milli",
+            "anchor_area",
+            "inset_left_px",
+            "inset_top_px",
+            "inset_right_px",
+            "inset_bottom_px",
+            "sweep",
+            "sweep_from_milli",
+            "sweep_to_milli",
+            "sweep_coarse_milli",
+            "sweep_fine_milli",
+            "sweep_marks",
+            "sweep_limit_s"
         ],
         "{schema}"
     );
@@ -79,4 +95,10 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
     assert_eq!(allowance["type"], "integer", "{allowance}");
     assert_eq!(allowance["minimum"], 0, "{allowance}");
     assert_eq!(allowance["default"], 0, "{allowance}");
+    // Workflow #522 S2: the anchor area's closed list and the sweep's switch.
+    let anchors = &schema["properties"]["anchor_area"];
+    assert_eq!(anchors["type"], "string", "{anchors}");
+    assert_eq!(anchors["enum"], json!(["screen", "safe_area"]), "{anchors}");
+    assert_eq!(anchors["default"], "screen", "{anchors}");
+    assert_eq!(schema["properties"]["sweep"]["type"], "boolean", "{schema}");
 }

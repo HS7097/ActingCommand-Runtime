@@ -1195,3 +1195,11 @@ tests = [
     "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t8_probe_messages_round_trip_numbered_and_bounded",
 ]
 incident = ["#501 P1"]
+
+# Workflow #522 S1 (ledger revision 14; the coordinator's ruling of 12-14, item 6): a geometry record's display_map by factor names the word factor, its factor as scale_num / scale_den (347/200, 1383x622) and no scale_area, and reads back byte for byte, its anchors on the screen or, insets declared, on the safe area; one by factor with a scale area, one by height or width without one, one on the safe area without its insets' source and an unreduced factor are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::sh2::s1_a_display_map_by_a_factor_names_no_scale_area",
+]
+incident = ["#522 S1"]

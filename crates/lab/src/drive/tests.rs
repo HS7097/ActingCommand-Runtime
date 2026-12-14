@@ -283,6 +283,7 @@ impl Fixture {
             require_fresh: false,
             fresh_delay: Duration::from_millis(160),
             template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
+            display_rule: None,
         }
     }
 }

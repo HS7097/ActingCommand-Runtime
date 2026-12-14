@@ -14,6 +14,7 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -51,7 +52,9 @@ fn sent(
 
 /// The input side sends under 1560x720 and 1334x750 by height (anchor areas 1560x720 and
 /// 1281x720), as under the identity; a translation whose anchor area is narrower than the base
-/// (1440x1080 by height, 960x720) is still `translation_unsupported` at `display_input_map`.
+/// (1440x1080 by height, 960x720) was still `translation_unsupported` at `display_input_map`.
+/// Workflow #522 S1 (the coordinator's ruling of 12-14, item 3): it is sent under too, as the frame
+/// gate admits it.
 #[test]
 fn da2b_b_the_input_side_sends_under_a_translation_whose_anchors_hold_the_base() {
     let tap = InputAction::Tap { x: 640, y: 360 };
@@ -63,9 +66,7 @@ fn da2b_b_the_input_side_sends_under_a_translation_whose_anchors_hold_the_base()
     let narrow = map(1440, 1080, Some(BY_HEIGHT));
     assert_eq!(narrow.kind(), DisplayMapKind::Translate);
     assert!(!narrow.anchors_hold_the_base());
-    let refused = narrow.admit_input(&tap).expect_err("a narrow anchor area");
-    assert_eq!(refused.problem, DisplayProblem::TranslationUnsupported);
-    assert_eq!(refused.stage, DisplayLocation::InputMap);
+    assert_eq!(narrow.admit_input(&tap), Ok(()));
 }
 
 /// A point drawn in a box moves with the box's zones. On 1560x720 by height (s = 1, room 280) the

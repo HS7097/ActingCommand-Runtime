@@ -64,6 +64,17 @@
 //! two zones' stretches; and an input box with no whole device pixel inward takes the device pixel
 //! holding the centre of its exact device range ([`DisplayMap::device_input_box`]), `collapsed`
 //! only for a box with no width or height.
+//!
+//! Workflow #522 S1 (`contracts/display-adapter.md` sections 2.3, 3, 4, 8 and 10): a rule may give
+//! its factor instead of measuring it (`by` `factor`, [`DisplayRule::factor`], an instance's own
+//! rule only), which the map takes as it is. A translation whose anchor area is smaller than the
+//! base along an axis (a negative room there) is mapped like any other uncropped, upright one: the
+//! capture side and the input side no longer refuse it. Along each axis a search hint is the
+//! envelope of the region moved whole by the zone of each of its two corners, cut to the frame:
+//! under a room of at least 0 exactly the region placed corner by corner, as before; under a
+//! negative one never smaller than the region, covering both places it may land. A box found where
+//! the zones' stretches overlap (a negative room) goes back to the first base box, by start,
+//! middle, end, the map places there.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -100,6 +111,9 @@ mod gate_392_da2b_a;
 // Workflow #392 DA-2b-B: the input side under a translation; a found box back to its base box.
 #[cfg(test)]
 mod gate_392_da2b_b;
+// Workflow #522 S1: a rule that gives its factor, a negative room, a search hint's envelope.
+#[cfg(test)]
+mod gate_522_s1;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -267,18 +281,24 @@ impl Anchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayRule {
     pub scale_by: DisplayScaleBy,
+    /// The area a measured factor is measured on; not read under `by` `factor` (Workflow #522 S1).
     pub scale_area: DisplayArea,
     pub anchor_area: DisplayArea,
+    /// Workflow #522 S1: the factor `by` `factor` gives, taken as it is and never measured; `None`
+    /// under `height` and `width`, where it is not read.
+    pub factor: Option<Scale>,
 }
 
 impl From<&StandardPackDisplayLayout> for DisplayRule {
     /// The declaration's `scale.by`, `scale.area` and `anchor_area` (Workflow #392 DA-2a); its
-    /// correction radius is the correction window's (DA-2b), not the map's.
+    /// correction radius is the correction window's (DA-2b), not the map's. Workflow #522 S1: and
+    /// the factor in thousandths an instance's rule by `factor` gives, reduced.
     fn from(layout: &StandardPackDisplayLayout) -> Self {
         Self {
             scale_by: layout.scale.by,
             scale_area: layout.scale.area,
             anchor_area: layout.anchor_area,
+            factor: layout.scale.factor_milli.map(Scale::from_milli),
         }
     }
 }
@@ -436,6 +456,18 @@ impl Scale {
         self.num == self.den
     }
 
+    /// Workflow #522 S1: a factor given in thousandths, `milli / 1000` reduced (1735: 347/200). A
+    /// factor below 1 is kept as it is; the map refuses it (`scale_below_base`).
+    pub fn from_milli(milli: u32) -> Self {
+        Self::reduced(milli, 1000)
+    }
+
+    /// Workflow #522 S1: the factor `num / den` reduced, as a record names it (`scale_num`,
+    /// `scale_den`); `None` for a denominator of 0.
+    pub fn from_fraction(num: u32, den: u32) -> Option<Self> {
+        (den > 0).then(|| Self::reduced(num, den))
+    }
+
     fn reduced(num: u32, den: u32) -> Self {
         let divisor = greatest_common_divisor(num, den).max(1);
         Self {
@@ -482,7 +514,9 @@ impl Scale {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RegionClass {
     /// A search hint (a template's area, a text to locate): each corner by its own anchor, so it
-    /// may stretch, which is harmless.
+    /// may stretch, which is harmless. Workflow #522 S1: along each axis the envelope of the
+    /// region moved whole by each corner's zone, the same under a room of at least 0 and never
+    /// smaller than the region under a negative one.
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
     /// input box; Workflow #392 DA-2b-S fix round 1: a scan's track and a readable band, which a
@@ -656,8 +690,9 @@ impl DisplayMap {
     /// - The layout is measured on the logical display when the frame is a crop of it, else on
     ///   the upright frame, which must show its display.
     /// - Without a rule only a pure scale of the base with no insets in use maps; with one, `s`
-    ///   is the scale area's height or width over the base's. Workflow #479 F-3b: without a rule
-    ///   a layout of the base's shape, exactly or within a pixel (`CaptureExtent::has_shape_of`),
+    ///   is the scale area's height or width over the base's, or (Workflow #522 S1, `by`
+    ///   `factor`) the factor the rule gives, measured on nothing. Workflow #479 F-3b: without a
+    ///   rule a layout of the base's shape, exactly or within a pixel (`CaptureExtent::has_shape_of`),
     ///   is a pure scale with a factor of its own per axis, the layout's width over the base's
     ///   across and its height over the base's down; exactly proportional, the two are one.
     /// - `s` below 1 is refused (either factor). The scale space is the layout's size divided by
@@ -715,28 +750,37 @@ impl DisplayMap {
             }
             Some(rule) => {
                 let collapsed = refuse(DisplayProblem::Collapsed);
-                let scale_insets =
-                    area_insets(rule.scale_area, observation.insets, source, collapsed)?;
+                let scale = match rule.scale_by {
+                    // Workflow #522 S1: the factor given, taken as it is: no scale area is read.
+                    // A rule by `factor` that gives none (no reader builds one: the configuration
+                    // refuses it, `section_check`) has nothing to scale by.
+                    DisplayScaleBy::Factor => rule.factor.ok_or(collapsed)?,
+                    DisplayScaleBy::Height | DisplayScaleBy::Width => {
+                        let scale_insets =
+                            area_insets(rule.scale_area, observation.insets, source, collapsed)?;
+                        let (measured, base_side) = if rule.scale_by == DisplayScaleBy::Height {
+                            (
+                                source
+                                    .height()
+                                    .checked_sub(scale_insets.top)
+                                    .and_then(|rest| rest.checked_sub(scale_insets.bottom)),
+                                base.height(),
+                            )
+                        } else {
+                            (
+                                source
+                                    .width()
+                                    .checked_sub(scale_insets.left)
+                                    .and_then(|rest| rest.checked_sub(scale_insets.right)),
+                                base.width(),
+                            )
+                        };
+                        let measured = measured.filter(|side| *side > 0).ok_or(collapsed)?;
+                        Scale::reduced(measured, base_side)
+                    }
+                };
                 let anchor_insets =
                     area_insets(rule.anchor_area, observation.insets, source, collapsed)?;
-                let (measured, base_side) = match rule.scale_by {
-                    DisplayScaleBy::Height => (
-                        source
-                            .height()
-                            .checked_sub(scale_insets.top)
-                            .and_then(|rest| rest.checked_sub(scale_insets.bottom)),
-                        base.height(),
-                    ),
-                    DisplayScaleBy::Width => (
-                        source
-                            .width()
-                            .checked_sub(scale_insets.left)
-                            .and_then(|rest| rest.checked_sub(scale_insets.right)),
-                        base.width(),
-                    ),
-                };
-                let measured = measured.filter(|side| *side > 0).ok_or(collapsed)?;
-                let scale = Scale::reduced(measured, base_side);
                 (scale, scale, anchor_insets)
             }
         };
@@ -892,15 +936,18 @@ impl DisplayMap {
     /// and no member is added). A rule that measures on the safe area names a
     /// declaration as its insets' source: Workflow #392 DA-4b-D (Alice's ruling 69) reads no
     /// device's cutout, so the only insets a frame's geometry carries are the declared ones (an
-    /// emulator's 0 included).
+    /// emulator's 0 included). Workflow #522 S1: a rule by `factor` names `factor`, its factor as
+    /// `s`, and no scale area, which nothing was measured on.
     pub fn record(&self) -> TaskGeometryDisplayMap {
         let rule = self.rule.unwrap_or(DisplayRule {
             scale_by: DisplayScaleBy::Width,
             scale_area: DisplayArea::Screen,
             anchor_area: DisplayArea::Screen,
+            factor: None,
         });
+        let scale_area = (rule.scale_by != DisplayScaleBy::Factor).then_some(rule.scale_area);
         let safe_area =
-            rule.scale_area == DisplayArea::SafeArea || rule.anchor_area == DisplayArea::SafeArea;
+            scale_area == Some(DisplayArea::SafeArea) || rule.anchor_area == DisplayArea::SafeArea;
         TaskGeometryDisplayMap {
             kind: self.kind,
             scale_num: self.scale.num,
@@ -910,7 +957,7 @@ impl DisplayMap {
             base_width: self.base.width(),
             base_height: self.base.height(),
             scale_by: rule.scale_by,
-            scale_area: rule.scale_area,
+            scale_area,
             anchor_area: rule.anchor_area,
             insets_source: safe_area.then_some(DisplayInsetsSource::Declared),
             declared: self.rule.is_some(),
@@ -923,7 +970,11 @@ impl DisplayMap {
     /// zone of its centre ([`Zone::of_centre`]) and keeps its size.
     ///
     /// Refused as `collapsed` when no width or height is left and as `outside_frame` when nothing
-    /// of it lies in the frame; `straddles_zones` is no longer given (DA-2b-A).
+    /// of it lies in the frame; `straddles_zones` is no longer given (DA-2b-A). Workflow #522 S1:
+    /// a search hint without an anchor is, along each axis, the envelope of the region moved whole
+    /// by its first corner's zone and by its far corner's: corner by corner under a room of at least
+    /// 0, as before; under a negative room never smaller than the region, so only a region with no
+    /// width or height is `collapsed`.
     pub fn map_region(
         &self,
         region: Rect,
@@ -1109,11 +1160,14 @@ impl DisplayMap {
     /// DA-2b-B: a translation of an uncropped, upright frame whose anchor area holds the base
     /// ([`Self::anchors_hold_the_base`]), the translations the kernel's frame gate admits, is
     /// admitted too; a translation whose anchor area is smaller than the base along either axis
-    /// is still `translation_unsupported`, as at the frame gate.
+    /// was still `translation_unsupported`, as at the frame gate. Workflow #522 S1 (the
+    /// coordinator's ruling of 12-14, item 3): every translation of an uncropped, upright frame is
+    /// admitted, its room negative or not, as the frame gate admits it; a cropped frame is still
+    /// `translation_unsupported` and a turned frame `orientation_mismatch`.
     pub fn admit_input(&self, _action: &InputAction) -> Result<(), DisplayMapUnresolved> {
         let problem = if self.turn.is_some() {
             Some(DisplayProblem::OrientationMismatch)
-        } else if self.crop.is_some() || !self.anchors_hold_the_base() {
+        } else if self.crop.is_some() {
             Some(DisplayProblem::TranslationUnsupported)
         } else {
             None
@@ -1145,8 +1199,10 @@ impl DisplayMap {
     /// identity and a pure scale have the base itself as their anchor area. On an uncropped frame
     /// whose anchor area holds the base every box of positive size inside the base is placed
     /// inside the scale frame, a positional box with its own size and a search hint with at least
-    /// its own, so no placement is refused; the kernel's frame gate and [`Self::admit_input`]
-    /// refuse every other translation.
+    /// its own, so no placement is refused. Workflow #522 S1: no gate reads it any more; a
+    /// translation whose room is negative along an axis is admitted too, its search hints never
+    /// smaller than themselves and its positional boxes keeping their size, cut where they leave
+    /// the scale frame.
     pub fn anchors_hold_the_base(&self) -> bool {
         self.anchor_area.width >= i64::from(self.base.width())
             && self.anchor_area.height >= i64::from(self.base.height())
@@ -1172,6 +1228,13 @@ impl DisplayMap {
     /// before, byte for byte. Only a box no part of which has one along an axis (wholly in the
     /// room between two zones' stretches) is `display_map_unresolved` (`between_zones`) at stage
     /// `display_input_map`.
+    ///
+    /// Workflow #522 S1 (the coordinator's ruling of 12-14, item 5): along an axis whose room is
+    /// negative the stretches overlap (each zone's moved back by half the room or all of it), so a
+    /// found box may have a base box of its size in two zones: the first of start, middle and end
+    /// is taken. Either moves whole, with the zone of its centre, onto the box as found, so an input
+    /// drawn in it lands where the box was found; on such an axis the stretches leave no room
+    /// between them.
     pub fn base_input_box(&self, found: Rect) -> Result<Rect, DisplayMapUnresolved> {
         if self.kind != DisplayMapKind::Translate {
             return Ok(found);
@@ -1654,10 +1717,26 @@ impl DisplayMap {
                 ),
             ),
         };
-        let left = self.place_x(region.x, start.0);
-        let top = self.place_y(region.y, start.1);
-        let right = self.place_x(region.right(), end.0);
-        let bottom = self.place_y(region.bottom(), end.1);
+        // Workflow #522 S1 (the coordinator's ruling of 12-14, item 4): a region with no width or
+        // height is `collapsed`, as it always was. Along each axis on its own, the region is moved
+        // whole by the zone of each of its two corners and the envelope of the two is taken. With
+        // the same zone at both corners (an anchor, a positional box's centre) that is the region
+        // moved whole, as before; under a room of at least 0 the first corner's zone moves no
+        // further than the second's, so it is the region placed corner by corner, as before, pixel
+        // for pixel; under a negative room it is never smaller than the region and covers both
+        // places it may land, by the zone of either corner.
+        if region.width < 1 || region.height < 1 {
+            return Err(self.unresolved(DisplayProblem::Collapsed, stage));
+        }
+        let (left, right) = envelope(region.x, region.right(), (start.0, end.0), |value, zone| {
+            self.place_x(value, zone)
+        });
+        let (top, bottom) = envelope(
+            region.y,
+            region.bottom(),
+            (start.1, end.1),
+            |value, zone| self.place_y(value, zone),
+        );
         if right <= left || bottom <= top {
             return Err(self.unresolved(DisplayProblem::Collapsed, stage));
         }
@@ -1714,10 +1793,26 @@ fn place(value: i64, zone: Zone, area_start: i64, area_length: i64, base: u32) -
     area_start + value + offset
 }
 
+/// Workflow #522 S1 (`contracts/display-adapter.md` sections 3 and 4): along one axis, the span
+/// `from .. to` of a region moved whole by each of `zones` (its first corner's, its far corner's)
+/// with `place`, and the envelope of the two: the nearer start and the further end.
+fn envelope(
+    from: i64,
+    to: i64,
+    (first, second): (Zone, Zone),
+    place: impl Fn(i64, Zone) -> i64,
+) -> (i64, i64) {
+    (
+        place(from, first).min(place(from, second)),
+        place(to, first).max(place(to, second)),
+    )
+}
+
 /// Workflow #392 DA-2b-B: the base coordinate [`place`] puts at `placed` of the scale space along
 /// one axis, when one does: for each zone the coordinate its offset gives, kept when `zone_of`
 /// (the rule that zone is judged by, of a coordinate or of a box's centre) puts it in that zone.
-/// `None` when no zone does: `placed` lies in the room between two zones' stretches.
+/// `None` when no zone does: `placed` lies in the room between two zones' stretches. Workflow #522
+/// S1: under a negative room two zones may do, and the first of start, middle and end is taken.
 fn unplace(
     placed: i64,
     area_start: i64,

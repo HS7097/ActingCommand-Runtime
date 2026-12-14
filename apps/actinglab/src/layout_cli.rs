@@ -18,7 +18,8 @@ use std::time::Duration;
 
 /// The flags `layout probe` reads: the saved frame, the page and the tolerance, (#479 TPL-ALLOW)
 /// the template allowance, (Workflow #392 V5b) the template variants, and the package by its path;
-/// it takes no positional word.
+/// it takes no positional word. Workflow #522 S2: and a display rule given, and the sweep of the
+/// factor.
 pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     row: "layout probe",
     parts: &[
@@ -30,6 +31,8 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
         &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
+        &super::offline_rule::SWEEP_READS,
     ],
     positionals: &[],
 };
@@ -50,7 +53,12 @@ pub(super) fn run_layout(subcommand: &str, args: &[String]) -> CliOutcome<Value>
 /// allowance a whole number of thousandths (none without it; #479 TPL-OFFLINE: within an
 /// instance's range, and named in the answer when given). Workflow #392 V5b: `[--template-variants
 /// <name>[,<name>...]]`, an instance's template variants, the package read for them and the
-/// answer naming them when given.
+/// answer naming them when given. Workflow #522 S2: `[--factor-milli <n>] [--anchor-area
+/// screen|safe_area] [--inset-left-px <n>] [--inset-top-px <n>] [--inset-right-px <n>]
+/// [--inset-bottom-px <n>]`, a display rule given, or `--sweep` with `[--sweep-from-milli <n>]
+/// [--sweep-to-milli <n>] [--sweep-coarse-milli <n>] [--sweep-fine-milli <n>] [--sweep-marks
+/// <id>[,<id>...]] [--sweep-limit-s <n>]` and the anchor area and insets, the factor swept
+/// (`offline_rule::probe_scale`); refused before the package is loaded or the scene read.
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -79,6 +87,9 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
     // Workflow #392 V5b: the template variants each mark's image is read for, refused off the
     // instance key's rule before the package is loaded or the scene read.
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
+    // Workflow #522 S2: by height, under a rule given or the factor swept, refused before the
+    // package is loaded or the scene read.
+    let scale = super::offline_rule::probe_scale(&flags)?;
     let resources = super::contained_resources::load(&flags, "layout-probe")?;
     let resources =
         super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
@@ -94,9 +105,12 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
             fresh_delay: Duration::ZERO,
             template_allowance: template_allowance
                 .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
+            // Workflow #522 S2: the probe takes its rule as its scale, not as a reader's.
+            display_rule: None,
         },
         page,
         tolerance_px,
+        scale,
     })?;
     let answer = serde_json::to_value(response).map_err(|error| {
         CliError::device(format!(

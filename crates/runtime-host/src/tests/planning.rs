@@ -53,7 +53,7 @@ fn planning_ipc_rejects_external_authority_fact_conflicts_without_poisoning_runt
         Some(error) if error.code == RuntimeErrorCode::InvalidRequest && !error.fatal
     ));
     assert!(host.fatal_error().expect("runtime health").is_none());
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     assert_eq!(client.send(&status).state(), RuntimeReceiptState::Completed);
     drop(client);
     host.close().expect("close runtime");
@@ -106,7 +106,7 @@ fn planning_ipc_rejects_oversized_forward_projection_without_poisoning_runtime()
         Some(error) if error.code == RuntimeErrorCode::InvalidRequest && !error.fatal
     ));
     assert!(host.fatal_error().expect("runtime health").is_none());
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     assert_eq!(client.send(&status).state(), RuntimeReceiptState::Completed);
     drop(client);
     host.close().expect("close runtime");
@@ -227,7 +227,7 @@ fn strategic_planning_overrun_does_not_publish_report_or_poison_runtime() {
         .flat_map(|event| event.artifacts.iter())
         .all(|artifact| artifact.kind() != ArtifactKind::StrategyReport)
     );
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     assert_eq!(client.send(&status).state(), RuntimeReceiptState::Completed);
     drop(client);
     host.close().expect("close runtime");
