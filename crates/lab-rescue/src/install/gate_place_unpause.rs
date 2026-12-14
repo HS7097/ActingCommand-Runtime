@@ -20,10 +20,11 @@
 //   (the pause of one instance refused) ends as before: refused, the other instance's pause handed
 //   back at once, nothing placed, nothing unfinished.
 // Fix round 1 (the coordinator's ruling on the review of C3):
-// - `pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free`: the shape of 12-08, the
-//   instance's own status showing nothing while another instance's run holds the device it shares
-//   (`FakeRuntime::device_held_at_resume`): every resume refused, asked again each round, handed
-//   back once the device is free; done;
+// - `pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free`: the shape of 12-08,
+//   another instance's run holds the device the instance shares (`FakeRuntime::device_held_at_resume`,
+//   INSTALL-BUSY HR4: from then on the instance's status shows the device's lease, as the Runtime's
+//   does): the resume asked as the run took the device refused, none asked while the status shows
+//   the lease, handed back once the device is free; done;
 // - `pu_s1_an_instance_released_by_hand_while_owed_ends_at_op_resume`: another hand lifts the owed
 //   instance's pause; `op resume` asks nothing and ends the operation done;
 // - `pu_s2_an_instance_held_again_is_recorded_and_carried_through_op_resume`: the Runtime holds an
@@ -33,8 +34,9 @@
 //   the release is owed: `op resume` refuses `runtime_not_running`, the operation ends, the hold
 //   stays and `next` names `release_hold`;
 // - `pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed`: the Runtime goes away during
-//   the release's first wait: refused `runtime_not_running` as before, and the step `place` names
-//   what was placed and checked;
+//   the release's first wait (INSTALL-BUSY HR4: right after its first refusal, the one ask the
+//   release makes while the device is held): refused `runtime_not_running` as before, and the step
+//   `place` names what was placed and checked;
 // - `pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start`: the watchdog's tick and the
 //   Lab's start pass a placement that owes only its release, and still stand aside for one whose
 //   items are not all placed and for a journal they cannot read or do not recognise.
@@ -75,6 +77,9 @@ const DEVICE_HELD_MS: u64 = 60_000;
 /// The Runtime's own wait of a resume's reconnect turn, and the release's pause between rounds.
 const CLAIM_WAIT_MS: u64 = actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS;
 const POLL_MS: u64 = 500;
+// INSTALL-BUSY (HR4): the device stays held for many rounds after the refused ask, each of which
+// would ask again were the status not to show the device's lease.
+const _: () = assert!(DEVICE_HELD_MS > 4 * (CLAIM_WAIT_MS + POLL_MS));
 /// The watchdog's tick clock, and an hour.
 const TICK_T0: u64 = 1_800_000_000_000;
 const HOUR_MS: u64 = 3_600_000;
@@ -826,11 +831,13 @@ fn hold_wait_t3_a_placement_whose_hold_meets_a_long_run_changes_nothing_and_says
 }
 
 // S1, the shape of 12-08: A bound to the game shares its device with an instance of another game,
-// whose run holds the device for `DEVICE_HELD_MS` from the release's first resume, within the hot
-// idle wait. A's own status shows nothing (no lease, nothing queued), so the release asks A every
-// round and the Runtime refuses each ask `lease_queue_expired` after its own wait; once the device
-// is free the next ask hands A back: the placement is done, its hold not kept, the operation ended.
-// The number of refused asks agrees with the Runtime's wait and the 500 ms between rounds.
+// whose run takes the device at the release's first resume and holds it for `DEVICE_HELD_MS`,
+// within the hot idle wait. The Runtime refuses that ask `lease_queue_expired` after its own wait.
+// INSTALL-BUSY (HR4): from then on A's status shows the lease, the Runtime reading it by the
+// device's key, so the release asks A nothing while the device is held (A's own lease never taken);
+// once the device is free the next ask hands A back: the placement is done, its hold not kept, the
+// operation ended. (Before HR4 the fake showed A's status empty all along and the release asked
+// every round, each ask refused.)
 #[test]
 fn pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free() {
     let temp = TempDir::new().expect("tempdir");
@@ -863,22 +870,16 @@ fn pu_s1_a_device_held_elsewhere_refuses_every_resume_until_it_is_free() {
         "{placed}"
     );
 
-    // A's own status never showed a lease; every ask was refused until the device was free.
+    // A's own lease was never taken (the device's was). The ask made as the run took the device was
+    // refused; while the status showed the device's lease nothing was asked (the hold lasted many
+    // rounds of 500 ms, each of which would have asked again); once it was free, A was handed back.
     assert!(host.runtime.leased_until.borrow().is_empty());
     let asks = calls_of(&host, "resume ");
-    let (last, refused) = asks.split_last().expect("the release asked");
-    assert_eq!(last, "resume neutral.a", "{asks:?}");
-    assert!(
-        refused.iter().all(|ask| ask == "resume neutral.a refused"),
+    assert_eq!(
+        asks,
+        ["resume neutral.a refused", "resume neutral.a"],
         "{asks:?}"
     );
-    let refusals = u64::try_from(refused.len()).expect("a count");
-    assert!(refusals >= 2, "{asks:?}");
-    assert!(
-        refusals * (CLAIM_WAIT_MS + 2 * POLL_MS) >= DEVICE_HELD_MS,
-        "{asks:?}"
-    );
-    assert!((refusals - 1) * CLAIM_WAIT_MS < DEVICE_HELD_MS, "{asks:?}");
     assert_eq!(host.runtime.pause_of("neutral.a"), None);
 
     let (_, journal) = new_journal(&root, &before);
@@ -1047,9 +1048,11 @@ fn pu_s2_op_resume_with_no_runtime_ends_the_placement_and_keeps_the_hold() {
 }
 
 // S3: A bound; another instance's run holds its device past the wait, and the Runtime goes away
-// during the release's first wait (right after it refused A the second time). The release refuses
-// `runtime_not_running` as before, the hold kept on A and the operation ended; the answer's step
-// `place` still names the three items placed and the checks, which passed.
+// during the release's first wait (right after it refused A, INSTALL-BUSY HR4: the one ask the
+// release makes while the status shows the device's lease; before HR4 the second of the asks made
+// every round). The release refuses `runtime_not_running` as before, the hold kept on A and the
+// operation ended; the answer's step `place` still names the three items placed and the checks,
+// which passed.
 #[test]
 fn pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed() {
     let temp = TempDir::new().expect("tempdir");
@@ -1060,7 +1063,7 @@ fn pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed() {
         .device_held_at_resume
         .borrow_mut()
         .insert("neutral.a".to_owned(), LEASE_PAST_MS);
-    host.runtime.gone_after_refused.set(Some(2));
+    host.runtime.gone_after_refused.set(Some(1));
     let zip = temp.path().join("neutral-gone-early.zip");
     write_bundle(&zip);
 
@@ -1073,10 +1076,7 @@ fn pu_s3_a_runtime_gone_during_the_wait_still_says_what_was_placed() {
         "runtime_not_running",
         "{stopped}"
     );
-    assert_eq!(
-        calls_of(&host, "resume "),
-        ["resume neutral.a refused", "resume neutral.a refused"]
-    );
+    assert_eq!(calls_of(&host, "resume "), ["resume neutral.a refused"]);
     assert_eq!(stopped["hold"]["kept"], json!(true), "{stopped}");
     let reason = stopped["hold"]["reason"]
         .as_str()

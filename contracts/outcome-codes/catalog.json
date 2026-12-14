@@ -9893,7 +9893,7 @@
           "description": "The running state could not be read: the processes under the root, or the owner journal of the configuration's state root."
         },
         "running_image_blocks": {
-          "description": "A running process's image under the root would change and may not be renamed aside (path, pid): any image but actingctl.exe, and adb.exe always."
+          "description": "A running process's image under the root would change and may not be renamed aside (path, pid): any image but actingctl.exe, and adb.exe always. INSTALL-BUSY: not the short-lived helper acib.exe, which is renamed aside as actingctl.exe is (running.renamed_helpers of the plan)."
         },
         "interface_edge": {
           "description": "An interface edge failed; the result's edges list it."
@@ -9926,13 +9926,13 @@
           "description": "A server's maintenance role moves to another package while an instance binds the old one (package_id; INST-4)."
         },
         "instances_not_idle": {
-          "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48). C3 (the coordinator's ruling of 12-08 on the Lab's gaps): after its items are placed and checked, the release of its own hold that still owes instances when install.hot.idle_wait_ms has passed (their status showed a lease or a queued request, or the Runtime refused their resume): aliases and count the instances owed, hold_reason the hold, the last refusal (or the status read that failed) the caused_by link; it is then the cause of install_operation_interrupted, the operation unfinished for op resume, the instances still paused."
+          "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48). C3 (the coordinator's ruling of 12-08 on the Lab's gaps): after its items are placed and checked, the release of its own hold that still owes instances when install.hot.idle_wait_ms has passed (their status showed a lease or a queued request, or the Runtime refused their resume): aliases and count the instances owed, hold_reason the hold, the last refusal (or the status read that failed) the caused_by link; it is then the cause of install_operation_interrupted, the operation unfinished for op resume, the instances still paused. INSTALL-BUSY: also release-hold, a composite's release and the hand-back after a refusal, when an answering Runtime refused the resume of an instance lease_queue_expired (a run held the device and the reconnect's turn did not come within the Runtime's own wait): aliases and count those instances, hold_reason the hold, the last such refusal the caused_by link; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Result: those instances stay paused with the hold's reason. Operation: release-hold again once the device is free."
         },
         "instance_invalid": {
           "description": "An instance add or remove was refused (alias; INST-5)."
         },
         "runtime_not_running": {
-          "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). alias names the instance whose resume failed, the client's failure is the caused_by link. The release of the rescue module's place answers it only when no Runtime answers; a resume the answering Runtime refuses is instances_not_idle there (C3)."
+          "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). INSTALL-BUSY: only when no Runtime answers: the status a release reads first finds none or cannot be read (the read's failure the caused_by link), or a resume got no receipt back (no connection, the wait for the receipt ended: alias the instance, the client's failure the caused_by link; every other instance was still asked). A resume an answering Runtime refused is instances_not_idle (lease_queue_expired) or hold_release_refused, never this. The release of the rescue module's place answers it only when no Runtime answers (C3). Result: the hold stays. Operation: start the Runtime (or wait for it), then release-hold."
         },
         "runtime_stop_failed": {
           "description": "The hold or the formal close did not complete (INST-2): a pause or the request-shutdown was refused or did not answer, its wait passed install.stop.shutdown_wait_ms (nothing is killed), or after the pauses the status did not show exactly the expected ones (count and aliases the instances that differ). The hold's pauses stay; release-hold lifts them."
@@ -10002,6 +10002,9 @@
         },
         "state_disk_unreadable": {
           "description": "The same operations and plans as state_disk_low, when the free space of the volume of the configuration's state root (path) could not be read: the volume did not resolve or its free space was not answered; the read's failure is the caused_by link (foreign_os_error with the sampler's operation and the OS error number when there is one), and limit_bytes the soft line it was to be held to (contracts/install-cli.md, \"The state disk before a restart\"). Result: refused before anything is paused, closed, swapped or journalled. Operation: make the state root's volume readable, then run the command again. (#503 INST-DISK, since 0.12.132)"
+        },
+        "hold_release_refused": {
+          "description": "A release of an installer's hold (release-hold, a composite's release, the hand-back after a refusal; the Lab's rescue module's alike) asked every instance paused with the hold's reason, and an answering Runtime refused a resume otherwise than lease_queue_expired (its expected pause no longer the one it shows, the pause releasing, or another refusal of its own): alias names the instance (none for the hold's global pause), the Runtime's refusal is the caused_by link (contracts/install-cli.md, \"Formal stop, start and the hold\"). A resume no Runtime answered is runtime_not_running, a busy device instances_not_idle; another instance not handed back is a related link. Result: the instance stays paused with the hold's reason; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Operation: read the cause; release-hold again once it is gone. (INSTALL-BUSY)"
         }
       }
     },

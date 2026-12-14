@@ -2621,7 +2621,7 @@ fn pause_own(
                         from_hold: true,
                         ..unset
                     };
-                    return failed(Some(cause), result.value());
+                    return failed(Some(cause.into_outcome()), result.value());
                 }
             };
         if !lifted {

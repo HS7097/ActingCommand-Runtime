@@ -720,6 +720,11 @@ actingcommand_contract::outcome_vocabulary! {
         // (`path`, `limit_bytes`, the read's failure as the cause).
         StateDiskLow => "state_disk_low",
         StateDiskUnreadable => "state_disk_unreadable",
+        // INSTALL-BUSY: a release of a hold (`release-hold`, a composite's release, the hand-back
+        // after a refusal) whose resume an answering Runtime refused otherwise than for a busy
+        // device (`alias` the instance, none for the global pause; the Runtime's refusal the
+        // cause); every other pause was still asked, the hold stays on that one.
+        HoldReleaseRefused => "hold_release_refused",
     }
 }
 

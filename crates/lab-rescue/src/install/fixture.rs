@@ -7,7 +7,7 @@ use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
     ChangeFailed, Closed, ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen,
-    Resumed, RuntimeLink, RuntimeSeen,
+    ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, execute};
 use crate::codes::ActingctlCode;
@@ -1215,14 +1215,23 @@ pub(super) struct FakeRuntime {
     pub(super) leased_until: RefCell<BTreeMap<String, u64>>,
     /// C3 fix round 1 (the review's S1, the shape of 12-08): by alias, how long (fake ms) from the
     /// first resume asked of it the device the instance shares is held by another instance's run
-    /// (none by default), and by alias the fake time until which it is. The instance's own status
-    /// shows neither a lease nor a queued request, and every resume of it is refused
-    /// `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed, as for a lease.
+    /// (none by default), and by alias the fake time until which it is. Every resume of it is
+    /// refused `lease_queue_expired` once the Runtime's wait of its reconnect's turn passed, as for
+    /// a lease. INSTALL-BUSY (the coordinator's HR4 of 12-14): while the device is held the
+    /// instance's status shows the lease, as the real Runtime's does (it reads the active lease by
+    /// the device's key, so every member of a device group shows it); a status read before the
+    /// first resume shows none (the run took the device between that read and the resume).
     pub(super) device_held_at_resume: RefCell<BTreeMap<String, u64>>,
     pub(super) device_held_until: RefCell<BTreeMap<String, u64>>,
     /// C3 fix round 1 (the review's S3): the Runtime goes away (its process died) right after it
     /// refused this many resumes in all (none by default).
     pub(super) gone_after_refused: Cell<Option<usize>>,
+    /// INSTALL-BUSY: the aliases whose next resume a running Runtime refuses otherwise than for a
+    /// busy device (Denied `scheduling_pause_revision_mismatch`: another hand changed the pause
+    /// between the release's status read and its resume; none by default), and those whose next
+    /// resume gets no receipt back (the connection lost before it; the Runtime runs on), each once.
+    pub(super) refuse_resume: RefCell<Vec<String>>,
+    pub(super) unanswered_resume: RefCell<Vec<String>>,
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
@@ -1339,6 +1348,8 @@ impl FakeRuntime {
             device_held_at_resume: RefCell::new(BTreeMap::new()),
             device_held_until: RefCell::new(BTreeMap::new()),
             gone_after_refused: Cell::new(None),
+            refuse_resume: RefCell::new(Vec::new()),
+            unanswered_resume: RefCell::new(Vec::new()),
         }
     }
 
@@ -1570,6 +1581,19 @@ fn drain_incomplete(in_flight: u32) -> Outcome {
     .into_outcome()
 }
 
+/// INSTALL-BUSY: the Runtime's refusal of a resume whose expected pause is no longer the one it
+/// shows, as the module's client receives it (the denied receipt's outcome).
+fn revision_mismatch() -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "scheduling_pause_revision_mismatch",
+        "category": "error",
+        "values": {},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
 /// C3: the Runtime's refusal of a resume whose reconnect did not get the instance's lease within
 /// its wait, as the module's client receives it.
 fn lease_queue_expired() -> Outcome {
@@ -1616,7 +1640,8 @@ impl RuntimeLink for FakeRuntime {
             if self.queued(&instance.alias) {
                 instance.queued_requests = 1;
             }
-            if self.leased(&instance.alias) {
+            // INSTALL-BUSY (HR4): a device another instance's run holds shows its lease too.
+            if self.leased(&instance.alias) || self.device_held(&instance.alias) {
                 instance.lease_active = true;
             }
         }
@@ -1787,10 +1812,33 @@ impl RuntimeLink for FakeRuntime {
         alias: &str,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<Resumed, Outcome> {
-        if !self.running.get() || self.owner.borrow().epoch != owner_epoch {
-            return Err(refused());
+    ) -> Result<Resumed, ResumeFailed> {
+        // INSTALL-BUSY: no Runtime answers a stopped one, nor a resume whose receipt was lost.
+        if !self.running.get() {
+            return Err(ResumeFailed::Unanswered(refused()));
         }
+        let mut unanswered = self.unanswered_resume.borrow_mut();
+        if let Some(index) = unanswered.iter().position(|known| known == alias) {
+            unanswered.remove(index);
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} unanswered"));
+            return Err(ResumeFailed::Unanswered(refused()));
+        }
+        drop(unanswered);
+        if self.owner.borrow().epoch != owner_epoch {
+            return Err(ResumeFailed::Refused(refused()));
+        }
+        // INSTALL-BUSY: another refusal of an answering Runtime.
+        let mut refuse = self.refuse_resume.borrow_mut();
+        if let Some(index) = refuse.iter().position(|known| known == alias) {
+            refuse.remove(index);
+            self.calls
+                .borrow_mut()
+                .push(format!("resume {alias} mismatched"));
+            return Err(ResumeFailed::Refused(revision_mismatch()));
+        }
+        drop(refuse);
         // C3: a run takes the instance's lease at the first resume asked of it; while a lease is
         // held the reconnect's turn does not come within the Runtime's wait.
         if let Some(lease_ms) = self.leased_at_resume.borrow_mut().remove(alias) {
@@ -1798,8 +1846,8 @@ impl RuntimeLink for FakeRuntime {
                 .borrow_mut()
                 .insert(alias.to_owned(), self.clock.get() + lease_ms);
         }
-        // C3 fix round 1: likewise another instance's run on the device the instance shares, which
-        // its own status does not show.
+        // C3 fix round 1: likewise another instance's run on the device the instance shares
+        // (INSTALL-BUSY, HR4: which its status shows from then on, as the lease of the device).
         if let Some(held_ms) = self.device_held_at_resume.borrow_mut().remove(alias) {
             self.device_held_until
                 .borrow_mut()
@@ -1822,16 +1870,16 @@ impl RuntimeLink for FakeRuntime {
             if self.gone_after_refused.get() == Some(refusals) {
                 self.running.set(false);
             }
-            return Err(lease_queue_expired());
+            return Err(ResumeFailed::Refused(lease_queue_expired()));
         }
         self.calls.borrow_mut().push(format!("resume {alias}"));
         let mut instances = self.instances.borrow_mut();
         let instance = instances
             .iter_mut()
             .find(|instance| instance.alias == alias)
-            .ok_or_else(refused)?;
+            .ok_or_else(|| ResumeFailed::Refused(refused()))?;
         if instance.pause.as_ref().map(|pause| pause.revision) != Some(revision) {
-            return Err(refused());
+            return Err(ResumeFailed::Refused(refused()));
         }
         // Workflow #453 S3: the release of an entry the start left unapplied: the old pause lifted
         // and `instance.added` set at the next revision, which the answer carries.
@@ -1876,14 +1924,17 @@ impl RuntimeLink for FakeRuntime {
         _state_root: &Path,
         owner_epoch: &str,
         revision: u64,
-    ) -> Result<(), Outcome> {
-        if !self.running.get() || self.owner.borrow().epoch != owner_epoch {
-            return Err(refused());
+    ) -> Result<(), ResumeFailed> {
+        if !self.running.get() {
+            return Err(ResumeFailed::Unanswered(refused()));
+        }
+        if self.owner.borrow().epoch != owner_epoch {
+            return Err(ResumeFailed::Refused(refused()));
         }
         self.calls.borrow_mut().push("global resume".to_owned());
         let mut global = self.global_pause.borrow_mut();
         if global.as_ref().map(|pause| pause.revision) != Some(revision) {
-            return Err(refused());
+            return Err(ResumeFailed::Refused(refused()));
         }
         *global = None;
         Ok(())
