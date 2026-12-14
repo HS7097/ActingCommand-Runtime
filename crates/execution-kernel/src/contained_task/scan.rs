@@ -79,10 +79,19 @@
 //! only in the part of the base the map moves within the position tolerance of the tracking area
 //! (its boxes cut to it, never to the tracking area, and nothing cut for a brake; a drag with a box
 //! that keeps nothing there is refused before the scan sends anything).
+//!
+//! REDRAG-FAR: a forward drag made right after a forward viewport that repeated the one before it
+//! (its press may have fallen on a strip of the list that takes no finger) is marked so, and the
+//! source presses it in the part of its `from` box away from where the forward drag before it
+//! pressed (`online::far_part`). Two such viewports in a row still end the scan as before.
 
 mod admission;
 mod online;
 mod select;
+// REDRAG-FAR: the press of the forward drag after a forward viewport that did not move.
+#[cfg(test)]
+#[path = "gate_redrag_far.rs"]
+mod gate_redrag_far;
 
 pub use admission::{ScanOverlapGeometry, ScanOverlapWindow, overlap_window};
 pub(super) use online::RuntimeScanSource;
@@ -562,11 +571,15 @@ fn cut_to(rect: ClickRect, part: ScanDrawPart) -> Option<ClickRect> {
 }
 
 /// One move of the attempt; `index` counts the moves of the attempt and varies the action seed.
+/// REDRAG-FAR: `after_repeat` marks a forward drag (`Advance`, never a page flip's tap) made right
+/// after a forward viewport that repeated the one before it, the list not having moved; the source
+/// presses it away from the press of the forward drag it sent before. Every other move is unmarked.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ScanDrag {
     pub(super) motion: ScanDragMotion,
     pub(super) input: ScanInput,
     pub(super) index: u32,
+    pub(super) after_repeat: bool,
 }
 
 /// The moves, steps and page-order evidence a session takes from its declaration, resolved once
@@ -2904,10 +2917,17 @@ impl<'a> ScanSession<'a> {
         };
         let index = self.drags;
         self.drags = self.drags.saturating_add(1);
+        // REDRAG-FAR: a forward drag made right after a forward viewport that repeated the one
+        // before it; a corrective, a rewind, a return, a seek's flip, a drag within a sought page
+        // and a page flip's tap stay unmarked.
+        let after_repeat = motion == ScanDragMotion::Advance
+            && self.forward_repeats >= 1
+            && !matches!(input, ScanInput::Tap { .. });
         source.drag(ScanDrag {
             motion,
             input,
             index,
+            after_repeat,
         })
     }
 

@@ -16,7 +16,10 @@
 //! SEEK: a select step's session pins the page its scan seeks from the same facts it evaluates
 //! with, which then hold the variable's rows too; a replayed seek takes its flips, either way, from
 //! the sequence's next frames, as an advance does, and (`package` revision 42) its drags within the
-//! sought page, either way, too.
+//! sought page, either way, too. REDRAG-FAR: a forward drag the session marks as made right after a
+//! forward viewport that repeated the one before it is sampled with its press in the part of its
+//! `from` rectangle away from the press of the forward drag sent before it ([`far_part`]), and its
+//! effect intent names that part; a replay draws it so too.
 
 use super::select::not_a_member;
 use super::{
@@ -28,7 +31,7 @@ use crate::contained_task::RunTables;
 use crate::contained_task::list_reading::{ListReadingDryRun, not_a_list_reading};
 use crate::contained_task::selection::{check_policy_override, on_empty_mode_refusal};
 use crate::contained_task::{
-    ContainedTaskBoundaryTiming, ContainedTaskError, ContainedTaskGuardOutcome,
+    ClickRect, ContainedTaskBoundaryTiming, ContainedTaskError, ContainedTaskGuardOutcome,
     ContainedTaskRunError, ContainedTaskRuntime, ContainedTaskTimingContext, ContainedTaskTrace,
     PageObservation, PointDraw, PreparedContainedTask, TaskOperation, budget_observation_now,
     drawn_tap, pace_pause, runtime_touch_choice, sample_geometry_matches,
@@ -53,11 +56,110 @@ const SELECT_INVALID: ExecutionKernelCode = ExecutionKernelCode::ContainedTaskSe
 
 /// The action seed of one drag of an attempt: the step's seed mixed with the drag's index
 /// (SplitMix64), so every drag samples its own points and a replay samples the same ones.
-fn drag_seed(seed: u64, index: u32) -> u64 {
+pub(super) fn drag_seed(seed: u64, index: u32) -> u64 {
     let mut value = seed ^ (u64::from(index) + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     value ^ (value >> 31)
+}
+
+/// REDRAG-FAR (`contracts/selection-graph.md`, "Declaration", `advance`): the part of the press box
+/// `from` that a forward drag made right after a forward viewport that repeated the one before it
+/// presses in, given `previous`, the press of the forward drag sent before it: along each axis
+/// apart, the run of `from` that [`far_run`] keeps. It lies in `from`, its width and height are at
+/// least 1 px wherever `from`'s are, and along each axis at least 3 px long every pixel of it lies
+/// at least a third of that length (rounded up) from `previous`.
+pub(super) fn far_part(from: ClickRect, previous: (i32, i32)) -> ClickRect {
+    let (x, width) = far_run(from.x, from.width, previous.0);
+    let (y, height) = far_run(from.y, from.height, previous.1);
+    ClickRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// REDRAG-FAR: along one axis, the run of the `length` pixels from `start` that [`far_part`] keeps,
+/// away from the previous press at `previous`, as `(start, length)`. A box shorter than 3 px keeps
+/// its whole length. Otherwise, with `q = ⌈length / 3⌉`, the box's pixels at least `q` from
+/// `previous` form two runs, those at or before `previous − q` and those at or after
+/// `previous + q`, either of them possibly empty; the longer is kept, the one of the lower
+/// coordinates when they are as long. A previous press inside the box always leaves one of at least
+/// 1 px; should both be empty, the whole length is kept.
+pub(super) fn far_run(start: i32, length: i32, previous: i32) -> (i32, i32) {
+    if length < 3 {
+        return (start, length);
+    }
+    let first = i64::from(start);
+    let last = first + i64::from(length) - 1;
+    let reach = i64::from(length.unsigned_abs().div_ceil(3));
+    let press = i64::from(previous);
+    // At or before `previous − q`, and at or after `previous + q`, each within the box.
+    let low = (last.min(press - reach) - first + 1).max(0);
+    let high_start = first.max(press + reach);
+    let high = (last - high_start + 1).max(0);
+    let (run_start, run_length) = if low > 0 && low >= high {
+        (first, low)
+    } else if high > 0 {
+        (high_start, high)
+    } else {
+        return (start, length);
+    };
+    match (i32::try_from(run_start), i32::try_from(run_length)) {
+        (Ok(run_start), Ok(run_length)) => (run_start, run_length),
+        _ => (start, length),
+    }
+}
+
+/// REDRAG-FAR: the input `drag` is drawn as. A forward drag made right after a forward viewport that
+/// repeated the one before it (`ScanDrag::after_repeat`) presses in [`far_part`] of its `from` box
+/// away from `previous`, the press of the forward drag the source sent before it; its `to` box, its
+/// duration, pause and brake are as declared. Every other move is drawn as declared, and so is that
+/// drag when the source sent no forward drag before it.
+pub(super) fn drawn_input(drag: &ScanDrag, previous: Option<(i32, i32)>) -> ScanInput {
+    let Some(previous) = previous.filter(|_| drag.after_repeat) else {
+        return drag.input;
+    };
+    match drag.input {
+        ScanInput::Drag {
+            from,
+            to,
+            duration_ms,
+        } => ScanInput::Drag {
+            from: far_part(from, previous),
+            to,
+            duration_ms,
+        },
+        ScanInput::HeldDrag {
+            from,
+            to,
+            duration_ms,
+            pause_ms,
+            brake,
+        } => ScanInput::HeldDrag {
+            from: far_part(from, previous),
+            to,
+            duration_ms,
+            pause_ms,
+            brake,
+        },
+        ScanInput::Tap { .. } => drag.input,
+    }
+}
+
+/// REDRAG-FAR: the press of `action` when `drag` is a forward drag (`Advance` drawn as a drag),
+/// which the forward drag after a forward viewport that repeated the one before it presses away
+/// from; `None` for every other move.
+pub(super) fn forward_press_of(drag: &ScanDrag, action: &InputAction) -> Option<(i32, i32)> {
+    if drag.motion != ScanDragMotion::Advance {
+        return None;
+    }
+    match action {
+        InputAction::Swipe { x1, y1, .. }
+        | InputAction::SingleTouchDragWithPauseAndBrakeV1 { x1, y1, .. } => Some((*x1, *y1)),
+        _ => None,
+    }
 }
 
 /// A select step's runtime as a scan source. `replay` marks a saved frame sequence: it holds
@@ -99,6 +201,9 @@ pub(in crate::contained_task) struct RuntimeScanSource<'s, R: ContainedTaskRunti
     /// name, its mark and the mapping's reading of each sample (`CandidateLayout::name_readings`);
     /// a run keeps none.
     keep_names: bool,
+    /// REDRAG-FAR: the press of the latest forward drag (`Advance`) whose input was sent, which the
+    /// forward drag after a forward viewport that repeated the one before it presses away from.
+    forward_press: Option<(i32, i32)>,
 }
 
 impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
@@ -165,6 +270,7 @@ impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
             end_captured_at: None,
             pass_over: false,
             keep_names: false,
+            forward_press: None,
         }
     }
 
@@ -477,7 +583,9 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                 .action_seed
                 .map(|seed| drag_seed(seed, drag.index)),
         );
-        let (action, sampling) = match drag.input {
+        // REDRAG-FAR: a forward drag after a forward viewport that did not move presses away from
+        // the forward drag before it; its sampling evidence names the part it pressed in.
+        let (action, sampling) = match drawn_input(&drag, self.forward_press) {
             ScanInput::Drag {
                 from,
                 to,
@@ -523,6 +631,7 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                 drawn_tap::<R::Error>(rect, draw, &mut runtime_touch_choice(&mut *self.runtime))?
             }
         };
+        let press = forward_press_of(&drag, &action);
         let guard = self.guard.clone().ok_or_else(|| {
             ContainedTaskError::with_detail(
                 SELECT_INVALID.code(),
@@ -549,7 +658,12 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
             .map_err(ContainedTaskRunError::Boundary)?;
         self.runtime
             .input(action, input_context)
-            .map_err(ContainedTaskRunError::operation::<R>)
+            .map_err(ContainedTaskRunError::operation::<R>)?;
+        // REDRAG-FAR: the press of a forward drag, kept once its input was sent.
+        if press.is_some() {
+            self.forward_press = press;
+        }
+        Ok(())
     }
 
     fn page_checks(

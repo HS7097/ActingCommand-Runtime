@@ -756,7 +756,12 @@ Runtime supplies no default. The numbers below are neutral examples, not values:
   not the finger's displacement); a corrective move is `advance` reversed. `reposition` is the
   longer move, with `max_content_step_px`, used reversed to rewind and in either direction to
   return. A drag is sampled between random points of its `from` and `to` rectangles; the
-  further forms of both moves are SEL-L3b's (register §1.58, L3B-3).
+  further forms of both moves are SEL-L3b's (register §1.58, L3B-3). REDRAG-FAR: an `advance`
+  drag made right after a forward viewport that did not move is pressed instead in the part of its
+  `from` rectangle that lies, along each axis of at least 3 px, at least a third of the
+  rectangle's length (rounded up) from where the `advance` before it pressed (of the two sides of
+  that press, the one keeping more pixels, the lower on a tie); its effect intent names that part
+  as the sampling region of the press, and its `to` rectangle is as declared.
 - `settle` paces the fresh frames after a move; `track` says where instances are tracked
   (`area`, `edge_margin_px`), how they are told apart (`signature`, compared within
   `signature_max_distance_milli`), how far positions may differ and still be one
@@ -1152,7 +1157,12 @@ decides, returns to the chosen member and confirms it. One attempt runs:
    stop holds (`early_stopped`). Two consecutive forward viewports that repeat the one before them
    (the list stopped moving) fail the scan at the stage `select_scan_end`: with `end` declared
    `selection_scan_end_unconfirmed`, without it `selection_scan_early_stop_unreached` (below, "A
-   scan without an end"). Workflow #503 LIST-C: an `end` that writes `require_stationary` is
+   scan without an end"). REDRAG-FAR: the `advance` after the first of them is pressed in the
+   part of its `from` rectangle at least a third of the rectangle's length, along each axis, from
+   where the `advance` the list did not follow pressed (section Declaration, `advance`), so that a
+   press on a strip of the list that takes no finger is not repeated; where the list does not
+   move then either, the scan fails as before.
+   Workflow #503 LIST-C: an `end` that writes `require_stationary` is
    passed only on the second of those two viewports, when its end check passes there; a pass
    anywhere else ends nothing (below, "An end that must also be stationary").
 3. **Decide.** A position that was tracked but never readable fails
