@@ -150,8 +150,8 @@ pub use execution::{
     InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
 };
 pub use external_runners::{
-    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, RunnerFile, RunnerRefusal,
-    VerifiedRunner,
+    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerFile,
+    RunnerProbe, RunnerRefusal, VerifiedRunner,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};

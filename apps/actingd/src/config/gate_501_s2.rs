@@ -9,14 +9,17 @@
 // path; a digest left out is no mistake and only the file is checked (the owner's direction of
 // 12-14); an empty section and no section assemble as before; the host's recheck hands back what
 // a start takes and, once a file was replaced, refuses naming that file; check-config passes a
-// configuration with the section. Every program and file is one the test writes into its own
-// temporary folder, and nothing is started. The identifiers and contents are made up; the
-// instance is a fixture (no device).
+// configuration with the section. A runner's optional `probe` (`level` `events`, `max_events`
+// 10000 and `max_bytes` 1073741824 when left out) is refused member by member as the runner is,
+// and the recheck hands back the values in effect. Every program and file is one the test writes
+// into its own temporary folder, and nothing is started. The identifiers and contents are made
+// up; the instance is a fixture (no device).
 
 use super::*;
 use actingcommand_contract::{ConfigParameterSource, FactScalar, IdentifierIssuer};
 use actingcommand_runtime_config::{
-    ConfigCode, DeviceAccess, EXTERNAL_RUNNERS, EffectiveConfig, ExternalRunners,
+    ConfigCode, DeviceAccess, EXTERNAL_RUNNERS, EffectiveConfig, ExternalRunners, ProbeLevel,
+    RunnerProbe,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -416,5 +419,186 @@ fn s2_check_config_passes_a_configuration_with_the_section() {
             .iter()
             .any(|parameter| parameter["key"] == EXTERNAL_RUNNERS),
         "{report}"
+    );
+}
+
+/// The probe the section in effect gives [`RUNNER`] once a start assembled it with this `probe`
+/// member, or with none.
+fn probe_in_effect(root: &TempDir, probe: Option<Value>) -> RunnerProbe {
+    let mut runner = entry(root);
+    if let Some(probe) = probe {
+        runner["probe"] = probe;
+    }
+    let assembly = assemble(root, instance_id(), Some(section(runner)))
+        .unwrap_or_else(|(code, _)| panic!("the section assembles: {code:?}"));
+    EffectiveConfig::from_manifest(&assembly.manifest)
+        .and_then(|effective| effective.external_runners())
+        .expect("the section in effect")
+        .get(RUNNER)
+        .expect("the runner")
+        .probe
+}
+
+/// A runner of [`entry`] with this `probe` member.
+fn with_probe(root: &TempDir, probe: Value) -> Value {
+    let mut runner = entry(root);
+    runner["probe"] = probe;
+    section(runner)
+}
+
+// No `probe`, and an empty one: `events`, 10000 events and 1073741824 bytes a step.
+#[test]
+fn s2_a_runner_without_probe_takes_its_three_defaults() {
+    let root = TempDir::new().expect("tempdir");
+    let defaults = RunnerProbe {
+        level: ProbeLevel::Events,
+        max_events: 10_000,
+        max_bytes: 1_073_741_824,
+    };
+    assert_eq!(probe_in_effect(&root, None), defaults, "no probe");
+    assert_eq!(
+        probe_in_effect(&root, Some(json!({}))),
+        defaults,
+        "an empty probe"
+    );
+}
+
+// Each member written alone; the other two keep their defaults.
+#[test]
+fn s2_a_probe_naming_one_member_keeps_the_other_two_defaults() {
+    let root = TempDir::new().expect("tempdir");
+    assert_eq!(
+        probe_in_effect(&root, Some(json!({"level": "frames"}))),
+        RunnerProbe {
+            level: ProbeLevel::Frames,
+            max_events: 10_000,
+            max_bytes: 1_073_741_824,
+        }
+    );
+    assert_eq!(
+        probe_in_effect(&root, Some(json!({"max_events": 500}))),
+        RunnerProbe {
+            level: ProbeLevel::Events,
+            max_events: 500,
+            max_bytes: 1_073_741_824,
+        }
+    );
+    assert_eq!(
+        probe_in_effect(&root, Some(json!({"max_bytes": 2_097_152}))),
+        RunnerProbe {
+            level: ProbeLevel::Events,
+            max_events: 10_000,
+            max_bytes: 2_097_152,
+        }
+    );
+}
+
+// All three written, at their bounds: each is taken as written.
+#[test]
+fn s2_a_probe_naming_all_three_members_takes_them() {
+    let root = TempDir::new().expect("tempdir");
+    assert_eq!(
+        probe_in_effect(
+            &root,
+            Some(json!({"level": "off", "max_events": 1, "max_bytes": 8_589_934_592_u64})),
+        ),
+        RunnerProbe {
+            level: ProbeLevel::Off,
+            max_events: 1,
+            max_bytes: 8_589_934_592,
+        }
+    );
+    assert_eq!(
+        probe_in_effect(
+            &root,
+            Some(json!({"level": "events", "max_events": 1_000_000, "max_bytes": 1_048_576})),
+        ),
+        RunnerProbe {
+            level: ProbeLevel::Events,
+            max_events: 1_000_000,
+            max_bytes: 1_048_576,
+        }
+    );
+}
+
+// A member `probe` does not take, alone or beside one it takes.
+#[test]
+fn s2_a_member_the_probe_does_not_take_is_member_unknown() {
+    let root = TempDir::new().expect("tempdir");
+    for probe in [
+        json!({"max_frames": 10}),
+        json!({"level": "events", "max_images": 1}),
+    ] {
+        refused_as(&root, &with_probe(&root, probe), "member_unknown");
+    }
+}
+
+// A level outside `off`, `events` and `frames`: another word, one in capitals, none.
+#[test]
+fn s2_a_probe_level_outside_its_words_is_probe_level_unknown() {
+    let root = TempDir::new().expect("tempdir");
+    for word in ["all", "Frames", ""] {
+        refused_as(
+            &root,
+            &with_probe(&root, json!({"level": word})),
+            "probe_level_unknown",
+        );
+    }
+}
+
+// `max_events` 0 or past a million, `max_bytes` below 1 MiB or past 8 GiB, each with its range.
+#[test]
+fn s2_a_probe_bound_outside_its_range_is_out_of_range() {
+    let root = TempDir::new().expect("tempdir");
+    for (member, number, min, max) in [
+        ("max_events", 0_u64, 1_u64, 1_000_000_u64),
+        ("max_events", 1_000_001, 1, 1_000_000),
+        ("max_bytes", 1_048_575, 1_048_576, 8_589_934_592),
+        ("max_bytes", 8_589_934_593, 1_048_576, 8_589_934_592),
+    ] {
+        let outcome = refused_as(
+            &root,
+            &with_probe(&root, json!({ member: number })),
+            "out_of_range",
+        );
+        assert_eq!(outcome.value("range_min"), Some(&json!(min)), "{member}");
+        assert_eq!(outcome.value("range_max"), Some(&json!(max)), "{member}");
+    }
+}
+
+// The host's recheck hands back the probe in effect: the values a runner writes, and the defaults
+// for a runner of the same section that writes none.
+#[test]
+fn s2_the_recheck_hands_back_the_probe_in_effect() {
+    let root = TempDir::new().expect("tempdir");
+    let mut written = entry(&root);
+    written["probe"] = json!({"level": "frames", "max_events": 500, "max_bytes": 2_097_152});
+    let two_runners = json!({ RUNNER: written, "neutral_plain": entry(&root) });
+    let assembly = assemble(&root, instance_id(), Some(two_runners))
+        .unwrap_or_else(|(code, _)| panic!("the section assembles: {code:?}"));
+    let runners = EffectiveConfig::from_manifest(&assembly.manifest)
+        .and_then(|effective| effective.external_runners())
+        .expect("the section in effect");
+
+    let verified = runners.recheck(RUNNER).expect("every file matches");
+    assert_eq!(
+        verified.probe(),
+        RunnerProbe {
+            level: ProbeLevel::Frames,
+            max_events: 500,
+            max_bytes: 2_097_152,
+        }
+    );
+    drop(verified);
+    let plain = runners
+        .recheck("neutral_plain")
+        .expect("every file matches");
+    assert_eq!(
+        plain.probe(),
+        RunnerProbe {
+            level: ProbeLevel::Events,
+            max_events: 10_000,
+            max_bytes: 1_073_741_824,
+        }
     );
 }

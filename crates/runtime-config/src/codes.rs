@@ -139,8 +139,10 @@ actingcommand_contract::outcome_vocabulary! {
         Sha256Invalid => "sha256_invalid",
         /// An external runner's `device_access` that is not a word the section takes (`lent`).
         DeviceAccessUnknown => "device_access_unknown",
-        /// A member an external runner, or an entry of its `files`, does not take (`work_dir`
-        /// among them: the Runtime fixes the working directory).
+        /// A member an external runner, an entry of its `files` or its `probe` does not take
+        /// (`work_dir` among them: the Runtime fixes the working directory).
         MemberUnknown => "member_unknown",
+        /// An external runner's `probe.level` that is not `off`, `events` or `frames`.
+        ProbeLevelUnknown => "probe_level_unknown",
     }
 }

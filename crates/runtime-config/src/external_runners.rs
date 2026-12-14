@@ -7,11 +7,18 @@
 //!
 //! - **The key.** One top-level key, [`EXTERNAL_RUNNERS`]: an object of runner identifiers (1 to
 //!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{program, sha256?, files?,
-//!   args?, max_ms, device_access}`, an entry of `files` `{path, sha256?}`. No default: the
+//!   args?, max_ms, device_access, probe?}`, an entry of `files` `{path, sha256?}`. No default: the
 //!   defaults file holds no runner, and a file that does not name the key renders no row and has
 //!   none. Not settable, as `store_foreground`: only a person widens the list, in the
 //!   configuration file, and the Runtime takes it at its next start, so no instruction can add a
 //!   program. No member names a working directory; the Runtime fixes it.
+//! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
+//!   host keeps of what the program reports during one external step and the most one step keeps:
+//!   `level` `off`, `events` or `frames` (the events and the images), by default `events`;
+//!   `max_events` 1 to 1000000, by default 10000; `max_bytes` (events and images together)
+//!   1048576 to 8589934592, by default 1073741824. A member left out takes its default, a runner
+//!   without `probe` all three; the defaults are the section's schema, not rows of the defaults
+//!   file.
 //! - **Digests are optional** (the owner's direction of 12-14: a digest never holds up an update
 //!   of a program or of its resources). One left out is no mistake: that file is only checked to
 //!   be there. One written is checked at every check.
@@ -20,8 +27,11 @@
 //!   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
 //!   `required_missing`; a member the entry does not take `member_unknown`; a path that is not
 //!   absolute `path_not_absolute`; a digest written that is not 64 lowercase hexadecimal digits
-//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`] `out_of_range`; a `device_access`
-//!   other than `lent` `device_access_unknown`.
+//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`], or `probe.max_events` or
+//!   `probe.max_bytes` outside its bounds, `out_of_range` (with the range); a `device_access` other
+//!   than `lent` `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+//!   `probe_level_unknown`. A member `probe` does not take is `member_unknown`, as one a runner
+//!   or a file does not take.
 //! - **The files.** [`ExternalRunners::verify`] (actingd's assembly: a start and check-config)
 //!   and [`ExternalRunners::recheck`] (the host, before each start of a program) open the program
 //!   and each file for reading, on Windows sharing them for reading only, and compare the SHA-256
@@ -30,9 +40,9 @@
 //!   naming the runner and the file by its place (`external_runner_file`: 0 the program, n the
 //!   n-th entry of `files`), never by its path; an identifier the section does not have is
 //!   `external_runner_unknown`. The recheck hands back the program, its fixed leading arguments,
-//!   the longest a run may take, the device access and whether the program's digest was checked,
-//!   with every file still open, so that none can be written, renamed or deleted until the caller
-//!   drops it (once the program has started).
+//!   the longest a run may take, the device access, the probe in effect and whether the program's
+//!   digest was checked, with every file still open, so that none can be written, renamed or
+//!   deleted until the caller drops it (once the program has started).
 //!
 //! This module starts no process; nothing calls the recheck yet.
 
@@ -67,15 +77,37 @@ const FILES: &str = "files";
 const ARGS: &str = "args";
 const MAX_MS: &str = "max_ms";
 const DEVICE_ACCESS: &str = "device_access";
-const RUNNER_MEMBERS: [&str; 6] = [PROGRAM, SHA256, FILES, ARGS, MAX_MS, DEVICE_ACCESS];
+const PROBE: &str = "probe";
+const RUNNER_MEMBERS: [&str; 7] = [PROGRAM, SHA256, FILES, ARGS, MAX_MS, DEVICE_ACCESS, PROBE];
 /// The members of one entry of `files`.
 const PATH: &str = "path";
 const FILE_MEMBERS: [&str; 2] = [PATH, SHA256];
+/// The members of a runner's `probe`, each optional.
+const LEVEL: &str = "level";
+const MAX_EVENTS: &str = "max_events";
+const MAX_BYTES: &str = "max_bytes";
+const PROBE_MEMBERS: [&str; 3] = [LEVEL, MAX_EVENTS, MAX_BYTES];
 
 /// `max_ms`'s range, as a refusal reports it.
 const MAX_MS_RANGE: KeyRange = KeyRange::Integer {
     min: 1,
     max: MAX_RUN_MS as i64,
+};
+
+/// `probe.level` when the runner leaves it out. Schema.
+const DEFAULT_PROBE_LEVEL: ProbeLevel = ProbeLevel::Events;
+/// `probe.max_events`: one to a million events a step, by default ten thousand. Schema.
+const PROBE_MAX_EVENTS: BoundedMember = BoundedMember {
+    min: 1,
+    max: 1_000_000,
+    default: 10_000,
+};
+/// `probe.max_bytes`: 1 MiB to 8 GiB a step, events and images together, by default 1 GiB.
+/// Schema.
+const PROBE_MAX_BYTES: BoundedMember = BoundedMember {
+    min: 1 << 20,
+    max: 8 << 30,
+    default: 1 << 30,
 };
 
 /// How many bytes of a file one read takes while its digest is computed.
@@ -125,6 +157,91 @@ impl DeviceAccess {
     }
 }
 
+/// What the host keeps of what an external runner reports during one external step
+/// (`probe.level`). The list is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeLevel {
+    /// `off`: nothing.
+    Off,
+    /// `events`: its events, not its images; the default.
+    Events,
+    /// `frames`: its events and its images.
+    Frames,
+}
+
+impl ProbeLevel {
+    /// Every word `probe.level` takes, in declaration order.
+    pub const ALL: &'static [Self] = &[Self::Off, Self::Events, Self::Frames];
+
+    /// The word as the configuration file writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Events => "events",
+            Self::Frames => "frames",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|level| level.as_str() == word)
+    }
+}
+
+/// A runner's `probe` in effect: what the host keeps of what the program reports during one
+/// external step, and the most one step keeps. A member the section leaves out takes its default,
+/// a runner without `probe` all three ([`RunnerProbe::default`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunnerProbe {
+    pub level: ProbeLevel,
+    /// The most events one step keeps.
+    pub max_events: u64,
+    /// The most bytes one step keeps, events and images together.
+    pub max_bytes: u64,
+}
+
+impl Default for RunnerProbe {
+    /// `events`, 10000 events and 1073741824 bytes a step.
+    fn default() -> Self {
+        Self {
+            level: DEFAULT_PROBE_LEVEL,
+            max_events: PROBE_MAX_EVENTS.default,
+            max_bytes: PROBE_MAX_BYTES.default,
+        }
+    }
+}
+
+/// An optional integer member of `probe`: its bounds and the value it takes when left out.
+struct BoundedMember {
+    min: u64,
+    max: u64,
+    default: u64,
+}
+
+impl BoundedMember {
+    /// The member's value: the default when left out; another JSON type `wrong_type`; outside
+    /// the bounds `out_of_range`, with them.
+    fn read(&self, value: Option<&Value>) -> Result<u64, ConfigFailure> {
+        let Some(value) = value else {
+            return Ok(self.default);
+        };
+        if !value.is_i64() && !value.is_u64() {
+            return Err(invalid(ConfigValueProblem::WrongType));
+        }
+        value
+            .as_u64()
+            .filter(|number| (self.min..=self.max).contains(number))
+            .ok_or_else(|| {
+                invalid(ConfigValueProblem::OutOfRange).with_range(KeyRange::Integer {
+                    min: self.min as i64,
+                    max: self.max as i64,
+                })
+            })
+    }
+}
+
 /// A file the section names: its absolute path and, when written, its SHA-256 in lowercase
 /// hexadecimal; a file without one is only checked to be there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +264,8 @@ pub struct ExternalRunner {
     /// The longest one run may take on this machine, in milliseconds.
     pub max_ms: u64,
     pub device_access: DeviceAccess,
+    /// What the host keeps of what the program reports during one step.
+    pub probe: RunnerProbe,
 }
 
 /// The `external_runners` section in effect, its runners in identifier order; empty for a
@@ -166,6 +285,7 @@ pub struct VerifiedRunner {
     args: Vec<String>,
     max_ms: u64,
     device_access: DeviceAccess,
+    probe: RunnerProbe,
     program_sha256_checked: bool,
     _held: Vec<File>,
 }
@@ -192,6 +312,12 @@ impl VerifiedRunner {
 
     pub const fn device_access(&self) -> DeviceAccess {
         self.device_access
+    }
+
+    /// The runner's probe in effect: its level and the most one step keeps, each member the
+    /// section leaves out at its default.
+    pub const fn probe(&self) -> RunnerProbe {
+        self.probe
     }
 
     /// Whether this recheck compared the program's SHA-256: `true` when the section writes one
@@ -375,6 +501,24 @@ fn max_ms(value: &Value) -> Result<u64, ConfigFailure> {
         .ok_or_else(|| invalid(ConfigValueProblem::OutOfRange).with_range(MAX_MS_RANGE))
 }
 
+/// A runner's `probe` (module doc, "The probe"): every default when it is left out.
+fn probe(value: Option<&Value>) -> Result<RunnerProbe, ConfigFailure> {
+    let Some(value) = value else {
+        return Ok(RunnerProbe::default());
+    };
+    let members = object(value, &PROBE_MEMBERS)?;
+    let level = match members.get(LEVEL) {
+        None => DEFAULT_PROBE_LEVEL,
+        Some(word) => ProbeLevel::parse(text(word)?)
+            .ok_or_else(|| invalid(ConfigValueProblem::ProbeLevelUnknown))?,
+    };
+    Ok(RunnerProbe {
+        level,
+        max_events: PROBE_MAX_EVENTS.read(members.get(MAX_EVENTS))?,
+        max_bytes: PROBE_MAX_BYTES.read(members.get(MAX_BYTES))?,
+    })
+}
+
 fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure> {
     if !runner_id_valid(id) {
         return Err(invalid(ConfigValueProblem::RunnerIdInvalid));
@@ -392,6 +536,7 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
     let max_ms = max_ms(required(members, MAX_MS)?)?;
     let device_access = DeviceAccess::parse(text(required(members, DEVICE_ACCESS)?)?)
         .ok_or_else(|| invalid(ConfigValueProblem::DeviceAccessUnknown))?;
+    let probe = probe(members.get(PROBE))?;
     Ok(ExternalRunner {
         id: id.to_owned(),
         program,
@@ -399,6 +544,7 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
         args,
         max_ms,
         device_access,
+        probe,
     })
 }
 
@@ -516,10 +662,10 @@ impl ExternalRunners {
     }
 
     /// The host's check before each start of the program of the runner named `id`: its program
-    /// and files read again as [`Self::verify`] reads them, and on a match what a start takes and
-    /// whether the program's digest was compared, the files still open (`VerifiedRunner`). An
-    /// identifier the section does not have is `external_runner_unknown`; a file that does not
-    /// match `external_runner_hash_mismatch`.
+    /// and files read again as [`Self::verify`] reads them, and on a match what a start takes, the
+    /// probe in effect and whether the program's digest was compared, the files still open
+    /// (`VerifiedRunner`). An identifier the section does not have is `external_runner_unknown`;
+    /// a file that does not match `external_runner_hash_mismatch`.
     pub fn recheck(&self, id: &str) -> Result<VerifiedRunner, RunnerRefusal> {
         let runner = self.get(id).ok_or_else(|| RunnerRefusal::unknown(id))?;
         let held = runner.open_files()?;
@@ -529,6 +675,7 @@ impl ExternalRunners {
             args: runner.args.clone(),
             max_ms: runner.max_ms,
             device_access: runner.device_access,
+            probe: runner.probe,
             program_sha256_checked: runner.program.sha256.is_some(),
             _held: held,
         })

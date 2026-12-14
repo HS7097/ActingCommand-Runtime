@@ -128,7 +128,9 @@ Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on e
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
 `external_runners` (object, default `none`, not settable: read once at assembly; "External
-runners" below), reported in `config.parameters.top_level` only for a file that names it.
+runners" below), reported in `config.parameters.top_level` only for a file that names it; the
+members of a runner, its optional `probe` among them, are no rows of their own, and the defaults
+of those it may leave out are the section's, not the defaults file's.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
 `touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
 `capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
@@ -2702,7 +2704,8 @@ the section yet but a start and check-config (later slices run the programs).
 {"external_runners": {"<runner id>": {
   "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
-  "args": ["<fixed leading argument>"], "max_ms": 600000, "device_access": "lent"}}}
+  "args": ["<fixed leading argument>"], "max_ms": 600000, "device_access": "lent",
+  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
 ```
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
@@ -2721,13 +2724,22 @@ the section yet but a start and check-config (later slices run the programs).
   `lent` only (the Runtime lends the instance's device for the run and the program connects to
   it); a later revision adds another word. No member names a working directory: the Runtime fixes
   it below the state root, one per runner.
+- **The probe.** `probe`, optional, says what the host keeps of what the program reports during
+  one external step and the most one step keeps; each of its three members is optional and takes
+  its default when left out, and a runner without `probe` takes all three: `level` `off`
+  (nothing), `events` (its events) or `frames` (its events and its images), by default `events`;
+  `max_events`, the most events one step keeps, 1 to 1000000, by default 10000; `max_bytes`, the
+  most bytes one step keeps, events and images together, 1048576 to 8589934592, by default
+  1073741824. Like the rest of the section it is not settable.
 - **Refusals**, at a start and in check-config, each `config_value_invalid` naming
   `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
-  `required_missing`; a member a runner or a file does not take (`work_dir` among them)
+  `required_missing`; a member a runner, a file or a `probe` does not take (`work_dir` among them)
   `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
-  `sha256_invalid`; `max_ms` out of its range `out_of_range` (with `range_min`, `range_max`); a
-  `device_access` other than `lent` `device_access_unknown`.
+  `sha256_invalid`; `max_ms`, `probe.max_events` or `probe.max_bytes` out of its range
+  `out_of_range` (with `range_min`, `range_max`); a `device_access` other than `lent`
+  `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+  `probe_level_unknown`.
 - **The files.** A start and check-config then open each runner's program and files, in
   identifier order, for reading (on Windows sharing them for reading only) and compare the
   SHA-256 of each that has one written. A file that is missing (or no regular file), cannot be
@@ -2737,7 +2749,8 @@ the section yet but a start and check-config (later slices run the programs).
   `unreadable` (the operating system's failure its `caused_by`) or `sha256_mismatch`.
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) does the
   same for one runner before each start of its program and, on a match, hands back the program,
-  `args`, `max_ms`, `device_access` and whether the program's digest was compared this time
+  `args`, `max_ms`, `device_access`, the `probe` in effect (each of its three members, written or
+  at its default) and whether the program's digest was compared this time
   (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
   run) with every file still open, so that none can be written, renamed or deleted until the
   caller lets them go once the program has started. A runner the

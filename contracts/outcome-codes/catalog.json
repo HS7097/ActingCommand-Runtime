@@ -9060,7 +9060,10 @@
           "description": "An external runner's device_access that is not a word the section takes: lent, the only one so far (Workflow #501 S2)."
         },
         "member_unknown": {
-          "description": "A member an external runner, or an entry of its files, does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
+          "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
+        },
+        "probe_level_unknown": {
+          "description": "An external runner's probe.level that is not off, events or frames (Workflow #501 S2)."
         }
       }
     },
