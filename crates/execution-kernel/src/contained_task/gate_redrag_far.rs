@@ -924,6 +924,72 @@ fn redrag_far_t4_a_held_drag_after_an_absorbed_one_presses_away_from_it_and_keep
     assert_eq!(timing, (500, 150, 200));
 }
 
+// T5 without frames (the kernel path's press box and end box): the forward drag marked as made
+// right after an absorbed one, the forward drag before it pressed at (30, 65), the centre of the
+// press box (20, 60, 20, 10), is drawn in the part (20, 60, 4, 2) of that box and its declared end
+// box (20, 20, 20, 10). Without an action seed, as the kernel's source draws a run's drags, it is
+// the swipe between their centres, (22, 61) to (30, 25), and names no evidence, nothing having
+// been drawn at random. Unmarked, the same drag is drawn in its declared boxes.
+#[test]
+fn redrag_far_t5_without_a_seed_the_marked_drag_is_drawn_at_its_parts_centre_with_no_evidence() {
+    let from = ClickRect {
+        x: 20,
+        y: 60,
+        width: 20,
+        height: 10,
+    };
+    let to = ClickRect {
+        x: 20,
+        y: 20,
+        width: 20,
+        height: 10,
+    };
+    let declared = ScanInput::Drag {
+        from,
+        to,
+        duration_ms: 300,
+    };
+    let marked = ScanDrag {
+        motion: ScanDragMotion::Advance,
+        input: declared,
+        index: 1,
+        after_repeat: true,
+    };
+    let input = drawn_input(&marked, Some((30, 65)));
+    assert_eq!(
+        input,
+        ScanInput::Drag {
+            from: ClickRect {
+                x: 20,
+                y: 60,
+                width: 4,
+                height: 2,
+            },
+            to,
+            duration_ms: 300,
+        }
+    );
+    let (action, sampling) = drawn_of(input, seeded(PointDraw::uniform(None), marked.index));
+    assert_eq!(
+        action,
+        InputAction::Swipe {
+            x1: 22,
+            y1: 61,
+            x2: 30,
+            y2: 25,
+            duration_ms: 300,
+        }
+    );
+    assert!(sampling.is_none(), "{sampling:?}");
+    let unmarked = ScanDrag {
+        motion: ScanDragMotion::Advance,
+        input: declared,
+        index: 1,
+        after_repeat: false,
+    };
+    assert_eq!(drawn_input(&unmarked, Some((30, 65))), declared);
+}
+
 // The kernel's own source over real frames (SEL-L3's kernel path): a 64 x 96 list holds one column
 // of cards, card k a noise marker (the anchor template, 8 x 6 px) at x 4 and content y 10 + 12 k
 // with a 4 x 4 patch of its own colour to its right (its signature). Pixel (0, 0) is red on the
@@ -1139,9 +1205,12 @@ mod kernel_path {
         }
     }
 
-    // A runtime that hands out frames in order and keeps every trace and input.
+    // A runtime that shows the list as the inputs it took left it, however often it is captured,
+    // and keeps every trace and input: the list at its top with its start mark before any input,
+    // at its top without it after the first (the list absorbed it), and at its top with its end
+    // mark after the second and any later one. A replay sends a forward drag's input as a run
+    // does, so both passes count the same inputs.
     struct Recording {
-        frames: VecDeque<Frame>,
         traces: Vec<ContainedTaskTrace>,
         inputs: Vec<InputAction>,
     }
@@ -1150,14 +1219,12 @@ mod kernel_path {
         type Error = ContainedTaskError;
 
         fn capture(&mut self) -> Result<ObservedFrame, ContainedTaskError> {
-            self.frames
-                .pop_front()
-                .map(ObservedFrame::from)
-                .ok_or_else(|| {
-                    ContainedTaskError::new(
-                        ExecutionKernelCode::SelectionScanReplayFrameMissing.code(),
-                    )
-                })
+            let shown = match self.inputs.len() {
+                0 => list(0, true, false),
+                1 => list(0, false, false),
+                _ => list(0, false, true),
+            };
+            Ok(ObservedFrame::from(shown))
         }
 
         fn input(
@@ -1189,15 +1256,22 @@ mod kernel_path {
             .collect()
     }
 
-    // T5, the draw without a seed, online and replayed alike: the list starts at its top, absorbs
-    // the first forward drag (a frame at 0 px without the end mark) and then shows its end 12 px
-    // on. The first drag runs between its boxes' centres, (30, 65) to (30, 25); the second, made
-    // right after the viewport that did not move, presses at the centre of the part of its press
-    // box away from (30, 65), not at the box's: the part is (20, 60, 4, 2), the 4 px of the box's
-    // 20 at least 7 px left of x 30 and the 2 px of its 10 at least 4 px above y 65, and its centre
-    // (22, 61); it still ends at (30, 25). Each drag is an effect intent of that action, with no
-    // evidence (nothing was drawn), and the input that follows it. No card is readable, so the scan
-    // then fails at `Decide` on an unread position.
+    // T5, the draw without a seed, online and replayed alike, over the runtime above, so neither
+    // pass depends on how many captures a settle takes: the list starts at its top, absorbs the
+    // first forward drag and shows its end mark, still at its top, after the second, as SEL-L3's
+    // kernel path shows it after its one drag. (A list that moved would open a gap between the
+    // readable bands, 8 px long as a card is, which a corrective reverse drag closes: one input
+    // more online, and a move a replay holds no frame for.) The first drag runs between its
+    // boxes' centres, (30, 65) to (30, 25); the second, made right after the viewport that did not
+    // move, presses at the centre of the part of its press box away from (30, 65), not at the
+    // box's: the part is (20, 60, 4, 2), the 4 px of the box's 20 at least 7 px left of x 30 and
+    // the 2 px of its 10 at least 4 px above y 65, and its centre (22, 61); it still ends at
+    // (30, 25). These two are the scan's only inputs, each the effect intent of that action with
+    // no evidence (nothing was drawn) and the input that follows it. The end follows from the
+    // session: the second forward viewport passes the end check, which `EndTest` takes before the
+    // repeats, no band moved, so no corrective follows, and `Decide` finds the first card's
+    // position unread (no card lies in the readable band): `selection_scan_position_unread`, as
+    // SEL-L3's kernel path fails.
     #[test]
     fn redrag_far_t5_without_a_seed_the_drag_after_an_absorbed_one_presses_at_its_parts_centre() {
         let task = scan_task();
@@ -1237,14 +1311,6 @@ mod kernel_path {
         };
         for replay in [false, true] {
             let mut runtime = Recording {
-                frames: VecDeque::from([
-                    list(0, true, false),
-                    list(0, true, false),
-                    list(0, false, false),
-                    list(0, false, false),
-                    list(12, false, true),
-                    list(12, false, true),
-                ]),
                 traces: Vec::new(),
                 inputs: Vec::new(),
             };
@@ -1256,6 +1322,7 @@ mod kernel_path {
                 replay,
             )
             .expect_err("no card is readable");
+            // A task failure, not the runtime's: no pass runs out of frames.
             let error = match error {
                 ContainedTaskRunError::Task(error) => error,
                 other => panic!("replay {replay}: expected a task failure, got {other:?}"),
