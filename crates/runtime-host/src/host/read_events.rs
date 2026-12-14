@@ -456,33 +456,57 @@ impl HostShared {
 
     /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18;
     /// `contracts/emulator-control.md`, "Where the emulator host runs"): one bounded, read-only
-    /// read of where the emulator host program runs, made for this answer alone, on the request's
-    /// own thread (no thread of its own, nothing kept between reads) and stamped with the
-    /// Runtime's clock when it ended. A connection bound to `ui`, or one that came `via` the UI,
-    /// is not read for: a console of `runtime-client` 17 or lower refuses a status that carries
-    /// the member, so it gets every answer as before. `None` there and where the provider has no
-    /// emulator host to read. HOSTDESK-2: beside the read, the `emulator_host` section in effect
-    /// (`next_start`, `background_desktop`) and why the read differs from it (`mismatch`). The
-    /// answer records nothing and holds nothing: a start decision reads for itself.
+    /// read of where the emulator host program runs, made for this answer, on the request's own
+    /// thread (no thread of its own) and stamped with the Runtime's clock when it ended; `None`
+    /// where the provider has no emulator host to read, and on a connection bound to no channel.
+    /// HOSTDESK-2: beside the read, the `emulator_host` section in effect (`next_start`,
+    /// `background_desktop`) and why the read differs from it (`mismatch`). The answer records
+    /// nothing and holds nothing: a start decision reads for itself.
+    ///
+    /// FGBG-1 (`runtime-client` [18, 25]; `emulator_host_move.rs`): the read made for an answer is
+    /// kept as the latest one. A connection bound to `ui`, or one that came `via` the UI, is not
+    /// read for: it is answered the latest read a poll of the emulator watch or another answer
+    /// kept (`None` before the first), in revision 18's shape, which a console of 18 to 24 decodes,
+    /// so never with `pending_move`. Every other bound connection's answer carries `pending_move`
+    /// while the host program runs on another desktop than the setting's.
     fn emulator_host_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
     ) -> Result<Option<actingcommand_contract::EmulatorHostStatus>, RequestFailure> {
-        let answered = channel.is_some_and(|binding| {
-            binding.channel != actingcommand_contract::RuntimeChannel::Ui
-                && binding.via != Some(actingcommand_contract::ChannelVia::Ui)
-        });
-        if !answered {
-            return Ok(None);
-        }
-        let Some(placement) = self.execution()?.read_emulator_host() else {
+        let Some(binding) = channel else {
             return Ok(None);
         };
-        let observed_at_unix_ms = self
-            .clock
-            .sample()
-            .map_err(RequestFailure::poison_without_terminal)?
-            .unix_ms;
+        let console = binding.channel == actingcommand_contract::RuntimeChannel::Ui
+            || binding.via == Some(actingcommand_contract::ChannelVia::Ui);
+        let read = if console {
+            self.kept_emulator_host_read()
+                .map_err(RequestFailure::poison_without_terminal)?
+        } else {
+            let Some(placement) = self.execution()?.read_emulator_host() else {
+                self.keep_emulator_host_read(None)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                return Ok(None);
+            };
+            let observed_at_unix_ms = self
+                .clock
+                .sample()
+                .map_err(RequestFailure::poison_without_terminal)?
+                .unix_ms;
+            let read = super::emulator_host_move::KeptHostRead {
+                placement,
+                observed_at_unix_ms,
+            };
+            self.keep_emulator_host_read(Some(read.clone()))
+                .map_err(RequestFailure::poison_without_terminal)?;
+            Some(read)
+        };
+        let Some(super::emulator_host_move::KeptHostRead {
+            placement,
+            observed_at_unix_ms,
+        }) = read
+        else {
+            return Ok(None);
+        };
         let settings = self
             .emulator_host_settings()
             .map_err(RequestFailure::poison_without_terminal)?;
@@ -490,12 +514,19 @@ impl HostShared {
             &placement,
             actingcommand_device::target_desktop(settings.next_start, &settings.background_desktop),
         );
+        let pending_move = if console {
+            None
+        } else {
+            self.pending_move(&placement, settings.next_start, mismatch)
+                .map_err(RequestFailure::poison_without_terminal)?
+        };
         Ok(Some(actingcommand_contract::EmulatorHostStatus {
             observed_at_unix_ms,
             placement,
             next_start: settings.next_start,
             background_desktop: settings.background_desktop,
             mismatch,
+            pending_move,
         }))
     }
 

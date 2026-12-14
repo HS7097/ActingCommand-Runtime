@@ -2268,3 +2268,39 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "HOLD-WAIT (the coordinator's ruling HW8; contracts/component-interfaces.md, the runtime-client row of revision 24: a tool's hold that asks no run to stop and PauseScheduling.drain_timeout_ms up to 3600000, declared [12, 24])"
 reason = "Renamed: the name gave the range [12, 23] and the row of revision 23, while the test asserts the declaration [12, 24] and the rows of revision 12 (its floor 12) and 24 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 24], the row of revision 12 says min is 12 and the row of revision 24 declares [12, 24]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e; host.toml, the row of Workflow #511 HOSTDESK-1 (FGBG-1, runtime-client [18, 25]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_24"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections in revision 18's shape and pending_move on the others, declared [18, 25])"
+reason = "Renamed: the name gave the range [12, 24] the build declared at HOLD-WAIT, while the test asserts [18, 25] since FGBG-1 (runtime-client min 18, max 25), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_25, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 25]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections in revision 18's shape and pending_move on the others, declared [18, 25])"
+reason = "Renamed and adapted: the test pinned that a console speaking at most 12 pairs with this build, the floor being 12. The floor is 18 since FGBG-1, so a console whose max is below 18 no longer pairs and the name said the opposite."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused, in the apps.toml row of Workflow #429 R-0b: a console of [12, 18], [12, 24] or [18, 25] pairs, one of [12, 17], [3, 11] or [2, 2] fails ui_meets_next alone."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections in revision 18's shape and pending_move on the others, declared [18, 25])"
+reason = "Renamed: the name gave the range [12, 24] and the rows of revisions 12 and 24, while the test asserts the declaration [18, 25] and the row of revision 25, which states both the floor 18 and the range."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_25_and_its_row_says_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 25] and the row of revision 25 says min is 18 and declares [18, 25]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_0_12_74_and_the_way_back_to_0_12_74_and_0_12_73_pass"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections in revision 18's shape and pending_move on the others, declared [18, 25])"
+reason = "Renamed and adapted: 0.12.73 and 0.12.74 declare runtime-client [3, 12], which no longer meets this build's [18, 25], so the way back to them is refused now; the test asks the build before this one ([12, 24]) instead."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass, in the apps.toml row of #480 PG-2e: the update from a build of [12, 24], by its installer or this build's, and the way back to it pass every edge without a flag."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections in revision 18's shape and pending_move on the others, declared [18, 25])"
+reason = "Renamed and adapted: the test pinned that a ui connection's Status never carries emulator_host. Since FGBG-1 it carries the Runtime's kept read in revision 18's shape once a read was kept, so the name said the opposite; what stays is that a ui connection reads nothing."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_reads_nothing, in the host.toml row of Workflow #511 HOSTDESK-1; actingcommand-runtime-host::lib::tests::gate_fgbg_b1::fgbg_b1_t3_the_console_is_answered_the_kept_read_in_revision_18s_shape_reading_nothing, in the host.toml row of FGBG-1."

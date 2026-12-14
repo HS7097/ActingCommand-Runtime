@@ -6,13 +6,21 @@
 //! Runtime's window station, made for the `Status` answer that carries it, beside the setting of
 //! the desktop the host program's next start belongs on. The program, its emulators and its
 //! services are the provider's to name; this shape names none of them.
+//!
+//! FGBG-1 (`runtime-client` [18, 25]): the Runtime keeps its latest read in memory and answers a
+//! connection bound to `ui` (or `via` the UI) with it, in revision 18's shape; the other bound
+//! connections are read for, and their answer carries revision 25's member `pending_move`. A
+//! console pinned to an earlier contract refuses a whole status that carries a word or a member it
+//! does not know, so no enum or structure of revision 18's shape below gains a word or a member
+//! until `min` has risen past the revision that adds it.
 
 use serde::{Deserialize, Serialize};
 
 /// `RuntimeControlPlaneStatus.emulator_host`: one read of where the emulator host program runs,
 /// the setting of where its next start belongs, and why the two differ. Absent where the provider
 /// has no emulator host to read (no emulator bound by its vendor's discovery, or a platform
-/// without desktops) and on a connection bound to `ui`.
+/// without desktops), on a connection bound to no channel, and on a connection bound to `ui` (or
+/// `via` the UI) until the Runtime has made a read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmulatorHostStatus {
@@ -28,6 +36,83 @@ pub struct EmulatorHostStatus {
     /// read cannot tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mismatch: Option<EmulatorHostMismatch>,
+    /// FGBG-1 (`runtime-client` 25): the move of the host program the setting asks for, while the
+    /// read finds it on another desktop (`mismatch` `host_on_other_desktop`); absent otherwise,
+    /// while the read cannot tell, and always on a connection bound to `ui` or `via` the UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_move: Option<EmulatorHostPendingMove>,
+}
+
+/// FGBG-1 (`runtime-client` 25): `EmulatorHostStatus::pending_move`, what a move of the host
+/// program to the setting's desktop waits for. It only shows: nothing holds, stops or places for
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmulatorHostPendingMove {
+    /// The setting the move is for (`emulator_host.next_start` in effect).
+    pub to: EmulatorHostTarget,
+    /// The applications whose emulator's window the read found, by alias, each with what holds
+    /// it now.
+    pub running: Vec<EmulatorHostRunning>,
+    /// The emulator windows the read found that are no application's emulator: an instance
+    /// number no application is bound to by its vendor's discovery, or none at all.
+    pub unmanaged: u32,
+    /// How far the move is. This slice answers `waiting` alone; the vocabulary grows with the
+    /// slice that moves the host program.
+    pub phase: EmulatorHostMovePhase,
+}
+
+/// FGBG-1: one application whose emulator the read found running, and what holds it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmulatorHostRunning {
+    pub alias: String,
+    pub held_by: EmulatorHostHeldBy,
+}
+
+/// FGBG-1: what holds an application whose emulator runs, the first of these that applies, in
+/// this order (a closed vocabulary; `contracts/emulator-control.md`, "Where the emulator host
+/// runs", gives each word's sources).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmulatorHostHeldBy {
+    /// A person's or an agent's pause: the application's own `stand` pause, the global pause, or
+    /// a person's wait.
+    Person,
+    /// A tool's hold: the application's own `quiet_or_lift` pause.
+    Tool,
+    /// An operator's, the Lab's or a client's claim that holds or waits for the key, which ends
+    /// when its holder lets go.
+    Operator,
+    /// `instance.<instance id>.start_emulator` is off in effect.
+    NotAutostarted,
+    /// Work of the Runtime's own, or a run, that holds or waits for the key and ends by itself.
+    Run,
+    /// Nothing: the Runtime could stop the emulator itself.
+    #[serde(rename = "none")]
+    Free,
+}
+
+impl EmulatorHostHeldBy {
+    /// The word.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Tool => "tool",
+            Self::Operator => "operator",
+            Self::NotAutostarted => "not_autostarted",
+            Self::Run => "run",
+            Self::Free => "none",
+        }
+    }
+}
+
+/// FGBG-1: how far a pending move is (`EmulatorHostPendingMove::phase`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmulatorHostMovePhase {
+    /// Nothing is done for the move yet: it only shows.
+    Waiting,
 }
 
 /// One read of where the emulator host program and its emulators run (HOSTDESK-2: the shape of

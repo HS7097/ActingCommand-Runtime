@@ -2395,8 +2395,9 @@ serves.
 ## Where the emulator host runs (Workflow #511 HOSTDESK-1 and HOSTDESK-2, since 0.12.114; HOSTDESK-3, since 0.12.115; HOSTDESK-4, since 0.12.116)
 
 A read of where the emulator host program (the vendor's program that starts the emulators) runs:
-one bounded read of the desktops of the Runtime's own window station, within 2 s, made only for a
-`Status` answer and for a decision to start an emulator (no thread, no periodic read). It only
+one bounded read of the desktops of the Runtime's own window station, within 2 s, made for a
+`Status` answer on a connection that is not the console's, for a decision to start an emulator
+and, FGBG-1, once at the end of each poll of the emulator watch (no thread of its own). It only
 reads: it starts, stops, ends and replaces nothing and creates, opens for writing or switches no
 desktop (the placement below is apart). A read (`placement`) gives:
 
@@ -2422,9 +2423,47 @@ from the setting's desktop (`foreground` is the default desktop `Default`): `hos
 (the host program runs on another desktop), else `emulators_on_other_desktop` (an emulator's window
 is on another desktop); absent while nothing differs and while `host` is `unreadable`. The answer
 records and holds nothing. The member is absent where the provider has no emulator host to read
-(no instance bound by the vendor's discovery, or not Windows), and on a connection bound to `ui` or
-one that came `via` the UI: a console of `runtime-client` 17 or lower refuses a status that
-carries it. The Lab's `status` (the `emulator_host` block) and its MCP `ac_status` show it.
+(no instance bound by the vendor's discovery, or not Windows), and on a connection bound to no
+channel. The Lab's `status` (the `emulator_host` block) and its MCP `ac_status` show it.
+
+**The kept read and the console (FGBG-1, `runtime-client` [18, 25]).** The Runtime keeps its
+latest read in memory with when it ended: the read a poll of the emulator watch made (one per
+poll, after the poll's own reads and the requests they called for, so the watch's
+`emulator_control.watch_interval_ms` is its pace and nothing is read while `watch_enabled` is off)
+or the read a `Status` answer on any other connection made for itself; a read that finds no
+emulator host leaves nothing kept, and a start decision's reads keep nothing. A connection bound
+to `ui`, or one that came `via` the UI, is not read for: its `Status` carries the kept read
+(`observed_at_unix_ms` the kept read's) with the setting in effect now, in revision 18's shape and
+never with `pending_move`, and nothing until a read was kept. A console of `runtime-client` 17 or
+lower refuses any status that carries `emulator_host`, so this release raises `min` to 18. A
+console pinned to 18 to 24 decodes only revision 18's words and members, every level of the
+member refusing what it does not know: **no enum or structure of revision 18's shape (`host`'s
+`kind`, `cause`, `mismatch`, `next_start`, `placement`, a side) gains a word or a member until
+`min` has risen past the revision that adds it**; what a later slice needs to add goes into
+`pending_move`, which the console is not answered.
+
+**What a move waits for (FGBG-1, `runtime-client` 25).** On every other bound connection
+`emulator_host` also carries `pending_move {to, running, unmanaged, phase}` while the read finds
+the host program on another desktop than the setting's (`mismatch` `host_on_other_desktop`); it is
+absent while the setting is met, while the host program does not run (its next start places it)
+or only its emulators are elsewhere, and while `host` is `unreadable`. It shows and does nothing:
+no dispatch, start, stop or placement reads it. `to` is `next_start` in effect; `unmanaged` counts
+the emulator windows the read found that are no application's (an instance number no
+application's discovery binding names, or none); `phase` is `waiting` (the vocabulary grows with
+the slice that moves the host program). `running` holds one `{alias, held_by}` per application
+bound by its vendor's discovery whose instance number a side of the read lists, by alias;
+`held_by` is the first of these that applies, read now:
+
+| `held_by` | Read from |
+|---|---|
+| `person` | the application's own pause in `stand` (a pause a start held, which has no mode, too), the global pause, or a person's wait of it or of another member of its device |
+| `tool` | the application's own pause in `quiet_or_lift` (a deployment's, a placement's, a configuration change's, an instance change's or a recording's hold) |
+| `operator` | a claim that holds the key, or waits for it, until its holder lets go: an emulator control, a safe reset or application command, a Lab operation, a client's lease |
+| `not_autostarted` | `instance.<instance id>.start_emulator` off in effect |
+| `run` | any other claim that holds or waits for the key, each ending by itself: a dispatch, a ladder and its continuation, a startup package, an automatic emulator start, the daemon start's preparation, a direct run, a self-check, a backend switch, a resume's reconnect, a session's close |
+| `none` | none of these: the Runtime could stop the emulator itself |
+
+A #403 fence is no word of its own (with nothing else, `none`).
 
 **Two danger states hold and refuse a start, nothing else does (HOSTDESK-2).** A new emulator
 lands on the host program's desktop while it runs, and on the Runtime's own while it does not

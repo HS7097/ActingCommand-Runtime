@@ -68,7 +68,7 @@
 //! program runs, the status member of the one Status read, which the Runtime read for that
 //! answer; absent where its provider has no emulator host to read, and MCP never cuts it.
 //! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
-//! passed through as the Runtime answers it.
+//! passed through as the Runtime answers it; FGBG-1 (`runtime-client` 25): and `pending_move?`.
 //!
 //! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
 //! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),

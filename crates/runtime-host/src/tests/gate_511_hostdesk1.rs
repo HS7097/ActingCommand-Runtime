@@ -7,12 +7,16 @@
 // provider but the registry with an emulator bound by discovery) every status is answered as before
 // this slice, on every channel; a provider with one is read once per answer on `lab` and `cli` and
 // never on `ui`, whose answer stays the one before this slice. HOSTDESK-2 (the same release)
-// changed the member's shape in place: the read beside the setting and its mismatch.
+// changed the member's shape in place: the read beside the setting and its mismatch. FGBG-1
+// (`runtime-client` [18, 25]): a `ui` connection is still never read for, but is answered the
+// Runtime's kept read in revision 18's shape once one was made; a `lab` answer also carries
+// `pending_move` while the host program runs on another desktop than the setting's.
 
 use super::*;
 use actingcommand_contract::{
-    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostPlacement, EmulatorHostStatus,
-    EmulatorHostTarget, RuntimeChannel, RuntimeControlPlaneStatus,
+    EmulatorHostMismatch, EmulatorHostMovePhase, EmulatorHostPendingMove, EmulatorHostPlace,
+    EmulatorHostPlacement, EmulatorHostStatus, EmulatorHostTarget, RuntimeChannel,
+    RuntimeControlPlaneStatus,
 };
 
 const ALIAS: &str = "node.a";
@@ -99,8 +103,11 @@ fn hostdesk1_a_backend_without_an_emulator_host_answers_status_as_before_on_ever
     host.close().expect("close host");
 }
 
+// FGBG-1 renamed and adapted it: the `ui` connection's first answer, before any read was kept, is
+// as before and reads nothing; its last answer carries the read the `cli` answer kept, in revision
+// 18's shape, and still reads nothing.
 #[test]
-fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before() {
+fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_reads_nothing() {
     let root = TempDir::new().expect("tempdir");
     let placement = EmulatorHostPlacement {
         host: EmulatorHostPlace::OnDesktop {
@@ -137,6 +144,7 @@ fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status
         next_start,
         background_desktop,
         mismatch,
+        pending_move,
     }) = status.emulator_host().cloned()
     else {
         panic!("the lab answer carries emulator_host: {status:?}");
@@ -148,6 +156,16 @@ fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status
     assert_eq!(next_start, EmulatorHostTarget::Foreground);
     assert!(!background_desktop.is_empty());
     assert_eq!(mismatch, Some(EmulatorHostMismatch::HostOnOtherDesktop));
+    // FGBG-1: the move it asks for, with no emulator window read.
+    assert_eq!(
+        pending_move,
+        Some(EmulatorHostPendingMove {
+            to: EmulatorHostTarget::Foreground,
+            running: Vec::new(),
+            unmanaged: 0,
+            phase: EmulatorHostMovePhase::Waiting,
+        })
+    );
     assert_eq!(reads.load(Ordering::Acquire), 1, "one read for the answer");
     let encoded = serde_json::to_value(&status).expect("a status encodes");
     assert_eq!(
@@ -173,9 +191,23 @@ fn hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status
         Some(&placement)
     );
     assert_eq!(reads.load(Ordering::Acquire), 2, "one read per answer");
+    let kept_at = status
+        .emulator_host()
+        .map(|read| read.observed_at_unix_ms)
+        .expect("the cli answer carries emulator_host");
 
+    // FGBG-1: the read the cli answer kept, in revision 18's shape.
     let status = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
-    assert_as_before(&status, RuntimeChannel::Ui);
+    let kept = status
+        .emulator_host()
+        .expect("the ui answer carries the kept read");
+    assert_eq!(kept.placement, placement);
+    assert_eq!(kept.observed_at_unix_ms, kept_at);
+    assert_eq!(
+        kept.mismatch,
+        Some(EmulatorHostMismatch::HostOnOtherDesktop)
+    );
+    assert_eq!(kept.pending_move, None, "never on ui");
     assert_eq!(
         reads.load(Ordering::Acquire),
         2,
