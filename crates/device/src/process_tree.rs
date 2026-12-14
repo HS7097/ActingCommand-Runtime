@@ -1551,7 +1551,13 @@ mod tests {
                 time_limit,
                 stop: &never,
                 output_limit: 4096,
-                stdio,
+                // The wiring is invariant over its lifetime, which the caller chose longer than
+                // the locals above: the caller's channel is lent again for the request's own
+                // lifetime.
+                stdio: match stdio {
+                    ProcessTreeStdio::Collected => ProcessTreeStdio::Collected,
+                    ProcessTreeStdio::Channel(channel) => ProcessTreeStdio::Channel(channel),
+                },
             },
         )
     }

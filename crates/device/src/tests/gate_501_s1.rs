@@ -270,7 +270,12 @@ fn run(
             time_limit: LIMIT,
             stop,
             output_limit,
-            stdio,
+            // The wiring is invariant over its lifetime, which the caller chose longer than the
+            // locals above: the caller's channel is lent again for the request's own lifetime.
+            stdio: match stdio {
+                ProcessTreeStdio::Collected => ProcessTreeStdio::Collected,
+                ProcessTreeStdio::Channel(channel) => ProcessTreeStdio::Channel(channel),
+            },
         },
     )
 }
@@ -378,13 +383,13 @@ fn s1_a_start_that_fails_or_is_refused_starts_nothing_and_says_why() {
             process_left: false,
         });
     });
-    let run = run(&fake, &never, ProcessTreeStdio::Collected, 64);
-    assert_eq!(run.end, ProcessTreeEnd::StartFailed(create_failed));
-    assert_eq!(run.process_id, None);
-    assert!(run.cleanup.confirmed, "{run:?}");
-    assert!(run.cleanup.ended_images.is_empty());
-    assert_eq!(run.output, Some(ProcessTreeOutput::default()));
-    assert_eq!(run.error_output, ProcessTreeOutput::default());
+    let create_run = run(&fake, &never, ProcessTreeStdio::Collected, 64);
+    assert_eq!(create_run.end, ProcessTreeEnd::StartFailed(create_failed));
+    assert_eq!(create_run.process_id, None);
+    assert!(create_run.cleanup.confirmed, "{create_run:?}");
+    assert!(create_run.cleanup.ended_images.is_empty());
+    assert_eq!(create_run.output, Some(ProcessTreeOutput::default()));
+    assert_eq!(create_run.error_output, ProcessTreeOutput::default());
     assert_eq!(fake.world().starts.len(), 1);
     assert_eq!(fake.world().terminations, 0);
 
@@ -398,10 +403,10 @@ fn s1_a_start_that_fails_or_is_refused_starts_nothing_and_says_why() {
             process_left: true,
         });
     });
-    let run = run(&left, &never, ProcessTreeStdio::Collected, 64);
-    assert_eq!(run.end, ProcessTreeEnd::StartFailed(assign_failed));
-    assert!(!run.cleanup.confirmed, "{run:?}");
-    assert_eq!(run.cleanup.remaining, None);
+    let assign_run = run(&left, &never, ProcessTreeStdio::Collected, 64);
+    assert_eq!(assign_run.end, ProcessTreeEnd::StartFailed(assign_failed));
+    assert!(!assign_run.cleanup.confirmed, "{assign_run:?}");
+    assert_eq!(assign_run.cleanup.remaining, None);
 
     let refused = Fake::new();
     let program = folder().join(RUNNER);
