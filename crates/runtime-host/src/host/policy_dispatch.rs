@@ -5703,11 +5703,13 @@ impl HostShared {
                     return Err(expired);
                 };
                 // The resume's hold: the deferred reconnect waits for it, so it starts after the
-                // lift and, with a person's word, after the wait's end (RD3, RD5). Dropped on
-                // every return below.
-                let resumed = Arc::new(std::sync::Mutex::new(()));
-                let _resuming = lock(&resumed, HostLocation::DeferResumeReconnect)?;
-                let deferred = self.resume_deferring_reconnect(
+                // lift and, with a person's word, after the wait's end (RD3, RD5). It is marked
+                // only once both are done; dropped unmarked (the lift or the person's word failed,
+                // or any other return below), a reconnect granted meanwhile prepares nothing and
+                // releases its key, as the resume's own claim is released then.
+                let resumed = Arc::new(std::sync::Mutex::new(false));
+                let mut resuming = lock(&resumed, HostLocation::DeferResumeReconnect)?;
+                let (deferred, claim) = self.resume_deferring_reconnect(
                     scope,
                     (instance_alias.as_str(), instance_id),
                     expected,
@@ -5715,7 +5717,19 @@ impl HostShared {
                     (holder_kind, original.request_id(), &resumed),
                     expired,
                 )?;
-                release_person()?;
+                // #479 PERSON fix round 1: a refused write of the person's word fails the resume
+                // after its lift, as on the resume's own claim; the queued reconnect is cancelled
+                // as that claim's key is released, so nothing is left behind the failure.
+                if let Err(failure) = release_person() {
+                    let cancelled = claim.map_or(Ok(false), |claim| {
+                        self.cancel_deferred_resume_reconnect(instance_id, claim)
+                    });
+                    return Err(match cancelled {
+                        Ok(_) => failure,
+                        Err(error) => failure.with_cleanup_failure(error),
+                    });
+                }
+                *resuming = true;
                 return Ok(deferred);
             }
         };
@@ -6103,14 +6117,16 @@ impl HostShared {
     /// (Workflow #453 S2 fix 1: no reconnect at all, as on every resume). Otherwise the reconnect is
     /// queued first on a claim of the Runtime's own (`queue_deferred_resume_reconnect`), which keeps
     /// the member's routine gate closed until it is granted, and waits for `resumed`, the caller's
-    /// hold, before it runs; a queue that refuses it refuses the resume with `expired`, nothing
-    /// changed. Then the pause is lifted (its rows recorded first; a lift that fails cancels the
-    /// queued claim) and one record of the lift written under the pause request's links
+    /// hold, before it runs (and runs only once the caller marked it); a queue that refuses it
+    /// refuses the resume with `expired`, nothing changed. Then the pause is lifted (its rows
+    /// recorded first; a lift that fails cancels the queued claim, and one granted meanwhile finds
+    /// the hold unmarked) and one record of the lift written under the pause request's links
     /// (`record_pause_moment`). Answers `SchedulingResumed` with the scope's new revision, a
     /// self-check of both sides `ok: false`, no values and no `failure_code` (no reconnect ran
     /// yet), and the informing `scheduling_resume_reconnect_deferred` (`holder_kind`, `timeout_ms`
-    /// the claim's wait) as the success code's cause. The caller then ends a person's wait, as
-    /// every resume does after its lift.
+    /// the claim's wait) as the success code's cause, with the queued claim's request (`None` for a
+    /// pause held again, which queues nothing). The caller then ends a person's wait, as every
+    /// resume does after its lift, and marks the hold.
     fn resume_deferring_reconnect(
         &self,
         scope: &SchedulingPauseScope,
@@ -6120,10 +6136,10 @@ impl HostShared {
         (holder_kind, resume_request_id, resumed): (
             ClaimKind,
             RequestId,
-            &Arc<std::sync::Mutex<()>>,
+            &Arc<std::sync::Mutex<bool>>,
         ),
         expired: RequestFailure,
-    ) -> Result<OperationSuccess, RequestFailure> {
+    ) -> Result<(OperationSuccess, Option<RequestId>), RequestFailure> {
         let _persist = lock(
             &self.scheduling_pause_persist_gate,
             HostLocation::PersistInstanceSchedulingResume,
@@ -6133,19 +6149,22 @@ impl HostShared {
         if let Some(revision) =
             self.hold_start_pause_at_release(instance_alias, instance_id, &mut prospective)?
         {
-            return Ok(OperationSuccess {
-                state: RuntimeReceiptState::Completed,
-                terminal: None,
-                result: RuntimeResult::SchedulingResumed {
-                    scope: scope.clone(),
-                    revision,
-                    selfcheck: Some(scheduling_resume_selfcheck(
-                        &[],
-                        Some(HostCode::DispatchPausedInstance.as_str()),
-                    )),
+            return Ok((
+                OperationSuccess {
+                    state: RuntimeReceiptState::Completed,
+                    terminal: None,
+                    result: RuntimeResult::SchedulingResumed {
+                        scope: scope.clone(),
+                        revision,
+                        selfcheck: Some(scheduling_resume_selfcheck(
+                            &[],
+                            Some(HostCode::DispatchPausedInstance.as_str()),
+                        )),
+                    },
+                    failure_outcome: None,
                 },
-                failure_outcome: None,
-            });
+                None,
+            ));
         }
         let claim = match self.queue_deferred_resume_reconnect(
             instance_alias,
@@ -6176,16 +6195,11 @@ impl HostShared {
         let revision = match lifted {
             Ok(revision) => revision,
             // Nothing was lifted: the reconnect queued for the lift is cancelled while it waits
-            // (`scheduler.denied lease.queue_cancelled`); one granted meanwhile is a self-check.
+            // (`scheduler.denied lease.queue_cancelled`); one granted meanwhile finds the resume's
+            // hold unmarked and releases its key without a preparation.
             Err(failure) => {
-                let connection_id =
-                    ConnectionId::new(STARTUP_PACKAGE_CONNECTION_VALUE).map_err(|error| {
-                        RuntimeHostError::scheduler(HostLocation::DeferResumeReconnect, &error)
-                    });
                 return Err(
-                    match connection_id.and_then(|connection_id| {
-                        self.cancel_host_claim(instance_id, claim, connection_id)
-                    }) {
+                    match self.cancel_deferred_resume_reconnect(instance_id, claim) {
                         Ok(_) => failure,
                         Err(error) => failure.with_cleanup_failure(error),
                     },
@@ -6200,16 +6214,19 @@ impl HostShared {
             self.pause_record_links(pause_links, instance_id),
             cause.clone(),
         );
-        Ok(OperationSuccess {
-            state: RuntimeReceiptState::Completed,
-            terminal: None,
-            result: RuntimeResult::SchedulingResumed {
-                scope: scope.clone(),
-                revision,
-                selfcheck: Some(scheduling_resume_selfcheck(&[], None)),
+        Ok((
+            OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::SchedulingResumed {
+                    scope: scope.clone(),
+                    revision,
+                    selfcheck: Some(scheduling_resume_selfcheck(&[], None)),
+                },
+                failure_outcome: Some(cause),
             },
-            failure_outcome: Some(cause),
-        })
+            Some(claim),
+        ))
     }
 
     /// Workflow #191 ps2: the reconnect of an instance resume, since Workflow #317 sc3 (c) the

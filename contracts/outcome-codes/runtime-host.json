@@ -33467,7 +33467,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "A Runtime host operation (RESUME-DEFER, contracts/scheduling-pause.md \"Resume\"): a member's resume whose reconnect claim another member's lease kept past its wait: the read of the device's lease right after that wait, the resume's hold that the deferred reconnect waits for until the lift is done, and the cancellation of the queued reconnect when the lift fails."
+      "description": "A Runtime host operation (RESUME-DEFER, contracts/scheduling-pause.md \"Resume\"): a member's resume whose reconnect claim another member's lease kept past its wait: the read of the device's lease right after that wait, the resume's hold that the deferred reconnect waits for until the lift is done, and the cancellation of the queued reconnect when the lift or the person's word fails."
     },
     "queue_deferred_resume_reconnect": {
       "owner": "runtime-host",
@@ -33483,7 +33483,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.164",
-      "description": "A Runtime host operation (RESUME-DEFER): such a resume's reconnect on its claim's key on the device's worker, once the resume's hold is let go: the preparation phase of an instance resume's reconnect, and the key's release."
+      "description": "A Runtime host operation (RESUME-DEFER): such a resume's reconnect on its claim's key on the device's worker, once the resume's hold is let go: the preparation phase of an instance resume's reconnect, and the key's release (the release alone when the resume's lift or the person's word failed)."
     },
     "read_deferred_resume_reconnect": {
       "owner": "runtime-host",

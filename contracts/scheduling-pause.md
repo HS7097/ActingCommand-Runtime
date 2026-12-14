@@ -758,13 +758,18 @@ the new claim puts it ahead without changing that order for every device. A fail
 reconnect is a failed reconnect (the paragraph above): the resume is not rolled back, the failure is
 recorded, the member stays unavailable until a self-check passes, and with no ladder admitted its
 queued startup claim is cancelled before the key's release. A queue that refuses the claim refuses
-the resume `lease_queue_expired` as before, nothing changed; a lift that fails cancels the claim.
-The claim is memory only: after a restart before it ran, the start prepares every member, as every
+the resume `lease_queue_expired` as before, nothing changed. A lift that fails, or a person's word
+whose write is refused after the lift (the resume fails, its lift stays, as on the resume's own
+claim), cancels the claim; one granted meanwhile prepares nothing and releases its key, so no
+preparation runs on a member whose pause still holds. The claim is memory only: after a restart
+before it ran, the start prepares every member, as every
 start does ([runtime-fact-store.md](runtime-fact-store.md), "Triggers"). **Still refused
 `lease_queue_expired`, nothing changed**: a fenced member (its resume is a person's re-proof of its
 close), a member whose own work holds the device, a device held for another member's unconfirmed
 close (`caused_by device_held_for_member_close`), a device no lease held when the wait ended or that
-was freed right after it, and an instance alone on its device. A `SelfCheckInstance` and a backend
+was freed right after it (the device's lease is read right after the wait, so a holder that lets go
+at that very moment refuses the resume as before, and the operator retries), and an instance alone
+on its device. A `SelfCheckInstance` and a backend
 switch keep their refusals, and neither `CONNECTION_PREPARATION_CLAIM_WAIT_MS` nor a client's
 receipt wait changes. The request and the result keep their shapes; the cause is a code.
 

@@ -2171,15 +2171,16 @@ impl HostShared {
     /// (`HostClaimWork::DeferredResumeReconnect`, `run_deferred_resume_reconnect`). Its payload is
     /// registered before the claim, so the member's routine gate is closed from then until the
     /// claim's grant (`resume_reconnect_deferred`). `resumed` is the resume's hold, which the
-    /// reconnect waits for before its preparation. A refusal of the queue is returned as it is:
-    /// the claim's `lease.requested` and `scheduler.denied` are recorded and its payload is
-    /// forgotten (`request_host_claim_work`). Returns the claim's request.
+    /// reconnect waits for before its preparation and which the resume marks once its lift and a
+    /// person's word are done. A refusal of the queue is returned as it is: the claim's
+    /// `lease.requested` and `scheduler.denied` are recorded and its payload is forgotten
+    /// (`request_host_claim_work`). Returns the claim's request.
     pub(super) fn queue_deferred_resume_reconnect(
         &self,
         instance_alias: &str,
         instance_id: InstanceId,
         resume_request_id: RequestId,
-        resumed: &Arc<Mutex<()>>,
+        resumed: &Arc<Mutex<bool>>,
     ) -> Result<RequestId, RequestFailure> {
         let resolved = self.resolve_instance(instance_alias)?;
         let issuer = self.events.issuer();
@@ -2246,15 +2247,37 @@ impl HostShared {
         Ok(claim_request_id)
     }
 
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): cancels the deferred reconnect
+    /// `claim` of `instance_id`'s resume while it still waits in the device's queue (`scheduler.denied
+    /// lease.queue_cancelled` under its request, its payload forgotten, so the member's routine gate
+    /// no longer reads it), when the resume's lift or the person's word failed. `false` when it was
+    /// granted meanwhile: its worker finds the resume's hold unmarked and releases the key without a
+    /// preparation (`run_deferred_resume_reconnect`).
+    pub(super) fn cancel_deferred_resume_reconnect(
+        &self,
+        instance_id: InstanceId,
+        claim: RequestId,
+    ) -> RuntimeHostResult<bool> {
+        let connection_id =
+            ConnectionId::new(STARTUP_PACKAGE_CONNECTION_VALUE).map_err(|error| {
+                RuntimeHostError::scheduler(HostLocation::DeferResumeReconnect, &error)
+            })?;
+        self.cancel_host_claim(instance_id, claim, connection_id)
+    }
+
     /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD3,
     /// RD7): a granted claim of [`Self::queue_deferred_resume_reconnect`] on the device's worker.
     /// It first waits for the resume's hold (`resumed`), so it starts after the resume's lift and,
-    /// with a person's word, after the wait's end, as the resume's own reconnect does; then it is
-    /// the resume's reconnect on the claim's key (`prepare_on_operator_claim`, shown as the
-    /// resume's reconnect): the emulator status read, the close of a session the member still
-    /// holds, the opens, the self-check facts and the availability they gate, and the key's
-    /// release, to the ladder a failed preparation admitted or, when it admitted none, after the
-    /// member's queued startup claim is cancelled. A failed reconnect does not roll the resume
+    /// with a person's word, after the wait's end, as the resume's own reconnect does. A hold the
+    /// resume let go unmarked (its lift or the person's word failed, and the claim was granted
+    /// before its cancellation could take it from the queue) prepares nothing: the key is released
+    /// at once, as the resume's own claim is released then, so no preparation runs on an instance
+    /// whose pause still holds. Otherwise it is the resume's reconnect on the claim's key
+    /// (`prepare_on_operator_claim`, shown as the resume's reconnect): the emulator status read,
+    /// the close of a session the member still holds, the opens, the self-check facts and the
+    /// availability they gate, and the key's release, to the ladder a failed preparation admitted
+    /// or, when it admitted none, after the member's queued startup claim is cancelled (RD7). A
+    /// failed reconnect does not roll the resume
     /// back and is not retried; its records say it, and the member stays unavailable until a
     /// self-check passes. A failure of the request's own kind (a refused release) is recorded
     /// once (`runtime.failed`, stage `operation_cleanup`) and the key, if still held, is
@@ -2264,10 +2287,10 @@ impl HostShared {
         pending: &PendingDeferredResumeReconnect,
         key: super::host_claims::HostKey,
     ) -> RuntimeHostResult<()> {
-        drop(lock(
-            &pending.resumed,
-            HostLocation::RunDeferredResumeReconnect,
-        )?);
+        let resumed = *lock(&pending.resumed, HostLocation::RunDeferredResumeReconnect)?;
+        if !resumed {
+            return self.release_host_key(&key);
+        }
         let validated = key.request.validate().map_err(|_| {
             RuntimeHostError::fatal(
                 HostCode::HostKeyRequestInvalid,
@@ -3295,9 +3318,10 @@ pub(super) struct PendingDeferredResumeReconnect {
     /// The resume's request, which the reconnect shows as its activity's, as the resume's own
     /// reconnect does.
     pub(super) resume_request_id: RequestId,
-    /// Held by the resume until its lift is done and, with a person's word, the wait ended: the
-    /// reconnect starts after them, as the resume's own reconnect does (RD3, RD5).
-    pub(super) resumed: Arc<Mutex<()>>,
+    /// Held by the resume until its lift is done and, with a person's word, the wait ended, and
+    /// then marked: the reconnect starts after them, as the resume's own reconnect does (RD3,
+    /// RD5); let go unmarked (the lift or the person's word failed), it prepares nothing.
+    pub(super) resumed: Arc<Mutex<bool>>,
     /// The member and the claim's causation: what a worker failure is recorded under.
     pub(super) links: EventLinksDraft,
 }

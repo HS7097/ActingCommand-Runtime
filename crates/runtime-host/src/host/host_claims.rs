@@ -864,8 +864,12 @@ impl HostShared {
     /// ladder and its dispatch, which the resume's lift made eligible, are not granted before the
     /// reconnect; once the reconnect's claim is granted its lease holds the device until the
     /// reconnect ends, and its key's release hands the device on. Nothing else is kept: the hold
-    /// ends with the claim's grant, its cancellation (an install drain, a shutdown, the member's
-    /// removal) or the Runtime's process. A leaf lock.
+    /// ends with the claim's grant (at once, by the queue's grant or by a lease end's transfer),
+    /// its refusal by the queue, its cancellation (the resume's failed lift or person's word,
+    /// `cancel_deferred_resume_reconnect`; a shutdown's cancelled queues) or the Runtime's process.
+    /// The claim has no deadline and its fixed connection never ends; a removal does not take it
+    /// out of the queue (its door finds the device not quiet while an operator's claim waits
+    /// there, `retire_quiet_device`), and the device groups change only with a start. A leaf lock.
     pub(super) fn resume_reconnect_deferred(
         &self,
         instance_id: InstanceId,
