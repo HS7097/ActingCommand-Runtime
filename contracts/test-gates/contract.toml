@@ -1169,3 +1169,14 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_each_external_steps_probe_and_the_brief_none",
 ]
 incident = ["#501 L-1"]
+
+# Workflow #501 L-1, the independent review's addition (ledger revision 14, no further revision; contracts/component-interfaces.md, the ledger row of revision 14): a step whose program did not exit on its own has no effect, so the run's failed or cancelled terminal, its failure record, carries the same optional external_result, its exit_code and handshake each only when there was one; shapes only, no writer. A failed and a cancelled terminal without it hold exactly their revision-13 members and read back to the same bytes; with a result of a program stopped after its handshake (output and probe), of one that exited before its handshake (exit code, no handshake) and of one that never started (neither), each round-trips as the row spells it, to the same bytes (t7); on a successful terminal the writer refuses it invalid_task_terminal at external_result and the reader refuses the record; an effect's result without an exit code or without a handshake passes the terminal's form and is refused by the effect's, invalid_task_semantic_payload at external_result, by the writer and the reader; on a step's finish or a terminal's intent it does not decode (t8); a failed or cancelled terminal's public projection with a result and its probe is byte for byte the one without (t9). The run status over the scripted ledger: the full read carries, after an earlier external step's probe summary, the one the failed terminal recorded for the external step the run ended in, which has no effect, and the brief read none; a run that ended in a native step gives the terminal's summary to no step.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t7_a_terminal_without_the_result_keeps_its_bytes_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t8_the_result_on_a_successful_terminal_an_unexited_effect_or_another_record_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t9_a_terminals_public_projection_carries_no_result",
+    "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_the_probe_of_the_external_step_the_run_ended_in",
+]
+incident = ["#501 L-1"]

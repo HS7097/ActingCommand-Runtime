@@ -3826,3 +3826,11 @@ tests = [
     "actingcommand-lab-ops::lib::gate_501_l1::l1_run_evidence_an_external_step_carries_its_tag_and_probe_in_all_three_rows",
 ]
 incident = ["#501 L-1"]
+
+# Workflow #501 L-1, the independent review's addition (ledger revision 14; contracts/lab-operations.json, the notes of run show and run evidence): on made-up records, no Runtime, no clock, no file. The external step a run ended in, started and never finished with no effect (its program did not exit on its own), carries in its whole, referenced and summary rows its tag and then the probe summary the run's failed terminal recorded, right after page, its summary row unfinished with the run's failure code; a native step before it carries neither; a run that ended in a native step after a finished external step gives the terminal's summary to no step.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_501_l1::l1_run_evidence_the_external_step_a_run_ended_in_carries_its_terminals_probe",
+]
+incident = ["#501 L-1"]

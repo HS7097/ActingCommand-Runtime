@@ -4759,9 +4759,12 @@ pub enum TaskSemanticFact {
         frame_extent: Option<crate::CaptureExtent>,
     },
     /// Ledger revision 14 (Workflow #501 L-1, LD4 and H5): `external_result`, what the program of
-    /// an external step left when it exited on its own, whatever its exit code
-    /// ([`crate::ExternalStepResult`]); absent on a native step, whose record keeps its
-    /// revision-13 bytes, and the public projection carries none of it.
+    /// an external step left when it exited on its own after its handshake, whatever its exit
+    /// code ([`crate::ExternalStepResult`], with its `exit_code` and `handshake`: one without
+    /// either is refused here, `invalid_task_semantic_payload` at `external_result`); absent on
+    /// a native step, whose record keeps its revision-13 bytes, and the public projection
+    /// carries none of it. A step whose program did not exit on its own has no effect: the run's
+    /// failed or cancelled terminal carries the same member.
     EffectCompleted {
         step_index: u32,
         operation_label: String,
@@ -4821,6 +4824,17 @@ pub enum TaskSemanticFact {
         scheduling_disposition: Option<SchedulingDisposition>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task_timing: Option<Box<crate::TaskTimingObservations>>,
+        /// Ledger revision 14 (Workflow #501 L-1, LD4 and H5): `external_result`, what the program
+        /// of the external step the run ended in left when the step ended without the program
+        /// exiting on its own (it did not start, its handshake failed, it reached its bound, it
+        /// was stopped, its runner or its hash was refused): the shape of an effect's
+        /// ([`crate::ExternalStepResult`]), its `exit_code` and `handshake` each absent unless
+        /// there was one. Only a failed or cancelled terminal carries it (a successful one is
+        /// refused, `invalid_task_terminal` at `external_result`); absent on every other
+        /// terminal, which keeps its revision-13 bytes, and the public projection carries none of
+        /// it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        external_result: Option<Box<crate::ExternalStepResult>>,
     },
     /// A second terminal for a run that already had one; `outcome` is why it was refused.
     TerminalRejected {
@@ -5727,11 +5741,20 @@ impl TaskSemanticFact {
             Self::EntryTargetDisposition {
                 outcome: Some(outcome),
                 ..
-            }
-            | Self::TerminalCommitted {
-                outcome: Some(outcome),
-                ..
             } => *outcome = outcome.codes_only(),
+            // Ledger revision 14 (Workflow #501 L-1): a failed or cancelled terminal's external
+            // program result is dropped as an effect's is, so its projection is byte for byte a
+            // revision-13 one.
+            Self::TerminalCommitted {
+                outcome,
+                external_result,
+                ..
+            } => {
+                if let Some(outcome) = outcome {
+                    *outcome = outcome.codes_only();
+                }
+                *external_result = None;
+            }
             Self::SelectionEvaluated { selection, .. } => {
                 // Workflow #378 A2-P: every reason is an outcome; the projection keeps its codes.
                 let selection = &mut **selection;
@@ -6101,9 +6124,11 @@ impl TaskSemanticFact {
             } => {
                 validate_task_step(*step_index)?;
                 validate_task_semantic_label(operation_label, "operation_label")?;
-                // Ledger revision 14 (Workflow #501 L-1): the handshake's texts by their bounds.
+                // Ledger revision 14 (Workflow #501 L-1): the handshake's texts by their bounds, and
+                // an exit code and a handshake, since a program that exited on its own after its
+                // handshake left both.
                 if let Some(result) = external_result {
-                    result.validate()?;
+                    result.validate_exited()?;
                 }
             }
             Self::EffectRefused {
@@ -6159,9 +6184,22 @@ impl TaskSemanticFact {
                 failure_severe,
                 scheduling_disposition,
                 task_timing,
+                external_result,
             } => {
                 if let Some(timing) = task_timing {
                     timing.validate()?;
+                }
+                // Ledger revision 14 (Workflow #501 L-1): only the failed or cancelled terminal of
+                // a run that ended in an external step carries its program's result, checked by
+                // the result's own form (an exit code and a handshake only when there was one).
+                if let Some(result) = external_result {
+                    if *task_result == TaskOutcome::Success {
+                        return Err(SanitizationError::new(
+                            SanitizationCode::InvalidTaskTerminal,
+                            "external_result",
+                        ));
+                    }
+                    result.validate()?;
                 }
                 if *failure_severe && *task_result != TaskOutcome::Failure {
                     return Err(SanitizationError::new(

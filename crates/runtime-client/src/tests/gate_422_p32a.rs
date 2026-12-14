@@ -238,6 +238,7 @@ impl Recorder {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         )
     }

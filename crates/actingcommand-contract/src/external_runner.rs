@@ -11,11 +11,14 @@
 //!   names it with, and how its program reaches the device ([`ExternalDeviceAccess`]). A run is
 //!   tagged by no record of its own: its readers fold the tags of its steps into one list, sorted
 //!   and without repeats, and a run whose list is empty is native.
-//! - [`ExternalStepResult`] is what a program that exited on its own left, whatever its exit
-//!   code, on the step's `task.effect_completed` (`external_result`). A program that did not exit
-//!   on its own (it did not start, it reached its bound, it was stopped, its runner or its hash
-//!   was refused) leaves no `task.effect_completed`: the step's failure says why. When the step's
-//!   information probe was on, the result holds what it kept ([`ExternalProbeSummary`]).
+//! - [`ExternalStepResult`] is what a program that exited on its own after its handshake left,
+//!   whatever its exit code, on the step's `task.effect_completed` (`external_result`). A program
+//!   that did not exit on its own (it did not start, its handshake failed, it reached its bound,
+//!   it was stopped, its runner or its hash was refused) leaves no `task.effect_completed`: the
+//!   step's failure says why, on the run's failed or cancelled terminal (`task.failed`,
+//!   `task.cancelled`), which carries the same member, its exit code and handshake each only
+//!   when there was one. When the step's information probe was on, the result holds what it kept
+//!   ([`ExternalProbeSummary`]).
 //!
 //! Every value is the configuration's identifier, a closed word, a number, an artifact id or a
 //! bounded printable ASCII text the program's handshake gave; a member is refused by its form only
@@ -174,18 +177,26 @@ pub struct ExternalProxyCounts {
     pub inputs: u64,
 }
 
-/// What a program that exited on its own left (`task.effect_completed` `external_result`).
+/// What the program of an external step left (`external_result`): on the step's
+/// `task.effect_completed` when it exited on its own after its handshake, with its exit code and
+/// its handshake; else on the run's failed or cancelled terminal, each of the two only when there
+/// was one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalStepResult {
-    /// The exit code the program's process ended with, as the operating system reports it.
-    pub exit_code: i32,
-    /// Milliseconds from the program's start to its exit.
+    /// The exit code the program's process ended with, as the operating system reports it;
+    /// absent when it did not exit on its own (on a terminal only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Milliseconds from the program's start to its exit, or to the end of its step when it did
+    /// not exit on its own.
     pub duration_ms: u64,
     /// Absent when the program wrote nothing to its error stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<ExternalStepOutput>,
-    pub handshake: ExternalHandshake,
+    /// Absent when the program gave no handshake (on a terminal only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handshake: Option<ExternalHandshake>,
     pub hash_check: ExternalHashCheck,
     /// Absent on a `lent` step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,22 +209,40 @@ pub struct ExternalStepResult {
 impl ExternalStepResult {
     /// Refuses a handshake text that is empty, over its bound or not printable ASCII, and a probe
     /// summary that disagrees with itself (`invalid_task_semantic_payload` at `external_result`).
+    /// The form a failed or cancelled terminal's result takes.
     pub fn validate(&self) -> Result<(), SanitizationError> {
-        let handshake = &self.handshake;
-        if printable_ascii(&handshake.adapter_name, MAX_EXTERNAL_ADAPTER_TEXT_BYTES)
-            && printable_ascii(&handshake.adapter_version, MAX_EXTERNAL_ADAPTER_TEXT_BYTES)
-            && printable_ascii(&handshake.engine_version, MAX_EXTERNAL_ENGINE_VERSION_BYTES)
-            && self
-                .probe
-                .as_ref()
-                .is_none_or(ExternalProbeSummary::consistent)
+        if self.handshake.as_ref().is_none_or(|handshake| {
+            printable_ascii(&handshake.adapter_name, MAX_EXTERNAL_ADAPTER_TEXT_BYTES)
+                && printable_ascii(&handshake.adapter_version, MAX_EXTERNAL_ADAPTER_TEXT_BYTES)
+                && printable_ascii(&handshake.engine_version, MAX_EXTERNAL_ENGINE_VERSION_BYTES)
+        }) && self
+            .probe
+            .as_ref()
+            .is_none_or(ExternalProbeSummary::consistent)
         {
             Ok(())
         } else {
-            Err(SanitizationError::new(
-                SanitizationCode::InvalidTaskSemanticPayload,
-                "external_result",
-            ))
+            Err(refused())
         }
     }
+
+    /// [`Self::validate`], and refuses a result without an exit code or a handshake: the form an
+    /// effect's result takes, a program that exited on its own after its handshake having left
+    /// both.
+    pub fn validate_exited(&self) -> Result<(), SanitizationError> {
+        self.validate()?;
+        if self.exit_code.is_some() && self.handshake.is_some() {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+}
+
+/// The refusal of a malformed result (`invalid_task_semantic_payload` at `external_result`).
+fn refused() -> SanitizationError {
+    SanitizationError::new(
+        SanitizationCode::InvalidTaskSemanticPayload,
+        "external_result",
+    )
 }

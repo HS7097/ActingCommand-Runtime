@@ -1049,17 +1049,8 @@ impl RunLedger {
             AuditInput::new(),
         );
         let result = actingcommand_contract::ExternalStepResult {
-            exit_code: 0,
-            duration_ms: 120_000,
-            output: None,
-            handshake: actingcommand_contract::ExternalHandshake {
-                adapter_name: "neutral-adapter".to_owned(),
-                adapter_version: "1.0.0".to_owned(),
-                engine_version: "neutral engine 2".to_owned(),
-            },
-            hash_check: actingcommand_contract::ExternalHashCheck::Unchecked,
-            proxy: None,
-            probe,
+            exit_code: Some(0),
+            ..program_result(probe)
         };
         let completed = TaskPayloadDraft::semantic(
             TaskSemanticFact::EffectCompleted {
@@ -1073,6 +1064,59 @@ impl RunLedger {
             .record(Self::runtime_origin(), links, completed.into())
     }
 
+    /// Workflow #501 L-1 (the independent review's addition): step `step_index`, performed by the
+    /// external runner `runner`, started under its action id and never finished, with no effect:
+    /// the run ends in it, its program not having exited on its own.
+    fn external_step_started(self, step_index: u32, runner: &str) -> Self {
+        let links = self
+            .run_links
+            .clone()
+            .with_action_id(self.issuer.mint_action_id().expect("action id"));
+        let started = TaskPayloadDraft::semantic(
+            TaskSemanticFact::StepStarted {
+                step_index,
+                operation_label: STEP.to_owned(),
+                from_page: PAGE.to_owned(),
+                phase: None,
+                external: Some(actingcommand_contract::ExternalRunnerTag {
+                    runner: runner.to_owned(),
+                    device_access: actingcommand_contract::ExternalDeviceAccess::Lent,
+                }),
+            },
+            AuditInput::new(),
+        );
+        self.record(Self::runtime_origin(), links, started.into())
+    }
+
+    /// Workflow #501 L-1 (the independent review's addition): a native step `step_index`, started
+    /// and never finished.
+    fn native_step_started(self, step_index: u32) -> Self {
+        self.fact(TaskSemanticFact::StepStarted {
+            step_index,
+            operation_label: STEP.to_owned(),
+            from_page: PAGE.to_owned(),
+            phase: None,
+            external: None,
+        })
+    }
+
+    /// Workflow #501 L-1 (the independent review's addition): the run's failed terminal, carrying
+    /// `external_result`.
+    fn failed_with(self, external_result: actingcommand_contract::ExternalStepResult) -> Self {
+        self.fact(TaskSemanticFact::TerminalCommitted {
+            task_result: TaskOutcome::Failure,
+            final_page: None,
+            executed_steps: Some(1),
+            outcome: Some(Outcome::new(
+                RuntimeErrorCode::ContainedTaskDeadlineExceeded,
+            )),
+            failure_severe: false,
+            scheduling_disposition: None,
+            task_timing: None,
+            external_result: Some(Box::new(external_result)),
+        })
+    }
+
     fn terminal(self, task_result: TaskOutcome, outcome: Option<Outcome>) -> Self {
         self.fact(TaskSemanticFact::TerminalCommitted {
             task_result,
@@ -1082,6 +1126,7 @@ impl RunLedger {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         })
     }
 
@@ -1343,6 +1388,7 @@ fn s3_3_a_run_terminal_names_the_outcome_key_of_the_end_it_finished_on() {
             failure_severe: false,
             scheduling_disposition: Some(disposition),
             task_timing: None,
+            external_result: None,
         })
     };
     for (row, final_page, outcome_key) in [
@@ -1659,4 +1705,89 @@ fn l1_the_full_status_carries_each_external_steps_probe_and_the_brief_none() {
         value.get("external").is_none() && value.get("external_probes").is_none(),
         "{value}"
     );
+}
+
+/// Workflow #501 L-1: what an external step's program left, holding `probe`: a handshake and no
+/// exit code, as a program that did not exit on its own left it (an effect's adds its exit code).
+fn program_result(
+    probe: Option<actingcommand_contract::ExternalProbeSummary>,
+) -> actingcommand_contract::ExternalStepResult {
+    actingcommand_contract::ExternalStepResult {
+        exit_code: None,
+        duration_ms: 120_000,
+        output: None,
+        handshake: Some(actingcommand_contract::ExternalHandshake {
+            adapter_name: "neutral-adapter".to_owned(),
+            adapter_version: "1.0.0".to_owned(),
+            engine_version: "neutral engine 2".to_owned(),
+        }),
+        hash_check: actingcommand_contract::ExternalHashCheck::Unchecked,
+        proxy: None,
+        probe,
+    }
+}
+
+// Workflow #501 L-1, the independent review's addition: the external step a run ended in, whose
+// program did not exit on its own, has no effect; the full read carries the probe summary the
+// run's failed terminal recorded for it, after the summaries of the steps before it, and the
+// brief read none. A run that ended in a native step gives the terminal's summary to no step.
+#[test]
+fn l1_the_full_status_carries_the_probe_of_the_external_step_the_run_ended_in() {
+    let earlier = actingcommand_contract::ExternalProbeSummary {
+        level: actingcommand_contract::ExternalProbeLevel::Events,
+        events: 31,
+        event_bytes: 7_936,
+        frames: 0,
+        frame_bytes: 0,
+        complete: true,
+        dropped: 0,
+        events_artifact_id: None,
+    };
+    let ended = actingcommand_contract::ExternalProbeSummary {
+        level: actingcommand_contract::ExternalProbeLevel::Frames,
+        events: 12,
+        event_bytes: 3_072,
+        frames: 4,
+        frame_bytes: 3_686_400,
+        complete: false,
+        dropped: 1,
+        events_artifact_id: None,
+    };
+    let ledger = || {
+        RunLedger::new()
+            .cli_command()
+            .admitted()
+            .external_step(0, "runner_b", Some(earlier))
+            .external_step_started(1, "runner_a")
+            .failed_with(program_result(Some(ended)))
+    };
+
+    let full = ledger().by_request(RunStatusMode::Full);
+    assert_eq!(full.state, ContainedRunState::Failed);
+    assert_eq!(
+        full.external_probes,
+        [
+            crate::ExternalStepProbe {
+                step_index: 0,
+                probe: earlier,
+            },
+            crate::ExternalStepProbe {
+                step_index: 1,
+                probe: ended,
+            },
+        ]
+    );
+    let brief = ledger().by_request(RunStatusMode::Brief);
+    assert!(brief.external_probes.is_empty(), "{brief:?}");
+    assert_eq!(brief.external.len(), 2, "{brief:?}");
+
+    let native_end = RunLedger::new()
+        .cli_command()
+        .admitted()
+        .external_step(0, "runner_a", None)
+        .native_step_started(1)
+        .failed_with(program_result(Some(ended)))
+        .by_request(RunStatusMode::Full);
+    assert_eq!(native_end.state, ContainedRunState::Failed);
+    assert!(native_end.external_probes.is_empty(), "{native_end:?}");
 }

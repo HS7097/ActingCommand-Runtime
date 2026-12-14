@@ -181,6 +181,7 @@ fn terminal(sequence: u64, run: u64, task_result: TaskOutcome) -> Recorded {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         },
     )
 }

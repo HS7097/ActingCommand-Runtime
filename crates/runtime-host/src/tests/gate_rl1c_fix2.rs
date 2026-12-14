@@ -196,6 +196,7 @@ impl Appender {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         ];
         for (offset, fact) in (1..).zip(facts) {

@@ -144,14 +144,16 @@ pub struct ContainedRunStatus {
     pub evidence: ContainedRunEvidence,
     /// Ledger revision 14 (Workflow #501 L-1, the coordinator's addition of 12-14): the full read
     /// only, what the information probe of each external step kept, in the order the steps
-    /// started, as each step's effect recorded it; absent for a native run, a run whose probes
-    /// were off and the brief read, so their status keeps its bytes.
+    /// started, as each step's effect recorded it, or the run's failed or cancelled terminal for
+    /// the step the run ended in whose program did not exit on its own; absent for a native run,
+    /// a run whose probes were off and the brief read, so their status keeps its bytes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub external_probes: Vec<ExternalStepProbe>,
 }
 
 /// Ledger revision 14 (Workflow #501 L-1): one external step's probe summary, as its
-/// `task.effect_completed` recorded it (`external_result.probe`), beside the step's index.
+/// `task.effect_completed` recorded it (`external_result.probe`), or, for the step the run ended
+/// in, the run's failed or cancelled terminal, beside the step's index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ExternalStepProbe {
     pub step_index: u32,
@@ -1142,7 +1144,10 @@ impl RuntimeClient {
     /// summary of each external step of a run, in the order the steps started. Each start among
     /// `events` (the run's status records) that carries a tag is followed by its action id to the
     /// step's one `task.effect_completed` (one targeted read a step, at `snapshot`), whose
-    /// program's result lists its `probe` when it has one. `None` when `deadline` ended a read.
+    /// program's result lists its `probe` when it has one. The external step the run ended in,
+    /// started last and never finished, whose program did not exit on its own, has no effect:
+    /// its probe is the one the run's failed or cancelled terminal, among `events` too, recorded
+    /// in its program's result. `None` when `deadline` ended a read.
     fn external_probes(
         &self,
         events: &[ProjectedEvent],
@@ -1150,23 +1155,46 @@ impl RuntimeClient {
         deadline: Option<Instant>,
     ) -> RuntimeClientResult<Option<Vec<ExternalStepProbe>>> {
         let mut probes = Vec::new();
+        // The step the run is in: its index, and whether it is an external step whose effect
+        // gave no probe; `None` once it finished.
+        let mut current: Option<(u32, bool)> = None;
         for event in events {
             let EventPayload::Task(TaskPayload::Semantic(payload)) = full_payload(event)? else {
                 continue;
             };
-            let TaskSemanticFact::StepStarted {
-                step_index,
-                external: Some(_),
-                ..
-            } = payload.fact()
-            else {
-                continue;
-            };
-            let Some(action_id) = event.links.action_id() else {
-                continue;
+            let (step_index, action_id) = match payload.fact() {
+                TaskSemanticFact::StepStarted {
+                    step_index,
+                    external,
+                    ..
+                } => {
+                    current = Some((*step_index, external.is_some()));
+                    match (external, event.links.action_id()) {
+                        (Some(_), Some(action_id)) => (*step_index, *action_id),
+                        _ => continue,
+                    }
+                }
+                TaskSemanticFact::StepFinished { step_index, .. } => {
+                    if current.is_some_and(|(index, _)| index == *step_index) {
+                        current = None;
+                    }
+                    continue;
+                }
+                TaskSemanticFact::TerminalCommitted {
+                    external_result: Some(result),
+                    ..
+                } => {
+                    if let Some((step_index, true)) = current
+                        && let Some(probe) = result.probe
+                    {
+                        probes.push(ExternalStepProbe { step_index, probe });
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             let query = EventQuery {
-                action_id: Some(*action_id),
+                action_id: Some(action_id),
                 event_type: Some(EventType::TaskEffectCompleted),
                 ..EventQuery::default()
             };
@@ -1181,10 +1209,8 @@ impl RuntimeClient {
                     } = payload.fact()
                     && let Some(probe) = result.probe
                 {
-                    probes.push(ExternalStepProbe {
-                        step_index: *step_index,
-                        probe,
-                    });
+                    probes.push(ExternalStepProbe { step_index, probe });
+                    current = Some((step_index, false));
                 }
             }
         }

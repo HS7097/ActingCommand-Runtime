@@ -375,6 +375,7 @@ impl Ledger {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         );
         // The task diagnostic stream, sealed when the run ended.

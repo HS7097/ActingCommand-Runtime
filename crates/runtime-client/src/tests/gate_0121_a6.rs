@@ -160,6 +160,7 @@ fn run_facts() -> Vec<TaskSemanticFact> {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         },
     ]);
     facts

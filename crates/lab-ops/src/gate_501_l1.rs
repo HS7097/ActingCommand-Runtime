@@ -17,12 +17,18 @@
 //!   `page`, then the probe summary its effect recorded, as recorded; an external step whose probe
 //!   was off carries the tag alone; a native step's rows carry none, its whole row byte for byte
 //!   as before.
+//! - `l1_run_evidence_the_external_step_a_run_ended_in_carries_its_terminals_probe` (the
+//!   independent review's addition): the external step a run ended in, with no effect, carries in
+//!   its three rows the probe summary the run's failed terminal recorded, beside the run's failure;
+//!   the terminal's summary goes to no native step the run ended in, nor to an external step that
+//!   finished before it.
 //!
 //! The probe summary is the coordinator's addition of 12-14 (`external_result.probe`).
 
 use crate::gate_482_6a::ended_run;
 use crate::run_evidence::{self, Omit};
 use crate::{run_list, run_show};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     AuditInput, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventSeverity, EventSource,
     ExternalDeviceAccess, ExternalHandshake, ExternalHashCheck, ExternalProbeLevel,
@@ -275,17 +281,8 @@ impl Records {
         let operation_label = format!("neutral.step.{step_index}");
         let external_result = external.is_some().then(|| {
             Box::new(ExternalStepResult {
-                exit_code: 0,
-                duration_ms: 95_000,
-                output: None,
-                handshake: ExternalHandshake {
-                    adapter_name: "neutral-adapter".to_owned(),
-                    adapter_version: "1.0.0".to_owned(),
-                    engine_version: "neutral engine 2".to_owned(),
-                },
-                hash_check: ExternalHashCheck::Checked,
-                proxy: None,
-                probe,
+                exit_code: Some(0),
+                ..program_result(probe)
             })
         });
         self.fact(TaskSemanticFact::StepStarted {
@@ -317,7 +314,55 @@ impl Records {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         });
+    }
+
+    /// Step `step_index` from `page`, by `external` or natively, started and never finished: the
+    /// run ends in it before any effect of it, as a step whose program did not exit on its own.
+    fn started(&mut self, step_index: u32, page: &str, external: Option<ExternalRunnerTag>) {
+        self.fact(TaskSemanticFact::StepStarted {
+            step_index,
+            operation_label: format!("neutral.step.{step_index}"),
+            from_page: page.to_owned(),
+            phase: None,
+            external,
+        });
+    }
+
+    /// The run's failed terminal after `executed_steps` steps, carrying `external_result`.
+    fn failed(&mut self, executed_steps: u32, external_result: Option<ExternalStepResult>) {
+        self.fact(TaskSemanticFact::TerminalCommitted {
+            task_result: TaskOutcome::Failure,
+            final_page: None,
+            executed_steps: Some(executed_steps),
+            outcome: Some(Outcome::relayed(STEP_FAILURE)),
+            failure_severe: false,
+            scheduling_disposition: None,
+            task_timing: None,
+            external_result: external_result.map(Box::new),
+        });
+    }
+}
+
+/// The failure the made-up failed runs end with.
+const STEP_FAILURE: &str = "contained_task_step_unconfirmed";
+
+/// What an external step's program left, holding `probe`: a handshake and no exit code, as a
+/// program that did not exit on its own left it (an effect's adds its exit code).
+fn program_result(probe: Option<ExternalProbeSummary>) -> ExternalStepResult {
+    ExternalStepResult {
+        exit_code: None,
+        duration_ms: 95_000,
+        output: None,
+        handshake: Some(ExternalHandshake {
+            adapter_name: "neutral-adapter".to_owned(),
+            adapter_version: "1.0.0".to_owned(),
+            engine_version: "neutral engine 2".to_owned(),
+        }),
+        hash_check: ExternalHashCheck::Checked,
+        proxy: None,
+        probe,
     }
 }
 
@@ -383,4 +428,85 @@ fn l1_run_evidence_an_external_step_carries_its_tag_and_probe_in_all_three_rows(
         native.full_row().to_string(),
         json!({"step_index": 2, "page": "neutral/map", "targets": [], "frames": []}).to_string()
     );
+}
+
+/// The whole, referenced and summary rows of `step`.
+fn step_rows(step: &run_evidence::StepEvidence) -> [(&'static str, Value); 3] {
+    [
+        ("whole", step.full_row()),
+        ("referenced", step.referenced_row(Omit::Frames)),
+        ("summary", step.summary_row()),
+    ]
+}
+
+// The independent review's addition: the external step a run ended in, whose program did not exit
+// on its own, has no effect; its rows carry the probe summary the run's failed terminal recorded,
+// beside the run's failure. A terminal's summary goes to no native step the run ended in, nor to
+// an external step that finished before it.
+#[test]
+fn l1_run_evidence_the_external_step_a_run_ended_in_carries_its_terminals_probe() {
+    let mut records = Records::new();
+    records.step(0, "neutral/home", "neutral/map", None, None);
+    records.started(
+        1,
+        "neutral/map",
+        Some(tag("runner_a", ExternalDeviceAccess::Lent)),
+    );
+    records.failed(1, Some(program_result(Some(summary()))));
+    let assembled = run_evidence::assemble(&records.events).expect("the run's evidence");
+    let [native, ended_in] = assembled.steps.as_slice() else {
+        panic!("two steps");
+    };
+    for (form, row) in step_rows(ended_in) {
+        assert_eq!(
+            row.get("external"),
+            Some(&json!({"runner": "runner_a", "device_access": "lent"})),
+            "{form}: {row}"
+        );
+        assert_eq!(row.get("probe"), Some(&spelled_summary()), "{form}: {row}");
+        assert_eq!(
+            members(&row)[..4],
+            ["step_index", "page", "external", "probe"],
+            "{form}: {row}"
+        );
+    }
+    let summary_row = ended_in.summary_row();
+    assert_eq!(
+        summary_row.get("finished"),
+        Some(&json!(false)),
+        "{summary_row}"
+    );
+    assert_eq!(
+        summary_row.get("failure_code"),
+        Some(&json!(STEP_FAILURE)),
+        "{summary_row}"
+    );
+    for (form, row) in step_rows(native) {
+        assert!(
+            row.get("external").is_none() && row.get("probe").is_none(),
+            "{form}: {row}"
+        );
+    }
+
+    let mut records = Records::new();
+    records.step(
+        0,
+        "neutral/map",
+        "neutral/map",
+        Some(tag("runner_a", ExternalDeviceAccess::Lent)),
+        None,
+    );
+    records.started(1, "neutral/map", None);
+    records.failed(1, Some(program_result(Some(summary()))));
+    let assembled = run_evidence::assemble(&records.events).expect("the run's evidence");
+    assert_eq!(assembled.steps.len(), 2);
+    for step in &assembled.steps {
+        for (form, row) in step_rows(step) {
+            assert!(
+                row.get("probe").is_none(),
+                "step {}, {form}: {row}",
+                step.step_index
+            );
+        }
+    }
 }

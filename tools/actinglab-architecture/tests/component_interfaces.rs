@@ -167,10 +167,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   row, written only for a match found by the second comparison on a resampled frame;
 ///   revision-3 to revision-12 ledgers are still read, so [3, 13], one way. Workflow #501 L-1
 ///   raises `max` to 14: the optional members of an external step, `external` on its
-///   `task.step_started`, `external_result` on its `task.effect_completed`, and
-///   `source_step_action_id` on a `capture.requested` and an `application.intent`, shapes only (no
-///   Runtime of L-1 writes one); revision-3 to revision-13 ledgers are still read, so [3, 14], one
-///   way.
+///   `task.step_started`, `external_result` on its `task.effect_completed` or else on the run's
+///   failed or cancelled terminal, and `source_step_action_id` on a `capture.requested` and an
+///   `application.intent`, shapes only (no Runtime of L-1 writes one); revision-3 to revision-13
+///   ledgers are still read, so [3, 14], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to

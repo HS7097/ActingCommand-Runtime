@@ -289,6 +289,7 @@ fn append_stopped_run(root: &TempDir, at_unix_ms: u64, task_id: &str, decision_i
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
             AuditInput::new(),
         )

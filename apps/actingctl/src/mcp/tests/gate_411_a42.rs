@@ -458,6 +458,7 @@ impl RunLedger {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
             Ending::FailedInLastStep => TaskSemanticFact::TerminalCommitted {
                 task_result: TaskOutcome::Failure,
@@ -467,6 +468,7 @@ impl RunLedger {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         };
         ledger.fact(links.clone(), terminal);
@@ -630,6 +632,7 @@ impl Recorder {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         );
         json!(request.transport())
@@ -685,6 +688,7 @@ impl Recorder {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
             );
         }

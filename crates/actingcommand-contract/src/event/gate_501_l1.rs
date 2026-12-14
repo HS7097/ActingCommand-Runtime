@@ -19,14 +19,25 @@
 //   summary with it.
 // The probe summary (`external_result.probe`) is the coordinator's addition of 12-14: what an
 // external step's information probe kept, absent on a native step and when the probe was off.
+// The independent review's addition: a step whose program did not exit on its own has no effect,
+// so the run's failed or cancelled terminal, its failure record, carries the same member, its exit
+// code and its handshake each only when there was one:
+// - t7: a failed or cancelled terminal without it is spelled as revision 13 spelled it and reads
+//   back to the same bytes; with it, it round-trips as the row spells it;
+// - t8: on a successful terminal it is refused (the writer `invalid_task_terminal` at
+//   `external_result`), an effect's result without an exit code or a handshake is refused
+//   (`invalid_task_semantic_payload` at `external_result`), and on any other record it does not
+//   decode;
+// - t9: a terminal's public projection carries none of it.
 
 use super::sh1::{ids, read_back, refused, with, written};
 use super::*;
 use crate::codes::SanitizationCode;
+use crate::outcome::Outcome;
 use crate::{
     ExternalDeviceAccess, ExternalHandshake, ExternalHashCheck, ExternalProbeLevel,
     ExternalProbeSummary, ExternalProxyCounts, ExternalRunnerTag, ExternalStepOutput,
-    ExternalStepResult,
+    ExternalStepResult, TaskOutcome,
 };
 use serde_json::{Value, json};
 
@@ -72,10 +83,10 @@ fn result(
     proxy: Option<ExternalProxyCounts>,
 ) -> ExternalStepResult {
     ExternalStepResult {
-        exit_code: 0,
+        exit_code: Some(0),
         duration_ms: 152_000,
         output,
-        handshake: handshake(),
+        handshake: Some(handshake()),
         hash_check: ExternalHashCheck::Checked,
         proxy,
         probe: None,
@@ -250,7 +261,7 @@ fn l1_t2_each_new_member_round_trips_as_the_row_spells_it() {
         }),
     );
     let bare = ExternalStepResult {
-        exit_code: 1,
+        exit_code: Some(1),
         hash_check: ExternalHashCheck::Unchecked,
         ..result(None, None)
     };
@@ -527,17 +538,17 @@ fn l1_t4_a_malformed_runner_handshake_text_or_probe_summary_is_refused() {
         );
     }
     let mut widest = result(None, None);
-    widest.handshake = ExternalHandshake {
+    widest.handshake = Some(ExternalHandshake {
         adapter_name: "n".repeat(64),
         adapter_version: " ~".repeat(32),
         engine_version: "e".repeat(128),
-    };
+    });
     read_back(&semantic(effect_completed(Some(widest))));
     let error = ExternalStepResult {
-        handshake: ExternalHandshake {
+        handshake: Some(ExternalHandshake {
             engine_version: String::new(),
             ..handshake()
-        },
+        }),
         ..result(None, None)
     }
     .validate()
@@ -664,4 +675,311 @@ fn l1_t6_the_public_projection_keeps_the_tag_and_carries_no_result() {
     );
     assert!(!projected.contains("external_result"), "{projected}");
     assert!(!projected.contains("probe"), "{projected}");
+}
+
+/// A run's terminal ending as `task_result` with `outcome`, carrying `external_result`.
+fn terminal(
+    task_result: TaskOutcome,
+    outcome: Option<Outcome>,
+    external_result: Option<ExternalStepResult>,
+) -> TaskSemanticFact {
+    TaskSemanticFact::TerminalCommitted {
+        task_result,
+        final_page: None,
+        executed_steps: Some(STEP),
+        outcome,
+        failure_severe: false,
+        scheduling_disposition: None,
+        task_timing: None,
+        external_result: external_result.map(Box::new),
+    }
+}
+
+/// A failed terminal's and a cancelled terminal's ending, with their event types.
+fn endings() -> [(&'static str, TaskOutcome, Outcome, EventType); 2] {
+    [
+        (
+            "a failed terminal",
+            TaskOutcome::Failure,
+            Outcome::new(crate::RuntimeErrorCode::BackendOperationFailed),
+            EventType::TaskFailed,
+        ),
+        (
+            "a cancelled terminal",
+            TaskOutcome::Cancelled,
+            Outcome::new(crate::RuntimeErrorCode::ContainedTaskCancelled),
+            EventType::TaskCancelled,
+        ),
+    ]
+}
+
+/// What a program that did not exit on its own left: no exit code, and a handshake when
+/// `handshake_given`.
+fn unexited(handshake_given: bool) -> ExternalStepResult {
+    ExternalStepResult {
+        exit_code: None,
+        handshake: handshake_given.then(handshake),
+        ..result(None, None)
+    }
+}
+
+// t7: a failed or cancelled terminal without the result is spelled as revision 13 spelled it and
+// reads back to the same bytes; with one, from a program that did not exit on its own, it
+// round-trips as the row spells it, its exit code and handshake only when there was one.
+#[test]
+fn l1_t7_a_terminal_without_the_result_keeps_its_bytes_and_one_with_it_round_trips() {
+    let ids = ids();
+    for (label, task_result, outcome, event_type) in endings() {
+        let stored = semantic(terminal(task_result, Some(outcome.clone()), None));
+        assert_eq!(
+            members(fact_of(&stored)),
+            ["kind", "task_result", "executed_steps", "outcome"],
+            "{label}: {stored}"
+        );
+        let payload = same_bytes(label, &stored);
+        assert_eq!(payload.event_type(), event_type, "{label}");
+
+        let artifact_id = *ids.mint_artifact_id().expect("artifact id").transport();
+        let events_artifact_id = *ids.mint_artifact_id().expect("artifact id").transport();
+        let stopped = ExternalStepResult {
+            output: Some(ExternalStepOutput {
+                artifact_id,
+                truncated: false,
+            }),
+            probe: Some(probe(ExternalProbeLevel::Events, Some(events_artifact_id))),
+            ..unexited(true)
+        };
+        let refused_handshake = ExternalStepResult {
+            exit_code: Some(3),
+            ..unexited(false)
+        };
+        let never_started = ExternalStepResult {
+            duration_ms: 0,
+            hash_check: ExternalHashCheck::Unchecked,
+            ..unexited(false)
+        };
+        for (case, external_result, expected) in [
+            (
+                "stopped after its handshake, with its output and probe",
+                stopped,
+                json!({
+                    "duration_ms": 152_000,
+                    "output": {"artifact_id": artifact_id, "truncated": false},
+                    "handshake": {
+                        "adapter_name": "neutral-adapter",
+                        "adapter_version": "1.2.0",
+                        "engine_version": "engine v5.4.0 (build 7)",
+                    },
+                    "hash_check": "checked",
+                    "probe": {
+                        "level": "events",
+                        "events": 240,
+                        "event_bytes": 61_440,
+                        "frames": 12,
+                        "frame_bytes": 11_059_200,
+                        "complete": true,
+                        "dropped": 0,
+                        "events_artifact_id": events_artifact_id,
+                    },
+                }),
+            ),
+            (
+                "exited before its handshake",
+                refused_handshake,
+                json!({"exit_code": 3, "duration_ms": 152_000, "hash_check": "checked"}),
+            ),
+            (
+                "never started",
+                never_started,
+                json!({"duration_ms": 0, "hash_check": "unchecked"}),
+            ),
+        ] {
+            let stored = semantic(terminal(
+                task_result,
+                Some(outcome.clone()),
+                Some(external_result.clone()),
+            ));
+            assert_eq!(
+                fact_of(&stored).get("external_result"),
+                Some(&expected),
+                "{label}, {case}"
+            );
+            let payload = same_bytes(case, &stored);
+            assert_eq!(payload.event_type(), event_type, "{label}, {case}");
+            let EventPayload::Task(TaskPayload::Semantic(read)) = &payload else {
+                panic!("{label}, {case}: a semantic record");
+            };
+            assert!(
+                matches!(
+                    read.fact(),
+                    TaskSemanticFact::TerminalCommitted { external_result: Some(found), .. }
+                        if **found == external_result
+                ),
+                "{label}, {case}: {:?}",
+                read.fact()
+            );
+        }
+    }
+}
+
+// t8: the result is the effect's and the failed or cancelled terminal's only: a successful
+// terminal's is refused, by the writer at `external_result` and by the reader; an effect's
+// without an exit code or a handshake is refused; and on any other record it does not decode.
+#[test]
+fn l1_t8_the_result_on_a_successful_terminal_an_unexited_effect_or_another_record_is_refused() {
+    let semantic_refusal = (
+        SanitizationCode::InvalidTaskSemanticPayload.code(),
+        "task_semantic_fact",
+    );
+    let spelled = serde_json::to_value(unexited(true)).expect("the result encodes");
+
+    let draft: EventPayloadDraft = TaskPayloadDraft::semantic(
+        terminal(TaskOutcome::Success, None, Some(unexited(true))),
+        AuditInput::new(),
+    )
+    .into();
+    let error = draft
+        .sanitize(&SpyFingerprinter::new())
+        .expect_err("the writer refuses a successful terminal's result");
+    assert_eq!(
+        (error.code(), error.field()),
+        (
+            SanitizationCode::InvalidTaskTerminal.code(),
+            "external_result"
+        )
+    );
+    let mut stored = semantic(terminal(TaskOutcome::Success, None, None));
+    fact_object(&mut stored).insert("external_result".to_owned(), spelled.clone());
+    let error = refused(stored);
+    assert_eq!((error.code(), error.field()), semantic_refusal);
+
+    let effect = semantic(effect_completed(Some(result(None, None))));
+    for (member, lacking) in [
+        (
+            "exit_code",
+            ExternalStepResult {
+                exit_code: None,
+                ..result(None, None)
+            },
+        ),
+        (
+            "handshake",
+            ExternalStepResult {
+                handshake: None,
+                ..result(None, None)
+            },
+        ),
+    ] {
+        lacking
+            .validate()
+            .unwrap_or_else(|error| panic!("without {member}: a terminal's form: {error}"));
+        let error = lacking
+            .validate_exited()
+            .expect_err("an effect's form needs both");
+        assert_eq!(
+            (error.code(), error.field()),
+            (
+                SanitizationCode::InvalidTaskSemanticPayload.code(),
+                "external_result"
+            ),
+            "without {member}"
+        );
+        let draft: EventPayloadDraft =
+            TaskPayloadDraft::semantic(effect_completed(Some(lacking)), AuditInput::new()).into();
+        let error = draft
+            .sanitize(&SpyFingerprinter::new())
+            .expect_err("the writer refuses an effect's result without it");
+        assert_eq!(
+            (error.code(), error.field()),
+            (
+                SanitizationCode::InvalidTaskSemanticPayload.code(),
+                "external_result"
+            ),
+            "without {member}"
+        );
+        let mut stored = effect.clone();
+        stored
+            .pointer_mut("/payload/data/fact/external_result")
+            .and_then(Value::as_object_mut)
+            .expect("the result")
+            .shift_remove(member);
+        let error = refused(stored);
+        assert_eq!(
+            (error.code(), error.field()),
+            semantic_refusal,
+            "without {member}"
+        );
+    }
+
+    for (label, fact) in [
+        (
+            "a step's finish",
+            TaskSemanticFact::StepFinished {
+                step_index: STEP,
+                operation_label: OPERATION.to_owned(),
+                page_label: PAGE.to_owned(),
+                phase: None,
+            },
+        ),
+        (
+            "a terminal's intent",
+            TaskSemanticFact::Finalizing {
+                task_result: TaskOutcome::Failure,
+            },
+        ),
+    ] {
+        let mut stored = semantic(fact);
+        fact_object(&mut stored).insert("external_result".to_owned(), spelled.clone());
+        assert!(
+            serde_json::from_value::<EventPayload>(stored).is_err(),
+            "{label}"
+        );
+    }
+}
+
+// t9: a failed or cancelled terminal's public projection with a program result is byte for byte
+// the one without.
+#[test]
+fn l1_t9_a_terminals_public_projection_carries_no_result() {
+    for (label, task_result, outcome, _) in endings() {
+        let with_result = read_back(&semantic(terminal(
+            task_result,
+            Some(outcome.clone()),
+            Some(ExternalStepResult {
+                probe: Some(probe(ExternalProbeLevel::Frames, None)),
+                ..unexited(true)
+            }),
+        )));
+        let without = read_back(&semantic(terminal(task_result, Some(outcome), None)));
+        let projected = serde_json::to_string(&with_result.public_projection())
+            .expect("the projection encodes");
+        assert_eq!(
+            projected,
+            serde_json::to_string(&without.public_projection()).expect("the projection encodes"),
+            "{label}"
+        );
+        assert!(
+            !projected.contains("external_result"),
+            "{label}: {projected}"
+        );
+        assert!(!projected.contains("probe"), "{label}: {projected}");
+    }
+}
+
+/// The members of `value`, an object, in order.
+fn members(value: &Value) -> Vec<&str> {
+    value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// The fact of `stored`, a semantic record, as an object.
+fn fact_object(stored: &mut Value) -> &mut serde_json::Map<String, Value> {
+    stored
+        .pointer_mut("/payload/data/fact")
+        .and_then(Value::as_object_mut)
+        .expect("a semantic record's fact")
 }

@@ -151,7 +151,10 @@ other read; absent for a native run. Only the Full read of a run with such a ste
 `external_probes`, each such step whose information probe was on as `{step_index, probe}`, its
 effect's probe summary as recorded: it follows each tagged start by its `action_id` to the step's
 one `task.effect_completed` (one targeted read a step), so a native run's read reads nothing more.
-The run list's row carries `external` and no probe summary.
+The external step the run ended in, started last and never finished, whose program did not exit on
+its own, has no effect: its summary is the one the run's failed or cancelled terminal recorded in
+its `external_result`, read with the run's other records. The run list's row carries `external`
+and no probe summary.
 
 The run listing reads by run (Workflow #391 item 3): it first lists the runs of the
 window by their main admission (`task.requested`), their entry facts

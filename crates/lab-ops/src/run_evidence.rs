@@ -25,7 +25,9 @@
 //! Ledger revision 14 (Workflow #501 L-1): a step an external runner performed carries, after
 //! `page` and in each of the three row forms below, `external` `{runner, device_access}` as its
 //! start recorded it and, when its information probe was on, `probe`, the probe summary its
-//! effect recorded; a native step's rows keep their bytes.
+//! effect recorded, or, for the step the run ended in whose program did not exit on its own (so
+//! it has no effect), the one the run's failed or cancelled terminal recorded; a native step's
+//! rows keep their bytes.
 //!
 //! `final` is the terminal's page and the material ref of the run's last frame. `overlay` is the
 //! material ref of the run's task diagnostic stream, the JSON with every evaluated target's box
@@ -344,8 +346,9 @@ pub struct StepEvidence {
     /// runner performed it; `None` for a native step.
     pub external: Option<ExternalRunnerTag>,
     /// Ledger revision 14 (Workflow #501 L-1, the coordinator's addition of 12-14): what its
-    /// information probe kept, as its effect's program result recorded it; `None` for a native
-    /// step and an external step whose probe was off.
+    /// information probe kept, as its effect's program result recorded it, or the run's failed
+    /// or cancelled terminal's for the step the run ended in; `None` for a native step and an
+    /// external step whose probe was off.
     pub probe: Option<ExternalProbeSummary>,
 }
 
@@ -550,6 +553,10 @@ struct Assembly {
     frames: Vec<(u64, Option<FrameId>, String)>,
     final_page: Option<String>,
     failure: Option<CodeStr>,
+    /// Ledger revision 14 (Workflow #501 L-1): the probe summary the run's failed or cancelled
+    /// terminal recorded for the external step the run ended in, whose program did not exit on
+    /// its own.
+    ended_probe: Option<ExternalProbeSummary>,
     overlay: Option<String>,
     unencodable: Option<serde_json::Error>,
 }
@@ -659,10 +666,12 @@ impl Assembly {
             TaskSemanticFact::TerminalCommitted {
                 final_page: page,
                 outcome,
+                external_result,
                 ..
             } => {
                 self.final_page = page.clone();
                 self.failure = outcome.as_ref().map(|outcome| outcome.code().clone());
+                self.ended_probe = external_result.as_ref().and_then(|result| result.probe);
             }
             _ => {}
         }
@@ -686,9 +695,14 @@ impl Assembly {
                         .map_or(u64::MAX, |next| next.started.saturating_sub(1))
                 });
                 let mut evidence = step_evidence(step, end, &self.recognitions, &self.frames);
-                // The run ended in the step it never finished: its terminal failure is there.
+                // The run ended in the step it never finished: its terminal failure is there, and
+                // (ledger revision 14, Workflow #501 L-1) when an external runner performed it
+                // and its effect recorded no probe summary, the one its terminal recorded.
                 if Some(position) == last && step.finished.is_none() {
                     evidence.failure.clone_from(&self.failure);
+                    if evidence.external.is_some() && evidence.probe.is_none() {
+                        evidence.probe = self.ended_probe;
+                    }
                 }
                 evidence
             })
