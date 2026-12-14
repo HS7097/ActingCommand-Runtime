@@ -218,6 +218,10 @@ mod gate_482_k1v;
 // written to a file.
 #[cfg(test)]
 mod gate_pool_view;
+// Test-only: Workflow #434 LAB-7, what actingctl's retired gates held of the request a core row
+// sends (the pause's bounds and empty instance, run start's deadline and recovery package).
+#[cfg(test)]
+mod gate_434_lab7;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

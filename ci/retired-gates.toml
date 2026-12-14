@@ -1406,21 +1406,21 @@ fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::tests::task_run_request_uses_maximum_bounded_response_deadline"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Request shaping)."
-covered_by = "The Lab's run start row (crates/lab-ops core_ops) sends the contained run through the runtime client; actingcommand-actinglab-mcp::serve_calls::mcp_jobs_handles_entry_status holds its request (the #434 LAB-5G3 row)."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_run_start_sends_the_longest_deadline_and_the_recovery_package_by_its_path (LAB-7 fix round 1, its apps.toml row): the Lab's run start without --deadline, on the core row both front ends answer (core_ops::answer), sends the contained run with ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::tests::task_run_request_preserves_the_typed_recovery_identity"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Request shaping)."
-covered_by = "The Lab's run start row (crates/lab-ops core_ops) sends the contained run through the runtime client; actingcommand-actinglab-mcp::serve_calls::mcp_jobs_handles_entry_status holds its request (the #434 LAB-5G3 row)."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_run_start_sends_the_longest_deadline_and_the_recovery_package_by_its_path (LAB-7 fix round 1, its apps.toml row): the run the Lab's run start sends carries its recovery package as a typed recovery binding, by the path the file system makes absolute, beside its package."
 
 [[retired]]
 fragment = "apps"
 key = "14"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "Every test of the row was a test of apps/actingctl or the first MCP entry, which are deleted (row: Request shaping)."
-covered_by = "The Lab's run start row (crates/lab-ops core_ops) sends the contained run through the runtime client; actingcommand-actinglab-mcp::serve_calls::mcp_jobs_handles_entry_status holds its request (the #434 LAB-5G3 row)."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_run_start_sends_the_longest_deadline_and_the_recovery_package_by_its_path (LAB-7 fix round 1, its apps.toml row): the longest response deadline and the typed recovery binding of the run the Lab's run start sends."
 
 [[retired]]
 fragment = "apps"
@@ -1693,7 +1693,7 @@ fragment = "apps"
 test = "actingcommand-actingctl::gate::mcp_overview_parity::gate_actingctl_overview_and_ac_overview_answer_the_same_overview_for_the_same_arguments"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: CLI and MCP give the same answer for the same parameters: one parity test per slice on the real binaries (MCP-0 command table v1.1 §2.3; Wor)."
-covered_by = "the Lab's row serves the command line and MCP from one table row (crates/lab-ops core_ops); actingcommand-actinglab-mcp::serve_calls::mcp_stdio_one_row_per_kind holds an MCP answer to the command line's line (the #434 LAB-5G2b row)."
+covered_by = "None as a parity test: the property went with the program. The Lab's command line and ac_status are one implementation, lab-ops' status row (overview::instance_row and the overview's readers), so they cannot answer differently; that an MCP answer is the command line's line is actingcommand-actinglab-mcp::serve_calls::mcp_stdio_one_row_per_kind (the #434 LAB-5G2b row). What #480 PG-2e adapted it for, the row's pause carrying pause_mode and in_the_way as the status answers them, is actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way, in the apps.toml row of #480 PG-2e."
 
 [[retired]]
 fragment = "apps"
@@ -1749,7 +1749,7 @@ fragment = "apps"
 test = "actingcommand-actingctl::gate::mcp_overview_parity::gate_actingctl_overview_and_ac_overview_answer_the_same_foreground_the_instance_last_reported"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: CLI and MCP give the same answer for the same parameters: one parity test per slice on the real binaries (MCP-0 command table v1.1 §2.3; Wor)."
-covered_by = "the Lab's row serves the command line and MCP from one table row (crates/lab-ops core_ops); actingcommand-actinglab-mcp::serve_calls::mcp_stdio_one_row_per_kind holds an MCP answer to the command line's line (the #434 LAB-5G2b row)."
+covered_by = "actingcommand-lab-ops::lib::overview::tests::lab7_an_overview_row_shows_the_foreground_its_instance_last_reported (LAB-7 fix round 1, its apps.toml row): the row's foreground is the instance's own application.foreground fact, its package and observation time, and there is none without the fact or for another instance's. That the command line and ac_status answer it alike went with the program: one implementation, lab-ops' status row, answers both."
 
 [[retired]]
 fragment = "apps"
@@ -1931,28 +1931,28 @@ fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::gate_382_a1::gate_the_documented_forms_parse_to_their_commands"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: actingctl's closed grammar: the documented forms of pause/resume, emulator, selfcheck, install-transition and monitor-set parse to their com)."
-covered_by = "The Lab's command line grammar: actinglab's #434 LAB-2, LAB-2b and CLI-IN rows of apps.toml."
+covered_by = "actingcommand-actinglab::bin:actinglab::tests::gate_434_lab2::cli_short_words_parse (the #434 LAB-2 row): the Lab's short words parse to their row and parameters, pause with its instance, reason and drain and emu start with its instance and wait among them, and a word or flag the row does not take is refused naming it. install-transition's forms have no Lab row (that subcommand went with #434 LAB-6S4a)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::gate::cli_grammar::gate_a_usage_error_of_these_subcommands_is_reported_before_any_connection"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: actingctl's closed grammar: the documented forms of pause/resume, emulator, selfcheck, install-transition and monitor-set parse to their com)."
-covered_by = "The Lab's command line grammar: actinglab's #434 LAB-2, LAB-2b and CLI-IN rows of apps.toml."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_a_pause_out_of_its_bounds_or_of_an_empty_instance_sends_no_pause (LAB-7 fix round 1, its apps.toml row): on the pause row both front ends answer, a drain below 1000 ms or above 3 600 000 ms is actingctl_usage_invalid naming --drain, out_of_range with both bounds, a reason that is no pause reason the same naming --reason, not_recognised, and the pause at 3 600 000 ms is sent; the Lab reaches the Runtime before it reads them, so each refusal comes before any request, no longer before the connection. A required parameter missing is refused before anything reaches the Runtime: actingcommand-actinglab-mcp::serve_calls::mcp_refusals_send_nothing (the #434 LAB-5G2b row). install-transition went with #434 LAB-6S4a."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::gate::cli_grammar::gate_an_empty_instance_alias_is_a_usage_error_not_a_global_scope"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: actingctl's closed grammar: the documented forms of pause/resume, emulator, selfcheck, install-transition and monitor-set parse to their com)."
-covered_by = "The Lab's command line grammar: actinglab's #434 LAB-2, LAB-2b and CLI-IN rows of apps.toml."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_a_pause_out_of_its_bounds_or_of_an_empty_instance_sends_no_pause (LAB-7 fix round 1, its apps.toml row): an empty instance on the Lab's pause row is read as an instance selector and refused instance_unknown after one status read, and no pause is sent, so it is never the global scope (the Lab pauses every instance only when the instance is left out)."
 
 [[retired]]
 fragment = "apps"
 key = "13"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "Every test of the row was a test of apps/actingctl or the first MCP entry, which are deleted (row: actingctl's closed grammar: the documented forms of pause/resume, emulator, selfcheck, install-transition and monitor-set parse to their com)."
-covered_by = "The Lab's command line grammar: actinglab's #434 LAB-2, LAB-2b and CLI-IN rows of apps.toml."
+covered_by = "actingcommand-actinglab::bin:actinglab::tests::gate_434_lab2::cli_short_words_parse (the forms parse to their rows) and actingcommand-lab-ops::lib::gate_434_lab7::lab7_a_pause_out_of_its_bounds_or_of_an_empty_instance_sends_no_pause (the pause's bounds and an empty instance, nothing sent; LAB-7 fix round 1)."
 
 [[retired]]
 fragment = "apps"
@@ -2022,21 +2022,21 @@ fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::tests::mcp21_wait_bounds_an_emulator_control_or_a_task_run_and_its_expiry_names_the_request"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: actingctl emulator start|stop|restart and task-run take --wait <s> (1-3600); a wait that ends before its request prints {request_id?, correl)."
-covered_by = "The Lab's emu and run rows wait through lab-ops wait (moved by Workflow #434 LAB-1b); actingcommand-actinglab-mcp::serve_calls::mcp_run_show_and_run_stop_wait (the #434 LAB-5G3 row)."
+covered_by = "Its bound went with actingctl's --wait: the Lab's emu and run rows take a wait of any duration (contracts/lab-operations.json declares it a duration without a range; a run's own response deadline, at most 30 minutes, bounds a run), so 1 to 3600 s is no rule of the Lab; the MCP server's waits are bounded, ac_run_show's and ac_run_stop's wait_s 0 to the call budget and refused past it before anything is sent: actingcommand-actinglab-mcp::serve_calls::mcp_run_show_and_run_stop_wait (the #434 LAB-5G3 row). Its expiry, lab_ops::wait's: command_wait_expired with exit 1 and state in_progress, for emu start with the control's correlation id (actingcommand-lab-ops::lib::gate_434_lab7::lab7_an_emulator_wait_that_ends_first_is_command_wait_expired_and_the_control_goes_on, LAB-7 fix round 1, its apps.toml row) and for a run with its request id among the values (actingcommand-actinglab::bin:actinglab::tests::gate_463_s311::s311_a_wait_that_runs_out_writes_no_record_and_collect_records_it_once, exec.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::gate::emulator_wait::gate_an_emulator_wait_that_ends_first_exits_1_with_command_wait_expired_and_the_control_goes_on"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: actingctl emulator start|stop|restart and task-run take --wait <s> (1-3600); a wait that ends before its request prints {request_id?, correl)."
-covered_by = "The Lab's emu and run rows wait through lab-ops wait (moved by Workflow #434 LAB-1b); actingcommand-actinglab-mcp::serve_calls::mcp_run_show_and_run_stop_wait (the #434 LAB-5G3 row)."
+covered_by = "actingcommand-lab-ops::lib::gate_434_lab7::lab7_an_emulator_wait_that_ends_first_is_command_wait_expired_and_the_control_goes_on (LAB-7 fix round 1, its apps.toml row): the Lab's emu start with a wait that ends before its control is answered is command_wait_expired, exit 1, state in_progress with the control's correlation id, and the control, sent once, goes on and is answered afterwards."
 
 [[retired]]
 fragment = "apps"
 key = "53"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "Every test of the row was a test of apps/actingctl or the first MCP entry, which are deleted (row: actingctl emulator start|stop|restart and task-run take --wait <s> (1-3600); a wait that ends before its request prints {request_id?, correl)."
-covered_by = "The Lab's emu and run rows wait through lab-ops wait (moved by Workflow #434 LAB-1b); actingcommand-actinglab-mcp::serve_calls::mcp_run_show_and_run_stop_wait (the #434 LAB-5G3 row)."
+covered_by = "The expiry: actingcommand-lab-ops::lib::gate_434_lab7::lab7_an_emulator_wait_that_ends_first_is_command_wait_expired_and_the_control_goes_on (LAB-7 fix round 1) and actingcommand-actinglab::bin:actinglab::tests::gate_463_s311::s311_a_wait_that_runs_out_writes_no_record_and_collect_records_it_once (a run's, with its request id). The bound of 1 to 3600 s went with actingctl's --wait (the Lab's wait is any duration); the MCP server's wait_s is bounded by its call budget: actingcommand-actinglab-mcp::serve_calls::mcp_run_show_and_run_stop_wait."
 
 [[retired]]
 fragment = "apps"
@@ -2414,175 +2414,175 @@ fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e1_the_entry_pipes_both_ways_and_keeps_ids"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e1_the_entry_pipes_both_ways_and_keeps_ids (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e2_the_handshake_is_replayed_and_a_changed_protocol_version_is_refused"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e2_the_handshake_is_replayed_and_a_changed_protocol_version_is_refused (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e3_a_switch_happens_only_between_calls"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e3_a_switch_happens_only_between_calls (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e4_a_failed_candidate_keeps_the_old_child_and_is_reported"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e4_a_failed_candidate_keeps_the_old_child_and_is_reported (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e5_a_child_that_dies_mid_call_gives_outcome_unknown_and_is_never_resent"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e5_a_child_that_dies_mid_call_gives_outcome_unknown_and_is_never_resent (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e6_outstanding_handles_defer_the_switch_until_they_reach_zero"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e6_outstanding_handles_defer_the_switch_until_they_reach_zero (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e7_a_child_without_entry_status_counts_as_zero"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e7_a_child_without_entry_status_counts_as_zero (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e8_no_plan_while_an_install_operation_is_under_way"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e8_no_plan_while_an_install_operation_is_under_way (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e9_the_legacy_notice_is_sent_and_the_refetch_recorded"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e9_the_legacy_notice_is_sent_and_the_refetch_recorded (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e10_the_2026_07_28_notice_goes_through_subscriptions_listen"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e10_the_2026_07_28_notice_goes_through_subscriptions_listen (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e11_the_status_file_says_what_the_entry_runs"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e11_the_status_file_says_what_the_entry_runs (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::mcp::tests::gate_mcp_entry::e12_mcp_config_entry_renders_each_clients_snippet"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_434_lab5g5b::mcp_config_gives_each_clients_snippet (the #434 LAB-5G5b row): the Lab's mcp config renders each client's snippet of the second generation's entry, whose child is actinglab-mcp; the first generation's snippet went with it."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::entry_process::mcp_entry_process_pipes_a_session_and_switches_once"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY (v0.12.18; rd-1027/brief-mcp-entry.md, the owner, 10-27 14:24 and 14:37): the stable MCP entry pipes JSON-RPC both ways w)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::entry_process::mcp_entry_g2_process_pipes_a_session_and_switches_once (the same session piped and switched once by the second generation, whose child is actinglab-mcp; the #434 LAB-5G6 row of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e13_an_initial_plan_after_the_install_changed_under_the_child_is_a_switch"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e13_an_initial_plan_after_the_install_changed_under_the_child_is_a_switch (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e14_an_unfinished_operation_file_alone_does_not_hold_the_entry_back"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e14_an_unfinished_operation_file_alone_does_not_hold_the_entry_back (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::mcp::tests::gate_mcp_entry::e15_a_cancelled_call_leaves_no_uncollectable_handle"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-actinglab-mcp::server_stdio::mcp_loop_initialize_list_batch_and_cancel (the #434 LAB-5G2a row): a cancellation of a request not in flight or of a call already answered answers nothing and actingcommand/entryStatus holds nothing after it, on the Lab's MCP server the second generation runs as its child."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e16_the_status_names_the_outstanding_handles"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e16_the_status_names_the_outstanding_handles (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::bin:actingctl::mcp::tests::gate_mcp_entry::e17_a_run_pack_job_counts_while_it_submits"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-actinglab-mcp::serve_calls::mcp_jobs_handles_entry_status (the #434 LAB-5G3 row): ac_run_start's job counts in actingcommand/entryStatus while it submits, on the Lab's MCP server the second generation runs as its child."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e18_consecutive_refusals_back_off_and_carry_the_tunables"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e18_consecutive_refusals_back_off_and_carry_the_tunables (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e19_a_stopped_child_is_ended_only_past_its_grace"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e19_a_stopped_child_is_ended_only_past_its_grace (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e20_a_rejected_candidate_is_tried_once_more_after_settle"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e20_a_rejected_candidate_is_tried_once_more_after_settle (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e21_a_fresh_child_of_another_build_sends_the_notice"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e21_a_fresh_child_of_another_build_sends_the_notice (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e22_the_status_drops_an_answered_call_at_once"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e22_the_status_drops_an_answered_call_at_once (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-mcp-entry::bin:actingcommand-mcp-entry::tests::e23_a_zero_count_is_ignored_after_a_call_reached_the_child"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of the first MCP entry (apps/mcp-entry), which is deleted: what it ran is gone with the program (row: Workflow #421 MCP-ENTRY fix round 1 (v0.12.18; rd-1027/brief-mcp-entry-fix1.md, review rd-1027/mcp-entry/review.md): a first plan asked afte)."
-covered_by = "The second generation's own tests (apps/mcp-entry-g2: its E- cases copied for its child actinglab-mcp, the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
+covered_by = "actingcommand-mcp-entry-g2::bin:actingcommand-mcp-entry-g2::tests::e23_a_zero_count_is_ignored_after_a_call_reached_the_child (the same case for the second generation, whose child is actinglab-mcp; the #434 LAB-5G5a and LAB-5G6 rows of apps.toml)."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-actingctl::gate::mcp_packs::gate_r11_packs_and_ac_packs_answer_the_same_ui_irreversible_and_task_ids"
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl, which is deleted: what it ran is gone with the program (row: Workflow #429 R-11 (0.12.36; register §1.240; design rd-1029/429-A-runtime.md A.7.3; work order rd-1031/brief-r11.md, tests 1 to 6): a game)."
-covered_by = "actingcommand-contract::lib::standard_pack_ui::tests::r11_t1_a_valid_ui_json_reads_back_exactly_as_written, left in the same apps.toml row."
+covered_by = "That the command line and MCP answer the same went with the program: one reader, lab_ops::packs, answers both. What the answer holds, on that reader: actingcommand-lab-ops::lib::packs::tests::pc1_with_the_file_rows_carry_display_and_catalog_and_the_game_its_index (each row's ui, display and catalog and the game's ui, display and index, in the apps.toml row of #477 PC-1, which replaced ui.json), actingcommand-lab-ops::lib::packs::tests::r11_t4_irreversible_is_derived_from_the_package_s_provides and r11_t5_task_ids_are_the_composed_tasks_of_each_package (irreversible and the task ids per instance, in the R-11 row), and actingcommand-lab-ops::lib::packs::tests::lab7_a_catalog_naming_an_unregistered_package_is_one_warning_and_the_rows_stay (the refused game root's one standard_pack_root_invalid warning, package_not_listed, the rows kept; LAB-7 fix round 1, its apps.toml row). The test named here before, r11_t1_a_valid_ui_json_reads_back_exactly_as_written, was itself retired by Workflow #477 PC-1."
 
 [[retired]]
 fragment = "apps"
@@ -2863,7 +2863,6 @@ test = "actingcommand-actingctl::bin:actingctl::mcp::tests::gate_469_f1::f1_the_
 ruling = "Workflow #434 LAB-7 (board #434: the command line and MCP are shells around the Lab, and actingctl with its MCP server are the older shells that go; the owner's ruling of 11-15, brief-common.md: nothing is kept compatible with earlier builds)"
 reason = "A test of apps/actingctl that Workflow #469 F1 added on main after LAB-7's base, merged into LAB-7, which deletes the program: it ran on actingctl's own fake Runtime (A42's) and MCP tools, both gone (row: Workflow #469 F1 (0.12.62; register §1.387): the run reads show failure_values beside the code)."
 covered_by = "actingcommand-runtime-client::lib::tests::gate_c2::f1_a_run_terminal_carries_the_values_codes_mode_keeps_of_its_outcome (the brief status's terminal carries failure_values), which the diagnosis's runs rows hold verbatim; that runs_grouped keeps grouping by the code alone is actingcommand-lab-ops::lib::diagnose::f1_tests::f1_runs_grouped_groups_by_the_code_and_not_by_the_terminal_values (two failed runs of one code whose failure_values differ are one group without the member), in the apps.toml #469 F1 row."
-covered_by = "actingcommand-actingctl::gate::lab6s2b2::lab6s2b2_request_shutdown_receipt_decodes_as_the_released_helper_decodes, in the same apps.toml row: the cold path's receipt, decoded as the helper decodes it."
 
 # host.toml, the row of Workflow #392 DA-3 fix 1, work order point 1.
 [[retired]]

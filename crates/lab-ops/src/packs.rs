@@ -2438,4 +2438,73 @@ mod tests {
             ))
         );
     }
+
+    /// Workflow #434 LAB-7 (what actingctl's retired R-11 test 6 held beside the rows, its
+    /// refused game root): a `pack-catalog.json` whose entry names a package the bundle does not
+    /// register is refused whole. The answer is the one without the file, byte for byte, the rows
+    /// keeping `irreversible` and `task_ids`, but for one warning, `standard_pack_root_invalid`
+    /// naming the game, the file, `package_not_listed` and the entry's `package_id`.
+    #[test]
+    fn lab7_a_catalog_naming_an_unregistered_package_is_one_warning_and_the_rows_stay() {
+        use crate::standard_pack_schedule_fixture::write_json;
+        let root = TempDir::new().expect("tempdir");
+        let (config, game_root) = pc1_install(root.path());
+        let without = r11_answer(&config);
+        assert!(without.warnings().is_empty(), "{:?}", without.warnings());
+        let without_line = serde_json::to_string(without.packs()).expect("encode the answer");
+
+        write_json(
+            &game_root.join(STANDARD_PACK_CATALOG_FILE),
+            &serde_json::json!({
+                "schema_version": "actingcommand.pack-catalog.v1",
+                "game": GAME,
+                "packs": [{"package_id": "fixture.absent", "title": {"en": "Absent"},
+                           "summary": {"en": "Not in the bundle."},
+                           "consumes": [], "produces": []}]
+            }),
+        );
+        let refused = r11_answer(&config);
+
+        assert_eq!(
+            serde_json::to_string(refused.packs()).expect("encode the answer"),
+            without_line,
+            "the answer but its warning is the one without the file"
+        );
+        let rows = rows_by_package(&refused);
+        assert_eq!(rows[IRREVERSIBLE]["irreversible"], Value::Bool(true));
+        assert_eq!(
+            rows[IRREVERSIBLE]["task_ids"],
+            serde_json::json!(["fixture.one"])
+        );
+        assert_eq!(rows[PLAIN]["irreversible"], Value::Bool(false));
+        let base = Path::new(&refused.packs().source().config)
+            .parent()
+            .expect("the configuration's folder")
+            .to_path_buf();
+        let warnings = refused.warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].is(SharedCode::StandardPackRootInvalid),
+            "{warnings:?}"
+        );
+        assert_eq!(warnings[0].value("game"), Some(&Value::from(GAME)));
+        assert_eq!(
+            warnings[0].value("path"),
+            Some(&Value::from(
+                base.join("packages")
+                    .join(GAME)
+                    .join(STANDARD_PACK_CATALOG_FILE)
+                    .display()
+                    .to_string()
+            ))
+        );
+        assert_eq!(
+            warnings[0].value("standard_pack_problem"),
+            Some(&Value::from("package_not_listed"))
+        );
+        assert_eq!(
+            warnings[0].value("json_pointer"),
+            Some(&Value::from("/packs/0/package_id"))
+        );
+    }
 }

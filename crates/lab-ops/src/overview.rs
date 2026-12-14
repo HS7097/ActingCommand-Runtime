@@ -2476,6 +2476,48 @@ mod tests {
         );
     }
 
+    // Workflow #434 LAB-7 (what actingctl's retired overview foreground parity gate held, Workflow
+    // #389 MCP-5b, command table §4.6, D10): the row's `foreground` is the instance's own program
+    // fact `application.foreground`, the package the foreground gate last recorded with the time
+    // it was observed; another instance's fact is not its own, an instance without the fact has
+    // no block, and a value that is not text is none.
+    #[test]
+    fn lab7_an_overview_row_shows_the_foreground_its_instance_last_reported() {
+        let issuer = IdentifierIssuer::new().expect("identifier issuer");
+        let (reported, other, silent) = (
+            mint_instance(&issuer),
+            mint_instance(&issuer),
+            mint_instance(&issuer),
+        );
+        let record = |instance_id: InstanceId, value: FactValue, at: u64| RuntimeFactRecord {
+            scope: RuntimeFactScope::Instance { instance_id },
+            key: APPLICATION_FOREGROUND_FACT_KEY.to_owned(),
+            value,
+            observed_at_unix_ms: at,
+            source: OriginModule::Runtime,
+            ttl_ms: None,
+        };
+        let snapshot = facts(vec![
+            record(other, FactValue::String("neutral.other".to_owned()), 900),
+            record(
+                reported,
+                FactValue::String("neutral.package".to_owned()),
+                1_000,
+            ),
+        ]);
+        assert_eq!(
+            foreground(&snapshot, reported),
+            Some(json!({"package": "neutral.package", "observed_at_unix_ms": 1_000}))
+        );
+        assert_eq!(
+            foreground(&snapshot, other),
+            Some(json!({"package": "neutral.other", "observed_at_unix_ms": 900}))
+        );
+        assert_eq!(foreground(&snapshot, silent), None);
+        let not_text = facts(vec![record(reported, FactValue::Integer(1), 1_000)]);
+        assert_eq!(foreground(&not_text, reported), None);
+    }
+
     // Workflow #386 SR-6b, MCP-19b (apps key 81; register §1.144 M19B-3; scheduling model §8.2
     // item 4): an instance row whose instance the latest evaluation decided for shows that
     // instance's not-running row verbatim, and a row the answer has no entry for has none. A read

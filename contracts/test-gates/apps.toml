@@ -3329,3 +3329,15 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_install_busy::ib_ih_adb_and_any_other_running_image_still_block",
 ]
 incident = ["INSTALL-BUSY"]
+
+# Workflow #434 LAB-7 fix round 1 (what actingctl's retired gates held, on the Lab's side; their retirements in ci/retired-gates.toml): on the core rows both front ends answer (core_ops::answer, a kept connection to the scripted Runtime), a pause whose drain is below 1000 ms or above 3 600 000 ms is actingctl_usage_invalid naming --drain, out_of_range with both bounds, and one whose reason is no pause reason the same naming --reason, not_recognised, nothing sent; an empty instance is refused instance_unknown after one status read, never a pause of every instance; the pause at 3 600 000 ms is sent. run start without --deadline sends the run with the contract's longest response deadline, its package and its typed recovery package by their absolute paths. emu start with a wait of 0 ms whose control is answered only afterwards is command_wait_expired, exit 1, state in_progress with the control's correlation id, and the control, sent once, goes on. The overview row's foreground is the instance's own application.foreground fact, package and observation time, none for another instance's, without the fact or for a value that is not text. packs with a pack-catalog.json whose entry names a package the bundle does not register answers as without the file, irreversible and task_ids kept, beside one standard_pack_root_invalid naming the game, the file, package_not_listed and the entry's package_id
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_434_lab7::lab7_a_pause_out_of_its_bounds_or_of_an_empty_instance_sends_no_pause",
+    "actingcommand-lab-ops::lib::gate_434_lab7::lab7_run_start_sends_the_longest_deadline_and_the_recovery_package_by_its_path",
+    "actingcommand-lab-ops::lib::gate_434_lab7::lab7_an_emulator_wait_that_ends_first_is_command_wait_expired_and_the_control_goes_on",
+    "actingcommand-lab-ops::lib::overview::tests::lab7_an_overview_row_shows_the_foreground_its_instance_last_reported",
+    "actingcommand-lab-ops::lib::packs::tests::lab7_a_catalog_naming_an_unregistered_package_is_one_warning_and_the_rows_stay",
+]
+incident = ["#434 LAB-7"]
