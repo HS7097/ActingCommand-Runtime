@@ -34,7 +34,9 @@ pub(super) const RECOGNIZE_ARTIFACT_READS: FlagReads = FlagReads {
 
 /// Workflow #434 LAB-5B3: the flags `recognize` reads: the legacy routing it refuses, its target,
 /// and the frame input and package of the four readers. #479 TPL-OFFLINE: and the template
-/// allowance its reading judges under ([`TEMPLATE_ALLOWANCE_READS`]).
+/// allowance its reading judges under ([`TEMPLATE_ALLOWANCE_READS`]). Workflow #522 S2: and the
+/// display rule its frames are read under (`offline_rule::DISPLAY_RULE_READS`), as each of the four
+/// readers.
 pub(super) const RECOGNIZE_READS: FlagReads = FlagReads {
     row: "recognize",
     parts: &[
@@ -48,6 +50,7 @@ pub(super) const RECOGNIZE_READS: FlagReads = FlagReads {
         &TEMPLATE_ALLOWANCE_READS,
         &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
     ],
     positionals: &[],
 };
@@ -67,6 +70,7 @@ pub(super) const DETECT_PAGE_READS: FlagReads = FlagReads {
         &TEMPLATE_ALLOWANCE_READS,
         &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
     ],
     positionals: &[],
 };
@@ -163,6 +167,7 @@ pub(super) const CURRENT_PAGE_READS: FlagReads = FlagReads {
         &TEMPLATE_ALLOWANCE_READS,
         &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
     ],
     positionals: &[],
 };
@@ -182,6 +187,7 @@ pub(super) const IS_VISIBLE_READS: FlagReads = FlagReads {
         &TEMPLATE_ALLOWANCE_READS,
         &super::offline_variants::TEMPLATE_VARIANTS_READS,
         &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
     ],
     positionals: &["<target>"],
 };
@@ -241,21 +247,25 @@ pub(super) fn run_recognize(global: &GlobalOptions, args: &[String]) -> CliOutco
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
+    let display_rule = prepared.display_rule;
     let request = RecognizeRequest {
         input: prepared.input,
         target,
     };
     // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
-    // the template variants it read the package for.
-    super::offline_variants::answer_with_variants(
-        with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                serialize_response(lab.recognize(request)?)?,
-                ocr_deadline_max,
+    // the template variants it read the package for. Workflow #522 S2: and the display rule.
+    super::offline_rule::answer_with_rule(
+        super::offline_variants::answer_with_variants(
+            with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    serialize_response(lab.recognize(request)?)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )?,
-        template_variants.as_deref(),
+        display_rule.as_ref(),
     )
 }
 
@@ -279,22 +289,27 @@ pub(super) fn run_detect_page(global: &GlobalOptions, args: &[String]) -> CliOut
         let ocr_deadline_max = prepared.ocr_deadline_max;
         let template_allowance = prepared.template_allowance;
         let template_variants = prepared.template_variants;
+        let display_rule = prepared.display_rule;
         let request = DetectPageRequest {
             input: prepared.input,
             check_pages,
         };
         let output = lab.detect_page(request)?;
         // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392
-        // V5b: and the template variants it read the package for.
-        super::offline_variants::answer_with_variants(
-            with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    record_detect_page_output(&mut ledger, output)?,
-                    ocr_deadline_max,
+        // V5b: and the template variants it read the package for. Workflow #522 S2: and the
+        // display rule.
+        super::offline_rule::answer_with_rule(
+            super::offline_variants::answer_with_variants(
+                with_template_allowance(
+                    super::offline_ocr::with_ocr_deadline(
+                        record_detect_page_output(&mut ledger, output)?,
+                        ocr_deadline_max,
+                    )?,
+                    template_allowance,
                 )?,
-                template_allowance,
+                template_variants.as_deref(),
             )?,
-            template_variants.as_deref(),
+            display_rule.as_ref(),
         )
     })();
     finish_semantic_result_with_ledger(global, ledger, result)
@@ -312,20 +327,24 @@ pub(super) fn run_current_page(global: &GlobalOptions, args: &[String]) -> CliOu
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
+    let display_rule = prepared.display_rule;
     let request = CurrentPageRequest {
         input: prepared.input,
     };
     // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392 V5b:
-    // and the template variants it read the package for.
-    super::offline_variants::answer_with_variants(
-        with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                serialize_response(lab.current_page(request)?)?,
-                ocr_deadline_max,
+    // and the template variants it read the package for. Workflow #522 S2: and the display rule.
+    super::offline_rule::answer_with_rule(
+        super::offline_variants::answer_with_variants(
+            with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    serialize_response(lab.current_page(request)?)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )?,
-        template_variants.as_deref(),
+        display_rule.as_ref(),
     )
 }
 
@@ -342,21 +361,25 @@ pub(super) fn run_is_visible(global: &GlobalOptions, args: &[String]) -> CliOutc
     let ocr_deadline_max = prepared.ocr_deadline_max;
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
+    let display_rule = prepared.display_rule;
     let request = IsVisibleRequest {
         input: prepared.input,
         target,
     };
     // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
-    // the template variants it read the package for.
-    super::offline_variants::answer_with_variants(
-        with_template_allowance(
-            super::offline_ocr::with_ocr_deadline(
-                serialize_response(lab.is_visible(request)?)?,
-                ocr_deadline_max,
+    // the template variants it read the package for. Workflow #522 S2: and the display rule.
+    super::offline_rule::answer_with_rule(
+        super::offline_variants::answer_with_variants(
+            with_template_allowance(
+                super::offline_ocr::with_ocr_deadline(
+                    serialize_response(lab.is_visible(request)?)?,
+                    ocr_deadline_max,
+                )?,
+                template_allowance,
             )?,
-            template_allowance,
+            template_variants.as_deref(),
         )?,
-        template_variants.as_deref(),
+        display_rule.as_ref(),
     )
 }
 
@@ -378,6 +401,10 @@ struct PreparedReadonlyInput {
     /// Workflow #392 V5b: the template variants `--template-variants` gave, in order, which the
     /// package of `input` is read for; its answer then names them. `None` without the option.
     template_variants: Option<Vec<String>>,
+    /// Workflow #522 S2: the display rule `--factor-milli` and its anchor area and insets gave
+    /// (the four readers alone), which the frames of `input` are read under; its answer then names
+    /// it. `None` without it.
+    display_rule: Option<actingcommand_lab::OfflineDisplayRule>,
 }
 
 /// Workflow #396 LAB-3: an OCR target (or a composite with an OCR member) is refused with
@@ -401,14 +428,19 @@ fn prepare_recognition_input(
 /// #411 Lab B-2 (R1): the input of `recognize`, `detect-page`, `current-page` and `is-visible`:
 /// one to five `--scene` frames, oldest first, the last the current frame. Counts and sizes are
 /// refused before anything is evaluated (R3). One frame is read by the Lab as before; a frame set
-/// is read here and handed over as the current frame and its earlier frames.
+/// is read here and handed over as the current frame and its earlier frames. Workflow #522 S2: the
+/// display rule the frames are read under (`offline_rule::reader_rule`), refused before the
+/// package is loaded or a frame read.
 fn prepare_frame_input(
     global: &GlobalOptions,
     flags: &FlagArgs,
     require_pages: bool,
 ) -> CliOutcome<PreparedReadonlyInput> {
     let paths = scene_paths(flags)?;
+    let display_rule = super::offline_rule::reader_rule(flags)?;
     let mut prepared = prepare_recognition_input(global, flags, require_pages)?;
+    prepared.input.display_rule = display_rule;
+    prepared.display_rule = display_rule;
     if paths.is_empty() {
         return Ok(prepared);
     }
@@ -639,11 +671,14 @@ fn prepare_recognition_input_with_config(
             // #479 TPL-ALLOW: none without `--template-allowance-milli`.
             template_allowance: template_allowance
                 .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
+            // Workflow #522 S2: the four readers set it (`prepare_frame_input`); none here.
+            display_rule: None,
         },
         capture_instance_alias,
         ocr_deadline_max,
         template_allowance,
         template_variants,
+        display_rule: None,
     })
 }
 

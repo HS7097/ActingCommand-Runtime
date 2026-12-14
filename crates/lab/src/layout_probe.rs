@@ -58,15 +58,42 @@
 //!   marks with their counts and one line of reading ([`reading`]) over the found marks that take
 //!   part in it (a known place across, not repeated, not forbidden); the pages ordered by the share
 //!   of their template marks found come first.
+//!
+//! Workflow #522 S2 (the coordinator's ruling of 12-14 on board #522; `contracts/display-adapter.md`
+//! section 14, "A rule given" and "The sweep"):
+//!
+//! - **A rule given** ([`ProbeScale::Rule`]). With a factor (`--factor-milli`), the anchor area and
+//!   the safe area's insets, the frame is brought by the kernel's frame gate under that rule, an
+//!   instance's rule by `factor` (`crate::scene_under_rule`, `lab_scene_under`: the gate's map and
+//!   its one resample, a run's), whatever its size: the scale frame a run of such an instance
+//!   recognises on. Its rooms are the anchor area's length less the base's, across and down, each
+//!   signed; the places of each axis lie at the anchor area's start plus 0, half the room rounded
+//!   down and the room. Each mark answers, beside its class, the nearest place along each axis and
+//!   how far its offset lies from it ([`AxisReading`]); a found mark whose `dy` lies within the
+//!   tolerance of a place down is classed across as before. Without a rule nothing changes, byte
+//!   for byte.
+//! - **The sweep** ([`ProbeScale::Sweep`]). The factor is swept over a range (by default the
+//!   frame's width and height over the base's) by a coarse step, smallest first, and then by a fine
+//!   step within a coarse step either side of the coarse scan's best. Each candidate brings the
+//!   frame by the gate once and searches each mark it judges by once, as a mark is searched above
+//!   (the same comparison, threshold and allowance, no second comparison): its score is the lowest
+//!   of their scores, and it qualifies when each is found exactly once. The coarse scan stops early
+//!   once its best reaches [`LAYOUT_PROBE_SWEEP_HIGH_MILLI`] and [`LAYOUT_PROBE_SWEEP_DROP_STEPS`]
+//!   steps in a row lie more than [`LAYOUT_PROBE_SWEEP_DROP_MILLI`] below it. The best candidate
+//!   is the highest score, the middle of a run of equal scores (factors that bring the frame to the
+//!   same scale frame score alike). A time limit ends the sweep where it got, said in the answer.
+//!   The answer is the whole answer of a rule given at the best factor, with the sweep beside it.
 
-use crate::display_base::scene_size_unsupported;
+use crate::display_base::{OfflineDisplayRule, scene_size_unsupported, scene_under_rule};
 use crate::readonly::{load_evaluator, load_page_detector, recognition_scene};
 use crate::recording::marks::default_search;
 use crate::{
-    LAB_RECORDING_DEFAULT_SEARCH_MARGIN, Lab, LabPorts, ReadonlyRecognitionInput, RecordRect,
-    RecordSize, package_base,
+    Clock, LAB_RECORDING_DEFAULT_SEARCH_MARGIN, Lab, LabPorts, ReadonlyRecognitionInput,
+    RecordRect, RecordSize, package_base,
 };
-use actingcommand_contract::{CaptureExtent, DisplayArea, DisplayScaleBy, LabError, LabResult};
+use actingcommand_contract::{
+    CaptureExtent, CaptureInsets, DisplayArea, DisplayScaleBy, LabError, LabResult,
+};
 use actingcommand_display_adapter::{
     DisplayMap, DisplayMapError, DisplayObservation, DisplayProblem, DisplayRule, Orientation,
 };
@@ -119,6 +146,25 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     factor: None,
 };
 
+/// Workflow #522 S2: a sweep's coarse step when the caller gives none, in thousandths of a factor.
+/// The peak of a score over the factor can be only a few hundredths wide, which a step of 0.01 does
+/// not step over.
+pub const LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI: u32 = 10;
+/// Workflow #522 S2: a sweep's fine step when the caller gives none, in thousandths: on a frame
+/// 2400 pixels wide about a pixel of the scale frame.
+pub const LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI: u32 = 1;
+/// Workflow #522 S2: the early stop's floor, in thousandths of a score: a coarse scan stops early
+/// only once its best score reaches it.
+pub const LAYOUT_PROBE_SWEEP_HIGH_MILLI: u16 = 800;
+/// Workflow #522 S2: how far, in thousandths of a score, a coarse step's score must lie below the
+/// best to count towards the early stop: neighbouring steps jitter by less.
+pub const LAYOUT_PROBE_SWEEP_DROP_MILLI: u16 = 50;
+/// Workflow #522 S2: how many coarse steps in a row must lie that far below the best for the coarse
+/// scan to stop early: one alone may be a jitter.
+pub const LAYOUT_PROBE_SWEEP_DROP_STEPS: u32 = 2;
+/// Workflow #522 S2: a sweep's time limit when the caller gives none, in seconds.
+pub const LAYOUT_PROBE_SWEEP_LIMIT_S: u32 = 60;
+
 /// What the layout probe reads: the input the offline `recognize` reads (its scene a saved frame,
 /// given as `scene` or `scene_path`; no capture and no earlier frames), one page of the package or
 /// every page, and the tolerance.
@@ -128,6 +174,38 @@ pub struct LayoutProbeRequest {
     pub page: Option<String>,
     /// How far, in scale-frame pixels, a mark may lie from a place and still be at it.
     pub tolerance_px: u32,
+    /// Workflow #522 S2: how the frame is brought to the scale frame it is measured on.
+    pub scale: ProbeScale,
+}
+
+/// Workflow #522 S2: how the layout probe brings its frame to the scale frame it measures on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeScale {
+    /// Workflow #392 DA-L0: the base's own reduction, else by its height on the screen; the answer
+    /// as before, byte for byte.
+    ByHeight,
+    /// A rule given: the kernel's frame gate under it.
+    Rule(OfflineDisplayRule),
+    /// The factor swept, under the anchor area and the insets given.
+    Sweep(LayoutSweep),
+}
+
+/// Workflow #522 S2: what a sweep of the factor is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutSweep {
+    pub anchor_area: DisplayArea,
+    /// The safe area's insets, device pixels; read only with the anchors on the safe area.
+    pub insets: CaptureInsets,
+    /// The range's ends, in thousandths; `None`: the lower and the higher of the frame's width over
+    /// the base's and its height over the base's (rounded down and up), held to 1000 to 8000.
+    pub from_milli: Option<u32>,
+    pub to_milli: Option<u32>,
+    pub coarse_step_milli: u32,
+    pub fine_step_milli: u32,
+    /// The template marks it judges by; `None`: those the page `page` requires.
+    pub marks: Option<Vec<String>>,
+    /// The time limit of the whole sweep, in seconds.
+    pub limit_s: u32,
 }
 
 /// A size in pixels.
@@ -154,12 +232,31 @@ pub struct ProbeRect {
     pub height: i64,
 }
 
-/// The `dx` each place stands for: 0, half the room rounded down, the room.
+/// The `dx` each place stands for: 0, half the room rounded down, the room. Workflow #522 S2: under
+/// a rule given, each plus the anchor area's start, across or (`places_down`) down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ProbePlaces {
     pub start: i64,
     pub centre: i64,
     pub end: i64,
+}
+
+/// Workflow #522 S2: one of the three places of an axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbePlace {
+    Start,
+    Centre,
+    End,
+}
+
+/// Workflow #522 S2: under a rule given, where a mark's offset along one axis lies: the nearest of
+/// the axis's three places (the earlier at a tie, in the order start, centre, end) and how far the
+/// offset lies from it, signed; both `None` where the axis's base place is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AxisReading {
+    pub place: Option<ProbePlace>,
+    pub off_by: Option<i64>,
 }
 
 /// The rule of a page that names a mark: it requires it, it is a member of one of its `any_of`
@@ -259,6 +356,14 @@ pub struct MarkProbe {
     /// `None` where the room is too small to tell, or for a found mark whose base place across is
     /// unknown.
     pub class: Option<MarkClass>,
+    /// Workflow #522 S2: under a rule given, where `dx` lies among the places across; absent
+    /// otherwise, so the answer is as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub across: Option<AxisReading>,
+    /// Workflow #522 S2: under a rule given, where `dy` lies among the places down; absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub down: Option<AxisReading>,
 }
 
 impl MarkProbe {
@@ -348,6 +453,33 @@ pub struct PageShare {
     pub probed: u32,
 }
 
+/// Workflow #522 S2: one candidate of a sweep: its factor, its score (the lowest of the scores of
+/// the marks it judges by) and whether it qualifies (each of them found exactly once).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SweepPoint {
+    pub factor_milli: u32,
+    pub score: f32,
+    pub qualified: bool,
+}
+
+/// Workflow #522 S2: what a sweep of the factor did: its range, its steps, its time limit and the
+/// marks it judged by; every candidate it scored, by factor (`curve`); the best; whether its coarse
+/// scan stopped early, and whether it was done before its time limit (`complete` false: the time
+/// limit ended it where it got).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SweepAnswer {
+    pub from_milli: u32,
+    pub to_milli: u32,
+    pub coarse_step_milli: u32,
+    pub fine_step_milli: u32,
+    pub limit_s: u32,
+    pub marks: Vec<String>,
+    pub curve: Vec<SweepPoint>,
+    pub best: SweepPoint,
+    pub stopped_early: bool,
+    pub complete: bool,
+}
+
 /// The layout probe's answer: mark ids, rectangles, offsets, scores, counts, the frame's size and
 /// the factor; no pixel, no text read from the frame.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -357,26 +489,43 @@ pub struct LayoutProbeResponse {
     pub pages_by_share: Vec<PageShare>,
     pub frame: ProbeSize,
     pub base: ProbeSize,
+    /// Workflow #522 S2: the rule the frame was brought by, given or (a sweep) its best; absent
+    /// without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<OfflineDisplayRule>,
     pub factor: ProbeFactor,
     pub scale_frame: ProbeSize,
-    /// The scale frame's width less the base's.
-    pub room: u32,
+    /// The scale frame's width less the base's. Workflow #522 S2: under a rule given, the anchor
+    /// area's width less the base's, signed.
+    pub room: i64,
+    /// Workflow #522 S2: under a rule given, the anchor area's height less the base's, signed;
+    /// absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_down: Option<i64>,
     pub tolerance_px: u32,
     pub places: ProbePlaces,
+    /// Workflow #522 S2: under a rule given, the places down; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places_down: Option<ProbePlaces>,
     pub room_too_small: bool,
     pub pages: Vec<PageProbe>,
     /// Every template mark of the chosen pages, each once, as the first page that names it
     /// answers it.
     pub overall: ProbeSummary,
+    /// Workflow #522 S2: the sweep that chose the rule; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<SweepAnswer>,
 }
 
 impl<P: LabPorts> Lab<P> {
-    /// Workflow #392 DA-L0: the layout probe (see the module header).
+    /// Workflow #392 DA-L0: the layout probe (see the module header). Workflow #522 S2: by height
+    /// as before, under a rule given, or the factor swept ([`ProbeScale`]).
     pub fn layout_probe(&mut self, request: LayoutProbeRequest) -> LabResult<LayoutProbeResponse> {
         let LayoutProbeRequest {
             mut input,
             page,
             tolerance_px,
+            scale,
         } = request;
         if input.scene.is_none() && input.scene_path.is_none() {
             return Err(LabError::usage(
@@ -400,11 +549,97 @@ impl<P: LabPorts> Lab<P> {
             )
         })?;
         let pages = chosen_pages(&detector, page.as_deref())?;
-        let frame = ScaleFrame::of(base, recognition_scene(self, &mut input)?)?;
-        let places = Places::new(frame.room, tolerance_px);
-        let mut search = Search {
+        // Workflow #522 S2: the marks a sweep judges by, refused before the scene is read.
+        let judged = match &scale {
+            ProbeScale::Sweep(sweep) => Some(sweep_marks(
+                &evaluator,
+                &pages,
+                page.as_deref(),
+                sweep.marks.as_deref(),
+            )?),
+            ProbeScale::ByHeight | ProbeScale::Rule(_) => None,
+        };
+        let scene = recognition_scene(self, &mut input)?;
+        let probe = Probe {
             evaluator: &evaluator,
             input: &input,
+            pages: &pages,
+            base,
+            tolerance_px,
+        };
+        let (sweep, marks) = match (scale, judged) {
+            (ProbeScale::ByHeight, _) => return probe.measure(&ScaleFrame::of(base, scene)?, None),
+            (ProbeScale::Rule(rule), _) => {
+                return probe.measure(&ScaleFrame::under(base, &scene, &rule)?, Some(rule));
+            }
+            (ProbeScale::Sweep(sweep), Some(marks)) => (sweep, marks),
+            (ProbeScale::Sweep(_), None) => {
+                return Err(LabError::device(
+                    "the layout probe's sweep has no marks to judge by",
+                ));
+            }
+        };
+        // Workflow #522 S2: the sweep, under the Lab's clock, then the whole answer at its best.
+        let (ids, targets) = marks;
+        let plan = SweepPlan::of(&sweep, base, (scene.width(), scene.height()))?;
+        let clock = self.ports().clock();
+        let started = clock.now_unix_ms()?;
+        let limit_ms = u64::from(sweep.limit_s).saturating_mul(1000);
+        let rule_at = |factor_milli: u32| OfflineDisplayRule {
+            factor_milli,
+            anchor_area: sweep.anchor_area,
+            insets: sweep.insets,
+        };
+        let run = sweep_factors(
+            plan,
+            |factor_milli| probe.score(&scene, &targets, rule_at(factor_milli)),
+            || Ok(clock.now_unix_ms()?.saturating_sub(started) >= limit_ms),
+        )?;
+        let best = run.best.ok_or_else(|| {
+            LabError::device("the layout probe's sweep scored no factor of its range")
+        })?;
+        let rule = rule_at(best.factor_milli);
+        let mut answer = probe.measure(&ScaleFrame::under(base, &scene, &rule)?, Some(rule))?;
+        answer.sweep = Some(SweepAnswer {
+            from_milli: plan.from,
+            to_milli: plan.to,
+            coarse_step_milli: plan.coarse,
+            fine_step_milli: plan.fine,
+            limit_s: sweep.limit_s,
+            marks: ids,
+            curve: run.curve,
+            best,
+            stopped_early: run.stopped_early,
+            complete: run.complete,
+        });
+        Ok(answer)
+    }
+}
+
+/// Workflow #522 S2: what one measurement of the probe reads besides its frame: the package, the
+/// chosen pages, the base and the tolerance.
+struct Probe<'a> {
+    evaluator: &'a RecognitionEvaluator,
+    input: &'a ReadonlyRecognitionInput,
+    pages: &'a [&'a PageDefinition],
+    base: (u32, u32),
+    tolerance_px: u32,
+}
+
+impl Probe<'_> {
+    /// Workflow #392 DA-L0: the answer on `frame` (see the module header); Workflow #522 S2: under
+    /// `rule` when it was brought by one, which the answer names with its rooms and places down and
+    /// each mark's place along each axis.
+    fn measure(
+        &self,
+        frame: &ScaleFrame,
+        under: Option<OfflineDisplayRule>,
+    ) -> LabResult<LayoutProbeResponse> {
+        let (base, tolerance_px, pages) = (self.base, self.tolerance_px, self.pages);
+        let places = Places::new(frame.origin, frame.room, tolerance_px, under.is_some());
+        let mut search = Search {
+            evaluator: self.evaluator,
+            input: self.input,
             scene: &frame.scene,
             base,
             spectra: RegionSpectra::default(),
@@ -412,7 +647,7 @@ impl<P: LabPorts> Lab<P> {
         };
         // Each mark once, in the order the pages first name it.
         let mut measured = BTreeMap::new();
-        for definition in &pages {
+        for definition in pages {
             for (id, _) in named(definition) {
                 if let Entry::Vacant(entry) = measured.entry(id.to_owned()) {
                     entry.insert(search.mark(id, &places)?);
@@ -420,7 +655,7 @@ impl<P: LabPorts> Lab<P> {
             }
         }
         let mut answers = Vec::with_capacity(pages.len());
-        for definition in &pages {
+        for definition in pages {
             let mut marks = Vec::new();
             let mut not_probed = Vec::new();
             for (id, rule) in named(definition) {
@@ -480,23 +715,318 @@ impl<P: LabPorts> Lab<P> {
                 width: base.0,
                 height: base.1,
             },
+            rule: under,
             factor: frame.factor,
             scale_frame: ProbeSize {
                 width: frame.scene.width(),
                 height: frame.scene.height(),
             },
-            room: frame.room,
+            room: places.across.room(),
+            room_down: under.is_some().then_some(places.down.room()),
             tolerance_px,
-            places: ProbePlaces {
-                start: 0,
-                centre: places.centre,
-                end: places.room,
-            },
+            places: places.across.answer(),
+            places_down: under.is_some().then_some(places.down.answer()),
             room_too_small: places.too_small,
             pages: answers,
             overall,
+            sweep: None,
         })
     }
+
+    /// Workflow #522 S2: one candidate of a sweep: `scene` brought by the kernel's frame gate under
+    /// `rule` ([`ScaleFrame::under`]) and each of `targets` searched once on it as
+    /// [`Search::template`] searches a mark (the comparison, threshold and allowance a run's
+    /// recognition takes; no second comparison): the lowest of their scores, and whether each was
+    /// found exactly once.
+    fn score(
+        &self,
+        scene: &Scene,
+        targets: &[&TemplateTarget],
+        rule: OfflineDisplayRule,
+    ) -> LabResult<SweepPoint> {
+        let frame = ScaleFrame::under(self.base, scene, &rule)?;
+        let places = Places::new(frame.origin, frame.room, self.tolerance_px, true);
+        let mut search = Search {
+            evaluator: self.evaluator,
+            input: self.input,
+            scene: &frame.scene,
+            base: self.base,
+            spectra: RegionSpectra::default(),
+            clock: SearchClock::system(),
+        };
+        let mut lowest: Option<f32> = None;
+        let mut qualified = true;
+        for target in targets {
+            let mark = search.template(target, &places)?;
+            lowest = Some(lowest.map_or(mark.score, |low| low.min(mark.score)));
+            qualified = qualified && mark.found() && mark.matches == 1;
+        }
+        Ok(SweepPoint {
+            factor_milli: rule.factor_milli,
+            score: lowest.unwrap_or(0.0),
+            qualified,
+        })
+    }
+}
+
+/// Workflow #522 S2: the template marks a sweep judges by, with their ids: `marks`, each a template
+/// mark of the recognition pack this build searches, in the order given; none given, every such
+/// mark the page `page` requires, in its order (`pages` holds that page alone). Refused
+/// `validation_failed` before the scene is read: a mark given that is no such template, neither
+/// marks nor a page given, a page that requires none.
+fn sweep_marks<'a>(
+    evaluator: &'a RecognitionEvaluator,
+    pages: &[&PageDefinition],
+    page: Option<&str>,
+    marks: Option<&[String]>,
+) -> LabResult<(Vec<String>, Vec<&'a TemplateTarget>)> {
+    let searched = move |id: &str| -> Option<&'a TemplateTarget> {
+        let unsupported = evaluator
+            .unsupported_targets()
+            .iter()
+            .any(|unsupported| unsupported.id == id);
+        evaluator
+            .pack()
+            .targets
+            .iter()
+            .find_map(|target| match target {
+                RecognitionTarget::Template(template) if template.id == id && !unsupported => {
+                    Some(template)
+                }
+                _ => None,
+            })
+    };
+    let ids = match (marks, page) {
+        (Some(marks), _) => {
+            if let Some(id) = marks.iter().find(|id| searched(id.as_str()).is_none()) {
+                return Err(LabError::usage(format!(
+                    "--sweep-marks names {id}, which is no template mark of the package's \
+                     recognition pack this build searches; nothing was searched"
+                )));
+            }
+            marks.to_vec()
+        }
+        (None, Some(page)) => {
+            let required = pages
+                .iter()
+                .flat_map(|definition| definition.required.iter())
+                .filter(|id| searched(id.as_str()).is_some())
+                .cloned()
+                .collect::<Vec<_>>();
+            if required.is_empty() {
+                return Err(LabError::usage(format!(
+                    "the page {page} requires no template mark this build searches: name the \
+                     marks to sweep by with --sweep-marks; nothing was searched"
+                )));
+            }
+            required
+        }
+        (None, None) => {
+            return Err(LabError::usage(
+                "the sweep judges by the marks --sweep-marks names or by the template marks the \
+                 page --page requires: give one of the two; nothing was searched",
+            ));
+        }
+    };
+    let targets = ids
+        .iter()
+        .map(|id| {
+            searched(id.as_str()).ok_or_else(|| {
+                LabError::device(format!("the sweep's mark {id} is no template it searches"))
+            })
+        })
+        .collect::<LabResult<Vec<_>>>()?;
+    Ok((ids, targets))
+}
+
+/// Workflow #522 S2: the factors a sweep scores, in thousandths: its range and its two steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SweepPlan {
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+    pub(crate) coarse: u32,
+    pub(crate) fine: u32,
+}
+
+impl SweepPlan {
+    /// The plan of `sweep` on a frame of `given` size (width, height) for the base `base`: its range
+    /// as given, else the lower of the frame's width and height over the base's rounded down and the
+    /// higher rounded up, in thousandths, each held to the factor's bounds (1000 to 8000). Refused
+    /// `validation_failed`: a range whose start lies above its end, a step of 0, a fine step longer
+    /// than the coarse one.
+    fn of(sweep: &LayoutSweep, base: (u32, u32), given: (u32, u32)) -> LabResult<Self> {
+        let (least, most) = crate::display_factor_bounds();
+        let over = |side: u32, base_side: u32| {
+            let scaled = u64::from(side) * 1000;
+            let base_side = u64::from(base_side.max(1));
+            (scaled / base_side, scaled.div_ceil(base_side))
+        };
+        let (across, down) = (over(given.0, base.0), over(given.1, base.1));
+        let held = |milli: u64| u32::try_from(milli).unwrap_or(u32::MAX).clamp(least, most);
+        let from = sweep
+            .from_milli
+            .unwrap_or_else(|| held(across.0.min(down.0)));
+        let to = sweep.to_milli.unwrap_or_else(|| held(across.1.max(down.1)));
+        if from > to {
+            return Err(LabError::usage(format!(
+                "the sweep's range runs from {from} to {to} thousandths: its start lies above its \
+                 end; nothing was searched"
+            )));
+        }
+        let (coarse, fine) = (sweep.coarse_step_milli, sweep.fine_step_milli);
+        if coarse == 0 || fine == 0 || fine > coarse {
+            return Err(LabError::usage(format!(
+                "the sweep steps by {coarse} thousandths coarse and {fine} fine: each at least 1, \
+                 the fine step no longer than the coarse one; nothing was searched"
+            )));
+        }
+        Ok(Self {
+            from,
+            to,
+            coarse,
+            fine,
+        })
+    }
+
+    /// The coarse scan's factors: the range's start, then a coarse step at a time to its end, and
+    /// its end where no step lands on it.
+    pub(crate) fn coarse_factors(&self) -> Vec<u32> {
+        steps(self.from, self.to, self.coarse)
+    }
+
+    /// The fine scan's factors around `centre`: from a coarse step below it to a coarse step above
+    /// it, held to the range, a fine step at a time, and that window's end where no step lands on
+    /// it.
+    pub(crate) fn fine_factors(&self, centre: u32) -> Vec<u32> {
+        steps(
+            centre.saturating_sub(self.coarse).max(self.from),
+            centre.saturating_add(self.coarse).min(self.to),
+            self.fine,
+        )
+    }
+}
+
+/// `from`, then `step` at a time while it stays at most `to`, and `to` where no step lands on it;
+/// none when `from` lies above `to`.
+fn steps(from: u32, to: u32, step: u32) -> Vec<u32> {
+    let step = step.max(1);
+    let mut factors = Vec::new();
+    let mut factor = from;
+    while factor <= to {
+        factors.push(factor);
+        match factor.checked_add(step) {
+            Some(next) => factor = next,
+            None => break,
+        }
+    }
+    if factors.last().is_some_and(|last| *last < to) {
+        factors.push(to);
+    }
+    factors
+}
+
+/// Workflow #522 S2: what a sweep scored: every candidate once, by factor; the best; whether its
+/// coarse scan stopped early; whether it ended before its time limit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SweepRun {
+    pub(crate) curve: Vec<SweepPoint>,
+    pub(crate) best: Option<SweepPoint>,
+    pub(crate) stopped_early: bool,
+    pub(crate) complete: bool,
+}
+
+/// Workflow #522 S2 (see the module header): the sweep of `plan`, `score` scoring one factor and
+/// `out_of_time` saying whether the time limit has passed, asked before every candidate but the
+/// first, so at least one is scored. The coarse scan runs from the range's start and stops early
+/// once its best reaches [`LAYOUT_PROBE_SWEEP_HIGH_MILLI`] and [`LAYOUT_PROBE_SWEEP_DROP_STEPS`]
+/// candidates in a row after it lie more than [`LAYOUT_PROBE_SWEEP_DROP_MILLI`] below it (a
+/// candidate that does not lie so far below starts the count again); the fine scan scores, a fine
+/// step at a time, the factors within a coarse step of the coarse scan's best that it has not
+/// scored. Past the time limit no further candidate is scored and the run is not complete. A score
+/// that is no finite number counts as 0.
+pub(crate) fn sweep_factors(
+    plan: SweepPlan,
+    mut score: impl FnMut(u32) -> LabResult<SweepPoint>,
+    mut out_of_time: impl FnMut() -> LabResult<bool>,
+) -> LabResult<SweepRun> {
+    let high = f32::from(LAYOUT_PROBE_SWEEP_HIGH_MILLI) / 1000.0;
+    let fall = f32::from(LAYOUT_PROBE_SWEEP_DROP_MILLI) / 1000.0;
+    let mut scored = BTreeMap::<u32, SweepPoint>::new();
+    let mut complete = true;
+    let mut stopped_early = false;
+    let mut top: Option<f32> = None;
+    let mut below = 0_u32;
+    for factor in plan.coarse_factors() {
+        if !scored.is_empty() && out_of_time()? {
+            complete = false;
+            break;
+        }
+        let point = score(factor)?;
+        scored.insert(factor, point);
+        let value = rank(point.score);
+        match top {
+            Some(best) if value <= best => {
+                below = if best >= high && value < best - fall {
+                    below + 1
+                } else {
+                    0
+                };
+            }
+            _ => {
+                top = Some(value);
+                below = 0;
+            }
+        }
+        if below >= LAYOUT_PROBE_SWEEP_DROP_STEPS {
+            stopped_early = true;
+            break;
+        }
+    }
+    let coarse_best = best_point(&scored.values().copied().collect::<Vec<_>>());
+    if complete && let Some(centre) = coarse_best {
+        for factor in plan.fine_factors(centre.factor_milli) {
+            if scored.contains_key(&factor) {
+                continue;
+            }
+            if out_of_time()? {
+                complete = false;
+                break;
+            }
+            let point = score(factor)?;
+            scored.insert(factor, point);
+        }
+    }
+    let curve = scored.into_values().collect::<Vec<_>>();
+    let best = best_point(&curve);
+    Ok(SweepRun {
+        curve,
+        best,
+        stopped_early,
+        complete,
+    })
+}
+
+/// A score as the sweep ranks it: itself when it is a finite number, else 0.
+fn rank(score: f32) -> f32 {
+    if score.is_finite() { score } else { 0.0 }
+}
+
+/// Workflow #522 S2: the best of `curve` (by factor): the highest score; of a run of neighbouring
+/// candidates of that score (factors that bring the frame to the same scale frame score alike), the
+/// middle one, the lower of two middles; `None` for no candidate.
+pub(crate) fn best_point(curve: &[SweepPoint]) -> Option<SweepPoint> {
+    let top = curve
+        .iter()
+        .map(|point| rank(point.score))
+        .reduce(f32::max)?;
+    let first = curve
+        .iter()
+        .position(|point| rank(point.score).total_cmp(&top).is_eq())?;
+    let run = curve[first..]
+        .iter()
+        .take_while(|point| rank(point.score).total_cmp(&top).is_eq())
+        .count();
+    curve.get(first + run.saturating_sub(1) / 2).copied()
 }
 
 /// The pages the probe answers: the one `page` names, or every page of the package in its order.
@@ -564,14 +1094,19 @@ fn share_order(left: &PageShare, right: &PageShare) -> Ordering {
     left_share.cmp(&right_share)
 }
 
-/// The saved frame brought to the base's height.
+/// The saved frame brought to the base's height (Workflow #522 S2: or by a rule given).
 struct ScaleFrame {
     /// The frame's own size.
     given: (u32, u32),
     factor: ProbeFactor,
     /// The scale frame.
     scene: Scene,
-    room: u32,
+    /// Workflow #522 S2: where the anchor area starts in the scale frame, across and down: (0, 0)
+    /// but under a rule on the safe area.
+    origin: (i64, i64),
+    /// The room across and (Workflow #522 S2) down: the anchor area's length less the base's,
+    /// signed; down 0 by height.
+    room: (i64, i64),
 }
 
 impl ScaleFrame {
@@ -599,7 +1134,8 @@ impl ScaleFrame {
                 given,
                 factor,
                 scene,
-                room: 0,
+                origin: (0, 0),
+                room: (0, 0),
             });
         }
         let (Some(base_extent), Some(frame_extent)) = (
@@ -689,39 +1225,145 @@ impl ScaleFrame {
             given,
             factor,
             scene,
-            room,
+            origin: (0, 0),
+            room: (i64::from(room), 0),
         })
+    }
+
+    /// Workflow #522 S2: `scene` brought to its scale frame for the base `base` by the kernel's
+    /// frame gate under `rule` (`crate::scene_under_rule`, the code a run's frame takes): its
+    /// factor, its scale frame, the anchor area's start and its rooms, both signed. A frame the gate
+    /// refuses is `lab_scene_size_unsupported` with the gate's word.
+    fn under(base: (u32, u32), scene: &Scene, rule: &OfflineDisplayRule) -> LabResult<Self> {
+        let given = (scene.width(), scene.height());
+        let (mapped, _) = scene_under_rule(base, scene, rule)?;
+        let anchors = mapped.map.anchor_area();
+        let scale = mapped.map.scale();
+        Ok(Self {
+            given,
+            factor: ProbeFactor {
+                num: scale.num(),
+                den: scale.den(),
+            },
+            scene: mapped.scene,
+            origin: (anchors.x, anchors.y),
+            room: (
+                anchors.width - i64::from(base.0),
+                anchors.height - i64::from(base.1),
+            ),
+        })
+    }
+}
+
+/// The three places of one axis, in scale-frame pixels: the anchor area's start plus 0, half the
+/// room rounded down (towards negative infinity, as the nine-grid's middle) and the room. By height
+/// across, the start is 0; down, all three are 0 (Workflow #522 S2: under a rule given, each axis
+/// its own).
+#[derive(Debug, Clone, Copy)]
+struct AxisPlaces {
+    start: i64,
+    centre: i64,
+    end: i64,
+}
+
+impl AxisPlaces {
+    fn new(origin: i64, room: i64) -> Self {
+        Self {
+            start: origin,
+            centre: origin + room.div_euclid(2),
+            end: origin + room,
+        }
+    }
+
+    /// The room: the end's place less the start's.
+    fn room(&self) -> i64 {
+        self.end - self.start
+    }
+
+    fn answer(&self) -> ProbePlaces {
+        ProbePlaces {
+            start: self.start,
+            centre: self.centre,
+            end: self.end,
+        }
+    }
+
+    /// The room is not 0 and the windows of the two nearest places overlap: the shorter of the
+    /// distances from the start to the centre and from the centre to the end at most twice the
+    /// tolerance (above 0 that is `R / 2` rounded down, the start's and the centre's).
+    fn too_small(&self, tolerance: i64) -> bool {
+        self.room() != 0
+            && (self.centre - self.start)
+                .abs()
+                .min((self.end - self.centre).abs())
+                <= 2 * tolerance
+    }
+
+    /// Workflow #522 S2: where `offset` lies among the three places: the nearest (the earlier at a
+    /// tie) and how far from it; both `None` without an offset.
+    fn reading(&self, offset: Option<i64>) -> AxisReading {
+        let Some(offset) = offset else {
+            return AxisReading {
+                place: None,
+                off_by: None,
+            };
+        };
+        let mut nearest = (ProbePlace::Start, offset - self.start);
+        for (place, at) in [
+            (ProbePlace::Centre, self.centre),
+            (ProbePlace::End, self.end),
+        ] {
+            if (offset - at).abs() < nearest.1.abs() {
+                nearest = (place, offset - at);
+            }
+        }
+        AxisReading {
+            place: Some(nearest.0),
+            off_by: Some(nearest.1),
+        }
     }
 }
 
 /// The places a found mark is classed by (see the module header), in scale-frame pixels.
 #[derive(Debug, Clone, Copy)]
 struct Places {
-    room: i64,
-    centre: i64,
+    across: AxisPlaces,
+    /// All three 0 by height; Workflow #522 S2: under a rule given, the places down.
+    down: AxisPlaces,
     tolerance: i64,
-    /// The room is above 0 and the windows of the start and the centre overlap (and so those of
-    /// the centre and the end, which lie at least as far apart): `R / 2` rounded down at most twice
-    /// the tolerance.
+    /// The room across is above 0 and the windows of the start and the centre overlap (and so
+    /// those of the centre and the end, which lie at least as far apart): `R / 2` rounded down at
+    /// most twice the tolerance. Workflow #522 S2: either axis's room, of either sign, too small
+    /// ([`AxisPlaces::too_small`]).
     too_small: bool,
+    /// Workflow #522 S2: whether each mark answers its place along each axis (a rule given).
+    readings: bool,
 }
 
 impl Places {
-    fn new(room: u32, tolerance_px: u32) -> Self {
-        let room = i64::from(room);
-        let centre = room / 2;
+    fn new(origin: (i64, i64), room: (i64, i64), tolerance_px: u32, readings: bool) -> Self {
         let tolerance = i64::from(tolerance_px);
+        let across = AxisPlaces::new(origin.0, room.0);
+        let down = AxisPlaces::new(origin.1, room.1);
         Self {
-            room,
-            centre,
+            across,
+            down,
             tolerance,
-            too_small: room > 0 && centre <= 2 * tolerance,
+            too_small: across.too_small(tolerance) || down.too_small(tolerance),
+            readings,
         }
     }
 
     /// Whether `value` lies within the tolerance of `place`.
     fn near(&self, value: i64, place: i64) -> bool {
         (value - place).abs() <= self.tolerance
+    }
+
+    /// Whether `dy` lies within the tolerance of a place down: of 0 by height.
+    fn at_a_place_down(&self, dy: i64) -> bool {
+        [self.down.start, self.down.centre, self.down.end]
+            .into_iter()
+            .any(|place| self.near(dy, place))
     }
 
     /// The class of a mark `found` or not, whose best place lies `dx` across and `dy` down from
@@ -735,19 +1377,20 @@ impl Places {
             return Some(MarkClass::Missing);
         }
         let dx = dx?;
-        Some(if dy.is_some_and(|dy| !self.near(dy, 0)) {
+        let across = self.across;
+        Some(if dy.is_some_and(|dy| !self.at_a_place_down(dy)) {
             MarkClass::Other
-        } else if self.room == 0 {
-            if self.near(dx, 0) {
+        } else if across.room() == 0 {
+            if self.near(dx, across.start) {
                 MarkClass::AsMapped
             } else {
                 MarkClass::Other
             }
-        } else if self.near(dx, 0) {
+        } else if self.near(dx, across.start) {
             MarkClass::Start
-        } else if self.near(dx, self.centre) {
+        } else if self.near(dx, across.centre) {
             MarkClass::Centre
-        } else if self.near(dx, self.room) {
+        } else if self.near(dx, across.end) {
             MarkClass::End
         } else {
             MarkClass::Other
@@ -755,20 +1398,21 @@ impl Places {
     }
 
     /// The inset of a mark at none of the places whose best place lies `dx` across from its base
-    /// place and, where `dy` is known, within the tolerance of it down: its distance from the edge
-    /// it lies nearer than to the centre, inward of it; `None` for one nearest the centre or
+    /// place and, where `dy` is known, within the tolerance of a place down: its distance from the
+    /// edge it lies nearer than to the centre, inward of it; `None` for one nearest the centre or
     /// outward of the edge.
     fn inset(&self, dx: i64, dy: Option<i64>) -> Option<i64> {
-        if dy.is_some_and(|dy| !self.near(dy, 0)) {
+        if dy.is_some_and(|dy| !self.at_a_place_down(dy)) {
             return None;
         }
-        let from_start = dx.abs();
-        let from_centre = (dx - self.centre).abs();
-        let from_end = (dx - self.room).abs();
-        if dx > 0 && from_start < from_centre && from_start <= from_end {
-            Some(dx)
-        } else if dx < self.room && from_end < from_centre && from_end < from_start {
-            Some(self.room - dx)
+        let across = self.across;
+        let from_start = (dx - across.start).abs();
+        let from_centre = (dx - across.centre).abs();
+        let from_end = (dx - across.end).abs();
+        if dx > across.start && from_start < from_centre && from_start <= from_end {
+            Some(dx - across.start)
+        } else if dx < across.end && from_end < from_centre && from_end < from_start {
+            Some(across.end - dx)
         } else {
             None
         }
@@ -833,7 +1477,7 @@ fn reading(places: &Places, marks: &[&MarkProbe]) -> String {
     }
     let any = |class: MarkClass| found.iter().any(|mark| mark.class == Some(class));
     let all = |class: MarkClass| found.iter().all(|mark| mark.class == Some(class));
-    if places.room == 0 {
+    if places.across.room() == 0 {
         let line = if all(MarkClass::AsMapped) {
             AS_MAPPED
         } else {
@@ -1009,6 +1653,9 @@ impl Search<'_> {
             dx,
             dy,
             class: places.class_of(found, dx, dy),
+            // Workflow #522 S2: under a rule given, its place along each axis.
+            across: places.readings.then(|| places.across.reading(dx)),
+            down: places.readings.then(|| places.down.reading(dy)),
         })
     }
 }
