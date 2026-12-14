@@ -13165,6 +13165,9 @@
       "contract",
       "runtime-host"
     ],
+    "external_proxy_": [
+      "contract"
+    ],
     "fact_": [
       "contract",
       "pack-containment",

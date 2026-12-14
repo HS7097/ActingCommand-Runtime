@@ -36,7 +36,8 @@ Where each declaration comes from:
 - **Runtime.** `distribution/windows/component-interfaces.json`. The Windows
   exact-SHA build copies it unchanged into the Runtime and the Tools manifest
   of the same commit, and stops when the file is not a valid v1 declaration or
-  lacks one of the seven interfaces above. No binary is run to produce it.
+  lacks one of the seven interfaces above, or `external-proxy` (Workflow #501
+  P1). No binary is run to produce it.
 - **UI.** The interface repository's declaration file.
   The UI build copies it into the UI manifest, and acsetup compiles the same
   file in as its own declaration, so the program and its manifest cannot
@@ -238,6 +239,7 @@ writes the configuration, the console edits it, and actingd reads it.
 | `runtime-outcomes` | containment | the Runtime writes outcomes on its outputs; acsetup, the console and the Tools read them | 0 | no outcome envelope: what Runtime v0.11.x prints (actingd's `FATAL actingd:` line and stdout `actingd ready` line, check-config v1 and the other v1 reports, actingctl's earlier output, the watchdog's report v1 and exits 10 to 23) | none |
 | | | | 1 | `actingcommand.outcome.v1` envelopes with codes from `contracts/outcome-codes.json` (Workflow #378, model-378 §10; Runtime v0.12.0): actingd's `OUTCOME actingd:` lines (A6a); the v2 reports of check-config, ledger-maintenance, unlock-owner and suspended (A6a); actingctl's one stdout line per exit, the watchdog report v2 and `state.json` v2, and the MCP tool error `{class, outcome}` (A5); every process exits by the top outcome's category, 0, 1 or 2 | `crates/actingcommand-contract/src/outcome.rs`, `OUTCOME_SCHEMA_VERSION` |
 | `player-hold` | containment | actingd writes the runtime fact `host.player_hold`; a later and an earlier Runtime read it at their start | 1 | `host.player_hold` rows (Workflow #429 R-7b; `contracts/v012-register.md` §1.233; [player-hold.md](player-hold.md), "Persistence and restart"): one per hold, restored `held`. Declared from R-7b in the `speaks` of `component-interfaces.json`; R-7a declares nothing. Only #421's `player_holds` guard checks it, while a hold exists: the Runtime/Tools build an operation switches to must hold 1 (an undeclared build counts [0, 0]); it is not part of the rollback gate's `interface_edges`, and the console does not declare it | `crates/runtime-host`, `host.player_hold` (R-7b) |
+| `external-proxy` | negotiation | an external runner, a program outside this repository that an external step starts, requests over its standard streams; the Runtime serves | 1 | the line protocol of [external-proxy.md](external-proxy.md) (Workflow #501 P1): frames of a magic, two lengths, a JSON header and a body; the handshake `hello` and `ready` both forms share, with the probe level; the closed set of requests and their answers `ok`, `unsupported` and `refused`; the one-way probe messages `event` and `image`. The handshake's `protocol` is the revision, checked at each run (`protocol_mismatch`); a component that does not declare it is [0, 0]. No installer edge: acsetup and `actingctl install` check nothing of it, and the console does not declare it | `crates/actingcommand-contract/src/external_proxy.rs`, `PROTOCOL` |
 | `tools-layout` | derived | never declared | 1, 2, 3 | the Tools manifest's `tools_payload_layout`: `platform-tools-v1` is 1, `platform-tools-v2` is 2, `platform-tools-v3` (layout 2 plus `actingwatch.exe`, #374; from Runtime v0.11.6 without the retired `actingcommand-device-test.exe`, which no reader requires) is 3. Layout 3 also carries files added without a raise, each listed in the manifest: the MCP entry `actingcommand-mcp-entry.exe` (v0.12.18) and, from Runtime 0.12.57 (Workflow #434 LAB-5G6), the Lab's MCP server `actinglab-mcp.exe` and the MCP entry's second generation `actingcommand-mcp-entry-g2.exe`. No reader stops working: the installer and the console's installer install every file the manifest lists and require the layout name (the console takes 2 or 3), the resource repositories check the archive's SHA-256, the manifest's build members and `actinglab.exe`, and `scripts/windows-tools/Get-ExactBuildArtifact.ps1` requires each of these files a v3 manifest declares | `.github/workflows/windows-remote-build.yml` |
 | | | | 4 | Frozen for the A/B layout in 0.12.35, declared by no build, withdrawn in 0.12.78 (Workflow #429 AB-1, `contracts/v012-register.md` §1.502); the number is not used again | — |
 | `install-cli` | containment | the installer writes; the UI reads | 1 | Frozen for the A/B layout in 0.12.35, declared by no build, withdrawn in 0.12.78 (Workflow #429 AB-1, `contracts/v012-register.md` §1.502); the number is not used again | — |
@@ -610,6 +612,9 @@ Every v1 reader applies these rules:
   earlier declarations without the name. The six v1 names have no default.
   `runtime-outcomes` (Workflow #378, Runtime v0.12.0) is the first such
   interface: a component that does not declare it is taken as [0, 0].
+  `external-proxy` (Workflow #501 P1) is another: a component that does not
+  declare it is taken as [0, 0], one that speaks no line protocol of an
+  external runner.
 - A UI manifest's `installation_selection_schema` must agree with its
   `install-selection` range: `actingcommand.install-selection.v1` requires
   revision 1 in the range, and in general `actingcommand.install-selection.v<N>` requires N in

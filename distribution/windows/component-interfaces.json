@@ -7,6 +7,7 @@
     "ledger": [3, 13],
     "runtime-client": [12, 24],
     "package": [3, 46],
-    "runtime-outcomes": [1, 1]
+    "runtime-outcomes": [1, 1],
+    "external-proxy": [1, 1]
   }
 }
