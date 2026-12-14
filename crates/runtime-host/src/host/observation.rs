@@ -286,6 +286,9 @@ impl HostShared {
             links.clone(),
             &admission,
         )?;
+        // Workflow #501 S4 (E6): nor is an instance whose device a run lends to an external runner
+        // now (`device_lent_external`).
+        self.refuse_observation_of_lent_instance(instance_alias, instance_id, links.clone())?;
         // #411 A49: a keyless observe's frame is an observer's; it leaves the frame of a run in
         // flight on the instance in place.
         let observed = self.capture_observation_with_links(

@@ -262,6 +262,12 @@ impl HostShared {
         if self.monitor_probe_waits_for_device(instance.instance_id(), &admission)? {
             return Ok(());
         }
+        // Workflow #501 S4 (E6): nor does an instance whose device a run lends to an external
+        // runner now: its probe stays due and is taken again at a later tick, once the device is
+        // back, as for another member's hold.
+        if self.instance_lent(instance.instance_id())? {
+            return Ok(());
+        }
         let issued = self
             .events
             .issuer()

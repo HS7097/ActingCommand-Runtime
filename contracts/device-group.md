@@ -1221,6 +1221,18 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 | 14 | Handset device state (sampling, holds, start gate) | `crates/runtime-host/src/host/device_state.rs:1-30`, `:1017` | Not reached: handsets were refused (row 6); since Workflow #479 G1 they are members, and every group of several is still refused at load but one of handsets bound to one iOS device (G7, 0.12.116), whose members have no device state (an iOS handset's is not sampled). Workflow #437 AG-1 (0.12.135): and one of handsets bound to one Android device, whose device state is read once per device and handed to every member ("Handsets of one Android device") |
 | 15 | Keyless read-only observations (`observe`, `capture_sequence`) | [emulator-control.md](emulator-control.md), "The operator's claim and the fence" | Under the device's admission guard. **Refused** with `device_group_action_refused` (`operation` `observe_readonly`, with `scheduler.denied` and the failure's record) while another member holds the device, because it would open a second member's session on the device (row 7). Served on a free device it keeps no session: for its duration (each frame's capture, under the device's guard) no other member's run starts, and its session is closed before the guard frees the device (MAPP-1b, the coordinator's ruling of 11-12, register §1.330), under a session close ahead that neither a claim waiting in the device's queue nor the device's takeover cooldown refuses (MAPP-1c, register §1.350, "The session close of a keyless observation"). The monitor's probe, a keyless capture of its own (`run_monitor_probe`, `crates/runtime-host/src/host/monitor_control.rs`), is made group-aware by MAPP-1d ("The monitor's probe in a device group"): under the device's guard it is judged as a keyless observation is; while another member holds the device the round is not made, and on a free device its session is closed before it lets the device go |
 
+**A device lent to an external runner** (Workflow #501 S4, [linear-steps.md](linear-steps.md),
+"External steps", "The host"). From the start of an external step's program to the end of its
+process tree the run marks its instance lent, and once the program answered its handshake it
+closes the instance's own session under the device's admission guard (a close not confirmed fences
+the instance, row 7's rule). Row 15 is refused while the instance is lent, with
+`device_lent_external` (`operation` `observe_readonly`, `scheduler.denied` and the failure's
+record), and the monitor's probe of it makes no round and stays due, as for another member's hold.
+Every other path that opens a session (a backend switch, a self-check, the watch's recognition, a
+person's emulator control) waits for the run's key as before; another member of the device meets
+the run's hold of the device (rows 7 and 15). The run's own next capture after the step opens a new
+session.
+
 **The limits of slice 1 on a device with several members.** The Runtime does not start, stop or
 restart that device's emulator (rows 1, 2 and 5); it does not close the application or the
 emulator when the device is idle (row 3); and it does not restart the emulator after a major

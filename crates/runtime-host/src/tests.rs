@@ -1109,6 +1109,11 @@ mod gate_read_loud;
 // exited with another code than 0 fails with an identity that keeps the runner and the code, and
 // accumulates toward a pause.
 mod gate_501_s3;
+// Workflow #501 S4 (contracts/linear-steps.md, "External steps", "The host"): an external step's
+// program run, greeted and lent the device once it answered, its tree ended at every end, its
+// probe's events kept within their bounds, its result where the ledger takes it; a lent instance's
+// observation refused; a run without an external step writes no external member.
+mod gate_501_s4;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
 mod gate_511_hostdesk1;

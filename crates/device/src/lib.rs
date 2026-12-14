@@ -66,7 +66,8 @@ mod mumu_host;
 pub mod mumu_manager;
 mod nemu_diagnostic;
 // Workflow #501 S1: the process-tree runner (one program in a job of its own, its deadline, its
-// stop check, its collected streams or its channel); nothing calls it yet.
+// stop check, its collected streams or its channel); Workflow #501 S4: the host's external step
+// runs its program through it.
 mod process_tree;
 pub mod replay;
 pub mod touch;

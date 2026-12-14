@@ -1335,7 +1335,7 @@
     },
     "index": {
       "type": "integer",
-      "description": "An entry index in an archive."
+      "description": "An entry index in an archive; Workflow #501 S4: the place of an external step's argument among the step's own arguments, from 0."
     },
     "inherited": {
       "type": "boolean",
@@ -13195,7 +13195,8 @@
       "runtime-host"
     ],
     "external_": [
-      "execution-kernel"
+      "execution-kernel",
+      "runtime-host"
     ],
     "external_proxy_": [
       "contract"

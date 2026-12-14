@@ -173,6 +173,12 @@ actingcommand_contract::outcome_codes! {
         ExternalRunHandshakeFailed => "external_run_handshake_failed": error / environment_fault,
         ExternalRunTimedOut => "external_run_timed_out": error / environment_fault,
         ExternalRunExitNonzero => "external_run_exit_nonzero": error / pack_logic_mismatch,
+        // Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): an argument whose value,
+        // once the runtime filled it, holds `://` or is no text an argument takes (key `index`, the
+        // argument's place among the step's own); the wait for the started process failed while it
+        // ran, and its process tree was ended and confirmed empty.
+        ExternalRunArgumentRefused => "external_run_argument_refused": error / declaration_error,
+        ExternalRunWaitFailed => "external_run_wait_failed": error / environment_fault,
         // Workflow #390 EXEC-2: a declared stability wait ended before its frames held (keys
         // `pack_operation_id`, `timeout_ms`).
         ContainedTaskInputStabilityUnconfirmed => "contained_task_input_stability_unconfirmed": error / pack_logic_mismatch,

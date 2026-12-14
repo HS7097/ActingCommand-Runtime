@@ -3,8 +3,10 @@
 Workflow #501 P1. The line protocol between the Runtime and an *external runner*, the program an
 external step starts: what travels on the program's standard input and output, the handshake both
 forms share, what a program may ask and what it may report. The codec is
-`crates/actingcommand-contract/src/external_proxy.rs`, pure; the host that serves it comes in a
-later slice. Interface `external-proxy` [1, 1] ([component-interfaces.md](component-interfaces.md)).
+`crates/actingcommand-contract/src/external_proxy.rs`, pure. Workflow #501 S4: the host serves the
+`lent` form ([linear-steps.md](linear-steps.md), "External steps", "The host"); the `proxy` form's
+host comes in a later slice. Interface `external-proxy` [1, 1]
+([component-interfaces.md](component-interfaces.md)).
 
 ## Parties and channel
 
@@ -54,6 +56,14 @@ closing its output, not a refusal.
 
 Only after `ready` does `lent` lend the device and `proxy` serve requests. After it a `lent`
 program sends only probe messages; a `proxy` program sends requests and probe messages.
+
+Workflow #501 S4: the host waits for `ready` at most 30 s from the program's start, or the step's
+limit when that is shorter (the time an adapter takes to start and load its engine, with room). No
+valid `ready` by then, any break of this page before it, an output that ended or an exit before it
+ends the step with `external_run_handshake_failed` instead of `external_proxy_protocol_invalid`,
+nothing lent; after `ready` a break is `external_proxy_protocol_invalid`. In this build no image
+is kept: a greeting asks `events` at most, and a runner configured for `frames` is greeted
+`events`.
 
 ## Requests (`proxy`)
 

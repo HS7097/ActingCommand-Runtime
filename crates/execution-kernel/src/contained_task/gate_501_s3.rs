@@ -122,7 +122,10 @@ fn control(max_steps: usize) -> Value {
         "variables": [{"name": VARIABLE, "type": "choice", "title": {"en": "Stage"},
                        "options": [{"value": "stage_a", "title": {"en": "A"}},
                                    {"value": "stage_b", "title": {"en": "B"}}],
-                       "default": "stage_a"}]
+                       "default": "stage_a"},
+                      // Workflow #501 S4: a switch, which no argument takes.
+                      {"name": "fast", "type": "switch", "title": {"en": "Fast"},
+                       "default": false}]
     })
 }
 
@@ -817,6 +820,8 @@ fn s3_arguments_take_the_closed_set_and_refuse_any_other_and_a_url() {
         ("{ADB_PATH}", "external_argument"),
         ("--serial={device_address}", "external_argument"),
         ("{var:nobody}", "external_variable"),
+        // Workflow #501 S4: a switch's value has no one text an argument carries.
+        ("{var:fast}", "external_variable_type"),
         ("{pack_file:data/stage.json}", "external_pack_file"),
         ("https://example.invalid/stage", "external_url"),
         ("{var:a://b}", "external_url"),

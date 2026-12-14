@@ -444,6 +444,10 @@ pub(super) struct ContainedTaskTerminalDraft {
     /// or (#503 UPD-START) a run of the instance's own startup package, however it started. In
     /// memory only.
     pub(super) update_clear_alias: Option<UpdateClearAlias>,
+    /// Ledger revision 14 (Workflow #501 L-1, LD4; S4): the result of the external step the run
+    /// ended in, its program not having exited by itself; only a failed or cancelled terminal
+    /// carries it, every other one none.
+    pub(super) external_result: Option<Box<actingcommand_contract::ExternalStepResult>>,
 }
 
 /// UPD-1 (design §3.3), #503 UPD-START: whose `health.application.update_required` a successful
@@ -2386,6 +2390,18 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// the Runtime's; once it is met, every later request of the run and the run's end answer it
     /// before the breach it was refused for ([`Self::breach_gate`], [`Self::settle_breach`]).
     breach_refusal: Option<RuntimeHostError>,
+    /// Workflow #501 S4 (ledger revision 14, LD2): the run's own package's external steps, each
+    /// its operation id and its runner's identifier (`PreparedContainedTask::external_steps`),
+    /// whose starts the run tags with their runner.
+    external_steps: Vec<(String, String)>,
+    /// Workflow #501 S4 (LD4): the result of an external step whose program exited by itself after
+    /// its handshake, with its operation id, until that step's `task.effect_completed` carries it.
+    pending_external_effect: Option<(String, Box<actingcommand_contract::ExternalStepResult>)>,
+    /// Workflow #501 S4 (LD4 and its fix round): the result of an external step whose program
+    /// did not exit by itself (it did not start, its handshake failed, it reached its limit, it
+    /// was stopped, its tree was not confirmed empty, its file did not pass its check), which the
+    /// run's failed or cancelled terminal carries.
+    external_terminal_result: Option<Box<actingcommand_contract::ExternalStepResult>>,
 }
 
 pub(super) struct EntryRecoveryRuntime<'a, 'host> {
@@ -5942,14 +5958,23 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     }
 
     /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this
-    /// machine's configuration names the runner (`RuntimeContainedTask::external_runner_known`).
-    /// The step itself is not overridden: this build lends no instance to a runner, so it runs no
-    /// external step (`run_external` answers `Unsupported`, the trait's default).
+    /// machine's configuration names the runner (`RuntimeContainedTask::external_runner_known`);
+    /// Workflow #501 S4: and whether its files pass their check now.
     fn external_runner_support(
         &mut self,
         runner: &str,
     ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, Self::Error> {
         self.within_run(|run| run.external_runner_known(runner))
+    }
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the step's program run
+    /// on the run's instance, lent to it once it answered its handshake
+    /// (`RuntimeContainedTask::external_step`).
+    fn run_external(
+        &mut self,
+        request: &actingcommand_execution_kernel::ExternalStepRequest,
+    ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, Self::Error> {
+        self.within_run(|run| run.external_step(request))
     }
 
     fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
@@ -6782,17 +6807,393 @@ impl RuntimeContainedTask<'_> {
     }
 
     /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this machine's
-    /// configuration names the external runner `runner`. This build reads no external runners from
-    /// its configuration (the configuration's runners are another slice's), so this machine has
-    /// none and every runner is unknown: a package with an external step is refused before its
-    /// first frame (`external_runner_unknown`). This is the one place the configuration's runners
-    /// are to be read.
+    /// configuration names the external runner `runner`; Workflow #501 S4: read from its
+    /// `external_runners`, and a runner it names whose program or a file of it does not pass the
+    /// configuration's recheck now (missing, unreadable, another digest) answers that file's place
+    /// and state, so the run is refused before its first frame with
+    /// `external_runner_hash_mismatch` (S2 fix round 2: the start only set such a runner aside).
     fn external_runner_known(
         &mut self,
-        _runner: &str,
+        runner: &str,
     ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, RequestFailure> {
+        use actingcommand_execution_kernel::ExternalRunnerSupport;
         self.ensure_active()?;
-        Ok(actingcommand_execution_kernel::ExternalRunnerSupport::Unknown)
+        let runners = self
+            .host
+            .external_runners_in_effect()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        if runners.get(runner).is_none() {
+            return Ok(ExternalRunnerSupport::Unknown);
+        }
+        Ok(match runners.recheck(runner) {
+            Ok(_) => ExternalRunnerSupport::Configured,
+            Err(refusal) => match (refusal.file_index(), refusal.file_state()) {
+                (Some(file), Some(state)) => ExternalRunnerSupport::HashMismatch { file, state },
+                _ => ExternalRunnerSupport::Unknown,
+            },
+        })
+    }
+
+    /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
+    /// starts with: its runner and the way it reaches the device, when it is an external step of
+    /// the run's own package (its run began, and no interrupt layer runs); `None` for every other
+    /// step, a layer's included.
+    fn external_step_tag(
+        &self,
+        operation_label: &str,
+    ) -> Result<Option<actingcommand_contract::ExternalRunnerTag>, RequestFailure> {
+        if !self.control.package_began() || self.interrupt_layer {
+            return Ok(None);
+        }
+        let Some((_, runner)) = self
+            .external_steps
+            .iter()
+            .find(|(operation, _)| operation == operation_label)
+        else {
+            return Ok(None);
+        };
+        let runners = self
+            .host
+            .external_runners_in_effect()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        Ok(runners
+            .get(runner)
+            .map(|configured| actingcommand_contract::ExternalRunnerTag {
+                runner: runner.clone(),
+                device_access: match configured.device_access {
+                    actingcommand_runtime_config::DeviceAccess::Lent => {
+                        actingcommand_contract::ExternalDeviceAccess::Lent
+                    }
+                },
+            }))
+    }
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"; the coordinator's rulings
+    /// E5 to E8, H2, H3, LD4, PR3 to PR5; `external_step.rs`): one external step of the run's own
+    /// package on its instance. Only an instance with a physical device lends it (else
+    /// `Unsupported`). The runner is read from the configuration and its files checked again, held
+    /// open for reading only until its program started; the foreground gate a tap passes; the
+    /// arguments filled; the program run, greeted and lent the device once it answered; its tree
+    /// ended. The device then comes back: its foreground and page facts are dropped (not its
+    /// connection's), and the next capture opens a new session and must show a frame newer than
+    /// the step's end. The program's error output and its probe's events are attachments of the
+    /// run; the step's result goes on its effect completion when its program exited by itself
+    /// after its handshake, else on the run's terminal. A stop of the run ends the step with the
+    /// stop's own code, a tree not confirmed empty fences the instance alone.
+    fn external_step(
+        &mut self,
+        request: &actingcommand_execution_kernel::ExternalStepRequest,
+    ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, RequestFailure> {
+        use super::external_step::{self as external, StepDisposition};
+        use actingcommand_contract::external_proxy::{self as proxy, Hello, ServerState};
+        use actingcommand_contract::{ExternalHashCheck, ExternalProbeSummary, ExternalStepOutput};
+        use actingcommand_execution_kernel::ExternalStepAnswer as Answer;
+        self.ensure_active()?;
+        self.pending_external_effect = None;
+        self.external_terminal_result = None;
+        if self.execution_provenance != ExecutionBackendProvenance::PhysicalDevice {
+            return Ok(Answer::Unsupported);
+        }
+        let host = self.host;
+        let runners = host
+            .external_runners_in_effect()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let Some(runner) = runners.get(&request.runner) else {
+            return Ok(Answer::RunnerUnknown);
+        };
+        let hash_check = if runner.program.sha256.is_some() {
+            ExternalHashCheck::Checked
+        } else {
+            ExternalHashCheck::Unchecked
+        };
+        // LD4: every end before the program's own exit leaves the step's result on the run's
+        // terminal; this one, until the program ran.
+        self.external_terminal_result = Some(Box::new(external::not_started(hash_check)));
+        let verified = match runners.recheck(&request.runner) {
+            Ok(verified) => verified,
+            Err(refusal) => {
+                return Ok(match (refusal.file_index(), refusal.file_state()) {
+                    (Some(file), Some(state)) => Answer::HashMismatch { file, state },
+                    _ => Answer::RunnerUnknown,
+                });
+            }
+        };
+        let instance_id = self.control.instance_id;
+        let links = self.links();
+        // E5: the gate a tap passes. Its read is the Runtime's own command, run before the program
+        // starts and outside its job, so an adb server it starts is never the program's.
+        host.require_external_step_foreground(self.instance_alias, instance_id, links.clone())?;
+        // K2: the configuration's fixed arguments first, then the step's own, filled.
+        let device = host
+            .execution()?
+            .external_runner_device(self.instance_alias);
+        let Ok(work_dir) = host.external_steps.work_dir(&request.runner) else {
+            return Ok(Answer::SpawnFailed);
+        };
+        let mut arguments = verified.args().to_vec();
+        let variable = |name: &str| self.run_parameters.variable(name).cloned();
+        for (index, argument) in request.arguments.iter().enumerate() {
+            match external::fill_argument(argument, device.as_ref(), &work_dir, &variable) {
+                external::Filled::Value(value) => arguments.push(value),
+                external::Filled::BackendUnsupported => return Ok(Answer::BackendUnsupported),
+                external::Filled::Refused => return Ok(Answer::ArgumentRefused { index }),
+            }
+        }
+        // H2, PR3: the greeting, its nonce made for this run, its probe's level this build keeps.
+        let probe = verified.probe();
+        let (level, lowered) = external::greeted_level(probe.level);
+        let Some(nonce) = external::greeting_nonce() else {
+            return Ok(Answer::SpawnFailed);
+        };
+        let Ok((server, greeting)) = ServerState::open(Hello {
+            protocol: proxy::PROTOCOL,
+            nonce,
+            device_access: proxy::DeviceAccess::Lent,
+            probe: level,
+            device: None,
+        }) else {
+            return Ok(Answer::SpawnFailed);
+        };
+        let limit = Duration::from_millis(verified.max_ms()).min(request.max);
+        let program = verified.program().to_path_buf();
+        let step = self
+            .step_actions
+            .iter()
+            .rev()
+            .find(|(_, (_, label))| *label == request.operation_label)
+            .map(|(index, (action_id, _))| (*index, *action_id.transport()));
+        let header = serde_json::to_vec(&serde_json::json!({
+            "schema": external::PROBE_SCHEMA,
+            "request_id": self.control.request_id,
+            "task_id": self.task_id.transport(),
+            "run_id": self.run_id.transport(),
+            "instance_id": instance_id,
+            "lease_id": self.token.lease_id(),
+            "step_index": step.map(|(index, _)| index),
+            "step_action_id": step.map(|(_, action_id)| action_id),
+            "pack_operation_id": request.operation_label,
+            "external_runner": request.runner,
+        }))
+        // Identifiers and words only: their JSON is never refused.
+        .unwrap_or_default();
+        let request_links = self.request.task_artifact_links(self.run_id);
+        let context = || {
+            unix_ms_now()
+                .map(|now| ArtifactWriteContext::new(request_links.clone(), links.clone(), now))
+        };
+        let now_unix_ms = || unix_ms_now().unwrap_or_default();
+        let mut keeper = external::ProbeKeeper::new(
+            external::recorded_level(level),
+            probe.max_events,
+            probe.max_bytes,
+            external::HostProbeWriter {
+                host,
+                context: context().map_err(RequestFailure::poison_without_terminal)?,
+                header,
+                stream: None,
+            },
+            &now_unix_ms,
+            self.last_frame_id
+                .map(|frame_id| crate::failure_identity::identifier_text(frame_id.transport())),
+        );
+        let mut lend = external::HostLend {
+            host,
+            token: self.token,
+            connection_id: self.connection_id,
+            links: links.clone(),
+        };
+        let control = Arc::clone(&self.control);
+        let stop = move || {
+            let stopped = match host.monotonic_ms() {
+                Ok(now) => control.cancellation_reason(now).is_some(),
+                Err(_) => true,
+            };
+            stopped || host.fatal.is_shutdown_requested()
+        };
+        // E6: the device is lent from the program's start to the end of its tree.
+        let lent_mark = host
+            .lend_instance(instance_id)
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let run = external::run_lent_step(
+            &actingcommand_device::SystemProcessTree,
+            external::LentStep {
+                program: &program,
+                arguments: &arguments,
+                directory: &work_dir,
+                limit,
+                server,
+                greeting,
+            },
+            &stop,
+            &mut lend,
+            &mut keeper,
+            verified,
+        );
+        drop(lent_mark);
+        // E5: the device comes back.
+        if run.lent {
+            for key in [
+                actingcommand_contract::APPLICATION_FOREGROUND_FACT_KEY,
+                super::runtime_facts::TASK_PAGE_FACT_KEY,
+            ] {
+                host.invalidate_present_fact(instance_id, key)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+            }
+            self.last_frame_sequence = None;
+            self.pending_input_floor = Some(Instant::now());
+        }
+        // E8, PR5: the attachments; a failed one ends the run with its failure once the step's
+        // result is kept.
+        let mut attachment_failure = None;
+        let output = if run.error_output.total > 0 {
+            match context()
+                .map_err(RequestFailure::poison_without_terminal)
+                .and_then(|context| host.external_step_attachment(context, &run.error_output.bytes))
+            {
+                Ok(artifact_id) => Some(ExternalStepOutput {
+                    artifact_id,
+                    truncated: run.error_output.truncated,
+                }),
+                Err(failure) => {
+                    attachment_failure = Some(failure);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let (external::LentEnd::ProtocolInvalid(_), Some(excerpt)) = (run.end, &run.excerpt)
+            && let Err(failure) = context()
+                .map_err(RequestFailure::poison_without_terminal)
+                .and_then(|context| {
+                    host.external_step_attachment(context, external::hex(excerpt).as_bytes())
+                })
+        {
+            attachment_failure.get_or_insert(failure);
+        }
+        let summary = keeper.summary(None);
+        let cap = keeper.cap();
+        let (writer, probe_failure) = keeper.into_parts();
+        let events_artifact_id = match writer.finish(probe_failure) {
+            Ok(artifact_id) => artifact_id,
+            Err(failure) => {
+                attachment_failure.get_or_insert(failure);
+                None
+            }
+        };
+        let probe_summary = summary.map(|summary| ExternalProbeSummary {
+            events_artifact_id,
+            ..summary
+        });
+        // PR3: the probe's warnings, once the tree ended.
+        let step_outcome = |code: HostCode| {
+            Outcome::new(code)
+                .pack_operation_id(request.operation_label.as_str())
+                .external_runner(request.runner.as_str())
+        };
+        if lowered {
+            host.warn_external_step(
+                step_outcome(HostCode::ExternalProbeLevelLowered),
+                links.clone(),
+            )?;
+        }
+        if let Some((bound, kept)) = cap {
+            host.warn_external_step(
+                step_outcome(HostCode::ExternalProbeCapReached)
+                    .limit_count(bound)
+                    .count(kept),
+                links.clone(),
+            )?;
+        }
+        let result = Box::new(external::step_result(
+            &run,
+            hash_check,
+            output,
+            probe_summary,
+        ));
+        let disposition = external::disposition(&run);
+        if disposition == StepDisposition::TreeUnconfirmed {
+            self.external_terminal_result = Some(result);
+            return Err(self.fence_external_tree(request, links));
+        }
+        if let Some(failure) = attachment_failure {
+            self.external_terminal_result = Some(result);
+            return Err(failure);
+        }
+        match disposition {
+            StepDisposition::Answer(answer @ Answer::Exited { .. }) => {
+                self.external_terminal_result = None;
+                self.pending_external_effect = Some((request.operation_label.clone(), result));
+                Ok(answer)
+            }
+            StepDisposition::Answer(answer) => {
+                self.external_terminal_result = Some(result);
+                Ok(answer)
+            }
+            StepDisposition::Stopped | StepDisposition::TreeUnconfirmed => {
+                self.external_terminal_result = Some(result);
+                Err(self.external_stop_failure())
+            }
+            StepDisposition::LendRefused => {
+                self.external_terminal_result = Some(result);
+                Err(match run.lend_failure {
+                    Some(failure) => failure,
+                    None => self.external_stop_failure(),
+                })
+            }
+        }
+    }
+
+    /// Workflow #501 S4 (E7): the failure of a step whose tree could not be confirmed empty: its
+    /// instance alone is fenced (`instance_resources_fenced` caused by
+    /// `external_run_tree_unconfirmed`) and the run ends with the fence; where no fence may take
+    /// it (no registered instance, a ledger failure) the failure is the Runtime's, as every
+    /// unconfirmed failure's.
+    fn fence_external_tree(
+        &self,
+        request: &actingcommand_execution_kernel::ExternalStepRequest,
+        links: EventLinksDraft,
+    ) -> RequestFailure {
+        let instance_id = self.control.instance_id;
+        let mut error = RuntimeHostError::request(
+            HostCode::ExternalRunTreeUnconfirmed,
+            HostLocation::RunExternalStep,
+            RuntimeErrorCode::BackendOperationFailed,
+        )
+        .with_outcome_values(|outcome| {
+            outcome
+                .pack_operation_id(request.operation_label.as_str())
+                .external_runner(request.runner.as_str())
+        });
+        error.lifecycle.instance_id = Some(instance_id);
+        error.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+        match self
+            .host
+            .fence_contained_failure(&error, instance_id, links)
+        {
+            Ok(Some(fence)) => RequestFailure::fence_without_terminal(fence),
+            Ok(None) => RequestFailure::poison_without_terminal(error),
+            Err(failure) => RequestFailure::poison_without_terminal(failure),
+        }
+    }
+
+    /// Workflow #501 S4 (E7): the failure of a step the run's stop ended, once its tree ended: the
+    /// stop's own (its deadline, a client's or a person's stop, a pause whose drain timed out);
+    /// the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
+    /// (`runtime_halted`, the latched condition when there is one).
+    fn external_stop_failure(&self) -> RequestFailure {
+        if let Err(stopped) = self.ensure_active() {
+            return stopped;
+        }
+        let halted = match self.host.fatal.answer() {
+            Ok(Some(answer)) => answer,
+            Ok(None) | Err(_) => RuntimeHostError::request(
+                RuntimeErrorCode::RuntimeHalted.code(),
+                HostLocation::RunExternalStep,
+                RuntimeErrorCode::RuntimeHalted,
+            ),
+        };
+        RequestFailure::request(halted, RuntimeReceiptState::Failed, None)
     }
 
     fn record_trace(&mut self, mut trace: ContainedTaskTrace) -> Result<(), RequestFailure> {
@@ -7311,6 +7712,10 @@ impl RuntimeContainedTask<'_> {
                         ContractLocation::RunContainedTask,
                     ));
                 }
+                // Ledger revision 14 (Workflow #501 L-1, LD2; S4): only an external step of the
+                // run's own package carries its runner's tag on its start; every other step's
+                // start keeps its revision-13 bytes.
+                let external = self.external_step_tag(&operation_label)?;
                 self.append_task(
                     EventSeverity::Info,
                     self.links().with_action_id(action_id),
@@ -7320,9 +7725,7 @@ impl RuntimeContainedTask<'_> {
                             operation_label,
                             from_page,
                             phase,
-                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
-                            // start carries its runner's tag, and no step of this build is one.
-                            external: None,
+                            external,
                         },
                         AuditInput::new(),
                     ),
@@ -7461,6 +7864,16 @@ impl RuntimeContainedTask<'_> {
                     .task_timing
                     .begin_append(task_timing::TaskAppend::EffectCompleted, identity);
                 let mut observation = task_timing::AppendObservation::default();
+                // Ledger revision 14 (Workflow #501 L-1, LD4; S4): only the effect of an external
+                // step whose program exited by itself after its handshake carries its result;
+                // every other effect keeps its revision-13 bytes.
+                let external_result = match self.pending_external_effect.take() {
+                    Some((label, result)) if label == operation_label => Some(result),
+                    other => {
+                        self.pending_external_effect = other;
+                        None
+                    }
+                };
                 let appended = self.append_run_record(
                     (
                         EventSeverity::Info,
@@ -7472,10 +7885,7 @@ impl RuntimeContainedTask<'_> {
                         TaskSemanticFact::EffectCompleted {
                             step_index,
                             operation_label,
-                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
-                            // effect carries its program's result, and no step of this build is
-                            // one.
-                            external_result: None,
+                            external_result,
                         },
                         AuditInput::new(),
                     ),
@@ -10845,6 +11255,9 @@ impl HostShared {
             breach: None,
             breach_told: false,
             breach_refusal: None,
+            external_steps: prepared.external_steps(),
+            pending_external_effect: None,
+            external_terminal_result: None,
         };
         // Workflow #373 NAV-5 (M-373 §4.4, 「不递归」): a run the host starts itself (a startup
         // package, a ladder rung) keeps today's gate; it never navigates.
@@ -10878,6 +11291,14 @@ impl HostShared {
             // foreground, a handset's start gate, an entry gate's first capture, a prerequisite or
             // navigation layer, the package's own first capture. The kernel's own run asks the
             // same again before its first capture, with the same answer.
+            Err(error)
+        } else if let Err(error) = prepared.refuse_unready_runners(&mut runtime) {
+            // Workflow #501 S4 (the coordinator's ruling, item 1 of what S3 left to S4): a package
+            // whose external step names a runner the configuration does not name, or one whose
+            // files do not pass their check now, is refused here, before anything touches the
+            // device and before any prerequisite, navigation or return-home layer runs
+            // (`external_runner_unknown`, `external_runner_hash_mismatch`); the kernel's own run
+            // asks the same again after `RunStarted`.
             Err(error)
         } else if let Err(failure) = store_application_id
             .map_or(Ok(()), |store| {
@@ -11223,6 +11644,9 @@ impl HostShared {
             .collect::<Vec<_>>();
         let mut capture_evidence = std::mem::take(&mut runtime.capture_evidence);
         let breach_told = std::cell::Cell::new(runtime.breach_told);
+        // Workflow #501 S4 (LD4): the result of the external step the run ended in, when its
+        // program did not exit by itself; a failed or cancelled terminal carries it.
+        let external_result = runtime.external_terminal_result.take();
         drop(runtime);
         // #411 A64 (ruling C-43): the terminal and the lease end use the renewed token.
         let token = end_token;
@@ -11415,6 +11839,7 @@ impl HostShared {
                             task_timing: Some(task_timing.clone()),
                             resource_readings: None,
                             update_clear_alias: None,
+                            external_result,
                         },
                     );
                     let task_terminal = task_terminal.map_err(|refused| {
@@ -11611,6 +12036,7 @@ impl HostShared {
                             task_timing: Some(task_timing.clone()),
                             resource_readings: None,
                             update_clear_alias: None,
+                            external_result,
                         },
                     );
                     let event = event.map_err(|refused| {
@@ -11781,6 +12207,7 @@ impl HostShared {
                         task_timing: Some(task_timing.clone()),
                         resource_readings: None,
                         update_clear_alias: None,
+                        external_result,
                     },
                 );
                 let event = event.map_err(|refused| {
@@ -11982,6 +12409,8 @@ impl HostShared {
                         task_timing: Some(task_timing),
                         resource_readings: None,
                         update_clear_alias: None,
+                        // A run that succeeded ended in no external step's failure.
+                        external_result: None,
                     },
                 );
                 let event = event.map_err(|refused| {
@@ -12056,6 +12485,9 @@ impl HostShared {
                         startup: !prepared.declares_store_update(),
                     }
                 }),
+                // Ledger revision 14 (Workflow #501 L-1): a successful terminal carries no
+                // external step's result.
+                external_result: None,
             },
         );
         // Workflow #457: a terminal step that failed (its terminal rewritten as failed) ends the
@@ -14355,7 +14787,12 @@ impl HostShared {
                             failure_severe: draft.failure_severe,
                             scheduling_disposition,
                             task_timing: draft.task_timing,
-                            external_result: None,
+                            // Ledger revision 14 (Workflow #501 L-1, LD4; S4): only a failed or
+                            // cancelled terminal of a run that ended in an external step whose
+                            // program did not exit by itself carries its result.
+                            external_result: draft
+                                .external_result
+                                .filter(|_| draft.outcome != TaskOutcome::Success),
                         },
                         AuditInput::new(),
                     ),

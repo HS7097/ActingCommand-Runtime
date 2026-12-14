@@ -110,7 +110,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
 | (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
 | (LINEAR-AGAIN, since 0.12.154) the rules of `again` ("Going again" below): once every operation and the runs of optional steps are admitted and after the loop's rules, before the rules that read the whole plan | `again_bounds`, `again_page`, `again_last`, `again_member`, `again_optional`, `again_retry`, `again_transition`, `again_loading`, `again_spend`, `again_loop`, `again_rounds`, `again_settle` |
-| (Workflow #501 S3, since 0.12.165) the external-step rules of "External steps" below, right after the step's effect is known; a loop's body and `again`'s block hold no external step (`loop_member`, `again_member`) | `external_retry`, `external_optional`, `external_transition`, `external_runner`, `external_max_ms`, `external_url`, `external_argument`, `external_variable`, `external_pack_file`, `any_requires_application`, `any_from` |
+| (Workflow #501 S3, since 0.12.165) the external-step rules of "External steps" below, right after the step's effect is known; a loop's body and `again`'s block hold no external step (`loop_member`, `again_member`) | `external_retry`, `external_optional`, `external_transition`, `external_runner`, `external_max_ms`, `external_url`, `external_argument`, `external_variable`, `external_variable_type` (Workflow #501 S4), `external_pack_file`, `any_requires_application`, `any_from` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
 shape, retry fields, `post_delay_ms`); operation ids are unique (`contained_task_program_invalid`).
@@ -1700,6 +1700,7 @@ beside an application step, a `guard` or an `unguarded_trusted_coordinate` besid
 | then each element of `args` in its order: no `://` | `external_url` |
 | an element written `{...}` is a placeholder of the table, and a literal holds no `{` or `}` | `external_argument` |
 | `{var:<name>}` names a variable the package declares | `external_variable` |
+| that variable is a `choice` or an `integer` one (Workflow #501 S4): a `switch` or an `ordered` variable has no one text an argument carries | `external_variable_type` |
 | no `{pack_file:...}` (not built) | `external_pack_file` |
 | its `from` is a page, never `any` | `any_requires_application` (first step), `any_from` |
 | no loop's body and no `again` block holds it | `loop_member`, `again_member` |
@@ -1710,9 +1711,15 @@ Its destination may be its own `from` page, as a list reading's.
 package with external steps asks the runtime once for each runner they name, in path order,
 whether this machine's configuration names it (`ContainedTaskRuntime::external_runner_support`),
 as an instance without an assigned application refuses an application step there. Where it does
-not, the run ends with `external_runner_unknown`, nothing captured, sent or lent. This build reads
-no runner from its configuration, so it refuses every such package there; the offline simulation
-and a fixture name none either.
+not, the run ends with `external_runner_unknown`, nothing captured, sent or lent. Workflow #501 S4:
+the host answers from the configuration's `external_runners` ([runtime-config.md](runtime-config.md),
+"External runners"), and a runner whose program or a file of it does not pass the recheck now
+(missing, unreadable, another digest) ends the run there with `external_runner_hash_mismatch`
+(its file's place and state). The host asks the same once the run's start is recorded and before
+anything of the run touches the device: before the store's foreground, a handset's start gate, an
+entry gate's first capture and every prerequisite, navigation or return-home layer, so such a
+package is refused before any layer runs (`PreparedContainedTask::refuse_unready_runners`). The
+offline simulation and a fixture name no runner.
 
 **Execution** of an external step dispatched as `step_index` `d`, as an application step's:
 
@@ -1731,9 +1738,15 @@ and a fixture name none either.
    did not start (`external_run_spawn_failed`); it started and did not answer the Runtime's
    handshake as its rule says within its time (`external_run_handshake_failed`); it did not exit
    within `max_ms`, and the runtime ended it and every process it started
-   (`external_run_timed_out`). A stop of the run (its deadline, a stop request, a person's pause,
-   a blackout, the host's shutdown) ends it by the run's existing stop path, with no code of its
-   own. None of these ends writes a `StepFinished`.
+   (`external_run_timed_out`); (Workflow #501 S4) a filled argument holds `://` or a NUL character,
+   or the run holds no `choice` or `integer` value of its variable (`external_run_argument_refused`,
+   `index` the argument's place among the step's own, from 0); after its handshake its stream
+   broke the line protocol (`external_proxy_protocol_invalid`, its detail adding
+   `reason=<word>`); the wait for it or the read of its output failed, its tree ended and confirmed
+   empty (`external_run_wait_failed`). A stop of the run (its deadline, a stop request, a person's
+   pause whose drain timed out, a blackout) ends it by the run's existing stop path, with no code of
+   its own; the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
+   (`runtime_halted`). None of these ends writes a `StepFinished`.
 3. After an exit with 0, the post-input wait and the next step's page (or the candidates of a run
    of optional steps after it) follow as after a click. A candidate passes: `StepFinished` names
    it, and that frame is the next step's decision frame. Otherwise `StepFinished` names
@@ -1749,10 +1762,78 @@ codes, which that recheck emits too ([runtime-config.md](runtime-config.md), "Ex
 runners"). A scheduled run's failure identity keeps the
 runner and the exit code ([policy-suspension.md](policy-suspension.md), "detail′"), so
 `external_run_exit_nonzero` accumulates: it is rerun at once, and the same runner and code again
-pause the pair until the package's content changes; two codes are two causes. The step writes the
-records there are (`StepStarted`, `EffectCompleted`, `StepFinished`), with no member added; lending
-the device, the process, its output and their records are the host's, and this build's host runs
-no external step (it names no runner, above).
+pause the pair until the package's content changes; two codes are two causes. The kernel writes
+the records there are (`StepStarted`, `EffectCompleted`, `StepFinished`); lending the device, the
+process, its output and the members its records carry are the host's ("The host" below).
+
+**The host** (Workflow #501 S4; the coordinator's rulings E5 to E8, H2, H3, LD2, LD4 and PR3 to
+PR5). This build serves the `lent` form of `device_access`:
+
+1. Only a run on an instance with a physical device lends it; any other answers `Unsupported`.
+   The runner is read from the configuration and rechecked (its program and files opened for
+   reading only, sharing them for reading only, and each digest written compared), its files held
+   so until its program started. The gate a tap passes comes next, with no input behind it: the
+   instance's foreground must be its assigned application (`application_not_foreground`,
+   `application_foreground_unknown`, a read whose child is unconfirmed fencing the instance). That
+   read is the Runtime's own adb command, made before the program starts and outside its job, so an
+   adb server it starts is never in the program's job.
+2. The arguments: the configuration's fixed ones, then the step's, filled. `{adb_path}` and
+   `{device_address}` are the adb and the target the instance's own application commands use
+   (`external_run_unsupported_backend` where there are none: a pending endpoint, an unbound or an
+   iOS handset); `{work_dir}` is `<state root>\private\external-runners\<runner>`, made when it is
+   not there; `{var:<name>}` is the run's value of the variable, a `choice`'s text or an
+   `integer` in decimal (admission takes no other kind, the most cautious filling: a `switch` or an
+   `ordered` value would need a rule of its own). A filled value holding `://` or a NUL character
+   refuses the step (`external_run_argument_refused`).
+3. The program starts in a process tree of its own (a job that ends every process in it), with no
+   window, its standard input and output the line protocol's channel
+   ([external-proxy.md](external-proxy.md)), its standard error collected. Its limit is the lesser
+   of the runner's `max_ms` and the step's. The Runtime greets it (`hello`: the protocol, a nonce of
+   sixteen random bytes made for this step, `lent`, the probe's level) and waits for its `ready` at
+   most 30 s from its start, or its limit when that is shorter: the time an adapter takes to start
+   and load its engine, with room. No valid `ready` within it (silence, another nonce or protocol,
+   anything else first, an output that ended, an exit before it) ends the tree and lends nothing
+   (`external_run_handshake_failed`).
+4. Once it answered, the device is lent: the instance's own session is closed under its admission
+   guard. A close the kernel could not confirm fences the instance alone and the run ends with the
+   fence; any other failed close lends nothing and ends the run with it. From the program's start
+   to the end of its tree the instance is marked lent: a keyless read-only observation of it is
+   refused `device_lent_external`, and the monitor's probe of it makes no probe and stays due; a
+   backend switch, a self-check, the watch's recognition and a person's emulator control wait for
+   the run's key, as before.
+5. After the handshake a `lent` stream carries the probe's `event` and `image` messages alone;
+   anything else ends the tree (`external_proxy_protocol_invalid`), nothing more read, and up to 256
+   bytes of the stream from the refused frame are kept, in hexadecimal, as a `report.text`
+   attachment of the run. The program's exit, its limit and the run's stop (checked at least every
+   25 ms) end the whole tree; its job is then read until it holds no process, at most 5 s. A tree
+   not confirmed empty fences the instance alone (`instance_resources_fenced` caused by
+   `external_run_tree_unconfirmed`); every other instance goes on. After an exit the stream is read
+   at most 2 s more for what the program wrote last.
+6. The probe: at level `events` (or `frames`, greeted `events` in this build with one warning
+   `external_probe_level_lowered`; no image is kept yet, each one counted and dropped) each event is
+   one line of one `report.text` attachment of the step (redaction pending), after a header line
+   (schema `actingcommand.runtime.external-probe.v1`, the run's identifiers, the step's index and
+   action id, its operation and runner): its `seq`, `received_unix_ms`, `received_step_ms`, the
+   sender's `sent_ms`, its `topic`, the run's `last_frame_id`, and its bytes as `raw` (a JSON
+   string) when they are UTF-8 and the line fits 1 MiB, else `raw_base64`. Past the runner's
+   `probe.max_events` or `probe.max_bytes` nothing more is kept, every message still counted, and
+   one warning `external_probe_cap_reached` says so; the step goes on. At level `off` nothing is
+   kept and no summary written.
+7. The device comes back: its `application.foreground` and `task.page` facts are dropped
+   (`device_closed`), not its `device.connected`; the next capture opens a new session and must show
+   a frame newer than the step's end. Then the kernel's answer: an exit with 0 goes on to the
+   step's arrival, another code fails the step with the code in its identity.
+8. The records (ledger revision 14, [ledger-store.md](ledger-store.md)): the step's `StepStarted`
+   carries its tag `external` (`runner`, `device_access`); only an external step of the run's own
+   package does, every other start keeps its revision-13 bytes. A program that exited by itself
+   after its handshake (its tree confirmed empty) leaves its result `external_result` on the step's
+   `EffectCompleted`: its exit code, its time, its error output's attachment and whether it was
+   cut (at most 256 KiB kept; internal, this machine's ledger only), its handshake's names and
+   versions, whether its program's digest was checked, its probe's summary. Every other end (it did
+   not start, a failed handshake or protocol, its limit, a stop, a tree not confirmed empty, a file
+   that did not pass) writes no `EffectCompleted`; the run's failed or cancelled terminal carries
+   the result instead, its exit code and handshake only when there was one. A run without an
+   external step writes every record as before, byte for byte.
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run
@@ -2183,6 +2264,8 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #501 S3 (since 0.12.165): this machine's configuration names no runner a package's external step names ("External steps") | `external_runner_unknown` (class `declaration_error`), detail `operation=<id> runner=<id>`, values `pack_operation_id` and `external_runner`, after `RunStarted` and before any capture, input or effect intent | none |
 | Workflow #501 S3: an external step's process exited by itself with another code than 0 | `external_run_exit_nonzero` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> exit_code=<code>`, values `pack_operation_id`, `external_runner` and `exit_code`, after its `EffectCompleted` | none |
 | Workflow #501 S3: an external step ended without its process's own exit: no external step run, the runner unknown, a program or file missing or hashing otherwise, no adb path or address, no start, no handshake, its `max_ms` reached | `contained_task_linear_external_unsupported`, `external_runner_unknown`, `external_runner_hash_mismatch`, `external_run_unsupported_backend` (class `declaration_error`), `external_run_spawn_failed`, `external_run_handshake_failed`, `external_run_timed_out` (class `environment_fault`, the last with `timeout_ms`), detail `operation=<id> runner=<id>`, `external_runner_hash_mismatch` with `external_runner_file` and `state`, no `EffectCompleted` | none |
+| Workflow #501 S4: an external step's filled argument refused, its stream broken after the handshake, or the wait for its process failed; a file of its runner that does not pass the recheck now, asked before any layer of the run | `external_run_argument_refused` (class `declaration_error`, with `index`), `external_proxy_protocol_invalid` (class `declaration_error`, detail adding `reason=<word>`), `external_run_wait_failed` (class `environment_fault`), detail `operation=<id> runner=<id>`; `external_runner_hash_mismatch` before the first frame; no `EffectCompleted` | none |
+| Workflow #501 S4: an external step's process tree not confirmed empty once ended | `instance_resources_fenced` caused by `external_run_tree_unconfirmed` (class `environment_fault`, values `pack_operation_id`, `external_runner`): the instance alone fenced; no `EffectCompleted` | none |
 | Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
@@ -2370,7 +2453,7 @@ refuses; a ledger written by a linear run is read by every build from that revis
 | Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path"); EMPTY-CONFIRM: a single-frame end confirmed on a further frame, a frame it took up, and the frame that then fails `selection_decision_mismatch`, add one record each, so such a step holds up to three ("Confirming a one-frame end" there); the frames of its wait for still slots are captures only, with no recognition records |
 | Key step (Workflow #463 KP-1) | `EffectIntent`, `EffectCompleted` | the intent's action `Key`, its key written `[redacted]` as every key input's is, with no sampling; a run refused `contained_task_linear_key_unsupported` writes no `StepStarted` and none of them ("Key steps") |
 | Application effect | `application.intent`, then `application.completed` followed by `EffectCompleted`, or `application.failed`, which ends the step and the task with no `EffectCompleted` (the `application.*` records are written by the host, with the task and run ids and their own action id); no `EffectIntent` | unchanged |
-| External step (Workflow #501 S3) | `EffectCompleted` after a process that exited by itself, whatever its code; none after any other end; no `EffectIntent` | unchanged: no record, member or enum value is added ("External steps") |
+| External step (Workflow #501 S3) | `EffectCompleted` after a process that exited by itself, whatever its code; none after any other end; no `EffectIntent` | Workflow #501 S4: the members ledger revision 14 added for it (Workflow #501 L-1) and no other: `StepStarted.external` (its runner's tag), `EffectCompleted.external_result` after its program's own exit, else the failed or cancelled terminal's `external_result` ("External steps", "The host"); no record or enum value is added, and a run without an external step writes no such member |
 | Intermediate page | `RecognitionStarted`, `RecognitionCompleted` | the intermediate page as the only candidate; it is seen when it is the matched page |
 | Attempt end | `StepFinished` | the page that passed (the next step's page, a candidate of a run of optional steps, or (Workflow #463 K2) an ending page), the step's own page (a swallowed input, or a select step's empty decision) or `<unrecognized>` |
 | Waits | the task timing boundaries `PostInputWait`, `PostconditionWait` (also the sleeps of a settle), `PageRecognitionWait`, `RetryWait`, `CapturePage`; `limit_ms` of a timing failure | existing values only |

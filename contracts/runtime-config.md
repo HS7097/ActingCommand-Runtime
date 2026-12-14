@@ -2697,8 +2697,14 @@ the coordinator's rulings of 12-06).
 [component-interfaces.md](component-interfaces.md); the coordinator's rulings of 12-14): the
 programs an external step of a package may run on this machine, each by an identifier, with its
 executable and every file it reads as code or configuration and, optionally, the SHA-256 of each.
-A package names only the identifier; the paths and the digests are this machine's. Nothing reads
-the section yet but a start and check-config (later slices run the programs).
+A package names only the identifier; the paths and the digests are this machine's. A start and
+check-config read the section, and (Workflow #501 S4) the host runs the programs of a run's
+external steps from it ([linear-steps.md](linear-steps.md), "External steps", "The host"): each
+runner's working directory is `<state root>\private\external-runners\<runner id>`, made at its
+first step; a step's limit is the lesser of the runner's `max_ms` and the step's own; a `probe`
+`level` `frames` is greeted `events` in this build (no image is kept yet), with one warning
+`external_probe_level_lowered` a step, and `probe.max_events` and `probe.max_bytes` bound what one
+step keeps (`external_probe_cap_reached` past either).
 
 ```json
 {"external_runners": {"<runner id>": {
@@ -2777,7 +2783,9 @@ the section yet but a start and check-config (later slices run the programs).
   `external_runner_unknown`; a file that does not pass is `external_runner_hash_mismatch` with the
   values above (`external_runner`, `external_runner_file`, `state`). Either way no program starts
   and no device is touched. A runner set aside at the start whose files are back as written
-  passes its recheck without a restart.
+  passes its recheck without a restart. Workflow #501 S4: the host rechecks a run's runners once
+  its start is recorded, before any layer of it runs, and again at each step, whose files it lets
+  go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
   it before going back below 0.12.165.
 

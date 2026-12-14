@@ -3,8 +3,8 @@
 //! Workflow #501 S1: the process-tree runner. One program, named by its absolute path, with its
 //! arguments and its working directory, runs in a job of its own until it exits, its deadline
 //! comes or the caller's stop check says stop; then the runner ends every process left in the job
-//! and checks, within a bound, that the job holds none. This slice is the mechanism alone: nothing
-//! calls it yet.
+//! and checks, within a bound, that the job holds none. Workflow #501 S4: the host's external step
+//! runs its program through it (`Channel`).
 //!
 //! - The job is new for each run. It ends every process in it when its last handle closes
 //!   (`KILL_ON_JOB_CLOSE`), so a Runtime that ends leaves no process of a tree behind, and a process
@@ -241,6 +241,12 @@ pub trait ProcessTreeChannel {
     /// the stop check and the deadline again, and waits a poll for the program's exit, after each
     /// turn.
     fn serve(&mut self, io: &mut ProcessTreeChannelIo<'_>);
+
+    /// Workflow #501 S4: called once more when the started process exited by itself, before its
+    /// tree is ended, so that the caller reads what the program wrote after the last turn and
+    /// before its exit through `io`, which still returns at the run's deadline and at its stop.
+    /// The caller bounds its own reads; by default it reads nothing.
+    fn finish(&mut self, _io: &mut ProcessTreeChannelIo<'_>) {}
 }
 
 /// How the started process's standard streams are wired.
@@ -561,6 +567,18 @@ pub fn run_process_tree(
             Err(error) => break ProcessTreeEnd::WaitFailed(error),
         }
     };
+    // Workflow #501 S4: a program that exited by itself may have written its last bytes after the
+    // caller's last turn; the caller reads them once before the tree is ended.
+    if let (ProcessTreeEnd::Exited { .. }, ProcessTreeStdio::Channel(channel), Some(pipes)) =
+        (&end, &mut stdio, pipes.as_mut())
+    {
+        channel.finish(&mut ProcessTreeChannelIo {
+            pipes: &mut **pipes,
+            system,
+            deadline,
+            stop,
+        });
+    }
 
     let cleanup = end_tree(system, &mut *tree);
     // Closing the job ends whatever it still holds; the channel's threads end with the pipes.

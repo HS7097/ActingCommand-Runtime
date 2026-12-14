@@ -1974,9 +1974,60 @@ impl PreparedContainedTask {
                 ExternalRunnerSupport::Unknown => {
                     return Err(external.unknown_runner(&operation.id).into());
                 }
+                // Workflow #501 S4: a file of the runner that does not pass its check now refuses
+                // the run here as well, with `external_runner_hash_mismatch`.
+                ExternalRunnerSupport::HashMismatch { file, state } => {
+                    return Err(external.hash_mismatch(&operation.id, file, state).into());
+                }
             }
         }
         Ok(())
+    }
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"; the coordinator's ruling,
+    /// item 1 of what S3 left to S4): the same question as [`Self::refuse_unknown_runner`], asked
+    /// by the host once the run's start is recorded and before anything of it touches the device:
+    /// the store's foreground, a handset's start gate, an entry gate's first capture, a
+    /// prerequisite, navigation or return-home layer, the package's own first capture. A package
+    /// that is no `linear_steps` package, or holds no external step, asks nothing. The kernel's own
+    /// run asks the same again after `RunStarted`, with the same answer.
+    pub fn refuse_unready_runners<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        if self.control.execution_mode != LINEAR_STEPS
+            || !self
+                .program
+                .operations
+                .iter()
+                .any(|operation| operation.external.is_some())
+        {
+            return Ok(());
+        }
+        let plan = self
+            .program
+            .validate_linear(&self.control, &self.detector)?;
+        self.refuse_unknown_runner(runtime, &plan)
+    }
+
+    /// Workflow #501 S4: the package's external steps, each its operation id and its runner's
+    /// identifier, in the order the package writes them; empty for a package that is no
+    /// `linear_steps` package or holds none. The host tags the start of such a step of the run's
+    /// own package with its runner (ledger revision 14, `external`).
+    pub fn external_steps(&self) -> Vec<(String, String)> {
+        if self.control.execution_mode != LINEAR_STEPS {
+            return Vec::new();
+        }
+        self.program
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                operation
+                    .external
+                    .as_ref()
+                    .map(|external| (operation.id.clone(), external.runner().to_owned()))
+            })
+            .collect()
     }
 
     /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"; the coordinator's

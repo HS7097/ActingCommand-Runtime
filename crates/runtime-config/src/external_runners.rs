@@ -52,7 +52,8 @@
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
 //!
-//! This module starts no process; nothing calls the recheck yet.
+//! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
+//! of a run whose package has an external step, and again before each start of its program.
 
 use crate::codes::{ConfigCode, ConfigValueProblem};
 use crate::effective::ConfigFailure;

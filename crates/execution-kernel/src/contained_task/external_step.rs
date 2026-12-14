@@ -35,10 +35,21 @@
 //! ([`EXTERNAL_STEP`] again), nor a recognition maintenance package (the reader problem
 //! `external_step`): an external step runs only in the run's own package, one a catalog task's
 //! dispatch or a direct run names, never in a run the Runtime starts for its own ends.
+//!
+//! Workflow #501 S4 (the host's half): a `{var:<name>}` argument names a `choice` or an `integer`
+//! variable; one naming a `switch` or an `ordered` variable is refused at admission
+//! (`external_variable_type`), the most cautious filling there is: such a value has no one text an
+//! argument could carry without a rule of its own. A runner's support may also answer that a file
+//! of it does not pass its check now ([`ExternalRunnerSupport::HashMismatch`]), so the host can
+//! refuse the run before any layer of it runs (`PreparedContainedTask::refuse_unready_runners`).
+//! The runtime's answer may also be an argument it refused once filled, a stream that broke the
+//! line protocol after the handshake, or a wait for the process that failed.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::ExecutionKernelCode;
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::VariableKind;
+use actingcommand_contract::codes::{ExternalProxyCode, SharedCode};
+use actingcommand_contract::external_proxy::Refusal;
 use actingcommand_contract::outcome::{Code, FileState, Outcome};
 use serde::Deserialize;
 use std::time::Duration;
@@ -75,6 +86,10 @@ const RUN_SPAWN_FAILED: Code = ExecutionKernelCode::ExternalRunSpawnFailed.code(
 const RUN_HANDSHAKE_FAILED: Code = ExecutionKernelCode::ExternalRunHandshakeFailed.code();
 const RUN_TIMED_OUT: Code = ExecutionKernelCode::ExternalRunTimedOut.code();
 const RUN_EXIT_NONZERO: Code = ExecutionKernelCode::ExternalRunExitNonzero.code();
+// Workflow #501 S4.
+const RUN_ARGUMENT_REFUSED: Code = ExecutionKernelCode::ExternalRunArgumentRefused.code();
+const RUN_WAIT_FAILED: Code = ExecutionKernelCode::ExternalRunWaitFailed.code();
+const PROTOCOL_INVALID: Code = ExternalProxyCode::ExternalProxyProtocolInvalid.code();
 
 /// The `external` effect of a `linear_steps` operation as the package writes it. The declaration
 /// gate holds its shape; admission its values ([`Self::admit`]).
@@ -125,6 +140,10 @@ pub enum ExternalRunnerSupport {
     Configured,
     /// It names no runner of that identifier.
     Unknown,
+    /// Workflow #501 S4: it names the runner, and a file of it does not pass its check now (the
+    /// configuration's recheck): `file` its place (0 the program, n the n-th entry of its files)
+    /// and `state` how, as [`ExternalStepAnswer::HashMismatch`] carries them.
+    HashMismatch { file: usize, state: FileState },
 }
 
 /// Workflow #501 S3: how the runtime's run of an external step ended. A stop of the run (its
@@ -155,6 +174,16 @@ pub enum ExternalStepAnswer {
     HashMismatch { file: usize, state: FileState },
     /// The instance's backend gives no adb path or device address that an argument names.
     BackendUnsupported,
+    /// Workflow #501 S4: the argument at `index` (its place among the step's own arguments, from
+    /// 0) holds `://` once filled, or its variable's value is no text an argument takes; nothing
+    /// was started.
+    ArgumentRefused { index: usize },
+    /// Workflow #501 S4: after its handshake the process sent what the line protocol does not take
+    /// there (`refusal`, the codec's reason); the runtime ended it and every process it started.
+    ProtocolInvalid { refusal: Refusal },
+    /// Workflow #501 S4: the wait for the started process, or for what it wrote, failed while it
+    /// ran; the runtime ended it and every process it started and found none left.
+    WaitFailed,
 }
 
 /// An admitted external step: its runner, its arguments and its limit.
@@ -165,6 +194,11 @@ pub(super) struct LinearExternal {
 }
 
 impl TaskExternalEffect {
+    /// Workflow #501 S4: the runner's identifier as the package writes it.
+    pub(super) fn runner(&self) -> &str {
+        &self.runner
+    }
+
     /// Admission of the external step `operation` of a task whose control is `control` (K1 to K3;
     /// the order of the module's header); a refusal is built by `invalid`, the step plan's own.
     pub(super) fn admit(
@@ -221,7 +255,9 @@ fn runner_valid(runner: &str) -> bool {
 /// One element of an external step's `args` (K2), or its refusal, which `refuse` builds from its
 /// `reason` (the step plan's own `contained_task_linear_invalid`, naming the step): one that holds
 /// `://` anywhere (`external_url`); one written `{...}` is a placeholder of the closed set, a
-/// `{var:<name>}` naming a variable `control` does not declare being `external_variable` and a
+/// `{var:<name>}` naming a variable `control` does not declare being `external_variable`, one
+/// naming a `switch` or an `ordered` variable `external_variable_type` (Workflow #501 S4: only a
+/// `choice` or an `integer` variable has one text an argument carries), and a
 /// `{pack_file:<path>}` `external_pack_file` (not built), any other `external_argument`; every other
 /// element is a literal, which holds no `{` or `}` (`external_argument`: a placeholder is the whole
 /// element, never a part of one).
@@ -248,14 +284,19 @@ fn read_argument(
         "work_dir" => Ok(ExternalArgument::WorkDir),
         _ => {
             if let Some(name) = inner.strip_prefix(VARIABLE_PREFIX) {
-                if control
+                match control
                     .variables
                     .iter()
-                    .any(|variable| variable.name == name)
+                    .find(|variable| variable.name == name)
+                    .map(|variable| &variable.kind)
                 {
-                    Ok(ExternalArgument::Variable(name.to_owned()))
-                } else {
-                    Err(refuse("external_variable"))
+                    Some(VariableKind::Choice { .. } | VariableKind::Integer { .. }) => {
+                        Ok(ExternalArgument::Variable(name.to_owned()))
+                    }
+                    Some(VariableKind::Switch { .. } | VariableKind::Ordered { .. }) => {
+                        Err(refuse("external_variable_type"))
+                    }
+                    None => Err(refuse("external_variable")),
                 }
             } else if inner.starts_with(PACK_FILE_PREFIX) {
                 Err(refuse("external_pack_file"))
@@ -306,6 +347,22 @@ impl LinearExternal {
         self.ended(RUNNER_UNKNOWN, operation_label)
     }
 
+    /// Workflow #501 S4: the file at `file` of this step's runner does not pass its check
+    /// (`external_runner_hash_mismatch`, naming the file's place and its state).
+    pub(super) fn hash_mismatch(
+        &self,
+        operation_label: &str,
+        file: usize,
+        state: FileState,
+    ) -> ContainedTaskError {
+        ContainedTaskError::with_detail(RUNNER_HASH_MISMATCH, self.detail(operation_label))
+            .with_values(
+                self.values(RUNNER_HASH_MISMATCH, operation_label)
+                    .external_runner_file(file)
+                    .state(state),
+            )
+    }
+
     /// The run's end the runtime's `answer` gives the step of `operation_label`: none for an exit
     /// with 0, which goes on to the step's arrival; every other answer ends the step and the run
     /// with its own code (an exit with another code naming that code in its detail and its values,
@@ -340,16 +397,34 @@ impl LinearExternal {
                 );
             }
             ExternalStepAnswer::HashMismatch { file, state } => {
+                return Some(self.hash_mismatch(operation_label, file, state));
+            }
+            // Workflow #501 S4: the refused argument's place is a value; the codec's reason of a
+            // broken stream is a fragment of the detail, so two reasons are two failure
+            // identities.
+            ExternalStepAnswer::ArgumentRefused { index } => {
                 return Some(
                     ContainedTaskError::with_detail(
-                        RUNNER_HASH_MISMATCH,
-                        self.detail(operation_label),
+                        RUN_ARGUMENT_REFUSED,
+                        format!("{} argument={index}", self.detail(operation_label)),
                     )
                     .with_values(
-                        self.values(RUNNER_HASH_MISMATCH, operation_label)
-                            .external_runner_file(file)
-                            .state(state),
+                        self.values(RUN_ARGUMENT_REFUSED, operation_label)
+                            .index(index),
                     ),
+                );
+            }
+            ExternalStepAnswer::ProtocolInvalid { refusal } => {
+                return Some(
+                    ContainedTaskError::with_detail(
+                        PROTOCOL_INVALID,
+                        format!(
+                            "{} reason={}",
+                            self.detail(operation_label),
+                            refusal.as_str()
+                        ),
+                    )
+                    .with_values(self.values(PROTOCOL_INVALID, operation_label)),
                 );
             }
             ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
@@ -357,6 +432,7 @@ impl LinearExternal {
             ExternalStepAnswer::HandshakeFailed => RUN_HANDSHAKE_FAILED,
             ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
             ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
+            ExternalStepAnswer::WaitFailed => RUN_WAIT_FAILED,
         };
         Some(self.ended(code, operation_label))
     }

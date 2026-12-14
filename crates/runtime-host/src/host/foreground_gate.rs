@@ -340,6 +340,74 @@ impl HostShared {
         ))
     }
 
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"; E5): the gate of an
+    /// external step before its program starts, the gate a tap passes with no input behind it.
+    /// The instance's foreground, read as the gate reads it (its ADB baseline, or an iOS handset's
+    /// `acib front`), must be its assigned application; else the run ends with
+    /// `application_not_foreground` or `application_foreground_unknown`, nothing started or lent.
+    /// A read that fails drops the ADB facts and, its child unconfirmed, fences the instance, the
+    /// run failing with the fence (Workflow #387 D1c-G). The read is the Runtime's own adb command,
+    /// made before the program starts and outside its job, so an adb server it starts is never
+    /// the program's (the coordinator's ruling, item 3 of what S3 left to S4).
+    pub(super) fn require_external_step_foreground(
+        &self,
+        instance_alias: &str,
+        instance_id: InstanceId,
+        links: EventLinksDraft,
+    ) -> Result<(), RequestFailure> {
+        let refused = |code: HostCode, detail: String| {
+            super::external_step::run_failure(gate_error(code, instance_id, detail))
+        };
+        let observation = match self
+            .execution()?
+            .observe_foreground_application(instance_alias)
+        {
+            Ok(observation) => observation,
+            Err(error) => {
+                self.invalidate_adb_baseline(instance_id)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                let detail = format!("instance_alias={instance_alias}; adb_failed={error}");
+                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
+                    let mut unconfirmed = RuntimeHostError::fatal(
+                        HostCode::ApplicationForegroundUnknown,
+                        GATE_OPERATION,
+                        RuntimeErrorCode::RuntimeHalted,
+                    )
+                    .with_native_detail(detail);
+                    unconfirmed.lifecycle.instance_id = Some(instance_id);
+                    unconfirmed.lifecycle.resource_quiescence =
+                        Some(ResourceQuiescence::Unconfirmed);
+                    let fence = self
+                        .settle_unconfirmed_adb(unconfirmed, instance_id, links)
+                        .map_err(RequestFailure::poison_without_terminal)?;
+                    return Err(RequestFailure::fence_without_terminal(fence));
+                }
+                return Err(refused(HostCode::ApplicationForegroundUnknown, detail));
+            }
+        };
+        let Some(foreground) = observation.foreground else {
+            return Err(refused(
+                HostCode::ApplicationForegroundUnknown,
+                format!(
+                    "instance_alias={instance_alias}; foreground=absent; assigned={}",
+                    observation.assigned
+                ),
+            ));
+        };
+        self.record_foreground_application(instance_id, &foreground)
+            .map_err(RequestFailure::poison_without_terminal)?;
+        if foreground != observation.assigned {
+            return Err(refused(
+                HostCode::ApplicationNotForeground,
+                format!(
+                    "instance_alias={instance_alias}; foreground={foreground}; assigned={}",
+                    observation.assigned
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Records `application.foreground` when the observed package differs from the stored
     /// one; an unchanged value appends nothing. Two observations inside one millisecond keep
     /// the first (`runtime_fact_stale` is not a gate failure). SWITCH-LONE fix round 1 (the

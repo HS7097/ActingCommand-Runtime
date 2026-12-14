@@ -157,6 +157,16 @@ impl RunParameters {
         self.variables = variables;
         self
     }
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the value these
+    /// parameters hold of the variable `name`, of its kind's type, which an external step's
+    /// `{var:<name>}` argument is filled with; `None` when they hold none of it.
+    pub fn variable(&self, name: &str) -> Option<&FactValue> {
+        self.variables
+            .iter()
+            .find(|(variable, _)| variable == name)
+            .map(|(_, value)| value)
+    }
 }
 
 /// A package's remedy declarations, read from its declarations without preparing it as a task.
