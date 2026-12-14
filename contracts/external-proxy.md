@@ -3,8 +3,10 @@
 Workflow #501 P1. The line protocol between the Runtime and an *external runner*, the program an
 external step starts: what travels on the program's standard input and output, the handshake both
 forms share, what a program may ask and what it may report. The codec is
-`crates/actingcommand-contract/src/external_proxy.rs`, pure; the host that serves it comes in a
-later slice. Interface `external-proxy` [1, 1] ([component-interfaces.md](component-interfaces.md)).
+`crates/actingcommand-contract/src/external_proxy.rs`, pure. Workflow #501 S4: the host serves the
+`lent` form ([linear-steps.md](linear-steps.md), "External steps", "The host"); the `proxy` form's
+host comes in a later slice. Interface `external-proxy` [1, 1]
+([component-interfaces.md](component-interfaces.md)).
 
 ## Parties and channel
 
@@ -52,8 +54,28 @@ closing its output, not a refusal.
    the greeting's protocol and nonce, its own name and version and the version text of the engine
    it loaded, each 1 to 64 bytes of printable ASCII (0x20 to 0x7E). It does not repeat `probe`.
 
-Only after `ready` does `lent` lend the device and `proxy` serve requests. After it a `lent`
-program sends only probe messages; a `proxy` program sends requests and probe messages.
+3. `lent` only (Workflow #501 S4 fix round 1): the Runtime, once it has closed its own session of
+   the device and that close is confirmed: `{"kind":"begin"}`, no other member and no body. A
+   close that is not confirmed sends none: the program's tree is ended and the instance fenced.
+
+Only after `ready` does `lent` lend the device and `proxy` serve requests. **A `lent` program
+touches the device only after it read `begin`**: between its `ready` and the `begin` the Runtime
+still holds its own session of the device. A program reads the Runtime's frame after its `ready`
+as the `begin` (`decode_begin`): another kind is `kind_unknown`, another member `header_shape`, a
+body `body_unexpected`; a `begin` the program sends is none of its frames (`handshake_expected`
+before `ready`, `lent_frame` after it). After the handshake a `lent` program sends only probe
+messages; a `proxy` program sends requests and probe messages.
+
+Workflow #501 S4: the host waits for `ready` at most the runner's `handshake_ms` from the
+program's start (fix round 1; 30 s when the configuration leaves it out, 1 s to 10 min,
+[runtime-config.md](runtime-config.md), "External runners"), or the step's limit when that is
+shorter, and gives the program as long again to take its `begin`. No valid `ready` by then, any
+break of this page before it, an output that ended or an exit before the `begin` was written ends
+the step with `external_run_handshake_failed` instead of `external_proxy_protocol_invalid`, its
+value `external_handshake_failure` saying how (`no_reply`, `nonce_mismatch`, `protocol_mismatch`,
+`output_before_reply`, `output_ended`, `exited` with `exit_code`, `input_refused`); after the
+handshake a break is `external_proxy_protocol_invalid`. In this build no image is kept: a
+greeting asks `events` at most, and a runner configured for `frames` is greeted `events`.
 
 ## Requests (`proxy`)
 
@@ -104,7 +126,11 @@ packages. The Runtime decides nothing on them, never rewrites them and never ans
 
 - `{"kind":"event","seq":…,"sent_ms":…,"topic":…}` and a body of at most 256 KiB, possibly empty:
   the engine's bytes as they are, not parsed. `topic` is 1 to 32 bytes of `a`-`z`, `0`-`9` and
-  `_`; `sent_ms`, optional, the sender's own time in milliseconds.
+  `_`; `sent_ms`, optional, the sender's own time in milliseconds. Workflow #501 S4 fix round 1:
+  an event whose frame is whole and within the frame's bounds, its header an event's and next in
+  its sequence, but whose body is over 256 KiB is no refusal: the reader hands it on as an
+  oversized event (its number, time, topic and size), which no run keeps; it is counted and
+  dropped and the stream goes on. A writer still refuses to write one.
 - `{"kind":"image","seq":…,"sent_ms":…,"event":…,"width":…,"height":…,"format":…}` and a body of
   at most 32 MiB: `format` `rgb8` or `rgba8`, raw pixels of width × height × 3 or 4 bytes, or
   `png`, a PNG file whose header names the width and the height (nothing else of it is read).
@@ -121,11 +147,11 @@ packages. The Runtime decides nothing on them, never rewrites them and never ans
 |---|---|
 | `magic_mismatch` | a frame does not begin with the magic, refused at the first byte that differs |
 | `header_too_long` | the header's length is over 16 384 |
-| `body_too_long` | the body's length is over 64 MiB, or over its kind's bound (an event's, an image's) |
+| `body_too_long` | the body's length is over 64 MiB, or over its kind's bound (an image's; an event's only when written, fix round 1) |
 | `truncated` | the stream ended inside a frame |
 | `header_unreadable` | the header is not one JSON value in UTF-8 |
 | `header_shape` | not an object, no `kind` word, or a member missing, unknown, null, of another type or outside its closed words |
-| `kind_unknown` | after a `proxy` handshake, a kind that is neither a request nor a probe message; to a program, a frame other than an answer after the greeting |
+| `kind_unknown` | after a `proxy` handshake, a kind that is neither a request nor a probe message; to a program, a frame other than an answer after the greeting (a `lent` program: other than the `begin`) |
 | `handshake_expected` | the first frame is not the greeting (to the program) or `ready` (to the Runtime) |
 | `protocol_mismatch` | the handshake names another protocol |
 | `nonce_mismatch` | `ready` does not carry the greeting's nonce |

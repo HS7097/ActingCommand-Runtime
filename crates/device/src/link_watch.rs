@@ -230,15 +230,16 @@ impl AdbTrackDevices {
                 "ADB path is unresolved; the device-link watch cannot start",
             ));
         }
-        let mut child = installation_adb_command(adb_path)?
-            .arg("track-devices")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                DeviceError::fatal(format!("failed to spawn adb track-devices: {error}"))
-            })?;
+        let mut child = crate::adb::spawn_child(
+            installation_adb_command(adb_path)?
+                .arg("track-devices")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|error| {
+            DeviceError::fatal(format!("failed to spawn adb track-devices: {error}"))
+        })?;
         let Some(stdout) = child.stdout.take() else {
             let stopper = TrackDevicesStopper {
                 child: Mutex::new(Some(child)),

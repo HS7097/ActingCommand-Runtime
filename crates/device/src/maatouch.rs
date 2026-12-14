@@ -330,27 +330,28 @@ impl MaaTouchBackend {
         }
 
         self.input_parameters = None;
-        let child = crate::adb::installation_adb_command(&self.adb_config.adb_path)?
-            .args([
-                "-s",
-                &self.serial,
-                "shell",
-                &format!("CLASSPATH={}", self.maatouch_config.remote_path),
-                "app_process",
-                "/",
-                "com.shxyke.MaaTouch.App",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                DeviceError::transient(format!("failed to start MaaTouch app_process: {err}"))
-                    .with_diagnostic(
-                        DeviceErrorCategory::BackendLaunch,
-                        crate::codes::DeviceStage::MaatouchProcessSpawn.location(),
-                    )
-            })?;
+        let child = crate::adb::spawn_child(
+            crate::adb::installation_adb_command(&self.adb_config.adb_path)?
+                .args([
+                    "-s",
+                    &self.serial,
+                    "shell",
+                    &format!("CLASSPATH={}", self.maatouch_config.remote_path),
+                    "app_process",
+                    "/",
+                    "com.shxyke.MaaTouch.App",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .map_err(|err| {
+            DeviceError::transient(format!("failed to start MaaTouch app_process: {err}"))
+                .with_diagnostic(
+                    DeviceErrorCategory::BackendLaunch,
+                    crate::codes::DeviceStage::MaatouchProcessSpawn.location(),
+                )
+        })?;
 
         self.child = Some(child);
         self.closed = false;

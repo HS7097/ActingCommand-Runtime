@@ -497,19 +497,20 @@ impl Adb {
 
     pub fn shell_spawn(&self, serial: &str, args: &[&str]) -> DeviceResult<Child> {
         validate_adb_path(&self.config.adb_path)?;
-        installation_adb_command(&self.config.adb_path)?
-            .args(["-s", serial, "shell"])
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err| {
-                DeviceError::fatal(format!(
-                    "failed to spawn adb shell {}: {err}",
-                    args.join(" ")
-                ))
-            })
+        spawn_child(
+            installation_adb_command(&self.config.adb_path)?
+                .args(["-s", serial, "shell"])
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|err| {
+            DeviceError::fatal(format!(
+                "failed to spawn adb shell {}: {err}",
+                args.join(" ")
+            ))
+        })
     }
 
     pub fn push(&self, serial: &str, local: &str, remote: &str) -> DeviceResult<CommandOutput> {
@@ -1061,6 +1062,15 @@ fn run_raw_with_timeout_in_directory(
     run_raw_with_boundary(program, program_path, args, timeout, directory, None)
 }
 
+/// Workflow #501 S4 fix round 1: starts `command` under this process's start lock
+/// (`actingcommand_contract::process_start`), held for the start alone, so that the child never
+/// inherits a pipe end the process-tree runner makes inheritable for its own program's start.
+/// Every child of this crate starts through it but that runner's, which takes the lock itself.
+pub(crate) fn spawn_child(command: &mut Command) -> std::io::Result<Child> {
+    let _start = actingcommand_contract::process_start::process_start_lock();
+    command.spawn()
+}
+
 pub(crate) fn installation_adb_command(program_path: &str) -> DeviceResult<Command> {
     let mut command = Command::new(program_path);
     if let Some(selected) = actingcommand_contract::process_installation()
@@ -1108,7 +1118,7 @@ fn run_raw_with_boundary(
     if program.windows_creation_flags != 0 {
         command.creation_flags(program.windows_creation_flags);
     }
-    let mut child = command.spawn().map_err(|err| {
+    let mut child = spawn_child(&mut command).map_err(|err| {
         DeviceError::fatal(format!("failed to spawn {name} {}: {err}", args.join(" ")))
     })?;
 
@@ -1531,6 +1541,48 @@ mod tests {
     use crate::ENV_LOCK;
     use std::fs;
     use std::path::Path;
+
+    // Workflow #501 S4 fix round 1 (the review's fifth finding): the command executor every adb
+    // command and the vendor's command line go through starts its child under the process's one
+    // start lock: while another thread holds the lock, no start of it runs; once the lock is let
+    // go, it does. The program named is a path in the system's temporary folder where nothing is,
+    // so the start fails and nothing runs.
+    #[test]
+    fn s4_fix1_the_executor_starts_its_child_under_the_start_lock() {
+        const NEUTRAL: CommandProgram = CommandProgram {
+            name: "neutral",
+            stdout_reader: "neutral_stdout",
+            stderr_reader: "neutral_stderr",
+            windows_creation_flags: 0,
+            timeout_stage: None,
+            null_stdin: true,
+        };
+        let absent = std::env::temp_dir()
+            .join("actingcommand-s4-start-lock")
+            .join("absent-program.exe")
+            .to_string_lossy()
+            .into_owned();
+        let held = actingcommand_contract::process_start::process_start_lock();
+        let (done, finished) = std::sync::mpsc::channel();
+        let starter = std::thread::spawn(move || {
+            let started = run_raw_with_timeout(NEUTRAL, &absent, &[], Duration::from_secs(5));
+            done.send(started.is_err())
+                .expect("the test waits for the start");
+        });
+        // Whatever the other thread has done so far, its start has not run.
+        assert!(
+            finished.try_recv().is_err(),
+            "a start while the lock is held"
+        );
+        drop(held);
+        assert!(
+            finished
+                .recv()
+                .expect("the start runs once the lock is free"),
+            "nothing is there to start"
+        );
+        starter.join().expect("the starting thread ends");
+    }
 
     // Defect regression D14: PR298 review 5120590779, Workflow #257 C1B9 v16.
     #[test]

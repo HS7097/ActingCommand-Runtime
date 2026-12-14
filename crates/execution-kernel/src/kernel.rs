@@ -478,6 +478,16 @@ impl ExecutionKernel {
         self.provider.with_handset_state(instance_alias, work)
     }
 
+    /// Workflow #501 S4: the adb and the device address an external runner of `instance_alias` is
+    /// handed (`ExecutionBackendProvider::external_runner_device`), read from the provider's
+    /// memory; nothing is run.
+    pub fn external_runner_device(
+        &self,
+        instance_alias: &str,
+    ) -> Option<crate::ExternalRunnerDevice> {
+        self.provider.external_runner_device(instance_alias)
+    }
+
     pub fn probe_adb_baseline_until(
         &self,
         instance_alias: &str,

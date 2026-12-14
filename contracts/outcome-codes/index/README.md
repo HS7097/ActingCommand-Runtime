@@ -15,16 +15,16 @@ every code of its fragment, retired ones included, sorted by code, with its cate
 `since`, status (a retired code with the code that replaces it, where it names one), review, text
 (`written` when both texts are written, else `TBD`) and the first sentence of its description, cut
 at a space within 160 characters and then ending in `…`. The index holds codes only: the catalog's
-1794 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
+1796 locations are not in it, and 11 of the header's 41 owners have no fragment file and so no file
 here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4045 |
+| active | 4051 |
 | retired | 138 |
-| all | 4183 |
+| all | 4189 |
 
 ## Active codes by category
 
@@ -32,20 +32,20 @@ here.
 |---|---:|
 | success | 124 |
 | info | 264 |
-| warning | 229 |
-| error | 3413 |
+| warning | 231 |
+| error | 3417 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1000 |
+| `common_causes` and `handling` both written | 1006 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3041 |
 | `settled` | 153 |
-| `pending` | 3892 |
-| all active codes | 4045 |
+| `pending` | 3898 |
+| all active codes | 4051 |
 
 ## By owner
 
@@ -60,7 +60,7 @@ here.
 | [contract](contract.md) | 938 | 907 | 173 | 32 |
 | [device](device.md) | 39 | 39 | 33 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
-| [execution-kernel](execution-kernel.md) | 225 | 222 | 52 | 0 |
+| [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 0 | 0 |
 | [lab](lab.md) | 36 | 36 | 34 | 0 |
 | [ledger](ledger.md) | 293 | 292 | 26 | 0 |
@@ -76,9 +76,9 @@ here.
 | [runtime-client](runtime-client.md) | 211 | 208 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1257 | 1175 | 349 | 6 |
+| [runtime-host](runtime-host.md) | 1261 | 1179 | 353 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4183 | 4045 | 1000 | 153 |
+| all | 4189 | 4051 | 1006 | 153 |

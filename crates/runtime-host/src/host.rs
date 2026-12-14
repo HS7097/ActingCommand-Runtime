@@ -365,6 +365,9 @@ mod startup_package;
 mod state_control;
 // Workflow #429 R-6: `StopInstanceRun`, a client's direct run stopped and reset by the Runtime.
 mod stop_instance_run;
+// Workflow #501 S4: the host's half of an external step: its device lent to a runner's program
+// through the process tree runner and the line protocol's handshake.
+pub(crate) mod external_step;
 // Workflow #437 MAPP-2a: the parts of the switch before a member's run on a device group of
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
@@ -2415,6 +2418,7 @@ impl RuntimeHost {
             )),
             contained_runs: Mutex::new(BTreeMap::new()),
             stopped_runs: stop_instance_run::StoppedRuns::default(),
+            external_steps: external_step::ExternalSteps::new(config.state_root.join("private")),
             instance_activities: instance_activity::InstanceActivities::default(),
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
@@ -6934,6 +6938,7 @@ impl RuntimeHost {
                     task_timing: None,
                     resource_readings: None,
                     update_clear_alias: None,
+                    external_result: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -7024,6 +7029,7 @@ impl RuntimeHost {
                     task_timing: None,
                     resource_readings: None,
                     update_clear_alias: None,
+                    external_result: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -8044,6 +8050,9 @@ struct HostShared {
     contained_runs: Mutex<BTreeMap<RequestId, Arc<ContainedRunControl>>>,
     // Workflow #429 R-6 (register §1.302): each instance's latest stopped run (memory only).
     stopped_runs: stop_instance_run::StoppedRuns,
+    // Workflow #501 S4: where each external runner's working directory is, and the instances whose
+    // device a run lends to an external runner now (memory only; a leaf lock).
+    external_steps: external_step::ExternalSteps,
     // Workflow #429 R-0b (register §1.238): what each instance does now, as the status shows it
     // (memory only; never read from the ledger). A leaf lock.
     instance_activities: instance_activity::InstanceActivities,

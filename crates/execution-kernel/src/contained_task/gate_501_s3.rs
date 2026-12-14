@@ -31,6 +31,7 @@
 use super::tests::admission_deadline;
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
+use crate::codes::{ExternalHandshakeFailure, ExternalRunStage};
 use actingcommand_contract::{
     BundleIndex, BundleIndexVersion, BundleMaintenance, BundlePack, MaintenanceUse, ReaderProblem,
     package_edge_holds,
@@ -122,7 +123,10 @@ fn control(max_steps: usize) -> Value {
         "variables": [{"name": VARIABLE, "type": "choice", "title": {"en": "Stage"},
                        "options": [{"value": "stage_a", "title": {"en": "A"}},
                                    {"value": "stage_b", "title": {"en": "B"}}],
-                       "default": "stage_a"}]
+                       "default": "stage_a"},
+                      // Workflow #501 S4: a switch, which no argument takes.
+                      {"name": "fast", "type": "switch", "title": {"en": "Fast"},
+                       "default": false}]
     })
 }
 
@@ -588,21 +592,41 @@ fn s3_a_process_that_runs_to_its_limit_ends_the_run_with_no_completion() {
 }
 
 // The process cannot be started: the run fails with `external_run_spawn_failed` and no effect
-// completion.
+// completion. Workflow #501 S4 fix round 1: its values name where the start stopped and the
+// system's error, its detail stays the step's and the runner's.
 #[test]
 fn s3_a_process_that_does_not_start_ends_the_run_with_no_completion() {
-    let error = assert_step_failed("no start", ExternalStepAnswer::SpawnFailed, false);
+    let error = assert_step_failed(
+        "no start",
+        ExternalStepAnswer::SpawnFailed {
+            stage: ExternalRunStage::Create,
+            os_error: Some(193),
+        },
+        false,
+    );
     assert_eq!(error.code().as_str(), SPAWN_FAILED, "{error}");
     assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+    assert_eq!(value(&error, "external_run_stage"), json!("create"));
+    assert_eq!(value(&error, "os_error"), json!(193));
 }
 
 // The process starts and does not answer the runtime's handshake as its rule says: the run fails
-// with `external_run_handshake_failed` and no effect completion.
+// with `external_run_handshake_failed` and no effect completion. Workflow #501 S4 fix round 1: its
+// values name how the handshake failed and, for a process that exited first, its exit code.
 #[test]
 fn s3_a_process_that_fails_its_handshake_ends_the_run_with_no_completion() {
-    let error = assert_step_failed("no handshake", ExternalStepAnswer::HandshakeFailed, false);
+    let error = assert_step_failed(
+        "no handshake",
+        ExternalStepAnswer::HandshakeFailed {
+            reason: ExternalHandshakeFailure::Exited,
+            exit_code: Some(4),
+        },
+        false,
+    );
     assert_eq!(error.code().as_str(), HANDSHAKE_FAILED, "{error}");
     assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+    assert_eq!(value(&error, "external_handshake_failure"), json!("exited"));
+    assert_eq!(value(&error, "exit_code"), json!(4));
 }
 
 // The runtime runs no external step (the default answer, given after the device's scripted list):
@@ -817,6 +841,8 @@ fn s3_arguments_take_the_closed_set_and_refuse_any_other_and_a_url() {
         ("{ADB_PATH}", "external_argument"),
         ("--serial={device_address}", "external_argument"),
         ("{var:nobody}", "external_variable"),
+        // Workflow #501 S4: a switch's value has no one text an argument carries.
+        ("{var:fast}", "external_variable_type"),
         ("{pack_file:data/stage.json}", "external_pack_file"),
         ("https://example.invalid/stage", "external_url"),
         ("{var:a://b}", "external_url"),

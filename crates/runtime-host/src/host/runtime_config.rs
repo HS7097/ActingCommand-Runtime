@@ -806,6 +806,28 @@ impl HostShared {
         }
     }
 
+    /// Workflow #501 S4 (`contracts/runtime-config.md`, "External runners"): the
+    /// `external_runners` section in effect, which a run's external steps read (its runners'
+    /// identifiers, device access and probe, and each one's recheck before its program starts).
+    /// The section passed its whole-section check when the configuration was assembled and is not
+    /// settable. Fix round 1 (the run-scope tripwire): a refusal here is not fatal, so the run that
+    /// reads the section ends alone with it; only the configuration's lock that failed (fatal, as
+    /// every lock of a table every instance shares) is the Runtime's.
+    pub(super) fn external_runners_in_effect(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .external_runners()
+            .map_err(|failure| {
+                RuntimeHostError::request(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// Workflow #387 D1c: the `recovery_ladder` section in effect, read and checked once per
     /// change of the configuration. A ladder takes the one in effect when it is admitted as
     /// its snapshot (§4.7).

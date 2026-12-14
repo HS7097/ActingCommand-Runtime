@@ -29,7 +29,8 @@
 //   the bound) and an image (rgb8, rgba8, PNG, naming an event) round-trip; each kind is numbered
 //   on its own and between a proxy program's requests, which keep theirs (a gap, a repeat or 0 is
 //   `sequence_mismatch`); a topic outside its words or bound and a format outside its vocabulary
-//   are refused; a body over its kind's bound is `body_too_long`; a raw image of another size or a
+//   are refused; a body over its kind's bound is `body_too_long` (read, an event's within the
+//   frame's bound is an oversized event since Workflow #501 S4 fix round 1); a raw image of another size or a
 //   PNG naming another size is `body_size_mismatch`, bytes that are no PNG `value_invalid`, as an
 //   image naming an event not yet sent; the probe level only says what the run keeps.
 
@@ -1181,13 +1182,14 @@ fn p1_t8_probe_messages_round_trip_numbered_and_bounded() {
         );
     }
 
-    // Over its kind's bound, written or read.
+    // Over its kind's bound: refused when written. Workflow #501 S4 fix round 1: read, a frame
+    // within the frame's bound is an oversized event, no refusal (`s4_codec_*` below).
     let over = event(1, &b"x".repeat(MAX_EVENT_BYTES as usize + 1));
     assert_eq!(over.clone().encode().err(), Some(Refusal::BodyTooLong));
-    assert_eq!(
+    assert!(matches!(
         serving().accept(json_frame_with(&header_with("event", &over), &over.bytes)),
-        Err(Refusal::BodyTooLong)
-    );
+        Ok(Inbound::OversizedEvent(_))
+    ));
     let mut huge = Image {
         seq: 1,
         sent_ms: None,
@@ -1274,5 +1276,101 @@ fn p1_t8_probe_messages_round_trip_numbered_and_bounded() {
     assert_eq!(
         decode_hello(&json_frame(&header)),
         Err(Refusal::HeaderShape)
+    );
+}
+
+/// A Runtime that greeted a `lent` program and took its `ready`.
+fn lent_ready() -> ServerState {
+    let (mut server, _) = ServerState::open(hello(DeviceAccess::Lent)).expect("the greeting");
+    assert_eq!(
+        server.accept(ready().encode().expect("ready")),
+        Ok(Inbound::Ready(ready()))
+    );
+    server
+}
+
+// Workflow #501 S4 fix round 1 (the coordinator's seventh item): a `lent` handshake has three
+// steps. The Runtime makes its `begin` only after the program's `ready`, once: `{"kind":"begin"}`
+// and no body, which the program reads back; before `ready`, a second time and on a `proxy` stream
+// it makes none. The program reads only that frame as its `begin` (another kind, another member, a
+// body are refused), and a `begin` the program sends is none of its frames.
+#[test]
+fn s4_codec_a_lent_handshake_ends_with_the_runtimes_begin() {
+    let (mut early, _) = ServerState::open(hello(DeviceAccess::Lent)).expect("the greeting");
+    assert_eq!(early.begin().err(), Some(Refusal::KindUnknown));
+
+    let mut server = lent_ready();
+    let begin = server.begin().expect("the begin");
+    let bytes = wire(&begin);
+    assert_eq!(&bytes[..MAGIC.len()], MAGIC.as_slice());
+    let read = frame_of(&bytes);
+    assert_eq!(read.header(), br#"{"kind":"begin"}"#.as_slice());
+    assert!(read.body().is_empty());
+    assert_eq!(decode_begin(&read), Ok(()));
+    assert_eq!(Begin.encode(), Ok(begin));
+    assert_eq!(server.begin().err(), Some(Refusal::KindUnknown), "once");
+    assert_eq!(serving().begin().err(), Some(Refusal::KindUnknown), "proxy");
+
+    let greeting = hello(DeviceAccess::Lent).encode().expect("the greeting");
+    assert_eq!(decode_begin(&greeting), Err(Refusal::KindUnknown));
+    assert_eq!(
+        decode_begin(&json_frame(&json!({"kind": "begin", "now": 1}))),
+        Err(Refusal::HeaderShape)
+    );
+    assert_eq!(
+        decode_begin(&json_frame_with(&json!({"kind": "begin"}), &[0])),
+        Err(Refusal::BodyUnexpected)
+    );
+
+    let from_program = Begin.encode().expect("a begin");
+    assert_eq!(
+        lent_ready().accept(from_program.clone()),
+        Err(Refusal::LentFrame)
+    );
+    let (mut fresh, _) = ServerState::open(hello(DeviceAccess::Lent)).expect("the greeting");
+    assert_eq!(fresh.accept(from_program), Err(Refusal::HandshakeExpected));
+}
+
+// Workflow #501 S4 fix round 1 (the review's sixth item, its third point): an event whose frame is
+// whole and within the frame's bound, its header an event's and next in sequence, but whose body
+// is over an event's bound is no refusal: the reader hands it on as an oversized event (its
+// number, time, topic and size, no bytes) and the next event follows it in sequence. Its header
+// still has to be right (out of sequence, a topic outside its words), and a frame over the frame's
+// own bound is still `body_too_long`, from its prefix alone.
+#[test]
+fn s4_codec_an_event_over_its_bound_within_the_frame_is_no_refusal() {
+    let mut server = lent_ready();
+    let over = event(1, &b"x".repeat(MAX_EVENT_BYTES as usize + 1));
+    assert_eq!(
+        server.accept(json_frame_with(&header_with("event", &over), &over.bytes)),
+        Ok(Inbound::OversizedEvent(OversizedEvent {
+            seq: 1,
+            sent_ms: over.sent_ms,
+            topic: over.topic.clone(),
+            body_bytes: u64::from(MAX_EVENT_BYTES) + 1,
+        }))
+    );
+    assert_eq!(
+        server.accept(event(2, b"next").encode().expect("an event")),
+        Ok(Inbound::Event(event(2, b"next")))
+    );
+
+    let ahead = event(4, &b"x".repeat(MAX_EVENT_BYTES as usize + 1));
+    assert_eq!(
+        server.accept(json_frame_with(&header_with("event", &ahead), &ahead.bytes)),
+        Err(Refusal::SequenceMismatch)
+    );
+    let mut shouting = event(1, &b"x".repeat(MAX_EVENT_BYTES as usize + 1));
+    shouting.topic = "Task".to_owned();
+    assert_eq!(
+        lent_ready().accept(json_frame_with(
+            &header_with("event", &shouting),
+            &shouting.bytes
+        )),
+        Err(Refusal::ValueInvalid)
+    );
+    assert_eq!(
+        read_refusal(&prefix(2, MAX_BODY_BYTES + 1)),
+        Refusal::BodyTooLong
     );
 }

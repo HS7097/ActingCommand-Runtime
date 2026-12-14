@@ -129,8 +129,9 @@ absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
 `external_runners` (object, default `none`, not settable: read once at assembly; "External
 runners" below), reported in `config.parameters.top_level` only for a file that names it; the
-members of a runner, its optional `probe` among them, are no rows of their own, and the defaults
-of those it may leave out are the section's, not the defaults file's.
+members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
+`handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
+are the section's, not the defaults file's.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
 `touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
 `capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
@@ -2724,14 +2725,22 @@ the coordinator's rulings of 12-06).
 [component-interfaces.md](component-interfaces.md); the coordinator's rulings of 12-14): the
 programs an external step of a package may run on this machine, each by an identifier, with its
 executable and every file it reads as code or configuration and, optionally, the SHA-256 of each.
-A package names only the identifier; the paths and the digests are this machine's. Nothing reads
-the section yet but a start and check-config (later slices run the programs).
+A package names only the identifier; the paths and the digests are this machine's. A start and
+check-config read the section, and (Workflow #501 S4) the host runs the programs of a run's
+external steps from it ([linear-steps.md](linear-steps.md), "External steps", "The host"): each
+runner's working directory is `<state root>\private\external-runners\<runner id>`, made at its
+first step; a step's limit is the lesser of the runner's `max_ms` and the step's own (and the
+run's time left); its program's handshake waits at most the runner's `handshake_ms`; a `probe`
+`level` `frames` is greeted `events` in this build (no image is kept yet), with one warning
+`external_probe_level_lowered` a step, and `probe.max_events` and `probe.max_bytes` bound what one
+step keeps (`external_probe_cap_reached` past either).
 
 ```json
 {"external_runners": {"<runner id>": {
   "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
-  "args": ["<fixed leading argument>"], "max_ms": 600000, "device_access": "lent",
+  "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
+  "device_access": "lent",
   "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
 ```
 
@@ -2753,7 +2762,10 @@ the section yet but a start and check-config (later slices run the programs).
   to be there) and, when written, is 64 lowercase hexadecimal digits; `files` (what the
   program reads as code or configuration: a script, a library, a profile) and `args` (put, as
   written, before the arguments the package gives) may be left out or empty; `max_ms`, the
-  longest one run may take on this machine, is 1 to 1800000; `device_access` is required and takes
+  longest one run may take on this machine, is 1 to 1800000; `handshake_ms` (Workflow #501 S4 fix
+  round 1, optional), the longest the host waits for the program's reply to its greeting from its
+  start, is 1000 to 600000, by default 30000 (the time an adapter takes to start and load its
+  engine, with room; a step's limit, when shorter, bounds it); `device_access` is required and takes
   `lent` only (the Runtime lends the instance's device for the run and the program connects to
   it); a later revision adds another word. No member names a working directory: the Runtime fixes
   it below the state root, one per runner.
@@ -2769,7 +2781,7 @@ the section yet but a start and check-config (later slices run the programs).
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
   `required_missing`; a member a runner, a file or a `probe` does not take (`work_dir` among them)
   `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
-  `sha256_invalid`; `max_ms`, `probe.max_events` or `probe.max_bytes` out of its range
+  `sha256_invalid`; `max_ms`, `handshake_ms`, `probe.max_events` or `probe.max_bytes` out of its range
   `out_of_range` (with `range_min`, `range_max`); a `device_access` other than `lent`
   `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
   `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
@@ -2796,7 +2808,8 @@ the section yet but a start and check-config (later slices run the programs).
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,
-  `args`, `max_ms`, `device_access`, the `probe` in effect (each of its three members, written or
+  `args`, `max_ms`, `handshake_ms` (written or at its default), `device_access`, the `probe` in
+  effect (each of its three members, written or
   at its default) and whether the program's digest was compared this time
   (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
   run) with every file still open, so that none can be written, renamed or deleted until the
@@ -2804,7 +2817,9 @@ the section yet but a start and check-config (later slices run the programs).
   `external_runner_unknown`; a file that does not pass is `external_runner_hash_mismatch` with the
   values above (`external_runner`, `external_runner_file`, `state`). Either way no program starts
   and no device is touched. A runner set aside at the start whose files are back as written
-  passes its recheck without a restart.
+  passes its recheck without a restart. Workflow #501 S4: the host rechecks a run's runners once
+  its start is recorded, before any layer of it runs, and again at each step, whose files it lets
+  go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
   it before going back below 0.12.165.
 

@@ -2,8 +2,8 @@
 
 //! Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14 on external
 //! execution, LD1 to LD7 and H5): the ledger's shapes of an external step, a step of a package
-//! whose effect an external runner program performs. Shapes only: no Runtime of this revision
-//! writes them, and a native step or run carries none of them, so its records keep their
+//! whose effect an external runner program performs. Workflow #501 S4: the host writes them for
+//! the `lent` form; a native step or run carries none of them, so its records keep their
 //! revision-13 bytes.
 //!
 //! - [`ExternalRunnerTag`] marks the step an external runner performed, on the step's own

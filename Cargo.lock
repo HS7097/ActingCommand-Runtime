@@ -143,6 +143,7 @@ dependencies = [
 name = "actingcommand-agent-forward"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-contract",
  "actingcommand-host-metrics",
  "serde",
  "serde_json",

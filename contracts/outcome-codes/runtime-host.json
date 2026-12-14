@@ -26096,6 +26096,97 @@
       "description": "RESUME-DEFER (contracts/scheduling-pause.md, \"Resume\"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in stage released (or, with person_dealt_with, a member that waits for a person), whose reconnect claim was not granted within its wait (timeout_ms) while another member's lease held the device (holder_kind that lease's kind), lifted the pause, and with person_dealt_with ended the wait, without the reconnect; the operation: the resume (request_id its request). The reconnect is queued on a claim of the Runtime's own of the resume's kind (resume_reconnect), which keeps the member's routine gate closed until it is granted: it runs once the device is free, before the member's startup package and dispatch, under that claim's own request. An instance pause of the member asked meanwhile cancels that claim (lease.queue_cancelled) and the member's next resume reconnects it. The cause of the resume's success code and one device_state_observed record under the pause's links; the resume's own records keep its claim wait's scheduler.denied lease.queue_expired. The answer's self-check has both sides ok false, no values and no failure_code. Still refused as before: a fenced member, a member alone on its device and a device the member holds itself (lease_queue_expired), and a device held for another member's unconfirmed close (device_held_for_member_close when that hold stands as the claim is asked, lease_queue_expired caused by it when it came while the claim waited). Nothing failed.",
       "common_causes": "Another application of the same device held it when the resume came: its scheduled run, its own resume's reconnect (a console resuming several applications of one device at once), or a tool's release of its holds one application after another.",
       "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway. While the reconnect waits, the application's status shows nothing of it (its lease and queue counts are the device's): this record, found by the resume's request_id, and the resume's answer say it."
+    },
+    "external_run_tree_unconfirmed": {
+      "category": "error",
+      "ladder_class": "environment_fault",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "count": "optional",
+        "os_error": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: the Runtime ended the process tree of a linear_steps external step (at its exit, its limit, a stop of its run, a handshake or a protocol that failed) and could not confirm, within its bound, that the tree's job holds no process any more; what the program started may still drive the device. Fix round 1: count how many processes the last count of the job found, when it read one, and os_error the system's error of the tree's end, when it gave one. The operation: the instance alone is fenced (instance_resources_fenced, caused by this code), its run ends with the fence as its failure, no effect completion is written and its failed or cancelled terminal carries the program's result; every other instance goes on. The instance stays marked lent (a keyless observation refused device_lent_external, its monitor probe waiting) until that fence is lifted. Where no registered instance takes the fence any more (it was removed meanwhile), the run ends alone with this code; a fence that cannot be written stops the Runtime, as every containment that fails does. The fence is handed on as every fence is, to a resource_fence ladder or to a person.",
+      "common_causes": "A process of the tree that the system cannot end (a process stuck in a driver call), or the job's count that could not be read.",
+      "handling": "Look at the instance's processes; end what the program left by hand, then let the fence's self-check or a person's resume lift the fence."
+    },
+    "device_lent_external": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "operation": "required",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"; contracts/device-group.md, \"Device-level actions\"): the result: a keyless read-only observation (an observe, a capture sequence, a Lab observation; operation observe_readonly) of an instance whose device a run lends to an external runner now, from the start of the runner's program to the end of its process tree, refused under the device's admission guard with scheduler.denied and the failure's record before anything is captured: it would open the Runtime's own session beside the program's. Fix round 1: a tree not confirmed empty keeps the instance so marked until its fence is lifted. The monitor's probe of such an instance makes no probe that round and stays due, as for another member's hold; every other path that opens a session (a backend switch, a self-check, the watch's recognition, a person's emulator control) waits for the run's key as before. The operation: nothing was captured; the refusal ends nothing else.",
+      "common_causes": "A person or a tool observing the instance while a scheduled or direct run's external step runs.",
+      "handling": "Observe the instance again once the run's external step has ended (actingctl status shows the run)."
+    },
+    "external_probe_cap_reached": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "limit_count": "required",
+        "count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"; contracts/runtime-config.md, \"External runners\"): the result: the information probe of a linear_steps external step reached one of its runner's bounds, probe.max_events or probe.max_bytes (limit_count the bound reached, count the events or bytes it had kept): it kept nothing more of the step, still reading and counting each message; the step's result says its probe is not complete and how many messages it dropped. One warning a step, written once its process tree ended. The operation: the step and its run go on; nothing else changes.",
+      "common_causes": "A program whose engine reports more than the runner's bounds keep in one step.",
+      "handling": "Raise the runner's probe.max_events or probe.max_bytes in the configuration and restart the Runtime when the whole report is wanted, or leave them: the step's own result does not depend on the probe."
+    },
+    "external_probe_level_lowered": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: an external step's runner declares probe.level frames, and this build keeps no images of a lent step: its greeting asks events, it keeps the program's events, and every image the program sends anyway is read, counted and dropped (the step's probe then is not complete). One warning a step, written once its process tree ended. The operation: the step and its run go on.",
+      "common_causes": "A runner configured for a later build's image probe.",
+      "handling": "None for the run; set probe.level to events to have no warning, or run a build that keeps images."
     }
   },
   "locations": {
@@ -31556,6 +31647,22 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A Runtime host operation or stage: run monitor probe."
+    },
+    "run_external_step": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its foreground gate, the run of its program and the end of its process tree, and its attachments."
+    },
+    "external_device_lend": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "A Runtime host operation (Workflow #501 S4): the lend of an instance's device to an external step's program: the instance marked lent from the program's start, its run's lease marked lent so that a pre-emption waits, and its own session closed once the program answered its handshake; fix round 1: also the end of the lease's lend and the check, at every turn of the program's run, that the run's key is still its own."
     },
     "run_prepared_package": {
       "owner": "runtime-host",

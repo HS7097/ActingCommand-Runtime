@@ -255,7 +255,7 @@ impl AcibLauncher for SystemAcibLauncher {
         }
         #[cfg(windows)]
         process.creation_flags(CREATE_NO_WINDOW);
-        let child = process.spawn()?;
+        let child = crate::adb::spawn_child(&mut process)?;
         Ok(Box::new(SystemAcibProcess {
             child,
             started: Instant::now(),

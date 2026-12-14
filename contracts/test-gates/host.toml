@@ -6362,6 +6362,44 @@ tests = [
 ]
 incident = ["#501 S3"]
 
+# Workflow #501 S4 (contracts/linear-steps.md, "External steps", "The host"; the coordinator's rulings E5 to E8, H2, H3, LD2, LD4, PR3 to PR5), the host's half of an external step on a fake process tree whose clock moves only while it waits, a fake lend and the probe's lines in memory: a program that answers its greeting (protocol, the run's nonce, lent, events) is lent the device only after its reply, its one event is one line of the probe (its number, its times, its bytes as a JSON string, the run's last frame), its exit with 0 is the step's answer and its result (exit code, handshake, hash check, probe) an effect's, the child it left ended and the job confirmed empty, its error output kept (1); an exit with another code is an effect's result with the code (2); a program that never answers (at the handshake's 30 s), answers another nonce or exits before answering lends nothing, its tree ended, its result a terminal's without a handshake, the last with its exit code (3); the step's limit ends the whole tree (4); the run's stop ends it, after the handshake with the device lent and before it with nothing lent (5); a tree not confirmed empty is fenced even after an exit with 0 (6); a lend that fails ends the tree with the close's failure (7); events past probe.max_events are counted and not kept, the probe incomplete with how many it dropped (8); a request on a lent stream is a protocol error (lent_frame) that ends the tree, its excerpt kept (9); a program that did not start, or a runner refused before its start, leaves a terminal's result without time, exit code or handshake (10); the arguments filled (adb, address, working directory, a choice's text, an integer) or refused (://, a switch's value, no value, no adb on the backend) (11); an event's bytes kept as a JSON string or in base64 (12); a keyless observation of a lent instance refused device_lent_external with nothing captured, then served once it is back (13); a run without an external step writes no external member on its step start, its effect or its terminal (14)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_program_that_answers_is_lent_the_device_and_its_exit_0_is_its_effect",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_an_exit_with_another_code_is_its_effect_with_the_code",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_handshake_that_fails_lends_nothing_and_ends_the_tree",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_the_limit_ends_the_whole_tree",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_stop_ends_the_whole_tree",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_tree_not_confirmed_empty_is_fenced",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_lend_that_fails_ends_the_tree_and_lends_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_events_past_the_bound_are_counted_and_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_request_on_a_lent_stream_is_a_protocol_error",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_each_end_leaves_its_result_where_the_ledger_takes_it",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_arguments_are_filled_or_refused",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_an_event_line_keeps_its_bytes_as_they_came",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_an_observation_of_a_lent_instance_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_a_run_without_an_external_step_writes_no_external_member",
+]
+incident = ["#501 S4"]
+
+# Workflow #501 S4 fix round 1 (the independent review's findings 1 to 6, the coordinator's items 7 and 8), on the same fake process tree and, for the last two, the host on the crate's fake device: each failed handshake names how, protocol_mismatch, output_before_reply (its first bytes kept), output_ended and input_refused (1); the handshake waits the runner's own handshake_ms (2); a program that exits after its ready and before the Runtime's begin failed its handshake with its exit code, the device lent and no begin written (3); a failed read and a failed wait name which and the system's error (4); a start the system refused names its step and error (5); a stream cut inside a message after the handshake leaves the probe incomplete (6); an event over its bound within the frame's bound is dropped and counted, the program going on, and a frame over the frame's bound is still body_too_long (7); a step's limit takes the run's time left less the margin, and a run with less left starts no program (8); while a run lends its device a client's claim of higher priority waits and the run's key stays its own, and once the lend ends the holder's next input hands the key on, the key then read as no longer the run's (9); a tree confirmed empty gives the device back, one not confirmed keeps the instance lent while its fence holds and not after (10). The existing tests above also assert the begin after the lend, no begin after a refused lend, the reasons of the three failed handshakes and the count left by an unconfirmed tree
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_each_failed_handshake_names_how_it_failed",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_the_handshake_waits_the_runners_own_time",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_program_that_exits_before_its_begin_failed_its_handshake",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_failed_read_or_wait_names_which_and_the_error",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_start_that_fails_names_its_step_and_the_error",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_message_cut_by_the_end_leaves_the_probe_incomplete",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_an_event_over_its_bound_is_dropped_and_the_program_goes_on",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_steps_limit_takes_the_runs_time_left",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_a_lent_lease_keeps_its_key_against_a_preemption_until_the_lend_ends",
+    "actingcommand-runtime-host::lib::tests::gate_501_s4::s4_fix1_an_unconfirmed_tree_keeps_the_instance_lent_until_its_fence_is_lifted",
+]
+incident = ["#501 S4"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

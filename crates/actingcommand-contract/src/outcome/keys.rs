@@ -1054,4 +1054,10 @@ outcome_keys! {
     // by the identifier the configuration lists it under. ----
     external_runner: token,
     external_runner_file: integer,
+    // ---- Workflow #501 S4 fix round 1 (contracts/linear-steps.md "External steps", "The host"):
+    // how the handshake of an external step's program failed (`external_run_handshake_failed`),
+    // and where its start or the wait for it stopped (`external_run_spawn_failed`,
+    // `external_run_wait_failed`). ----
+    external_handshake_failure: vocab(external_handshake_failure),
+    external_run_stage: vocab(external_run_stage),
 }

@@ -2167,6 +2167,28 @@ actingcommand_contract::outcome_codes! {
         /// does.
         SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
         // ---- RESUME-DEFER: end
+        // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin
+        /// Error. The process tree of an external step could not be confirmed empty once the
+        /// Runtime ended it (keys `pack_operation_id`, `external_runner`; fix round 1: `count`
+        /// the processes the last count found, `os_error` the system's error of the end): what it
+        /// started may still drive the device, so its instance alone is fenced
+        /// (`instance_resources_fenced` caused by it) and every other instance goes on.
+        ExternalRunTreeUnconfirmed => "external_run_tree_unconfirmed": error / environment_fault,
+        /// Error. A keyless read-only observation of an instance whose device a run lends to an
+        /// external runner now, refused before anything is captured (keys `alias`, `operation`).
+        /// The monitor's probe of such an instance waits instead, as it waits for another member
+        /// of a device group.
+        DeviceLentExternal => "device_lent_external": error / none,
+        /// Warning. The information probe of an external step reached one of its runner's bounds
+        /// (`probe.max_events`, `probe.max_bytes`): it keeps nothing more of the step, whose
+        /// result says it is not complete; the step goes on (keys `pack_operation_id`,
+        /// `external_runner`, `limit_count` the bound reached, `count` what it had kept).
+        ExternalProbeCapReached => "external_probe_cap_reached": warning / none,
+        /// Warning. A runner's `probe.level` is `frames`, and this build keeps no images: its
+        /// step's greeting asks `events` and keeps its events alone (keys `pack_operation_id`,
+        /// `external_runner`).
+        ExternalProbeLevelLowered => "external_probe_level_lowered": warning / none,
+        // ---- Workflow #501 S4: end
     }
 }
 
@@ -2936,6 +2958,14 @@ actingcommand_contract::outcome_locations! {
         UpdatePolicyRunsInFlight => "update_policy_runs_in_flight",
         RunMonitorCapture => "run_monitor_capture",
         RunMonitorProbe => "run_monitor_probe",
+        /// Workflow #501 S4: a run's external step: its runner's recheck, its foreground gate,
+        /// its program's run and the end of its process tree, and its attachments.
+        RunExternalStep => "run_external_step",
+        /// Workflow #501 S4: the lend of an instance's device to an external step's program: the
+        /// instance marked lent from the program's start, and its own session closed once the
+        /// program answered its handshake. Fix round 1: named under the `external_` domain (G8),
+        /// and also the lease's lend, its end, and the check that the run's key is still its own.
+        ExternalDeviceLend => "external_device_lend",
         RunPerformanceProbe => "run_performance_probe",
         RunPreparedPackage => "run_prepared_package",
         RunRecoveryLadder => "run_recovery_ladder",
@@ -3424,6 +3454,8 @@ pub(crate) mod test_spellings {
             ValidatePolicyAdmissionRequestForTest => "validate_policy_admission_request_for_test",
             // #402 HS-2: a test's player hold, fence and read of the multi-Nemu gate.
             HoldPlayerForTest => "hold_player_for_test",
+            // Workflow #501 S4: a test lends an instance's device to an external runner.
+            LendInstanceForTest => "lend_instance_for_test",
             FenceInstanceForTest => "fence_instance_for_test",
             KeepsDeviceSessionForTest => "keeps_device_session_for_test",
             FailNextConfigPersistForTest => "fail_next_config_persist_for_test",

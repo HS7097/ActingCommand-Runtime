@@ -7,7 +7,9 @@
 //!
 //! - **The key.** One top-level key, [`EXTERNAL_RUNNERS`]: an object of runner identifiers (1 to
 //!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{program, sha256?, files?,
-//!   args?, max_ms, device_access, probe?}`, an entry of `files` `{path, sha256?}`. No default: the
+//!   args?, max_ms, handshake_ms?, device_access, probe?}`, an entry of `files` `{path, sha256?}`
+//!   (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host waits for the program's
+//!   reply to its greeting, 1000 to 600000, by default 30000). No default: the
 //!   defaults file holds no runner, and a file that does not name the key renders no row and has
 //!   none. Not settable, as `store_foreground`: only a person widens the list, in the
 //!   configuration file, and the Runtime takes it at its next start, so no instruction can add a
@@ -27,8 +29,8 @@
 //!   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
 //!   `required_missing`; a member the entry does not take `member_unknown`; a path that is not
 //!   absolute `path_not_absolute`; a digest written that is not 64 lowercase hexadecimal digits
-//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`], or `probe.max_events` or
-//!   `probe.max_bytes` outside its bounds, `out_of_range` (with the range); a `device_access` other
+//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`], or `handshake_ms`, `probe.max_events`
+//!   or `probe.max_bytes` outside its bounds, `out_of_range` (with the range); a `device_access` other
 //!   than `lent` `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
 //!   `probe_level_unknown`. A member `probe` does not take is `member_unknown`, as one a runner
 //!   or a file does not take. Every refusal but `runner_id_invalid` (whose identifier no token can
@@ -48,11 +50,13 @@
 //!   `external_runner_hash_mismatch` with the same values, and an identifier the section does not
 //!   have as `external_runner_unknown`; it is the check that keeps a program from running. On a
 //!   match it hands back the program, its fixed leading arguments, the longest a run may take,
-//!   the device access, the probe in effect and whether the program's digest was checked, with
+//!   the longest its handshake may take, the device access, the probe in effect and whether the
+//!   program's digest was checked, with
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
 //!
-//! This module starts no process; nothing calls the recheck yet.
+//! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
+//! of a run whose package has an external step, and again before each start of its program.
 
 use crate::codes::{ConfigCode, ConfigValueProblem};
 use crate::effective::ConfigFailure;
@@ -87,7 +91,18 @@ const ARGS: &str = "args";
 const MAX_MS: &str = "max_ms";
 const DEVICE_ACCESS: &str = "device_access";
 const PROBE: &str = "probe";
-const RUNNER_MEMBERS: [&str; 7] = [PROGRAM, SHA256, FILES, ARGS, MAX_MS, DEVICE_ACCESS, PROBE];
+/// Workflow #501 S4 fix round 1: how long the host waits for the program's reply to its greeting.
+const HANDSHAKE_MS: &str = "handshake_ms";
+const RUNNER_MEMBERS: [&str; 8] = [
+    PROGRAM,
+    SHA256,
+    FILES,
+    ARGS,
+    MAX_MS,
+    HANDSHAKE_MS,
+    DEVICE_ACCESS,
+    PROBE,
+];
 /// The members of one entry of `files`.
 const PATH: &str = "path";
 const FILE_MEMBERS: [&str; 2] = [PATH, SHA256];
@@ -101,6 +116,15 @@ const PROBE_MEMBERS: [&str; 3] = [LEVEL, MAX_EVENTS, MAX_BYTES];
 const MAX_MS_RANGE: KeyRange = KeyRange::Integer {
     min: 1,
     max: MAX_RUN_MS as i64,
+};
+
+/// `handshake_ms` (Workflow #501 S4 fix round 1, the review's fourth finding): one second to ten
+/// minutes, by default thirty seconds, the time an adapter takes to start and load its engine
+/// before it answers, with room. Schema.
+const RUNNER_HANDSHAKE_MS: BoundedMember = BoundedMember {
+    min: 1_000,
+    max: 600_000,
+    default: 30_000,
 };
 
 /// `probe.level` when the runner leaves it out. Schema.
@@ -272,6 +296,10 @@ pub struct ExternalRunner {
     pub args: Vec<String>,
     /// The longest one run may take on this machine, in milliseconds.
     pub max_ms: u64,
+    /// Workflow #501 S4 fix round 1: the longest the host waits for the program's reply to its
+    /// greeting, from its start, in milliseconds (`handshake_ms`, 30000 when left out); a step's
+    /// limit, when shorter, bounds it.
+    pub handshake_ms: u64,
     pub device_access: DeviceAccess,
     /// What the host keeps of what the program reports during one step.
     pub probe: RunnerProbe,
@@ -293,6 +321,7 @@ pub struct VerifiedRunner {
     program: PathBuf,
     args: Vec<String>,
     max_ms: u64,
+    handshake_ms: u64,
     device_access: DeviceAccess,
     probe: RunnerProbe,
     program_sha256_checked: bool,
@@ -317,6 +346,12 @@ impl VerifiedRunner {
     /// The longest one run may take on this machine, in milliseconds.
     pub const fn max_ms(&self) -> u64 {
         self.max_ms
+    }
+
+    /// Workflow #501 S4 fix round 1: the longest the host waits for the program's reply to its
+    /// greeting, in milliseconds, written or at its default.
+    pub const fn handshake_ms(&self) -> u64 {
+        self.handshake_ms
     }
 
     pub const fn device_access(&self) -> DeviceAccess {
@@ -573,6 +608,9 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
     let max_ms = required(members, MAX_MS)
         .and_then(max_ms)
         .map_err(of_runner(id, None))?;
+    let handshake_ms = RUNNER_HANDSHAKE_MS
+        .read(members.get(HANDSHAKE_MS))
+        .map_err(of_runner(id, None))?;
     let device_access = required(members, DEVICE_ACCESS)
         .and_then(text)
         .and_then(|word| {
@@ -587,6 +625,7 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
         files,
         args,
         max_ms,
+        handshake_ms,
         device_access,
         probe,
     })
@@ -735,6 +774,7 @@ impl ExternalRunners {
             program: runner.program.path.clone(),
             args: runner.args.clone(),
             max_ms: runner.max_ms,
+            handshake_ms: runner.handshake_ms,
             device_access: runner.device_access,
             probe: runner.probe,
             program_sha256_checked: runner.program.sha256.is_some(),

@@ -1374,6 +1374,29 @@ impl ExecutionBackendEntry {
         })
     }
 
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the adb and the target the
+    /// entry's own application commands use, which an external runner is handed: the adb's path
+    /// as the registration gives it and the target's adb argument (the serial, else
+    /// `HOST:PORT`). `None` while the endpoint is pending, and for an iOS handset and an unbound
+    /// handset, which no adb reaches.
+    fn external_runner_device(
+        &self,
+    ) -> Option<actingcommand_execution_kernel::ExternalRunnerDevice> {
+        let endpoint = self.endpoint();
+        if endpoint.state.bound().is_none()
+            || matches!(
+                endpoint.handset(),
+                Some(HandsetEndpoint::Unbound | HandsetEndpoint::Ios(_))
+            )
+        {
+            return None;
+        }
+        Some(actingcommand_execution_kernel::ExternalRunnerDevice {
+            adb_path: self.application_adb.adb_path.clone(),
+            address: endpoint.application_target.adb_arg(),
+        })
+    }
+
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): the serial of a bound handset and the adb it
     /// is reached through; `None` for an emulator and for a handset the private binding file
     /// binds no device to.
@@ -2309,6 +2332,18 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             // A fixture instance is no handset: it gets no device-state command.
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Ok(false),
+        }
+    }
+
+    /// Workflow #501 S4: a real entry's adb and target (a fixture gives none).
+    fn external_runner_device(
+        &self,
+        instance_alias: &str,
+    ) -> Option<actingcommand_execution_kernel::ExternalRunnerDevice> {
+        match &*self.registered(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.external_runner_device(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
         }
     }
 

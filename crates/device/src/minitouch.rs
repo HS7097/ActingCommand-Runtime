@@ -173,24 +173,25 @@ impl MinitouchBackend {
         }
 
         self.input_parameters = None;
-        let child = crate::adb::installation_adb_command(&self.adb_config.adb_path)?
-            .args([
-                "-s",
-                &self.serial,
-                "shell",
-                &self.minitouch_config.remote_path,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                DeviceError::transient(format!("failed to start minitouch process: {err}"))
-                    .with_diagnostic(
-                        DeviceErrorCategory::BackendLaunch,
-                        crate::codes::DeviceStage::MinitouchProcessSpawn.location(),
-                    )
-            })?;
+        let child = crate::adb::spawn_child(
+            crate::adb::installation_adb_command(&self.adb_config.adb_path)?
+                .args([
+                    "-s",
+                    &self.serial,
+                    "shell",
+                    &self.minitouch_config.remote_path,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .map_err(|err| {
+            DeviceError::transient(format!("failed to start minitouch process: {err}"))
+                .with_diagnostic(
+                    DeviceErrorCategory::BackendLaunch,
+                    crate::codes::DeviceStage::MinitouchProcessSpawn.location(),
+                )
+        })?;
 
         self.child = Some(child);
         self.closed = false;

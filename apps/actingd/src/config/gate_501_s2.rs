@@ -911,3 +911,52 @@ fn s2_the_recheck_hands_back_the_probe_in_effect() {
         }
     );
 }
+
+// Workflow #501 S4 fix round 1 (the review's fourth finding; `actingd-config` 49, not raised): a
+// runner's optional `handshake_ms`, how long the host waits for its program's reply to its
+// greeting. Left out it is 30000; 1000 and 600000 are taken as written, and the recheck hands each
+// back; 999 and 600001 are `out_of_range` with the range and the runner named; a text is
+// `wrong_type`.
+#[test]
+fn s4_fix1_a_runners_handshake_ms_takes_its_default_its_bounds_and_nothing_outside() {
+    let root = TempDir::new().expect("tempdir");
+    let with_handshake = |handshake: Option<Value>| {
+        let mut runner = entry(&root);
+        if let Some(handshake) = handshake {
+            runner["handshake_ms"] = handshake;
+        }
+        section(runner)
+    };
+    let in_effect = |handshake: Option<Value>| {
+        let assembly = assemble(&root, instance_id(), Some(with_handshake(handshake)))
+            .unwrap_or_else(|(code, _)| panic!("the section assembles: {code:?}"));
+        let runners = EffectiveConfig::from_manifest(&assembly.manifest)
+            .and_then(|effective| effective.external_runners())
+            .expect("the section in effect");
+        let declared = runners.get(RUNNER).expect("the runner").handshake_ms;
+        let rechecked = runners
+            .recheck(RUNNER)
+            .expect("every file matches")
+            .handshake_ms();
+        assert_eq!(declared, rechecked);
+        rechecked
+    };
+    assert_eq!(in_effect(None), 30_000, "left out");
+    assert_eq!(in_effect(Some(json!(1_000))), 1_000);
+    assert_eq!(in_effect(Some(json!(600_000))), 600_000);
+    for number in [999_u64, 600_001] {
+        let outcome = refused_as(&root, &with_handshake(Some(json!(number))), "out_of_range");
+        assert_eq!(outcome.value("range_min"), Some(&json!(1_000)), "{number}");
+        assert_eq!(
+            outcome.value("range_max"),
+            Some(&json!(600_000)),
+            "{number}"
+        );
+        assert_eq!(
+            outcome.value("external_runner"),
+            Some(&json!(RUNNER)),
+            "{number}"
+        );
+    }
+    refused_as(&root, &with_handshake(Some(json!("30000"))), "wrong_type");
+}

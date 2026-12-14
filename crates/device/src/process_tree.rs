@@ -3,8 +3,8 @@
 //! Workflow #501 S1: the process-tree runner. One program, named by its absolute path, with its
 //! arguments and its working directory, runs in a job of its own until it exits, its deadline
 //! comes or the caller's stop check says stop; then the runner ends every process left in the job
-//! and checks, within a bound, that the job holds none. This slice is the mechanism alone: nothing
-//! calls it yet.
+//! and checks, within a bound, that the job holds none. Workflow #501 S4: the host's external step
+//! runs its program through it (`Channel`).
 //!
 //! - The job is new for each run. It ends every process in it when its last handle closes
 //!   (`KILL_ON_JOB_CLOSE`), so a Runtime that ends leaves no process of a tree behind, and a process
@@ -15,7 +15,10 @@
 //! - It inherits no handle but its own three standard handles: the start names them in a handle
 //!   list, so no other handle of the Runtime reaches the tree. The pipe ends it is given are
 //!   inheritable only from just before its start until just after it (then this process closes its
-//!   copies); the ends the runner or its caller keeps are never inheritable.
+//!   copies); the ends the runner or its caller keeps are never inheritable. Workflow #501 S4 fix
+//!   round 1: that stretch holds the process's start lock
+//!   (`actingcommand_contract::process_start`), which every other start of a child in the
+//!   Runtime's process takes too, so no child started meanwhile inherits those ends.
 //! - Whether it leaves this process's job is the judgment of `desktop.rs`
 //!   (`DesktopControl::breakaway_allowed`): when this process is in no job, or its job lets a child
 //!   leave it, the program starts outside it (`CREATE_BREAKAWAY_FROM_JOB`) and the new job is its
@@ -241,6 +244,12 @@ pub trait ProcessTreeChannel {
     /// the stop check and the deadline again, and waits a poll for the program's exit, after each
     /// turn.
     fn serve(&mut self, io: &mut ProcessTreeChannelIo<'_>);
+
+    /// Workflow #501 S4: called once more when the started process exited by itself, before its
+    /// tree is ended, so that the caller reads what the program wrote after the last turn and
+    /// before its exit through `io`, which still returns at the run's deadline and at its stop.
+    /// The caller bounds its own reads; by default it reads nothing.
+    fn finish(&mut self, _io: &mut ProcessTreeChannelIo<'_>) {}
 }
 
 /// How the started process's standard streams are wired.
@@ -561,6 +570,18 @@ pub fn run_process_tree(
             Err(error) => break ProcessTreeEnd::WaitFailed(error),
         }
     };
+    // Workflow #501 S4: a program that exited by itself may have written its last bytes after the
+    // caller's last turn; the caller reads them once before the tree is ended.
+    if let (ProcessTreeEnd::Exited { .. }, ProcessTreeStdio::Channel(channel), Some(pipes)) =
+        (&end, &mut stdio, pipes.as_mut())
+    {
+        channel.finish(&mut ProcessTreeChannelIo {
+            pipes: &mut **pipes,
+            system,
+            deadline,
+            stop,
+        });
+    }
 
     let cleanup = end_tree(system, &mut *tree);
     // Closing the job ends whatever it still holds; the channel's threads end with the pipes.
@@ -1264,6 +1285,12 @@ mod os {
         ] {
             set_inheritable(kept, false).map_err(|error| failed(Step::Pipes, error))?;
         }
+        // Workflow #501 S4 fix round 1 (the review's fifth finding): from the moment the given
+        // ends are inheritable until this process closed its copies, no other start of this
+        // process runs (`actingcommand_contract::process_start`): a child another thread starts
+        // with the standard library inherits every inheritable handle, and one that lives on
+        // would hold a pipe of this tree open. An early return lets the lock go with the ends.
+        let start_lock = actingcommand_contract::process_start::process_start_lock();
         for handle in given {
             set_inheritable(handle, true).map_err(|error| failed(Step::Pipes, error))?;
         }
@@ -1313,6 +1340,7 @@ mod os {
         drop(input_reader);
         drop(output_writer);
         drop(error_writer);
+        drop(start_lock);
         if let Some(error) = create_error {
             return Err(failed(Step::Create, error));
         }
