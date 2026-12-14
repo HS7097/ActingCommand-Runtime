@@ -397,6 +397,13 @@ pub struct ObservationPayload {
     /// Workflow #389 (register U1): the counter that handed a Lab request over, on `lab` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     via: Option<crate::ChannelVia>,
+    /// Ledger revision 14 (Workflow #501 L-1, LD5): the `action_id` of the step a frame request
+    /// (`capture.requested`) or an application intent (`application.intent`) was made for, the
+    /// shape of an input intent's `provenance.source_step_action_id`; only those two records may
+    /// carry it, and no Runtime of this revision writes it, so every record keeps its revision-13
+    /// bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_step_action_id: Option<crate::ActionId>,
     audit: SanitizedAudit,
 }
 
@@ -4723,12 +4730,18 @@ pub enum TaskSemanticFact {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<Outcome>,
     },
+    /// Ledger revision 14 (Workflow #501 L-1, the coordinator's rulings of 12-14, LD2): `external`,
+    /// the tag of a step an external runner performs, its runner and how it reached the device
+    /// ([`crate::ExternalRunnerTag`]); absent on a native step, whose record keeps its revision-13
+    /// bytes. The anchor the step's other records find it by: they share its `action_id`.
     StepStarted {
         step_index: u32,
         operation_label: String,
         from_page: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phase: Option<crate::TaskPhaseEvidence>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        external: Option<crate::ExternalRunnerTag>,
     },
     /// Workflow #308: one select step's decision, recorded before any input for a single
     /// select; a multi select records it once its tap sequence ends, fails or stops, before
@@ -4745,9 +4758,18 @@ pub enum TaskSemanticFact {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame_extent: Option<crate::CaptureExtent>,
     },
+    /// Ledger revision 14 (Workflow #501 L-1, LD4 and H5): `external_result`, what the program of
+    /// an external step left when it exited on its own after its handshake, whatever its exit
+    /// code ([`crate::ExternalStepResult`], with its `exit_code` and `handshake`: one without
+    /// either is refused here, `invalid_task_semantic_payload` at `external_result`); absent on
+    /// a native step, whose record keeps its revision-13 bytes, and the public projection
+    /// carries none of it. A step whose program did not exit on its own has no effect: the run's
+    /// failed or cancelled terminal carries the same member.
     EffectCompleted {
         step_index: u32,
         operation_label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        external_result: Option<Box<crate::ExternalStepResult>>,
     },
     /// Ledger revision 4 (Workflow #411 B18, register §1.153 LR-3; writer BT-B18): the refusal
     /// marker `target_id` passed after the step's effect completed, so that effect is not done.
@@ -4802,6 +4824,17 @@ pub enum TaskSemanticFact {
         scheduling_disposition: Option<SchedulingDisposition>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task_timing: Option<Box<crate::TaskTimingObservations>>,
+        /// Ledger revision 14 (Workflow #501 L-1, LD4 and H5): `external_result`, what the program
+        /// of the external step the run ended in left when the step ended without the program
+        /// exiting on its own (it did not start, its handshake failed, it reached its bound, it
+        /// was stopped, its runner or its hash was refused): the shape of an effect's
+        /// ([`crate::ExternalStepResult`]), its `exit_code` and `handshake` each absent unless
+        /// there was one. Only a failed or cancelled terminal carries it (a successful one is
+        /// refused, `invalid_task_terminal` at `external_result`); absent on every other
+        /// terminal, which keeps its revision-13 bytes, and the public projection carries none of
+        /// it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        external_result: Option<Box<crate::ExternalStepResult>>,
     },
     /// A second terminal for a run that already had one; `outcome` is why it was refused.
     TerminalRejected {
@@ -5689,6 +5722,13 @@ impl TaskSemanticFact {
                 *content_hash = None;
                 *variables = None;
             }
+            // Ledger revision 14 (Workflow #501 L-1): an external program's result holds data
+            // values and the texts its handshake gave, so the projection carries none of it and
+            // an effect's projection is byte for byte a revision-13 one. The step's tag (the
+            // configuration's identifier and a closed word) stays on its start's projection.
+            Self::EffectCompleted {
+                external_result, ..
+            } => *external_result = None,
             Self::EntryRecoveryFailed { outcome, .. }
             | Self::TerminalRejected { outcome, .. }
             | Self::InterruptHandled { outcome, .. }
@@ -5701,11 +5741,20 @@ impl TaskSemanticFact {
             Self::EntryTargetDisposition {
                 outcome: Some(outcome),
                 ..
-            }
-            | Self::TerminalCommitted {
-                outcome: Some(outcome),
-                ..
             } => *outcome = outcome.codes_only(),
+            // Ledger revision 14 (Workflow #501 L-1): a failed or cancelled terminal's external
+            // program result is dropped as an effect's is, so its projection is byte for byte a
+            // revision-13 one.
+            Self::TerminalCommitted {
+                outcome,
+                external_result,
+                ..
+            } => {
+                if let Some(outcome) = outcome {
+                    *outcome = outcome.codes_only();
+                }
+                *external_result = None;
+            }
             Self::SelectionEvaluated { selection, .. } => {
                 // Workflow #378 A2-P: every reason is an outcome; the projection keeps its codes.
                 let selection = &mut **selection;
@@ -6028,6 +6077,7 @@ impl TaskSemanticFact {
                 operation_label,
                 from_page,
                 phase,
+                external,
             } => {
                 if let Some(phase) = phase {
                     validate_task_semantic_label(&phase.id, "phase_id")?;
@@ -6041,6 +6091,10 @@ impl TaskSemanticFact {
                 validate_task_step(*step_index)?;
                 validate_task_semantic_label(operation_label, "operation_label")?;
                 validate_task_semantic_label(from_page, "from_page")?;
+                // Ledger revision 14 (Workflow #501 L-1): the runner by the configuration's form.
+                if let Some(tag) = external {
+                    tag.validate()?;
+                }
             }
             Self::SelectionEvaluated {
                 step_index,
@@ -6066,9 +6120,16 @@ impl TaskSemanticFact {
             Self::EffectCompleted {
                 step_index,
                 operation_label,
+                external_result,
             } => {
                 validate_task_step(*step_index)?;
                 validate_task_semantic_label(operation_label, "operation_label")?;
+                // Ledger revision 14 (Workflow #501 L-1): the handshake's texts by their bounds, and
+                // an exit code and a handshake, since a program that exited on its own after its
+                // handshake left both.
+                if let Some(result) = external_result {
+                    result.validate_exited()?;
+                }
             }
             Self::EffectRefused {
                 step_index,
@@ -6123,9 +6184,22 @@ impl TaskSemanticFact {
                 failure_severe,
                 scheduling_disposition,
                 task_timing,
+                external_result,
             } => {
                 if let Some(timing) = task_timing {
                     timing.validate()?;
+                }
+                // Ledger revision 14 (Workflow #501 L-1): only the failed or cancelled terminal of
+                // a run that ended in an external step carries its program's result, checked by
+                // the result's own form (an exit code and a handshake only when there was one).
+                if let Some(result) = external_result {
+                    if *task_result == TaskOutcome::Success {
+                        return Err(SanitizationError::new(
+                            SanitizationCode::InvalidTaskTerminal,
+                            "external_result",
+                        ));
+                    }
+                    result.validate()?;
                 }
                 if *failure_severe && *task_result != TaskOutcome::Failure {
                     return Err(SanitizationError::new(
@@ -6243,6 +6317,7 @@ impl TaskSemanticFact {
                         Self::EffectCompleted {
                             step_index: index,
                             operation_label: label,
+                            ..
                         } if index == step_index && label == operation_label => completed = true,
                         Self::EffectRefused {
                             step_index: index, ..
@@ -6532,6 +6607,12 @@ trait PayloadDetail {
     fn command_channel(&self) -> (Option<crate::RuntimeChannel>, Option<crate::ChannelVia>) {
         (None, None)
     }
+
+    /// Ledger revision 14 (Workflow #501 L-1): the step a frame request or an application intent
+    /// was made for.
+    fn source_step_action_id(&self) -> Option<crate::ActionId> {
+        None
+    }
 }
 
 macro_rules! common_detail_accessors {
@@ -6568,6 +6649,15 @@ macro_rules! command_channel_accessors {
 }
 
 command_channel_accessors!(ObservationPayload);
+
+impl ObservationPayload {
+    /// Ledger revision 14 (Workflow #501 L-1): the step a frame request or an application intent
+    /// was made for; `None` on every other record and on every record of this revision.
+    pub const fn source_step_action_id(&self) -> Option<crate::ActionId> {
+        self.source_step_action_id
+    }
+}
+
 command_channel_accessors!(OutcomePayload);
 command_channel_accessors!(DiagnosticOutcomePayload);
 common_detail_accessors!(DiagnosticPayload);
@@ -7092,6 +7182,10 @@ impl PayloadDetail for ObservationPayload {
 
     fn command_channel(&self) -> (Option<crate::RuntimeChannel>, Option<crate::ChannelVia>) {
         (self.channel, self.via)
+    }
+
+    fn source_step_action_id(&self) -> Option<crate::ActionId> {
+        self.source_step_action_id
     }
 }
 
@@ -9328,6 +9422,8 @@ impl ObservationDraft {
             device_diagnostics: self.device_diagnostics,
             channel: self.channel.map(|binding| binding.channel),
             via: self.channel.and_then(|binding| binding.via),
+            // Ledger revision 14 (Workflow #501 L-1, LD5): no writer of this revision names it.
+            source_step_action_id: None,
             audit: self.audit.sanitize(fingerprinter)?,
         })
     }
@@ -13371,6 +13467,20 @@ impl EventPayload {
             return Err(SanitizationError::new(
                 SanitizationCode::InvalidCaptureAcquireScope,
                 "capture_acquire_us",
+            ));
+        }
+        // Ledger revision 14 (Workflow #501 L-1, LD5): only a frame request and an application
+        // intent name the step they were made for.
+        if detail.source_step_action_id().is_some()
+            && !matches!(
+                self,
+                Self::Capture(CapturePayload::Requested(_))
+                    | Self::Application(ApplicationPayload::Intent(_))
+            )
+        {
+            return Err(SanitizationError::new(
+                SanitizationCode::InvalidSanitizedPayload,
+                "source_step_action_id",
             ));
         }
         if detail.device_diagnostic_config().is_some()

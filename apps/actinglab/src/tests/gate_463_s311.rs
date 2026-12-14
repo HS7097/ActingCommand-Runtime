@@ -504,6 +504,7 @@ fn run_ledger(
                     .expect("a disposition"),
             ),
             task_timing: None,
+            external_result: None,
         }),
         End::Failed | End::FailedUncoded => Some(TaskSemanticFact::TerminalCommitted {
             task_result: TaskOutcome::Failure,
@@ -516,6 +517,7 @@ fn run_ledger(
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         }),
         End::Unended | End::Interrupted => None,
     };

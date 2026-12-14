@@ -186,6 +186,7 @@ impl Appender {
                 operation_label: "fixture_operation".to_owned(),
                 from_page: "fixture/home".to_owned(),
                 phase: None,
+                external: None,
             },
             TaskSemanticFact::TerminalCommitted {
                 task_result: TaskOutcome::Failure,
@@ -195,6 +196,7 @@ impl Appender {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
         ];
         for (offset, fact) in (1..).zip(facts) {

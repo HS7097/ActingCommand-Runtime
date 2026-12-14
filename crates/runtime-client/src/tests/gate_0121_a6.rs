@@ -144,6 +144,7 @@ fn run_facts() -> Vec<TaskSemanticFact> {
             operation_label: STEP.to_owned(),
             from_page: ENTRY_PAGE.to_owned(),
             phase: None,
+            external: None,
         },
         TaskSemanticFact::StepFinished {
             step_index: 0,
@@ -159,6 +160,7 @@ fn run_facts() -> Vec<TaskSemanticFact> {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         },
     ]);
     facts

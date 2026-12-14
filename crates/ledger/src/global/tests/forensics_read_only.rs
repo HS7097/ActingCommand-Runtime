@@ -1166,6 +1166,7 @@ fn filters_events_by_persisted_fields_with_stable_cursor() {
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
+                external_result: None,
             },
             AuditInput::new(),
         )

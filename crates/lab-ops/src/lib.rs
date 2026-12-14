@@ -218,6 +218,10 @@ mod gate_482_k1v;
 // written to a file.
 #[cfg(test)]
 mod gate_pool_view;
+// Test-only: Workflow #501 L-1 (ledger revision 14), the tags of a run's external steps in the
+// answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
+#[cfg(test)]
+mod gate_501_l1;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]
