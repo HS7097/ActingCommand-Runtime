@@ -126,6 +126,31 @@ pub(crate) fn hold_kept(
     members
 }
 
+/// INSTALL-BUSY (the coordinator's HR1 of 12-14): the members of an answer whose release of its
+/// hold `reason` could not hand every pause back (`failed`): the hold kept ([`hold_kept`]), and,
+/// when the release asked the Runtime anything, the hold's `release` saying what it did, every
+/// instance it did not hand back named in `unreleased`.
+pub(crate) fn release_kept(
+    paths: &Paths,
+    reason: &SchedulingPauseReason,
+    runtime_down: bool,
+    failed: &hold::ReleaseFailed,
+) -> Map<String, Value> {
+    let mut members = hold_kept(paths, Some(reason), runtime_down);
+    if let Some(release) = failed.release.as_ref() {
+        members.insert(
+            "hold".to_owned(),
+            HoldReport {
+                reason,
+                kept: true,
+                release: Some(release),
+            }
+            .value(),
+        );
+    }
+    members
+}
+
 /// The hold of a journal: its inputs' `hold`, else its pause step's reason.
 fn hold_of(journal: &journal::Journal) -> Option<SchedulingPauseReason> {
     journal
@@ -354,12 +379,10 @@ fn pause(
                     );
                     Ok(StepEnd::Ends(refusal, members))
                 }
-                Err(release_failure) => {
-                    notes.push(release_failure);
-                    Ok(StepEnd::Ends(
-                        refusal,
-                        hold_kept(&paths, Some(&intent.reason), false),
-                    ))
+                Err(failed) => {
+                    let members = release_kept(&paths, &intent.reason, false, &failed);
+                    notes.push(failed.refusal);
+                    Ok(StepEnd::Ends(refusal, members))
                 }
             }
         }
@@ -1271,9 +1294,10 @@ pub(crate) fn hand_back_own_at(
             );
             Ok(members)
         }
-        Err(failure) => {
-            notes.push(failure);
-            Ok(hold_kept(&paths, Some(&reason), runtime_down))
+        Err(failed) => {
+            let members = release_kept(&paths, &reason, runtime_down, &failed);
+            notes.push(failed.refusal);
+            Ok(members)
         }
     }
 }
@@ -1343,6 +1367,7 @@ fn release_hold(
         // (`super::place::release_waiting`).
         if operation.journal().kind == OperationKind::PackPlace {
             super::place::release_waiting(operation, n, loaded, &reason, &owned)?
+                .map_err(hold::ReleaseFailed::before_any)
         } else {
             hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
         }
@@ -1375,11 +1400,11 @@ fn release_hold(
             );
             return Ok(StepEnd::Ends(refusal, members));
         }
-        Err(refusal) => {
-            return Ok(StepEnd::Ends(
-                refusal,
-                hold_kept(&paths, Some(&reason), false),
-            ));
+        // INSTALL-BUSY (HR1): every pause was asked; what was handed back and what was not is the
+        // kept hold's `release`.
+        Err(failed) => {
+            let members = release_kept(&paths, &reason, false, &failed);
+            return Ok(StepEnd::Ends(failed.refusal, members));
         }
     };
     let released_at = host.now_unix_ms();

@@ -278,6 +278,10 @@ mod gate_503_inst_keep;
 // (C2) and the plan's judgement of the variables of the packs (D2).
 #[cfg(test)]
 mod gate_place_check;
+// Test-only: INSTALL-BUSY, a release of a hold asks every instance and names each one it could not
+// hand back by its own code; a running short-lived helper is renamed aside, never refused.
+#[cfg(test)]
+mod gate_install_busy;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.
