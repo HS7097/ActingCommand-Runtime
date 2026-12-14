@@ -615,7 +615,9 @@ fn event_page(
 }
 
 /// Whether `event` matches `query`. The scripted ledger serves the time and sequence bounds, one
-/// event type or a set of them and the links; a query with any other condition fails the script.
+/// event type or a set of them and the links (Workflow #501 L-1: the action id too, which the full
+/// run status follows from an external step to its effect); a query with any other condition fails
+/// the script.
 /// #411 A24: the upper time bound is exclusive, as in the contract and the ledger's own query.
 fn matches(query: &EventQuery, event: &ProjectedEvent) -> bool {
     let unserved = EventQuery {
@@ -631,6 +633,7 @@ fn matches(query: &EventQuery, event: &ProjectedEvent) -> bool {
         task_id: None,
         run_id: None,
         lease_id: None,
+        action_id: None,
         ..query.clone()
     };
     assert_eq!(
@@ -667,4 +670,7 @@ fn matches(query: &EventQuery, event: &ProjectedEvent) -> bool {
         && query
             .lease_id
             .is_none_or(|id| links.lease_id() == Some(&id))
+        && query
+            .action_id
+            .is_none_or(|id| links.action_id() == Some(&id))
 }

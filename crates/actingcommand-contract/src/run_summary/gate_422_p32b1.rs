@@ -136,6 +136,7 @@ fn step_started(sequence: u64, run: u64, step_index: u32) -> Recorded {
             operation_label: format!("neutral.step.{step_index}"),
             from_page: "neutral/home".to_owned(),
             phase: None,
+            external: None,
         },
     )
 }
@@ -180,6 +181,7 @@ fn terminal(sequence: u64, run: u64, task_result: TaskOutcome) -> Recorded {
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         },
     )
 }

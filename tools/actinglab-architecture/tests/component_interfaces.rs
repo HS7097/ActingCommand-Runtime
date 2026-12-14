@@ -127,7 +127,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   read, so [5, 46]. Workflow #392 DA-V (0.12.138) raises it to 47: an instance entry's
 ///   `execution.template_variants`; revisions 5 to 46 are still read, so [5, 47]. Workflow #392
 ///   RM-1 (0.12.141) raises it to 48: the member `smoothed_retry` (`enabled`) of the `execution`
-///   section; revisions 5 to 47 are still read, so [5, 48].
+///   section; revisions 5 to 47 are still read, so [5, 48]. Workflow #501 S2 (0.12.165) raises it
+///   to 49: the top-level member `external_runners`; revisions 5 to 48 are still read, so [5, 49].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -165,7 +166,12 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   allowance above 0; revision-3 to revision-11 ledgers are still read, so [3, 12], one way.
 ///   Workflow #392 RM-1 (0.12.141) raises `max` to 13: the optional member `smoothed` of a template
 ///   row, written only for a match found by the second comparison on a resampled frame;
-///   revision-3 to revision-12 ledgers are still read, so [3, 13], one way.
+///   revision-3 to revision-12 ledgers are still read, so [3, 13], one way. Workflow #501 L-1
+///   raises `max` to 14: the optional members of an external step, `external` on its
+///   `task.step_started`, `external_result` on its `task.effect_completed` or else on the run's
+///   failed or cancelled terminal, and `source_step_action_id` on a `capture.requested` and an
+///   `application.intent`, shapes only (no Runtime of L-1 writes one); revision-3 to revision-13
+///   ledgers are still read, so [3, 14], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -380,11 +386,16 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   asks no run to stop and `PauseScheduling.drain_timeout_ms` is taken up to 3 600 000; no word
 ///   or member changes, so [12, 24].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
+/// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
+///   between the Runtime and an external runner over its standard streams, a negotiation the
+///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
+///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 48]),
+    ("actingd-config", [5, 49]),
+    ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 13]),
+    ("ledger", [3, 14]),
     ("package", [3, 47]),
     ("runtime-client", [12, 24]),
     ("runtime-outcomes", [1, 1]),

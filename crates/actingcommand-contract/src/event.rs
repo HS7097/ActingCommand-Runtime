@@ -138,7 +138,11 @@ use std::fmt;
 // Ledger revision 4 (Workflow #411 B train, contracts/v012-register.md §1.153): additive members
 // and two task record types; the schema string and SQLite format 2 stay.
 // Ledger revision 5 (Workflow 114-A, §1.236): `policy.not_run_changed`. Ledger revision 6 (#402
-// HS-2b, §1.274): the closed action `device.backend_switched` and its payload.
+// HS-2b, §1.274): the closed action `device.backend_switched` and its payload. Ledger revisions 7
+// to 14 (Workflow #404 FS-3; #428 S168-LB1a with #429 R-6b; #463 CH-1; #503 CYC-3; #503 FACT-R;
+// #479 IOS-RUN with TPL-ALLOW; #392 RM-1; #501 L-1, the optional members of an external step):
+// each is its row of the `ledger` table there, which is the list; the schema string and SQLite
+// format 2 stay.
 pub const GLOBAL_EVENT_SCHEMA_VERSION: &str = "actingcommand.event.v3";
 
 /// The complete identity of an existing semantic run fact. This read-only value is neither

@@ -481,8 +481,10 @@ pub fn read(
 /// instance is still configured, its dispatch, origin and state, when it was first recorded and
 /// when it ended, and its terminal. Workflow #469 F1 (since 0.12.62): beside the terminal's
 /// `failure_code`, its `failure_values` as the run status carries them (the values codes mode
-/// keeps of the terminal outcome, by key), absent when there are none.
-fn row(run: &ListedContainedRun, status: Option<&RuntimeControlPlaneStatus>) -> Value {
+/// keeps of the terminal outcome, by key), absent when there are none. Ledger revision 14
+/// (Workflow #501 L-1): after `origin`, `external`, the tags of the run's external steps, absent
+/// for a native run.
+pub(crate) fn row(run: &ListedContainedRun, status: Option<&RuntimeControlPlaneStatus>) -> Value {
     let run_status = &run.status;
     let alias = run_status.instance_id.and_then(|instance_id| {
         status?
@@ -512,6 +514,11 @@ fn row(run: &ListedContainedRun, status: Option<&RuntimeControlPlaneStatus>) -> 
     }
     row.insert("dispatch".to_owned(), json!(run_status.dispatch));
     row.insert("origin".to_owned(), json!(run_status.origin));
+    // Ledger revision 14 (Workflow #501 L-1, LD3): the tags of the run's external steps, sorted
+    // and without repeats; a native run has none and its row keeps its bytes.
+    if !run_status.external.is_empty() {
+        row.insert("external".to_owned(), json!(run_status.external));
+    }
     row.insert("state".to_owned(), json!(run_status.state));
     row.insert(
         "admitted_at_unix_ms".to_owned(),

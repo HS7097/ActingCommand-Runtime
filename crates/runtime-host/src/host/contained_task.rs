@@ -7320,6 +7320,9 @@ impl RuntimeContainedTask<'_> {
                             operation_label,
                             from_page,
                             phase,
+                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
+                            // start carries its runner's tag, and no step of this build is one.
+                            external: None,
                         },
                         AuditInput::new(),
                     ),
@@ -7469,6 +7472,10 @@ impl RuntimeContainedTask<'_> {
                         TaskSemanticFact::EffectCompleted {
                             step_index,
                             operation_label,
+                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
+                            // effect carries its program's result, and no step of this build is
+                            // one.
+                            external_result: None,
                         },
                         AuditInput::new(),
                     ),
@@ -8290,6 +8297,7 @@ fn select_scheduling_disposition(
                 let TaskSemanticFact::EffectCompleted {
                     step_index,
                     operation_label,
+                    ..
                 } = payload.fact()
                 else {
                     return None;
@@ -13027,6 +13035,7 @@ impl HostShared {
                         failure_severe: false,
                         scheduling_disposition: None,
                         task_timing: None,
+                        external_result: None,
                     },
                     AuditInput::new(),
                 ),
@@ -14346,6 +14355,7 @@ impl HostShared {
                             failure_severe: draft.failure_severe,
                             scheduling_disposition,
                             task_timing: draft.task_timing,
+                            external_result: None,
                         },
                         AuditInput::new(),
                     ),

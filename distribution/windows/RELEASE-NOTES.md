@@ -9,6 +9,23 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.164
+
+本版是 v0.12.163 之后的 2 张 PR：安装器和 Lab 放开自己的保留时逐个应用都问到、帮手程序在跑不再挡安装 #2169；同一台设备上别的应用正占着设备时，恢复一个应用不再被拒 #2170。
+接口：都不变（`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 24]、`package` [3, 46]）。
+新的码一个：`scheduling_resume_reconnect_deferred`（info）。安装拒绝的原因多一个词 `hold_release_refused`。没有新配置键，包的格式不变。
+**使用中的安装会碰到的**：
+- **一台设备上有几个应用时，恢复其中一个不再因为设备正被别的应用占着而被拒。**
+  - 以前：恢复要在 3 秒内拿到这台设备做重连。别的应用正占着它（它的调度运行、它自己的恢复重连、工具一个接一个放开保留）就拿不到，恢复被拒 `lease_queue_expired`，暂停留着。监控台「恢复整台」一次发出几个恢复时，后面的常被拒。
+  - 现在：这种情形下暂停照样解掉，重连排进这台设备的队列，等设备空出来由 Runtime 自己补做。补做以前这个应用的例行活（派单、启动包、阶梯）继续关着，所以没有哪条派单能抢在重连前面。回执是成功，原因是 `scheduling_resume_reconnect_deferred`，带 `holder_kind`、`timeout_ms` 和这次恢复的 `request_id`；同一条记录也挂在那次暂停的请求下。
+  - 补做以前又给这个应用挂暂停（人的或工具的，两种都算）：还排着的补做撤掉（`lease.queue_cancelled`），工具的保留马上是静的；已经授予的补做看到应用又被暂停就什么都不准备。下一次恢复照常重连，设备还被占着就再推后一次。
+  - 补做的重连失败：不回滚那次恢复，照每次重连失败那样记录，这个应用在一次自检通过以前不可用。
+  - 没有变的：只有一个应用的设备、被围栏的应用、设备为别的应用的关闭扣着、占用者是它自己，这几种照旧被拒，码不变；自检和后端切换不推后。
+  - 暂停已解、还在等补做的这段时间，状态里看不出来，看那条记录。
+- **撤一个应用排着的启动认领，不再把同一台设备上别的应用排着的一起撤掉。** 空闲计划里「这个应用的启动包是否排着」、黑窗开始时撤阶梯认领这两处，同样改成只看这个应用自己的。
+- **安装器和 Lab 放开自己的保留**：逐个应用都问一遍，不在头一个失败处停；Runtime 在、却拒绝了其中某个恢复时报 `hold_release_refused`，不再报成 `runtime_not_running`；回答里分开列出放开了的（`resumed`）和没放开的（`unreleased`）。
+- **帮手程序 `acib.exe` 在跑时不再挡安装**：它和旧命令行一样先改名挪开（计划里的 `running.renamed_helpers`）；`adb.exe` 在跑照旧挡。这一条从用这一版的安装器去装下一版时起才见效。
+
 ## v0.12.163
 
 本版是 v0.12.162 之后的 2 张 PR：滚动选择里一次前进拖动没让列表动时，重拖那一下换个地方起手 #2166；一对任务被挂住时告诉人一次 #2167。
