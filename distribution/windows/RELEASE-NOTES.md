@@ -9,19 +9,22 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
-## 未发布：#501 L-1（账本修订 14）
+## v0.12.164
 
-本节是还没发布的一张 PR（#501 L-1，外部执行的账本形状）；发布它的那一版写说明时把本节并进那一版的一节。
-接口：`ledger` 抬到 [3, 14]（**单向**）；`actingd-config` [5, 48]、`runtime-client` [12, 24]、`package` [3, 46] 不变。
-新的码和词：没有新码。账本多几个可选成员，只加形状，这一版没有任何东西写它们：
-- 外部执行步的「步开始」记录（`task.step_started`）上的 `external` `{runner, device_access}`：`runner` 是这台机器配置里外部程序的标识，`device_access` 是 `lent`、`proxy` 两个词之一。
-- 它的「效果完成」记录（`task.effect_completed`）上的 `external_result`：退出码、用时、错误输出附件的引用和是否截断、握手得来的适配程序名字和版本与引擎版本文字、`hash_check`（`checked`／`unchecked`）、留给代理的取帧和输入计数，以及信息探针的摘要 `probe`（档位 `off`／`events`／`frames`、收到的事件条数和图像张数及各自的总字节、是否完整、丢了多少、事件流附件的引用；原生步和探针关着的外部步不写）。两个附件都用现成的 `report.text` 种类。
-- 取帧请求（`capture.requested`）和应用启停意图（`application.intent`）记录上的 `source_step_action_id`，指回发起它的那一步。
+本版是 v0.12.163 之后的 2 张 PR：安装器和 Lab 放开自己的保留时逐个应用都问到、帮手程序在跑不再挡安装 #2169；同一台设备上别的应用正占着设备时，恢复一个应用不再被拒 #2170。
+接口：都不变（`actingd-config` [5, 48]、`ledger` [3, 13]、`runtime-client` [12, 24]、`package` [3, 46]）。
+新的码一个：`scheduling_resume_reconnect_deferred`（info）。安装拒绝的原因多一个词 `hold_release_refused`。没有新配置键，包的格式不变。
 **使用中的安装会碰到的**：
-- **装上这一版就退不回只认到 `ledger` 13 的版本。** 跑过它的安装不能再回到更早的版本，不管有没有写过带新成员的记录。
-- **先换监控台，再登记外部程序。** 监控台要先换成声明 `ledger` 到 14 的版本，然后才在配置里登记第一个外部程序：没有登记外部程序，就没有任何东西写这些成员；更早的监控台离线读到带这些成员的记录会读不出。
-- **默认什么都不变。** 原生的运行和旧的记录，账本、公开投影和 Lab 的 `runs`、`run show`、`run evidence` 的输出都和以前逐字节相同。
-- **Lab**：有外部步的运行，`runs` 的行（在 `origin` 后面）和 `run show` 带 `external`（这一趟用过的标签，去重、排序）；`run evidence` 每一步的三种行在 `page` 后面带这一步的 `external`，探针开着时接着带 `probe`；`run show` 另带 `external_probes`（每个探针开着的外部步一项 `{step_index, probe}`）。`runs` 不带探针。`run evidence` 现在也读运行的「效果完成」记录；原生运行的 `run show` 不多读任何东西。
+- **一台设备上有几个应用时，恢复其中一个不再因为设备正被别的应用占着而被拒。**
+  - 以前：恢复要在 3 秒内拿到这台设备做重连。别的应用正占着它（它的调度运行、它自己的恢复重连、工具一个接一个放开保留）就拿不到，恢复被拒 `lease_queue_expired`，暂停留着。监控台「恢复整台」一次发出几个恢复时，后面的常被拒。
+  - 现在：这种情形下暂停照样解掉，重连排进这台设备的队列，等设备空出来由 Runtime 自己补做。补做以前这个应用的例行活（派单、启动包、阶梯）继续关着，所以没有哪条派单能抢在重连前面。回执是成功，原因是 `scheduling_resume_reconnect_deferred`，带 `holder_kind`、`timeout_ms` 和这次恢复的 `request_id`；同一条记录也挂在那次暂停的请求下。
+  - 补做以前又给这个应用挂暂停（人的或工具的，两种都算）：还排着的补做撤掉（`lease.queue_cancelled`），工具的保留马上是静的；已经授予的补做看到应用又被暂停就什么都不准备。下一次恢复照常重连，设备还被占着就再推后一次。
+  - 补做的重连失败：不回滚那次恢复，照每次重连失败那样记录，这个应用在一次自检通过以前不可用。
+  - 没有变的：只有一个应用的设备、被围栏的应用、设备为别的应用的关闭扣着、占用者是它自己，这几种照旧被拒，码不变；自检和后端切换不推后。
+  - 暂停已解、还在等补做的这段时间，状态里看不出来，看那条记录。
+- **撤一个应用排着的启动认领，不再把同一台设备上别的应用排着的一起撤掉。** 空闲计划里「这个应用的启动包是否排着」、黑窗开始时撤阶梯认领这两处，同样改成只看这个应用自己的。
+- **安装器和 Lab 放开自己的保留**：逐个应用都问一遍，不在头一个失败处停；Runtime 在、却拒绝了其中某个恢复时报 `hold_release_refused`，不再报成 `runtime_not_running`；回答里分开列出放开了的（`resumed`）和没放开的（`unreleased`）。
+- **帮手程序 `acib.exe` 在跑时不再挡安装**：它和旧命令行一样先改名挪开（计划里的 `running.renamed_helpers`）；`adb.exe` 在跑照旧挡。这一条从用这一版的安装器去装下一版时起才见效。
 
 ## v0.12.163
 
