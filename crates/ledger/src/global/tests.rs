@@ -605,6 +605,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -634,6 +635,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                         .expect("mapped disposition"),
                     ),
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -663,6 +665,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                         .expect("mapped disposition"),
                     ),
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -686,6 +689,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -709,6 +713,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: true,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -732,6 +737,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -757,6 +763,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -1056,6 +1063,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )

@@ -733,6 +733,7 @@ impl<'a> Generator<'a> {
                     operation_label: operation_label.clone(),
                     from_page,
                     phase: None,
+                    external: None,
                 },
                 AuditInput::new(),
             )
@@ -782,6 +783,7 @@ impl<'a> Generator<'a> {
                 TaskSemanticFact::EffectCompleted {
                     step_index,
                     operation_label: operation_label.clone(),
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -956,6 +958,7 @@ impl<'a> Generator<'a> {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )

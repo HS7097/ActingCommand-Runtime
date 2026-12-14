@@ -30,12 +30,12 @@
 use crate::outcome::CodeStr;
 use crate::{
     ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, CorrelationId, EventId,
-    EventLinks, EventSource, EventType, InstanceId, LeaseId, RequestId, RunId, TaskId, TaskOutcome,
-    TaskRunIdentity, TaskSemanticFact,
+    EventLinks, EventSource, EventType, ExternalRunnerTag, InstanceId, LeaseId, RequestId, RunId,
+    TaskId, TaskOutcome, TaskRunIdentity, TaskSemanticFact,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The facts a run is listed by (Workflow #391 item 3): its main admission, its entry facts and
 /// its terminal. A run without an entry check starts with its main admission, a run with one
@@ -164,6 +164,10 @@ pub struct RunBriefStatus {
     pub package_label: Option<String>,
     /// The `package_id` of each prerequisite or recovery package the run admitted, in order.
     pub recovery_package_labels: Vec<String>,
+    /// Ledger revision 14 (Workflow #501 L-1, LD3): the tags of the run's external steps, sorted
+    /// and without repeats ([`RunFold`]); absent for a native run, so its status keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<ExternalRunnerTag>,
     pub state: ContainedRunState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<ContainedRunTerminal>,
@@ -466,6 +470,9 @@ pub struct RunFold {
     /// The latest step fact: its sequence and the progress it shows.
     progress: Option<(u64, ContainedRunProgress)>,
     step_started: bool,
+    /// Ledger revision 14 (Workflow #501 L-1): the tag of every external step started, each once
+    /// (a set, so the order the facts come in and a fact fed twice change nothing).
+    external: BTreeSet<ExternalRunnerTag>,
     terminals: LowestTwo<(ContainedRunTerminal, u64)>,
     links: RunLinkValues,
     lease_terminals: RunLeaseTerminals,
@@ -489,6 +496,7 @@ impl RunFold {
             recovery_package_labels: BTreeMap::new(),
             progress: None,
             step_started: false,
+            external: BTreeSet::new(),
             terminals: LowestTwo::new(),
             links: RunLinkValues::new(),
             lease_terminals: RunLeaseTerminals::new(),
@@ -552,10 +560,15 @@ impl RunFold {
                 step_index,
                 operation_label,
                 from_page,
+                external,
                 ..
             } => {
                 self.step_started = true;
                 self.note_progress(sequence, *step_index, operation_label, from_page);
+                // Ledger revision 14 (Workflow #501 L-1, LD3): the run's tags are its steps'.
+                if let Some(tag) = external {
+                    self.external.insert(tag.clone());
+                }
             }
             TaskSemanticFact::StepFinished {
                 step_index,
@@ -780,6 +793,7 @@ impl RunFold {
                 .only()
                 .map(|(_, package_label)| package_label.clone()),
             recovery_package_labels: self.recovery_package_labels.values().cloned().collect(),
+            external: self.external.iter().cloned().collect(),
             state: self.state(reads),
             terminal: self.terminal().map(|(terminal, _)| terminal.clone()),
             lease,
@@ -822,3 +836,8 @@ fn semantic_identity(links: &EventLinks) -> Option<TaskRunIdentity> {
 #[cfg(test)]
 #[path = "run_summary/gate_422_p32b1.rs"]
 mod gate_422_p32b1;
+
+// Workflow #501 L-1 (ledger revision 14): a run's tags, folded from its external steps' starts.
+#[cfg(test)]
+#[path = "run_summary/gate_501_l1.rs"]
+mod gate_501_l1;

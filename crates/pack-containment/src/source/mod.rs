@@ -483,8 +483,9 @@ impl OperationParser {
             // carries no such member for it.
             let read_list_step = is_read_list_step(operation);
             // Workflow #463 KP-1: a key step ([`is_key_step`]) keeps its `key` and its declared
-            // guard; no click is inferred.
-            let key_step = is_key_step(operation);
+            // guard; no click is inferred. Workflow #501 S3: so does an external step
+            // ([`is_external_step`]) its `external`.
+            let key_step = is_key_step(operation) || is_external_step(operation);
             let object = operation.as_object_mut().ok_or_else(|| {
                 CliError::package_invalid(format!("task '{task_id}' operation must be an object"))
             })?;
@@ -1297,13 +1298,14 @@ impl OperationParser {
                 // B36/B19 (A35-S3): nor does a wait step, which makes no input. Workflow #428
                 // S168-4: nor does a list reading, whose moves a route never passes and whose
                 // `to` is its `from`. Workflow #463 KP-1: nor does a key step, a `linear_steps`
-                // step that presses no point.
+                // step that presses no point; Workflow #501 S3: nor an external step.
                 if (to_pages.is_none() && !is_page_change(operation))
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
                     || is_key_step(operation)
+                    || is_external_step(operation)
                 {
                     continue;
                 }
@@ -1391,13 +1393,15 @@ impl OperationParser {
         let mut page_operations = Vec::new();
         for bundle in &self.bundles {
             for operation in array_field(&bundle.data, "operations") {
-                // Workflow #463 KP-1: a key step is no page operation either.
+                // Workflow #463 KP-1: a key step is no page operation either, nor (Workflow #501
+                // S3) an external step.
                 if operation.get("to") != Some(&Value::Null)
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
                     || is_key_step(operation)
+                    || is_external_step(operation)
                 {
                     continue;
                 }
@@ -1603,6 +1607,13 @@ impl OperationParser {
                 if let Some(key) = operation.get(KEY_MEMBER).filter(|value| !value.is_null()) {
                     primitive.insert(KEY_MEMBER.to_string(), key.clone());
                 }
+                // Workflow #501 S3: an external step adds its `external`.
+                if let Some(external) = operation
+                    .get(EXTERNAL_MEMBER)
+                    .filter(|value| !value.is_null())
+                {
+                    primitive.insert(EXTERNAL_MEMBER.to_string(), external.clone());
+                }
                 primitives.push(Value::Object(primitive));
             }
         }
@@ -1635,7 +1646,8 @@ impl OperationParser {
         bundle: &Bundle,
         operation: &Value,
     ) -> CliOutcome<(Value, Value, Value, Value)> {
-        if is_key_step(operation) {
+        // Workflow #501 S3: an external step ([`is_external_step`]) is taken as a key step is.
+        if is_key_step(operation) || is_external_step(operation) {
             let guard = canonicalize_guard_page_id(
                 &self.game,
                 operation.get("guard").unwrap_or(&Value::Null),
@@ -2185,6 +2197,21 @@ fn is_key_step(operation: &Value) -> bool {
         .is_some_and(|value| !value.is_null())
 }
 
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the operation member that
+/// declares an external step.
+const EXTERNAL_MEMBER: &str = "external";
+
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): an external step, an operation
+/// that declares `external`. As a key step ([`is_key_step`]), its shape is the declaration gate's
+/// and every rule of its form Runtime admission's alone: the parser keeps its declared guard
+/// (none, which admission holds), infers no click, keeps every other member as declared and hands
+/// the step on as it is.
+fn is_external_step(operation: &Value) -> bool {
+    operation
+        .get(EXTERNAL_MEMBER)
+        .is_some_and(|value| !value.is_null())
+}
+
 /// #411 B36/B19 (A35-S3): the page a confirmation's wait page names, which no other operation
 /// field names.
 fn operation_wait_page_id(operation: &Value) -> Option<&str> {
@@ -2209,8 +2236,13 @@ fn validate_click_shape(bundle: &Bundle, operation: &Value, errors: &mut Vec<Str
     let path = task_json_path.as_path();
     // #411 B36/B19 (A35-S3): a wait step has no click; Workflow #428 S168-4: nor has a list
     // reading, whose shape is the declaration gate's. Workflow #463 KP-1: nor has a key step,
-    // whose form is Runtime admission's alone ([`is_key_step`]).
-    if is_wait_step(operation) || is_read_list_step(operation) || is_key_step(operation) {
+    // whose form is Runtime admission's alone ([`is_key_step`]); Workflow #501 S3: nor has an
+    // external step ([`is_external_step`]).
+    if is_wait_step(operation)
+        || is_read_list_step(operation)
+        || is_key_step(operation)
+        || is_external_step(operation)
+    {
         return;
     }
     // A select step's shape is the declaration gate's; it carries no other effect.

@@ -45,7 +45,8 @@ const MAX_DECLARED_LAYERS: usize = 3;
 pub(crate) const MISSING_HASH: &str = "x";
 
 /// The `key=value` fragments of a native detail that enter the failure key (§12.4; R24 adds
-/// `application`).
+/// `application`; Workflow #501 S3, E4, adds an external step's `runner` and `exit_code`, so that
+/// two runners or two exit codes are two identities).
 const DETAIL_KEYS: &[&str] = &[
     "operation",
     "after_page",
@@ -58,12 +59,16 @@ const DETAIL_KEYS: &[&str] = &[
     "return_home",
     "reason",
     "application",
+    "runner",
+    "exit_code",
 ];
 /// Failures of the main package's own steps whose screen does not match the package (R21).
 /// Workflow #390 EXEC-3 (wave 14 ruling 4): a page-graph step unconfirmed after all its retries
 /// is the graph counterpart of `contained_task_linear_intermediate_unobserved`. Workflow #463 U1:
 /// a linear step that met a screen its package never recorded writes its identity as these do
 /// (its error frame, not its decision), though its terminal pauses the task at the first one.
+/// Workflow #501 S3 (E4): an external step's process that exited with another code than 0 is
+/// rerun at once and pauses its pair on the same runner and code again.
 const MAIN_ACCUMULATING: &[&str] = &[
     actingcommand_execution_kernel::ExecutionKernelCode::PageConfirmationFailed.as_str(),
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen
@@ -72,6 +77,7 @@ const MAIN_ACCUMULATING: &[&str] = &[
         .as_str(),
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskStepUnconfirmed.as_str(),
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskGuardRefused.as_str(),
+    actingcommand_execution_kernel::ExecutionKernelCode::ExternalRunExitNonzero.as_str(),
 ];
 /// Preparation refusals of the prerequisite chain: reproducible configuration problems (R21).
 const PREPARE_ACCUMULATING_PREFIX: &str = "contained_task_prerequisite_";

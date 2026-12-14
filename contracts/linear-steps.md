@@ -10,7 +10,8 @@ skipped when its page does not appear ([Workflow #339](https://github.com/HS7097
 "Optional steps" below). A step may instead choose one item of a list by what its frame shows
 and tap it once (Workflow #463 K1, "Select steps" below), press the back key on its page
 (Workflow #463 KP-1, "Key steps" below), or read a list its page shows, scrolling it to its end,
-and stay on that page (Workflow #428 S168-LK, "List reading steps" below). A click step that stays
+and stay on that page (Workflow #428 S168-LK, "List reading steps" below), or lend the instance to
+an external runner for one process (Workflow #501 S3, "External steps" below). A click step that stays
 on its page may press a number of times there, the number a constant or a fact the run is handed,
 such as the scheduler's run cap
 (Workflow #477 LR-1, "Pressing on one page" below). Besides its target page, a task may name
@@ -78,7 +79,7 @@ one operation is at fault; an existing check keeps its existing code.
 | `max_steps` declared in task and control, both equal to the operation count | `max_steps` |
 | no `error_pages`, `recovery`, `stability_termination`, `post_admission_ocr`; `stop_on_confirmation` is not `false` (Workflow #384 D2-S2: `resource_readings`, the reading marks, are admitted); (Workflow #428 S168-LK, since 0.12.78) no `field_lists`, which group OCR fields a step plan does not read | the field name |
 | (Workflow #428 S168-LK, since 0.12.78) every `read_list` step's members, checked as on the page graph before the rules below ("List reading steps" below): its refusal is `contained_task_resource_reading_invalid`, detail `<operation id>:<member>` | as [resource-readings.md](resource-readings.md), "List readings", says |
-| each operation's effect is `click`, `application`, (Workflow #463 K1, since 0.12.61) `select`, (Workflow #463 KP-1, since 0.12.69) `key` or (Workflow #428 S168-LK, since 0.12.78) `read_list`, exactly one of them; no `on_error`; (Workflow #477 LR-1, since 0.12.79) `presses` only beside `click`, which the declaration gate refuses first ("Pressing on one page") | `operation_effect` |
+| each operation's effect is `click`, `application`, (Workflow #463 K1, since 0.12.61) `select`, (Workflow #463 KP-1, since 0.12.69) `key`, (Workflow #428 S168-LK, since 0.12.78) `read_list` or (Workflow #501 S3, since 0.12.165) `external`, exactly one of them; no `on_error`; (Workflow #477 LR-1, since 0.12.79) `presses` only beside `click`, which the declaration gate refuses first ("Pressing on one page") | `operation_effect` |
 | no operation declares an `observation_window`, a page-graph declaration (Workflow #390 EXEC-2, `resource-declarations.md`); an `input_recheck` of any kind is admitted (Workflow #411 B12) | the field name |
 | no operation declares a `when` or an `on_guard_refused`, page-graph candidate operations (Workflow #390 EXEC-1, `resource-declarations.md`) | the field name |
 | no operation declares `max_runs` or `on_max_runs`, a page-graph per-run cap (Workflow #411 B16 part 1, `resource-declarations.md`) | `max_runs` |
@@ -86,7 +87,7 @@ one operation is at fault; an existing check keeps its existing code.
 | a page the operation's `expect_after.loading.add` names, and its wait page, is none of its own pages: not its `from`, its destination or its `page` transition's page (Workflow #407 LOAD-2, since 0.12.37); nor (LOAD-4b, since 0.12.38) any other page its waits await, an optional page its input may reach or its run's skip target ("Loading pages" below) | `loading_page` |
 | no operation declares an `expect_after.target_present` or `target_gone`, judged by the page-graph confirmation (ACT-4, since 0.12.37, `resource-declarations.md`, "Final-state targets"); checked right after `wait` | `expect_targets` |
 | each operation's `to` / `expect_after` names exactly one page | `destination` |
-| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
+| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), an external step's, which may be its `from` (Workflow #501 S3), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
 | (Workflow #477 LR-1 fix round 1) a step that declares `presses` comes after a step of the plan that leads into its page from another page, so never first (the declaration gate refuses one written so first, "Pressing on one page") | `presses_not_entered` |
 | `entry_page` declared and equal to the first operation's `from` (both `"any"` for an application entry) | `entry_page` |
 | each operation's destination equals the next operation's `from` | `chain` |
@@ -109,6 +110,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
 | (Workflow #506 S4, since 0.12.108) a press of the maximum is written `{"maximum": true}`, where the step's operation is admitted ("The maximum" below; the declaration gate refuses `false` first) | `presses_maximum` |
 | (LINEAR-AGAIN, since 0.12.154) the rules of `again` ("Going again" below): once every operation and the runs of optional steps are admitted and after the loop's rules, before the rules that read the whole plan | `again_bounds`, `again_page`, `again_last`, `again_member`, `again_optional`, `again_retry`, `again_transition`, `again_loading`, `again_spend`, `again_loop`, `again_rounds`, `again_settle` |
+| (Workflow #501 S3, since 0.12.165) the external-step rules of "External steps" below, right after the step's effect is known; a loop's body and `again`'s block hold no external step (`loop_member`, `again_member`) | `external_retry`, `external_optional`, `external_transition`, `external_runner`, `external_max_ms`, `external_url`, `external_argument`, `external_variable`, `external_pack_file`, `any_requires_application`, `any_from` |
 
 Every operation still passes the existing operation checks (guard or trusted coordinate, click
 shape, retry fields, `post_delay_ms`); operation ids are unique (`contained_task_program_invalid`).
@@ -188,7 +190,9 @@ operation dispatched, with `step_index` `d` the number of operations dispatched 
    with `on_empty` ends the run ("Select steps" below). A key step (Workflow #463 KP-1) goes
    through items 2 and 3 as a click does, its input its key ("Key steps" below). A press step
    (Workflow #477 LR-1) goes through items 2 to 5 once per press, awaiting its own page, and none
-   for a count of 0 ("Pressing on one page" below).
+   for a count of 0 ("Pressing on one page" below). An external step (Workflow #501 S3) replaces
+   items 2 and 3 with its runner's process, as an application step replaces them with its effect
+   ("External steps" below).
 3. The effect intent, the input bound to that frame's input context and the effect completion
    follow, in the order of the page-graph path.
 4. The post-input wait is `post_delay_ms`, or the window's `min_ms` when larger.
@@ -1646,6 +1650,130 @@ it is only run again and never pauses the task (R25-2, `policy-suspension.md`, "
 accumulate"); a poisoning failure, such as an unconfirmed resource close, still pauses it at
 the first failure. The terminal and its severity are unchanged.
 
+## External steps
+
+Workflow #501 S3 (since 0.12.165; the owner's ruling that the execution interface of external
+projects joins the Runtime, and the coordinator's rulings on it). An operation's one effect may be
+an external step: the run lends its instance, for one process that runs once and exits, to an
+external runner this machine's configuration names, and goes on by its own recognition afterwards.
+
+```json
+{"id": "step_03_run", "from": "step_03", "to": "step_04",
+ "external": {"runner": "stage_runner", "max_ms": 600000,
+              "args": ["{adb_path}", "{device_address}", "{work_dir}", "{var:stage}", "--fast"]},
+ "expect_after": {"page_id": "step_04", "timeout_ms": 30000}}
+```
+
+The package names the runner by its identifier alone, never a path or a hash. `args` (optional;
+absent or `null`, none) follow the runner's own fixed arguments of the configuration, in their
+order. Each element is a literal or exactly one placeholder of a closed set, which the runtime
+fills; the kernel reads the spelling and resolves no value:
+
+| Placeholder | Value |
+|---|---|
+| `{adb_path}` | the adb of the instance's binding |
+| `{device_address}` | the address of the instance's device on that adb |
+| `{work_dir}` | the runner's working directory, in the state root's private area |
+| `{var:<name>}` | the current value of the variable `<name>`, one the package declares ([package-variables.md](package-variables.md)) |
+
+A literal holds no `{` or `}` (a placeholder is a whole element, never a part of one), and no
+element holds `://`. `{pack_file:<path>}` is not built: a package carries any data file and seals
+it into its content hash, but admission keeps none of its files' bytes and a ZIP or JSON container
+has no file on disk, so nothing could hand the runner a path whose bytes are the admitted ones.
+
+The declaration gate holds the shape: `external` an object of `runner` (a string) and `max_ms` (an
+unsigned integer), both required, and `args` (an array of strings); `UnknownField`,
+`MissingField` and `InvalidType` otherwise. An external step in a task of any other mode is
+`contained_task_operation_invalid`, detail `operation=<id> external requires linear_steps`; as
+beside an application step, a `guard` or an `unguarded_trusted_coordinate` beside it is
+`contained_task_operation_invalid`. Then these rules (`contained_task_linear_invalid`,
+`operation=<id>`), in this order:
+
+| Rule | `reason` |
+|---|---|
+| `external` is the operation's one effect | `operation_effect` |
+| no `retryable`, `max_attempts` or `retry_interval_ms`: the step is never retried in a run | `external_retry` |
+| not optional | `external_optional` |
+| no `transition` | `external_transition` |
+| `runner` of 1 to 32 bytes of lowercase ASCII letters, digits and `_` | `external_runner` |
+| `max_ms` from 1 to 1800000 and below the task timeout | `external_max_ms` |
+| then each element of `args` in its order: no `://` | `external_url` |
+| an element written `{...}` is a placeholder of the table, and a literal holds no `{` or `}` | `external_argument` |
+| `{var:<name>}` names a variable the package declares | `external_variable` |
+| no `{pack_file:...}` (not built) | `external_pack_file` |
+| its `from` is a page, never `any` | `any_requires_application` (first step), `any_from` |
+| no loop's body and no `again` block holds it | `loop_member`, `again_member` |
+
+Its destination may be its own `from` page, as a list reading's.
+
+**The runner.** After `RunStarted` and before any capture, input or effect intent, a run of a
+package with external steps asks the runtime once for each runner they name, in path order,
+whether this machine's configuration names it (`ContainedTaskRuntime::external_runner_support`),
+as an instance without an assigned application refuses an application step there. Where it does
+not, the run ends with `external_runner_unknown`, nothing captured, sent or lent. This build reads
+no runner from its configuration, so it refuses every such package there; the offline simulation
+and a fixture name none either.
+
+**Execution** of an external step dispatched as `step_index` `d`, as an application step's:
+
+1. The run progress becomes `d + 1`, and `StepStarted` names the step's page, which passed on the
+   frame the step was handed (the entry's, or the step before it arrived on it).
+2. No guard, no effect intent and no input of the kernel's. After the task deadline check the
+   runtime runs the runner's one process on the instance (`ContainedTaskRuntime::run_external`,
+   given the step's id, the runner, the arguments and `max_ms`) and answers how it ended. A
+   process that exited by itself, whatever its code, is followed by `EffectCompleted`; then exit
+   code 0 goes on, and another code ends the run with `external_run_exit_nonzero`. Every other
+   answer ends the run with its own code and no `EffectCompleted`: the runtime runs no external
+   step (`contained_task_linear_external_unsupported`); the runner is not configured
+   (`external_runner_unknown`); its program or a file the configuration registers for it is
+   missing or hashes otherwise (`external_runner_hash_mismatch`); the instance's backend gives no
+   adb path or device address an argument names (`external_run_unsupported_backend`); the process
+   did not start (`external_run_spawn_failed`); it started and did not answer the Runtime's
+   handshake as its rule says within its time (`external_run_handshake_failed`); it did not exit
+   within `max_ms`, and the runtime ended it and every process it started
+   (`external_run_timed_out`). A stop of the run (its deadline, a stop request, a person's pause,
+   a blackout, the host's shutdown) ends it by the run's existing stop path, with no code of its
+   own. None of these ends writes a `StepFinished`.
+3. After an exit with 0, the post-input wait and the next step's page (or the candidates of a run
+   of optional steps after it) follow as after a click. A candidate passes: `StepFinished` names
+   it, and that frame is the next step's decision frame. Otherwise `StepFinished` names
+   `<unrecognized>` and the run fails with `contained_task_linear_external_unconfirmed`, as an
+   application step fails with its own code: no retry decision and no closing decision.
+
+Every end of the step names `operation=<id> runner=<id>` in its detail and `pack_operation_id` and
+`external_runner` in its values; an exit with another code than 0 adds `exit_code=<code>` to
+both, a run to the limit `timeout_ms` to the values, and a file that does not match the file by
+its place and its state (`external_runner_file`, `state`, as the configuration's recheck names
+them). `external_runner_unknown` and `external_runner_hash_mismatch` are the contract's shared
+codes, which that recheck emits too ([runtime-config.md](runtime-config.md), "External
+runners"). A scheduled run's failure identity keeps the
+runner and the exit code ([policy-suspension.md](policy-suspension.md), "detail′"), so
+`external_run_exit_nonzero` accumulates: it is rerun at once, and the same runner and code again
+pause the pair until the package's content changes; two codes are two causes. The step writes the
+records there are (`StepStarted`, `EffectCompleted`, `StepFinished`), with no member added; lending
+the device, the process, its output and their records are the host's, and this build's host runs
+no external step (it names no runner, above).
+
+**Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
+step lends the instance only in a run of the package a catalog task's dispatch or a direct run
+names; a run the Runtime starts for its own ends (a startup run, a ladder rung, an idle rest, a
+fact refresh's reading run) and a layer run before a package lend it to no runner. A package with
+one is therefore no prerequisite, return-home or entry recovery package ("Prerequisite packages",
+"Return-home fallback"), no startup package or ladder rung, and no recognition package (the
+incompatibility word `external_step`, as `linear_loop` is a loop's; for a reader the
+`reader_problem` `external_step`). The bundle's maintenance check refuses each of its uses so
+(`bundle_maintenance_invalid`, `reason=external_step`); `check-config` refuses an instance's
+`recognition_package` bound to it, and a fact refresh's dispatch refuses it before any input
+(`fact_reader_binding_invalid`, `reader_problem` `external_step`); and a run the host starts of it
+(a startup run, on its own or on a ladder rung, a ladder's return-home run of a request's own
+recovery package, an idle rest) is refused after its admission and before any lease and any input,
+as one with readings is (`contained_task_resource_reading_run_kind_unsupported`,
+[resource-readings.md](resource-readings.md), "Run kinds"), a configured return-home package by
+its layer check first (`contained_task_prerequisite_incompatible`, `reason=external_step
+source=return_home`), and a ladder's application restart then stops no game. An instance's
+`startup_package` is a locator nothing opens where it is configured, so that run's refusal is the
+first a package bound there meets.
+
 ## Prerequisite packages
 
 Workflow #336 R14 and R15. A linear package records its path from its first step; a package
@@ -1697,6 +1825,11 @@ one does. Layer by layer, in this order:
 | the admitted package's `package_id` is the registry's | `contained_task_prerequisite_mismatch` |
 | the package declares no `store_update` (STORE-FG-1, since 0.12.29: a store update package is never a layer), is no `recognize_only` package and declares no stability termination, post-admission OCR, OCR fields, resource readings, resource adjustments (Workflow #384 D2-S3), designated scheduling operation, select step with `on_empty` (Workflow #308 SEL-L4b: its early end on its own page would leave the dependent package short of its entry page), ending page of a `linear_steps` task (Workflow #463 K2, since 0.12.61, "Endings": a run that ends on it ends short of its target page), stage `end_pages` (Workflow #411 B5: an end page ends the run short of its target pages too), a keyed `on_max_runs` or a keyed `on_guard_refused` (Workflow #411 B16 part 1, B22: a keyed end stops the run on the operation's page, short of its target pages); its game, server and resolution are those of the package that names it | `contained_task_prerequisite_incompatible`, detail `reason=<store_update\|recognize_only\|stability_termination\|post_admission_ocr\|resource_readings\|resource_adjustments\|select_on_empty\|linear_endings\|phase_end_pages\|max_runs_end\|guard_refused_end\|designated_operation\|game\|server\|resolution>` |
 | the maximum steps of the whole chain and the dependent package add up to at most 1000 | `contained_task_prerequisite_step_limit` |
+
+A package whose step plan holds an external step (Workflow #501 S3 fix round 1, "External steps")
+is refused where the table checks the other declarations, `contained_task_prerequisite_incompatible`,
+`reason=external_step`: a layer runs to its dependent package's entry and lends the instance to no
+runner on the way.
 
 Each refusal is denied (`package_invalid`) with detail `layer=<n> package_id=<id>` (plus
 `declared_package_id=<id>` for a mismatch and `reason=<reason>` for an incompatible package; the
@@ -1856,7 +1989,10 @@ entry" below), which takes the same registry package.
 dependent package when it declares nothing, or below the last declared prerequisite package when
 that is a `linear_steps` package that declares nothing. It is looked up by the game and server of
 that layer's control and passes the same checks as a declared layer (the table of "Prerequisite
-packages"); a refusal has the same code, with `source=return_home` at the end of its detail. The
+packages"); a refusal has the same code, with `source=return_home` at the end of its detail. A
+package with an external step (Workflow #501 S3 fix round 1) is so refused, `reason=external_step
+source=return_home`, configured or not, and as a request's own recovery package it is refused
+`contained_task_home_recovery_package_incompatible` (below). The
 return-home layer is not one of the three declared layers, so a chain has at most four; it falls
 back no further, and there is none without a `standard_packs.root`, without a root of the game,
 when its bundle names no return-home package for the server, or when that package is already in
@@ -2044,6 +2180,10 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
 | LINEAR-AGAIN (since 0.12.154): every round of `again`'s block came back to the block's page ("Going again") | `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values `pack_operation_id` (the step after which the page passed in the last round), `page_id`, `count` and `limit_count` (`at_most` both) | none |
 | LINEAR-AGAIN: after a round that did not take and its settle, the block's page does not pass within `step_timeout_ms` ("Going again"; fix round 1: awaited as the entry page is) | `contained_task_page_unknown`, detail `page=<P>` (with the loading values where the wait ended on its loading allowance), before the block's first step | none |
+| Workflow #501 S3 (since 0.12.165): this machine's configuration names no runner a package's external step names ("External steps") | `external_runner_unknown` (class `declaration_error`), detail `operation=<id> runner=<id>`, values `pack_operation_id` and `external_runner`, after `RunStarted` and before any capture, input or effect intent | none |
+| Workflow #501 S3: an external step's process exited by itself with another code than 0 | `external_run_exit_nonzero` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> exit_code=<code>`, values `pack_operation_id`, `external_runner` and `exit_code`, after its `EffectCompleted` | none |
+| Workflow #501 S3: an external step ended without its process's own exit: no external step run, the runner unknown, a program or file missing or hashing otherwise, no adb path or address, no start, no handshake, its `max_ms` reached | `contained_task_linear_external_unsupported`, `external_runner_unknown`, `external_runner_hash_mismatch`, `external_run_unsupported_backend` (class `declaration_error`), `external_run_spawn_failed`, `external_run_handshake_failed`, `external_run_timed_out` (class `environment_fault`, the last with `timeout_ms`), detail `operation=<id> runner=<id>`, `external_runner_hash_mismatch` with `external_runner_file` and `state`, no `EffectCompleted` | none |
+| Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |
 | A select step's attempt fails (Workflow #463 K1, "Select steps") | the select step's codes ([selection-graph.md](selection-graph.md), "Execution", "Record per path"), with their own ladder classes | as there |
@@ -2230,6 +2370,7 @@ refuses; a ledger written by a linear run is read by every build from that revis
 | Select step (Workflow #463 K1) | `task.selection_evaluated`, then its tap's `EffectIntent` and `EffectCompleted`, or none of them after an empty decision | its one decision record, as on the page graph ([selection-graph.md](selection-graph.md), "Record per path"); EMPTY-CONFIRM: a single-frame end confirmed on a further frame, a frame it took up, and the frame that then fails `selection_decision_mismatch`, add one record each, so such a step holds up to three ("Confirming a one-frame end" there); the frames of its wait for still slots are captures only, with no recognition records |
 | Key step (Workflow #463 KP-1) | `EffectIntent`, `EffectCompleted` | the intent's action `Key`, its key written `[redacted]` as every key input's is, with no sampling; a run refused `contained_task_linear_key_unsupported` writes no `StepStarted` and none of them ("Key steps") |
 | Application effect | `application.intent`, then `application.completed` followed by `EffectCompleted`, or `application.failed`, which ends the step and the task with no `EffectCompleted` (the `application.*` records are written by the host, with the task and run ids and their own action id); no `EffectIntent` | unchanged |
+| External step (Workflow #501 S3) | `EffectCompleted` after a process that exited by itself, whatever its code; none after any other end; no `EffectIntent` | unchanged: no record, member or enum value is added ("External steps") |
 | Intermediate page | `RecognitionStarted`, `RecognitionCompleted` | the intermediate page as the only candidate; it is seen when it is the matched page |
 | Attempt end | `StepFinished` | the page that passed (the next step's page, a candidate of a run of optional steps, or (Workflow #463 K2) an ending page), the step's own page (a swallowed input, or a select step's empty decision) or `<unrecognized>` |
 | Waits | the task timing boundaries `PostInputWait`, `PostconditionWait` (also the sleeps of a settle), `PageRecognitionWait`, `RetryWait`, `CapturePage`; `limit_ms` of a timing failure | existing values only |
@@ -2343,6 +2484,14 @@ holds, at every run, loudly. A bundle whose packs declare one declares `package`
 ([component-interfaces.md](component-interfaces.md), the `package` row 36); `standard-pack build`
 computes that 36 (its revision table counts `maximum` under a press step's `presses` in a
 `linear_steps` pack as 36). Row 35 is another slice's.
+A build before Workflow #501 S3 (below 0.12.165) refuses an external step before
+`PackageAdmitted`: its declaration gate does not know the member (`resource_declaration_invalid`,
+`UnknownField` at `/operations/<i>/external`), whatever it holds, in a package of any mode. A
+bundle whose packs declare one declares `package` [47, 47], which the `package` edge of an earlier
+installer (its range ending below 47) refuses before it places anything
+([component-interfaces.md](component-interfaces.md), the `package` row 47); `standard-pack build`
+computes that 47 (its revision table counts an operation's `external` in a `linear_steps` pack as
+47).
 
 ## Tools
 
@@ -2361,6 +2510,10 @@ the first decision is never one of its presses; but its count is read before the
 from the simulation's snapshot with every variable at its default and no `run_cap` (none at all
 without a time), so a package whose count reads `run_cap`, or any key without a time, is refused
 `contained_task_designated_effect_cap_unresolved` before its first decision.
+A package with an external step (Workflow #501 S3, since 0.12.165, "External steps") is refused
+before its first decision, `external_runner_unknown`: the simulation names no runner, as it
+refuses an application operation having no assigned application; `package check` and every other
+admission by path hold the step's rules as a run's admission does.
 A loop (Workflow #506 S1, since 0.12.106, "A bounded loop") runs in the simulation as in a run
 without a dispatch (`requested`, no fact read): where the first operation opens the loop, the
 round's condition is judged on the first frame before the first decision, and a condition not met
@@ -2420,6 +2573,12 @@ optional steps. They cannot cover:
   A' -> start -> B`): on a day without the prompt, `A'` passes on the remaining frame of `A`,
   the screen has moved on after the settle and the run fails; such a path is a page-graph
   package or two packages.
+
+An external step (Workflow #501 S3) knows of its process only its exit code: 0 goes on and the
+step's destination confirms it, any other code fails the step. No exit code and no limit reached
+maps to a keyed end or a completed run, the step is never retried within a run, and it is no step
+of a loop or of `again`; a package that wants to know what the process did reads it in its own
+steps after it. It never stands first from any screen, nor in a page-graph package.
 
 An application step always runs: there is no conditional restart, and the package cannot name
 an application. A restart package records up to the main interface,

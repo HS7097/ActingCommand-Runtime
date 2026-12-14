@@ -454,6 +454,7 @@ fn fields_v1_task_run_projects_verified_fields_and_redacts_personal_values() {
                         failure_severe: false,
                         scheduling_disposition: if failed { None } else { Some(disposition) },
                         task_timing: None,
+                        external_result: None,
                     },
                     AuditInput::new(),
                 )
@@ -736,6 +737,7 @@ fn projected_terminal_task_event(issuer: &IdentifierIssuer, sequence: u64) -> Pr
                 failure_severe: false,
                 scheduling_disposition: Some(disposition),
                 task_timing: None,
+                external_result: None,
             },
             AuditInput::new(),
         )

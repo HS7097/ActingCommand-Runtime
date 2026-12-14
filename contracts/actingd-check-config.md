@@ -495,6 +495,14 @@ The members of `report`:
       carries one `note` link per ignored variable: the outcome
       `env_override_ignored` (category `warning`) with the value `variable`.
       See "Environment overrides".
+    - `external_runners` (Workflow #501 S2 fix round 2): this row is there
+      only with an `external_runners` member (`{}` included), right after
+      `env_overrides`.
+      `config_subsystem_configured`, enabled when at least one runner the
+      section names passed the start's look at its files, with one `note` link
+      `external_runner_unavailable` per runner set aside (see "External
+      runners"). It is what the start found; the host's recheck before each
+      start of a program decides whether it runs.
 
     The `config.subsystems` program fact holds one row per subsystem: `name`,
     `enabled`, `code` (the outcome's code) and each scalar value of the
@@ -673,6 +681,10 @@ What the check noted is not a member of `report`: each is one `note` link of
   ledger change is to load by tag ([runtime-config.md](runtime-config.md), "An
   entry that starts paused"); a configuration without the member is not read
   for it;
+- Workflow #501 S2 fix round 2: one `external_runner_unavailable` (warning,
+  values `external_runner`, `external_runner_file`, `state`) per external runner
+  whose program or a file is missing, unreadable or of another digest, in
+  identifier order (see "External runners");
 - Workflow #373 NAV-6: the root's problem when the standard-pack root itself
   cannot be listed, then the problem of each broken game root (see "Standard
   packs");
@@ -1523,6 +1535,22 @@ Workflow #432 AGT-1a ([agent-wake.md](agent-wake.md)). With an `agent_wake` sect
 that is missing or unreadable, a rule's `to` it does not list and a program a channel names that is
 not there are `note` links on the `agent_wake` subsystem row and never a refusal (#419). No message
 is sent and no channel is contacted.
+
+## External runners
+
+Workflow #501 S2 ([runtime-config.md](runtime-config.md), "External runners", since 0.12.165).
+With an `external_runners` member, `check-config` and a start check its shape at stage
+`config_assemble`: a mistake refuses as `config_value_invalid` naming `external_runners` with its
+`config_value_problem`, the runner (`external_runner`) and, for its program or an entry of its
+`files`, the file by its place (`external_runner_file`; no path). Then they look at each runner's
+program and files and compare the SHA-256 of each that has one written (a digest is optional). A
+file that is missing (a folder at its place included), unreadable or of another digest refuses
+nothing (fix round 2 of the review), as a program a channel of `agent_wake` names that is not
+there refuses nothing: the runner is set aside, and one `external_runner_unavailable` (warning;
+`external_runner`, `external_runner_file`, `state`; no path) per such runner is a `note` of
+`check_config_passed` and a `note` link of the `external_runners` subsystem row; a start writes
+the same as a warning daemon line and goes on. The host's recheck before each start of a program
+refuses such a runner (`external_runner_hash_mismatch`). It runs no program.
 
 ## Exit code
 
