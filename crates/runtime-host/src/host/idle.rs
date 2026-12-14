@@ -1228,9 +1228,11 @@ impl HostShared {
                 let pauses = lock(&self.scheduling_pause, HostLocation::ReadRoutineGate)?;
                 pauses.holds_global() || pauses.holds_instance(alias)
             };
+            // RESUME-DEFER fix round 1 (the review's S4): the instance's own startup claim, not
+            // another member's on its device.
             let queued = paused
                 && !lock(&self.scheduler, HostLocation::ReadQueuedStartupClaims)?
-                    .queued_of_kind(instance_id, ClaimKind::StartupPackage)
+                    .member_queued_of_kind(instance_id, ClaimKind::StartupPackage)
                     .is_empty();
             if !planner.note_startup_queued(alias, queued) {
                 return Ok(());

@@ -41,7 +41,7 @@ use super::device_link::PendingLinkRestore;
 use super::emulator_autostart::PendingAutostart;
 use super::idle::PendingIdleAction;
 use super::recovery_ladder::PendingRecoveryLadder;
-use super::resource_close::PendingHeldStartPreparation;
+use super::resource_close::{PendingDeferredResumeReconnect, PendingHeldStartPreparation};
 use super::resource_fence::PendingFenceRecheck;
 use super::startup_package::PendingStartupPackage;
 use super::unavailable_probe::PendingUnavailableProbe;
@@ -78,6 +78,10 @@ pub(super) enum HostClaimWork {
     /// Workflow #489 AVAIL-1: one probe (the device self-check only) of an instance its device
     /// self-check made unavailable, on a self-check claim.
     UnavailableProbe(PendingUnavailableProbe),
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): the reconnect of a member's
+    /// resume that another member's holder of the device kept from its claim, queued by the resume
+    /// on a claim of the Runtime's own of the resume's kind (`resume_reconnect`).
+    DeferredResumeReconnect(PendingDeferredResumeReconnect),
 }
 
 impl HostClaimWork {
@@ -97,6 +101,8 @@ impl HostClaimWork {
             Self::HeldStartPreparation(_) => HostLocation::RunHeldStartPreparation.as_str(),
             // The payload runs the registered host operation of an unavailable instance's probe.
             Self::UnavailableProbe(_) => HostLocation::RunUnavailableProbe.as_str(),
+            // The payload runs the registered host operation of a deferred resume's reconnect.
+            Self::DeferredResumeReconnect(_) => HostLocation::RunDeferredResumeReconnect.as_str(),
         }
     }
 }
@@ -584,6 +590,9 @@ impl HostShared {
                 self.run_held_start_preparation(&pending, key)
             }
             HostClaimWork::UnavailableProbe(pending) => self.run_unavailable_probe(&pending, key),
+            HostClaimWork::DeferredResumeReconnect(pending) => {
+                self.run_deferred_resume_reconnect(&pending, key)
+            }
         }
     }
 
@@ -628,6 +637,7 @@ impl HostShared {
             ),
             HostClaimWork::HeldStartPreparation(pending) => pending.links.clone(),
             HostClaimWork::UnavailableProbe(pending) => pending.links.clone(),
+            HostClaimWork::DeferredResumeReconnect(pending) => pending.links.clone(),
         })
     }
 
@@ -844,6 +854,39 @@ impl HostShared {
                 Err(failure)
             }
         }
+    }
+
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's ruling RD3):
+    /// whether the deferred reconnect of a resume of `instance_id` waits in its device's queue:
+    /// its payload is registered and its claim not granted yet (the grant takes the payload,
+    /// `deliver_claim_grant`; a cancelled claim's payload is forgotten with it). While one waits,
+    /// the member's routine gate stays closed (`routine_gate_as`), so its startup package, its
+    /// ladder and its dispatch, which the resume's lift made eligible, are not granted before the
+    /// reconnect; once the reconnect's claim is granted its lease holds the device until the
+    /// reconnect ends, and its key's release hands the device on. Nothing else is kept: the hold
+    /// ends with the claim's grant (at once, by the queue's grant or by a lease end's transfer),
+    /// its refusal by the queue, its cancellation (the resume's failed lift or person's word,
+    /// `cancel_deferred_resume_reconnect`; since fix round 1 an instance pause of the member,
+    /// `cancel_deferred_resume_reconnects`; a shutdown's cancelled queues) or the Runtime's process.
+    /// The claim has no deadline and its fixed connection never ends; a removal does not take it
+    /// out of the queue (its door finds the device not quiet while an operator's claim waits
+    /// there, `retire_quiet_device`), and the device groups change only with a start. A leaf lock.
+    pub(super) fn resume_reconnect_deferred(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        Ok(lock(
+            &self.host_claim_work,
+            HostLocation::ReadDeferredResumeReconnect,
+        )?
+        .values()
+        .any(|work| {
+            matches!(
+                work,
+                HostClaimWork::DeferredResumeReconnect(pending)
+                    if pending.instance_id == instance_id
+            )
+        }))
     }
 
     /// W-2: the stopping host's worker shutdown, after the queues were cancelled: dropping the
