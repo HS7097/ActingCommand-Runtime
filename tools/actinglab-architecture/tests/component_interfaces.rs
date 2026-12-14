@@ -378,8 +378,13 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   asks no run to stop and `PauseScheduling.drain_timeout_ms` is taken up to 3 600 000; no word
 ///   or member changes, so [12, 24].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
+/// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
+///   between the Runtime and an external runner over its standard streams, a negotiation the
+///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
+///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 49]),
+    ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 13]),

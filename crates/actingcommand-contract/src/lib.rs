@@ -21,6 +21,9 @@ pub mod codes;
 pub mod device_binding;
 pub mod emulator;
 pub mod event;
+// Workflow #501 P1: the line protocol between the Runtime and an external runner
+// (`contracts/external-proxy.md`, interface `external-proxy`); not re-exported at the root.
+pub mod external_proxy;
 pub mod fact;
 pub mod game_engine;
 pub mod installation;

@@ -13191,6 +13191,9 @@
       "contract",
       "runtime-host"
     ],
+    "external_proxy_": [
+      "contract"
+    ],
     "external_runner_": [
       "runtime-config"
     ],
