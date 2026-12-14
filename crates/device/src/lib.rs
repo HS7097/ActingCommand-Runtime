@@ -38,6 +38,9 @@ mod tests {
     // third of its bound (fix round 1), and acts after such a wait on two quiet listings; an
     // emulator holds it at once; within the spacing it does not wait.
     mod gate_511_hostdesk_held;
+    // Workflow #501 S1: the process-tree runner through a fake system (its real trees are tested
+    // in `process_tree.rs`, on the real clock).
+    mod gate_501_s1;
 }
 
 pub mod adb;
@@ -62,6 +65,9 @@ mod mumu;
 mod mumu_host;
 pub mod mumu_manager;
 mod nemu_diagnostic;
+// Workflow #501 S1: the process-tree runner (one program in a job of its own, its deadline, its
+// stop check, its collected streams or its channel); nothing calls it yet.
+mod process_tree;
 pub mod replay;
 pub mod touch;
 mod vendor_stdio;
@@ -117,6 +123,14 @@ pub use mumu_manager::{
     read_instance_state, resolve_mumu_manager, resolve_mumu_manager_with,
 };
 pub use nemu_diagnostic::*;
+pub use process_tree::{
+    PROCESS_TREE_CONFIRM_BOUND, ProcessTree, ProcessTreeChannel, ProcessTreeChannelIo,
+    ProcessTreeChannelPipes, ProcessTreeChannelRead, ProcessTreeChannelWrite, ProcessTreeCleanup,
+    ProcessTreeEnd, ProcessTreeOutput, ProcessTreeReceived, ProcessTreeRequest, ProcessTreeRun,
+    ProcessTreeStart, ProcessTreeStartError, ProcessTreeStartFailure, ProcessTreeStartStep,
+    ProcessTreeStdio, ProcessTreeSystem, ProcessTreeSystemError, StartedProcessTree,
+    SystemProcessTree, run_process_tree,
+};
 pub use replay::*;
 pub use touch::*;
 pub use vendor_stdio::{
