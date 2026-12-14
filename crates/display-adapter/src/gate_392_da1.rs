@@ -13,12 +13,14 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 const BY_WIDTH: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Width,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -247,6 +249,7 @@ fn da1_t5_each_explicit_anchor_moves_a_crossing_box_rigidly() {
         scale_by: DisplayScaleBy::Height,
         scale_area: DisplayArea::SafeArea,
         anchor_area: DisplayArea::Screen,
+        factor: None,
     };
     let observation = with_insets(plain(2400, 1200), insets(0, 120, 0, 0));
     let map = map((1280, 720), observation, Some(rule));
@@ -425,6 +428,7 @@ fn da1_t7_safe_area_arithmetic_matches_the_hand_table() {
                 scale_by,
                 scale_area: row.scale_area,
                 anchor_area: row.anchor_area,
+                factor: None,
             };
             let observation = with_insets(plain(frame.0, frame.1), left_inset);
             let map = map((1280, 720), observation, Some(rule));
@@ -457,6 +461,7 @@ fn da1_t7_safe_area_arithmetic_matches_the_hand_table() {
         scale_by: DisplayScaleBy::Height,
         scale_area: SafeArea,
         anchor_area: SafeArea,
+        factor: None,
     };
     let zero = map(
         (1280, 720),
@@ -626,7 +631,8 @@ fn da1_t11_the_rotation_table_has_four_rows() {
 /// DA1-T12: the rounding table: points and lengths to the nearest, input boxes inward,
 /// evidence boxes outward; an input box with less than one pixel left inward takes the pixel
 /// holding its centre (Workflow #392 DA-2b-B fix round 1; `collapsed` before), one with no width
-/// and a narrow crossing box on a narrower scale space are `collapsed`.
+/// is `collapsed`; a crossing search hint on a narrower scale space, `collapsed` before Workflow
+/// #522 S1, is the envelope of its two places, and one with no width is `collapsed`.
 #[test]
 fn da1_t12_the_rounding_table_holds() {
     // s = 3/2 (1920×1080 for 1280×720).
@@ -671,12 +677,19 @@ fn da1_t12_the_rounding_table_holds() {
     assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
     assert_eq!(collapsed.stage, DisplayLocation::InputMap);
     // 1440×1080 by height: scale space 960×720, room -320; a box from the left column (400)
-    // into the middle one (460 - 160 = 300) has no width left.
+    // into the middle one (460 - 160 = 300) had no width left corner by corner. Workflow #522 S1
+    // (the coordinator's ruling of 12-14, item 4): moved whole by the start's zone (400 .. 460)
+    // and by the middle's (240 .. 300), its envelope 240 .. 460 covers both; only a box with no
+    // width is `collapsed`.
     let narrow = self::map((1280, 720), plain(1440, 1080), Some(BY_HEIGHT));
     assert_eq!(narrow.scale_extent(), extent(960, 720));
+    assert_eq!(
+        narrow.map_region(rect(400, 300, 60, 40), None, RegionClass::SearchHint),
+        Ok(rect(240, 300, 220, 40))
+    );
     let collapsed = narrow
-        .map_region(rect(400, 300, 60, 40), None, RegionClass::SearchHint)
-        .expect_err("the crossing box collapses");
+        .map_region(rect(400, 300, 0, 40), None, RegionClass::SearchHint)
+        .expect_err("a box with no width collapses");
     assert_eq!(collapsed.problem, DisplayProblem::Collapsed);
     assert_eq!(collapsed.stage, DisplayLocation::RegionMap);
 }
@@ -705,6 +718,7 @@ fn da1_t14_the_same_inputs_build_the_same_map_bit_for_bit() {
         scale_by: DisplayScaleBy::Width,
         scale_area: DisplayArea::SafeArea,
         anchor_area: DisplayArea::SafeArea,
+        factor: None,
     };
     let turned = DisplayObservation {
         frame: extent(720, 1280),
@@ -824,8 +838,10 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
     let rows = [
         refusal(build((1280, 720), plain(2340, 1080), None)),
         refusal(build((1280, 720), plain(960, 540), None)),
+        // Workflow #522 S1: a search hint is never smaller than itself, so only a box with no
+        // width is `collapsed`.
         narrow
-            .map_region(rect(400, 300, 60, 40), None, RegionClass::SearchHint)
+            .map_region(rect(400, 300, 0, 40), None, RegionClass::SearchHint)
             .expect_err("collapsed"),
         cropped_map
             .map_region(rect(0, 2338, 100, 2), None, RegionClass::Positional)

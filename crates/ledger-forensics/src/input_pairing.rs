@@ -30,14 +30,18 @@
 //! an effect intent's input by the records of its run (as asked, converted, or refused), so that
 //! an interface drawing where an input landed converts it as the pairing does. The pairing
 //! compares the input intent's input with it, byte for byte as before.
+//!
+//! Workflow #522 S1 (`ledger` revision 14): a record of a rule by `factor` names no scale area and
+//! its factor as `scale_num / scale_den`; the map is built again with that factor, as the product
+//! built it, and with a negative room as with any other, which the input side now sends under.
 
 use actingcommand_contract::{
-    CaptureExtent, CaptureGeometryObservation, CaptureInsets, DisplayArea, EventPayload,
-    InputAction, InputSamplingEvidence, RunId, TaskGeometryDisplayMap, TaskGeometryObservation,
-    TaskPayload, TaskSemanticFact,
+    CaptureExtent, CaptureGeometryObservation, CaptureInsets, DisplayArea, DisplayScaleBy,
+    EventPayload, InputAction, InputSamplingEvidence, RunId, TaskGeometryDisplayMap,
+    TaskGeometryObservation, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_display_adapter::{
-    DisplayMap, DisplayObservation, DisplayRule, InputCoordinates, Rect,
+    DisplayMap, DisplayObservation, DisplayRule, InputCoordinates, Rect, Scale,
 };
 use actingcommand_ledger::PersistedEvent;
 use std::cell::RefCell;
@@ -232,14 +236,22 @@ fn input_under(
     let (Some(frame), Some(recorded)) = (frame_extent, display_map) else {
         return SentInput::AsAsked;
     };
+    // Workflow #522 S1: a rule by `factor` gave its factor, recorded as `scale_num / scale_den`,
+    // and named no scale area; it is built again with that factor.
+    let factor = if recorded.scale_by == DisplayScaleBy::Factor {
+        Scale::from_fraction(recorded.scale_num, recorded.scale_den)
+    } else {
+        None
+    };
     let rule = recorded.declared.then_some(DisplayRule {
         scale_by: recorded.scale_by,
-        scale_area: recorded.scale_area,
+        scale_area: recorded.scale_area.unwrap_or(DisplayArea::Screen),
         anchor_area: recorded.anchor_area,
+        factor,
     });
-    let safe_area = rule.is_some_and(|rule| {
-        rule.scale_area == DisplayArea::SafeArea || rule.anchor_area == DisplayArea::SafeArea
-    });
+    let safe_area = recorded.declared
+        && (recorded.scale_area == Some(DisplayArea::SafeArea)
+            || recorded.anchor_area == DisplayArea::SafeArea);
     let Some(map) =
         CaptureExtent::new(recorded.base_width, recorded.base_height).and_then(|base| {
             DisplayMap::build(
@@ -310,7 +322,7 @@ mod tests {
             base_width: base.0,
             base_height: base.1,
             scale_by: DisplayScaleBy::Width,
-            scale_area: DisplayArea::Screen,
+            scale_area: Some(DisplayArea::Screen),
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: false,
@@ -336,7 +348,7 @@ mod tests {
             base_width: 1280,
             base_height: 720,
             scale_by: DisplayScaleBy::Height,
-            scale_area: DisplayArea::Screen,
+            scale_area: Some(DisplayArea::Screen),
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: true,
@@ -697,7 +709,7 @@ mod tests {
             base_width: 1280,
             base_height: 720,
             scale_by: DisplayScaleBy::Height,
-            scale_area: DisplayArea::Screen,
+            scale_area: Some(DisplayArea::Screen),
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: true,
@@ -771,9 +783,12 @@ mod tests {
     /// Workflow #392 DA-2b-R: an input on a frame of the base's size is sent as asked, with no
     /// record in effect (the plain identity names no map) and under a record whose rule maps
     /// 1280x720 to itself; so is one whose effect intent recorded no frame size. An input the
-    /// product sends nothing for is refused: under the rule by height a 1440x1080 frame (its scale
-    /// frame 960x720, narrower than the base) is a translation the input side does not send under,
-    /// and on 1560x720 the tap (500, 320) lies outside the box (100, 300, 40, 40) it was drawn in.
+    /// product sends nothing for is refused: on 1560x720 the tap (500, 320) lies outside the box
+    /// (100, 300, 40, 40) it was drawn in. Under the rule by height a 1440x1080 frame (its scale
+    /// frame 960x720, narrower than the base) was a translation the input side did not send under;
+    /// Workflow #522 S1 (the coordinator's ruling of 12-14, item 3): it sends under it, and the tap
+    /// (22, 234) in (22, 234, 1, 1), its box in the first third (moved by nothing), was sent at
+    /// (33, 351), 22 · 3/2 and 234 · 3/2.
     #[test]
     fn da2b_r_input_as_sent_is_as_asked_on_the_base_and_refused_where_nothing_is_sent() {
         let asked = tap(22, 234);
@@ -798,7 +813,7 @@ mod tests {
                 Some(extent(1440, 1080)),
                 Some(&narrow)
             ),
-            SentInput::Refused
+            SentInput::Converted(tap(33, 351))
         );
         let wide = recorded(by_height(1, 1, 1560));
         assert_eq!(
@@ -810,5 +825,60 @@ mod tests {
             ),
             SentInput::Refused
         );
+    }
+
+    /// Workflow #522 S1 (`ledger` revision 14; the coordinator's ruling of 12-14, items 6 and 9): a
+    /// record of an instance's rule by the factor 1735 on 2400x1080 names `factor`, 347/200, the
+    /// scale space 1383x622 and no scale area, and the map is built again from it: a room of 103
+    /// across (the middle moved by 51, the end by 103) and of -98 down (the middle by -49, the end
+    /// by -98). (120, 320) in (100, 300, 40, 40), its box's centre in the first third across and the
+    /// middle down, was sent at (208, 470): 120 · 1.735 = 208.2 and 271 · 1.735 = 470.19;
+    /// (1200, 600) in (1180, 580, 40, 40), the last third both ways, at (2261, 871): 1303 · 1.735 =
+    /// 2260.71 and 502 · 1.735 = 870.97; (640, 360) in (620, 340, 40, 40), the middle both ways, at
+    /// (1199, 540): 691 · 1.735 = 1198.89 and 311 · 1.735 = 539.59. Each lies inside its box's
+    /// device box; the pairing pairs each with it, not with the input asked.
+    #[test]
+    fn s1_input_as_sent_builds_the_map_of_a_rule_by_a_factor_again_from_its_record() {
+        let device = Some(extent(2400, 1080));
+        let record = recorded(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 347,
+            scale_den: 200,
+            scale_width: 1383,
+            scale_height: 622,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        });
+        for (asked, drawn, sent) in [
+            (tap(120, 320), (100, 300, 40, 40), tap(208, 470)),
+            (tap(1200, 600), (1180, 580, 40, 40), tap(2261, 871)),
+            (tap(640, 360), (620, 340, 40, 40), tap(1199, 540)),
+        ] {
+            let sampling = sampling(&[drawn]);
+            assert_eq!(
+                input_as_sent(&asked, Some(&sampling), device, Some(&record)),
+                SentInput::Converted(sent.clone()),
+                "{asked:?} in {drawn:?}"
+            );
+            assert!(sent_as_recorded(
+                &sent,
+                &asked,
+                Some(&sampling),
+                device,
+                Some(&record)
+            ));
+            assert!(!sent_as_recorded(
+                &asked,
+                &asked,
+                Some(&sampling),
+                device,
+                Some(&record)
+            ));
+        }
     }
 }

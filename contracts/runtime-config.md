@@ -2559,8 +2559,9 @@ writes it:
 {"instance_id": "...", "display_layout": {"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"}}
 ```
 
-- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`), per instance
-  only: `instance.<instance id>.display_layout.scale.by` (`height` or `width`),
+- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`; a fourth, the
+  factor's, below), per instance only: `instance.<instance id>.display_layout.scale.by` (`height`
+  or `width`; `factor` below),
   `instance.<instance id>.display_layout.scale.area` and
   `instance.<instance id>.display_layout.anchor_area` (`screen` or `safe_area`). No default row
   and no section key: an instance whose entry names none and that no instruction sets has no rule,
@@ -2587,6 +2588,29 @@ writes it:
   needs a member the `ledger` interface does not have; the configuration in effect says it).
 - **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
   member before going back below 0.12.123.
+- **A factor given** (Workflow #522 S1, `actingd-config` revision 49; the coordinator's ruling of
+  12-14, item 2). A rule may give its factor instead of measuring it: `scale.by` `factor` and a
+  fourth key, `instance.<instance id>.display_layout.scale.factor_milli`, the factor in
+  thousandths, an integer of 1000 to 8000 (1 to 8; 1735 is 347/200). It belongs to the instance
+  alone, since a factor goes with its display's size; a game root's `display-layout.json` that
+  writes `factor` is `display_layout_invalid` at `/scale/by`.
+
+  ```json
+  {"instance_id": "...", "display_layout": {"scale": {"by": "factor", "factor_milli": 1735}, "anchor_area": "screen"}}
+  ```
+
+  Under `factor` the factor and `anchor_area` are required and `scale.area` is refused (nothing is
+  measured, and no key is kept that nothing reads); under `height` and `width` `scale.area` and
+  `anchor_area` are required and the factor is refused. Each is `config_value_invalid`
+  (`section_check`) for the first key, in the order `scale.by`, `scale.area`, `anchor_area`,
+  `scale.factor_milli`, that is missing or not allowed; a factor outside its range is
+  `out_of_range`, another type `wrong_type`. The factor's row is settable, has no default row and
+  no section key, console tier `hidden`, as the other three; an instruction sets or clears the keys
+  in one request, and it takes effect at the instance's next run. The map takes the factor as it
+  is ([display-adapter.md](display-adapter.md), section 2.3), and the run's records name `factor`,
+  the factor as their `scale_num / scale_den` and no `scale_area` (`ledger` revision 14). A Runtime
+  before #522 S1 refuses a file that writes the word or the member: take such a rule out of the
+  instance (or write it by `height` or `width`) before going back.
 
 ## Template variants (Workflow #392 DA-V, since 0.12.138)
 

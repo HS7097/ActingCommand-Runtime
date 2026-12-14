@@ -1254,6 +1254,8 @@ impl HostShared {
     /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
     /// instance takes the same declaration; Workflow #392 DA-2b-C1: and from
     /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
+    /// Workflow #522 S1: an instance's rule by `factor` carries its factor in the declaration
+    /// (`InstanceDisplayRule::layout`), which the frame gate and the run's records take as it is.
     fn run_display_layout(
         &self,
         instance_alias: &str,
@@ -1265,16 +1267,7 @@ impl HostShared {
         }
         Ok(self
             .display_layout_rule(instance_alias)?
-            .map(|rule| StandardPackDisplayLayout {
-                schema_version: actingcommand_contract::StandardPackDisplayLayoutVersion::V1,
-                game: game.to_owned(),
-                scale: actingcommand_contract::DisplayLayoutScale {
-                    by: rule.scale_by,
-                    area: rule.scale_area,
-                },
-                anchor_area: rule.anchor_area,
-                correction: actingcommand_contract::DisplayLayoutCorrection { radius_px: 0 },
-            }))
+            .map(|rule| rule.layout(game)))
     }
 
     /// [`Self::prepare_run_interrupts`] with the tables of the run's own package (Workflow #357

@@ -1266,7 +1266,7 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // shares revision 12 and its row. Workflow #392 RM-1 (0.12.141; renamed again, the declared range
 // moving to [3, 13], its retirement in ci/retired-gates.toml): the declaration says [3, 13], which
 // the row of revision 13 states; the rows of revisions 11 and 12 still state theirs. Workflow #501
-// L-1 (renamed again, the declared range moving to [3, 14], its retirement in
+// L-1 and Workflow #522 S1 (renamed again, the declared range moving to [3, 14], one retirement in
 // ci/retired-gates.toml): the declaration says [3, 14], which the row of revision 14 states; the
 // rows of revisions 11 to 13 still state theirs.
 #[test]

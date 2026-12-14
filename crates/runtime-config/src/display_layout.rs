@@ -20,29 +20,52 @@
 //! instruction takes effect at the instance's next run. A game root that holds its own
 //! `display-layout.json` decides for its runs; the instance's rule is read only for a game that
 //! declares none.
+//!
+//! Workflow #522 S1 (`actingd-config` revision 49; the coordinator's ruling of 12-14, item 2): a
+//! rule may give its factor instead of measuring it, which only the instance knows, since the
+//! factor belongs to its display's size: `scale.by` has the third word `factor`, and a fourth key,
+//! `instance.<instance id>.display_layout.scale.factor_milli`, the factor in thousandths, 1000 to
+//! 8000 (1 to 8). Under `factor` the factor is required and `scale.area` is refused (nothing is
+//! measured, and no key is kept that nothing reads); under `height` and `width` `scale.area` is
+//! required and the factor refused; `anchor_area` always. Each refusal is `section_check` for the
+//! first key, in the order `scale.by`, `scale.area`, `anchor_area`, `scale.factor_milli`, that is
+//! missing or must not be there.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType, instance_key,
 };
-use actingcommand_contract::{DisplayArea, DisplayScaleBy, FactScalar};
+use actingcommand_contract::{
+    DisplayArea, DisplayLayoutCorrection, DisplayLayoutScale, DisplayScaleBy, FactScalar,
+    StandardPackDisplayLayout, StandardPackDisplayLayoutVersion,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The member of an `instances[]` entry the three keys live in.
+/// The member of an `instances[]` entry the keys live in.
 pub const MEMBER: &str = "display_layout";
-/// The side the scale factor is measured on (per instance only).
+/// The side the scale factor is measured on (per instance only); Workflow #522 S1: or `factor`,
+/// a factor given and not measured.
 pub const SCALE_BY: &str = "display_layout.scale.by";
 /// The area the scale factor is measured on (per instance only).
 pub const SCALE_AREA: &str = "display_layout.scale.area";
 /// The area the nine anchors lie on (per instance only).
 pub const ANCHOR_AREA: &str = "display_layout.anchor_area";
-/// The words of [`SCALE_BY`], the game file's `scale.by`.
-pub const SCALE_BY_TOKENS: &[&str] = &["height", "width"];
+/// Workflow #522 S1: the factor of a rule by `factor`, in thousandths (per instance only).
+pub const SCALE_FACTOR_MILLI: &str = "display_layout.scale.factor_milli";
+/// The words of [`SCALE_BY`]: the game file's `scale.by` and (Workflow #522 S1) `factor`, which
+/// only an instance writes.
+pub const SCALE_BY_TOKENS: &[&str] = &["height", "width", "factor"];
 /// The words of [`SCALE_AREA`] and [`ANCHOR_AREA`], the game file's `scale.area` and
 /// `anchor_area`.
 pub const AREA_TOKENS: &[&str] = &["screen", "safe_area"];
+/// Workflow #522 S1: the range of [`SCALE_FACTOR_MILLI`], 1 to 8 in thousandths (the owner's 1 to 8
+/// times).
+pub const SCALE_FACTOR_MILLI_RANGE: KeyRange = KeyRange::Integer {
+    min: 1000,
+    max: 8000,
+};
 
 /// The `display_layout` member of an `instances[]` entry: the mapping side of a game's display
 /// declaration, every member optional to the file and none unknown.
@@ -66,16 +89,22 @@ pub struct InstanceDisplayLayoutScaleFile {
     by: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     area: Option<Value>,
+    /// Workflow #522 S1: the factor of a rule by `factor`, in thousandths.
+    // Interface anchor `actingd-config` revision 49: a Runtime before #522 S1 refuses a `scale`
+    // that names it (the member denies unknown members), and its word `factor` of `by`
+    // (`out_of_range`); an entry that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factor_milli: Option<Value>,
 }
 
-/// One of the three per-instance rows: no default (an instance that names none has no rule),
-/// settable, read when the host prepares a run for the instance.
-const fn row(member: &'static str, tokens: &'static [&'static str]) -> KeyRow {
+/// One of the per-instance rows: no default (an instance that names none has no rule), settable,
+/// read when the host prepares a run for the instance.
+const fn row(member: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
     KeyRow {
         name: KeyName::PerInstance(member),
         file_path: FilePath::InstanceMember,
-        value_type: ValueType::String,
-        range: KeyRange::Tokens(tokens),
+        value_type,
+        range,
         default: DefaultSource::None,
         settable: Settable::Yes,
         reader: "#392 DA-2b-B",
@@ -83,31 +112,80 @@ const fn row(member: &'static str, tokens: &'static [&'static str]) -> KeyRow {
     }
 }
 
-/// The three rows, which `instance.rs` lists among its own.
-pub(crate) const INSTANCE_ROWS: [KeyRow; 3] = [
-    row(SCALE_BY, SCALE_BY_TOKENS),
-    row(SCALE_AREA, AREA_TOKENS),
-    row(ANCHOR_AREA, AREA_TOKENS),
+/// The four rows, which `instance.rs` lists among its own: the three of Workflow #392 DA-2b-B and
+/// (Workflow #522 S1) the factor's.
+pub(crate) const INSTANCE_ROWS: [KeyRow; 4] = [
+    row(
+        SCALE_BY,
+        ValueType::String,
+        KeyRange::Tokens(SCALE_BY_TOKENS),
+    ),
+    row(SCALE_AREA, ValueType::String, KeyRange::Tokens(AREA_TOKENS)),
+    row(
+        ANCHOR_AREA,
+        ValueType::String,
+        KeyRange::Tokens(AREA_TOKENS),
+    ),
+    KeyRow {
+        reader: "#522 S1",
+        since: "0.12.165",
+        ..row(
+            SCALE_FACTOR_MILLI,
+            ValueType::Integer,
+            SCALE_FACTOR_MILLI_RANGE,
+        )
+    },
 ];
 
 /// An instance's display layout rule in effect: the game file's `scale.by`, `scale.area` and
-/// `anchor_area`.
+/// `anchor_area`, or (Workflow #522 S1) a rule by `factor` with its factor and no scale area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceDisplayRule {
     pub scale_by: DisplayScaleBy,
-    pub scale_area: DisplayArea,
+    /// The area the factor is measured on: `Some` under `height` and `width`, `None` under
+    /// `factor`.
+    pub scale_area: Option<DisplayArea>,
     pub anchor_area: DisplayArea,
+    /// Workflow #522 S1: the factor in thousandths, 1000 to 8000: `Some` under `factor`, `None`
+    /// under `height` and `width`.
+    pub factor_milli: Option<u32>,
+}
+
+impl InstanceDisplayRule {
+    /// The declaration a run of `game` maps under by this rule (Workflow #392 DA-2b-B): its `scale`
+    /// and `anchor_area` as the configuration gives them, the game the run's, and no nearest
+    /// correction (`radius_px` 0), which no map reads. Workflow #522 S1: a rule by `factor` carries
+    /// its factor (`DisplayLayoutScale::factor_milli`) and the screen as its scale area, which
+    /// nothing reads under `factor`.
+    pub fn layout(&self, game: &str) -> StandardPackDisplayLayout {
+        StandardPackDisplayLayout {
+            schema_version: StandardPackDisplayLayoutVersion::V1,
+            game: game.to_owned(),
+            scale: DisplayLayoutScale {
+                by: self.scale_by,
+                area: self.scale_area.unwrap_or(DisplayArea::Screen),
+                factor_milli: self.factor_milli,
+            },
+            anchor_area: self.anchor_area,
+            correction: DisplayLayoutCorrection { radius_px: 0 },
+        }
+    }
 }
 
 /// The rule in effect for the instance whose registry id is `instance_id`: `None` when it names
-/// none of the three keys; otherwise all three, each one of its words. One or two of them alone
-/// is `config_value_invalid` (`section_check`) for the first key that is missing, a word outside
-/// a key's list `out_of_range` and another type `wrong_type` for that key.
+/// none of the keys; otherwise the keys its `scale.by` needs, each one of its words. One or two of
+/// the three of a rule by `height` or `width` alone is `config_value_invalid` (`section_check`) for
+/// the first key that is missing, a word outside a key's list `out_of_range` and another type
+/// `wrong_type` for that key. Workflow #522 S1: a rule by `height` or `width` that names the factor
+/// is `section_check` for the factor's key; one by `factor` is `section_check` for `scale.area`
+/// when it names it, else for the first of `anchor_area` and the factor's key it is missing; a
+/// factor outside 1000 to 8000 is `out_of_range`.
 pub(crate) fn instance_rule(
     value: &dyn Fn(&str) -> Option<FactScalar>,
     instance_id: &str,
 ) -> Result<Option<InstanceDisplayRule>, ConfigFailure> {
     let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA].map(|member| instance_key(instance_id, member));
+    let factor_key = instance_key(instance_id, SCALE_FACTOR_MILLI);
     let words = keys
         .iter()
         .map(|key| match value(key) {
@@ -119,31 +197,72 @@ pub(crate) fn instance_rule(
             )),
         })
         .collect::<Result<Vec<_>, ConfigFailure>>()?;
-    if words.iter().all(Option::is_none) {
+    let factor_invalid = |problem| {
+        ConfigFailure::invalid_value(factor_key.clone(), problem)
+            .with_range(SCALE_FACTOR_MILLI_RANGE)
+    };
+    let factor = match value(&factor_key) {
+        None => None,
+        Some(FactScalar::Integer(number)) => Some(number),
+        Some(_) => return Err(factor_invalid(ConfigValueProblem::WrongType)),
+    };
+    if words.iter().all(Option::is_none) && factor.is_none() {
         return Ok(None);
     }
-    if let Some(missing) = keys.iter().zip(&words).find(|(_, word)| word.is_none()) {
-        return Err(ConfigFailure::invalid_value(
-            missing.0.clone(),
-            ConfigValueProblem::SectionCheck,
-        ));
-    }
+    let section_check =
+        |key: &String| ConfigFailure::invalid_value(key.clone(), ConfigValueProblem::SectionCheck);
     let out_of_range =
         |key: &String| ConfigFailure::invalid_value(key.clone(), ConfigValueProblem::OutOfRange);
     let word = |at: usize| words[at].as_deref().unwrap_or_default();
-    let scale_by = match word(0) {
-        "height" => DisplayScaleBy::Height,
-        "width" => DisplayScaleBy::Width,
-        _ => return Err(out_of_range(&keys[0])),
-    };
     let area = |at: usize| match word(at) {
         "screen" => Ok(DisplayArea::Screen),
         "safe_area" => Ok(DisplayArea::SafeArea),
         _ => Err(out_of_range(&keys[at])),
     };
+    if words[0].is_none() {
+        return Err(section_check(&keys[0]));
+    }
+    if word(0) == "factor" {
+        if words[1].is_some() {
+            return Err(section_check(&keys[1]));
+        }
+        if words[2].is_none() {
+            return Err(section_check(&keys[2]));
+        }
+        let Some(factor) = factor else {
+            return Err(section_check(&factor_key));
+        };
+        let anchor_area = area(2)?;
+        let within = match SCALE_FACTOR_MILLI_RANGE {
+            KeyRange::Integer { min, max } => (min..=max).contains(&factor),
+            KeyRange::Any | KeyRange::Tokens(_) => true,
+        };
+        let factor = u32::try_from(factor)
+            .ok()
+            .filter(|_| within)
+            .ok_or_else(|| factor_invalid(ConfigValueProblem::OutOfRange))?;
+        return Ok(Some(InstanceDisplayRule {
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area,
+            factor_milli: Some(factor),
+        }));
+    }
+    if let Some(missing) = keys.iter().zip(&words).find(|(_, word)| word.is_none()) {
+        return Err(section_check(missing.0));
+    }
+    if factor.is_some() {
+        return Err(section_check(&factor_key));
+    }
+    let scale_by = match word(0) {
+        "height" => DisplayScaleBy::Height,
+        "width" => DisplayScaleBy::Width,
+        _ => return Err(out_of_range(&keys[0])),
+    };
     Ok(Some(InstanceDisplayRule {
         scale_by,
-        scale_area: area(1)?,
+        scale_area: Some(area(1)?),
         anchor_area: area(2)?,
+        factor_milli: None,
     }))
 }

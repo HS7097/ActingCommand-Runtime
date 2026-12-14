@@ -29,9 +29,7 @@ use crate::codes::LabCode;
 use crate::recording::model::{LabRecording, RecordSize};
 use actingcommand_contract::outcome::{Detail, Outcome, VocabularyToken};
 use actingcommand_contract::{
-    CaptureExtent, DisplayLayoutCorrection, DisplayLayoutScale, DisplayMapKind, LabError,
-    LabErrorClass, LabResult, STANDARD_PACK_BASE_SIZE, StandardPackDisplayLayout,
-    StandardPackDisplayLayoutVersion,
+    CaptureExtent, DisplayMapKind, LabError, LabErrorClass, LabResult, STANDARD_PACK_BASE_SIZE,
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_display_adapter::{
@@ -109,16 +107,8 @@ pub fn client_frame_under_rule(
     frame: (u32, u32),
     rule: &InstanceDisplayRule,
 ) -> Result<(), Outcome> {
-    let layout = StandardPackDisplayLayout {
-        schema_version: StandardPackDisplayLayoutVersion::V1,
-        game: String::new(),
-        scale: DisplayLayoutScale {
-            by: rule.scale_by,
-            area: rule.scale_area,
-        },
-        anchor_area: rule.anchor_area,
-        correction: DisplayLayoutCorrection { radius_px: 0 },
-    };
+    // Workflow #522 S1: a rule by `factor` carries its factor (`InstanceDisplayRule::layout`).
+    let layout = rule.layout("");
     let map = lab_display_map_under(base, frame, Some(&layout), None)
         .map_err(|refusal| refusal.outcome())?;
     if map.kind() != DisplayMapKind::Translate {
