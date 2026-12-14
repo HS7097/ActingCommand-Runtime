@@ -2437,6 +2437,23 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         self.inner.key_input_support(key)
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): no layer holds an external
+    /// step (fix round 1: such a package is refused as a layer before it runs); were one to reach
+    /// here, it would run on the run's instance, the run's configuration answering for its runner.
+    fn external_runner_support(
+        &mut self,
+        runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, Self::Error> {
+        self.inner.external_runner_support(runner)
+    }
+
+    fn run_external(
+        &mut self,
+        request: &actingcommand_execution_kernel::ExternalStepRequest,
+    ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, Self::Error> {
+        self.inner.run_external(request)
+    }
+
     fn update_run_progress(&mut self, executed_steps: u32) {
         self.inner.update_run_progress(executed_steps);
     }
@@ -5924,6 +5941,17 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.within_run(|run| run.key_support(key))
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this
+    /// machine's configuration names the runner (`RuntimeContainedTask::external_runner_known`).
+    /// The step itself is not overridden: this build lends no instance to a runner, so it runs no
+    /// external step (`run_external` answers `Unsupported`, the trait's default).
+    fn external_runner_support(
+        &mut self,
+        runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, Self::Error> {
+        self.within_run(|run| run.external_runner_known(runner))
+    }
+
     fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
         self.within_run(|run| run.record_trace(trace))
     }
@@ -6753,6 +6781,20 @@ impl RuntimeContainedTask<'_> {
         })
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this machine's
+    /// configuration names the external runner `runner`. This build reads no external runners from
+    /// its configuration (the configuration's runners are another slice's), so this machine has
+    /// none and every runner is unknown: a package with an external step is refused before its
+    /// first frame (`external_runner_unknown`). This is the one place the configuration's runners
+    /// are to be read.
+    fn external_runner_known(
+        &mut self,
+        _runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, RequestFailure> {
+        self.ensure_active()?;
+        Ok(actingcommand_execution_kernel::ExternalRunnerSupport::Unknown)
+    }
+
     fn record_trace(&mut self, mut trace: ContainedTaskTrace) -> Result<(), RequestFailure> {
         self.kernel_clock_read()?;
         // Workflow #308: the interpreter does not return a `run_ending` select record's failure
@@ -7278,6 +7320,9 @@ impl RuntimeContainedTask<'_> {
                             operation_label,
                             from_page,
                             phase,
+                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
+                            // start carries its runner's tag, and no step of this build is one.
+                            external: None,
                         },
                         AuditInput::new(),
                     ),
@@ -7427,6 +7472,10 @@ impl RuntimeContainedTask<'_> {
                         TaskSemanticFact::EffectCompleted {
                             step_index,
                             operation_label,
+                            // Ledger revision 14 (Workflow #501 L-1): only an external step's
+                            // effect carries its program's result, and no step of this build is
+                            // one.
+                            external_result: None,
                         },
                         AuditInput::new(),
                     ),
@@ -8248,6 +8297,7 @@ fn select_scheduling_disposition(
                 let TaskSemanticFact::EffectCompleted {
                     step_index,
                     operation_label,
+                    ..
                 } = payload.fact()
                 else {
                     return None;
@@ -12985,6 +13035,7 @@ impl HostShared {
                         failure_severe: false,
                         scheduling_disposition: None,
                         task_timing: None,
+                        external_result: None,
                     },
                     AuditInput::new(),
                 ),
@@ -14304,6 +14355,7 @@ impl HostShared {
                             failure_severe: draft.failure_severe,
                             scheduling_disposition,
                             task_timing: draft.task_timing,
+                            external_result: None,
                         },
                         AuditInput::new(),
                     ),

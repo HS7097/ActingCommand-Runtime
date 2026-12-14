@@ -628,6 +628,24 @@ pub(super) fn agent_wake_subsystem(
     Ok(subsystem("agent_wake", section.enabled, outcome))
 }
 
+/// Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"):
+/// `external_runners`, added only for a file that names the key, as the assembly's last row (right
+/// after `env_overrides`; a start's `recognition_packages` row comes after it). It is enabled
+/// when at least one of the section's `runners` passed the assembly's read of its files; each
+/// runner the assembly set aside is one `note` link `external_runner_unavailable` (the runner, the
+/// file by its place and its state, never a path) and never a refusal, as a program a channel of
+/// `agent_wake` names that is not there.
+pub(super) fn external_runners_subsystem(
+    runners: usize,
+    unavailable: &[Outcome],
+) -> ConfigSubsystem {
+    let outcome = unavailable.iter().cloned().fold(
+        Outcome::new(ActingdCode::ConfigSubsystemConfigured),
+        |outcome, warning| outcome.link(CauseRelation::Note, warning),
+    );
+    subsystem("external_runners", runners > unavailable.len(), outcome)
+}
+
 /// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`. Workflow #513
 /// A3 retired that row, so it goes right after `frame_retention`, the row before it, and keeps its
 /// place among the others.

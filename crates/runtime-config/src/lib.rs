@@ -38,7 +38,10 @@
 //!   priority actingd gives its own process at start); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
-//!   absent, with no default anywhere).
+//!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
+//!   external step may run, with the digests of their files, only from the configuration file;
+//!   the one section whose files this crate reads, read-only, [`ExternalRunners::unavailable`]
+//!   and [`ExternalRunners::recheck`]).
 //!
 //! - Workflow #429 R-4 (since 0.12.36): the settings' version ([`EffectiveConfig::version`]), the
 //!   token `ConfigureSettings.expected_version` compares, and the console's three tiers of the
@@ -85,6 +88,8 @@ pub mod emulator_control;
 pub mod emulator_host;
 pub mod execution;
 mod existing;
+// Workflow #501 S2: `external_runners`, the programs an external step may run on this machine.
+pub mod external_runners;
 pub mod frame_retention;
 // Workflow #407 PF-1: `artifact_store.*`, how many bytes of a stream one capacity decision covers.
 pub mod artifact_store;
@@ -143,6 +148,10 @@ pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
     InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
+};
+pub use external_runners::{
+    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerFile,
+    RunnerProbe, RunnerRefusal, VerifiedRunner,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
@@ -279,6 +288,10 @@ mod gate_392_da_v;
 // Workflow #392 RM-1: the switch of the second comparison on a resampled frame, on by default.
 #[cfg(test)]
 mod gate_392_rm1;
+
+// Workflow #522 S1: an instance's rule that gives its factor, `display_layout.scale.factor_milli`.
+#[cfg(test)]
+mod gate_522_s1;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]

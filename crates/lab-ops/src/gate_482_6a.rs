@@ -123,6 +123,7 @@ pub(crate) fn ended_run() -> ContainedRunStatus {
         origin: RunOrigin::Lab,
         package_label: Some("neutral.test.trial".to_owned()),
         recovery_package_labels: Vec::new(),
+        external: Vec::new(),
         state: ContainedRunState::Succeeded,
         terminal: None,
         lease: None,
@@ -132,6 +133,7 @@ pub(crate) fn ended_run() -> ContainedRunStatus {
             admitted_sequence: Some(2),
             restarted_after_admission: false,
         },
+        external_probes: Vec::new(),
     }
 }
 

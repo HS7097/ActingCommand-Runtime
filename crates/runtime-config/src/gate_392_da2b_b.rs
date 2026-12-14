@@ -85,8 +85,9 @@ fn assert_refused(refused: &ConfigFailure, key: &str, problem: ConfigValueProble
 fn by_height_on_the_screen() -> InstanceDisplayRule {
     InstanceDisplayRule {
         scale_by: DisplayScaleBy::Height,
-        scale_area: DisplayArea::Screen,
+        scale_area: Some(DisplayArea::Screen),
         anchor_area: DisplayArea::Screen,
+        factor_milli: None,
     }
 }
 
@@ -162,8 +163,9 @@ fn da2b_b_the_rule_is_per_instance_none_by_default_settable_and_whole() {
         other.display_layout_rule(INSTANCE_A),
         Ok(Some(InstanceDisplayRule {
             scale_by: DisplayScaleBy::Width,
-            scale_area: DisplayArea::SafeArea,
+            scale_area: Some(DisplayArea::SafeArea),
             anchor_area: DisplayArea::SafeArea,
+            factor_milli: None,
         }))
     );
 

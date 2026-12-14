@@ -13,6 +13,7 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -500,7 +501,9 @@ fn da3_t14_a_cropped_frame_adds_its_offset_back_for_display_coordinates() {
 /// the base's sizes. Workflow #392 DA-2b-B: the capture side admits a translation of an uncropped,
 /// upright frame whose anchor area holds the base, and the input side sends under it (2340x1080 by
 /// height, its anchor area 1560x720); a translation whose anchor area is narrower than the base
-/// (1440x1080 by height, 960x720) is still refused on both sides.
+/// (1440x1080 by height, 960x720) was still refused on both sides. Workflow #522 S1 (the
+/// coordinator's ruling of 12-14, item 3): both sides admit it, so the input side sends under it;
+/// a cropped and a turned frame are refused as before.
 #[test]
 fn da3_the_input_side_refuses_every_map_the_capture_side_refuses() {
     for (base, observation, rule) in [
@@ -508,6 +511,7 @@ fn da3_the_input_side_refuses_every_map_the_capture_side_refuses() {
         ((1280, 720), plain(1920, 1080), None),
         ((1280, 720), plain(2560, 1440), None),
         ((1280, 720), plain(2340, 1080), Some(BY_HEIGHT)),
+        ((1280, 720), plain(1440, 1080), Some(BY_HEIGHT)),
     ] {
         assert_eq!(
             map(base, observation, rule).admit_input(&tap(1, 0)),
@@ -516,13 +520,6 @@ fn da3_the_input_side_refuses_every_map_the_capture_side_refuses() {
         );
     }
     for (base, observation, rule, problem, frame) in [
-        (
-            (1280, 720),
-            plain(1440, 1080),
-            Some(BY_HEIGHT),
-            DisplayProblem::TranslationUnsupported,
-            (1440, 1080),
-        ),
         (
             (1080, 2340),
             cropped(),

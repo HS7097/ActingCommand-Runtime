@@ -116,6 +116,7 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 /// What the layout probe reads: the input the offline `recognize` reads (its scene a saved frame,

@@ -362,7 +362,7 @@ fn da2a_t9_a_frame_that_changes_its_size_rebuilds_the_map_and_the_run_goes_on() 
             base_width: 720,
             base_height: 1280,
             scale_by: DisplayScaleBy::Width,
-            scale_area: DisplayArea::Screen,
+            scale_area: Some(DisplayArea::Screen),
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: true,

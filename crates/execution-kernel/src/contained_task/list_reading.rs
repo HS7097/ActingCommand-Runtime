@@ -581,7 +581,8 @@ impl TaskOperation {
     /// takes (`contracts/resource-readings.md`, "Members of a `read_list` step"): another effect,
     /// a retry, a recovery, a trusted coordinate, a confirmation after its moves, a cap of its
     /// own, or a `linear_steps` member. Another effect is named `read_list`, the member the
-    /// declaration gate refuses beside it. Workflow #428 S168-LK: a `key` is another effect.
+    /// declaration gate refuses beside it. Workflow #428 S168-LK: a `key` is another effect, and
+    /// (Workflow #501 S3) so is an `external`.
     fn refused_read_list_member(&self) -> Option<&'static str> {
         [
             (
@@ -590,7 +591,8 @@ impl TaskOperation {
                     || self.application.is_some()
                     || self.select.is_some()
                     || self.wait.is_some()
-                    || self.key.is_some(),
+                    || self.key.is_some()
+                    || self.external.is_some(),
             ),
             ("max_attempts", self.max_attempts.is_some()),
             ("retry_interval_ms", self.retry_interval_ms.is_some()),

@@ -126,6 +126,11 @@ before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
+Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
+`external_runners` (object, default `none`, not settable: read once at assembly; "External
+runners" below), reported in `config.parameters.top_level` only for a file that names it; the
+members of a runner, its optional `probe` among them, are no rows of their own, and the defaults
+of those it may leave out are the section's, not the defaults file's.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
 `touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
 `capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
@@ -2557,8 +2562,9 @@ writes it:
 {"instance_id": "...", "display_layout": {"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"}}
 ```
 
-- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`), per instance
-  only: `instance.<instance id>.display_layout.scale.by` (`height` or `width`),
+- **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`; a fourth, the
+  factor's, below), per instance only: `instance.<instance id>.display_layout.scale.by` (`height`
+  or `width`; `factor` below),
   `instance.<instance id>.display_layout.scale.area` and
   `instance.<instance id>.display_layout.anchor_area` (`screen` or `safe_area`). No default row
   and no section key: an instance whose entry names none and that no instruction sets has no rule,
@@ -2585,6 +2591,29 @@ writes it:
   needs a member the `ledger` interface does not have; the configuration in effect says it).
 - **Older Runtimes** refuse a file that names it (the entry denies unknown members): remove the
   member before going back below 0.12.123.
+- **A factor given** (Workflow #522 S1, `actingd-config` revision 49; the coordinator's ruling of
+  12-14, item 2). A rule may give its factor instead of measuring it: `scale.by` `factor` and a
+  fourth key, `instance.<instance id>.display_layout.scale.factor_milli`, the factor in
+  thousandths, an integer of 1000 to 8000 (1 to 8; 1735 is 347/200). It belongs to the instance
+  alone, since a factor goes with its display's size; a game root's `display-layout.json` that
+  writes `factor` is `display_layout_invalid` at `/scale/by`.
+
+  ```json
+  {"instance_id": "...", "display_layout": {"scale": {"by": "factor", "factor_milli": 1735}, "anchor_area": "screen"}}
+  ```
+
+  Under `factor` the factor and `anchor_area` are required and `scale.area` is refused (nothing is
+  measured, and no key is kept that nothing reads); under `height` and `width` `scale.area` and
+  `anchor_area` are required and the factor is refused. Each is `config_value_invalid`
+  (`section_check`) for the first key, in the order `scale.by`, `scale.area`, `anchor_area`,
+  `scale.factor_milli`, that is missing or not allowed; a factor outside its range is
+  `out_of_range`, another type `wrong_type`. The factor's row is settable, has no default row and
+  no section key, console tier `hidden`, as the other three; an instruction sets or clears the keys
+  in one request, and it takes effect at the instance's next run. The map takes the factor as it
+  is ([display-adapter.md](display-adapter.md), section 2.3), and the run's records name `factor`,
+  the factor as their `scale_num / scale_den` and no `scale_area` (`ledger` revision 14). A Runtime
+  before #522 S1 refuses a file that writes the word or the member: take such a rule out of the
+  instance (or write it by `height` or `width`) before going back.
 
 ## Template variants (Workflow #392 DA-V, since 0.12.138)
 
@@ -2689,11 +2718,101 @@ the coordinator's rulings of 12-06).
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
   member before going back below 0.12.141.
 
+## External runners (Workflow #501 S2, since 0.12.165)
+
+`external_runners`, a top-level member of the configuration file (`actingd-config` revision 49,
+[component-interfaces.md](component-interfaces.md); the coordinator's rulings of 12-14): the
+programs an external step of a package may run on this machine, each by an identifier, with its
+executable and every file it reads as code or configuration and, optionally, the SHA-256 of each.
+A package names only the identifier; the paths and the digests are this machine's. Nothing reads
+the section yet but a start and check-config (later slices run the programs).
+
+```json
+{"external_runners": {"<runner id>": {
+  "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
+  "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
+  "args": ["<fixed leading argument>"], "max_ms": 600000, "device_access": "lent",
+  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
+```
+
+- **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
+  defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
+  renders the row `{}`), console tier `hidden`. **Not settable**, as
+  `store_foreground.allowed_application_ids` and for the same reason: only a person widens the
+  list, in the configuration file, and the Runtime takes it, and checks its files, at its next
+  start; no instruction can add a program. An instruction that names the key is refused
+  `config_key_not_settable` whether or not the file names the section (a key with no default
+  counts once its section, here the top level, is in the configuration).
+- **What is recorded.** The section's content goes, as written, into the start's record of its
+  parameters (`config.parameters.top_level`, the row's value) and into `check-config`'s report
+  (`config_manifest`): every path, digest and argument of every runner. Put no secret (a password,
+  a token, a key) in `args` or anywhere else in the section.
+- **A runner.** Its identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`. `program` and each
+  `files[].path` are absolute; each `sha256` may be left out (the owner's direction of 12-14: a
+  digest never holds up an update of a program or of what it reads; such a file is only checked
+  to be there) and, when written, is 64 lowercase hexadecimal digits; `files` (what the
+  program reads as code or configuration: a script, a library, a profile) and `args` (put, as
+  written, before the arguments the package gives) may be left out or empty; `max_ms`, the
+  longest one run may take on this machine, is 1 to 1800000; `device_access` is required and takes
+  `lent` only (the Runtime lends the instance's device for the run and the program connects to
+  it); a later revision adds another word. No member names a working directory: the Runtime fixes
+  it below the state root, one per runner.
+- **The probe.** `probe`, optional, says what the host keeps of what the program reports during
+  one external step and the most one step keeps; each of its three members is optional and takes
+  its default when left out, and a runner without `probe` takes all three: `level` `off`
+  (nothing), `events` (its events) or `frames` (its events and its images), by default `events`;
+  `max_events`, the most events one step keeps, 1 to 1000000, by default 10000; `max_bytes`, the
+  most bytes one step keeps, events and images together, 1048576 to 8589934592, by default
+  1073741824. Like the rest of the section it is not settable.
+- **Refusals**, at a start and in check-config, each `config_value_invalid` naming
+  `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
+  `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
+  `required_missing`; a member a runner, a file or a `probe` does not take (`work_dir` among them)
+  `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
+  `sha256_invalid`; `max_ms`, `probe.max_events` or `probe.max_bytes` out of its range
+  `out_of_range` (with `range_min`, `range_max`); a `device_access` other than `lent`
+  `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+  `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
+  `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
+  program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
+  itself the mistake, and a section of another JSON type name no runner.
+- **The files.** A start and check-config then look at each runner's program and files, in
+  identifier order: what is at the place first, then the file opened for reading (on Windows
+  sharing it for reading only) and the SHA-256 of each that has one written compared with it. A
+  place where no file is, or where a folder or anything else that is no regular file is, is
+  `missing`; a file that cannot be read `unreadable` (the operating system's failure its
+  `caused_by`); another digest than the one written `sha256_mismatch`. None of them refuses the
+  configuration (fix round 2 of the review: a program or a file updated, moved or deleted never
+  keeps the Runtime from starting). The runner is set aside as unavailable, every other runner
+  stays as it was, and the start goes on: one `external_runner_unavailable` (warning) per such
+  runner, for its first file that does not pass, with `external_runner` the runner,
+  `external_runner_file` the file by its place (never its path) and `state`; the start writes it
+  as a warning daemon line, and `check-config` passes with it as a `note`. A file that names the
+  member, even `{}`, has the subsystem row `external_runners` in `config.subsystems`, right after
+  `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
+  `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
+  that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
+  start found; nothing reads it to hold a run back.
+- **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
+  one runner's files again, the same way, before each start of its program; it is the check that
+  keeps a program from running, whatever the start found. On a match it hands back the program,
+  `args`, `max_ms`, `device_access`, the `probe` in effect (each of its three members, written or
+  at its default) and whether the program's digest was compared this time
+  (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
+  run) with every file still open, so that none can be written, renamed or deleted until the
+  caller lets them go once the program has started. A runner the section does not have is
+  `external_runner_unknown`; a file that does not pass is `external_runner_hash_mismatch` with the
+  values above (`external_runner`, `external_runner_file`, `state`). Either way no program starts
+  and no device is touched. A runner set aside at the start whose files are back as written
+  passes its recheck without a restart.
+- **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
+  it before going back below 0.12.165.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |
 |---|---|---|
-| `config.subsystems` | unchanged; Workflow #384 D2-S2 adds the row `recognition_packages` when the configuration binds a recognition package: enabled when the start kept one, with one `note` link of `fact_reader_binding_ignored` per binding it runs without; SCH-M CF-1 adds the always-on row `condition_edges` (the catalog edge members, [actingd-check-config.md](actingd-check-config.md)); SCH-M CF-2 adds the always-on row `resource_reading_time` (completion-time readings, [actingd-check-config.md](actingd-check-config.md)); #386 CF-4 adds the always-on row `fact_reference` (a `fact` predicate that compares with another fact plus an offset, [actingd-check-config.md](actingd-check-config.md)); #386 CF-5 adds the always-on row `pool_fact_reference` (a pool's capacity and a `resource_projection`'s value read from a fact, [actingd-check-config.md](actingd-check-config.md)); SS-2h adds the always-on row `pool_lines` (a pool's stop line and hard line, and the capped spending order, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1a adds the always-on row `benefit_fixed_value` (a task's fixed value, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1c adds the always-on row `pool_trigger_line` (a pool's trigger line, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1f1 adds the always-on row `consumption_fact` (a `consumes` entry's `amount` read from a fact with a fallback, [actingd-check-config.md](actingd-check-config.md)); Workflow #437 ORD-1a adds the always-on row `queue_wait` (a task's `max_queue_wait_ms`, [actingd-check-config.md](actingd-check-config.md)); Workflow #411 P19 adds the always-on row `reset_exclusions` (a timeline event's `excludes_fact_prefixes`, and a reset keeps a task's own last result, [actingd-check-config.md](actingd-check-config.md)); SCH-M ED-2 adds the always-on row `expected_runtime` (the run-duration samples and E, [actingd-check-config.md](actingd-check-config.md)); SS-5 adds the always-on row `fact_unknown_probe` (a `fact` predicate's `on_unknown: probe`, [actingd-check-config.md](actingd-check-config.md)) | at start |
+| `config.subsystems` | unchanged; Workflow #384 D2-S2 adds the row `recognition_packages` when the configuration binds a recognition package: enabled when the start kept one, with one `note` link of `fact_reader_binding_ignored` per binding it runs without; SCH-M CF-1 adds the always-on row `condition_edges` (the catalog edge members, [actingd-check-config.md](actingd-check-config.md)); SCH-M CF-2 adds the always-on row `resource_reading_time` (completion-time readings, [actingd-check-config.md](actingd-check-config.md)); #386 CF-4 adds the always-on row `fact_reference` (a `fact` predicate that compares with another fact plus an offset, [actingd-check-config.md](actingd-check-config.md)); #386 CF-5 adds the always-on row `pool_fact_reference` (a pool's capacity and a `resource_projection`'s value read from a fact, [actingd-check-config.md](actingd-check-config.md)); SS-2h adds the always-on row `pool_lines` (a pool's stop line and hard line, and the capped spending order, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1a adds the always-on row `benefit_fixed_value` (a task's fixed value, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1c adds the always-on row `pool_trigger_line` (a pool's trigger line, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1f1 adds the always-on row `consumption_fact` (a `consumes` entry's `amount` read from a fact with a fallback, [actingd-check-config.md](actingd-check-config.md)); Workflow #437 ORD-1a adds the always-on row `queue_wait` (a task's `max_queue_wait_ms`, [actingd-check-config.md](actingd-check-config.md)); Workflow #411 P19 adds the always-on row `reset_exclusions` (a timeline event's `excludes_fact_prefixes`, and a reset keeps a task's own last result, [actingd-check-config.md](actingd-check-config.md)); SCH-M ED-2 adds the always-on row `expected_runtime` (the run-duration samples and E, [actingd-check-config.md](actingd-check-config.md)); SS-5 adds the always-on row `fact_unknown_probe` (a `fact` predicate's `on_unknown: probe`, [actingd-check-config.md](actingd-check-config.md)); Workflow #501 S2 fix round 2 adds the row `external_runners` when the file names the member: enabled when at least one runner passed the start's look at its files, with one `note` link of `external_runner_unavailable` per runner set aside ("External runners" above) | at start |
 | `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start; Workflow #513 B1-1b: also at each applied change of one instance, the applied file's (a Runtime started from an installation's selection applies none, so an applied change records no `config_generation`) |
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
@@ -2978,8 +3097,13 @@ Owner `runtime-config`: `config_key_unknown`, `config_key_not_settable`, `config
 `recovery_ladder_config_invalid` and `recovery_ladder_code_unclassified` (D1c emits them),
 `blackout_config_invalid` (registered by SR-0; host blackout entries are parsed in this crate,
 so the code moved here; SR-1 emits it at start and in `check-config`), `perf_config_invalid`
-(Workflow #385 P-c; domain `perf_`) and `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
-`agent_`). Owner `runtime-host`:
+(Workflow #385 P-c; domain `perf_`), `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
+`agent_`), and (fix round 2, a warning) `external_runner_unavailable` (Workflow #501 S2, since
+0.12.165; domain `external_runner_`, shared with the contract; values `external_runner`,
+`external_runner_file`, `state`). The recheck's `external_runner_unknown` and
+`external_runner_hash_mismatch` (same values) are the contract's shared codes, which a run's
+external step also emits ([linear-steps.md](linear-steps.md), "External steps"). Owner
+`runtime-host`:
 `host_config_overrides_fact_invalid`, `host_config_overrides_persist_failed`,
 `host_config_overrides_fact_clock_overflow`, `host_config_value_type_invalid`, and (Workflow
 #429 R-4, reused, since 0.12.36) the shared `fact_observation_version_conflict` with `fact_key`
@@ -2991,4 +3115,8 @@ instruction) and (#402 HS-3) `nemu_app_index_missing` with `nemu_app_index_probl
 paired open's failure. Owner `contract`: `invalid_configure_settings`. Vocabulary `config_value_problem`
 (source `crates/runtime-config/src/codes.rs`); vocabulary `backend_switch_problem` (source
 `crates/runtime-host/src/codes.rs`).
-Every one is ladder class `none` (the Runtime's own configuration, decision-table row 7).
+Every one is ladder class `none` (the Runtime's own configuration, decision-table row 7), but
+`external_runner_unknown` and `external_runner_hash_mismatch`, `declaration_error` (row 3: a run
+of an external step meets them before it touches the device, the same on every run; no default
+trigger starts a ladder on them); `external_runner_unavailable`, which only a start and
+check-config give, is `none`.

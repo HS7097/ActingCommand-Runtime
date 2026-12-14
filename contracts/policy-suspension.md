@@ -230,7 +230,9 @@ The step is the operation label of the scope's last `StepStarted`, `entry` witho
 The failure's native detail (the text of its lifecycle failure record), reduced to its
 `key=value` fragments whose key is one of `operation`, `after_page`, `hit_error_page`,
 `transition`, `intermediate_seen`, `layer`, `package_id`, `required_page`, `return_home`,
-`reason`, `application`, in their order, joined by single spaces. A detail without `=` is kept
+`reason`, `application`, (Workflow #501 S3, since 0.12.165) `runner` and `exit_code` (an external
+step's, [linear-steps.md](linear-steps.md), "External steps"), in their order, joined by single
+spaces. A detail without `=` is kept
 whole; no detail is empty. `attempts` is not kept, nor are `awaited` and `skip_target_seen`.
 
 ## Which failures accumulate (R21, R25)
@@ -244,7 +246,9 @@ Only these failures can pause a task by repeating:
   graph counterpart of a linear intermediate page not seen (Workflow #390 EXEC-3, wave 14
   ruling 4). Workflow #463 U1: `contained_task_linear_unrecorded_screen` writes its identity as
   these do, though it pauses at its first occurrence ("A failure that pauses at its first
-  occurrence" below);
+  occurrence" below). Workflow #501 S3 (since 0.12.165): `external_run_exit_nonzero`, an
+  external step whose process exited with another code than 0, accumulates as these do, its
+  identity naming the runner and the code; every other end of an external step is rerun only;
 - the `prepare` scope with a `contained_task_prerequisite_*` refusal: a reproducible
   configuration problem (a package the registry does not list, a package id that does not
   match, an incompatible package);

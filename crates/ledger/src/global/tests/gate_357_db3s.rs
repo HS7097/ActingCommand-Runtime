@@ -301,6 +301,7 @@ fn db3s_t16_a_multi_select_record_follows_its_tap_intents_and_reads_back() {
                 TaskSemanticFact::EffectCompleted {
                     step_index: STEP,
                     operation_label: OPERATION.to_owned(),
+                    external_result: None,
                 },
                 AuditInput::new(),
             )

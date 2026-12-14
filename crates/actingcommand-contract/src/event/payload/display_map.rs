@@ -19,11 +19,16 @@ pub enum DisplayMapKind {
 }
 
 /// The side of the layout area the scale factor is measured on (`scale.by`, model 392 §4.1).
+/// Workflow #522 S1: `factor`, a factor given and not measured, which only an instance's own rule
+/// writes (`instance.<id>.display_layout.scale.factor_milli`); a game root's `display-layout.json`
+/// that writes it is refused (`display_layout_invalid`). Interface anchor `ledger` revision 14 (a
+/// run's geometry record may name it) and `actingd-config` revision 49.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayScaleBy {
     Height,
     Width,
+    Factor,
 }
 
 /// The area a scale factor or the anchors are measured on (`scale.area`, `anchor_area`).
@@ -57,7 +62,12 @@ pub struct TaskGeometryDisplayMap {
     pub base_width: u32,
     pub base_height: u32,
     pub scale_by: DisplayScaleBy,
-    pub scale_area: DisplayArea,
+    /// The area the factor was measured on. Workflow #522 S1: none (the member left out) under
+    /// `scale_by` `factor`, whose factor, `scale_num / scale_den`, was given and not measured;
+    /// present under `height` and `width`, as before.
+    // Interface anchor `ledger` revision 14: a record of a rule by `factor` writes no member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_area: Option<DisplayArea>,
     pub anchor_area: DisplayArea,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insets_source: Option<DisplayInsetsSource>,
@@ -71,7 +81,8 @@ impl TaskGeometryDisplayMap {
     /// declaration; a map that measures on the safe area names its insets' source. Workflow #392
     /// DA-2a: a translation may keep the base size, since insets narrow its anchor area without
     /// changing its scale space (the display adapter's kinds, `contracts/display-adapter.md`
-    /// section 2.5).
+    /// section 2.5). Workflow #522 S1: a map of a rule by `factor` names no scale area, and a map
+    /// of a rule by `height` or `width` names one.
     pub(super) fn validate(&self) -> Result<(), SanitizationError> {
         let sized = [
             self.scale_num,
@@ -90,12 +101,14 @@ impl TaskGeometryDisplayMap {
             DisplayMapKind::Scale => self.scale_num > self.scale_den && base_sized,
             DisplayMapKind::Translate => self.declared,
         };
-        let safe_area =
-            self.scale_area == DisplayArea::SafeArea || self.anchor_area == DisplayArea::SafeArea;
+        let safe_area = self.scale_area == Some(DisplayArea::SafeArea)
+            || self.anchor_area == DisplayArea::SafeArea;
+        let measured = self.scale_by != DisplayScaleBy::Factor;
         if !sized
             || greatest_common_divisor(self.scale_num, self.scale_den) != 1
             || self.scale_num < self.scale_den
             || !kind_agrees
+            || measured != self.scale_area.is_some()
             || (safe_area && self.insets_source.is_none())
         {
             return Err(SanitizationError::new(

@@ -114,15 +114,17 @@ pub(super) fn device_host(
 
 /// Where a frame shows a page: the first two columns of a row, the page before the run's input
 /// and the one after it.
-type Paint = &'static [(usize, [u8; 3], [u8; 3])];
+pub(super) type Paint = &'static [(usize, [u8; 3], [u8; 3])];
 
 /// The frame's top two rows: `home` before the input, `terminal` after it.
 const TOP: Paint = &[(0, HOME, TERMINAL), (1, HOME, TERMINAL)];
 
 /// [`device_host`] on frames and a display of `size`, each frame painted by `paint` (Workflow #392
 /// DA-2b-B: test 2 shows the pages where a top inset moves the page's mark too; fix round 1: after
-/// the input it shows `terminal` only there, so that only the rebuilt map reads it).
-fn device_host_on(
+/// the input it shows `terminal` only there, so that only the rebuilt map reads it). Workflow #522
+/// S1: the coordinator's rulings of 12-05 (item 19) test a rotation whose insets leave the anchors
+/// below the base on it.
+pub(super) fn device_host_on(
     temp: &TempDir,
     root: &Path,
     (device, model): (Device, Option<&str>),
@@ -364,7 +366,7 @@ fn assert_changed_at_the_next_frame(run: &Run, state: &FakeState) {
         base_width: WIDTH,
         base_height: HEIGHT,
         scale_by: DisplayScaleBy::Width,
-        scale_area: DisplayArea::Screen,
+        scale_area: Some(DisplayArea::Screen),
         anchor_area: DisplayArea::SafeArea,
         insets_source: Some(DisplayInsetsSource::Declared),
         declared: true,
@@ -463,21 +465,18 @@ fn da4bd_t2_changing_the_model_setting_changes_the_map_at_the_next_frame() {
     assert_changed_at_the_next_frame(&switched, &state);
 }
 
-/// Workflow #392 DA-2b-B fix round 1 (review item 3): the most captures a run of test 2's package
-/// takes when it ends at the first frame after its input: its entry frame and that frame, with
-/// room for one more of each. A run that waited out its step window instead would capture many
-/// hundreds.
-const AT_ONCE_CAPTURES: usize = 4;
-
-/// Workflow #392 DA-2b-B fix round 1 (review item 3): test 2's file on the package's own 720x1280
-/// device. Its first frames, insets 0, are the identity, and the run's one input leaves; inside the
-/// first capture after it the file is rewritten to top 40, which leaves the anchors on the safe
-/// area 1240 high, less than the base: the frame gate refuses that frame at once,
-/// `display_map_unresolved` (`translation_unsupported`) at `display_map_build` with the frame's
-/// size, and the run ends with it after at most [`AT_ONCE_CAPTURES`] captures, never waiting out
-/// its window.
+/// Workflow #392 DA-2b-B fix round 1 (review item 3) had test 2's file on the package's own
+/// 720x1280 device refused at the first frame after the input: the file rewritten to top 40 leaves
+/// the anchors on the safe area 1240 high, less than the base, and the frame gate refused that
+/// frame (`translation_unsupported`). Workflow #522 S1 (the coordinator's ruling of 12-14, item 3;
+/// it replaces that refusal): the gate passes it. Its first frames, insets 0, are the identity
+/// (the records name no map), and the run's one input leaves on it; the first frame after the
+/// input, with top 40, is recorded `changed` with trigger `insets_changed`, its map the translation
+/// of a room of -40 down, the anchors on the safe area from row 40; on that map the run reads
+/// `terminal` where the anchors put the mark (rows 40 and 41, as test 2's device shows it) and
+/// completes.
 #[test]
-fn da2b_b_fix1_t2_an_inset_leaving_the_anchors_below_the_base_ends_the_run_at_once() {
+fn s1_an_inset_leaving_the_anchors_below_the_base_is_mapped_at_the_next_frame() {
     let temp = TempDir::new().expect("tempdir");
     let root = pack_root(&temp, &layout("screen", "safe_area"));
     let path = write_declaration(
@@ -488,25 +487,53 @@ fn da2b_b_fix1_t2_an_inset_leaving_the_anchors_below_the_base_ends_the_run_at_on
     let edited =
         serde_json::to_vec_pretty(&declaration(&[MODEL_A], (WIDTH, HEIGHT), [0, 40, 0, 0]))
             .expect("declaration JSON");
-    let (host, state, _) = device_host(
+    let (host, state, _) = device_host_on(
         &temp,
         &root,
-        Device::Handset,
-        Some(MODEL_A),
+        (Device::Handset, Some(MODEL_A)),
         Box::new(move || fs::write(&path, &edited).expect("edit the declaration")),
+        (WIDTH, HEIGHT),
+        TALL_ROWS,
     );
     let run = run(&host, &temp, "narrowed", &package_at(WIDTH, HEIGHT));
     host.close().expect("close runtime host");
-    refused(&run, "translation_unsupported");
+    assert_completed(&run, "narrowed");
     assert_eq!(
         state.input_count.load(Ordering::Acquire),
         1,
         "the run's one input, on the first map"
     );
-    let captures = state.capture_count.load(Ordering::Acquire);
-    assert!(
-        captures <= AT_ONCE_CAPTURES,
-        "{captures} captures: the run ends at the first frame after the change"
+    let geometry = run.geometry();
+    let [initial, changed, ..] = geometry.as_slice() else {
+        panic!("an initial and a changed record: {geometry:?}");
+    };
+    assert_eq!(initial.phase, TaskGeometryPhase::Initial);
+    assert_eq!(initial.conclusion, TaskGeometryConclusion::Pass);
+    assert_eq!(frame_insets(initial), Some(insets(0, 0, 0, 0)));
+    assert_eq!(initial.display_map, None);
+    assert_eq!(changed.phase, TaskGeometryPhase::Changed);
+    assert_eq!(
+        changed.trigger,
+        Some(TaskGeometryRecheckTrigger::InsetsChanged)
+    );
+    assert_eq!(changed.conclusion, TaskGeometryConclusion::Pass);
+    assert_eq!(frame_insets(changed), Some(insets(0, 40, 0, 0)));
+    assert_eq!(
+        changed.display_map,
+        Some(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 1,
+            scale_den: 1,
+            scale_width: WIDTH,
+            scale_height: HEIGHT,
+            base_width: WIDTH,
+            base_height: HEIGHT,
+            scale_by: DisplayScaleBy::Width,
+            scale_area: Some(DisplayArea::Screen),
+            anchor_area: DisplayArea::SafeArea,
+            insets_source: Some(DisplayInsetsSource::Declared),
+            declared: true,
+        })
     );
 }
 
