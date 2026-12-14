@@ -388,7 +388,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   kind `PoolView` with its result, which no client of 22 sends; every earlier request is
 ///   answered as before, so [12, 23]. HOLD-WAIT raises `max` to 24: the same word `quiet_or_lift`
 ///   asks no run to stop and `PauseScheduling.drain_timeout_ms` is taken up to 3 600 000; no word
-///   or member changes, so [12, 24].
+///   or member changes, so [12, 24]. FGBG-1 raises `max` to 25 and `min` to 18: the status member
+///   `emulator_host.pending_move`, answered on no connection bound to `ui`, and `emulator_host`
+///   answered on those connections too in revision 18's shape, which a reader of 17 or lower
+///   refuses and which the Runtime cannot withhold from one (it cannot tell a client's revision),
+///   so [18, 25].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -401,7 +405,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 14]),
     ("package", [3, 47]),
-    ("runtime-client", [12, 24]),
+    ("runtime-client", [18, 25]),
     ("runtime-outcomes", [1, 1]),
 ];
 

@@ -300,7 +300,7 @@ fn serve(mut stream: TcpStream, script: &Script) {
                 },
                 None,
             ),
-            RuntimeOperation::Status => (
+            RuntimeOperation::Status { .. } => (
                 RuntimeResult::Status {
                     status: RuntimeControlPlaneStatus::new(
                         script.owner_epoch,

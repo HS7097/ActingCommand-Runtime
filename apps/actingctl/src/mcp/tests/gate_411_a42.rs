@@ -950,7 +950,7 @@ fn serve(
                         .and_then(actingcommand_contract::DeclaredInitiator::initiator),
                 },
             ),
-            RuntimeOperation::Status => completed(
+            RuntimeOperation::Status { .. } => completed(
                 &request,
                 RuntimeResult::Status {
                     status: RuntimeControlPlaneStatus::new(owner_epoch, ledger.instances.clone())

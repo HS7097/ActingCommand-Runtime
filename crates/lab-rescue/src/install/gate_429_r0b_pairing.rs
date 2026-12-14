@@ -43,7 +43,10 @@
 // range. POOL-VIEW raises `max` to 23 and keeps the floor: [12, 23]; the first test, renamed for
 // the range it asserts, and the second's refused row, whose R* is that range. HOLD-WAIT raises
 // `max` to 24 and keeps the floor: [12, 24]; the first test, renamed for the range it asserts, and
-// the second's refused row, whose R* is that range.
+// the second's refused row, whose R* is that range. FGBG-1 raises `max` to 25 and the floor this
+// file is about to 18: the Runtime answers `emulator_host` on the console's connections too, which
+// a reader below 18 refuses, so [18, 25]; a console that reads 18 pairs, one whose `max` is below
+// 18 fails `ui_meets_next` alone (both tests renamed).
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -82,7 +85,7 @@ fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn r0b_the_build_declares_runtime_client_12_to_24() {
+fn r0b_the_build_declares_runtime_client_18_to_25() {
     // Workflow #432 AGT-1b (register §1.246) raises `max` to 5, #407 PERF-READ (§1.280) to 6,
     // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8, #463 V3 (§1.383) to 9, #437
     // G1 fix round 2 (§1.433) to 10, #463 S3-8 (§1.444) to 11, #480 PG-2c (§1.472) to 12,
@@ -90,24 +93,24 @@ fn r0b_the_build_declares_runtime_client_12_to_24() {
     // #455 RR4b-1 (§1.557) to 15, Workflow #455 RR4b-2 with #503 FACT-P (§1.562, §1.563) to 16,
     // Workflow #482 T to 17, Workflow #511 HOSTDESK-1 to 18, #479 PERSON fix round 1 to 19 and
     // Workflow #512 to 20, then Workflow #513 B1-1a to 21, Workflow #513 A3 with Workflow #392
-    // to 22, POOL-VIEW to 23 and HOLD-WAIT to 24; the floor this test is about stayed at 3 until
-    // #480 PG-2e (§1.485) raised it to 12.
-    assert_eq!(own_speaks().get("runtime-client"), Some(&[12, 24]));
+    // to 22, POOL-VIEW to 23, HOLD-WAIT to 24 and FGBG-1 to 25; the floor this test is about
+    // stayed at 3 until #480 PG-2e (§1.485) raised it to 12, and FGBG-1 raised it to 18.
+    assert_eq!(own_speaks().get("runtime-client"), Some(&[18, 25]));
 }
 
 #[test]
-fn r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused() {
-    // #480 PG-2e: a console that reads revision 12 pairs ([3, 12], the console pinned to v0.12.73
-    // or later, and [12, 12]); one whose `max` is below the floor ([3, 11], the console pinned to
-    // v0.12.71, and [2, 2], the one R-0b refused) fails `ui_meets_next`, the only failed edge.
-    for range in [[3, 12], [12, 12]] {
+fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() {
+    // FGBG-1: a console that reads revision 18 pairs ([12, 18], [12, 24], the build before this
+    // one, and [18, 25]); one whose `max` is below the floor ([12, 17], [3, 11] and [2, 2], the
+    // one R-0b refused) fails `ui_meets_next`, the only failed edge.
+    for range in [[12, 18], [12, 24], [18, 25]] {
         let edges = edges_with(range);
         assert!(
             failed(&edges).is_empty(),
             "a console at {range:?}: {edges:?}"
         );
     }
-    for range in [[3, 11], [2, 2]] {
+    for range in [[12, 17], [3, 11], [2, 2]] {
         let refused = edges_with(range);
         assert_eq!(
             failed(&refused),
@@ -115,7 +118,7 @@ fn r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused() 
             "a console at {range:?}: {refused:?}"
         );
     }
-    let refused = edges_with([3, 11]);
+    let refused = edges_with([12, 17]);
     let row = refused
         .iter()
         .find(|edge| edge.interface == "runtime-client" && edge.check == "ui_meets_next")
@@ -127,8 +130,8 @@ fn r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused() 
             "check": "ui_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "U*", "source": "manifest", "range": [3, 11]},
-                {"party": "R*", "source": "manifest", "range": [12, 24]},
+                {"party": "U*", "source": "manifest", "range": [12, 17]},
+                {"party": "R*", "source": "manifest", "range": [18, 25]},
             ],
         })
     );

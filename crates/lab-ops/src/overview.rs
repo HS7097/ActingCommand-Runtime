@@ -68,7 +68,9 @@
 //! program runs, the status member of the one Status read, which the Runtime read for that
 //! answer; absent where its provider has no emulator host to read, and MCP never cuts it.
 //! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
-//! passed through as the Runtime answers it.
+//! passed through as the Runtime answers it; FGBG-1 (`runtime-client` 25): and `pending_move?`,
+//! which the read asks (`Status.with_pending_move`) only of a Runtime whose manifest in the program
+//! root declares `runtime-client` 25 or later, as Workflow #392 asks `DisplayRuleView`.
 //!
 //! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
 //! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
@@ -346,7 +348,15 @@ pub fn read(
             return Ok(Overview { result, warnings });
         }
     };
-    let status = client.status().map_err(Failure::Runtime)?;
+    // FGBG-1: `emulator_host.pending_move` is asked only of a Runtime whose manifest declares it.
+    let status = if sections.contains(Section::EmulatorHost)
+        && asks_pending_move(place, sections.contains(Section::Install), &mut warnings)
+    {
+        client.status_with_pending_move()
+    } else {
+        client.status()
+    }
+    .map_err(Failure::Runtime)?;
     let selected_alias = match &request.instance {
         Some(selector) => Some(
             instance_selector::select(status.instances(), selector)
@@ -1376,6 +1386,60 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
         }
     }
     Value::Object(install)
+}
+
+/// FGBG-1: the `runtime-client` revision from which a Runtime answers `emulator_host.pending_move`
+/// to a `Status` that asks it (`with_pending_move`).
+const PENDING_MOVE_REVISION: u64 = 25;
+/// The schema of a component interface declaration (`contracts/component-interfaces.md`).
+const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
+
+/// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
+/// Runtime itself carries no revision a client could read): whether the Runtime of `place`
+/// answers `pending_move`, its program root's `runtime\BUILD-MANIFEST.json` declaring
+/// `runtime-client` [`PENDING_MOVE_REVISION`] or later under `interfaces`. Without a program root
+/// or that manifest, no: the status is read as before. A manifest that cannot be read is taken as
+/// one that declares less, and is said (`install_build_manifest_unreadable`) unless the install
+/// block of the same overview says it already (`said`).
+fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> bool {
+    let Some(manifest) = place
+        .root
+        .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
+        .filter(|manifest| manifest.is_file())
+    else {
+        return false;
+    };
+    let document = read_bounded(&manifest, MAX_MANIFEST_BYTES).and_then(|bytes| {
+        serde_json::from_slice::<Value>(&bytes).map_err(|error| {
+            Outcome::new(ContractCode::ForeignDataError)
+                .raw_source(RawSource::Json)
+                .raw_text(error.to_string())
+                .path(&manifest)
+        })
+    });
+    match document {
+        Ok(document) => {
+            let interfaces = document.get("interfaces");
+            interfaces
+                .and_then(|interfaces| interfaces.get("schema_version"))
+                .and_then(Value::as_str)
+                == Some(INTERFACES_SCHEMA)
+                && interfaces
+                    .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
+                    .and_then(Value::as_u64)
+                    .is_some_and(|max| max >= PENDING_MOVE_REVISION)
+        }
+        Err(cause) => {
+            if !said {
+                warnings.push(Warning::Outcome(
+                    Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                        .path(&manifest)
+                        .caused_by(cause),
+                ));
+            }
+            false
+        }
+    }
 }
 
 // Workflow #434 LAB-5D (register §1.287, "Slice LAB-5D"): the cut of an overview to its caller's

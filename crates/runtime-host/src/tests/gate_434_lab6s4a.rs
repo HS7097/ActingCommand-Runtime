@@ -215,7 +215,7 @@ fn lab6s4a_an_unknown_operation_tag_is_refused_undecoded_and_the_runtime_goes_on
         "the Runtime is stopping"
     );
     let mut client = TestClient::connect(&host);
-    let status = request(&client.ids, RuntimeOperation::Status);
+    let status = request(&client.ids, RuntimeOperation::status());
     assert_eq!(client.send(&status).state(), RuntimeReceiptState::Completed);
     drop(client);
     host.close().expect("close the Runtime");

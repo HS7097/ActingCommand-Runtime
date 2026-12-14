@@ -141,7 +141,7 @@ impl Bed {
     }
 
     fn status(&self, host: &RuntimeHost) -> Option<actingcommand_contract::AgentWakeStatus> {
-        let receipt = self.receipt(host, RuntimeOperation::Status);
+        let receipt = self.receipt(host, RuntimeOperation::status());
         let Some(RuntimeResult::Status { status }) = receipt.result() else {
             panic!("a status: {receipt:?}");
         };
@@ -696,7 +696,7 @@ fn a_delivery_failure_counts_nothing_toward_direction_one() {
     assert_eq!(said.len(), 1);
     assert!(!said[0].1, "no instance link");
     assert!(host.fatal_error().expect("health").is_none());
-    let status = bed.receipt(&host, RuntimeOperation::Status);
+    let status = bed.receipt(&host, RuntimeOperation::status());
     let Some(RuntimeResult::Status { status }) = status.result() else {
         panic!("a status");
     };

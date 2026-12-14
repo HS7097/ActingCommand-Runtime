@@ -279,7 +279,7 @@ pub(super) fn instance_status(
     host: &RuntimeHost,
     alias: &str,
 ) -> actingcommand_contract::RuntimeInstanceStatus {
-    let receipt = send(host, RuntimeOperation::Status, 168);
+    let receipt = send(host, RuntimeOperation::status(), 168);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
     };

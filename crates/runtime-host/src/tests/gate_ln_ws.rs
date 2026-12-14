@@ -259,7 +259,7 @@ fn ln_ws_t6_the_incident_reads_answer_while_an_append_commits_and_the_runtime_ru
     assert_eq!(approvals.len(), appends, "{approvals:?}");
     let status = host
         .process_request_for_test(
-            &runtime_request(&ids, RuntimeOperation::Status),
+            &runtime_request(&ids, RuntimeOperation::status()),
             ConnectionId::new(99).expect("connection"),
         )
         .expect("a status receipt");

@@ -1210,7 +1210,8 @@ does not name it keeps its revision, and the defaults file's value applies.
 
 Where the emulator host program belongs, and how a start decision reads where it runs
 ([emulator-control.md](emulator-control.md), "Where the emulator host runs"). Host-wide, no
-per-instance form; console tier `hidden`. `actingd-config` revision 38
+per-instance form; console tier `hidden`, but `next_start`, which is `daily` since FGBG-1 (the
+console shows it beside the status's `emulator_host`). `actingd-config` revision 38
 ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name
 it keeps its revision. Revision 39 (Workflow #511 HOSTDESK-3, since 0.12.115) adds the keys
 `placement_spacing_ms` and `placement_wait_ms`; a file that names neither keeps its revision.
@@ -1229,7 +1230,9 @@ HOSTDESK-3 a start decision that nothing holds places the host program on the se
 when it may ([emulator-control.md](emulator-control.md), "Where the emulator host runs", "The
 placement"), so a changed setting takes effect at the next such decision, and never by switching a
 running host program while an emulator runs. The Lab and MCP change it with `config set` /
-`ac_config_set`. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
+`ac_config_set`, and since FGBG-1 the console with a `ConfigureSettings` on `ui`; a change moves
+nothing at once, and the status's `emulator_host.pending_move` (asked with
+`Status.with_pending_move`) shows what a move waits for while the host program runs elsewhere. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
 for a value of another type) at start, in `check-config` and in `ConfigureSettings`.
 
 ## The `watchdog` section (#411 A66)
@@ -3018,6 +3021,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.scheduling.blackout` | daily | yes | the instance's own quiet times |
 | `instance.<instance id>.start_emulator` | daily | yes (Workflow #429 R-3, since 0.12.39; a discovery-bound instance only) | whether the Runtime starts and watches the instance's emulator automatically (the daemon start, the emulator watch's restart, IDLE-1's wake); `daily`, not `advanced`, which holds its eight |
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
+| `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |
 | `host.process_memory_priority` | advanced | no (applied before the ledger opens) | the file changes it at the next start |

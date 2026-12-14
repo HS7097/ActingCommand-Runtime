@@ -233,7 +233,7 @@ fn runtime_status_lists_configured_instances_and_live_scheduler_state() {
     .expect("runtime host");
     let mut owner = TestClient::connect(&host);
 
-    let initial_request = owner.request(RuntimeOperation::Status);
+    let initial_request = owner.request(RuntimeOperation::status());
     let initial = owner
         .send_result(&initial_request)
         .expect("initial status receipt");
@@ -295,7 +295,7 @@ fn runtime_status_lists_configured_instances_and_live_scheduler_state() {
     ));
 
     let live = owner
-        .send_result(&owner.request(RuntimeOperation::Status))
+        .send_result(&owner.request(RuntimeOperation::status()))
         .expect("live status receipt");
     let RuntimeResult::Status { status } = live.result().expect("live status result") else {
         panic!("expected live runtime status");

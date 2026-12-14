@@ -491,7 +491,7 @@ fn assert_no_ladder_of_the_stop(host: &RuntimeHost, context: &PolicyRunContext) 
 /// The status row of `alias`.
 fn instance_row(address: SocketAddr, alias: &str) -> actingcommand_contract::RuntimeInstanceStatus {
     let mut reader = TestClient::connect_address(address);
-    let request = reader.request(RuntimeOperation::Status);
+    let request = reader.request(RuntimeOperation::status());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("the status: {receipt:?}");

@@ -34,7 +34,7 @@ const CLOCK_UNIX_MS: u64 = 7_000;
 
 /// Every instance row of a `Status` read on `client`, and the rows as the wire carries them.
 fn status_rows(client: &mut TestClient) -> (Vec<RuntimeInstanceStatus>, Vec<serde_json::Value>) {
-    let request = client.request(RuntimeOperation::Status);
+    let request = client.request(RuntimeOperation::status());
     let receipt = client.send(&request);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("the status: {receipt:?}");

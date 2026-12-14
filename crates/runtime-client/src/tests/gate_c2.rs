@@ -690,7 +690,7 @@ fn gate_a_conditional_resume_dropped_before_its_receipt_reads_status_in_the_same
                     )
                 } else {
                     ScriptedConnection::new().request(move |request| {
-                        assert_eq!(request.operation(), &RuntimeOperation::Status);
+                        assert_eq!(request.operation(), &RuntimeOperation::status());
                         ScriptedAnswer::completed(
                             request,
                             status_after_the_drop(owner_epoch, &scope, revision),
@@ -723,7 +723,8 @@ fn gate_a_conditional_resume_dropped_before_its_receipt_reads_status_in_the_same
             .sum::<usize>();
         assert_eq!(resumes, 1, "{}: resumes the script saw", row.row);
         assert_eq!(
-            record.connections[1].count(|operation| matches!(operation, RuntimeOperation::Status)),
+            record.connections[1]
+                .count(|operation| matches!(operation, RuntimeOperation::Status { .. })),
             usize::from(!row.other_epoch),
             "{}: Status reads on the reconnect",
             row.row
