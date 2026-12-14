@@ -46,11 +46,11 @@
 //! line protocol after the handshake, or a wait for the process that failed.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
-use crate::codes::ExecutionKernelCode;
+use crate::codes::{ExecutionKernelCode, ExternalHandshakeFailure, ExternalRunStage};
 use actingcommand_contract::VariableKind;
 use actingcommand_contract::codes::{ExternalProxyCode, SharedCode};
 use actingcommand_contract::external_proxy::Refusal;
-use actingcommand_contract::outcome::{Code, FileState, Outcome};
+use actingcommand_contract::outcome::{Code, FileState, IoKind, Outcome};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -160,11 +160,20 @@ pub enum ExternalStepAnswer {
     /// The process did not exit within the step's `max_ms`; the runtime ended it and every process
     /// it started.
     TimedOut,
-    /// The process could not be started.
-    SpawnFailed,
+    /// The process could not be started. Workflow #501 S4 fix round 1: `stage` where the start
+    /// stopped, `os_error` the system's error when it gave one.
+    SpawnFailed {
+        stage: ExternalRunStage,
+        os_error: Option<u32>,
+    },
     /// The process started and did not answer the runtime's handshake as its rule says within its
     /// time; the runtime ended it and every process it started, and lent nothing further.
-    HandshakeFailed,
+    /// Workflow #501 S4 fix round 1: `reason` how it failed, `exit_code` when the process exited
+    /// before it.
+    HandshakeFailed {
+        reason: ExternalHandshakeFailure,
+        exit_code: Option<i32>,
+    },
     /// The configuration names no runner of the request's identifier.
     RunnerUnknown,
     /// The runner's program, or a file the configuration registers for it, is missing, cannot be
@@ -182,8 +191,14 @@ pub enum ExternalStepAnswer {
     /// there (`refusal`, the codec's reason); the runtime ended it and every process it started.
     ProtocolInvalid { refusal: Refusal },
     /// Workflow #501 S4: the wait for the started process, or for what it wrote, failed while it
-    /// ran; the runtime ended it and every process it started and found none left.
-    WaitFailed,
+    /// ran; the runtime ended it and every process it started and found none left. Fix round 1:
+    /// `stage` which of the two (`wait`, `read`), and the system's error: its number `os_error`
+    /// when it gave one, else its kind `io_kind` when it gave one.
+    WaitFailed {
+        stage: ExternalRunStage,
+        os_error: Option<u32>,
+        io_kind: Option<IoKind>,
+    },
 }
 
 /// An admitted external step: its runner, its arguments and its limit.
@@ -427,13 +442,60 @@ impl LinearExternal {
                     .with_values(self.values(PROTOCOL_INVALID, operation_label)),
                 );
             }
+            // Workflow #501 S4 fix round 1: where a start or a wait stopped, how a handshake failed,
+            // and the system's error or the exit code, are values; the detail keeps its two
+            // fragments, so the failure identity stays one per step and runner.
+            ExternalStepAnswer::SpawnFailed { stage, os_error } => {
+                let values = self
+                    .values(RUN_SPAWN_FAILED, operation_label)
+                    .external_run_stage(stage);
+                return Some(self.ended_with(
+                    RUN_SPAWN_FAILED,
+                    operation_label,
+                    match os_error {
+                        Some(number) => values.os_error(number),
+                        None => values,
+                    },
+                ));
+            }
+            ExternalStepAnswer::HandshakeFailed { reason, exit_code } => {
+                let values = self
+                    .values(RUN_HANDSHAKE_FAILED, operation_label)
+                    .external_handshake_failure(reason);
+                return Some(self.ended_with(
+                    RUN_HANDSHAKE_FAILED,
+                    operation_label,
+                    match exit_code {
+                        Some(code) => values.exit_code(code),
+                        None => values,
+                    },
+                ));
+            }
+            ExternalStepAnswer::WaitFailed {
+                stage,
+                os_error,
+                io_kind,
+            } => {
+                let mut values = self
+                    .values(RUN_WAIT_FAILED, operation_label)
+                    .external_run_stage(stage);
+                if let Some(number) = os_error {
+                    values = values.os_error(number);
+                }
+                if let Some(kind) = io_kind {
+                    values = values.io_kind(kind);
+                }
+                return Some(self.ended_with(RUN_WAIT_FAILED, operation_label, values));
+            }
             ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
-            ExternalStepAnswer::SpawnFailed => RUN_SPAWN_FAILED,
-            ExternalStepAnswer::HandshakeFailed => RUN_HANDSHAKE_FAILED,
             ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
             ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
-            ExternalStepAnswer::WaitFailed => RUN_WAIT_FAILED,
         };
         Some(self.ended(code, operation_label))
+    }
+
+    /// The run's end with `code` at the step of `operation_label`, its detail and `values`.
+    fn ended_with(&self, code: Code, operation_label: &str, values: Outcome) -> ContainedTaskError {
+        ContainedTaskError::with_detail(code, self.detail(operation_label)).with_values(values)
     }
 }

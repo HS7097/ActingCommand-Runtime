@@ -1744,9 +1744,13 @@ offline simulation and a fixture name no runner.
    broke the line protocol (`external_proxy_protocol_invalid`, its detail adding
    `reason=<word>`); the wait for it or the read of its output failed, its tree ended and confirmed
    empty (`external_run_wait_failed`). A stop of the run (its deadline, a stop request, a person's
-   pause whose drain timed out, a blackout) ends it by the run's existing stop path, with no code of
-   its own; the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
-   (`runtime_halted`). None of these ends writes a `StepFinished`.
+   pause whose drain timed out) ends it by the run's existing stop path, with no code of its own;
+   the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
+   (`runtime_halted`). None of these ends writes a `StepFinished`. Workflow #501 S4 fix round 1: a
+   blackout stops no run in flight (no stop reason of this build is one). It is kept by
+   admission, which sets the run's deadline before the blackout begins; the step's limit takes the
+   time the run has left before that deadline (below, "The host", 3), so an external step keeps to
+   it too.
 3. After an exit with 0, the post-input wait and the next step's page (or the candidates of a run
    of optional steps after it) follow as after a click. A candidate passes: `StepFinished` names
    it, and that frame is the next step's decision frame. Otherwise `StepFinished` names
@@ -1787,28 +1791,46 @@ PR5). This build serves the `lent` form of `device_access`:
    refuses the step (`external_run_argument_refused`).
 3. The program starts in a process tree of its own (a job that ends every process in it), with no
    window, its standard input and output the line protocol's channel
-   ([external-proxy.md](external-proxy.md)), its standard error collected. Its limit is the lesser
-   of the runner's `max_ms` and the step's. The Runtime greets it (`hello`: the protocol, a nonce of
-   sixteen random bytes made for this step, `lent`, the probe's level) and waits for its `ready` at
-   most 30 s from its start, or its limit when that is shorter: the time an adapter takes to start
-   and load its engine, with room. No valid `ready` within it (silence, another nonce or protocol,
-   anything else first, an output that ended, an exit before it) ends the tree and lends nothing
-   (`external_run_handshake_failed`).
+   ([external-proxy.md](external-proxy.md)), its standard error collected. Its limit is the least
+   of the runner's `max_ms`, the step's and (fix round 1) the time the run has left before its
+   deadline less 5 s, the bound the end of a tree takes: the program never runs past the package's
+   timeout, and an exit with 0 leaves the run time to go on; a run with less left starts no program
+   (`external_run_timed_out`). The Runtime greets it (`hello`: the protocol, a nonce of sixteen
+   random bytes made for this step, `lent`, the probe's level) and waits for its `ready` at most
+   the runner's `handshake_ms` from its start (fix round 1; 30 s when the configuration leaves it
+   out), or its limit when that is shorter: the time an adapter takes to start and load its
+   engine, with room. No valid `ready` within it ends the tree and lends nothing
+   (`external_run_handshake_failed`, its value `external_handshake_failure` saying how: `no_reply`,
+   `nonce_mismatch`, `protocol_mismatch`, `output_before_reply`, `output_ended`, `exited` with its
+   `exit_code`, `input_refused`; the first bytes it wrote, up to 256, a `report.text` attachment of
+   the run in hexadecimal, this machine's ledger only). A start that failed names where
+   (`external_run_spawn_failed`, `external_run_stage` and `os_error`).
 4. Once it answered, the device is lent: the instance's own session is closed under its admission
    guard. A close the kernel could not confirm fences the instance alone and the run ends with the
-   fence; any other failed close lends nothing and ends the run with it. From the program's start
-   to the end of its tree the instance is marked lent: a keyless read-only observation of it is
-   refused `device_lent_external`, and the monitor's probe of it makes no probe and stays due; a
-   backend switch, a self-check, the watch's recognition and a person's emulator control wait for
-   the run's key, as before.
+   fence; any other failed close lends nothing and ends the run with it. Fix round 1 (the
+   coordinator's seventh item): only once the close is confirmed does the Runtime write the
+   handshake's third step, `begin`; **the program touches the device only after it read it**, a
+   rule of the program's side. A program that exits before the `begin` was written, or does not
+   take it, failed its handshake (`exited`, `input_refused`). From the program's start to the end
+   of its tree the instance is marked lent: a keyless read-only observation of it is refused
+   `device_lent_external`, and the monitor's probe of it makes no probe and stays due; a backend
+   switch, a self-check, the watch's recognition and a person's emulator control wait for the
+   run's key, as before. Fix round 1 (the review's first finding): the run's lease is marked lent
+   too, so a client's claim of higher priority waits for the end of the tree as it waits for a
+   destructive step (its pre-emption comes at the holder's next safe boundary), and the step's
+   stop check also reads that the run's key is still its own: a key handed on or lapsed ends the
+   tree at once and the run with the scheduler's refusal of it.
 5. After the handshake a `lent` stream carries the probe's `event` and `image` messages alone;
    anything else ends the tree (`external_proxy_protocol_invalid`), nothing more read, and up to 256
    bytes of the stream from the refused frame are kept, in hexadecimal, as a `report.text`
    attachment of the run. The program's exit, its limit and the run's stop (checked at least every
    25 ms) end the whole tree; its job is then read until it holds no process, at most 5 s. A tree
    not confirmed empty fences the instance alone (`instance_resources_fenced` caused by
-   `external_run_tree_unconfirmed`); every other instance goes on. After an exit the stream is read
-   at most 2 s more for what the program wrote last.
+   `external_run_tree_unconfirmed`, `count` the processes the last count found); every other
+   instance goes on, and (fix round 1, the review's second finding) the instance stays marked lent
+   until that fence is lifted. After an exit the stream is read at most 2 s more for what the
+   program wrote last. A wait or a read that failed names which (`external_run_wait_failed`,
+   `external_run_stage` `wait` or `read`, and the system's error).
 6. The probe: at level `events` (or `frames`, greeted `events` in this build with one warning
    `external_probe_level_lowered`; no image is kept yet, each one counted and dropped) each event is
    one line of one `report.text` attachment of the step (redaction pending), after a header line
@@ -1817,8 +1839,11 @@ PR5). This build serves the `lent` form of `device_access`:
    sender's `sent_ms`, its `topic`, the run's `last_frame_id`, and its bytes as `raw` (a JSON
    string) when they are UTF-8 and the line fits 1 MiB, else `raw_base64`. Past the runner's
    `probe.max_events` or `probe.max_bytes` nothing more is kept, every message still counted, and
-   one warning `external_probe_cap_reached` says so; the step goes on. At level `off` nothing is
-   kept and no summary written.
+   one warning `external_probe_cap_reached` says so; the step goes on. Fix round 1: an event whose
+   frame is whole but whose body is over an event's 256 KiB is not kept and counted as dropped, the
+   program going on (only a frame over the frame's own bound is a protocol error); a stream that
+   ended inside a message leaves the probe incomplete, that message counted as one event received
+   and dropped. At level `off` nothing is kept and no summary written.
 7. The device comes back: its `application.foreground` and `task.page` facts are dropped
    (`device_closed`), not its `device.connected`; the next capture opens a new session and must show
    a frame newer than the step's end. Then the kernel's answer: an exit with 0 goes on to the

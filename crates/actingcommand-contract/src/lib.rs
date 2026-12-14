@@ -43,6 +43,9 @@ pub mod page_projection;
 pub mod performance;
 pub mod ppocr_diagnostic;
 pub mod primitive;
+// Workflow #501 S4 fix round 1: the one lock of a process under which it starts a child process;
+// not re-exported at the root.
+pub mod process_start;
 pub mod project;
 pub mod proposal;
 pub mod resource_declaration;

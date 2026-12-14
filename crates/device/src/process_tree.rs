@@ -15,7 +15,10 @@
 //! - It inherits no handle but its own three standard handles: the start names them in a handle
 //!   list, so no other handle of the Runtime reaches the tree. The pipe ends it is given are
 //!   inheritable only from just before its start until just after it (then this process closes its
-//!   copies); the ends the runner or its caller keeps are never inheritable.
+//!   copies); the ends the runner or its caller keeps are never inheritable. Workflow #501 S4 fix
+//!   round 1: that stretch holds the process's start lock
+//!   (`actingcommand_contract::process_start`), which every other start of a child in the
+//!   Runtime's process takes too, so no child started meanwhile inherits those ends.
 //! - Whether it leaves this process's job is the judgment of `desktop.rs`
 //!   (`DesktopControl::breakaway_allowed`): when this process is in no job, or its job lets a child
 //!   leave it, the program starts outside it (`CREATE_BREAKAWAY_FROM_JOB`) and the new job is its
@@ -1282,6 +1285,12 @@ mod os {
         ] {
             set_inheritable(kept, false).map_err(|error| failed(Step::Pipes, error))?;
         }
+        // Workflow #501 S4 fix round 1 (the review's fifth finding): from the moment the given
+        // ends are inheritable until this process closed its copies, no other start of this
+        // process runs (`actingcommand_contract::process_start`): a child another thread starts
+        // with the standard library inherits every inheritable handle, and one that lives on
+        // would hold a pipe of this tree open. An early return lets the lock go with the ends.
+        let start_lock = actingcommand_contract::process_start::process_start_lock();
         for handle in given {
             set_inheritable(handle, true).map_err(|error| failed(Step::Pipes, error))?;
         }
@@ -1331,6 +1340,7 @@ mod os {
         drop(input_reader);
         drop(output_writer);
         drop(error_writer);
+        drop(start_lock);
         if let Some(error) = create_error {
             return Err(failed(Step::Create, error));
         }

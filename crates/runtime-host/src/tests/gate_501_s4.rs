@@ -15,23 +15,27 @@
 use super::instance_workers::all_events;
 use super::*;
 use crate::host::external_step::{
-    Filled, HANDSHAKE_LIMIT, LendDevice, LentEnd, LentRun, LentStep, ProbeKeeper, ProbeWriter,
+    DEADLINE_MARGIN, Filled, LendDevice, LentEnd, LentRun, LentStep, ProbeKeeper, ProbeWriter,
     StepDisposition, disposition, event_line, fill_argument, not_started, recorded_level,
-    run_lent_step, step_result,
+    run_lent_step, step_limit, step_result,
 };
 use actingcommand_contract::external_proxy::{
     self as proxy, Action, DeviceAccess, Event, Hello, ProbeLevel, Ready, Refusal, Request,
     ServerState, WireFrame,
 };
+use actingcommand_contract::outcome::IoKind;
 use actingcommand_contract::{
     ExternalHashCheck, ExternalProbeLevel, ExternalProbeSummary, ExternalStepResult,
 };
 use actingcommand_device::{
     ProcessTree, ProcessTreeChannelPipes, ProcessTreeReceived, ProcessTreeStart,
-    ProcessTreeStartError, ProcessTreeStartFailure, ProcessTreeSystem, ProcessTreeSystemError,
-    StartedProcessTree,
+    ProcessTreeStartError, ProcessTreeStartFailure, ProcessTreeStartStep, ProcessTreeSystem,
+    ProcessTreeSystemError, StartedProcessTree,
 };
-use actingcommand_execution_kernel::{ExternalArgument, ExternalRunnerDevice, ExternalStepAnswer};
+use actingcommand_execution_kernel::{
+    ExternalArgument, ExternalHandshakeFailure, ExternalRunStage, ExternalRunnerDevice,
+    ExternalStepAnswer,
+};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,6 +44,8 @@ use std::rc::Rc;
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 /// The step's limit of every run here.
 const LIMIT: Duration = Duration::from_secs(60);
+/// The handshake's time of every run here but one: a runner's default `handshake_ms`.
+const HANDSHAKE: Duration = Duration::from_secs(30);
 /// The run's last frame, as the probe's lines name it.
 const LAST_FRAME: &str = "frame-neutral";
 
@@ -59,6 +65,15 @@ struct World {
     terminated: bool,
     /// What it read on its standard input.
     received: Vec<u8>,
+    /// Fix round 1: when each write of its standard input was taken, and its bytes.
+    sent: Vec<(Duration, Vec<u8>)>,
+    /// Fix round 1: its standard input takes nothing (it closed it).
+    input_closed: bool,
+    /// Fix round 1: when its standard output ends while it goes on running.
+    output_ends: Option<Duration>,
+    /// Fix round 1: when a read of its standard output fails, and a wait for its exit.
+    read_fails: Option<Duration>,
+    wait_fails: Option<Duration>,
     /// When the device was lent.
     lent_at: Option<Duration>,
 }
@@ -73,6 +88,11 @@ impl World {
             termination_ends: true,
             terminated: false,
             received: Vec::new(),
+            sent: Vec::new(),
+            input_closed: false,
+            output_ends: None,
+            read_fails: None,
+            wait_fails: None,
             lent_at: None,
         }
     }
@@ -131,8 +151,8 @@ impl ProcessTreeSystem for Fake {
     }
 }
 
-/// A system that starts nothing.
-struct Refusing;
+/// A system that starts nothing, failing as it says.
+struct Refusing(ProcessTreeStartFailure);
 
 impl ProcessTreeSystem for Refusing {
     fn may_leave_own_job(&self) -> bool {
@@ -144,7 +164,7 @@ impl ProcessTreeSystem for Refusing {
         _start: &ProcessTreeStart<'_>,
     ) -> Result<StartedProcessTree, ProcessTreeStartError> {
         Err(ProcessTreeStartError {
-            failure: ProcessTreeStartFailure::Unsupported,
+            failure: self.0,
             process_left: false,
         })
     }
@@ -170,6 +190,12 @@ impl ProcessTree for FakeTree {
     fn wait_exit(&mut self, wait: Duration) -> Result<Option<u32>, ProcessTreeSystemError> {
         let mut world = self.0.borrow_mut();
         let until = world.now + wait;
+        if let Some(at) = world.wait_fails
+            && at <= until
+        {
+            world.now = world.now.max(at);
+            return Err(ProcessTreeSystemError::Io(std::io::ErrorKind::Other));
+        }
         match world.exit {
             Some((at, exit_code)) if at <= until => {
                 world.now = world.now.max(at);
@@ -208,7 +234,13 @@ struct FakePipes(Rc<RefCell<World>>);
 
 impl ProcessTreeChannelPipes for FakePipes {
     fn send(&mut self, bytes: &[u8]) -> Result<(), ProcessTreeSystemError> {
-        self.0.borrow_mut().received.extend_from_slice(bytes);
+        let mut world = self.0.borrow_mut();
+        if world.input_closed {
+            return Err(ProcessTreeSystemError::Io(std::io::ErrorKind::BrokenPipe));
+        }
+        world.received.extend_from_slice(bytes);
+        let now = world.now;
+        world.sent.push((now, bytes.to_vec()));
         Ok(())
     }
 
@@ -224,8 +256,18 @@ impl ProcessTreeChannelPipes for FakePipes {
             world.now = world.now.max(at);
             return Ok(ProcessTreeReceived::Bytes(bytes));
         }
-        match world.exit {
-            Some((at, _)) if at <= until => {
+        if let Some(at) = world.read_fails
+            && at <= until
+        {
+            world.now = world.now.max(at);
+            return Err(ProcessTreeSystemError::Os(109));
+        }
+        let ends = match (world.exit.map(|(at, _)| at), world.output_ends) {
+            (Some(exit), Some(closed)) => Some(exit.min(closed)),
+            (exit, closed) => exit.or(closed),
+        };
+        match ends {
+            Some(at) if at <= until => {
                 world.now = world.now.max(at);
                 Ok(ProcessTreeReceived::Ended)
             }
@@ -324,6 +366,18 @@ fn run_in(
     level: ProbeLevel,
     max_events: u64,
 ) -> Ran {
+    run_handshake(world, stop_at, refuse_lend, level, max_events, HANDSHAKE)
+}
+
+/// [`run_in`] with the runner's handshake time `handshake`.
+fn run_handshake(
+    world: World,
+    stop_at: Option<Duration>,
+    refuse_lend: bool,
+    level: ProbeLevel,
+    max_events: u64,
+    handshake: Duration,
+) -> Ran {
     let fake = Fake(Rc::new(RefCell::new(world)));
     let (server, greeting) = ServerState::open(Hello {
         protocol: proxy::PROTOCOL,
@@ -358,6 +412,7 @@ fn run_in(
             arguments: &arguments,
             directory: &folder,
             limit: LIMIT,
+            handshake,
             server,
             greeting,
         },
@@ -417,13 +472,23 @@ fn s4_a_program_that_answers_is_lent_the_device_and_its_exit_0_is_its_effect() {
     let lent_at = ran.world.0.borrow().lent_at.expect("lent");
     assert!(lent_at >= ms(100), "lent after the reply came: {lent_at:?}");
     let received = ran.world.0.borrow().received.clone();
-    let greeting = proxy::read_frame(&mut received.as_slice())
+    let mut input = received.as_slice();
+    let greeting = proxy::read_frame(&mut input)
         .expect("a frame")
         .expect("the greeting");
     let hello = proxy::decode_hello(&greeting).expect("a greeting");
     assert_eq!(hello.nonce, NONCE);
     assert_eq!(hello.device_access, DeviceAccess::Lent);
     assert_eq!(hello.probe, ProbeLevel::Events);
+    // Fix round 1: the handshake's third step, written once the device was lent.
+    let begin = proxy::read_frame(&mut input)
+        .expect("a frame")
+        .expect("the begin");
+    assert_eq!(proxy::decode_begin(&begin), Ok(()));
+    assert!(input.is_empty(), "nothing else was written");
+    let sent = ran.world.0.borrow().sent.clone();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].0 >= lent_at, "begun after the lend: {sent:?}");
     assert_tree_ended(&ran);
     assert_eq!(
         disposition(&ran.run),
@@ -474,35 +539,49 @@ fn s4_an_exit_with_another_code_is_its_effect_with_the_code() {
 #[test]
 fn s4_a_handshake_that_fails_lends_nothing_and_ends_the_tree() {
     let silent = run_world(World::new());
-    assert_eq!(silent.run.end, LentEnd::HandshakeFailed { exit_code: None });
-    assert!(
-        silent.run.elapsed >= HANDSHAKE_LIMIT,
-        "{:?}",
-        silent.run.elapsed
+    assert_eq!(
+        silent.run.end,
+        LentEnd::HandshakeFailed {
+            reason: ExternalHandshakeFailure::NoReply,
+            exit_code: None
+        }
     );
-    assert!(silent.run.elapsed < HANDSHAKE_LIMIT + Duration::from_secs(6));
+    assert!(silent.run.elapsed >= HANDSHAKE, "{:?}", silent.run.elapsed);
+    assert!(silent.run.elapsed < HANDSHAKE + Duration::from_secs(6));
 
     let other_nonce =
         run_world(World::new().writes(ms(100), ready("ffffffffffffffffffffffffffffffff")));
     assert_eq!(
         other_nonce.run.end,
-        LentEnd::HandshakeFailed { exit_code: None }
+        LentEnd::HandshakeFailed {
+            reason: ExternalHandshakeFailure::NonceMismatch,
+            exit_code: None
+        }
     );
     assert!(other_nonce.run.elapsed < Duration::from_secs(6));
 
     let exited = run_world(World::new().exits(ms(500), 2));
     assert_eq!(
         exited.run.end,
-        LentEnd::HandshakeFailed { exit_code: Some(2) }
+        LentEnd::HandshakeFailed {
+            reason: ExternalHandshakeFailure::Exited,
+            exit_code: Some(2)
+        }
     );
 
     for ran in [&silent, &other_nonce, &exited] {
         assert_eq!(ran.asked, 0, "nothing was lent");
         assert!(!ran.run.lent);
         assert_tree_ended(ran);
+        let LentEnd::HandshakeFailed { reason, exit_code } = ran.run.end else {
+            panic!("a failed handshake");
+        };
         assert_eq!(
             disposition(&ran.run),
-            StepDisposition::Answer(ExternalStepAnswer::HandshakeFailed)
+            StepDisposition::Answer(ExternalStepAnswer::HandshakeFailed {
+                reason,
+                exit_code: exit_code.map(|code| i32::try_from(code).expect("a small code")),
+            })
         );
         let result = result_of(ran);
         assert!(result.handshake.is_none());
@@ -579,6 +658,8 @@ fn s4_a_tree_not_confirmed_empty_is_fenced() {
 
     assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
     assert!(!ran.run.tree_confirmed);
+    // Fix round 1 (the review's third finding): how many processes the last count found.
+    assert_eq!(ran.run.tree_remaining, Some(1));
     assert_eq!(disposition(&ran.run), StepDisposition::TreeUnconfirmed);
     result_of(&ran).validate().expect("a terminal's result");
 }
@@ -600,6 +681,14 @@ fn s4_a_lend_that_fails_ends_the_tree_and_lends_nothing() {
     assert_eq!(ran.run.lend_failure, Some("close not confirmed"));
     assert_eq!(disposition(&ran.run), StepDisposition::LendRefused);
     assert_tree_ended(&ran);
+    // Fix round 1 (the coordinator's seventh item): a close not confirmed sends no `begin`: the
+    // greeting is all the program was given.
+    let sent = ran.world.0.borrow().sent.clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let greeting = proxy::read_frame(&mut sent[0].1.as_slice())
+        .expect("a frame")
+        .expect("the greeting");
+    proxy::decode_hello(&greeting).expect("the greeting");
 }
 
 // PR3: past `probe.max_events` nothing more is kept, every event still counted: the summary says
@@ -672,7 +761,7 @@ fn s4_a_request_on_a_lent_stream_is_a_protocol_error() {
 #[test]
 fn s4_each_end_leaves_its_result_where_the_ledger_takes_it() {
     let spawn = run_lent_step(
-        &Refusing,
+        &Refusing(ProcessTreeStartFailure::Unsupported),
         LentStep {
             program: &std::env::temp_dir()
                 .join("external-step")
@@ -680,6 +769,7 @@ fn s4_each_end_leaves_its_result_where_the_ledger_takes_it() {
             arguments: &[],
             directory: &std::env::temp_dir(),
             limit: LIMIT,
+            handshake: HANDSHAKE,
             server: ServerState::open(Hello {
                 protocol: proxy::PROTOCOL,
                 nonce: NONCE.to_owned(),
@@ -715,11 +805,17 @@ fn s4_each_end_leaves_its_result_where_the_ledger_takes_it() {
         ),
         (),
     );
-    assert_eq!(spawn.end, LentEnd::SpawnFailed);
+    assert_eq!(
+        spawn.end,
+        LentEnd::SpawnFailed(ProcessTreeStartFailure::Unsupported)
+    );
     assert!(spawn.tree_confirmed, "nothing started, nothing left");
     assert_eq!(
         disposition(&spawn),
-        StepDisposition::Answer(ExternalStepAnswer::SpawnFailed)
+        StepDisposition::Answer(ExternalStepAnswer::SpawnFailed {
+            stage: ExternalRunStage::Unsupported,
+            os_error: None
+        })
     );
     let result = step_result(&spawn, ExternalHashCheck::Unchecked, None, None);
     assert!(result.exit_code.is_none() && result.handshake.is_none() && result.probe.is_none());
@@ -1014,4 +1110,461 @@ fn s4_a_run_without_an_external_step_writes_no_external_member() {
         );
     }
     assert_eq!((starts, effects, terminals), (1, 1, 1));
+}
+
+// ---- Workflow #501 S4 fix round 1 (the independent review's eight findings and the
+// coordinator's two items): each test below names the item it proves. ----
+
+/// The bytes of one frame of the JSON header `header` and the body `body`, as a program that
+/// writes whatever it wants writes them.
+fn raw_frame(header: &serde_json::Value, body: &[u8]) -> Vec<u8> {
+    let header = serde_json::to_vec(header).expect("a JSON header");
+    let mut bytes = proxy::MAGIC.to_vec();
+    bytes.extend_from_slice(&u32::try_from(header.len()).expect("a length").to_be_bytes());
+    bytes.extend_from_slice(&u32::try_from(body.len()).expect("a length").to_be_bytes());
+    bytes.extend_from_slice(&header);
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+/// The handshake of `ran` failed with `reason` and `exit_code`, lending nothing and ending the
+/// tree, and the kernel's answer names both.
+fn assert_handshake_failed(ran: &Ran, reason: ExternalHandshakeFailure, exit_code: Option<u32>) {
+    assert_eq!(
+        ran.run.end,
+        LentEnd::HandshakeFailed { reason, exit_code },
+        "{reason}"
+    );
+    assert_eq!(ran.asked, 0, "{reason}: nothing was lent");
+    assert_tree_ended(ran);
+    assert_eq!(
+        disposition(&ran.run),
+        StepDisposition::Answer(ExternalStepAnswer::HandshakeFailed {
+            reason,
+            exit_code: exit_code.map(|code| i32::try_from(code).expect("a small code")),
+        }),
+        "{reason}"
+    );
+}
+
+// Fix round 1, item 3: the four other ways a handshake fails, each its own word: a reply of
+// another protocol (`protocol_mismatch`), a log line before any reply (`output_before_reply`, its
+// first bytes kept as the excerpt), an output that ended while the program went on past the
+// handshake's time (`output_ended`), and an input the program closed (`input_refused`, the
+// greeting not taken).
+#[test]
+fn s4_fix1_each_failed_handshake_names_how_it_failed() {
+    let other_protocol = raw_frame(
+        &json!({"kind": "ready", "protocol": proxy::PROTOCOL + 1, "nonce": NONCE,
+                "adapter_name": "neutral adapter", "adapter_version": "1.0",
+                "engine_version": "neutral engine 2"}),
+        &[],
+    );
+    let protocol = run_world(World::new().writes(ms(100), other_protocol));
+    assert_handshake_failed(&protocol, ExternalHandshakeFailure::ProtocolMismatch, None);
+
+    let logged = run_world(World::new().writes(ms(100), b"engine says hello\n".to_vec()));
+    assert_handshake_failed(&logged, ExternalHandshakeFailure::OutputBeforeReply, None);
+    assert_eq!(
+        logged.run.excerpt.as_deref(),
+        Some(b"engine says hello\n".as_slice())
+    );
+
+    let mut closed = World::new();
+    closed.output_ends = Some(ms(100));
+    let closed = run_world(closed);
+    assert_handshake_failed(&closed, ExternalHandshakeFailure::OutputEnded, None);
+    assert!(closed.run.elapsed >= HANDSHAKE, "{:?}", closed.run.elapsed);
+
+    let mut deaf = World::new();
+    deaf.input_closed = true;
+    let deaf = run_world(deaf);
+    assert_handshake_failed(&deaf, ExternalHandshakeFailure::InputRefused, None);
+    assert!(deaf.world.0.borrow().sent.is_empty());
+}
+
+// Fix round 1, item 4: the handshake waits the runner's own `handshake_ms`, not a fixed 30 s: a
+// program that never answers is ended at 2 s when its runner says 2000.
+#[test]
+fn s4_fix1_the_handshake_waits_the_runners_own_time() {
+    let ran = run_handshake(
+        World::new(),
+        None,
+        false,
+        ProbeLevel::Events,
+        100,
+        Duration::from_secs(2),
+    );
+    assert_handshake_failed(&ran, ExternalHandshakeFailure::NoReply, None);
+    assert!(
+        ran.run.elapsed >= Duration::from_secs(2),
+        "{:?}",
+        ran.run.elapsed
+    );
+    assert!(
+        ran.run.elapsed < Duration::from_secs(8),
+        "{:?}",
+        ran.run.elapsed
+    );
+}
+
+// Fix round 1, item 7: a program that answers and exits before the Runtime's `begin` (the lend was
+// made, the begin not yet written) failed its handshake, its exit code kept: its exit is no
+// effect, whatever its code.
+#[test]
+fn s4_fix1_a_program_that_exits_before_its_begin_failed_its_handshake() {
+    let ran = run_world(World::new().writes(ms(100), ready(NONCE)).exits(ms(110), 0));
+    assert_eq!(
+        ran.run.end,
+        LentEnd::HandshakeFailed {
+            reason: ExternalHandshakeFailure::Exited,
+            exit_code: Some(0)
+        }
+    );
+    assert_eq!(ran.asked, 1, "the device was lent");
+    assert!(ran.run.lent);
+    assert_eq!(ran.world.0.borrow().sent.len(), 1, "no begin was written");
+    assert_eq!(
+        disposition(&ran.run),
+        StepDisposition::Answer(ExternalStepAnswer::HandshakeFailed {
+            reason: ExternalHandshakeFailure::Exited,
+            exit_code: Some(0)
+        })
+    );
+    let result = result_of(&ran);
+    assert_eq!(result.exit_code, Some(0));
+    result.validate().expect("a terminal's result");
+}
+
+// Fix round 1, item 3: a read of the program's output that fails, and a wait for its exit that
+// fails, each name which (`read`, `wait`) and the system's error (its number, else its kind).
+#[test]
+fn s4_fix1_a_failed_read_or_wait_names_which_and_the_error() {
+    let mut reading = World::new().writes(ms(100), ready(NONCE));
+    reading.read_fails = Some(ms(300));
+    let reading = run_world(reading);
+    assert_eq!(
+        reading.run.end,
+        LentEnd::WaitFailed {
+            stage: ExternalRunStage::Read,
+            error: ProcessTreeSystemError::Os(109)
+        }
+    );
+    assert_tree_ended(&reading);
+    assert_eq!(
+        disposition(&reading.run),
+        StepDisposition::Answer(ExternalStepAnswer::WaitFailed {
+            stage: ExternalRunStage::Read,
+            os_error: Some(109),
+            io_kind: None
+        })
+    );
+
+    let mut waiting = World::new().writes(ms(100), ready(NONCE));
+    waiting.wait_fails = Some(ms(300));
+    let waiting = run_world(waiting);
+    assert_tree_ended(&waiting);
+    assert_eq!(
+        disposition(&waiting.run),
+        StepDisposition::Answer(ExternalStepAnswer::WaitFailed {
+            stage: ExternalRunStage::Wait,
+            os_error: None,
+            io_kind: Some(IoKind::Other)
+        })
+    );
+}
+
+// Fix round 1, item 3: a start the system refused names its step and the system's error.
+#[test]
+fn s4_fix1_a_start_that_fails_names_its_step_and_the_error() {
+    let hello = Hello {
+        protocol: proxy::PROTOCOL,
+        nonce: NONCE.to_owned(),
+        device_access: DeviceAccess::Lent,
+        probe: ProbeLevel::Off,
+        device: None,
+    };
+    let (server, greeting) = ServerState::open(hello).expect("the greeting");
+    let run = run_lent_step(
+        &Refusing(ProcessTreeStartFailure::System {
+            step: ProcessTreeStartStep::Create,
+            os_error: 193,
+        }),
+        LentStep {
+            program: &std::env::temp_dir()
+                .join("external-step")
+                .join("runner.exe"),
+            arguments: &[],
+            directory: &std::env::temp_dir(),
+            limit: LIMIT,
+            handshake: HANDSHAKE,
+            server,
+            greeting,
+        },
+        &|| false,
+        &mut FakeLend {
+            world: Rc::new(RefCell::new(World::new())),
+            refuse: false,
+            asked: 0,
+        },
+        &mut ProbeKeeper::new(
+            ExternalProbeLevel::Off,
+            1,
+            1 << 20,
+            Lines::default(),
+            &|| 0_u64,
+            None,
+        ),
+        (),
+    );
+    assert_eq!(
+        disposition(&run),
+        StepDisposition::Answer(ExternalStepAnswer::SpawnFailed {
+            stage: ExternalRunStage::Create,
+            os_error: Some(193)
+        })
+    );
+}
+
+// Fix round 1, item 6 (its second point): the stream that ends inside a message after the
+// handshake leaves the probe incomplete: the cut message counts as one event received and
+// dropped, though the program exited with 0 and every whole event was kept.
+#[test]
+fn s4_fix1_a_message_cut_by_the_end_leaves_the_probe_incomplete() {
+    let second = event(2, b"two");
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready(NONCE))
+            .writes(ms(200), event(1, b"one"))
+            .writes(ms(300), second[..second.len() / 2].to_vec())
+            .exits(ms(1_000), 0),
+    );
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
+    assert_eq!(ran.lines.len(), 1);
+    let summary = ran.summary.expect("the probe's summary");
+    assert_eq!((summary.events, summary.dropped), (2, 1));
+    assert!(!summary.complete);
+    result_of(&ran)
+        .validate_exited()
+        .expect("an effect's result");
+}
+
+// Fix round 1, item 6 (its third point): an event whose frame is whole and within the frame's
+// bound, its body over an event's, is not kept and counted as dropped; the program goes on, its
+// next event is kept and its exit with 0 is its effect. A frame over the frame's own bound is
+// still a protocol error.
+#[test]
+fn s4_fix1_an_event_over_its_bound_is_dropped_and_the_program_goes_on() {
+    let over = vec![b'x'; proxy::MAX_EVENT_BYTES as usize + 1];
+    let oversized = raw_frame(
+        &json!({"kind": "event", "seq": 1, "topic": "progress"}),
+        &over,
+    );
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready(NONCE))
+            .writes(ms(200), oversized)
+            .writes(ms(300), event(2, b"two"))
+            .exits(ms(1_000), 0),
+    );
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
+    let [line] = ran.lines.as_slice() else {
+        panic!("one line: {:?}", ran.lines);
+    };
+    let line: serde_json::Value = serde_json::from_slice(line).expect("a JSON line");
+    assert_eq!(line["seq"], json!(2));
+    let summary = ran.summary.expect("the probe's summary");
+    assert_eq!((summary.events, summary.dropped), (2, 1));
+    assert_eq!(summary.event_bytes, over.len() as u64 + 3);
+    assert!(!summary.complete);
+    result_of(&ran)
+        .validate_exited()
+        .expect("an effect's result");
+
+    let mut beyond = proxy::MAGIC.to_vec();
+    beyond.extend_from_slice(&2_u32.to_be_bytes());
+    beyond.extend_from_slice(&(proxy::MAX_BODY_BYTES + 1).to_be_bytes());
+    let refused = run_world(
+        World::new()
+            .writes(ms(100), ready(NONCE))
+            .writes(ms(200), beyond),
+    );
+    assert_eq!(
+        refused.run.end,
+        LentEnd::ProtocolInvalid(Refusal::BodyTooLong)
+    );
+}
+
+// Fix round 1, item 6 (its first point), item 8: a step's limit is the least of the runner's
+// `max_ms`, the step's own and the run's time left less the margin the end of a tree takes; a run
+// with less left than that margin starts no program, its step timed out.
+#[test]
+fn s4_fix1_a_steps_limit_takes_the_runs_time_left() {
+    let second = Duration::from_secs(1);
+    assert_eq!(step_limit(600 * second, 60 * second, None), 60 * second);
+    assert_eq!(step_limit(30 * second, 60 * second, None), 30 * second);
+    assert_eq!(
+        step_limit(600 * second, 60 * second, Some(30 * second)),
+        30 * second - DEADLINE_MARGIN
+    );
+    assert_eq!(
+        step_limit(600 * second, 60 * second, Some(600 * second)),
+        60 * second
+    );
+    assert_eq!(
+        step_limit(600 * second, 60 * second, Some(DEADLINE_MARGIN)),
+        Duration::ZERO
+    );
+
+    let fake = Fake(Rc::new(RefCell::new(
+        World::new().writes(ms(100), ready(NONCE)),
+    )));
+    let (server, greeting) = ServerState::open(Hello {
+        protocol: proxy::PROTOCOL,
+        nonce: NONCE.to_owned(),
+        device_access: DeviceAccess::Lent,
+        probe: ProbeLevel::Off,
+        device: None,
+    })
+    .expect("the greeting");
+    let run = run_lent_step(
+        &fake,
+        LentStep {
+            program: &std::env::temp_dir()
+                .join("external-step")
+                .join("runner.exe"),
+            arguments: &[],
+            directory: &std::env::temp_dir(),
+            limit: step_limit(600 * second, 60 * second, Some(second)),
+            handshake: HANDSHAKE,
+            server,
+            greeting,
+        },
+        &|| false,
+        &mut FakeLend {
+            world: Rc::clone(&fake.0),
+            refuse: false,
+            asked: 0,
+        },
+        &mut ProbeKeeper::new(
+            ExternalProbeLevel::Off,
+            1,
+            1 << 20,
+            Lines::default(),
+            &|| 0_u64,
+            None,
+        ),
+        (),
+    );
+    assert_eq!(run.end, LentEnd::TimedOut);
+    assert!(run.tree_confirmed);
+    assert!(fake.0.borrow().sent.is_empty(), "nothing was started");
+    assert_eq!(
+        disposition(&run),
+        StepDisposition::Answer(ExternalStepAnswer::TimedOut)
+    );
+}
+
+// Fix round 1, item 1: while a run lends its device, a client's claim of higher priority waits in
+// the queue asking a pre-emption, and the run's key stays its own (the check a step's stop makes
+// reads it so); once the lend ended, the holder's next input hands the key on at its safe
+// boundary, and the same check then reads the key as no longer the run's.
+#[test]
+fn s4_fix1_a_lent_lease_keeps_its_key_against_a_preemption_until_the_lend_ends() {
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let host = host_with_state(&root, "node.a", Arc::clone(&state));
+    let mut first = TestClient::connect(&host);
+    let mut second = TestClient::connect(&host);
+    let (_, token) = first.acquire("node.a");
+
+    let mut waiting = None;
+    host.lend_and_end_for_test(&token, false, || {
+        let (_, status) = second.queue("node.a", LeasePriority::High, 2_000);
+        assert!(status.preempt_requested());
+        assert_eq!(
+            host.external_key_refusal_for_test(&token)
+                .expect("the key read"),
+            None,
+            "the key stays the run's while it is lent"
+        );
+        waiting = Some(status);
+    })
+    .expect("the lend");
+    let status = waiting.expect("the claim waited");
+    let poll = second.request(RuntimeOperation::PollQueuedLease {
+        queued_request_id: status.request_id(),
+    });
+    assert!(matches!(
+        second.send(&poll).result(),
+        Some(RuntimeResult::LeasePending { .. })
+    ));
+
+    assert_input_denied(&mut first, token.clone(), RuntimeErrorCode::TransferNotSafe);
+    let poll = second.request(RuntimeOperation::PollQueuedLease {
+        queued_request_id: status.request_id(),
+    });
+    assert!(matches!(
+        second.send(&poll).result(),
+        Some(RuntimeResult::LeaseGranted { .. })
+    ));
+    assert!(
+        host.external_key_refusal_for_test(&token)
+            .expect("the key read")
+            .is_some(),
+        "the key is no longer the run's"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    drop(first);
+    drop(second);
+    host.close().expect("close runtime host");
+}
+
+// Fix round 1, item 2: a tree confirmed empty gives the device back at its end; one that is not
+// keeps the instance marked lent (its keyless observations refused, its monitor probe waiting)
+// while its fence holds, and the mark goes once the fence is gone.
+#[test]
+fn s4_fix1_an_unconfirmed_tree_keeps_the_instance_lent_until_its_fence_is_lifted() {
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let host = host_with_state(&root, "node.a", Arc::clone(&state));
+    let mut client = TestClient::connect(&host);
+    let (_, token) = client.acquire("node.a");
+
+    host.lend_and_end_for_test(&token, false, || {
+        assert!(
+            host.instance_lent_for_test("node.a")
+                .expect("the mark read")
+        );
+    })
+    .expect("the lend");
+    assert!(
+        !host
+            .instance_lent_for_test("node.a")
+            .expect("the mark read"),
+        "a confirmed tree gives the device back"
+    );
+
+    host.lend_and_end_for_test(&token, true, || {
+        host.fence_instance_for_test("node.a").expect("the fence");
+    })
+    .expect("the lend");
+    for _ in 0..2 {
+        assert!(
+            host.instance_lent_for_test("node.a")
+                .expect("the mark read"),
+            "lent while the fence holds"
+        );
+    }
+    host.forget_fence_for_test("node.a")
+        .expect("the fence gone");
+    assert!(
+        !host
+            .instance_lent_for_test("node.a")
+            .expect("the mark read"),
+        "back once the fence is gone"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    drop(client);
+    host.close().expect("close runtime host");
 }

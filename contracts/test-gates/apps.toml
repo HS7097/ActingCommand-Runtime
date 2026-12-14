@@ -3871,3 +3871,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_the_recheck_hands_back_the_probe_in_effect",
 ]
 incident = ["#501 S2"]
+
+# Workflow #501 S4 fix round 1 (contracts/runtime-config.md, "External runners"; actingd-config 49, not raised): a runner's optional handshake_ms is 30000 when left out, takes 1000 and 600000 as written and the recheck hands each back; 999 and 600001 are out_of_range with the range and the runner named, a text wrong_type
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s4_fix1_a_runners_handshake_ms_takes_its_default_its_bounds_and_nothing_outside",
+]
+incident = ["#501 S4"]

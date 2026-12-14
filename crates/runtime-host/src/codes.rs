@@ -2169,9 +2169,10 @@ actingcommand_contract::outcome_codes! {
         // ---- RESUME-DEFER: end
         // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin
         /// Error. The process tree of an external step could not be confirmed empty once the
-        /// Runtime ended it (keys `pack_operation_id`, `external_runner`): what it started may
-        /// still drive the device, so its instance alone is fenced (`instance_resources_fenced`
-        /// caused by it) and every other instance goes on.
+        /// Runtime ended it (keys `pack_operation_id`, `external_runner`; fix round 1: `count`
+        /// the processes the last count found, `os_error` the system's error of the end): what it
+        /// started may still drive the device, so its instance alone is fenced
+        /// (`instance_resources_fenced` caused by it) and every other instance goes on.
         ExternalRunTreeUnconfirmed => "external_run_tree_unconfirmed": error / environment_fault,
         /// Error. A keyless read-only observation of an instance whose device a run lends to an
         /// external runner now, refused before anything is captured (keys `alias`, `operation`).
@@ -2962,8 +2963,9 @@ actingcommand_contract::outcome_locations! {
         RunExternalStep => "run_external_step",
         /// Workflow #501 S4: the lend of an instance's device to an external step's program: the
         /// instance marked lent from the program's start, and its own session closed once the
-        /// program answered its handshake.
-        LendExternalDevice => "lend_external_device",
+        /// program answered its handshake. Fix round 1: named under the `external_` domain (G8),
+        /// and also the lease's lend, its end, and the check that the run's key is still its own.
+        ExternalDeviceLend => "external_device_lend",
         RunPerformanceProbe => "run_performance_probe",
         RunPreparedPackage => "run_prepared_package",
         RunRecoveryLadder => "run_recovery_ladder",

@@ -1196,6 +1196,16 @@ tests = [
 ]
 incident = ["#501 P1"]
 
+# Workflow #501 S4 fix round 1 (contracts/external-proxy.md, "Handshake", "Probe messages"; external-proxy 1, unreleased): a lent handshake's third step, the Runtime's begin, is made only after the program's ready and once, {"kind":"begin"} and no body, which a program reads back; another kind, member or a body is refused on reading, and a begin a program sends is handshake_expected or lent_frame (1). An event whose frame is whole and within the frame's bound, its header an event's and next in sequence, but whose body is over an event's bound is an oversized event, no refusal, and the next event follows it; out of sequence or of a bad topic it is still refused, and a frame over the frame's bound is still body_too_long (2). The process's one start lock: a start on another thread waits while it is held and takes it once it is free (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::s4_codec_a_lent_handshake_ends_with_the_runtimes_begin",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::s4_codec_an_event_over_its_bound_within_the_frame_is_no_refusal",
+    "actingcommand-contract::lib::process_start::tests::s4_a_start_on_another_thread_waits_for_the_one_start_lock",
+]
+incident = ["#501 S4"]
+
 # Workflow #522 S1 (ledger revision 14; the coordinator's ruling of 12-14, item 6): a geometry record's display_map by factor names the word factor, its factor as scale_num / scale_den (347/200, 1383x622) and no scale_area, and reads back byte for byte, its anchors on the screen or, insets declared, on the safe area; one by factor with a scale area, one by height or width without one, one on the safe area without its insets' source and an unreduced factor are refused
 [[gate]]
 coverage = "Y"

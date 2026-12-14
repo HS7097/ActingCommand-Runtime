@@ -618,6 +618,73 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #501 S4 fix round 1 (vocabulary `external_handshake_failure`;
+    /// `contracts/linear-steps.md`, "External steps", "The host"; `contracts/external-proxy.md`,
+    /// "Handshake"): why the handshake of an external step's program failed, the value of
+    /// `external_run_handshake_failed`. One word per situation; `exit_code` beside `exited`.
+    pub enum ExternalHandshakeFailure: "external_handshake_failure" {
+        /// No valid `ready` came within the handshake's time.
+        NoReply => "no_reply",
+        /// The `ready` carried another nonce than the greeting's.
+        NonceMismatch => "nonce_mismatch",
+        /// The `ready` named another protocol than the greeting's.
+        ProtocolMismatch => "protocol_mismatch",
+        /// The program's output began with something else than a valid `ready`: another kind,
+        /// bytes that are no frame, a reply of another shape.
+        OutputBeforeReply => "output_before_reply",
+        /// The program's output ended before its `ready`, and the program had not exited within
+        /// the handshake's time.
+        OutputEnded => "output_ended",
+        /// The program exited before its `ready`, or before it was told it may begin.
+        Exited => "exited",
+        /// The program's input did not take the greeting or the `begin` (it closed its input, or
+        /// read nothing of it within the handshake's time).
+        InputRefused => "input_refused",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #501 S4 fix round 1 (vocabulary `external_run_stage`; `contracts/linear-steps.md`,
+    /// "External steps", "The host"): where the run of an external step's program failed, the
+    /// value of `external_run_spawn_failed` (the steps before and of its start) and of
+    /// `external_run_wait_failed` (`wait`, `read`); `os_error` beside it when the system gave one.
+    pub enum ExternalRunStage: "external_run_stage" {
+        /// The runner's working directory could not be made.
+        WorkDir => "work_dir",
+        /// The system's random generator gave no nonce for the greeting.
+        Nonce => "nonce",
+        /// The greeting could not be made.
+        Greeting => "greeting",
+        /// The program's path is not absolute.
+        ProgramNotAbsolute => "program_not_absolute",
+        /// The working directory's path is not absolute.
+        DirectoryNotAbsolute => "directory_not_absolute",
+        /// The program's path, the directory or an argument holds a NUL character.
+        NulCharacter => "nul_character",
+        /// This platform starts no process tree.
+        Unsupported => "unsupported",
+        /// The user's default environment could not be made.
+        Environment => "environment",
+        /// A pipe could not be made, or its inheritance set.
+        Pipes => "pipes",
+        /// The job could not be made, or its limits set.
+        Job => "job",
+        /// The list of the handles the program inherits could not be made.
+        HandleList => "handle_list",
+        /// The process could not be created.
+        Create => "create",
+        /// The process could not be put into its job.
+        Assign => "assign",
+        /// The process, in its job, could not be resumed.
+        Resume => "resume",
+        /// The wait for the started process failed.
+        Wait => "wait",
+        /// The read of what the process wrote to its standard output failed.
+        Read => "read",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
     /// Workflow #506 S1 (vocabulary `rounds_source`, since 0.12.106; `contracts/linear-steps.md`,
     /// "A bounded loop"): which bound gave a linear loop's rounds in effect, the value of its
     /// three ends and of `contained_task_loop_condition_unresolved`.

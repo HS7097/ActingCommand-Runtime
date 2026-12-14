@@ -6806,6 +6806,22 @@ impl RuntimeContainedTask<'_> {
         })
     }
 
+    /// Workflow #501 S4 fix round 1 (the run-scope tripwire, the review's first principle: a
+    /// failure of one run ends that run or fences its instance, never the Runtime): the
+    /// configuration's `external_runners` as a run reads them. The configuration's lock that
+    /// failed is the Runtime's (a table every instance shares, poisoned by a panic elsewhere); a
+    /// section the configuration refuses now (it passed its check at the assembly and is not
+    /// settable) ends this run alone.
+    fn external_runners(
+        &self,
+    ) -> Result<actingcommand_runtime_config::ExternalRunners, RequestFailure> {
+        match self.host.external_runners_in_effect() {
+            Ok(runners) => Ok(runners),
+            Err(error) if error.is_fatal() => Err(RequestFailure::poison_without_terminal(error)),
+            Err(error) => Err(super::external_step::run_failure(error)),
+        }
+    }
+
     /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this machine's
     /// configuration names the external runner `runner`; Workflow #501 S4: read from its
     /// `external_runners`, and a runner it names whose program or a file of it does not pass the
@@ -6818,10 +6834,7 @@ impl RuntimeContainedTask<'_> {
     ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, RequestFailure> {
         use actingcommand_execution_kernel::ExternalRunnerSupport;
         self.ensure_active()?;
-        let runners = self
-            .host
-            .external_runners_in_effect()
-            .map_err(RequestFailure::poison_without_terminal)?;
+        let runners = self.external_runners()?;
         if runners.get(runner).is_none() {
             return Ok(ExternalRunnerSupport::Unknown);
         }
@@ -6852,10 +6865,7 @@ impl RuntimeContainedTask<'_> {
         else {
             return Ok(None);
         };
-        let runners = self
-            .host
-            .external_runners_in_effect()
-            .map_err(RequestFailure::poison_without_terminal)?;
+        let runners = self.external_runners()?;
         Ok(runners
             .get(runner)
             .map(|configured| actingcommand_contract::ExternalRunnerTag {
@@ -6895,9 +6905,7 @@ impl RuntimeContainedTask<'_> {
             return Ok(Answer::Unsupported);
         }
         let host = self.host;
-        let runners = host
-            .external_runners_in_effect()
-            .map_err(RequestFailure::poison_without_terminal)?;
+        let runners = self.external_runners()?;
         let Some(runner) = runners.get(&request.runner) else {
             return Ok(Answer::RunnerUnknown);
         };
@@ -6927,8 +6935,22 @@ impl RuntimeContainedTask<'_> {
         let device = host
             .execution()?
             .external_runner_device(self.instance_alias);
-        let Ok(work_dir) = host.external_steps.work_dir(&request.runner) else {
-            return Ok(Answer::SpawnFailed);
+        // Fix round 1 (the review's third finding): a start that stopped before the program names
+        // where, and the system's error when it gave one.
+        let spawn_failed = |stage: actingcommand_execution_kernel::ExternalRunStage,
+                            os_error: Option<u32>| {
+            Answer::SpawnFailed { stage, os_error }
+        };
+        let work_dir = match host.external_steps.work_dir(&request.runner) {
+            Ok(work_dir) => work_dir,
+            Err(error) => {
+                return Ok(spawn_failed(
+                    actingcommand_execution_kernel::ExternalRunStage::WorkDir,
+                    error
+                        .raw_os_error()
+                        .and_then(|number| u32::try_from(number).ok()),
+                ));
+            }
         };
         let mut arguments = verified.args().to_vec();
         let variable = |name: &str| self.run_parameters.variable(name).cloned();
@@ -6943,7 +6965,10 @@ impl RuntimeContainedTask<'_> {
         let probe = verified.probe();
         let (level, lowered) = external::greeted_level(probe.level);
         let Some(nonce) = external::greeting_nonce() else {
-            return Ok(Answer::SpawnFailed);
+            return Ok(spawn_failed(
+                actingcommand_execution_kernel::ExternalRunStage::Nonce,
+                None,
+            ));
         };
         let Ok((server, greeting)) = ServerState::open(Hello {
             protocol: proxy::PROTOCOL,
@@ -6952,9 +6977,30 @@ impl RuntimeContainedTask<'_> {
             probe: level,
             device: None,
         }) else {
-            return Ok(Answer::SpawnFailed);
+            return Ok(spawn_failed(
+                actingcommand_execution_kernel::ExternalRunStage::Greeting,
+                None,
+            ));
         };
-        let limit = Duration::from_millis(verified.max_ms()).min(request.max);
+        // Fix round 1 (the review's sixth finding, its first point; the coordinator's eighth
+        // item): the limit takes the time the run has left before its deadline too, less the
+        // margin the end of a tree takes, so the program never runs past the package's timeout
+        // and an exit with 0 leaves the run time to go on. A blackout is kept the same way: the
+        // admission set the run's deadline before it begins.
+        let now = host
+            .monotonic_ms()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        let run_left = match self.control.deadline() {
+            0 => None,
+            deadline => Some(Duration::from_millis(deadline.saturating_sub(now))),
+        };
+        let limit = external::step_limit(
+            Duration::from_millis(verified.max_ms()),
+            request.max,
+            run_left,
+        );
+        // Fix round 1 (the review's fourth finding): the runner's own handshake time.
+        let handshake = Duration::from_millis(verified.handshake_ms());
         let program = verified.program().to_path_buf();
         let step = self
             .step_actions
@@ -6977,9 +7023,16 @@ impl RuntimeContainedTask<'_> {
         // Identifiers and words only: their JSON is never refused.
         .unwrap_or_default();
         let request_links = self.request.task_artifact_links(self.run_id);
-        let context = || {
-            unix_ms_now()
-                .map(|now| ArtifactWriteContext::new(request_links.clone(), links.clone(), now))
+        // The context of each attachment of the step. Its one failure is the system clock's
+        // (`system_clock_invalid`, `system_clock_overflow`), the whole host's clock: the
+        // Runtime's, as every read of it on the run's path.
+        let context = || -> Result<ArtifactWriteContext, RequestFailure> {
+            let now = unix_ms_now().map_err(RequestFailure::poison_without_terminal)?;
+            Ok(ArtifactWriteContext::new(
+                request_links.clone(),
+                links.clone(),
+                now,
+            ))
         };
         let now_unix_ms = || unix_ms_now().unwrap_or_default();
         let mut keeper = external::ProbeKeeper::new(
@@ -6988,7 +7041,7 @@ impl RuntimeContainedTask<'_> {
             probe.max_bytes,
             external::HostProbeWriter {
                 host,
-                context: context().map_err(RequestFailure::poison_without_terminal)?,
+                context: context()?,
                 header,
                 stream: None,
             },
@@ -7003,17 +7056,29 @@ impl RuntimeContainedTask<'_> {
             links: links.clone(),
         };
         let control = Arc::clone(&self.control);
+        let run_key = self.token.clone();
         let stop = move || {
             let stopped = match host.monotonic_ms() {
                 Ok(now) => control.cancellation_reason(now).is_some(),
                 Err(_) => true,
             };
-            stopped || host.fatal.is_shutdown_requested()
+            // Fix round 1 (the review's first finding): the run's key is still its own; a key
+            // handed on or lapsed (or a scheduler that cannot be read) ends the tree at once.
+            let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
+            stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        // E6: the device is lent from the program's start to the end of its tree.
-        let lent_mark = host
-            .lend_instance(instance_id)
-            .map_err(RequestFailure::poison_without_terminal)?;
+        // E6: the device is lent from the program's start to the end of its tree; fix round 1:
+        // the run's lease is marked lent with it, so that a pre-emption waits for that end.
+        let lent_mark = match host.lend_instance(self.token) {
+            Ok(lent_mark) => lent_mark,
+            // A lock of the admission guard, the scheduler or the lent table that failed: shared
+            // by every instance, the Runtime's.
+            Err(error) if error.is_fatal() => {
+                return Err(RequestFailure::poison_without_terminal(error));
+            }
+            // The scheduler refused the run's key (handed on or gone): the run ends with it.
+            Err(error) => return Err(external::run_failure(error)),
+        };
         let run = external::run_lent_step(
             &actingcommand_device::SystemProcessTree,
             external::LentStep {
@@ -7021,6 +7086,7 @@ impl RuntimeContainedTask<'_> {
                 arguments: &arguments,
                 directory: &work_dir,
                 limit,
+                handshake,
                 server,
                 greeting,
             },
@@ -7029,15 +7095,33 @@ impl RuntimeContainedTask<'_> {
             &mut keeper,
             verified,
         );
-        drop(lent_mark);
+        // Fix round 1 (the review's second finding): a tree confirmed empty gives the device back
+        // at its end; one that is not fences its instance first, and the instance stays marked
+        // lent until that fence is lifted, since what the program started may still drive it.
+        let tree_fence = if run.tree_confirmed {
+            drop(lent_mark);
+            None
+        } else {
+            let fence = self.fence_external_tree(request, &run, links.clone());
+            lent_mark.hold_until_unfenced();
+            Some(fence)
+        };
         // E5: the device comes back.
         if run.lent {
             for key in [
                 actingcommand_contract::APPLICATION_FOREGROUND_FACT_KEY,
                 super::runtime_facts::TASK_PAGE_FACT_KEY,
             ] {
-                host.invalidate_present_fact(instance_id, key)
-                    .map_err(RequestFailure::poison_without_terminal)?;
+                match host.invalidate_present_fact(instance_id, key) {
+                    Ok(()) => {}
+                    // The fact store's own failure (its write gate, its record, its
+                    // synchronization), which it latched already: the Runtime's.
+                    Err(error) if error.is_fatal() => {
+                        return Err(RequestFailure::poison_without_terminal(error));
+                    }
+                    // A refusal of this invalidation alone ends this run.
+                    Err(error) => return Err(external::run_failure(error)),
+                }
             }
             self.last_frame_sequence = None;
             self.pending_input_floor = Some(Instant::now());
@@ -7047,7 +7131,6 @@ impl RuntimeContainedTask<'_> {
         let mut attachment_failure = None;
         let output = if run.error_output.total > 0 {
             match context()
-                .map_err(RequestFailure::poison_without_terminal)
                 .and_then(|context| host.external_step_attachment(context, &run.error_output.bytes))
             {
                 Ok(artifact_id) => Some(ExternalStepOutput {
@@ -7062,12 +7145,16 @@ impl RuntimeContainedTask<'_> {
         } else {
             None
         };
-        if let (external::LentEnd::ProtocolInvalid(_), Some(excerpt)) = (run.end, &run.excerpt)
-            && let Err(failure) = context()
-                .map_err(RequestFailure::poison_without_terminal)
-                .and_then(|context| {
-                    host.external_step_attachment(context, external::hex(excerpt).as_bytes())
-                })
+        // Fix round 1 (the review's third finding): a failed handshake keeps the program's first
+        // bytes as a refused frame does, in hexadecimal; an attachment of this machine's ledger
+        // only, never in a value or a projection.
+        if let (
+            external::LentEnd::ProtocolInvalid(_) | external::LentEnd::HandshakeFailed { .. },
+            Some(excerpt),
+        ) = (run.end, &run.excerpt)
+            && let Err(failure) = context().and_then(|context| {
+                host.external_step_attachment(context, external::hex(excerpt).as_bytes())
+            })
         {
             attachment_failure.get_or_insert(failure);
         }
@@ -7112,9 +7199,9 @@ impl RuntimeContainedTask<'_> {
             probe_summary,
         ));
         let disposition = external::disposition(&run);
-        if disposition == StepDisposition::TreeUnconfirmed {
+        if let Some(fence) = tree_fence {
             self.external_terminal_result = Some(result);
-            return Err(self.fence_external_tree(request, links));
+            return Err(fence);
         }
         if let Some(failure) = attachment_failure {
             self.external_terminal_result = Some(result);
@@ -7146,44 +7233,68 @@ impl RuntimeContainedTask<'_> {
 
     /// Workflow #501 S4 (E7): the failure of a step whose tree could not be confirmed empty: its
     /// instance alone is fenced (`instance_resources_fenced` caused by
-    /// `external_run_tree_unconfirmed`) and the run ends with the fence; where no fence may take
-    /// it (no registered instance, a ledger failure) the failure is the Runtime's, as every
-    /// unconfirmed failure's.
-    fn fence_external_tree(
+    /// `external_run_tree_unconfirmed`, fix round 1: `count` the processes the last count of the
+    /// tree's job found when it read one, `os_error` the system's error of its end when it gave
+    /// one) and the run ends with the fence. Fix round 1 (the run-scope tripwire): where no
+    /// registered instance owns the failure any more (the instance was removed meanwhile, so
+    /// nothing of the Runtime's uses its device), the run ends alone with it. A fence that could
+    /// not be written (its lock, its clock, its record in the ledger) is the Runtime's: what the
+    /// program started may still drive a device the Runtime goes on using, and containment never
+    /// fails silently (ISO-M R0.7, as `contain_failure` latches a fence that failed).
+    fn fence_external_tree<F>(
         &self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
+        run: &super::external_step::LentRun<F>,
         links: EventLinksDraft,
     ) -> RequestFailure {
         let instance_id = self.control.instance_id;
-        let mut error = RuntimeHostError::request(
+        let remaining = run.tree_remaining;
+        let os_error = match run.tree_failure {
+            Some(actingcommand_device::ProcessTreeSystemError::Os(number)) => Some(number),
+            _ => None,
+        };
+        let error = RuntimeHostError::request(
             HostCode::ExternalRunTreeUnconfirmed,
             HostLocation::RunExternalStep,
             RuntimeErrorCode::BackendOperationFailed,
         )
         .with_outcome_values(|outcome| {
-            outcome
+            let outcome = outcome
                 .pack_operation_id(request.operation_label.as_str())
-                .external_runner(request.runner.as_str())
+                .external_runner(request.runner.as_str());
+            let outcome = match remaining {
+                Some(count) => outcome.count(count),
+                None => outcome,
+            };
+            match os_error {
+                Some(number) => outcome.os_error(number),
+                None => outcome,
+            }
         });
-        error.lifecycle.instance_id = Some(instance_id);
-        error.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+        let mut unconfirmed = error.clone();
+        unconfirmed.lifecycle.instance_id = Some(instance_id);
+        unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
         match self
             .host
-            .fence_contained_failure(&error, instance_id, links)
+            .fence_contained_failure(&unconfirmed, instance_id, links)
         {
             Ok(Some(fence)) => RequestFailure::fence_without_terminal(fence),
-            Ok(None) => RequestFailure::poison_without_terminal(error),
+            Ok(None) => super::external_step::run_failure(error),
             Err(failure) => RequestFailure::poison_without_terminal(failure),
         }
     }
 
     /// Workflow #501 S4 (E7): the failure of a step the run's stop ended, once its tree ended: the
     /// stop's own (its deadline, a client's or a person's stop, a pause whose drain timed out);
-    /// the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
-    /// (`runtime_halted`, the latched condition when there is one).
+    /// fix round 1: a key no longer the run's (handed on, gone or lapsed), the scheduler's refusal
+    /// of it; the host's shutdown, which asks no stop of the run, ends it as a halted Runtime
+    /// answers (`runtime_halted`, the latched condition when there is one).
     fn external_stop_failure(&self) -> RequestFailure {
         if let Err(stopped) = self.ensure_active() {
             return stopped;
+        }
+        if let Some(lost) = self.host.external_key_lost(self.token) {
+            return lost;
         }
         let halted = match self.host.fatal.answer() {
             Ok(Some(answer)) => answer,

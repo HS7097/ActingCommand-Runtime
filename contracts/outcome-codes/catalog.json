@@ -3184,6 +3184,14 @@
     "external_runner_file": {
       "type": "integer",
       "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
+    },
+    "external_handshake_failure": {
+      "type": "vocab:external_handshake_failure",
+      "description": "How the handshake of an external step's program failed, on external_run_handshake_failed, with exit_code beside exited (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", contracts/external-proxy.md \"Handshake\", since 0.12.165)."
+    },
+    "external_run_stage": {
+      "type": "vocab:external_run_stage",
+      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait or the read on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
     }
   },
   "vocabularies": {
@@ -12243,6 +12251,95 @@
         },
         "size_differs": {
           "description": "The image's width or height differs from the template it stands for."
+        }
+      }
+    },
+    "external_handshake_failure": {
+      "description": "How the handshake of an external step's program failed, the value external_handshake_failure of external_run_handshake_failed (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", contracts/external-proxy.md \"Handshake\", since 0.12.165). One word per situation; the handshake is the Runtime's hello, the program's ready and, on a lent stream, the Runtime's begin once the device is lent. Nothing was lent but where a begin was due, and the program's tree was ended. The first bytes the program wrote, when it wrote any, are an attachment of the run kept in this machine's ledger only.",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "ExternalHandshakeFailure"
+      },
+      "tokens": {
+        "no_reply": {
+          "description": "No valid ready came within the handshake's time (the runner's handshake_ms, or the step's limit when that is shorter)."
+        },
+        "nonce_mismatch": {
+          "description": "The ready carried another nonce than the greeting's."
+        },
+        "protocol_mismatch": {
+          "description": "The ready named another protocol than the greeting's."
+        },
+        "output_before_reply": {
+          "description": "The program's output began with something else than a valid ready: another kind, bytes that are no frame (a log line), a reply of another shape."
+        },
+        "output_ended": {
+          "description": "The program's output ended before its ready, and the program had not exited within the handshake's time."
+        },
+        "exited": {
+          "description": "The program exited before its ready, or after it and before the Runtime's begin was written; exit_code its exit code."
+        },
+        "input_refused": {
+          "description": "The program's input did not take the greeting or the begin: it closed its input, or read none of it within the handshake's time."
+        }
+      }
+    },
+    "external_run_stage": {
+      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "ExternalRunStage"
+      },
+      "tokens": {
+        "work_dir": {
+          "description": "The runner's working directory under the state root could not be made."
+        },
+        "nonce": {
+          "description": "The system's random generator gave no nonce for the greeting."
+        },
+        "greeting": {
+          "description": "The greeting could not be made."
+        },
+        "program_not_absolute": {
+          "description": "The program's path is not absolute."
+        },
+        "directory_not_absolute": {
+          "description": "The working directory's path is not absolute."
+        },
+        "nul_character": {
+          "description": "The program's path, the working directory or an argument holds a NUL character."
+        },
+        "unsupported": {
+          "description": "This platform starts no process tree."
+        },
+        "environment": {
+          "description": "The user's default environment could not be made."
+        },
+        "pipes": {
+          "description": "A pipe of the program's standard streams could not be made, or its inheritance set."
+        },
+        "job": {
+          "description": "The program's job could not be made, or its limits set."
+        },
+        "handle_list": {
+          "description": "The list of the handles the program inherits could not be made."
+        },
+        "create": {
+          "description": "The process could not be created."
+        },
+        "assign": {
+          "description": "The process could not be put into its job."
+        },
+        "resume": {
+          "description": "The process, in its job, could not be resumed."
+        },
+        "wait": {
+          "description": "The wait for the started process failed while it ran."
+        },
+        "read": {
+          "description": "The read of what the started process wrote to its standard output failed while it ran."
         }
       }
     }

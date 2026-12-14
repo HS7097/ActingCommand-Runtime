@@ -4,7 +4,9 @@
 //! an external runner, the program an external step starts, over the program's standard input
 //! (the Runtime's frames) and standard output (the program's frames). The Runtime serves and the
 //! program requests, one request at a time. Both forms of the step open with the same handshake,
-//! the Runtime's `hello` and the program's `ready`; after it a `proxy` program sends requests of a
+//! the Runtime's `hello` and the program's `ready` (Workflow #501 S4 fix round 1: a `lent`
+//! handshake then has a third step, the Runtime's `begin` once the device is lent, before which the
+//! program does not touch the device); after it a `proxy` program sends requests of a
 //! closed set, each answered `ok`, `unsupported` or `refused`. In both forms the program may send
 //! the one-way probe messages `event` and `image`, which the Runtime keeps as they are and never
 //! answers or decides on; a `lent` program sends nothing else.
@@ -264,13 +266,16 @@ fn fill<R: Read>(reader: &mut R, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-/// The word of a frame's `kind`: the handshake's two, the seven requests, the answer and the two
-/// one-way probe messages.
+/// The word of a frame's `kind`: the handshake's two, a `lent` stream's `begin`, the seven
+/// requests, the answer and the two one-way probe messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Hello,
     Ready,
+    /// Workflow #501 S4 fix round 1: the Runtime's third step of a `lent` handshake, once the
+    /// device is lent: the program may begin to drive it.
+    Begin,
     Capture,
     Tap,
     Swipe,
@@ -459,6 +464,30 @@ impl Ready {
         }
         encode_header(Kind::Ready, self, Vec::new())
     }
+}
+
+/// Workflow #501 S4 fix round 1 (contracts/external-proxy.md, "Handshake"): the third step of a
+/// `lent` handshake, `{"kind":"begin"}` and no body. The Runtime sends it once it has closed its own
+/// session of the device and that close is confirmed; before it the program does not touch the
+/// device. A close not confirmed sends none: the program's tree is ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Begin;
+
+impl Begin {
+    /// The frame of the `begin`.
+    pub fn encode(self) -> Result<WireFrame, Refusal> {
+        finish(single_kind(Kind::Begin)?, Vec::new())
+    }
+}
+
+/// A header that holds its `kind` alone.
+fn single_kind(kind: Kind) -> Result<Map<String, Value>, Refusal> {
+    let mut header = Map::new();
+    header.insert(
+        KIND.to_owned(),
+        serde_json::to_value(kind).map_err(|_| Refusal::HeaderShape)?,
+    );
+    Ok(header)
 }
 
 /// What a request asks, the closed set of a `proxy` program. Coordinates are the device's pixels
@@ -669,10 +698,16 @@ pub struct Event {
 }
 
 impl Event {
-    fn check(&self) -> Result<(), Refusal> {
+    /// Its members but its bytes.
+    fn check_header(&self) -> Result<(), Refusal> {
         if self.seq == 0 || !is_topic(&self.topic) {
             return Err(Refusal::ValueInvalid);
         }
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), Refusal> {
+        self.check_header()?;
         if self.bytes.len() > MAX_EVENT_BYTES as usize {
             return Err(Refusal::BodyTooLong);
         }
@@ -849,6 +884,20 @@ struct FrameWire {
     pixel_format: PixelFormat,
 }
 
+/// Workflow #501 S4 fix round 1 (contracts/external-proxy.md, "Probe messages"): an event whose
+/// frame is whole and within the frame's bound ([`MAX_BODY_BYTES`]), its header of an event's
+/// shape and next in its kind's sequence, and whose body is over [`MAX_EVENT_BYTES`]. It is no
+/// refusal: the event is not kept and the stream goes on; its body is read and dropped, its size
+/// kept. A frame over the frame's bound is still [`Refusal::BodyTooLong`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OversizedEvent {
+    pub seq: u64,
+    pub sent_ms: Option<u64>,
+    pub topic: String,
+    /// How many bytes its body had.
+    pub body_bytes: u64,
+}
+
 /// A frame the Runtime read from the program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inbound {
@@ -858,6 +907,8 @@ pub enum Inbound {
     Request(Request),
     /// A probe event; whether the run keeps it is [`ProbeLevel::keeps`].
     Event(Event),
+    /// Workflow #501 S4 fix round 1: a probe event over an event's bound, which no run keeps.
+    OversizedEvent(OversizedEvent),
     /// A probe image; whether the run keeps it is [`ProbeLevel::keeps`].
     Image(Image),
 }
@@ -874,6 +925,8 @@ pub struct ServerState {
     events: u64,
     /// The `seq` of the last image taken, 0 before the first.
     images: u64,
+    /// Workflow #501 S4 fix round 1: the `begin` of a `lent` stream was made.
+    begun: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -895,6 +948,7 @@ impl ServerState {
             stage: Stage::AwaitingReady,
             events: 0,
             images: 0,
+            begun: false,
         };
         Ok((state, greeting))
     }
@@ -902,6 +956,18 @@ impl ServerState {
     /// The greeting the stream opened with.
     pub fn hello(&self) -> &Hello {
         &self.hello
+    }
+
+    /// Workflow #501 S4 fix round 1: the frame of the `begin` of a `lent` stream, once: only after
+    /// its `ready` was taken. Before it, after it was made once, and on a `proxy` stream it is
+    /// [`Refusal::KindUnknown`] (a frame the stream does not take there).
+    pub fn begin(&mut self) -> Result<WireFrame, Refusal> {
+        if self.stage != Stage::Lent || self.begun {
+            return Err(Refusal::KindUnknown);
+        }
+        let frame = Begin.encode()?;
+        self.begun = true;
+        Ok(frame)
     }
 
     /// Takes the next frame the program wrote; an event's or an image's body becomes its bytes.
@@ -977,6 +1043,18 @@ impl ServerState {
         if self.events.checked_add(1) != Some(event.seq) {
             return Err(Refusal::SequenceMismatch);
         }
+        event.check_header()?;
+        // Workflow #501 S4 fix round 1: a whole frame within the frame's bound whose body is over
+        // an event's is no refusal: it is handed on as an event that is not kept.
+        if frame.body.len() > MAX_EVENT_BYTES as usize {
+            self.events = event.seq;
+            return Ok(Inbound::OversizedEvent(OversizedEvent {
+                seq: event.seq,
+                sent_ms: event.sent_ms,
+                topic: event.topic,
+                body_bytes: frame.body.len() as u64,
+            }));
+        }
         event.bytes = frame.body;
         event.check()?;
         self.events = event.seq;
@@ -1013,6 +1091,22 @@ pub fn decode_hello(frame: &WireFrame) -> Result<Hello, Refusal> {
     hello.check()?;
     no_body(frame)?;
     Ok(hello)
+}
+
+/// Workflow #501 S4 fix round 1: a `lent` program's reading of the Runtime's frame after its
+/// `ready`, which must be the `begin`: another kind is [`Refusal::KindUnknown`], another member
+/// [`Refusal::HeaderShape`], a body [`Refusal::BodyUnexpected`]. The program drives the device only
+/// after it read it.
+pub fn decode_begin(frame: &WireFrame) -> Result<(), Refusal> {
+    let mut members = header_object(frame)?;
+    if kind_of(&members)? != Some(Kind::Begin) {
+        return Err(Refusal::KindUnknown);
+    }
+    members.shift_remove(KIND);
+    if !members.is_empty() {
+        return Err(Refusal::HeaderShape);
+    }
+    no_body(frame)
 }
 
 /// The program's reading of the answer to `request`; a frame answer's body becomes its pixels.

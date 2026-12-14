@@ -309,7 +309,7 @@ impl InputBridgeLauncher for SystemInputBridgeLauncher {
             .stdin(input)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = command.spawn()?;
+        let child = crate::adb::spawn_child(&mut command)?;
         Ok(Box::new(SystemInputBridgeProcess {
             child,
             started: Instant::now(),

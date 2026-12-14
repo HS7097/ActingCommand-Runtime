@@ -26106,6 +26106,8 @@
       "values": {
         "pack_operation_id": "required",
         "external_runner": "required",
+        "count": "optional",
+        "os_error": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -26115,7 +26117,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: the Runtime ended the process tree of a linear_steps external step (at its exit, its limit, a stop of its run, a handshake or a protocol that failed) and could not confirm, within its bound, that the tree's job holds no process any more; what the program started may still drive the device. The operation: the instance alone is fenced (instance_resources_fenced, caused by this code), its run ends with the fence as its failure, no effect completion is written and its failed or cancelled terminal carries the program's result; every other instance goes on. The fence is handed on as every fence is, to a resource_fence ladder or to a person.",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: the Runtime ended the process tree of a linear_steps external step (at its exit, its limit, a stop of its run, a handshake or a protocol that failed) and could not confirm, within its bound, that the tree's job holds no process any more; what the program started may still drive the device. Fix round 1: count how many processes the last count of the job found, when it read one, and os_error the system's error of the tree's end, when it gave one. The operation: the instance alone is fenced (instance_resources_fenced, caused by this code), its run ends with the fence as its failure, no effect completion is written and its failed or cancelled terminal carries the program's result; every other instance goes on. The instance stays marked lent (a keyless observation refused device_lent_external, its monitor probe waiting) until that fence is lifted. Where no registered instance takes the fence any more (it was removed meanwhile), the run ends alone with this code; a fence that cannot be written stops the Runtime, as every containment that fails does. The fence is handed on as every fence is, to a resource_fence ladder or to a person.",
       "common_causes": "A process of the tree that the system cannot end (a process stuck in a driver call), or the job's count that could not be read.",
       "handling": "Look at the instance's processes; end what the program left by hand, then let the fence's self-check or a person's resume lift the fence."
     },
@@ -26136,7 +26138,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"; contracts/device-group.md, \"Device-level actions\"): the result: a keyless read-only observation (an observe, a capture sequence, a Lab observation; operation observe_readonly) of an instance whose device a run lends to an external runner now, from the start of the runner's program to the end of its process tree, refused under the device's admission guard with scheduler.denied and the failure's record before anything is captured: it would open the Runtime's own session beside the program's. The monitor's probe of such an instance makes no probe that round and stays due, as for another member's hold; every other path that opens a session (a backend switch, a self-check, the watch's recognition, a person's emulator control) waits for the run's key as before. The operation: nothing was captured; the refusal ends nothing else.",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"; contracts/device-group.md, \"Device-level actions\"): the result: a keyless read-only observation (an observe, a capture sequence, a Lab observation; operation observe_readonly) of an instance whose device a run lends to an external runner now, from the start of the runner's program to the end of its process tree, refused under the device's admission guard with scheduler.denied and the failure's record before anything is captured: it would open the Runtime's own session beside the program's. Fix round 1: a tree not confirmed empty keeps the instance so marked until its fence is lifted. The monitor's probe of such an instance makes no probe that round and stays due, as for another member's hold; every other path that opens a session (a backend switch, a self-check, the watch's recognition, a person's emulator control) waits for the run's key as before. The operation: nothing was captured; the refusal ends nothing else.",
       "common_causes": "A person or a tool observing the instance while a scheduled or direct run's external step runs.",
       "handling": "Observe the instance again once the run's external step has ended (actingctl status shows the run)."
     },
@@ -31654,13 +31656,13 @@
       "since": "0.12.165",
       "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its foreground gate, the run of its program and the end of its process tree, and its attachments."
     },
-    "lend_external_device": {
+    "external_device_lend": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "A Runtime host operation (Workflow #501 S4): the lend of an instance's device to an external step's program: the instance marked lent from the program's start, and its own session closed once the program answered its handshake."
+      "description": "A Runtime host operation (Workflow #501 S4): the lend of an instance's device to an external step's program: the instance marked lent from the program's start, its run's lease marked lent so that a pre-emption waits, and its own session closed once the program answered its handshake; fix round 1: also the end of the lease's lend and the check, at every turn of the program's run, that the run's key is still its own."
     },
     "run_prepared_package": {
       "owner": "runtime-host",

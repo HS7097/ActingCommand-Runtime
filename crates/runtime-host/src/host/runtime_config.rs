@@ -810,17 +810,19 @@ impl HostShared {
     /// `external_runners` section in effect, which a run's external steps read (its runners'
     /// identifiers, device access and probe, and each one's recheck before its program starts).
     /// The section passed its whole-section check when the configuration was assembled and is not
-    /// settable, so a refusal here is an invariant breach, as the ladder's section's is.
+    /// settable. Fix round 1 (the run-scope tripwire): a refusal here is not fatal, so the run that
+    /// reads the section ends alone with it; only the configuration's lock that failed (fatal, as
+    /// every lock of a table every instance shares) is the Runtime's.
     pub(super) fn external_runners_in_effect(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .external_runners()
             .map_err(|failure| {
-                RuntimeHostError::fatal(
+                RuntimeHostError::request(
                     failure.failure_code(),
                     ConfigHostLocation::ReadRuntimeConfig,
-                    RuntimeErrorCode::RuntimeHalted,
+                    RuntimeErrorCode::InvalidRequest,
                 )
                 .with_outcome_values(|outcome| failure.with_values(outcome))
             })
