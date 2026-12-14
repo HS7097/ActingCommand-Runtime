@@ -2714,8 +2714,8 @@ the section yet but a start and check-config (later slices run the programs).
   `store_foreground.allowed_application_ids` and for the same reason: only a person widens the
   list, in the configuration file, and the Runtime takes it, and checks its files, at its next
   start; no instruction can add a program. An instruction that names the key is refused
-  `config_key_not_settable` when the file names the section, and `config_key_unknown` when it does
-  not (the key then has no row in effect).
+  `config_key_not_settable` whether or not the file names the section (a key with no default
+  counts once its section, here the top level, is in the configuration).
 - **What is recorded.** The section's content goes, as written, into the start's record of its
   parameters (`config.parameters.top_level`, the row's value) and into `check-config`'s report
   (`config_manifest`): every path, digest and argument of every runner. Put no secret (a password,

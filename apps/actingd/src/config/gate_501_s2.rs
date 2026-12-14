@@ -13,8 +13,8 @@
 // digest left out is no mistake and only the file is checked (the owner's direction of 12-14);
 // an empty section and no section assemble as before; the host's recheck hands back what a start
 // takes and, once a file was replaced, refuses naming that file; check-config passes a
-// configuration with the section; an instruction never sets the key (`config_key_unknown` without
-// the section, `config_key_not_settable` with it). A runner's optional `probe` (`level`
+// configuration with the section; an instruction never sets the key (`config_key_not_settable`,
+// with or without the section). A runner's optional `probe` (`level`
 // `events`, `max_events` 10000 and `max_bytes` 1073741824 when left out) is refused member by
 // member as the runner is, and the recheck hands back the values in effect. Every program, file
 // and folder is one the test makes in its own temporary folder, and nothing is started. The
@@ -510,9 +510,10 @@ fn s2_a_shape_refusal_names_the_runner_and_the_file() {
     assert_eq!(outcome.value("external_runner_file"), None);
 }
 
-// The key is never set by an instruction: without the section it has no row and an instruction
-// naming it is `config_key_unknown`; with it, `config_key_not_settable`. The row the start
-// records carries the section as written, its fixed arguments among them.
+// The key is never set by an instruction: an instruction naming it is `config_key_not_settable`
+// with the section and without it (a key with no default counts once its section, here the top
+// level, is in the configuration). The row the start records carries the section as written, its
+// fixed arguments among them.
 #[test]
 fn s2_an_instruction_never_sets_the_section() {
     let root = TempDir::new().expect("tempdir");
@@ -543,7 +544,7 @@ fn s2_an_instruction_never_sets_the_section() {
     };
 
     let without = assemble(&root, instance_id(), None).expect("no section assembles");
-    assert_eq!(refused(&without), ConfigCode::ConfigKeyUnknown);
+    assert_eq!(refused(&without), ConfigCode::ConfigKeyNotSettable);
 
     let runner = entry(&root);
     let with = assemble(&root, instance_id(), Some(section(runner.clone())))
