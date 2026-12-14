@@ -3816,3 +3816,13 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_install_busy::ib_ih_adb_and_any_other_running_image_still_block",
 ]
 incident = ["INSTALL-BUSY"]
+
+# Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14 on external execution, LD3; contracts/lab-operations.json, the notes of runs, run show and run evidence): on made-up runs and records, no Runtime, no clock, no file. A run row carries external, the run's tags in order, right after origin, and no probe summary although the run's status holds one, and a native run's row holds exactly the members it held before; the answer of run show carries the same list and the run's probe summaries (external_probes) as they are, and a native run's answer is byte for byte the one it had; from a run's records, an external step's whole, referenced and summary rows carry its tag right after page and then the probe summary its effect recorded (the coordinator's addition of 12-14), an external step whose probe was off its tag alone, and a native step's rows carry neither, its whole row byte for byte as before.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_501_l1::l1_runs_a_tagged_run_lists_its_tags_after_origin_and_a_native_row_is_unchanged",
+    "actingcommand-lab-ops::lib::gate_501_l1::l1_run_show_a_tagged_run_carries_its_tags_and_a_native_answer_is_unchanged",
+    "actingcommand-lab-ops::lib::gate_501_l1::l1_run_evidence_an_external_step_carries_its_tag_and_probe_in_all_three_rows",
+]
+incident = ["#501 L-1"]

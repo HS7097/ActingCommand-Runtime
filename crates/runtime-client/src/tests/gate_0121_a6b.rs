@@ -71,6 +71,7 @@ fn long_run() -> LongRun {
             operation_label: STEP.to_owned(),
             from_page: PAGE.to_owned(),
             phase: None,
+            external: None,
         }),
     ];
     payloads.extend((0..CAPTURES).map(|_| {

@@ -1151,3 +1151,21 @@ tests = [
     "actingcommand-runtime-config::lib::install::tests::hold_wait_t5_the_drain_key_allows_exactly_the_drains_the_runtime_takes",
 ]
 incident = ["HOLD-WAIT"]
+
+# Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14 on external execution, LD1 to LD6 and H5; contracts/component-interfaces.md, the ledger row of revision 14): the optional members of an external step, shapes only, no writer, with the probe summary the coordinator added the same day (external_result.probe). A native step's start and effect, a frame request and an application intent as a revision-13 writer writes them are spelled as revision 13 spelled them and read back to the same bytes (t1); a step's tag (lent and proxy), a whole program result (output and proxy counts), a bare one, one with a probe that kept everything and its events' attachment and one with a probe that dropped some and no attachment, and a frame request's and an application intent's source step each round-trip as the row spells them, to the same bytes (t2); a device_access, hash_check or probe level word outside its vocabulary, or an unknown member of the tag, the handshake or the probe, does not decode (t3); a runner not of the configuration's form (empty, uppercase, a hyphen, a space, a dot, non-ASCII, 33 bytes), a handshake text empty, past its bound (65, 65 and 129 bytes) or not printable ASCII, and a probe complete with drops, incomplete without drops or with more dropped than received are refused invalid_task_semantic_payload, the tag at external and the result at external_result, while 32-byte runners, 64-, 64- and 128-byte texts, a probe at off and one that dropped all it received are taken (t4); a source step on a recognition request, an input's completion or a step's observation record is refused invalid_sanitized_payload at source_step_action_id (t5); the public projection keeps a step's tag, and an effect's projection with a program result and its probe is byte for byte the one without (t6). The run fold: a native run has no tags and its brief status encodes without the member; one external step gives its tag and the status round-trips with it; different tags are listed sorted by runner, then by access; a tag repeated on two steps counts once, and in all 120 orders of five facts, each fed twice, the fold is one fold. The run status over the scripted ledger: both reads list the tags; the full read follows each external step by its action id to its effect and carries its probe summary (none for a step whose probe was off), the brief read none, and a native run's full status has neither member. Adapted: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once (ledger [3, 14]); runtime-host's gate_503_factr test k (host.toml).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t1_a_revision_13_record_reads_back_to_the_same_bytes",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t2_each_new_member_round_trips_as_the_row_spells_it",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t3_a_word_or_member_outside_the_shapes_does_not_decode",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t4_a_malformed_runner_handshake_text_or_probe_summary_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t5_a_source_step_on_any_other_record_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t6_the_public_projection_keeps_the_tag_and_carries_no_result",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_a_native_run_has_no_tags_and_its_status_encodes_without_them",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_one_external_step_gives_its_tag",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_two_different_tags_are_listed_sorted",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_a_repeated_tag_counts_once_in_every_order",
+    "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_each_external_steps_probe_and_the_brief_none",
+]
+incident = ["#501 L-1"]

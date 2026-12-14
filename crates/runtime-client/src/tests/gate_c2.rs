@@ -1018,7 +1018,59 @@ impl RunLedger {
             operation_label: STEP.to_owned(),
             from_page: PAGE.to_owned(),
             phase: None,
+            external: None,
         })
+    }
+
+    /// Workflow #501 L-1: step `step_index`, performed by the external runner `runner`: its start
+    /// with the runner's tag and its effect with its program's result, which holds `probe`, both
+    /// linked to the step's action id as the host links them.
+    fn external_step(
+        self,
+        step_index: u32,
+        runner: &str,
+        probe: Option<actingcommand_contract::ExternalProbeSummary>,
+    ) -> Self {
+        let links = self
+            .run_links
+            .clone()
+            .with_action_id(self.issuer.mint_action_id().expect("action id"));
+        let started = TaskPayloadDraft::semantic(
+            TaskSemanticFact::StepStarted {
+                step_index,
+                operation_label: STEP.to_owned(),
+                from_page: PAGE.to_owned(),
+                phase: None,
+                external: Some(actingcommand_contract::ExternalRunnerTag {
+                    runner: runner.to_owned(),
+                    device_access: actingcommand_contract::ExternalDeviceAccess::Lent,
+                }),
+            },
+            AuditInput::new(),
+        );
+        let result = actingcommand_contract::ExternalStepResult {
+            exit_code: 0,
+            duration_ms: 120_000,
+            output: None,
+            handshake: actingcommand_contract::ExternalHandshake {
+                adapter_name: "neutral-adapter".to_owned(),
+                adapter_version: "1.0.0".to_owned(),
+                engine_version: "neutral engine 2".to_owned(),
+            },
+            hash_check: actingcommand_contract::ExternalHashCheck::Unchecked,
+            proxy: None,
+            probe,
+        };
+        let completed = TaskPayloadDraft::semantic(
+            TaskSemanticFact::EffectCompleted {
+                step_index,
+                operation_label: STEP.to_owned(),
+                external_result: Some(Box::new(result)),
+            },
+            AuditInput::new(),
+        );
+        self.record(Self::runtime_origin(), links.clone(), started.into())
+            .record(Self::runtime_origin(), links, completed.into())
     }
 
     fn terminal(self, task_result: TaskOutcome, outcome: Option<Outcome>) -> Self {
@@ -1528,4 +1580,83 @@ fn gate_a_run_names_its_dispatch_its_origin_and_its_lease_terminal() {
             "{row}"
         );
     }
+}
+
+// Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14, LD3, and the
+// probe summary added the same day): a run's status lists its external steps' tags, sorted and
+// without repeats, in both reads; the full read also carries, in the order the steps started,
+// the probe summary each external step's effect recorded, found by the step's action id (a step
+// whose probe was off has none); the brief read carries no summary; a native run's full status
+// has neither member and encodes without them.
+#[test]
+fn l1_the_full_status_carries_each_external_steps_probe_and_the_brief_none() {
+    let summary = actingcommand_contract::ExternalProbeSummary {
+        level: actingcommand_contract::ExternalProbeLevel::Events,
+        events: 31,
+        event_bytes: 7_936,
+        frames: 0,
+        frame_bytes: 0,
+        complete: true,
+        dropped: 0,
+        events_artifact_id: None,
+    };
+    let ledger = || {
+        RunLedger::new()
+            .cli_command()
+            .admitted()
+            .external_step(0, "runner_b", Some(summary))
+            .external_step(1, "runner_a", None)
+            .step_started()
+            .terminal(TaskOutcome::Success, None)
+    };
+    let tags = serde_json::json!([
+        {"runner": "runner_a", "device_access": "lent"},
+        {"runner": "runner_b", "device_access": "lent"},
+    ]);
+
+    let full = ledger().by_request(RunStatusMode::Full);
+    assert_eq!(
+        full.external_probes,
+        [crate::ExternalStepProbe {
+            step_index: 0,
+            probe: summary,
+        }]
+    );
+    let value = serde_json::to_value(&full).expect("run status JSON");
+    assert_eq!(value.get("external"), Some(&tags), "{value}");
+    assert_eq!(
+        value.get("external_probes"),
+        Some(&serde_json::json!([{
+            "step_index": 0,
+            "probe": {
+                "level": "events",
+                "events": 31,
+                "event_bytes": 7_936,
+                "frames": 0,
+                "frame_bytes": 0,
+                "complete": true,
+                "dropped": 0,
+            },
+        }])),
+        "{value}"
+    );
+
+    let brief = ledger().by_request(RunStatusMode::Brief);
+    assert!(brief.external_probes.is_empty(), "{brief:?}");
+    let value = serde_json::to_value(&brief).expect("run status JSON");
+    assert_eq!(value.get("external"), Some(&tags), "{value}");
+    assert!(value.get("external_probes").is_none(), "{value}");
+
+    let native = RunLedger::new()
+        .cli_command()
+        .admitted()
+        .step_started()
+        .terminal(TaskOutcome::Success, None)
+        .by_request(RunStatusMode::Full);
+    assert!(native.external.is_empty() && native.external_probes.is_empty());
+    let value = serde_json::to_value(&native).expect("run status JSON");
+    assert!(
+        value.get("external").is_none() && value.get("external_probes").is_none(),
+        "{value}"
+    );
 }

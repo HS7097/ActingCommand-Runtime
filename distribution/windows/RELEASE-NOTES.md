@@ -9,6 +9,20 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## 未发布：#501 L-1（账本修订 14）
+
+本节是还没发布的一张 PR（#501 L-1，外部执行的账本形状）；发布它的那一版写说明时把本节并进那一版的一节。
+接口：`ledger` 抬到 [3, 14]（**单向**）；`actingd-config` [5, 48]、`runtime-client` [12, 24]、`package` [3, 46] 不变。
+新的码和词：没有新码。账本多几个可选成员，只加形状，这一版没有任何东西写它们：
+- 外部执行步的「步开始」记录（`task.step_started`）上的 `external` `{runner, device_access}`：`runner` 是这台机器配置里外部程序的标识，`device_access` 是 `lent`、`proxy` 两个词之一。
+- 它的「效果完成」记录（`task.effect_completed`）上的 `external_result`：退出码、用时、错误输出附件的引用和是否截断、握手得来的适配程序名字和版本与引擎版本文字、`hash_check`（`checked`／`unchecked`）、留给代理的取帧和输入计数，以及信息探针的摘要 `probe`（档位 `off`／`events`／`frames`、收到的事件条数和图像张数及各自的总字节、是否完整、丢了多少、事件流附件的引用；原生步和探针关着的外部步不写）。两个附件都用现成的 `report.text` 种类。
+- 取帧请求（`capture.requested`）和应用启停意图（`application.intent`）记录上的 `source_step_action_id`，指回发起它的那一步。
+**使用中的安装会碰到的**：
+- **装上这一版就退不回只认到 `ledger` 13 的版本。** 跑过它的安装不能再回到更早的版本，不管有没有写过带新成员的记录。
+- **先换监控台，再登记外部程序。** 监控台要先换成声明 `ledger` 到 14 的版本，然后才在配置里登记第一个外部程序：没有登记外部程序，就没有任何东西写这些成员；更早的监控台离线读到带这些成员的记录会读不出。
+- **默认什么都不变。** 原生的运行和旧的记录，账本、公开投影和 Lab 的 `runs`、`run show`、`run evidence` 的输出都和以前逐字节相同。
+- **Lab**：有外部步的运行，`runs` 的行（在 `origin` 后面）和 `run show` 带 `external`（这一趟用过的标签，去重、排序）；`run evidence` 每一步的三种行在 `page` 后面带这一步的 `external`，探针开着时接着带 `probe`；`run show` 另带 `external_probes`（每个探针开着的外部步一项 `{step_index, probe}`）。`runs` 不带探针。`run evidence` 现在也读运行的「效果完成」记录；原生运行的 `run show` 不多读任何东西。
+
 ## v0.12.163
 
 本版是 v0.12.162 之后的 2 张 PR：滚动选择里一次前进拖动没让列表动时，重拖那一下换个地方起手 #2166；一对任务被挂住时告诉人一次 #2167。

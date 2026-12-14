@@ -354,6 +354,7 @@ fn record_run(
             operation_label: "open_terminal".to_owned(),
             from_page: "neutral/home".to_owned(),
             phase: None,
+            external: None,
         },
     ];
     let terminal = |task_result, final_page: Option<&str>, executed_steps, outcome| {

@@ -499,6 +499,7 @@ fn started_facts() -> Vec<TaskSemanticFact> {
             operation_label: "open_terminal".to_owned(),
             from_page: "neutral/home".to_owned(),
             phase: None,
+            external: None,
         },
     ]
 }

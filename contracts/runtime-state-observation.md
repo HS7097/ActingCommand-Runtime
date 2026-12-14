@@ -145,6 +145,14 @@ was. `run show` and MCP `ac_get_run` answer the status as it is, and so does the
 row (`actingctl runs`, MCP `ac_runs`) builds its own members and does not carry it. As for
 `failure_values`, no interface revision moves.
 
+Workflow #501 L-1 (`ledger` 14): `external` lists the tags the run's external steps' starts carry
+(`{runner, device_access}`), sorted and without repeats, folded in Full and Brief alike with no
+other read; absent for a native run. Only the Full read of a run with such a step also carries
+`external_probes`, each such step whose information probe was on as `{step_index, probe}`, its
+effect's probe summary as recorded: it follows each tagged start by its `action_id` to the step's
+one `task.effect_completed` (one targeted read a step), so a native run's read reads nothing more.
+The run list's row carries `external` and no probe summary.
+
 The run listing reads by run (Workflow #391 item 3): it first lists the runs of the
 window by their main admission (`task.requested`), their entry facts
 (`task.entry_preflight`) and their terminal (`task.completed`, `task.failed`,

@@ -21,6 +21,9 @@ pub mod codes;
 pub mod device_binding;
 pub mod emulator;
 pub mod event;
+// Workflow #501 L-1 (ledger revision 14): the ledger's shapes of an external step, its runner's tag
+// and its program's result.
+pub mod external_runner;
 pub mod fact;
 pub mod game_engine;
 pub mod installation;
@@ -91,6 +94,12 @@ pub use capture_geometry::*;
 pub use device_binding::*;
 pub use emulator::*;
 pub use event::*;
+pub use external_runner::{
+    ExternalDeviceAccess, ExternalHandshake, ExternalHashCheck, ExternalProbeLevel,
+    ExternalProbeSummary, ExternalProxyCounts, ExternalRunnerTag, ExternalStepOutput,
+    ExternalStepResult, MAX_EXTERNAL_ADAPTER_TEXT_BYTES, MAX_EXTERNAL_ENGINE_VERSION_BYTES,
+    MAX_EXTERNAL_RUNNER_ID_BYTES, external_runner_id_valid,
+};
 pub use fact::*;
 pub use game_engine::*;
 pub use installation::*;

@@ -4236,3 +4236,7 @@ mod gate_479_f3a;
 // the wire, its check and its projection.
 #[path = "gate_503_cyc3.rs"]
 mod gate_503_cyc3;
+// Workflow #501 L-1 (ledger revision 14): the optional members of an external step, their reader,
+// their round trips and their public projection.
+#[path = "gate_501_l1.rs"]
+mod gate_501_l1;

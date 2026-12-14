@@ -217,6 +217,7 @@ impl Recorder {
                 operation_label: STEP.to_owned(),
                 from_page: HOME.to_owned(),
                 phase: None,
+                external: None,
             },
         )
     }

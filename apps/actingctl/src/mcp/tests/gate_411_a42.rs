@@ -408,6 +408,7 @@ impl RunLedger {
                     operation_label: operation.clone(),
                     from_page: page.clone(),
                     phase: None,
+                    external: None,
                 },
             );
             ledger.push(

@@ -324,6 +324,7 @@ impl Ledger {
                     operation_label: "open_terminal".to_owned(),
                     from_page: "neutral/home".to_owned(),
                     phase: None,
+                    external: None,
                 },
                 TaskSemanticFact::StepFinished {
                     step_index: 0,

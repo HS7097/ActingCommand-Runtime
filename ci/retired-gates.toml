@@ -2268,3 +2268,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "HOLD-WAIT (the coordinator's ruling HW8; contracts/component-interfaces.md, the runtime-client row of revision 24: a tool's hold that asks no run to stop and PauseScheduling.drain_timeout_ms up to 3600000, declared [12, 24])"
 reason = "Renamed: the name gave the range [12, 23] and the row of revision 23, while the test asserts the declaration [12, 24] and the rows of revision 12 (its floor 12) and 24 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 24], the row of revision 12 says min is 12 and the row of revision 24 declares [12, 24]."
+
+# host.toml, the row of #503 FACT-R (the declared ledger range; Workflow #501 L-1).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13"
+ruling = "Workflow #501 L-1 (the coordinator's rulings of 12-14, LD6; contracts/component-interfaces.md, the ledger row of revision 14: the optional members of an external step, declared [3, 14])"
+reason = "Renamed: the name gave the range [3, 13] the build declared since Workflow #392 RM-1, while the test asserts the declaration [3, 14] since Workflow #501 L-1 (ledger max 14), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_14, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 14], the rows of revisions 11 to 13 still say [3, 11], [3, 12] and [3, 13] and the row of revision 14 [3, 14]."

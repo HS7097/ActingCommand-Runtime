@@ -261,6 +261,7 @@ impl Ledger {
                 operation_label: "open_list".to_owned(),
                 from_page: "neutral/home".to_owned(),
                 phase: None,
+                external: None,
             },
         );
         // Step 0 taps inside the button's box, at a point drawn in it.
@@ -317,6 +318,7 @@ impl Ledger {
                 operation_label: "scroll_list".to_owned(),
                 from_page: "neutral/list".to_owned(),
                 phase: None,
+                external: None,
             },
         );
         // Step 1 swipes from one box to another: two boxes, so no single box and no point.

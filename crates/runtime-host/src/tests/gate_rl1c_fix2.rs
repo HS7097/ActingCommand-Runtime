@@ -186,6 +186,7 @@ impl Appender {
                 operation_label: "fixture_operation".to_owned(),
                 from_page: "fixture/home".to_owned(),
                 phase: None,
+                external: None,
             },
             TaskSemanticFact::TerminalCommitted {
                 task_result: TaskOutcome::Failure,
