@@ -2238,9 +2238,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: a linear_steps step whose effect is an external step (\"external\": {\"runner\", \"args\", \"max_ms\"}) reached its turn, and the runtime it runs on runs no external step (a fixture, or since Workflow #501 S4 a run of the host on an instance with no physical device to lend), though its configuration named the runner; nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner its runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause: a scheduled task is retried after its back-off and fails the same way until the build or the package changes.",
-      "common_causes": "The installed Runtime does not run external steps yet; the package was made for a later build.",
-      "handling": "Run the package on a build that runs external steps, or take the external step out of the package."
+      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: a linear_steps step whose effect is an external step (\"external\": {\"runner\", \"args\", \"max_ms\"}) reached its turn, and the runtime it runs on runs no external step (a fixture, or since Workflow #501 S4 a run of the host on an instance with no physical device to lend), though its configuration named the runner; nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner its runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause: a scheduled task is retried after its back-off and fails the same way until the instance or the package changes.",
+      "common_causes": "The instance has no physical device for the host to lend; or the runtime is a fixture.",
+      "handling": "Run the package on an instance with a physical device, or take the external step out of it."
     },
     "contained_task_linear_external_unconfirmed": {
       "category": "error",
