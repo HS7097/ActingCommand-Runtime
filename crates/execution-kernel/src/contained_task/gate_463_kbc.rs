@@ -1245,7 +1245,10 @@ fn kc_a_scan_without_an_end_finds_its_card_stops_early_and_taps_once() {
 // 76 px) and then twice not at all, and the run fails `selection_scan_early_stop_unreached` at the
 // stage `select_scan_end` on the last of those viewports, the seventh (index 6). Card 2 is not
 // pressed: the six advances are the run's only inputs, each an intent before it and no completion
-// after it, and no decision is recorded.
+// after it, and no decision is recorded. REDRAG-FAR: the sixth, made right after the first viewport
+// that did not move, presses at the centre (22, 41) of the part (20, 40, 4 x 2) of the advance's
+// press box away from the fifth's press (30, 44), and ends at (30, 20) as every advance does; at
+// the foot it moves the list not at all either.
 #[test]
 fn kc_a_scan_without_an_end_that_stops_moving_first_fails_and_presses_nothing() {
     let case = "not found without an end";
@@ -1261,9 +1264,16 @@ fn kc_a_scan_without_an_end_that_stops_moving_first_fails_and_presses_nothing() 
     );
     assert_eq!(value(&error, "stage"), json!("select_scan_end"));
     assert_eq!(value(&error, "viewport_index"), json!(6));
+    let redrawn = InputAction::Swipe {
+        x1: 22,
+        y1: 41,
+        x2: 30,
+        y2: 20,
+        duration_ms: 300,
+    };
     assert_eq!(
         device.inputs(),
-        [ADVANCE, ADVANCE, ADVANCE, ADVANCE, ADVANCE, ADVANCE].as_slice()
+        [ADVANCE, ADVANCE, ADVANCE, ADVANCE, ADVANCE, redrawn].as_slice()
     );
     assert!(device.records().is_empty(), "no decision is recorded");
     assert_intents_then_inputs(case, &device, false);
