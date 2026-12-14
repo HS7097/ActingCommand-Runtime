@@ -8,11 +8,12 @@
 //! services are the provider's to name; this shape names none of them.
 //!
 //! FGBG-1 (`runtime-client` [18, 25]): the Runtime keeps its latest read in memory and answers a
-//! connection bound to `ui` (or `via` the UI) with it, in revision 18's shape; the other bound
-//! connections are read for, and their answer carries revision 25's member `pending_move`. A
-//! console pinned to an earlier contract refuses a whole status that carries a word or a member it
-//! does not know, so no enum or structure of revision 18's shape below gains a word or a member
-//! until `min` has risen past the revision that adds it.
+//! connection bound to `ui` (or `via` the UI) with it; the other bound connections are read for.
+//! Revision 25's member `pending_move` is answered only to a `Status` that asks it
+//! (`RuntimeOperation::Status.with_pending_move`), on any channel; every other answer carries
+//! revision 18's shape alone. A reader pinned to an earlier contract refuses a whole status that
+//! carries a word or a member it does not know, so no enum or structure of revision 18's shape
+//! below gains a word or a member until `min` has risen past the revision that adds it.
 
 use serde::{Deserialize, Serialize};
 
@@ -37,8 +38,9 @@ pub struct EmulatorHostStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mismatch: Option<EmulatorHostMismatch>,
     /// FGBG-1 (`runtime-client` 25): the move of the host program the setting asks for, while the
-    /// read finds it on another desktop (`mismatch` `host_on_other_desktop`); absent otherwise,
-    /// while the read cannot tell, and always on a connection bound to `ui` or `via` the UI.
+    /// read finds it on another desktop (`mismatch` `host_on_other_desktop`); only in the answer
+    /// to a `Status` that asked it (`with_pending_move`), and absent there otherwise and while the
+    /// read cannot tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_move: Option<EmulatorHostPendingMove>,
 }

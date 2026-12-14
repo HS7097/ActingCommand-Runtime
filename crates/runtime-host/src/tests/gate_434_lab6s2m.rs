@@ -456,7 +456,7 @@ fn lab6s2m_the_receipt_rule_on_a_lab_binding_that_declares_a_word() {
             (EventActor::Cli, EventSource::Cli),
             (EventActor::Agent, EventSource::Adapter),
         ] {
-            for operation in [RuntimeOperation::Status, RuntimeOperation::Health] {
+            for operation in [RuntimeOperation::status(), RuntimeOperation::Health] {
                 let request = request_as(&client, actor, source, operation);
                 let receipt = client.send(&request);
                 assert_eq!(
@@ -484,7 +484,7 @@ fn lab6s2m_the_receipt_rule_on_a_lab_binding_that_declares_a_word() {
             &client,
             EventActor::Lab,
             EventSource::Lab,
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         );
         let receipt = client.send(&from_lab);
         assert_eq!(

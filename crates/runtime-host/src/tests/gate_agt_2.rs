@@ -151,7 +151,7 @@ impl Bed {
     }
 
     fn status(&self, host: &RuntimeHost) -> AgentWakeStatus {
-        let receipt = self.receipt(host, RuntimeOperation::Status);
+        let receipt = self.receipt(host, RuntimeOperation::status());
         let Some(RuntimeResult::Status { status }) = receipt.result() else {
             panic!("a status: {receipt:?}");
         };
@@ -159,7 +159,7 @@ impl Bed {
     }
 
     fn instance(&self, host: &RuntimeHost) -> RuntimeInstanceStatus {
-        let receipt = self.receipt(host, RuntimeOperation::Status);
+        let receipt = self.receipt(host, RuntimeOperation::status());
         let Some(RuntimeResult::Status { status }) = receipt.result() else {
             panic!("a status: {receipt:?}");
         };

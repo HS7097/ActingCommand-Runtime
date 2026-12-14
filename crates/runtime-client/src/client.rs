@@ -1183,10 +1183,25 @@ impl RuntimeClient {
     pub fn status(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
         match self.execute(
             ClientLocation::RuntimeStatus.location(),
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         )? {
             RuntimeResult::Status { status } => Ok(status),
             _ => Err(self.unexpected_result(ClientLocation::RuntimeStatus.location())),
+        }
+    }
+
+    /// FGBG-1 (`runtime-client` 25): [`Self::status`] that asks `emulator_host.pending_move` too
+    /// (`Status.with_pending_move`). A caller sends it only to a Runtime whose manifest declares
+    /// `runtime-client` 25 or later; a Runtime that does not know the member and drops the
+    /// connection is reported as `runtime_operation_unsupported`, as `pool_view` reports it.
+    pub fn status_with_pending_move(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        const OPERATION: Location = ClientLocation::RuntimeStatus.location();
+        match self.send_or_dropped(OPERATION, RuntimeOperation::status_with_pending_move())? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::Status { status } => Ok(status),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
         }
     }
 

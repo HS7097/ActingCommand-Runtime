@@ -564,7 +564,7 @@ fn unconfirmed_teardown_retains_owner_handle_and_rejects_work() {
                 .any(|event| event.event_type() == EventType::TaskCompleted)
         );
         // Workflow #403: the Runtime answers, and its status shows the instance's fence.
-        let status = client.request(RuntimeOperation::Status);
+        let status = client.request(RuntimeOperation::status());
         let answered = host
             .process_request_for_test(&status, ConnectionId::new(177).expect("connection"))
             .expect("status receipt");

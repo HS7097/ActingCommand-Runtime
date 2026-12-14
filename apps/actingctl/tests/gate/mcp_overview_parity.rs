@@ -609,7 +609,7 @@ fn serve(
                     .as_ref()
                     .and_then(actingcommand_contract::DeclaredInitiator::initiator),
             },
-            RuntimeOperation::Status => {
+            RuntimeOperation::Status { .. } => {
                 record("status");
                 RuntimeResult::Status {
                     status: status.clone(),

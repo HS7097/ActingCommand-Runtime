@@ -157,9 +157,11 @@ pub use pool_view::*;
 // `DisplayRuleViewed` (`display_rule.rs`), which no client of 21 sends; every other request is
 // answered as before, declared [12, 22]. Revision 23 (POOL-VIEW): the request kind `PoolView` with
 // its result `PoolViewed` (`pool_view.rs`), which no client of 22 sends; every earlier request is
-// answered as before, declared [12, 23]. Revision 25 (FGBG-1): the status member
-// `emulator_host.pending_move` (`EmulatorHostPendingMove`), answered on no connection bound to `ui`
-// (nor `via` the UI); the same release answers `emulator_host` on those too, in revision 18's
+// answered as before, declared [12, 23]. Revision 25 (FGBG-1): the request member
+// `Status.with_pending_move` and the status member `emulator_host.pending_move`
+// (`EmulatorHostPendingMove`), answered only to a `Status` that asks it, on any channel, so a
+// request without it is answered as under revision 24 but for the console; the same release
+// answers `emulator_host` on a connection bound to `ui` (or `via` the UI) too, in revision 18's
 // shape from the Runtime's latest read, which a reader of 17 or lower refuses, so `min` is 18:
 // declared [18, 25].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
@@ -2122,8 +2124,8 @@ pub struct RuntimeControlPlaneStatus {
     /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18): where the emulator host
     /// program runs, one bounded read made for this answer; absent where the provider has no
     /// emulator host to read. FGBG-1 (`runtime-client` [18, 25]): on a connection bound to `ui`
-    /// (or `via` the UI) the Runtime's latest read, in revision 18's shape, absent until it made
-    /// one; on any other bound connection a read made for this answer, with `pending_move`. Boxed
+    /// (or `via` the UI) the Runtime's latest read, absent until it made one; on any other bound
+    /// connection a read made for this answer; `pending_move` only when the `Status` asked it. Boxed
     /// (HOSTDESK-2): the member grew with the read's sides and the setting, and inline it would
     /// make this status, and so the observed-state fact that carries it, far larger than that
     /// fact's other variants; the wire is the same.
@@ -4282,7 +4284,15 @@ pub enum RuntimeOperation {
     RequestShutdown {
         target: RuntimeShutdownTarget,
     },
-    Status,
+    /// The control plane's status. FGBG-1 (`runtime-client` 25): `with_pending_move` asks
+    /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
+    /// Absent (false), the request serializes, and the status answers, byte for byte as under
+    /// revision 24. A client sends it only to a Runtime whose manifest declares `runtime-client`
+    /// 25 or later.
+    Status {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_pending_move: bool,
+    },
     ProjectInterface {
         request: ProjectInterfaceRequest,
     },
@@ -4775,6 +4785,20 @@ pub enum RuntimeOperation {
 }
 
 impl RuntimeOperation {
+    /// The status read, as every revision sends it (`Status` without `with_pending_move`).
+    pub const fn status() -> Self {
+        Self::Status {
+            with_pending_move: false,
+        }
+    }
+
+    /// FGBG-1 (`runtime-client` 25): the status read that asks `emulator_host.pending_move` too.
+    pub const fn status_with_pending_move() -> Self {
+        Self::Status {
+            with_pending_move: true,
+        }
+    }
+
     pub fn acquire_lease(instance_alias: impl Into<String>, holder_id: IssuedHolderId) -> Self {
         Self::AcquireLease {
             instance_alias: instance_alias.into(),
@@ -4829,7 +4853,7 @@ impl RuntimeOperation {
         match self {
             Self::RequestShutdown { target } => target.validate(),
             Self::Health
-            | Self::Status
+            | Self::Status { .. }
             | Self::MonitorStatus
             | Self::RuntimeFactSnapshot
             | Self::PerformanceStatus
@@ -5201,7 +5225,7 @@ impl fmt::Debug for RuntimeOperation {
         formatter.write_str(match self {
             Self::Health => "RuntimeOperation::Health",
             Self::RequestShutdown { .. } => "RuntimeOperation::RequestShutdown",
-            Self::Status => "RuntimeOperation::Status",
+            Self::Status { .. } => "RuntimeOperation::Status",
             Self::ProjectInterface { .. } => {
                 "RuntimeOperation::ProjectInterface(<version-negotiation>)"
             }

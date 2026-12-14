@@ -160,7 +160,7 @@ fn device_resets(state: &FakeState) -> usize {
 /// The status rows of the instances.
 fn instances(address: SocketAddr) -> Vec<actingcommand_contract::RuntimeInstanceStatus> {
     let mut reader = TestClient::connect_address(address);
-    let request = reader.request(RuntimeOperation::Status);
+    let request = reader.request(RuntimeOperation::status());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("the status: {receipt:?}");

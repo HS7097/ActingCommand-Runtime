@@ -12,13 +12,14 @@
 //!   and no read while `watch_enabled` is off). A read that finds no emulator host leaves nothing
 //!   kept. A start decision's reads are its own and keep nothing.
 //! - **The console's answer.** A connection bound to `ui`, or one that came `via` the UI, is
-//!   answered the kept read in revision 18's shape (no `pending_move`), and no read is made for it;
-//!   nothing is answered before the first read. Every other bound connection is read for, as
-//!   before, and keeps that read.
-//! - **`pending_move`.** Only while the read finds the host program on another desktop than the
-//!   setting's (`mismatch` `host_on_other_desktop`): the applications whose emulator's window the
-//!   read found (by the instance number their vendor's discovery bound them to), each with what
-//!   holds it now ([`MoveHolds`]), and how many emulator windows are no application's.
+//!   answered the kept read, and no read is made for it; nothing is answered before the first
+//!   read. Every other bound connection is read for, as before, and keeps that read.
+//! - **`pending_move`.** Only to a `Status` that asked it (`with_pending_move`, on any channel),
+//!   from the read its answer carries, and only while that read finds the host program on another
+//!   desktop than the setting's (`mismatch` `host_on_other_desktop`): the applications whose
+//!   emulator's window the read found (by the instance number their vendor's discovery bound them
+//!   to), each with what holds it now ([`MoveHolds`]), and how many emulator windows are no
+//!   application's. A `Status` without the member gets revision 18's shape alone.
 
 use super::*;
 use crate::codes::HostLocation;

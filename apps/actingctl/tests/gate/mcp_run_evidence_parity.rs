@@ -655,7 +655,7 @@ fn serve(mut stream: TcpStream, owner_epoch: OwnerEpoch, ledger: &Ledger) {
                     .and_then(actingcommand_contract::DeclaredInitiator::initiator),
             },
             // No instance is configured: the run's evidence names none.
-            RuntimeOperation::Status => RuntimeResult::Status {
+            RuntimeOperation::Status { .. } => RuntimeResult::Status {
                 status: RuntimeControlPlaneStatus::new(owner_epoch, Vec::new())
                     .expect("scripted status"),
             },

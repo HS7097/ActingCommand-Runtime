@@ -2,19 +2,22 @@
 
 //! FGBG-1 (`runtime-client` [18, 25]; `contracts/emulator-control.md`, "Where the emulator host
 //! runs", "The kept read and the console", "What a move waits for"): the move of the emulator host
-//! program that `emulator_host.next_start` asks for is shown, and nothing acts on it.
+//! program that `emulator_host.next_start` asks for is shown to a `Status` that asks it
+//! (`with_pending_move`), and nothing acts on it.
 //!
 //! - t1, t2: on `hostdesk_host` (one application emulator-controlled from its start, its
 //!   emulator's instance number 0, `start_emulator` named, the Runtime's manual clock), a `lab`
-//!   connection's `Status`: no `pending_move` while the setting is met, the host program does not
-//!   run or the read cannot tell; while it runs on another desktop, the application listed with
-//!   what holds it, read from the pauses, the key and `start_emulator` as they are now.
-//! - t3, t4: on a provider whose one application is bound by no discovery, a `ui` connection and a
-//!   `lab` one that came `via` the UI are answered the kept read in revision 18's shape and read
-//!   nothing; a poll of the emulator watch reads once and keeps what it read.
+//!   connection's `Status` that asks: no `pending_move` while the setting is met, the host program
+//!   does not run or the read cannot tell; while it runs on another desktop, the application
+//!   listed with what holds it, read from the pauses, the key and `start_emulator` as they are now.
+//! - t3 to t5: on a provider whose one application is bound by no discovery, the host program on
+//!   another desktop than the setting's: a `Status` that does not ask gets no `pending_move` on any
+//!   connection, in revision 24's shape; one that asks gets it on every connection, the console's
+//!   from the kept read with no read made for it; a poll of the emulator watch reads once and keeps
+//!   what it read.
 
 use super::gate_369_s6c::{GATE_WAIT, instance_scope, send};
-use super::gate_511_hostdesk1::{bound, status_of};
+use super::gate_511_hostdesk1::{bound, status_of, status_with_pending_move_of};
 use super::gate_511_hostdesk2::{
     answer, configure, hostdesk_host, manifest, on, read, script, side,
 };
@@ -35,18 +38,18 @@ use serde_json::{Value, json};
 
 /// The application `hostdesk_host` registers.
 const A: &str = "hostdesk.instance.a";
-/// The application of t3 and t4, bound by no discovery.
+/// The application of t3 to t5, bound by no discovery.
 const PLAIN: &str = "fgbg.instance.plain";
 const DEFAULT: &str = "Default";
 const BACKGROUND: &str = "background";
 /// `emulator_control.watch_interval_ms`'s default.
 const WATCH_INTERVAL_MS: u64 = 60_000;
 
-/// `emulator_host` as a console of `runtime-client` 18 to 24 decodes it: revision 18's members,
-/// unknown members refused as that structure refuses them.
+/// `emulator_host` as a reader of `runtime-client` 18 to 24 decodes it: revision 18's members,
+/// which revision 24 still has, unknown members refused as that structure refuses them.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EmulatorHostAsRevision18 {
+struct EmulatorHostAsRevision24 {
     observed_at_unix_ms: u64,
     placement: EmulatorHostPlacement,
     next_start: EmulatorHostTarget,
@@ -55,15 +58,15 @@ struct EmulatorHostAsRevision18 {
     mismatch: Option<EmulatorHostMismatch>,
 }
 
-/// The `emulator_host` of one `Status` on `client`, a `lab` connection.
+/// The `emulator_host` of one `Status` that asks `pending_move` on `client`, a `lab` connection.
 fn lab_emulator_host(client: &mut TestClient) -> EmulatorHostStatus {
-    status_of(client, EventActor::Lab, EventSource::Lab)
+    status_with_pending_move_of(client, EventActor::Lab, EventSource::Lab)
         .emulator_host()
         .cloned()
         .expect("the lab answer carries emulator_host")
 }
 
-/// What holds `A` in the `pending_move` of one `Status` on `client`.
+/// What holds `A` in the `pending_move` of one `Status` that asks it on `client`.
 fn held_by(client: &mut TestClient) -> EmulatorHostHeldBy {
     let shown = lab_emulator_host(client);
     let Some(EmulatorHostPendingMove { running, .. }) = shown.pending_move.clone() else {
@@ -135,29 +138,40 @@ fn plain_host(
 }
 
 /// The host program on `background` beside one emulator window there of a number no application
-/// is bound to.
+/// is bound to; the setting (the defaults file's) is `foreground`.
 fn elsewhere() -> EmulatorHostPlacement {
     read(on(BACKGROUND), vec![side(BACKGROUND, &[3])], false)
 }
 
-/// What a `ui` answer's `emulator_host` must be, encoded: revision 18's members alone, decoded by
-/// revision 18's shape and encoded again unchanged.
-fn assert_revision_18_shape(shown: &EmulatorHostStatus) {
+/// The move `elsewhere` asks for: to `foreground`, no application's emulator, one window
+/// unmanaged.
+fn elsewhere_move() -> EmulatorHostPendingMove {
+    EmulatorHostPendingMove {
+        to: EmulatorHostTarget::Foreground,
+        running: Vec::new(),
+        unmanaged: 1,
+        phase: EmulatorHostMovePhase::Waiting,
+    }
+}
+
+/// An answer's `emulator_host` that did not ask `pending_move`, encoded: revision 18's members
+/// alone, decoded by revision 24's shape and encoded again unchanged.
+fn assert_revision_24_shape(shown: &EmulatorHostStatus) {
     let encoded = serde_json::to_value(shown).expect("emulator_host encodes");
     assert!(encoded.get("pending_move").is_none(), "{encoded}");
-    let as_18: EmulatorHostAsRevision18 =
-        serde_json::from_value(encoded.clone()).expect("revision 18's shape decodes it");
+    let as_24: EmulatorHostAsRevision24 =
+        serde_json::from_value(encoded.clone()).expect("revision 24's shape decodes it");
     assert_eq!(
-        serde_json::to_value(&as_18).expect("revision 18's shape encodes"),
+        serde_json::to_value(&as_24).expect("revision 24's shape encodes"),
         encoded
     );
 }
 
-// t1: no move is shown while the setting is met (the host program and its emulator on `Default`,
-// `foreground`), while the read cannot tell (`host_without_window`, the setting `background`), and
-// while the host program does not run (its next start places it).
+// t1: a `Status` that asks shows no move while the setting is met (the host program and its
+// emulator on `Default`, `foreground`), while the read cannot tell (`host_without_window`, the
+// setting `background`), and while the host program does not run (its next start places it).
 #[test]
-fn fgbg_b1_t1_a_met_setting_or_a_read_that_cannot_tell_carries_no_pending_move() {
+fn fgbg_b1_t1_asked_a_met_setting_or_a_read_that_cannot_tell_carries_no_pending_move() {
     let root = TempDir::new().expect("tempdir");
     let a = instance_id();
     let a_state = x_state();
@@ -206,13 +220,13 @@ fn fgbg_b1_t1_a_met_setting_or_a_read_that_cannot_tell_carries_no_pending_move()
 }
 
 // t2: the setting `background`, the host program on `Default` beside the windows of numbers 0
-// (the application's) and 4 and one without a number: the move to `background` lists the
-// application, two windows unmanaged, `waiting`. What holds it is read now, each time: nothing
-// (`none`), a client's lease (`operator`), a self-check's claim (`run`), `start_emulator` off
-// (`not_autostarted`), its own `quiet_or_lift` pause (`tool`), the global pause beside it
+// (the application's) and 4 and one without a number: the move to `background` a `Status` asks
+// lists the application, two windows unmanaged, `waiting`. What holds it is read now, each time:
+// nothing (`none`), a client's lease (`operator`), a self-check's claim (`run`), `start_emulator`
+// off (`not_autostarted`), its own `quiet_or_lift` pause (`tool`), the global pause beside it
 // (`person`).
 #[test]
-fn fgbg_b1_t2_a_setting_not_met_lists_each_running_application_with_what_holds_it() {
+fn fgbg_b1_t2_asked_each_running_application_is_listed_with_what_holds_it() {
     let root = TempDir::new().expect("tempdir");
     let a = instance_id();
     let a_state = x_state();
@@ -324,13 +338,13 @@ fn fgbg_b1_t2_a_setting_not_met_lists_each_running_application_with_what_holds_i
     host.close().expect("close host");
 }
 
-// t3: before any read is kept, a `ui` connection and a `lab` one that came `via` the UI are
-// answered no `emulator_host` and read nothing. A `lab` answer reads once and carries
-// `pending_move`; 5 s later both console connections are answered that kept read (its
-// `observed_at_unix_ms`, `mismatch` `host_on_other_desktop`) in revision 18's shape, with no read
-// made for them.
+// t3: with the host program on another desktop than the setting's, a `Status` that does not ask
+// gets no `pending_move` on any connection: a `lab` one (a read made for it) and, from the read it
+// kept, a `ui` one and a `lab` one that came `via` the UI (no read made for them, the kept read's
+// time). Each `emulator_host` has revision 18's members alone and revision 24's shape decodes and
+// encodes it unchanged.
 #[test]
-fn fgbg_b1_t3_the_console_is_answered_the_kept_read_in_revision_18s_shape_reading_nothing() {
+fn fgbg_b1_t3_not_asked_no_connection_gets_pending_move_and_revision_24_decodes_it() {
     let root = TempDir::new().expect("tempdir");
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let reads = script(vec![elsewhere()]);
@@ -338,34 +352,24 @@ fn fgbg_b1_t3_the_console_is_answered_the_kept_read_in_revision_18s_shape_readin
     let host = plain_host(&root, &clock, &reads, &count);
     let mut ui = bound(&host, RuntimeChannel::Ui);
     let mut via = bound_via_ui(&host);
+    let mut lab = bound(&host, RuntimeChannel::Lab);
 
     let first = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
-    assert_eq!(first.emulator_host(), None);
-    let first = status_of(&mut via, EventActor::Lab, EventSource::Lab);
-    assert_eq!(first.emulator_host(), None);
-    assert_eq!(
-        count.load(Ordering::Acquire),
-        0,
-        "nothing read for the console"
-    );
+    assert_eq!(first.emulator_host(), None, "no read kept yet");
+    assert_eq!(count.load(Ordering::Acquire), 0, "no read for the console");
 
-    let mut lab = bound(&host, RuntimeChannel::Lab);
-    let made = lab_emulator_host(&mut lab);
-    assert_eq!(
-        count.load(Ordering::Acquire),
-        1,
-        "one read for the lab answer"
-    );
+    let status = status_of(&mut lab, EventActor::Lab, EventSource::Lab);
+    let made = status
+        .emulator_host()
+        .expect("the lab answer carries emulator_host");
+    assert_eq!(count.load(Ordering::Acquire), 1, "one read for the lab");
     assert_eq!(made.observed_at_unix_ms, 1_000);
     assert_eq!(
-        made.pending_move,
-        Some(EmulatorHostPendingMove {
-            to: EmulatorHostTarget::Foreground,
-            running: Vec::new(),
-            unmanaged: 1,
-            phase: EmulatorHostMovePhase::Waiting,
-        })
+        made.mismatch,
+        Some(EmulatorHostMismatch::HostOnOtherDesktop)
     );
+    assert_eq!(made.pending_move, None);
+    assert_revision_24_shape(made);
 
     clock.advance(5_000);
     for (client, actor, source) in [
@@ -378,13 +382,12 @@ fn fgbg_b1_t3_the_console_is_answered_the_kept_read_in_revision_18s_shape_readin
             .expect("the console is answered the kept read");
         assert_eq!(shown.observed_at_unix_ms, 1_000, "the kept read's time");
         assert_eq!(shown.placement, elsewhere());
-        assert_eq!(shown.next_start, EmulatorHostTarget::Foreground);
         assert_eq!(
             shown.mismatch,
             Some(EmulatorHostMismatch::HostOnOtherDesktop)
         );
         assert_eq!(shown.pending_move, None);
-        assert_revision_18_shape(shown);
+        assert_revision_24_shape(shown);
     }
     assert_eq!(
         count.load(Ordering::Acquire),
@@ -396,11 +399,51 @@ fn fgbg_b1_t3_the_console_is_answered_the_kept_read_in_revision_18s_shape_readin
     host.close().expect("close host");
 }
 
-// t4: the emulator watch's first poll (no instance of its own to read) reads where the host
-// program runs once and keeps it with the Runtime clock's time; a `ui` connection is then answered
-// that read, in revision 18's shape, and nothing more is read.
+// t4: the same, asked: a `lab` connection's `Status` gets the move from a read made for it; 5 s
+// later a `ui` one and a `lab` one that came `via` the UI get it from that kept read (its time),
+// no read made for them.
 #[test]
-fn fgbg_b1_t4_a_watch_poll_reads_once_and_keeps_the_read_the_console_is_answered() {
+fn fgbg_b1_t4_asked_every_connection_gets_pending_move_the_console_from_the_kept_read() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let reads = script(vec![elsewhere()]);
+    let count = Arc::new(AtomicUsize::new(0));
+    let host = plain_host(&root, &clock, &reads, &count);
+    let mut ui = bound(&host, RuntimeChannel::Ui);
+    let mut via = bound_via_ui(&host);
+    let mut lab = bound(&host, RuntimeChannel::Lab);
+
+    let made = lab_emulator_host(&mut lab);
+    assert_eq!(count.load(Ordering::Acquire), 1, "one read for the lab");
+    assert_eq!(made.pending_move, Some(elsewhere_move()));
+
+    clock.advance(5_000);
+    for (client, actor, source) in [
+        (&mut ui, EventActor::Cli, EventSource::Cli),
+        (&mut via, EventActor::Lab, EventSource::Lab),
+    ] {
+        let status = status_with_pending_move_of(client, actor, source);
+        let shown = status
+            .emulator_host()
+            .expect("the console is answered the kept read");
+        assert_eq!(shown.observed_at_unix_ms, 1_000, "the kept read's time");
+        assert_eq!(shown.pending_move, Some(elsewhere_move()));
+    }
+    assert_eq!(
+        count.load(Ordering::Acquire),
+        1,
+        "no read made for the console"
+    );
+    drop((ui, via, lab));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+// t5: the emulator watch's first poll (no instance of its own to read) reads where the host
+// program runs once and keeps it with the Runtime clock's time; a `ui` connection is then answered
+// that read, in revision 24's shape, and nothing more is read.
+#[test]
+fn fgbg_b1_t5_a_watch_poll_reads_once_and_keeps_the_read_the_console_is_answered() {
     let root = TempDir::new().expect("tempdir");
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let reads = script(vec![elsewhere()]);
@@ -420,8 +463,7 @@ fn fgbg_b1_t4_a_watch_poll_reads_once_and_keeps_the_read_the_console_is_answered
         .expect("the console is answered the poll's read");
     assert_eq!(shown.observed_at_unix_ms, 1_000 + WATCH_INTERVAL_MS);
     assert_eq!(shown.placement, elsewhere());
-    assert_eq!(shown.pending_move, None);
-    assert_revision_18_shape(shown);
+    assert_revision_24_shape(shown);
     assert_eq!(
         count.load(Ordering::Acquire),
         1,

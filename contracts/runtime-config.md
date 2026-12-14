@@ -1226,8 +1226,8 @@ when it may ([emulator-control.md](emulator-control.md), "Where the emulator hos
 placement"), so a changed setting takes effect at the next such decision, and never by switching a
 running host program while an emulator runs. The Lab and MCP change it with `config set` /
 `ac_config_set`, and since FGBG-1 the console with a `ConfigureSettings` on `ui`; a change moves
-nothing at once, and the status's `emulator_host.pending_move` shows what a move waits for while
-the host program runs elsewhere. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
+nothing at once, and the status's `emulator_host.pending_move` (asked with
+`Status.with_pending_move`) shows what a move waits for while the host program runs elsewhere. A value outside its range is `config_value_invalid` (`out_of_range`; `wrong_type`
 for a value of another type) at start, in `check-config` and in `ConfigureSettings`.
 
 ## The `watchdog` section (#411 A66)

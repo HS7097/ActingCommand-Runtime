@@ -2433,20 +2433,26 @@ poll, after the poll's own reads and the requests they called for, so the watch'
 or the read a `Status` answer on any other connection made for itself; a read that finds no
 emulator host leaves nothing kept, and a start decision's reads keep nothing. A connection bound
 to `ui`, or one that came `via` the UI, is not read for: its `Status` carries the kept read
-(`observed_at_unix_ms` the kept read's) with the setting in effect now, in revision 18's shape and
-never with `pending_move`, and nothing until a read was kept. A console of `runtime-client` 17 or
-lower refuses any status that carries `emulator_host`, so this release raises `min` to 18. A
-console pinned to 18 to 24 decodes only revision 18's words and members, every level of the
-member refusing what it does not know: **no enum or structure of revision 18's shape (`host`'s
-`kind`, `cause`, `mismatch`, `next_start`, `placement`, a side) gains a word or a member until
-`min` has risen past the revision that adds it**; what a later slice needs to add goes into
-`pending_move`, which the console is not answered.
+(`observed_at_unix_ms` the kept read's) with the setting in effect now, and nothing until a read
+was kept. A console of `runtime-client` 17 or lower refuses any status that carries
+`emulator_host`, so this release raises `min` to 18. A reader of 18 to 24 decodes only revision
+18's words and members, every level of the member refusing what it does not know: **no enum or
+structure of revision 18's shape (`host`'s `kind`, `cause`, `mismatch`, `next_start`,
+`placement`, a side) gains a word or a member until `min` has risen past the revision that adds
+it**; what a later slice needs to add goes into `pending_move`, which only a request that asks
+receives.
 
-**What a move waits for (FGBG-1, `runtime-client` 25).** On every other bound connection
-`emulator_host` also carries `pending_move {to, running, unmanaged, phase}` while the read finds
-the host program on another desktop than the setting's (`mismatch` `host_on_other_desktop`); it is
-absent while the setting is met, while the host program does not run (its next start places it)
-or only its emulators are elsewhere, and while `host` is `unreadable`. It shows and does nothing:
+**What a move waits for (FGBG-1, `runtime-client` 25).** A `Status` that asks it (the request
+member `with_pending_move`, on any channel, the console's included) gets `emulator_host` with
+`pending_move {to, running, unmanaged, phase}`, computed from the read the answer carries (the
+console's from the kept read, no read made for it), while that read finds the host program on
+another desktop than the setting's (`mismatch` `host_on_other_desktop`). A `Status` without the
+member gets no `pending_move` on any connection, whatever the read finds: revision 18's shape
+alone. Asked, it is absent while the setting is met, while the host program does not run (its
+next start places it) or only its emulators are elsewhere, and while `host` is `unreadable`. A
+client asks it only of a Runtime whose manifest declares `runtime-client` 25 or later: the Lab's
+`status` (and its MCP `ac_status`) reads the program root's Runtime manifest first, and asks
+nothing of a Runtime that declares less or whose manifest it cannot read. It shows and does nothing:
 no dispatch, start, stop or placement reads it. `to` is `next_start` in effect; `unmanaged` counts
 the emulator windows the read found that are no application's (an instance number no
 application's discovery binding names, or none); `phase` is `waiting` (the vocabulary grows with

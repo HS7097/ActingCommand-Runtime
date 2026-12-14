@@ -423,10 +423,12 @@ impl HostShared {
     }
 
     /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
-    /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]).
+    /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]); FGBG-1:
+    /// with `pending_move` when the request asked it (`with_pending_move`).
     pub(super) fn control_plane_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
+        with_pending_move: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
@@ -445,7 +447,7 @@ impl HostShared {
                     HostLocation::RuntimeStateSource,
                 ))
             })?
-            .with_emulator_host(self.emulator_host_status(channel)?);
+            .with_emulator_host(self.emulator_host_status(channel, with_pending_move)?);
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
@@ -466,12 +468,14 @@ impl HostShared {
     /// FGBG-1 (`runtime-client` [18, 25]; `emulator_host_move.rs`): the read made for an answer is
     /// kept as the latest one. A connection bound to `ui`, or one that came `via` the UI, is not
     /// read for: it is answered the latest read a poll of the emulator watch or another answer
-    /// kept (`None` before the first), in revision 18's shape, which a console of 18 to 24 decodes,
-    /// so never with `pending_move`. Every other bound connection's answer carries `pending_move`
-    /// while the host program runs on another desktop than the setting's.
+    /// kept (`None` before the first), in revision 18's shape unless it asked more. Whatever the
+    /// channel, `pending_move` is answered only to a request that asked it (`with_pending_move`),
+    /// from the read the answer carries, while the host program runs on another desktop than the
+    /// setting's; a request without the member gets `emulator_host` in revision 18's shape alone.
     fn emulator_host_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
+        with_pending_move: bool,
     ) -> Result<Option<actingcommand_contract::EmulatorHostStatus>, RequestFailure> {
         let Some(binding) = channel else {
             return Ok(None);
@@ -514,11 +518,11 @@ impl HostShared {
             &placement,
             actingcommand_device::target_desktop(settings.next_start, &settings.background_desktop),
         );
-        let pending_move = if console {
-            None
-        } else {
+        let pending_move = if with_pending_move {
             self.pending_move(&placement, settings.next_start, mismatch)
                 .map_err(RequestFailure::poison_without_terminal)?
+        } else {
+            None
         };
         Ok(Some(actingcommand_contract::EmulatorHostStatus {
             observed_at_unix_ms,

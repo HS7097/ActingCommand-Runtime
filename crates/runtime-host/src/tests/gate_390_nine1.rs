@@ -54,7 +54,7 @@ fn control(host: &RuntimeHost, alias: &str, action: EmulatorInstanceAction, conn
 
 // Each instance's `emulator_state` in the Runtime's status, by alias.
 fn emulator_states(host: &RuntimeHost, connection: u64) -> BTreeMap<String, EmulatorRunningState> {
-    let receipt = send(host, RuntimeOperation::Status, connection);
+    let receipt = send(host, RuntimeOperation::status(), connection);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("expected the status, got {receipt:?}");
     };

@@ -1260,7 +1260,7 @@ fn serve(
                 via: *via,
                 initiator: None,
             },
-            RuntimeOperation::Status => {
+            RuntimeOperation::Status { .. } => {
                 record("status");
                 RuntimeResult::Status {
                     status: status.clone(),
