@@ -3176,6 +3176,10 @@
         "reading_problem": "required"
       },
       "description": "The readings a record of one successful run names, in the order the run first judged each: the reading's id (a mark's, an adjustment's, or a list's: a read_list step's operation id or a field list's id), its key and a problem. On contained_task_resource_reading_unresolved every reading the run left unresolved, with the problem it gave; on contained_task_resource_reading_recovered every reading the run read again, with the problem its last miss gave. No text read, no value (MARK-LOUD, contracts/resource-readings.md \"A reading the run left unresolved\", since 0.12.161)."
+    },
+    "external_runner": {
+      "type": "name",
+      "description": "The external runner a linear_steps external step names: the identifier the Runtime configuration lists it under (1 to 32 lowercase ASCII letters, digits and _), never a path or a project's name (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165)."
     }
   },
   "vocabularies": {
@@ -13164,6 +13168,9 @@
       "artifact-store",
       "contract",
       "runtime-host"
+    ],
+    "external_": [
+      "execution-kernel"
     ],
     "fact_": [
       "contract",

@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): a `linear_steps` operation's
+//! effect may be an external step, `"external": {"runner": "<id>", "args": [...], "max_ms": <ms>}`.
+//! The run hands its instance to an external runner the machine's configuration names, for one
+//! process that runs once and exits, and goes on by its own recognition afterwards. The kernel
+//! admits the step and orders it; the runtime starts the process and lends the device
+//! ([`super::ContainedTaskRuntime::run_external`]), the kernel never.
+//!
+//! Admission (`contained_task_linear_invalid`, each refusal its own `reason`, `operation=<id>`), in
+//! this order, once the step's effect is known to be the external step alone: no retry
+//! (`external_retry`), not optional (`external_optional`), no intermediate state
+//! (`external_transition`), the runner's identifier of the configuration's form
+//! (`external_runner`), `max_ms` from 1 to 1800000 and below the task timeout (`external_max_ms`),
+//! then each argument in its order ([`read_argument`]). Its `from` is a page, never `any`, and its
+//! destination may be its `from`; a loop or an `again` block holding it is refused by their own
+//! rules (`loop_member`, `again_member`).
+//!
+//! An argument is a literal or exactly one placeholder of a closed set ([`ExternalArgument`]); the
+//! kernel reads the spelling and resolves no value, which the runtime gives. `{pack_file:<path>}`
+//! is not built in this build (`external_pack_file`): a package does carry any data file at any
+//! path, sealed into its content hash, but its admission keeps none of its files' bytes and a
+//! package in a ZIP or JSON container has no file on disk, so nothing could give the runner a path
+//! whose bytes are the ones admitted.
+//!
+//! A run asks its runtime, after `RunStarted` and before any capture, input or effect intent,
+//! whether the configuration names each runner the package's external steps name (K4,
+//! [`super::ContainedTaskRuntime::external_runner_support`]); one it does not refuses the run there
+//! with `external_runner_unknown`. A runtime without external runners (the offline simulation, a
+//! fixture) names none.
+
+use super::{ContainedTaskError, TaskControl, TaskOperation};
+use crate::codes::ExecutionKernelCode;
+use actingcommand_contract::outcome::{Code, Outcome};
+use serde::Deserialize;
+use std::time::Duration;
+
+/// The operation member that declares an external step.
+pub(super) const EXTERNAL_MEMBER: &str = "external";
+
+/// The longest a runner's identifier is, in bytes (lowercase ASCII letters, digits and `_`).
+const MAX_RUNNER_BYTES: usize = 32;
+
+/// The longest an external step may run: the longest task timeout.
+const MAX_EXTERNAL_MS: u64 = super::MAX_TASK_TIMEOUT_MS;
+
+/// What names a place on another machine: no argument holds it.
+const URL_MARK: &str = "://";
+
+/// The prefixes of the two placeholders that carry a name.
+const VARIABLE_PREFIX: &str = "var:";
+const PACK_FILE_PREFIX: &str = "pack_file:";
+
+const LINEAR_EXTERNAL_UNSUPPORTED: Code =
+    ExecutionKernelCode::ContainedTaskLinearExternalUnsupported.code();
+const RUNNER_UNKNOWN: Code = ExecutionKernelCode::ExternalRunnerUnknown.code();
+const RUNNER_HASH_MISMATCH: Code = ExecutionKernelCode::ExternalRunnerHashMismatch.code();
+const RUN_UNSUPPORTED_BACKEND: Code = ExecutionKernelCode::ExternalRunUnsupportedBackend.code();
+const RUN_SPAWN_FAILED: Code = ExecutionKernelCode::ExternalRunSpawnFailed.code();
+const RUN_HANDSHAKE_FAILED: Code = ExecutionKernelCode::ExternalRunHandshakeFailed.code();
+const RUN_TIMED_OUT: Code = ExecutionKernelCode::ExternalRunTimedOut.code();
+const RUN_EXIT_NONZERO: Code = ExecutionKernelCode::ExternalRunExitNonzero.code();
+
+/// The `external` effect of a `linear_steps` operation as the package writes it. The declaration
+/// gate holds its shape; admission its values ([`Self::admit`]).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaskExternalEffect {
+    runner: String,
+    /// Absent or `null`: no argument.
+    #[serde(default)]
+    args: Option<Vec<String>>,
+    max_ms: u64,
+}
+
+/// Workflow #501 S3: one argument of an external step as admission read it, in the order the
+/// package writes them, after the runner's own fixed arguments of the configuration. A literal is
+/// handed as it is; a placeholder is the runtime's to fill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalArgument {
+    /// A text the package writes, holding no `{`, `}` and no `://`.
+    Literal(String),
+    /// `{adb_path}`: the adb of the instance's binding.
+    AdbPath,
+    /// `{device_address}`: the address of the instance's device on that adb.
+    DeviceAddress,
+    /// `{work_dir}`: the runner's working directory, the state root's private one of the runner.
+    WorkDir,
+    /// `{var:<name>}`: the current value of the variable `<name>`, one the package declares.
+    Variable(String),
+}
+
+/// Workflow #501 S3: what a run asks its runtime to run for one external step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalStepRequest {
+    /// The step's operation id.
+    pub operation_label: String,
+    /// The runner's identifier, as the package names it and the configuration lists it.
+    pub runner: String,
+    /// The step's arguments, in the package's order.
+    pub arguments: Vec<ExternalArgument>,
+    /// The longest the process may run, the step's `max_ms`.
+    pub max: Duration,
+}
+
+/// Workflow #501 S3 (K4): whether the runtime's configuration names a runner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalRunnerSupport {
+    /// The configuration names it.
+    Configured,
+    /// It names no runner of that identifier.
+    Unknown,
+}
+
+/// Workflow #501 S3: how the runtime's run of an external step ended. A stop of the run (its
+/// deadline, the client, a person's pause, a blackout, the host's shutdown) is no answer: it ends
+/// the call with the runtime's error, the run's existing stop path. What the runtime keeps of the
+/// process for its own records (how long it ran, its output) stays with the runtime: no record the
+/// kernel hands it carries a member of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalStepAnswer {
+    /// The runtime runs no external step.
+    Unsupported,
+    /// The process exited by itself with `exit_code`; 0 says it did what it was asked.
+    Exited { exit_code: i32 },
+    /// The process did not exit within the step's `max_ms`; the runtime ended it and every process
+    /// it started.
+    TimedOut,
+    /// The process could not be started.
+    SpawnFailed,
+    /// The process started and did not answer the runtime's handshake as its rule says within its
+    /// time; the runtime ended it and every process it started, and lent nothing further.
+    HandshakeFailed,
+    /// The configuration names no runner of the request's identifier.
+    RunnerUnknown,
+    /// The runner's program, or a file the configuration registers for it, is missing or its hash
+    /// is not the configured one.
+    HashMismatch,
+    /// The instance's backend gives no adb path or device address that an argument names.
+    BackendUnsupported,
+}
+
+/// An admitted external step: its runner, its arguments and its limit.
+pub(super) struct LinearExternal {
+    runner: String,
+    arguments: Vec<ExternalArgument>,
+    max: Duration,
+}
+
+impl TaskExternalEffect {
+    /// Admission of the external step `operation` of a task whose control is `control` (K1 to K3;
+    /// the order of the module's header); a refusal is built by `invalid`, the step plan's own.
+    pub(super) fn admit(
+        &self,
+        operation: &TaskOperation,
+        control: &TaskControl,
+        invalid: impl Fn(&'static str, Option<&TaskOperation>) -> ContainedTaskError,
+    ) -> Result<LinearExternal, ContainedTaskError> {
+        let refuse = |reason: &'static str| invalid(reason, Some(operation));
+        if operation.retryable.is_some()
+            || operation.max_attempts.is_some()
+            || operation.retry_interval_ms.is_some()
+        {
+            return Err(refuse("external_retry"));
+        }
+        if operation.optional.is_some() {
+            return Err(refuse("external_optional"));
+        }
+        if operation.transition.is_some() {
+            return Err(refuse("external_transition"));
+        }
+        if !runner_valid(&self.runner) {
+            return Err(refuse("external_runner"));
+        }
+        if self.max_ms == 0
+            || self.max_ms > MAX_EXTERNAL_MS
+            || self.max_ms >= control.task_timeout().milliseconds
+        {
+            return Err(refuse("external_max_ms"));
+        }
+        let arguments = self
+            .args
+            .iter()
+            .flatten()
+            .map(|written| read_argument(written, control).map_err(&refuse))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(LinearExternal {
+            runner: self.runner.clone(),
+            arguments,
+            max: Duration::from_millis(self.max_ms),
+        })
+    }
+}
+
+/// A runner's identifier of the configuration's form: 1 to 32 bytes of lowercase ASCII letters,
+/// digits and `_`.
+fn runner_valid(runner: &str) -> bool {
+    (1..=MAX_RUNNER_BYTES).contains(&runner.len())
+        && runner
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// One element of an external step's `args` (K2), or the `reason` of its refusal: one that holds
+/// `://` anywhere (`external_url`); one written `{...}` is a placeholder of the closed set, a
+/// `{var:<name>}` naming a variable `control` does not declare being `external_variable` and a
+/// `{pack_file:<path>}` `external_pack_file` (not built), any other `external_argument`; every other
+/// element is a literal, which holds no `{` or `}` (`external_argument`: a placeholder is the whole
+/// element, never a part of one).
+fn read_argument(written: &str, control: &TaskControl) -> Result<ExternalArgument, &'static str> {
+    if written.contains(URL_MARK) {
+        return Err("external_url");
+    }
+    let Some(inner) = written
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        if written.contains(['{', '}']) {
+            return Err("external_argument");
+        }
+        return Ok(ExternalArgument::Literal(written.to_owned()));
+    };
+    match inner {
+        "adb_path" => Ok(ExternalArgument::AdbPath),
+        "device_address" => Ok(ExternalArgument::DeviceAddress),
+        "work_dir" => Ok(ExternalArgument::WorkDir),
+        _ => {
+            if let Some(name) = inner.strip_prefix(VARIABLE_PREFIX) {
+                if control
+                    .variables
+                    .iter()
+                    .any(|variable| variable.name == name)
+                {
+                    Ok(ExternalArgument::Variable(name.to_owned()))
+                } else {
+                    Err("external_variable")
+                }
+            } else if inner.starts_with(PACK_FILE_PREFIX) {
+                Err("external_pack_file")
+            } else {
+                Err("external_argument")
+            }
+        }
+    }
+}
+
+impl LinearExternal {
+    /// The runner's identifier.
+    pub(super) fn runner(&self) -> &str {
+        &self.runner
+    }
+
+    /// What the step of `operation_label` asks its runtime to run.
+    pub(super) fn request(&self, operation_label: &str) -> ExternalStepRequest {
+        ExternalStepRequest {
+            operation_label: operation_label.to_owned(),
+            runner: self.runner.clone(),
+            arguments: self.arguments.clone(),
+            max: self.max,
+        }
+    }
+
+    /// The detail every end of the step names, its operation and its runner, which a failure
+    /// identity keeps (`contracts/policy-suspension.md`, "detail′").
+    pub(super) fn detail(&self, operation_label: &str) -> String {
+        format!("operation={operation_label} runner={}", self.runner)
+    }
+
+    /// The values every end of the step carries: `code`, its operation and its runner.
+    pub(super) fn values(&self, code: Code, operation_label: &str) -> Outcome {
+        Outcome::new(code)
+            .pack_operation_id(operation_label)
+            .external_runner(self.runner.as_str())
+    }
+
+    /// The run's end with `code` at the step of `operation_label`, its detail and its values.
+    fn ended(&self, code: Code, operation_label: &str) -> ContainedTaskError {
+        ContainedTaskError::with_detail(code, self.detail(operation_label))
+            .with_values(self.values(code, operation_label))
+    }
+
+    /// K4: the configuration names no runner of this step's identifier (`external_runner_unknown`).
+    pub(super) fn unknown_runner(&self, operation_label: &str) -> ContainedTaskError {
+        self.ended(RUNNER_UNKNOWN, operation_label)
+    }
+
+    /// The run's end the runtime's `answer` gives the step of `operation_label`: none for an exit
+    /// with 0, which goes on to the step's arrival; every other answer ends the step and the run
+    /// with its own code (an exit with another code naming that code in its detail and its values,
+    /// so that two exit codes are two failure identities; a run to the limit naming the limit).
+    pub(super) fn failure(
+        &self,
+        operation_label: &str,
+        answer: ExternalStepAnswer,
+    ) -> Option<ContainedTaskError> {
+        let code = match answer {
+            ExternalStepAnswer::Exited { exit_code: 0 } => return None,
+            ExternalStepAnswer::Exited { exit_code } => {
+                return Some(
+                    ContainedTaskError::with_detail(
+                        RUN_EXIT_NONZERO,
+                        format!("{} exit_code={exit_code}", self.detail(operation_label)),
+                    )
+                    .with_values(
+                        self.values(RUN_EXIT_NONZERO, operation_label)
+                            .exit_code(exit_code),
+                    ),
+                );
+            }
+            ExternalStepAnswer::TimedOut => {
+                return Some(
+                    ContainedTaskError::with_detail(RUN_TIMED_OUT, self.detail(operation_label))
+                        .with_values(
+                            self.values(RUN_TIMED_OUT, operation_label)
+                                .timeout_ms(self.max),
+                        ),
+                );
+            }
+            ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
+            ExternalStepAnswer::SpawnFailed => RUN_SPAWN_FAILED,
+            ExternalStepAnswer::HandshakeFailed => RUN_HANDSHAKE_FAILED,
+            ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
+            ExternalStepAnswer::HashMismatch => RUNNER_HASH_MISMATCH,
+            ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
+        };
+        Some(self.ended(code, operation_label))
+    }
+}

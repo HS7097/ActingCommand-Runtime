@@ -24,7 +24,7 @@ and `operation explain` keep their existing behavior.
 
 | Declaration | Existing rule owner |
 | --- | --- |
-| `operations/*/task.json`, `operations/resources.json` | `pack-containment::source` declaration APIs (an operation carries exactly one effect: `click`, the `application { action }` effect of `contracts/application-lifecycle.md`, or a `select` step of `contracts/selection-graph.md`) |
+| `operations/*/task.json`, `operations/resources.json` | `pack-containment::source` declaration APIs (an operation carries exactly one effect: `click`, the `application { action }` effect of `contracts/application-lifecycle.md`, or a `select` step of `contracts/selection-graph.md`; Workflow #501 S3, since 0.12.165: or an `external` step of [linear-steps.md](linear-steps.md), "External steps", whose shape the gate holds in a task of any mode and which only a `linear_steps` task admits: a page-graph task that declares one is refused at admission, `contained_task_operation_invalid`, detail `operation=<id> external requires linear_steps`) |
 | Task truth-set and dictionary JSON | The task owner's `declaration_file_requests` and declaration validation |
 | Task selection-policy documents (`operations/*/policies/*.json`) | The task owner's `declaration_file_requests` (read category `SelectionPolicy`) and the selection-policy crate's document reading, with the select step's checks (`contracts/selection-graph.md`, section Select step); reported with the family `selection_policy` |
 | `recognition/*.pack.json` | `load_pack_from_json_str` |

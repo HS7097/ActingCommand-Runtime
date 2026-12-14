@@ -407,8 +407,8 @@ impl TaskLoop {
     /// and the step bound within the 1000 steps a run may execute), `loop_round_ms` (1 to the task
     /// timeout), `loop_condition` (`continue`, or a select step as `first`; fix round 1, ruling 4: a
     /// `continue` of `absent` only where the round has a positive reading of its frame, a select
-    /// `first` or a guard on `first`), `loop_member` (no application step, no list reading and no
-    /// press step whose count reads a fact in the body), `loop_optional` (`first`, `last` and the
+    /// `first` or a guard on `first`), `loop_member` (no application step, no list reading, no
+    /// press step whose count reads a fact and (Workflow #501 S3) no external step in the body), `loop_optional` (`first`, `last` and the
     /// operation after `last` required, a run of optional operations wholly inside or wholly outside
     /// the body) and (fix round 1, ruling 3) `loop_first_retry` (`first` declares no retry: the
     /// round's condition is judged on its first attempt, so a second would press on a new frame
@@ -466,9 +466,10 @@ impl TaskLoop {
         }
         if let Some(member) = (first..=last).find(|index| {
             let step = &steps[*index];
+            // Workflow #501 S3 (K3): nor an external step.
             matches!(
                 step.effect,
-                LinearEffect::Application(_) | LinearEffect::ReadList
+                LinearEffect::Application(_) | LinearEffect::ReadList | LinearEffect::External
             ) || matches!(step.presses, Some(LinearPresses::Parameter { .. }))
         }) {
             return Err(invalid("loop_member", Some(&operations[member])));

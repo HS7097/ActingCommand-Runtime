@@ -2437,6 +2437,23 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         self.inner.key_input_support(key)
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): a layer's external step
+    /// runs on the run's instance, so the run's configuration answers for its runner and the run
+    /// runs it.
+    fn external_runner_support(
+        &mut self,
+        runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, Self::Error> {
+        self.inner.external_runner_support(runner)
+    }
+
+    fn run_external(
+        &mut self,
+        request: &actingcommand_execution_kernel::ExternalStepRequest,
+    ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, Self::Error> {
+        self.inner.run_external(request)
+    }
+
     fn update_run_progress(&mut self, executed_steps: u32) {
         self.inner.update_run_progress(executed_steps);
     }
@@ -5924,6 +5941,17 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.within_run(|run| run.key_support(key))
     }
 
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this
+    /// machine's configuration names the runner (`RuntimeContainedTask::external_runner_known`).
+    /// The step itself is not overridden: this build lends no instance to a runner, so it runs no
+    /// external step (`run_external` answers `Unsupported`, the trait's default).
+    fn external_runner_support(
+        &mut self,
+        runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, Self::Error> {
+        self.within_run(|run| run.external_runner_known(runner))
+    }
+
     fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
         self.within_run(|run| run.record_trace(trace))
     }
@@ -6751,6 +6779,20 @@ impl RuntimeContainedTask<'_> {
         } else {
             KeyInputSupport::Supported
         })
+    }
+
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): whether this machine's
+    /// configuration names the external runner `runner`. This build reads no external runners from
+    /// its configuration (the configuration's runners are another slice's), so this machine has
+    /// none and every runner is unknown: a package with an external step is refused before its
+    /// first frame (`external_runner_unknown`). This is the one place the configuration's runners
+    /// are to be read.
+    fn external_runner_known(
+        &mut self,
+        _runner: &str,
+    ) -> Result<actingcommand_execution_kernel::ExternalRunnerSupport, RequestFailure> {
+        self.ensure_active()?;
+        Ok(actingcommand_execution_kernel::ExternalRunnerSupport::Unknown)
     }
 
     fn record_trace(&mut self, mut trace: ContainedTaskTrace) -> Result<(), RequestFailure> {

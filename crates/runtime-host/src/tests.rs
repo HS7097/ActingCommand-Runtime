@@ -1100,6 +1100,10 @@ mod gate_482_k1l;
 // its list and the rule that stops on that outcome is not stopped; one read whole without a row
 // succeeds and its pool reads that row 0.
 mod gate_read_loud;
+// Workflow #501 S3 (contracts/policy-suspension.md, "detail′"): an external step's process that
+// exited with another code than 0 fails with an identity that keeps the runner and the code, and
+// accumulates toward a pause.
+mod gate_501_s3;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
 mod gate_511_hostdesk1;

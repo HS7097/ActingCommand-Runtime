@@ -3816,3 +3816,11 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_install_busy::ib_ih_adb_and_any_other_running_image_still_block",
 ]
 incident = ["INSTALL-BUSY"]
+
+# Workflow #501 S3 (contracts/component-interfaces.md, the package row 47; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts an operation's external in a linear_steps pack as 47, a declared step or null alike, the same task without it 3 and the member in a navigable_route pack nothing; the build declares [3, 47], which holds [47, 47] while [3, 46] refuses it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_501_s3::s3_an_external_step_of_a_linear_steps_pack_needs_revision_47_and_nothing_else_does",
+]
+incident = ["#501 S3"]

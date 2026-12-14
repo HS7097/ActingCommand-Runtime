@@ -1046,4 +1046,7 @@ outcome_keys! {
     // (`contained_task_resource_reading_unresolved`, `contained_task_resource_reading_recovered`).
     // ----
     reading_misses: records(reading_id, fact_key, reading_problem),
+    // ---- Workflow #501 S3 (contracts/linear-steps.md "External steps"): the external runner a
+    // linear step names, by the identifier the configuration lists it under. ----
+    external_runner: name,
 }

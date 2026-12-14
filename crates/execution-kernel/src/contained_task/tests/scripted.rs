@@ -55,6 +55,12 @@
 // none, as a capability table that says `input.key` unsupported) and keeps each key it was asked
 // about.
 //
+// Workflow #501 S3: its configuration names the external runners it is given
+// (`with_external_runners`; without them none) and keeps each runner it was asked about; it answers
+// the `n`-th external step with the `n`-th scripted answer (`with_external_answers`; after the list,
+// or without one, `Unsupported`) and keeps each request, which moves the script on as an input
+// does.
+//
 // Workflow #479 IOS-BLACK: a frame of a script may be a capture that sees no picture
 // (`ScriptedFrame::no_picture`): the capture fails with `NO_PICTURE`, which the runtime classifies
 // as nonfatal and as a capture that saw no picture; every other error it gives stays unclassified.
@@ -204,6 +210,11 @@ pub(crate) struct ScriptedRuntime {
     // Workflow #463 KP-1.
     key_input: KeyInputSupport,
     key_input_asks: Vec<StepKey>,
+    // Workflow #501 S3.
+    external_runners: Vec<&'static str>,
+    external_runner_asks: Vec<String>,
+    external_answers: Vec<ExternalStepAnswer>,
+    external_requests: Vec<ExternalStepRequest>,
 }
 
 // Workflow #463 U1, fix round 3: the operation error of a capture that `with_failing_capture_from`
@@ -263,7 +274,38 @@ impl ScriptedRuntime {
             failing_capture_from: None,
             key_input: KeyInputSupport::Supported,
             key_input_asks: Vec::new(),
+            external_runners: Vec::new(),
+            external_runner_asks: Vec::new(),
+            external_answers: Vec::new(),
+            external_requests: Vec::new(),
         }
+    }
+
+    // Workflow #501 S3: the same device, whose configuration names the external runners `runners`.
+    pub(crate) fn with_external_runners(self, runners: &[&'static str]) -> Self {
+        Self {
+            external_runners: runners.to_vec(),
+            ..self
+        }
+    }
+
+    // Workflow #501 S3: the same device, answering the `n`-th external step with `answers[n]`, and
+    // every later one with `Unsupported`.
+    pub(crate) fn with_external_answers(self, answers: Vec<ExternalStepAnswer>) -> Self {
+        Self {
+            external_answers: answers,
+            ..self
+        }
+    }
+
+    // Workflow #501 S3: the runners the kernel asked whether the configuration names, in order.
+    pub(crate) fn external_runner_asks(&self) -> &[String] {
+        &self.external_runner_asks
+    }
+
+    // Workflow #501 S3: the external steps the kernel asked the device to run, in order.
+    pub(crate) fn external_requests(&self) -> &[ExternalStepRequest] {
+        &self.external_requests
     }
 
     // Workflow #463 KP-1: the same device, whose input sends no key: it answers every
@@ -406,9 +448,10 @@ impl ScriptedRuntime {
         &self.store_inputs
     }
 
-    // How many effects (inputs and application effects) moved the script on.
+    // How many effects (inputs, application effects and, Workflow #501 S3, external steps) moved
+    // the script on.
     fn effects(&self) -> usize {
-        self.inputs.len() + self.applications().len()
+        self.inputs.len() + self.applications().len() + self.external_requests.len()
     }
 
     // The same device, its run under the game's display declaration `layout` (Workflow #392
@@ -613,6 +656,33 @@ impl ContainedTaskRuntime for ScriptedRuntime {
     fn key_input_support(&mut self, key: StepKey) -> Result<KeyInputSupport, Self::Error> {
         self.key_input_asks.push(key);
         Ok(self.key_input)
+    }
+
+    fn external_runner_support(
+        &mut self,
+        runner: &str,
+    ) -> Result<ExternalRunnerSupport, Self::Error> {
+        self.external_runner_asks.push(runner.to_owned());
+        Ok(
+            if self.external_runners.iter().any(|known| *known == runner) {
+                ExternalRunnerSupport::Configured
+            } else {
+                ExternalRunnerSupport::Unknown
+            },
+        )
+    }
+
+    fn run_external(
+        &mut self,
+        request: &ExternalStepRequest,
+    ) -> Result<ExternalStepAnswer, Self::Error> {
+        let answer = self
+            .external_answers
+            .get(self.external_requests.len())
+            .copied()
+            .unwrap_or(ExternalStepAnswer::Unsupported);
+        self.external_requests.push(request.clone());
+        Ok(answer)
     }
 
     fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {

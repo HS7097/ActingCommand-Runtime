@@ -6314,3 +6314,11 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t6_a_fact_refresh_pause_writes_nothing",
 ]
 incident = ["PAUSE-LOUD"]
+
+# Workflow #501 S3 (contracts/policy-suspension.md, "detail′" and "Which failures accumulate"; the coordinator's ruling E4): the failure identity of an external step's exit with another code than 0 (external_run_exit_nonzero, detail operation=run runner=<id> exit_code=<code>) keeps every fragment of that detail, so the failure key differs for another exit code and another runner and is the same for the same ones, and the code accumulates in the main scope outside a restart segment
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_501_s3::s3_the_failure_identity_keeps_the_runner_and_the_exit_code_and_accumulates",
+]
+incident = ["#501 S3"]
