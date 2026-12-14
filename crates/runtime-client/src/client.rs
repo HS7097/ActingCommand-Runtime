@@ -452,11 +452,13 @@ pub struct SchedulingPauseAnswer {
 /// #480 PG-2d (register §1.481; no wire change, `runtime-client` stays 12): what
 /// `resume_scheduling_as` and `resume_scheduling_expected_as` answer, in the shape of
 /// [`SchedulingPauseAnswer`]: the `SchedulingResumed` result and its completed receipt's outcome,
-/// unchanged. A resume that ran no reconnect carries one cause of two on its success code, so the
+/// unchanged. A resume that ran no reconnect carries one cause of three on its success code, so the
 /// caller can say "resumed; not reconnected" without another read: a person's pause that was not
-/// quiet yet, `scheduling_resume_without_reconnect`; or (Workflow #479 F-2) an instance whose
-/// device system has no backend in this build, an iOS handset, `scheduling_resume_without_backend`.
-/// An ordinary resume carries none.
+/// quiet yet, `scheduling_resume_without_reconnect`; (Workflow #479 F-2) an instance whose device
+/// system has no backend in this build, an iOS handset, `scheduling_resume_without_backend`; or
+/// (RESUME-DEFER, Runtime 0.12.164) a member of a device group whose device another member held,
+/// its reconnect deferred until the device is free, `scheduling_resume_reconnect_deferred`. An
+/// ordinary resume carries none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulingResumeAnswer {
     pub result: RuntimeResult,
@@ -2214,10 +2216,12 @@ impl RuntimeClient {
     /// #480 PG-2d (register §1.481): [`Self::resume_scheduling`], the same request and receipt
     /// wait, returning the `RuntimeResult::SchedulingResumed` result with its receipt's outcome
     /// ([`SchedulingResumeAnswer`], the shape of [`Self::pause_scheduling_as`]): the success code,
-    /// with a cause when the Runtime ran no reconnect, one of two:
+    /// with a cause when the Runtime ran no reconnect, one of three:
     /// `scheduling_resume_without_reconnect` when it lifted a person's pause that was not quiet
     /// yet, `scheduling_resume_without_backend` (Workflow #479 F-2) when the instance's device
-    /// system has no backend in this build (an iOS handset).
+    /// system has no backend in this build (an iOS handset), `scheduling_resume_reconnect_deferred`
+    /// (RESUME-DEFER) when another member of the instance's device group held the device and the
+    /// reconnect follows once it is free.
     pub fn resume_scheduling_as(
         &self,
         scope: SchedulingPauseScope,
