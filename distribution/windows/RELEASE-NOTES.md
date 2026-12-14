@@ -9,6 +9,45 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.165
+
+本版是 v0.12.164 之后的 9 张 PR：包里可以写一步交给本机登记过的外部程序去做——配置里登记程序 #2171、进程树的运行和收尾 #2172、和 Runtime 之间的行协议 #2175、账本上的标签和结果 #2176、包里的外部步 #2173、Runtime 真正借出设备跑这一步 #2180；实例的显示规则可以直接给倍数 #2177，Lab 的布局探针能扫倍数 #2179；控制台的连接上也回模拟器主程序在哪个桌面 #2178。
+接口：`actingd-config` [5, 49]、`ledger` [3, 14]（单向）、`runtime-client` [18, 25]（下限从 12 抬到 18）、`package` [3, 47]，新接口 `external-proxy` [1, 1]；`runtime-outcomes` 只加目录条目。
+**装之前要知道的**：
+- **账本升到修订 14，单向。** 这一版成为现役以后，退回 v0.12.164 会被拒，不管写没写过新形状的记录。新形状的记录只在两种情况下才写出来：跑了外部执行步；某个实例的显示规则按倍数（`factor`）。控制台换上声明 `ledger` 14 的版本以前，这两样都先不要用：只认到 13 的读者读到这种记录，那一页会读不出来。
+- **`runtime-client` 的下限从 12 抬到 18。** 控制台的连接上现在也回 `emulator_host`（下面第 4 条），声明最高不到 18 的控制台读到它会拒掉整份状态，而 Runtime 分不出对方是哪个修订，所以下限跟着抬。声明到 23、24 的控制台照常能用，只是不会去要新成员。
+- 配置里没登记外部程序、包里没有外部步、没有实例按倍数设显示规则的安装：除了第 4 条，行为和 v0.12.164 一样，写的记录逐字节不变。
+**使用中的安装会碰到的**：
+- **外部执行步：配置里的白名单。**
+  - 配置文件新的顶层成员 `external_runners`，按标识登记本机允许外部步运行的程序：`program`（绝对路径）；`files`（它当代码或配置读的脚本、库、配置文件，绝对路径，可省）；各自的 `sha256` 可写可不写；`args`（固定参数，排在包给的参数前，可省）；`max_ms`（1 到 1800000）；`handshake_ms`（可省，默认 30000）；`device_access`（这一版只收 `lent`）；`probe`（可省：`level` `off`/`events`/`frames`，默认 `events`；`max_events` 默认 10000；`max_bytes` 默认 1 GiB）。不能指定工作目录，Runtime 在状态根的私有区里给每个程序一个。
+  - 写法错了照旧拒配置（`config_value_invalid`，带原因词和第几个文件，不带路径）。程序或文件不在、读不了、散列对不上，不挡 Runtime 启动：只把这一项放一边，警告 `external_runner_unavailable`，别的项照常；每次起程序以前还会再核一次。
+  - 不能在运行中改（指令改它被拒 `config_key_not_settable`），改配置文件、下次启动才生效。这一节原样记进启动参数和 check-config 的报告，里面别放密码、令牌。
+  - 不用它的：配置里没这一节就没有这一行，什么都不变。以前的 Runtime 拒写了这一节的配置文件，退回前先删掉。
+- **外部执行步：包里的写法。**
+  - `linear_steps` 包的一步可以写 `"external": {"runner", "args"?, "max_ms"}`，只按标识点名配置里的程序，不写路径和散列。参数是字面量或一个整的占位符：`{adb_path}`、`{device_address}`、`{work_dir}`、`{var:<名>}`（只收 `choice`、`integer` 变量）；不许带 `://`。这一步不重试、不可选、不写 `transition`，不能放进循环。
+  - 只在被调度派出、或被点名直接运行的那个主包里才借出设备。写了它的包不能当前置包、回主页包、启动包、阶梯、认页包用，各处都拒（原因 `external_step`）。
+  - 结局只有两种：程序握手以后自己退出、退出码 0，就接着认下一页（认不出是 `contained_task_linear_external_unconfirmed`）；其余一律让这次运行失败。
+  - 以前的 Runtime 收到写了它的包在准入就拒；不写它的包照旧准入、照旧跑。
+- **外部执行步：一趟里实际发生什么。**
+  - 运行开始记下以后、任何一层碰设备以前，先核这趟用到的每个程序：没登记是 `external_runner_unknown`，文件核不过是 `external_runner_hash_mismatch`，都是什么都没借出就结束。
+  - 到这一步：前台必须是本应用；程序在一棵自己的进程树里起来，没有窗口。握手三步：Runtime 发 `hello`，程序回 `ready`，Runtime 关掉自己对这台设备的会话、确认关好以后才发 `begin`，程序读到 `begin` 才许碰设备。握不上就收掉整棵树、不借出（`external_run_handshake_failed`，值里说是哪一种）。
+  - 借出期间这台标成借出：不带键的只读观察被拒 `device_lent_external`，监控的探测跳过，切后端、自检、看守认页、人的模拟器操作都等这一趟的键；优先级更高的认领等树收完再接手。
+  - 等退出的上限取配置的 `max_ms`、这一步的 `max_ms`、这次运行剩下的时间减 5 秒，三者最小；剩下不够就不起程序（`external_run_timed_out`）。
+  - 程序退出、到上限、运行被停、握手后违反协议（`external_proxy_protocol_invalid`），都收整棵进程树；5 秒内确认不了收净，只围住这一台（`instance_resources_fenced`，原因 `external_run_tree_unconfirmed`），别的实例照跑，围栏解开以前这台一直算借出。
+  - 还回来以后作废这台的前台应用和当前页事实（连接事实不动），下一帧要比这一步结束得晚。
+  - 别的失败原因：`external_run_unsupported_backend`（这台给不出占位符要的值）、`external_run_spawn_failed`、`external_run_exit_nonzero`、`external_run_argument_refused`、`external_run_wait_failed`。退出码非 0 计进失败身份，同一个程序同一个码再来一次就暂停这一对，直到包的内容变了。
+- **外部执行步：事件和账本。**
+  - 握手以后程序发来的事件，每条一行，存成这一步的一份文本附件；超过 `max_events` 或 `max_bytes` 只计数不再存，警告 `external_probe_cap_reached`，这一步照跑。图这一版不收：配成 `frames` 的按 `events` 握手，警告 `external_probe_level_lowered`。
+  - 账本：外部步的开始记录带标签 `external`（程序标识、借出方式）；程序握手后自己退出，完成记录带 `external_result`（退出码、时长、错误输出附件、握手报的名字和版本、这次核没核散列、事件摘要）；其余结局没有完成记录，同样的结果挂在运行失败或取消的终结记录上。Lab 的 `runs`、`run show`、`run evidence` 带上这些标签。
+- **显示：规则可以直接给倍数。**
+  - 实例的 `display_layout.scale.by` 多一个词 `factor`，配新键 `instance.<id>.display_layout.scale.factor_milli`（1000 到 8000，单位千分之一）。按倍数时必须有 `anchor_area`、不许有 `scale.area`；按高、宽时反过来，不许有倍数。只在实例上能写，游戏根的声明文件写 `factor` 被拒。指令能改，下次运行生效。退回以前先把这种规则拿掉或改成按高、宽。
+  - 换算后比基准小的那条轴也放行：以前锚定区域在某条轴上比基准短（余量为负）的帧在第一帧就被拒，现在没裁切、没旋转的这种帧放行；裁切的、旋转的照旧拒。
+  - 搜索区域换了放法：沿每条轴，按两个角各自所在的区整体挪一次，取两处的外包。余量不为负时和以前逐像素相同；为负时不比原框小，盖住它可能落的两处。
+  - Lab 离线：`layout probe`、`recognize`、`detect-page`、`current-page`、`is-visible` 可以带 `--factor-milli`、`--anchor-area` 和四个内边距，用运行时同一个帧门和重采样读存下的帧。不带这些选项，回答逐字节不变。
+  - 布局探针扫倍数（`sweep`）：先粗扫（默认步长 10）、再在最好的附近细扫（默认 1）；粗扫最好分到 0.800 以上后，连续两步都低 0.050 以上就提前停；整趟默认 60 秒上限（`sweep_limit_s` 1 到 600），到点没扫完回答里 `complete` 是假。只在 Lab 离线，不写记录、不加码。
+- **模拟器主程序在哪个桌面。** 以前控制台的连接上不回这份状态；现在也回 `emulator_host`，用 Runtime 留着的最近一次读数（模拟器看守每轮轮询结束读一次，看守关着就不更新），不为控制台另读。状态请求带上新成员 `with_pending_move` 才回 `pending_move`：主程序在和设定不同的桌面上时，还开着哪几个应用的模拟器、各被什么占着（`held_by`：`person`、`tool`、`operator`、`not_autostarted`、`run`、`none`），以及不归任何应用的窗口数。只显示，不触发任何动作。`emulator_host.next_start` 控制台现在能设，改了也不当场挪。不带新成员的请求回答和以前一样。
+- **其它：** Runtime 进程里起子进程的地方现在共用一把启动锁。外部程序起来时交给它的管道端只在起的那一刻可继承，锁住这一段，同一时刻别处起的子进程就不会把这些管道端继承走。
+
 ## v0.12.164
 
 本版是 v0.12.163 之后的 2 张 PR：安装器和 Lab 放开自己的保留时逐个应用都问到、帮手程序在跑不再挡安装 #2169；同一台设备上别的应用正占着设备时，恢复一个应用不再被拒 #2170。
