@@ -4329,17 +4329,31 @@ impl HostShared {
                 (instance_alias, instance_id, revision, deadlines, links)
             }
         };
-        let staged = self.run_instance_pause_stages(
-            PausedInstance {
-                alias: instance_alias,
-                instance_id,
-                revision,
-                mode: pause_mode,
-            },
-            InstancePauseStage::Draining,
-            links.clone(),
-            StagesBound::Caller(deadlines),
-        );
+        // RESUME-DEFER fix round 1 (`contracts/scheduling-pause.md`, "A member whose device another
+        // member holds"): a pause of either mode first cancels the member's deferred reconnects
+        // that still wait in the device's queue (`scheduler.denied lease.queue_cancelled`, their
+        // payloads and so the routine gate's hold forgotten), before any check of its hand-back
+        // reads the member's queued entries: such a claim is an operator's entry, which would stand
+        // in that hand-back's way until the device's holder let go. Taken here with no lock held
+        // (the persist gate was let go with the row's record); no resume can queue another one for
+        // the member before the stages below reach its hand-back's close. A failure here is the
+        // Runtime's own and fails the request as a failed stage does.
+        let staged = self
+            .cancel_deferred_resume_reconnects(instance_id)
+            .map_err(RequestFailure::poison_without_terminal)
+            .and_then(|()| {
+                self.run_instance_pause_stages(
+                    PausedInstance {
+                        alias: instance_alias,
+                        instance_id,
+                        revision,
+                        mode: pause_mode,
+                    },
+                    InstancePauseStage::Draining,
+                    links.clone(),
+                    StagesBound::Caller(deadlines),
+                )
+            });
         let end = match (staged, pause_mode) {
             (Ok(end), _) => end,
             // No half-open pause: a failed stage of a tool's hold lifts the gate it closed, and the
@@ -5564,6 +5578,15 @@ impl HostShared {
     /// (a pause of another reason held it) is held with `instance.added` in the lift's place,
     /// under the same persist gate and on the same key; no reconnect runs
     /// (`HostShared::hold_start_pause_at_release`).
+    ///
+    /// RESUME-DEFER (the coordinator's rulings RD1 to RD9): a member of a device group of several
+    /// whose claim was not granted in time while another member held the device is not refused:
+    /// its pause is lifted without the reconnect and the reconnect is queued on a claim of the
+    /// Runtime's own, which keeps the member's routine gate closed until it is granted
+    /// (`deferrable_reconnect`, `resume_deferring_reconnect`). Every other expiry is refused as
+    /// before. Fix round 1: no mark of a reconnect owed is read or written here; every resume of a
+    /// `released` pause takes its reconnect claim below, so the resume after a pause that cancelled
+    /// a deferred reconnect (`cancel_deferred_resume_reconnects`) reconnects, or defers again.
     pub(super) fn resume_scheduling(
         &self,
         original: &RuntimeRequest,
@@ -5676,12 +5699,55 @@ impl HostShared {
             release_person()?;
             return Ok(resumed);
         }
-        let token = self.await_preparation_claim(
+        let token = match self.await_preparation_claim(
             original,
             instance_alias,
             connection_id,
             ClaimKind::ResumeReconnect,
-        )?;
+        ) {
+            Ok(token) => token,
+            // RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings
+            // RD1 to RD6): the claim was not granted within its wait. When another member of the
+            // device group holds the device, the resume lifts the pause without the reconnect and
+            // queues the reconnect on a claim of the Runtime's own, which runs once the device is
+            // free, before the member's startup package and dispatch; every other expiry is
+            // refused as before, nothing changed (RD4). Only this call site defers: a
+            // `SelfCheckInstance` and a backend switch keep their refusals.
+            Err(expired) => {
+                let Some(holder_kind) = self.deferrable_reconnect(instance_id, fenced, &expired)?
+                else {
+                    return Err(expired);
+                };
+                // The resume's hold: the deferred reconnect waits for it, so it starts after the
+                // lift and, with a person's word, after the wait's end (RD3, RD5). It is marked
+                // only once both are done; dropped unmarked (the lift or the person's word failed,
+                // or any other return below), a reconnect granted meanwhile prepares nothing and
+                // releases its key, as the resume's own claim is released then.
+                let resumed = Arc::new(std::sync::Mutex::new(false));
+                let mut resuming = lock(&resumed, HostLocation::ResumeDeferReconnect)?;
+                let (deferred, claim) = self.resume_deferring_reconnect(
+                    scope,
+                    (instance_alias.as_str(), instance_id),
+                    expected,
+                    (unpaused_resumable, person_waits),
+                    (holder_kind, original.request_id(), &resumed),
+                )?;
+                // #479 PERSON fix round 1: a refused write of the person's word fails the resume
+                // after its lift, as on the resume's own claim; the queued reconnect is cancelled
+                // as that claim's key is released, so nothing is left behind the failure.
+                if let Err(failure) = release_person() {
+                    let cancelled = claim.map_or(Ok(false), |claim| {
+                        self.cancel_deferred_resume_reconnect(instance_id, claim)
+                    });
+                    return Err(match cancelled {
+                        Ok(_) => failure,
+                        Err(error) => failure.with_cleanup_failure(error),
+                    });
+                }
+                *resuming = true;
+                return Ok(deferred);
+            }
+        };
         let lifted = (|| -> Result<InstanceResumeLift, RequestFailure> {
             let _persist = lock(
                 &self.scheduling_pause_persist_gate,
@@ -6012,6 +6078,182 @@ impl HostShared {
             },
             failure_outcome: Some(cause),
         })
+    }
+
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD1 and
+    /// RD4): whether the resume of `instance_id`, whose reconnect claim ended its wait with
+    /// `expired`, lifts its pause without the reconnect instead of being refused. It does when all
+    /// four hold: (1) the instance is a member of a device group of several; (2) the refusal is the
+    /// wait's own (`lease_queue_expired`, denied) and names a holder of the device (`holder_kind`),
+    /// and the device's lease, read right after it, is another member's (its token names another
+    /// instance); (3) no other member's unconfirmed close holds the device (the refusal names no
+    /// `device_held_for_member_close`, and none holds it now); (4) the instance is not fenced (as the
+    /// resume read it, and now): a fenced instance's resume is a person's re-proof of its close.
+    /// Answers that lease's kind; `None` refuses the resume with `expired` as before: an instance
+    /// alone on its device, its own holder, a device freed meanwhile, every other refusal.
+    fn deferrable_reconnect(
+        &self,
+        instance_id: InstanceId,
+        fenced: bool,
+        expired: &RequestFailure,
+    ) -> Result<Option<ClaimKind>, RequestFailure> {
+        if fenced
+            || expired.poison_runtime
+            || expired.state != RuntimeReceiptState::Denied
+            || expired.error.code() != SharedCode::LeaseQueueExpired.as_str()
+            || !self.in_group_of_several(instance_id)
+        {
+            return Ok(None);
+        }
+        let outcome = expired.error.outcome();
+        let hold = HostCode::DeviceHeldForMemberClose.as_str();
+        if outcome.value("holder_kind").is_none()
+            || outcome
+                .causes()
+                .iter()
+                .any(|link| link.outcome().code().as_str() == hold)
+        {
+            return Ok(None);
+        }
+        if self.resource_fenced(instance_id)? || self.device_held_for(instance_id)?.is_some() {
+            return Ok(None);
+        }
+        Ok(lock(&self.scheduler, HostLocation::ResumeDeferReconnect)?
+            .active_lease(instance_id)
+            .filter(|lease| lease.token().instance_id() != instance_id)
+            .map(|lease| lease.kind()))
+    }
+
+    /// RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"; the coordinator's rulings RD2,
+    /// RD3, RD5, RD6): the resume of `instance_alias` whose reconnect another member's holder of the
+    /// device (`holder_kind`) kept from its claim ([`Self::deferrable_reconnect`]), written as
+    /// [`Self::resume_without_device_backend`] is. Under the persist gate, the pause's refusals
+    /// checked again, an unapplied `start_paused` entry holds it again with `instance.added`
+    /// (Workflow #453 S2 fix 1: no reconnect at all, as on every resume). Otherwise the reconnect is
+    /// queued first on a claim of the Runtime's own (`queue_deferred_resume_reconnect`), which keeps
+    /// the member's routine gate closed until it is granted, and waits for `resumed`, the caller's
+    /// hold, before it runs (and runs only once the caller marked it); a queue that refuses it
+    /// refuses the resume with that refusal's own code, nothing changed (fix round 1: no longer
+    /// the claim wait's `lease_queue_expired`; the refusal's record is the claim's, under the
+    /// claim's own request, so the resume's answer carries none). Then the pause is lifted (its
+    /// rows recorded first; a lift that fails cancels the queued claim, and one granted meanwhile
+    /// finds the hold unmarked) and one record of the lift written under the pause request's links
+    /// (`record_pause_moment`). Answers `SchedulingResumed` with the scope's new revision, a
+    /// self-check of both sides `ok: false`, no values and no `failure_code` (no reconnect ran
+    /// yet), and the informing `scheduling_resume_reconnect_deferred` (`holder_kind`, `timeout_ms`
+    /// the claim's wait; fix round 1: `request_id` the resume's request, so the record, written
+    /// under the pause request's links, is found from the resume too) as the success code's cause,
+    /// with the queued claim's request (`None` for a pause held again, which queues nothing). The
+    /// caller then ends a person's wait, as every resume does after its lift, and marks the hold.
+    fn resume_deferring_reconnect(
+        &self,
+        scope: &SchedulingPauseScope,
+        (instance_alias, instance_id): (&str, InstanceId),
+        expected: Option<&SchedulingPauseExpectation>,
+        (fenced, person): (bool, bool),
+        (holder_kind, resume_request_id, resumed): (
+            ClaimKind,
+            RequestId,
+            &Arc<std::sync::Mutex<bool>>,
+        ),
+    ) -> Result<(OperationSuccess, Option<RequestId>), RequestFailure> {
+        let _persist = lock(
+            &self.scheduling_pause_persist_gate,
+            HostLocation::PersistInstanceSchedulingResume,
+        )?;
+        let mut prospective =
+            self.resumable_instance_pauses(instance_alias, expected, fenced, person)?;
+        if let Some(revision) =
+            self.hold_start_pause_at_release(instance_alias, instance_id, &mut prospective)?
+        {
+            return Ok((
+                OperationSuccess {
+                    state: RuntimeReceiptState::Completed,
+                    terminal: None,
+                    result: RuntimeResult::SchedulingResumed {
+                        scope: scope.clone(),
+                        revision,
+                        selfcheck: Some(scheduling_resume_selfcheck(
+                            &[],
+                            Some(HostCode::DispatchPausedInstance.as_str()),
+                        )),
+                    },
+                    failure_outcome: None,
+                },
+                None,
+            ));
+        }
+        let claim = match self.queue_deferred_resume_reconnect(
+            instance_alias,
+            instance_id,
+            resume_request_id,
+            resumed,
+        ) {
+            Ok(claim) => claim,
+            Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
+                return Err(failure);
+            }
+            // The claim's refusal is recorded under its own request; the resume is refused with
+            // that refusal's code (fix round 1, the review's S5), nothing changed. The record that
+            // refusal names is the claim's, not the resume's: the resume's answer names none.
+            Err(refused) => {
+                return Err(RequestFailure {
+                    terminal: None,
+                    ..refused
+                });
+            }
+        };
+        // The pause request's links, for the record of this lift, read before the lift ends them.
+        let pause_links = lock(&self.scheduling_pause, ContractLocation::ResumeScheduling)?
+            .pause_links
+            .get(instance_alias)
+            .cloned();
+        let lifted = (|| -> Result<u64, RequestFailure> {
+            prospective.lift_instance(instance_alias)?;
+            self.persist_scheduling_pauses(&prospective)?;
+            let revision = lock(&self.scheduling_pause, ContractLocation::ResumeScheduling)?
+                .lift_instance(instance_alias)?;
+            Ok(revision)
+        })();
+        let revision = match lifted {
+            Ok(revision) => revision,
+            // Nothing was lifted: the reconnect queued for the lift is cancelled while it waits
+            // (`scheduler.denied lease.queue_cancelled`); one granted meanwhile finds the resume's
+            // hold unmarked and releases its key without a preparation.
+            Err(failure) => {
+                return Err(
+                    match self.cancel_deferred_resume_reconnect(instance_id, claim) {
+                        Ok(_) => failure,
+                        Err(error) => failure.with_cleanup_failure(error),
+                    },
+                );
+            }
+        };
+        // Fix round 1 (the review's S1): the resume's request among the values, so that the record
+        // under the pause request's links is found from the resume, whose own records hold only
+        // its claim wait's `scheduler.denied lease.queue_expired`.
+        let cause = Outcome::new(HostCode::SchedulingResumeReconnectDeferred)
+            .holder_kind(crate::error::ClaimKindToken(holder_kind))
+            .timeout_ms(actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS)
+            .request_id(crate::failure_identity::identifier_text(&resume_request_id));
+        // Under the persist gate with the lift, as every resume's record of its lift is.
+        self.record_pause_moment(
+            self.pause_record_links(pause_links, instance_id),
+            cause.clone(),
+        );
+        Ok((
+            OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::SchedulingResumed {
+                    scope: scope.clone(),
+                    revision,
+                    selfcheck: Some(scheduling_resume_selfcheck(&[], None)),
+                },
+                failure_outcome: Some(cause),
+            },
+            Some(claim),
+        ))
     }
 
     /// Workflow #191 ps2: the reconnect of an instance resume, since Workflow #317 sc3 (c) the

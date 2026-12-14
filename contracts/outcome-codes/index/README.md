@@ -14,23 +14,23 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1790
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1794
 locations are not in it, and 10 of the header's 39 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4021 |
+| active | 4022 |
 | retired | 149 |
-| all | 4170 |
+| all | 4171 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 119 |
-| info | 263 |
+| info | 264 |
 | warning | 227 |
 | error | 3397 |
 | fatal | 15 |
@@ -39,12 +39,12 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 983 |
+| `common_causes` and `handling` both written | 984 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3034 |
 | `settled` | 152 |
-| `pending` | 3869 |
-| all active codes | 4021 |
+| `pending` | 3870 |
+| all active codes | 4022 |
 
 ## By owner
 
@@ -74,9 +74,9 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 208 | 5 | 0 |
 | [runtime-config](runtime-config.md) | 11 | 11 | 11 | 0 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1256 | 1174 | 348 | 6 |
+| [runtime-host](runtime-host.md) | 1257 | 1175 | 349 | 6 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4170 | 4021 | 983 | 152 |
+| all | 4171 | 4022 | 984 | 152 |

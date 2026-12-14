@@ -1711,8 +1711,10 @@ impl HostShared {
         instance_id: InstanceId,
         blackout: &actingcommand_policy::Blackout,
     ) -> RuntimeHostResult<()> {
+        // RESUME-DEFER fix round 1 (the review's S4): the ladder claims of the instance the
+        // blackout covers, not those of another member of its device, whose own blackout decides.
         let queued = lock(&self.scheduler, HostLocation::ReadRecoveryLadderHold)?
-            .queued_of_kind(instance_id, ClaimKind::Ladder);
+            .member_queued_of_kind(instance_id, ClaimKind::Ladder);
         if queued.is_empty() {
             return Ok(());
         }
