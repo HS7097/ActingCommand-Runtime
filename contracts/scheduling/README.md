@@ -2722,7 +2722,8 @@ that hold ended.
     `capped_not_dispatchable` when its `gate_code` is itself held.
   - Never held: what a person, the configuration or the values said (the control gates, a
     suspension, a blackout and its quiet, the day boundary, a closed package, a remedy stopped for
-    a person, a spent budget, a closed activity window, a paused pair, a placement the
+    a person, a spent budget, a closed activity window, a paused pair (told once instead,
+    [policy-suspension.md](../policy-suspension.md), "Telling a pause"), a placement the
     configuration refuses, a reserve, a benefit that is not positive or within its tolerance, lines
     that cannot spend); what waits for a time the decision names (a cooldown, a score deferral, a
     takeover cooldown, an interval, a backoff, a random delay, an owed rerun, a remedy round); and a

@@ -367,6 +367,11 @@ mod stop_instance_run;
 mod switch;
 pub use switch::ApplicationSwitch;
 mod task_diagnostic;
+// PAUSE-LOUD: a pair a settlement holds paused is written once as a planning signal and told, and
+// a start tells the pauses it restores whose record is missing.
+mod task_pause;
+#[cfg(test)]
+pub(crate) use task_pause::SETTLE_UNTOLD_FOR_TEST;
 mod task_timing;
 // Workflow #434 LAB-6S3: the UI list on the `ui` channel, the gate's decision there.
 pub(crate) mod ui_gate;
@@ -3120,6 +3125,17 @@ impl RuntimeHost {
                     .record_policy_planning_signal(signal)
                     .map_err(RuntimeHostError::into_fatal)?;
             }
+            // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pauses the
+            // start's reconciliation settled, written and told; then each pair the restored
+            // decision memory holds paused whose record the planning-signal projection lacks (a
+            // pause settled before this build, or one a stop cut off before its record), told
+            // once. Fatal for the same reason as above.
+            shared
+                .record_pause_signals()
+                .map_err(RuntimeHostError::into_fatal)?;
+            shared
+                .tell_held_pauses_on_start()
+                .map_err(RuntimeHostError::into_fatal)?;
             stages.end(StartStage::Configure);
             // The scheduler reconciliation above precedes direct-run settlement; both
             // complete before background execution or root admission (#351 / #352).

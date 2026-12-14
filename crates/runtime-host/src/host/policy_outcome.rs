@@ -2323,6 +2323,10 @@ impl HostShared {
             // run (Workflow #429 R-6b2).
             let settlement = settlement_of(&policy, &data)?;
             let rerun_signals = policy.take_rerun_signals();
+            // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pause this
+            // settlement recorded, when it holds its pair (and any a reconciliation queued before
+            // it), written and told below.
+            let pause_signals = policy.take_pause_signals();
             // Workflow #490 ENTRY-A fix round 4 (rulings 3 and 5): what the policy knows of the
             // run's task, which its pair's count reads: its rule's `escalation_threshold` (only for
             // a failure at the entry) and whether it is a store update package's task (fix round
@@ -2379,6 +2383,16 @@ impl HostShared {
                 self.record_policy_planning_signal(signal)
                     .map_err(RuntimeHostError::into_fatal)?;
             }
+            // PAUSE-LOUD: a pause is written once and told where its record is new. The execution
+            // is committed, so a failure here is fatal, as the settlement facts' is.
+            #[cfg(test)]
+            let pause_signals = if super::SETTLE_UNTOLD_FOR_TEST.with(std::cell::Cell::get) {
+                Vec::new()
+            } else {
+                pause_signals
+            };
+            self.record_pause_signal_list(pause_signals)
+                .map_err(RuntimeHostError::into_fatal)?;
             // SCH-M ED-2 (frozen model v1.0 §3.4 D-13): a successful scheduled run's duration
             // becomes a sample of its package on its instance, once, at the settlement that
             // recorded its execution.

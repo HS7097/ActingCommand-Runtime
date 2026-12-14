@@ -2531,7 +2531,12 @@ impl HostShared {
             if self.append_policy_planning_signal(signal)?
                 && let Some((instance_alias, outcome)) = stop
             {
-                self.record_remedy_stop_warning(&instance_alias, outcome)?;
+                self.record_told_outcome(
+                    EventSeverity::Warning,
+                    "remedy_stop",
+                    &instance_alias,
+                    outcome,
+                )?;
             }
         }
         // Workflow #463 V2 (register §1.382): each value set on an application that this cycle's
@@ -2557,6 +2562,10 @@ impl HostShared {
         for signal in rerun_signals {
             self.record_policy_planning_signal(signal)?;
         }
+        // PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): the pauses an online
+        // reconciliation settled (this cycle's), written and told as the live settlement writes
+        // and tells its own; the projection check before each record keeps that to once.
+        self.record_pause_signals()?;
         // Workflow #386 SR-3 (scheduling model §11): the suspensions and lifts of task packages
         // this evaluation acted on, each copied once per instance.
         for signal in self.pack_admission.take_signals()? {
@@ -6503,9 +6512,14 @@ impl HostShared {
     /// stopped for a person, its `signal:remedy:stopped:` record just appended, is told as the
     /// host tells its other waits for a person: one `runtime.failed` record of the stop's own
     /// `outcome` (its code and values) under the instance's links (system links alone for an alias
-    /// no registered instance has), handed to the daemon's log too.
-    fn record_remedy_stop_warning(
+    /// no registered instance has), handed to the daemon's log too. PAUSE-LOUD
+    /// (`contracts/policy-suspension.md`, "Telling a pause"): a pair's pause is told the same way.
+    /// `severity` is the severity the record is asked at and `category` its detail's category
+    /// (`remedy_stop`, `task_pause`).
+    pub(super) fn record_told_outcome(
         &self,
+        severity: EventSeverity,
+        category: &'static str,
         instance_alias: &str,
         outcome: Outcome,
     ) -> RuntimeHostResult<()> {
@@ -6525,7 +6539,7 @@ impl HostShared {
             None => self.events.system_links()?,
         };
         self.append_event_raw(
-            EventSeverity::Warning,
+            severity,
             EventSource::Runtime,
             OriginModule::Runtime,
             EventActor::Runtime,
@@ -6534,12 +6548,7 @@ impl HostShared {
                 DiagnosticCode::RuntimeDiagnostic,
                 EffectDisposition::NotPerformed,
                 outcome.clone(),
-                DiagnosticDetailDraft::new(
-                    "remedy_stop",
-                    operation,
-                    "runtime_host",
-                    operation.as_str(),
-                ),
+                DiagnosticDetailDraft::new(category, operation, "runtime_host", operation.as_str()),
                 AuditInput::new(),
             ),
         )?;

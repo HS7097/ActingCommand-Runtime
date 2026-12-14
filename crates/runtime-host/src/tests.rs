@@ -506,6 +506,10 @@ mod gate_463_ch1;
 // was paused (`pause_cause`) and with which failure (`failure_code`), live, after a restart and in
 // `actingd suspended`; a backoff names the failure it follows.
 mod gate_469_h2;
+// PAUSE-LOUD (0.12.163): a pair a settlement holds paused is written once as a planning signal and
+// told (the daemon's log, a Warning `runtime.failed` of the instance); a start tells a pause it
+// restores whose record is missing, a lift tells nothing.
+mod gate_pause_loud;
 // Workflow #469 H1 (0.12.62; register §1.397): an unavailable application's `instance_unavailable`
 // reason says who withdrew its availability.
 mod gate_469_h1;

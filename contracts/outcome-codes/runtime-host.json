@@ -26029,6 +26029,55 @@
       "description": "MARK-LOUD (contracts/resource-readings.md, \"A reading the run left unresolved\"): the result: a successful run of a package read again, on its instance, a reading (a mark, an adjustment's amount, or a list that declares on_unresolved warn) that the last successful run that judged it there left unresolved, which that run's Warning contained_task_resource_reading_unresolved told; the operation: the host's comparison of the run's readings after its terminal. One info runtime.failed record of the run, under the run's links, after its terminal and before its lease ends, also handed to the daemon's log: reading_id, fact_key and reading_problem of the first such reading (the problem its last miss gave), reading_misses every such reading, instance_id the instance's alias, package_id the package, request_id the run's request. The run's reading was published as any reading; nothing else of the run changes. The host keeps what it holds unresolved in memory only: after a start it holds nothing, so no run's first reading of a key writes this record.",
       "common_causes": "The screen showed the value again (a dialog, an animation or a slow provider had hidden it), or the package's target or confidence floor was fixed.",
       "handling": "Nothing to do. The earlier warning of the same reading_id, instance and package says what the misses were."
+    },
+    "policy_task_pause_held": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "decision_id": "required",
+        "pause_cause": "required",
+        "failure_code": "optional",
+        "artifact_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.163",
+      "description": "PAUSE-LOUD (contracts/policy-suspension.md, \"Telling a pause\"): the result: a settlement held a pair (task_id, instance_id the instance's alias) paused, its disposition paused_task whatever its pause_cause, so it waits for a person (not a pair of the fact refresh, which no pause holds, nor the first interrupted settlement in a row, which the restart lifts); the operation: the host's record of the pause. Written once per paused dispatch (decision_id) as a goal_missed planning signal signal:task_pause:held:<hex>, <hex> the lowercase SHA-256 of the task, the alias and decision_id joined by NUL bytes, as a remedy round's, checked against the planning-signal projection first, so once across restarts too; and, where that record is new, told: the daemon's log and one runtime.failed record of the same outcome under the instance's links, asked at warning severity. failure_code is the failure's code (left out for a spelling the catalog does not register), artifact_id the failure's frame when it names one. The live settlement and a reconciliation's settlement write it; a start writes it for a pair it restores paused whose record is missing (a pause settled before 0.12.163, or one a stop cut off before its record). A lift is not told.",
+      "common_causes": "A failure the pair's rules pause at once (a screen the package never recorded during its break-in, a severe failure, a sensitive task's failure, a run past its runtime budget), the same failure repeated up to escalation_threshold, retries used up under on_failure pause, or a second interrupted settlement in a row.",
+      "handling": "Look at the pair: actingd suspended (or ac_diagnose's suspended rows) shows its failure, pause_cause, the frame and what lifts it; read the frame (artifact_id) before it is cleaned. Fix the package and put it in place: a changed content hash of a package the failure identity recorded lifts the pause at the pair's next due evaluation."
+    },
+    "policy_task_pause_unread": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "decision_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.163",
+      "description": "PAUSE-LOUD (contracts/policy-suspension.md, \"Telling a pause\"): the result: a start restored a pair (task_id, instance_id the instance's alias) paused by the dispatch decision_id whose signal:task_pause:held: record the planning-signal projection lacks, and the dispatch journal holds no execution record of that dispatch to write the record from, so nothing of the pause is written or told; the operation: the start's telling of the pauses it restored. One info runtime.failed record under the instance's links, also handed to the daemon's log, at each start that finds it so.",
+      "common_causes": "A pause settled before 0.12.163 that a package change lifted since, after which runs a condition ended kept the pair's streak while the journal let the paused dispatch go.",
+      "handling": "actingd suspended lists the pair from the ledger. Nothing to repair: the pair's next settlement replaces its streak."
     }
   },
   "locations": {
