@@ -872,7 +872,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
     },
     "files": {
       "type": "records",
@@ -3176,6 +3176,14 @@
         "reading_problem": "required"
       },
       "description": "The readings a record of one successful run names, in the order the run first judged each: the reading's id (a mark's, an adjustment's, or a list's: a read_list step's operation id or a field list's id), its key and a problem. On contained_task_resource_reading_unresolved every reading the run left unresolved, with the problem it gave; on contained_task_resource_reading_recovered every reading the run read again, with the problem its last miss gave. No text read, no value (MARK-LOUD, contracts/resource-readings.md \"A reading the run left unresolved\", since 0.12.161)."
+    },
+    "external_runner": {
+      "type": "token",
+      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _; Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165)."
+    },
+    "external_runner_file": {
+      "type": "integer",
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable)."
     }
   },
   "vocabularies": {
@@ -8998,7 +9006,7 @@
           "description": "A ladder claim's TTL not above the heartbeat bound, beyond the longest renewal, or below the hold margin."
         },
         "required_missing": {
-          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a)."
+          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2)."
         },
         "kind_unknown": {
           "description": "An agent_wake rule's kind outside the section's closed list."
@@ -9038,6 +9046,24 @@
         },
         "channel_program_missing": {
           "description": "A note, never a refusal: a program a registered channel names is not there."
+        },
+        "runner_id_invalid": {
+          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2)."
+        },
+        "path_not_absolute": {
+          "description": "An external runner's program, or a path of its files, that is not absolute (Workflow #501 S2)."
+        },
+        "sha256_invalid": {
+          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
+        },
+        "device_access_unknown": {
+          "description": "An external runner's device_access that is not a word the section takes: lent, the only one so far (Workflow #501 S2)."
+        },
+        "member_unknown": {
+          "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
+        },
+        "probe_level_unknown": {
+          "description": "An external runner's probe.level that is not off, events or frames (Workflow #501 S2)."
         }
       }
     },
@@ -13167,6 +13193,9 @@
     ],
     "external_proxy_": [
       "contract"
+    ],
+    "external_runner_": [
+      "runtime-config"
     ],
     "fact_": [
       "contract",

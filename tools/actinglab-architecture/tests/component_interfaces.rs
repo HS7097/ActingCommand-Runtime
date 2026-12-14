@@ -127,7 +127,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   read, so [5, 46]. Workflow #392 DA-V (0.12.138) raises it to 47: an instance entry's
 ///   `execution.template_variants`; revisions 5 to 46 are still read, so [5, 47]. Workflow #392
 ///   RM-1 (0.12.141) raises it to 48: the member `smoothed_retry` (`enabled`) of the `execution`
-///   section; revisions 5 to 47 are still read, so [5, 48].
+///   section; revisions 5 to 47 are still read, so [5, 48]. Workflow #501 S2 (0.12.165) raises it
+///   to 49: the top-level member `external_runners`; revisions 5 to 48 are still read, so [5, 49].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -382,7 +383,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 48]),
+    ("actingd-config", [5, 49]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

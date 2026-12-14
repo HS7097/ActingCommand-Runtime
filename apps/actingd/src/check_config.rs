@@ -137,6 +137,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         // applies nothing; only the start sets its own priorities.
         process_priority: _,
         device_groups,
+        external_runners_unavailable,
     } = file.assemble_or_refusal().map_err(|(code, refusal)| {
         let error = match device.as_ref().filter(|device| device.code() == code) {
             Some(device) => {
@@ -276,6 +277,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         acib_missing,
         emulator_autostart,
         device_groups: device_groups.names(),
+        external_runners_unavailable,
     };
     let (mut report, mut notes) = summarize(&config_path, &checked, &resource_packages)
         .map_err(|(code, stage)| staged(ActingdError::config(code), stage))?;
@@ -653,6 +655,9 @@ struct CheckedAssembly {
     emulator_autostart: Vec<String>,
     /// Workflow #437 MAPP-1: the device group of each entry that names one, by alias.
     device_groups: BTreeMap<String, String>,
+    /// Workflow #501 S2 fix round 2: one `external_runner_unavailable` per external runner the
+    /// assembly set aside, in identifier order.
+    external_runners_unavailable: Vec<Outcome>,
 }
 
 /// Workflow #361 C3: `policy_plan`, startup's catalog plan as previewed from the ledger.
@@ -1013,6 +1018,11 @@ fn summarize(
             &workbench_patterns,
         ));
     }
+    // Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"): an
+    // external runner one of whose files is not there, cannot be read or has another digest is a
+    // note, never a refusal: a start sets it aside and goes on, and the host's recheck before each
+    // start of its program keeps it from running while the file stays so.
+    notes.extend(checked.external_runners_unavailable.iter().cloned());
     let bind_address = checked.host.bind_address();
     // The new tunables (Workflow #318, cfg2) echoed from the manifest, so this report and
     // `actingctl status --config` cannot disagree; since Workflow #385 P-c rows of the

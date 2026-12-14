@@ -1046,4 +1046,10 @@ outcome_keys! {
     // (`contained_task_resource_reading_unresolved`, `contained_task_resource_reading_recovered`).
     // ----
     reading_misses: records(reading_id, fact_key, reading_problem),
+    // ---- Workflow #501 S2 (contracts/runtime-config.md "External runners"): the external runner a
+    // refusal or a warning names, and which of its files by place, never by path
+    // (`external_runner_unknown`, `external_runner_hash_mismatch`, and since fix round 2
+    // `external_runner_unavailable` and `config_value_invalid` for a runner's shape). ----
+    external_runner: token,
+    external_runner_file: integer,
 }
