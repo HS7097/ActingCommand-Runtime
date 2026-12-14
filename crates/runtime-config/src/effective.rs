@@ -21,6 +21,7 @@ use crate::device_link::DeviceLinkConfig;
 use crate::device_state::DeviceStateConfig;
 use crate::display_safe_area::DisplaySafeAreaConfig;
 use crate::execution::{CaptureCadenceConfig, LoadingModeConfig};
+use crate::external_runners::{self, ExternalRunners};
 use crate::host::HostProcessConfig;
 use crate::idle::IdleConfig;
 use crate::instance::BackendKindRules;
@@ -44,9 +45,9 @@ use crate::{
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSettingChange, ConfigSubsystem,
-    ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung, RuntimeConfigManifest,
-    config_parameter_section,
+    CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
+    ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
+    RuntimeConfigManifest, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -648,6 +649,14 @@ impl EffectiveConfig {
         AgentWakeConfig::parse(&|key: &str| self.value(key).cloned()).map(Some)
     }
 
+    /// Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): the
+    /// `external_runners` section in effect, checked whole; no runner for a configuration that
+    /// does not carry it. Not settable, so it is the configuration file's, as the start read it;
+    /// the host rechecks a runner's files from it before each start of its program.
+    pub fn external_runners(&self) -> Result<ExternalRunners, ConfigFailure> {
+        ExternalRunners::in_effect(self.value_or_shipped(external_runners::EXTERNAL_RUNNERS))
+    }
+
     /// PERF-B1 (Workflow #407 B1): the `execution.capture` keys in effect, the kernel's capture
     /// cadence, which the host hands the kernel with each step's pacing.
     pub fn capture_cadence(&self) -> Result<CaptureCadenceConfig, ConfigFailure> {
@@ -1215,6 +1224,10 @@ impl EffectiveConfig {
         }
         if sections.contains(agent_wake::SECTION) {
             self.agent_wake()?;
+        }
+        // Workflow #501 S2: `external_runners` is a top-level key.
+        if sections.contains(CONFIG_TOP_LEVEL_SECTION) {
+            self.external_runners()?;
         }
         // ACT-2: a change of either side may break `random_min_ms` at most `random_max_ms`.
         if sections.contains(execution::SECTION) || sections.contains(INSTANCE_SECTION) {

@@ -47,6 +47,16 @@ actingcommand_contract::outcome_codes! {
         /// `config_key`, and `config_value_problem` saying which rule; Workflow #432 AGT-1a). The
         /// same values sent by an instruction are refused as `config_value_invalid`.
         AgentWakeConfigInvalid => "agent_wake_config_invalid": error / none,
+        /// Error (Workflow #501 S2, since 0.12.165). An external step names an external runner
+        /// the configuration's `external_runners` does not have, as the host's recheck before a
+        /// start of the program meets it (key `external_runner`, left out for an identifier the
+        /// section's form does not take).
+        ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
+        /// Error (Workflow #501 S2, since 0.12.165). An external runner's program or one of its
+        /// files is missing, cannot be read, or has another SHA-256 than the one the section
+        /// writes for it (keys `external_runner`, `external_runner_file`, `state`); a start,
+        /// check-config and the host's recheck before a start of the program refuse it.
+        ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
     }
 }
 
@@ -84,7 +94,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// below the hold margin.
         ClaimTtlOutOfRange => "claim_ttl_out_of_range",
         /// Workflow #432 AGT-1a: the `agent_wake` section leaves out one of its keys; it is whole
-        /// or absent.
+        /// or absent. Workflow #501 S2: an external runner, or an entry of its `files`, leaves out
+        /// a member it requires.
         RequiredMissing => "required_missing",
         /// A rule's kind outside the section's closed list.
         KindUnknown => "kind_unknown",
@@ -118,5 +129,18 @@ actingcommand_contract::outcome_vocabulary! {
         ChannelUnknown => "channel_unknown",
         /// A note, never a refusal: a program a registered channel names is not there.
         ChannelProgramMissing => "channel_program_missing",
+        /// Workflow #501 S2: an `external_runners` identifier that is not 1 to 32 bytes of `a-z`,
+        /// `0-9` and `_`.
+        RunnerIdInvalid => "runner_id_invalid",
+        /// An external runner's `program`, or a `path` of its `files`, that is not absolute.
+        PathNotAbsolute => "path_not_absolute",
+        /// An external runner's or one of its files' `sha256`, written, that is not 64 lowercase
+        /// hexadecimal digits (one left out is no mistake).
+        Sha256Invalid => "sha256_invalid",
+        /// An external runner's `device_access` that is not a word the section takes (`lent`).
+        DeviceAccessUnknown => "device_access_unknown",
+        /// A member an external runner, or an entry of its `files`, does not take (`work_dir`
+        /// among them: the Runtime fixes the working directory).
+        MemberUnknown => "member_unknown",
     }
 }

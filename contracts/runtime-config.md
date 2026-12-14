@@ -126,6 +126,9 @@ before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
+Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
+`external_runners` (object, default `none`, not settable: read once at assembly; "External
+runners" below), reported in `config.parameters.top_level` only for a file that names it.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
 `touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
 `capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
@@ -2686,6 +2689,63 @@ the coordinator's rulings of 12-06).
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
   member before going back below 0.12.141.
 
+## External runners (Workflow #501 S2, since 0.12.165)
+
+`external_runners`, a top-level member of the configuration file (`actingd-config` revision 49,
+[component-interfaces.md](component-interfaces.md); the coordinator's rulings of 12-14): the
+programs an external step of a package may run on this machine, each by an identifier, with its
+executable and every file it reads as code or configuration and, optionally, the SHA-256 of each.
+A package names only the identifier; the paths and the digests are this machine's. Nothing reads
+the section yet but a start and check-config (later slices run the programs).
+
+```json
+{"external_runners": {"<runner id>": {
+  "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
+  "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
+  "args": ["<fixed leading argument>"], "max_ms": 600000, "device_access": "lent"}}}
+```
+
+- **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
+  defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
+  renders the row `{}`), console tier `hidden`. **Not settable**, as
+  `store_foreground.allowed_application_ids` and for the same reason: only a person widens the
+  list, in the configuration file, and the Runtime takes it, and checks its files, at its next
+  start; no instruction can add a program (`config_key_not_settable`).
+- **A runner.** Its identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`. `program` and each
+  `files[].path` are absolute; each `sha256` may be left out (the owner's direction of 12-14: a
+  digest never holds up an update of a program or of what it reads; such a file is only checked
+  to be there) and, when written, is 64 lowercase hexadecimal digits; `files` (what the
+  program reads as code or configuration: a script, a library, a profile) and `args` (put, as
+  written, before the arguments the package gives) may be left out or empty; `max_ms`, the
+  longest one run may take on this machine, is 1 to 1800000; `device_access` is required and takes
+  `lent` only (the Runtime lends the instance's device for the run and the program connects to
+  it); a later revision adds another word. No member names a working directory: the Runtime fixes
+  it below the state root, one per runner.
+- **Refusals**, at a start and in check-config, each `config_value_invalid` naming
+  `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
+  `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
+  `required_missing`; a member a runner or a file does not take (`work_dir` among them)
+  `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
+  `sha256_invalid`; `max_ms` out of its range `out_of_range` (with `range_min`, `range_max`); a
+  `device_access` other than `lent` `device_access_unknown`.
+- **The files.** A start and check-config then open each runner's program and files, in
+  identifier order, for reading (on Windows sharing them for reading only) and compare the
+  SHA-256 of each that has one written. A file that is missing (or no regular file), cannot be
+  read or has another digest than the one written refuses them as
+  `external_runner_hash_mismatch`: `external_runner` the runner, `external_runner_file` the file
+  by its place (0 the program, n the n-th entry of `files`, never its path) and `state` `missing`,
+  `unreadable` (the operating system's failure its `caused_by`) or `sha256_mismatch`.
+- **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) does the
+  same for one runner before each start of its program and, on a match, hands back the program,
+  `args`, `max_ms`, `device_access` and whether the program's digest was compared this time
+  (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
+  run) with every file still open, so that none can be written, renamed or deleted until the
+  caller lets them go once the program has started. A runner the
+  section does not have is `external_runner_unknown`; a file that does not match is
+  `external_runner_hash_mismatch` as above. Either way no program starts and no device is touched.
+- **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
+  it before going back below 0.12.165.
+
 ## Facts
 
 | Fact (scope `runtime`) | Rows | Recorded |
@@ -2974,8 +3034,10 @@ Owner `runtime-config`: `config_key_unknown`, `config_key_not_settable`, `config
 `recovery_ladder_config_invalid` and `recovery_ladder_code_unclassified` (D1c emits them),
 `blackout_config_invalid` (registered by SR-0; host blackout entries are parsed in this crate,
 so the code moved here; SR-1 emits it at start and in `check-config`), `perf_config_invalid`
-(Workflow #385 P-c; domain `perf_`) and `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
-`agent_`). Owner `runtime-host`:
+(Workflow #385 P-c; domain `perf_`), `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
+`agent_`), and `external_runner_unknown` and `external_runner_hash_mismatch` (Workflow #501 S2,
+since 0.12.165; domain `external_runner_`; values `external_runner`, `external_runner_file`,
+`state`). Owner `runtime-host`:
 `host_config_overrides_fact_invalid`, `host_config_overrides_persist_failed`,
 `host_config_overrides_fact_clock_overflow`, `host_config_value_type_invalid`, and (Workflow
 #429 R-4, reused, since 0.12.36) the shared `fact_observation_version_conflict` with `fact_key`
@@ -2987,4 +3049,6 @@ instruction) and (#402 HS-3) `nemu_app_index_missing` with `nemu_app_index_probl
 paired open's failure. Owner `contract`: `invalid_configure_settings`. Vocabulary `config_value_problem`
 (source `crates/runtime-config/src/codes.rs`); vocabulary `backend_switch_problem` (source
 `crates/runtime-host/src/codes.rs`).
-Every one is ladder class `none` (the Runtime's own configuration, decision-table row 7).
+Every one is ladder class `none` (the Runtime's own configuration, decision-table row 7), but the
+two `external_runner_` codes, `declaration_error` (row 3: a run of an external step meets them
+before it touches the device, the same on every run; no default trigger starts a ladder on them).

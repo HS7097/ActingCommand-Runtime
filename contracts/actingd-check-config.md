@@ -1524,6 +1524,17 @@ that is missing or unreadable, a rule's `to` it does not list and a program a ch
 not there are `note` links on the `agent_wake` subsystem row and never a refusal (#419). No message
 is sent and no channel is contacted.
 
+## External runners
+
+Workflow #501 S2 ([runtime-config.md](runtime-config.md), "External runners", since 0.12.165).
+With an `external_runners` member, `check-config` and a start check its shape
+(`config_value_invalid` naming `external_runners` with its `config_value_problem`), then open each
+runner's program and files read-only and compare the SHA-256 of each that has one written (a
+digest is optional), at stage `config_assemble`: the first that is missing, unreadable or of
+another digest refuses as
+`external_runner_hash_mismatch` (`external_runner`, `external_runner_file`, `state`; no path). It
+runs no program.
+
 ## Exit code
 
 The process exits by the outcome's category (Workflow #378 A6a): `0` for

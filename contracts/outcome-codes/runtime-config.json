@@ -175,6 +175,50 @@
       "common_causes": "A value of another JSON type, a number outside range_min..range_max, or a combination the section does not allow.",
       "handling": "Send the change again with a value of the key's type and range."
     },
+    "external_runner_hash_mismatch": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "runtime-config",
+      "layer": "config",
+      "uncertain": false,
+      "values": {
+        "external_runner": "required",
+        "external_runner_file": "required",
+        "state": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S2 (contracts/runtime-config.md, \"External runners\"): the result: a file of an external runner the configuration's external_runners declares is not as the section names it; external_runner names the runner, external_runner_file the file by its place (0 the program, n the n-th entry of its files), never by its path, and state says how: missing (no regular file at the place), unreadable (its caused_by the operating system's failure) or sha256_mismatch (another digest than the one the section writes for it; a file without one is only checked to be there). The operation: the check of the runner's program and files, which opens each for reading only and reads the SHA-256 of each that has one written: at a start and in check-config (each runner in identifier order, the first file that does not match refusing the configuration, so the Runtime does not start), and by the host before each start of the runner's program, which then is not started and touches no device. Nothing else changes.",
+      "common_causes": "The program or a script or profile it reads was updated, moved or deleted after its digest was written into the configuration, or the digest was copied wrong.",
+      "handling": "Check that the file at that place is the one wanted, then write its SHA-256 (64 lowercase hexadecimal digits) into external_runners, or leave the digest out to check only that the file is there; commit the configuration and restart the Runtime (the key is not settable while it runs)."
+    },
+    "external_runner_unknown": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "runtime-config",
+      "layer": "config",
+      "uncertain": false,
+      "values": {
+        "external_runner": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.165",
+      "description": "Workflow #501 S2 (contracts/runtime-config.md, \"External runners\"): the result: an external step names a runner the configuration's external_runners does not declare; external_runner names it, left out when it is no identifier the section's form takes (1 to 32 bytes of a-z, 0-9 and _). The operation: the host's check of the runner before a start of its program, which then is not started and touches no device. Nothing else changes.",
+      "common_causes": "The package names a runner this machine's configuration does not list, or the configuration was changed and the Runtime restarted without it.",
+      "handling": "Add the runner to external_runners in the configuration file with its program, files and digests, commit it and restart the Runtime; or correct the identifier the package names."
+    },
     "perf_config_invalid": {
       "category": "error",
       "ladder_class": "none",

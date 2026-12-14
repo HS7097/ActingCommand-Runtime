@@ -3816,3 +3816,22 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_install_busy::ib_ih_adb_and_any_other_running_image_still_block",
 ]
 incident = ["INSTALL-BUSY"]
+
+# Workflow #501 S2 (the coordinator's rulings of 12-14, C1 to C4; contracts/runtime-config.md, "External runners"; actingd-config revision 49), on a fixture instance with a program and a script the test writes into its own folder, nothing started: the start and check-config refuse each mistake of the external_runners section as config_value_invalid naming the key, with its own config_value_problem: an identifier with a capital, a hyphen, none or 33 bytes runner_id_invalid (32 bytes taken); a relative program or file path_not_absolute; a digest in capitals, a digit short or with a letter past f sha256_invalid; max_ms 0 or 1800001 out_of_range with range_min 1 and range_max 1800000 (1800000 taken); device_access proxy or LENT device_access_unknown; work_dir or another member of a file member_unknown. A program or script of another digest than the one written, or at a place where no file is, refuses them as external_runner_hash_mismatch naming the runner, external_runner_file 0 or 1 and state sha256_mismatch or missing, and no path. A digest is optional (the owner's direction of 12-14): a runner whose program and script name none assembles though both were rewritten, its recheck handing back program_sha256_checked false, and a script without one at a place where no file is still refuses missing naming file 1. No section renders no row and an empty one the row {} (explicit, not settable), neither has a runner and every other row is the same; the key table's row is an object with no default, read once at assembly. The host's recheck from the section in effect hands back the program, its arguments, max_ms, device_access lent and program_sha256_checked true; once the script is replaced it refuses external_runner_hash_mismatch naming file 1, and an identifier the section does not have external_runner_unknown naming it. check-config passes a configuration file with the section and reports its row
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_an_identifier_outside_its_form_is_runner_id_invalid",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_relative_path_is_path_not_absolute",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_digest_not_of_64_lowercase_hexadecimal_digits_is_sha256_invalid",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_max_ms_outside_one_to_half_an_hour_is_out_of_range",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_other_than_lent_is_device_access_unknown",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_member_the_entry_does_not_take_is_member_unknown",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_program_or_file_of_another_digest_is_external_runner_hash_mismatch",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_missing_program_or_file_is_external_runner_hash_mismatch",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_digest_left_out_is_no_mistake_and_only_the_file_is_checked",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_an_empty_section_and_no_section_assemble_as_before",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_the_recheck_refuses_a_file_replaced_after_the_start",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_check_config_passes_a_configuration_with_the_section",
+]
+incident = ["#501 S2"]
