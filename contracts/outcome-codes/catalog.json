@@ -3183,7 +3183,7 @@
     },
     "external_runner_file": {
       "type": "integer",
-      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable)."
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
     }
   },
   "vocabularies": {
@@ -13201,6 +13201,7 @@
       "contract"
     ],
     "external_runner_": [
+      "contract",
       "runtime-config"
     ],
     "fact_": [

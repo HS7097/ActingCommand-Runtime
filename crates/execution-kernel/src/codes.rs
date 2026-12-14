@@ -159,16 +159,15 @@ actingcommand_contract::outcome_codes! {
         // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the ends of a linear
         // external step (keys `pack_operation_id`, `external_runner`; `exit_code` of an exit with
         // another code than 0, `timeout_ms` of the limit reached). The runtime runs no external
-        // step; an exit with 0 whose destination did not pass; the configuration names no such
-        // runner (asked before any capture, input or effect intent, and the runtime's answer); its
-        // program or a file of it is missing or hashes otherwise; the instance's backend gives no
-        // adb path or device address an argument names; the process did not start; it started and
-        // did not answer the Runtime's handshake as its rule says within its time; it ran to its
-        // limit; it exited with another code than 0.
+        // step; an exit with 0 whose destination did not pass; the instance's backend gives no adb
+        // path or device address an argument names; the process did not start; it started and did
+        // not answer the Runtime's handshake as its rule says within its time; it ran to its
+        // limit; it exited with another code than 0. A runner the configuration does not name and
+        // a file of it missing or hashing otherwise end the step with the contract's shared
+        // `external_runner_unknown` and `external_runner_hash_mismatch`, which the configuration's
+        // recheck emits too.
         ContainedTaskLinearExternalUnsupported => "contained_task_linear_external_unsupported": error / declaration_error,
         ContainedTaskLinearExternalUnconfirmed => "contained_task_linear_external_unconfirmed": error / pack_logic_mismatch,
-        ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
-        ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
         ExternalRunUnsupportedBackend => "external_run_unsupported_backend": error / declaration_error,
         ExternalRunSpawnFailed => "external_run_spawn_failed": error / environment_fault,
         ExternalRunHandshakeFailed => "external_run_handshake_failed": error / environment_fault,

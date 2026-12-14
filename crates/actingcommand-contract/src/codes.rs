@@ -599,6 +599,15 @@ crate::outcome_codes! {
         // commands (the Lab crate) and by actinglab's `do`, `ensure`, `wait` and `session
         // recover`; the Lab envelope's details name the pages (`matched_pages`).
         PageRecognitionConflict => "page_recognition_conflict": error / none,
+        // Workflow #501 S2 and S3: the configuration's recheck of an external runner before a
+        // start of its program (runtime-config) and a linear run's external step (the execution
+        // kernel) both emit them. An external step names a runner the configuration does not
+        // have (key `external_runner`, left out for an identifier the configuration's form does
+        // not take); the runner's program or one of its files is missing, cannot be read or has
+        // another SHA-256 than the one written (keys `external_runner`, `external_runner_file`,
+        // `state`). A run adds `pack_operation_id`, the step.
+        ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
+        ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
     }
 }
 

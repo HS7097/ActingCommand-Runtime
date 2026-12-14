@@ -38,7 +38,8 @@
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::ExecutionKernelCode;
-use actingcommand_contract::outcome::{Code, Outcome};
+use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::{Code, FileState, Outcome};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -66,8 +67,9 @@ const PACK_FILE_PREFIX: &str = "pack_file:";
 
 const LINEAR_EXTERNAL_UNSUPPORTED: Code =
     ExecutionKernelCode::ContainedTaskLinearExternalUnsupported.code();
-const RUNNER_UNKNOWN: Code = ExecutionKernelCode::ExternalRunnerUnknown.code();
-const RUNNER_HASH_MISMATCH: Code = ExecutionKernelCode::ExternalRunnerHashMismatch.code();
+// The contract's shared codes, which the configuration's recheck of a runner emits too.
+const RUNNER_UNKNOWN: Code = SharedCode::ExternalRunnerUnknown.code();
+const RUNNER_HASH_MISMATCH: Code = SharedCode::ExternalRunnerHashMismatch.code();
 const RUN_UNSUPPORTED_BACKEND: Code = ExecutionKernelCode::ExternalRunUnsupportedBackend.code();
 const RUN_SPAWN_FAILED: Code = ExecutionKernelCode::ExternalRunSpawnFailed.code();
 const RUN_HANDSHAKE_FAILED: Code = ExecutionKernelCode::ExternalRunHandshakeFailed.code();
@@ -146,9 +148,11 @@ pub enum ExternalStepAnswer {
     HandshakeFailed,
     /// The configuration names no runner of the request's identifier.
     RunnerUnknown,
-    /// The runner's program, or a file the configuration registers for it, is missing or its hash
-    /// is not the configured one.
-    HashMismatch,
+    /// The runner's program, or a file the configuration registers for it, is missing, cannot be
+    /// read or its hash is not the configured one: `file` its place (0 the program, n the n-th
+    /// entry of the runner's files, never its path) and `state` how, as the configuration's
+    /// recheck names them.
+    HashMismatch { file: usize, state: FileState },
     /// The instance's backend gives no adb path or device address that an argument names.
     BackendUnsupported,
 }
@@ -305,7 +309,8 @@ impl LinearExternal {
     /// The run's end the runtime's `answer` gives the step of `operation_label`: none for an exit
     /// with 0, which goes on to the step's arrival; every other answer ends the step and the run
     /// with its own code (an exit with another code naming that code in its detail and its values,
-    /// so that two exit codes are two failure identities; a run to the limit naming the limit).
+    /// so that two exit codes are two failure identities; a run to the limit naming the limit; a
+    /// file that does not match naming its place and its state in its values).
     pub(super) fn failure(
         &self,
         operation_label: &str,
@@ -334,11 +339,23 @@ impl LinearExternal {
                         ),
                 );
             }
+            ExternalStepAnswer::HashMismatch { file, state } => {
+                return Some(
+                    ContainedTaskError::with_detail(
+                        RUNNER_HASH_MISMATCH,
+                        self.detail(operation_label),
+                    )
+                    .with_values(
+                        self.values(RUNNER_HASH_MISMATCH, operation_label)
+                            .external_runner_file(file)
+                            .state(state),
+                    ),
+                );
+            }
             ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
             ExternalStepAnswer::SpawnFailed => RUN_SPAWN_FAILED,
             ExternalStepAnswer::HandshakeFailed => RUN_HANDSHAKE_FAILED,
             ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
-            ExternalStepAnswer::HashMismatch => RUNNER_HASH_MISMATCH,
             ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
         };
         Some(self.ended(code, operation_label))

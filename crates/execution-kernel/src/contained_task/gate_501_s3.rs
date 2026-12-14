@@ -50,7 +50,7 @@ const EXTERNAL_UNSUPPORTED: &str =
     ExecutionKernelCode::ContainedTaskLinearExternalUnsupported.as_str();
 const EXTERNAL_UNCONFIRMED: &str =
     ExecutionKernelCode::ContainedTaskLinearExternalUnconfirmed.as_str();
-const RUNNER_UNKNOWN: &str = ExecutionKernelCode::ExternalRunnerUnknown.as_str();
+const RUNNER_UNKNOWN: &str = SharedCode::ExternalRunnerUnknown.as_str();
 const SPAWN_FAILED: &str = ExecutionKernelCode::ExternalRunSpawnFailed.as_str();
 const HANDSHAKE_FAILED: &str = ExecutionKernelCode::ExternalRunHandshakeFailed.as_str();
 const TIMED_OUT: &str = ExecutionKernelCode::ExternalRunTimedOut.as_str();
