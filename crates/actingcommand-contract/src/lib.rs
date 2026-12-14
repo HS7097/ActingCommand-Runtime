@@ -21,6 +21,9 @@ pub mod codes;
 pub mod device_binding;
 pub mod emulator;
 pub mod event;
+// Workflow #501 P1: the line protocol between the Runtime and an external runner
+// (`contracts/external-proxy.md`, interface `external-proxy`); not re-exported at the root.
+pub mod external_proxy;
 // Workflow #501 L-1 (ledger revision 14): the ledger's shapes of an external step, its runner's tag
 // and its program's result.
 pub mod external_runner;

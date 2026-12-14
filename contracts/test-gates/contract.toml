@@ -1180,3 +1180,18 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_the_probe_of_the_external_step_the_run_ended_in",
 ]
 incident = ["#501 L-1"]
+
+# Workflow #501 P1 (contracts/external-proxy.md; interface external-proxy [1, 1]; codes external_proxy_protocol_invalid and external_proxy_request_unsupported registered, no call site): the line protocol's pure codec, through the bytes a writer writes and the reader reads, no clock, no process, no device. t1: both greetings and every request kind (the three application actions among them) with every answer it can get round-trip; a greeting, a tap and a frame answer are pinned byte for byte. t2: the lent form: no device in its greeting; before ready a request or an event is handshake_expected; after it events and images are taken, each numbered on its own, and a request, a capture, ready again or an unknown kind is lent_frame. t3: the proxy form: requests numbered 1, 2, 3 (a gap, a repeat or 0 sequence_mismatch); a kind outside the closed set kind_unknown; a member outside a kind's own header_shape; values out of bounds value_invalid written and read, at their bounds taken; a body on a request body_unexpected. t4: framing: an empty stream a closed output; a log line magic_mismatch at its first differing byte; truncated wherever the stream ends; a header of 16 384 bytes read, one more header_too_long, a body over 64 MiB body_too_long, both from the prefix; frames read one by one; header_unreadable and header_shape. t5: protocol_mismatch on both sides, nonce_mismatch, labels of 0 or 65 bytes or not printable ASCII value_invalid, 64 taken. t6: a frame answer's body is width by height by 3 or 4, another size body_size_mismatch written and read, a zero side or id value_invalid, a frame only for a capture, bodies elsewhere body_unexpected, another seq sequence_mismatch. t7: one case and one word for each of the 15 refusals. t8: the probe messages (the coordinator's addition): an event and an image (rgb8, rgba8, PNG, naming an event) round-trip between requests; events and images numbered on their own; a topic outside a-z 0-9 _ or over 32 bytes value_invalid; a format outside rgb8, rgba8, png header_shape; an event body over 256 KiB and an image body over 32 MiB body_too_long; a raw image of another size or a PNG naming another size body_size_mismatch, bytes that are no PNG or an event not yet sent value_invalid; the probe level only says what the run keeps. Adapted: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once and the_exact_sha_build_validates_every_declared_interface (external-proxy [1, 1] declared and validated by the exact-SHA build).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t1_every_request_and_answer_round_trips",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t2_lent_takes_the_handshake_then_only_probe_messages",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t3_proxy_serves_requests_of_the_closed_set_in_sequence",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t4_framing_refuses_a_wrong_magic_overlong_parts_and_truncated_input",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t5_the_handshake_checks_protocol_nonce_and_labels_on_both_sides",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t6_a_frame_answer_carries_width_by_height_by_pixel_bytes",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t7_every_refusal_has_its_own_case_and_its_own_word",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t8_probe_messages_round_trip_numbered_and_bounded",
+]
+incident = ["#501 P1"]
