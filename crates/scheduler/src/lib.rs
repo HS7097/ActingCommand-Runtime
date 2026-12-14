@@ -2056,6 +2056,27 @@ impl SeedScheduler {
             })
     }
 
+    /// [`Self::queued_of_kind`] of one member: the queued entries of `kind` on `instance_id`'s
+    /// device that serve `instance_id` itself (the entry's own member), in grant order. The entries
+    /// of the device's other members are left out; for an instance alone on its device it is
+    /// [`Self::queued_of_kind`].
+    pub fn member_queued_of_kind(
+        &self,
+        instance_id: InstanceId,
+        kind: ClaimKind,
+    ) -> Vec<RequestId> {
+        self.instances
+            .get(&self.device(instance_id))
+            .map_or_else(Vec::new, |state| {
+                state
+                    .queue
+                    .iter()
+                    .filter(|entry| entry.kind == kind && entry.instance_id == instance_id)
+                    .map(|entry| entry.request_id)
+                    .collect()
+            })
+    }
+
     pub fn poll_queued(
         &mut self,
         request_id: RequestId,

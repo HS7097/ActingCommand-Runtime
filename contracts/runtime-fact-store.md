@@ -879,7 +879,14 @@ is returned as an error; every other failure leaves the instance unavailable.
   emulator-restart rung drives the same path.
 - **Instance resume** — `ResumeScheduling { Instance }` reconnects through the
   preparation phase on its reconnect claim's key, granted before the gate is
-  lifted (`scheduling-pause.md`, "Resume").
+  lifted (`scheduling-pause.md`, "Resume"). RESUME-DEFER (since 0.12.164): on a
+  member of a device group of several whose claim another member's lease kept
+  past its wait, the gate is lifted first and the phase runs later on a claim
+  of the Runtime's own, once the device is free and before the member's
+  startup package and dispatch (`scheduling-pause.md`, "A member whose device
+  another member holds"). That claim is memory only: a restart before it ran
+  drops it, and the daemon start prepares the member as it prepares every
+  member.
 - **`SelfCheckInstance { instance_alias }`** — the operator's manual reconnect
   and self-check of one physical instance (`actingctl selfcheck <alias>`, the
   Lab's `emu selfcheck`; until Workflow #434 LAB-6S1b origin gate User+Ui or

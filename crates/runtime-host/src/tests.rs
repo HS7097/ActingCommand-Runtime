@@ -456,6 +456,11 @@ mod gate_458_close_isolates;
 // device for it until its fence is lifted, and a member's own performance wait leaves the
 // device's queue to the other members.
 mod gate_437_g1;
+// RESUME-DEFER (0.12.164): a member of a device group of several resumed while another member
+// holds the device has its pause lifted and its reconnect made by a claim of the Runtime's own once
+// the device is free, before its startup package and any other lease of it; a fenced member and an
+// instance alone on its device are refused as before.
+mod gate_resume_defer;
 // Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05): the members of one device group
 // bound to one Android device share one device-state read and its holds, one reconnect per link
 // drop, and see each other's application in front as their own.
