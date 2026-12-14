@@ -52,7 +52,10 @@ fn completion_callback_prints_on_stdout_only_and_exits_zero() {
     let runtime = ScriptedRuntime::start(&state, |owner_epoch| {
         vec![
             ScriptedConnection::new().request(move |request| {
-                assert!(matches!(request.operation(), RuntimeOperation::Status));
+                assert!(matches!(
+                    request.operation(),
+                    RuntimeOperation::Status { .. }
+                ));
                 let issuer = IdentifierIssuer::new().expect("identifier issuer");
                 let instances = ["neutral.a", "neutral.b"]
                     .into_iter()
@@ -103,7 +106,7 @@ fn completion_callback_prints_on_stdout_only_and_exits_zero() {
     assert!(record.unscripted.is_empty(), "one connection per read");
     for connection in &record.connections {
         assert_eq!(
-            connection.count(|operation| matches!(operation, RuntimeOperation::Status)),
+            connection.count(|operation| matches!(operation, RuntimeOperation::Status { .. })),
             1,
             "one status read after the handshake"
         );

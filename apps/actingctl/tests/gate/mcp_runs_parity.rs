@@ -277,6 +277,7 @@ impl Ledger {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
             ],
         );
@@ -324,6 +325,7 @@ impl Ledger {
                     operation_label: "open_terminal".to_owned(),
                     from_page: "neutral/home".to_owned(),
                     phase: None,
+                    external: None,
                 },
                 TaskSemanticFact::StepFinished {
                     step_index: 0,
@@ -339,6 +341,7 @@ impl Ledger {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
             ],
         );
@@ -683,7 +686,7 @@ fn serve(mut stream: TcpStream, owner_epoch: OwnerEpoch, ledger: &Ledger) {
                     .as_ref()
                     .and_then(actingcommand_contract::DeclaredInitiator::initiator),
             },
-            RuntimeOperation::Status => RuntimeResult::Status {
+            RuntimeOperation::Status { .. } => RuntimeResult::Status {
                 status: RuntimeControlPlaneStatus::new(owner_epoch, ledger.instances.clone())
                     .expect("scripted status"),
             },

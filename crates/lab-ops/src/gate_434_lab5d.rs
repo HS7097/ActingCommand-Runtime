@@ -177,6 +177,8 @@ fn evidence() -> Evidence {
             started_unix_ms: 1,
             finished_unix_ms: Some(2),
             failure: None,
+            external: None,
+            probe: None,
         })
         .collect();
     Evidence {

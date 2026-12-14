@@ -173,10 +173,11 @@ fn r4_t4_changing_one_key_leaves_every_other_key_s_value_and_source_as_it_was() 
 }
 
 // R-4 test 5 (A.6 rule 8): `ui_tier` key by key against the contract table: the eight daily keys
-// (each per-instance one for any instance) and the eight advanced ones (#402 HS-1 adds each
-// instance's two backends to the six); every other key of the shipped configuration, a key the
-// key table does not have and a malformed name are hidden. The table holds exactly these rows,
-// each a row of the key table, at most eight of them advanced.
+// (each per-instance one for any instance; FGBG-1 adds `emulator_host.next_start`, the ninth) and
+// the eight advanced ones (#402 HS-1 adds each instance's two backends to the six); every other
+// key of the shipped configuration, a key the key table does not have and a malformed name are
+// hidden. The table holds exactly these rows, each a row of the key table, at most eight of them
+// advanced.
 #[test]
 fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
     let mut table = vec![
@@ -191,6 +192,8 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         ),
         ("scheduling.parallel.enabled".to_owned(), UiTier::Daily),
         ("scheduling.blackout.host".to_owned(), UiTier::Daily),
+        // FGBG-1: the desktop the emulator host program's next start belongs on.
+        ("emulator_host.next_start".to_owned(), UiTier::Daily),
         ("mumu_root".to_owned(), UiTier::Advanced),
         (
             "frame_retention_evidence_max_age_days".to_owned(),
@@ -242,7 +245,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         }
     }
 
-    assert_eq!(UI_TIERS.len(), 16);
+    assert_eq!(UI_TIERS.len(), 17);
     for (name, _) in UI_TIERS {
         assert!(
             rows().any(|row| row.name == *name),

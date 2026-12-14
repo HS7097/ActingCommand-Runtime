@@ -144,7 +144,7 @@ fn status(
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         assert!(
-            matches!(request.operation(), RuntimeOperation::Status),
+            matches!(request.operation(), RuntimeOperation::Status { .. }),
             "the read that resolves an instance is Status, got {:?}",
             request.operation()
         );
@@ -400,7 +400,7 @@ fn cli_comp_instances_from_the_runtime_else_the_configuration() {
     for connection in &record.connections {
         assert_eq!(connection.requests.len(), 3, "the handshake and one read");
         assert_eq!(
-            connection.count(|operation| matches!(operation, RuntimeOperation::Status)),
+            connection.count(|operation| matches!(operation, RuntimeOperation::Status { .. })),
             1
         );
     }

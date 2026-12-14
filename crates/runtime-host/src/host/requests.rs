@@ -312,7 +312,9 @@ impl HostShared {
                 },
                 failure_outcome: None,
             }),
-            RuntimeOperation::Status => self.control_plane_status(validated.channel()),
+            RuntimeOperation::Status { with_pending_move } => {
+                self.control_plane_status(validated.channel(), *with_pending_move)
+            }
             RuntimeOperation::DiscoverInstances => self.discover_instances(validated),
             RuntimeOperation::ProjectInterface { request } => self.project_interface(request),
             RuntimeOperation::ProjectPolicyInputIdentity {

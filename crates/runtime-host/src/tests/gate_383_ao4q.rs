@@ -49,7 +49,7 @@ fn ao4_c_status_reads_append_no_record_and_name_the_committed_head() {
     let mut reader = TestClient::connect(&host);
 
     for operation in [
-        RuntimeOperation::Status,
+        RuntimeOperation::status(),
         RuntimeOperation::MonitorStatus,
         RuntimeOperation::ProjectInterface {
             request: ProjectInterfaceRequest::current(),

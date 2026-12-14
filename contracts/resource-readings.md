@@ -719,7 +719,8 @@ facts (D2-S4). It is an ordinary task package that only navigates and reads.
   problem token): no `recognize_only` package (`recognize_only`), no stability termination
   (`stability_termination`), no designated operation (`designated_operation`), at least one
   mark (`no_marks`). Navigating into a page is allowed; it may not declare `cost_commit`
-  (scheduling slice SR-10).
+  (scheduling slice SR-10). Workflow #501 S3 fix round 2: its step plan holds no external step
+  (`external_step`; [linear-steps.md](linear-steps.md), "External steps").
 - **Binding.** The instance's `instances[].recognition_package` names it by location only,
   `{"package": "<path>"}` (never a digest, option 丙); a relative path resolves against the
   configuration file's directory ([runtime-config.md](runtime-config.md)). acsetup writes it

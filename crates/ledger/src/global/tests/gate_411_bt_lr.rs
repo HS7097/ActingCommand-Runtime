@@ -133,6 +133,7 @@ fn effect_completed(step_index: u32) -> TaskSemanticFact {
     TaskSemanticFact::EffectCompleted {
         step_index,
         operation_label: OPERATION.to_owned(),
+        external_result: None,
     }
 }
 

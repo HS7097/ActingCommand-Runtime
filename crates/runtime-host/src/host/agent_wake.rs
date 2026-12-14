@@ -2316,6 +2316,7 @@ impl RuntimeHost {
                         failure_severe: false,
                         scheduling_disposition: None,
                         task_timing: None,
+                        external_result: None,
                     },
                     AuditInput::new(),
                 )),

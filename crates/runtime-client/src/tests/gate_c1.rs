@@ -329,7 +329,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             io + Duration::from_millis(3_000),
         ),
         // No budget of their own: the IPC read/write timeout.
-        ("status", RuntimeOperation::Status, io),
+        ("status", RuntimeOperation::status(), io),
         (
             "runtime_fact_snapshot",
             RuntimeOperation::RuntimeFactSnapshot,

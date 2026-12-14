@@ -771,7 +771,7 @@ impl RuntimeOperation {
         match self {
             Self::Health => Kind::Health,
             Self::RequestShutdown { .. } => Kind::RequestShutdown,
-            Self::Status => Kind::Status,
+            Self::Status { .. } => Kind::Status,
             Self::ProjectInterface { .. } => Kind::ProjectInterface,
             Self::ProjectPolicyInputIdentity { .. } => Kind::ProjectPolicyInputIdentity,
             Self::MonitorStatus => Kind::MonitorStatus,

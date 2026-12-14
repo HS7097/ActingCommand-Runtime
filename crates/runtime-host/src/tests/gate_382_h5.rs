@@ -461,8 +461,8 @@ fn raw_connection(host: &RuntimeHost) -> (TcpStream, mpsc::Receiver<()>) {
 /// A status request's frame body and the header that announces its length.
 fn status_frame() -> ([u8; 4], Vec<u8>) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
-    let body =
-        serde_json::to_vec(&runtime_request(&ids, RuntimeOperation::Status)).expect("request JSON");
+    let body = serde_json::to_vec(&runtime_request(&ids, RuntimeOperation::status()))
+        .expect("request JSON");
     let header = u32::try_from(body.len())
         .expect("frame length")
         .to_be_bytes();
@@ -557,7 +557,7 @@ fn gate_a_frame_body_that_never_arrives_ends_its_connection_with_one_frame_timeo
     // The Runtime stays healthy and serves the next connection.
     assert!(host.fatal_error().expect("runtime health").is_none());
     let mut next = TestClient::connect(&host);
-    let status = next.request(RuntimeOperation::Status);
+    let status = next.request(RuntimeOperation::status());
     assert_eq!(next.send(&status).state(), RuntimeReceiptState::Completed);
     drop(next);
     host.close().expect("close host");

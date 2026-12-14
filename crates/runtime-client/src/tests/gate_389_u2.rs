@@ -230,7 +230,10 @@ fn u2_an_actingd_before_u2_leaves_the_client_unbound_and_usable() {
         assert!(matches!(health.operation(), RuntimeOperation::Health));
         write_scripted_result(&mut second, &health, RuntimeResult::Health { owner_epoch });
         let status = read_scripted_request(&mut second);
-        assert!(matches!(status.operation(), RuntimeOperation::Status));
+        assert!(matches!(
+            status.operation(),
+            RuntimeOperation::Status { .. }
+        ));
         write_scripted_result(
             &mut second,
             &status,

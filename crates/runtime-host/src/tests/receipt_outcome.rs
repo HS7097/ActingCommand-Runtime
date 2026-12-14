@@ -25,7 +25,7 @@ fn a4_receipts_carry_the_success_code_or_the_refusal_with_its_runtime_code() {
     let mut client = TestClient::connect(&host);
     let ids = IdentifierIssuer::new().expect("identifier issuer");
 
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     let completed = client.send(&status);
     assert_eq!(completed.state(), RuntimeReceiptState::Completed);
     assert_eq!(

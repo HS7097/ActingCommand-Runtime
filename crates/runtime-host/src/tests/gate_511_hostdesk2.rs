@@ -47,7 +47,7 @@ const PLACEMENT_CODES: [HostCode; 4] = [
     HostCode::EmulatorHostUnreadable,
 ];
 
-fn side(desktop: &str, instance_indices: &[u16]) -> EmulatorHostSide {
+pub(super) fn side(desktop: &str, instance_indices: &[u16]) -> EmulatorHostSide {
     EmulatorHostSide {
         desktop: desktop.to_owned(),
         instance_indices: instance_indices.to_vec(),
@@ -55,14 +55,14 @@ fn side(desktop: &str, instance_indices: &[u16]) -> EmulatorHostSide {
     }
 }
 
-fn on(desktop: &str) -> EmulatorHostPlace {
+pub(super) fn on(desktop: &str) -> EmulatorHostPlace {
     EmulatorHostPlace::OnDesktop {
         desktop: desktop.to_owned(),
     }
 }
 
 /// A read that found `host`, `emulators` and `service_duplicated`, the Runtime on `Default`.
-fn read(
+pub(super) fn read(
     host: EmulatorHostPlace,
     emulators: Vec<EmulatorHostSide>,
     service_duplicated: bool,
@@ -107,7 +107,7 @@ pub(super) fn answer(script: &FakeEmulatorHostScript, reads: Vec<EmulatorHostPla
 /// A started host of the instance `A` (`instance`, `state`) that names `start_emulator`, on
 /// `clock`, whose provider answers `script` and counts its reads in `reads`; `configure` adds to
 /// the configuration.
-fn hostdesk_host(
+pub(super) fn hostdesk_host(
     root: &TempDir,
     instance: InstanceId,
     state: &Arc<FakeState>,
@@ -209,7 +209,7 @@ fn emulators(entries: &[(&str, u16)]) -> Value {
 
 /// The configuration actingd assembles over the defaults file for the instance `instance`, which
 /// names `start_emulator`.
-fn manifest(instance: InstanceId) -> RuntimeConfigManifest {
+pub(super) fn manifest(instance: InstanceId) -> RuntimeConfigManifest {
     let id = match serde_json::to_value(instance).expect("instance id encodes") {
         Value::String(text) => text,
         other => panic!("an instance id is a string: {other}"),
@@ -227,7 +227,12 @@ fn manifest(instance: InstanceId) -> RuntimeConfigManifest {
 }
 
 /// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it.
-fn configure(host: &RuntimeHost, key: &str, value: Value, connection: u64) -> RuntimeReceipt {
+pub(super) fn configure(
+    host: &RuntimeHost,
+    key: &str,
+    value: Value,
+    connection: u64,
+) -> RuntimeReceipt {
     send(
         host,
         RuntimeOperation::ConfigureSettings {

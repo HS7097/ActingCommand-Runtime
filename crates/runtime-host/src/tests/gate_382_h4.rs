@@ -187,7 +187,7 @@ fn lease_status(host: &RuntimeHost, connection: u64) -> (bool, u32) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let receipt = host
         .process_request_for_test(
-            &runtime_request(&ids, RuntimeOperation::Status),
+            &runtime_request(&ids, RuntimeOperation::status()),
             ConnectionId::new(connection).expect("connection"),
         )
         .expect("status receipt");

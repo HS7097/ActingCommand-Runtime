@@ -13,8 +13,9 @@ pub use actingcommand_contract::{
     ContainedRunTerminal, RunDispatch, RunOrigin,
 };
 use actingcommand_contract::{
-    ContainedTaskLeaseTerminal, InstanceId, LeaseId, RUN_LISTING_EVENT_TYPES, RunFact,
-    RunFactAnomaly, RunFold, RunLeaseTerminals, RunListingFacts, RunReads, TaskRunIdentity,
+    ContainedTaskLeaseTerminal, ExternalProbeSummary, ExternalRunnerTag, InstanceId, LeaseId,
+    RUN_LISTING_EVENT_TYPES, RunFact, RunFactAnomaly, RunFold, RunLeaseTerminals, RunListingFacts,
+    RunReads, TaskRunIdentity,
 };
 
 const RUN_STATUS_SCHEMA: &str = "actingcommand.run-status.v1";
@@ -128,6 +129,11 @@ pub struct ContainedRunStatus {
     pub package_label: Option<String>,
     /// The `package_id` of each prerequisite or recovery package the run admitted, in order.
     pub recovery_package_labels: Vec<String>,
+    /// Ledger revision 14 (Workflow #501 L-1, LD3): the tags of the run's external steps, sorted
+    /// and without repeats, as the contract's fold collects them; absent for a native run, so its
+    /// status keeps its bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<ExternalRunnerTag>,
     pub state: ContainedRunState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminal: Option<ContainedRunTerminal>,
@@ -136,6 +142,22 @@ pub struct ContainedRunStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<ContainedRunProgress>,
     pub evidence: ContainedRunEvidence,
+    /// Ledger revision 14 (Workflow #501 L-1, the coordinator's addition of 12-14): the full read
+    /// only, what the information probe of each external step kept, in the order the steps
+    /// started, as each step's effect recorded it, or the run's failed or cancelled terminal for
+    /// the step the run ended in whose program did not exit on its own; absent for a native run,
+    /// a run whose probes were off and the brief read, so their status keeps its bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_probes: Vec<ExternalStepProbe>,
+}
+
+/// Ledger revision 14 (Workflow #501 L-1): one external step's probe summary, as its
+/// `task.effect_completed` recorded it (`external_result.probe`), or, for the step the run ended
+/// in, the run's failed or cancelled terminal, beside the step's index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ExternalStepProbe {
+    pub step_index: u32,
+    pub probe: ExternalProbeSummary,
 }
 
 /// The most recent runs of one instance, newest first, all read at one ledger snapshot.
@@ -1078,6 +1100,17 @@ impl RuntimeClient {
                 },
             )
             .map_err(|anomaly| status_error(anomaly_code(anomaly)))?;
+        // Ledger revision 14 (Workflow #501 L-1): only the full read of a run with an external
+        // step reads its external steps' effects; a native run and the brief read read nothing
+        // more.
+        let external_probes = if mode == RunStatusMode::Full && !brief.external.is_empty() {
+            let Some(probes) = self.external_probes(&events, snapshot, deadline)? else {
+                return Ok(None);
+            };
+            probes
+        } else {
+            Vec::new()
+        };
         Ok(Some(ReadRunStatus {
             status: ContainedRunStatus {
                 schema_version: RUN_STATUS_SCHEMA,
@@ -1090,6 +1123,7 @@ impl RuntimeClient {
                 origin: brief.origin,
                 package_label: brief.package_label,
                 recovery_package_labels: brief.recovery_package_labels,
+                external: brief.external,
                 state: brief.state,
                 terminal: brief.terminal,
                 lease: brief.lease,
@@ -1099,10 +1133,88 @@ impl RuntimeClient {
                     None
                 },
                 evidence: brief.evidence,
+                external_probes,
             },
             first_fact_timestamp_unix_ms: first_fact.map(|(_, timestamp)| timestamp),
             terminal_timestamp_unix_ms: fold.terminal().map(|(_, timestamp)| timestamp),
         }))
+    }
+
+    /// Ledger revision 14 (Workflow #501 L-1, the coordinator's addition of 12-14): the probe
+    /// summary of each external step of a run, in the order the steps started. Each start among
+    /// `events` (the run's status records) that carries a tag is followed by its action id to the
+    /// step's one `task.effect_completed` (one targeted read a step, at `snapshot`), whose
+    /// program's result lists its `probe` when it has one. The external step the run ended in,
+    /// started last and never finished, whose program did not exit on its own, has no effect:
+    /// its probe is the one the run's failed or cancelled terminal, among `events` too, recorded
+    /// in its program's result. `None` when `deadline` ended a read.
+    fn external_probes(
+        &self,
+        events: &[ProjectedEvent],
+        snapshot: u64,
+        deadline: Option<Instant>,
+    ) -> RuntimeClientResult<Option<Vec<ExternalStepProbe>>> {
+        let mut probes = Vec::new();
+        // The step the run is in: its index, and whether it is an external step whose effect
+        // gave no probe; `None` once it finished.
+        let mut current: Option<(u32, bool)> = None;
+        for event in events {
+            let EventPayload::Task(TaskPayload::Semantic(payload)) = full_payload(event)? else {
+                continue;
+            };
+            let (step_index, action_id) = match payload.fact() {
+                TaskSemanticFact::StepStarted {
+                    step_index,
+                    external,
+                    ..
+                } => {
+                    current = Some((*step_index, external.is_some()));
+                    match (external, event.links.action_id()) {
+                        (Some(_), Some(action_id)) => (*step_index, *action_id),
+                        _ => continue,
+                    }
+                }
+                TaskSemanticFact::StepFinished { step_index, .. } => {
+                    if current.is_some_and(|(index, _)| index == *step_index) {
+                        current = None;
+                    }
+                    continue;
+                }
+                TaskSemanticFact::TerminalCommitted {
+                    external_result: Some(result),
+                    ..
+                } => {
+                    if let Some((step_index, true)) = current
+                        && let Some(probe) = result.probe
+                    {
+                        probes.push(ExternalStepProbe { step_index, probe });
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let query = EventQuery {
+                action_id: Some(action_id),
+                event_type: Some(EventType::TaskEffectCompleted),
+                ..EventQuery::default()
+            };
+            let Some(effects) = self.first_status_events(query, 1, snapshot, deadline)? else {
+                return Ok(None);
+            };
+            for effect in &effects {
+                if let EventPayload::Task(TaskPayload::Semantic(payload)) = full_payload(effect)?
+                    && let TaskSemanticFact::EffectCompleted {
+                        external_result: Some(result),
+                        ..
+                    } = payload.fact()
+                    && let Some(probe) = result.probe
+                {
+                    probes.push(ExternalStepProbe { step_index, probe });
+                    current = Some((step_index, false));
+                }
+            }
+        }
+        Ok(Some(probes))
     }
 
     /// Any Runtime start or takeover at or after `sequence`, at `snapshot`. Neither event links
@@ -1332,6 +1444,7 @@ impl ContainedRunStatus {
             origin: RunOrigin::Unknown,
             package_label: None,
             recovery_package_labels: Vec::new(),
+            external: Vec::new(),
             state: ContainedRunState::NotFound,
             terminal: None,
             lease: None,
@@ -1341,6 +1454,7 @@ impl ContainedRunStatus {
                 admitted_sequence: None,
                 restarted_after_admission: false,
             },
+            external_probes: Vec::new(),
         }
     }
 }

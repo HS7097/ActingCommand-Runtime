@@ -459,6 +459,10 @@ mod gate_linear_again;
 // `on_unresolved` as `package` 46, in a pack of either mode, and nothing else so.
 #[path = "gate_read_loud.rs"]
 mod gate_read_loud;
+// Workflow #501 S3: the revision table counts an operation's `external` as `package` 47, in a
+// `linear_steps` pack, and nothing else so.
+#[path = "gate_501_s3.rs"]
+mod gate_501_s3;
 // Workflow #522 S2: `layout probe` under a rule given and with the factor swept, and the offline
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]

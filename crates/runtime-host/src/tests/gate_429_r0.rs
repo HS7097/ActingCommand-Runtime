@@ -20,7 +20,7 @@ use serde_json::json;
 const ALIAS: &str = "node.a";
 
 fn instances(reader: &mut TestClient) -> Vec<RuntimeInstanceStatus> {
-    let request = reader.request(RuntimeOperation::Status);
+    let request = reader.request(RuntimeOperation::status());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("the status: {receipt:?}");
