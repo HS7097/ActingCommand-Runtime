@@ -2374,6 +2374,7 @@ mod f1_tests {
             origin: RunOrigin::Lab,
             package_label: Some("neutral.package".to_owned()),
             recovery_package_labels: Vec::new(),
+            external: Vec::new(),
             state: ContainedRunState::Failed,
             terminal: Some(ContainedRunTerminal {
                 outcome: TaskOutcome::Failure,
@@ -2393,6 +2394,7 @@ mod f1_tests {
                 admitted_sequence: Some(sequence),
                 restarted_after_admission: false,
             },
+            external_probes: Vec::new(),
         };
         let run = WindowRun {
             identity,

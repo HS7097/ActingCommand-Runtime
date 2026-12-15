@@ -50,7 +50,7 @@ const ALIAS: &str = "neutral.instance";
 fn status_of_one(owner_epoch: OwnerEpoch) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send {
     move |request| {
         assert!(
-            matches!(request.operation(), RuntimeOperation::Status),
+            matches!(request.operation(), RuntimeOperation::Status { .. }),
             "a status read, not {:?}",
             request.operation()
         );
@@ -201,7 +201,7 @@ fn lab7_a_pause_out_of_its_bounds_or_of_an_empty_instance_sends_no_pause() {
         .requests
         .iter()
         .map(|request| match request.operation() {
-            RuntimeOperation::Status => "status",
+            RuntimeOperation::Status { .. } => "status",
             RuntimeOperation::PauseScheduling { .. } => "pause",
             _ => "other",
         })

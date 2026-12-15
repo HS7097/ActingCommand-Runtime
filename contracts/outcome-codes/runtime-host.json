@@ -26165,7 +26165,7 @@
       "since": "0.12.165",
       "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"; contracts/device-group.md, \"Device-level actions\"): the result: a keyless read-only observation (an observe, a capture sequence, a Lab observation; operation observe_readonly) of an instance whose device a run lends to an external runner now, from the start of the runner's program to the end of its process tree, refused under the device's admission guard with scheduler.denied and the failure's record before anything is captured: it would open the Runtime's own session beside the program's. Fix round 1: a tree not confirmed empty keeps the instance so marked until its fence is lifted. The monitor's probe of such an instance makes no probe that round and stays due, as for another member's hold; every other path that opens a session (a backend switch, a self-check, the watch's recognition, a person's emulator control) waits for the run's key as before. The operation: nothing was captured; the refusal ends nothing else.",
       "common_causes": "A person or a tool observing the instance while a scheduled or direct run's external step runs.",
-      "handling": "Observe the instance again once the run's external step has ended (actingctl status shows the run)."
+      "handling": "Observe the instance again once the run's external step has ended (the Lab's status shows the run)."
     },
     "external_probe_cap_reached": {
       "category": "warning",
