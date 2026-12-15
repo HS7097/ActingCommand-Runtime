@@ -690,16 +690,20 @@ impl HostShared {
 
     /// Workflow #429 R-4 (register §1.239): the runtime fact snapshot with the settings' version
     /// now, both read under the gate every commit of the settings holds, so the snapshot's
-    /// `config.*` records are those of that version.
+    /// `config.*` records are those of that version. FACT-PREFIX (`runtime-client` 27): with
+    /// `key_prefixes`, only the records whose key starts with one of them
+    /// ([`Self::runtime_fact_snapshot_kept`]); and the store's records before them.
     pub(super) fn runtime_fact_snapshot_versioned(
         &self,
-    ) -> RuntimeHostResult<(RuntimeFactSnapshot, u64)> {
+        key_prefixes: Option<&[String]>,
+    ) -> RuntimeHostResult<(RuntimeFactSnapshot, u64, usize)> {
         let _gate = lock(
             &self.config_override_gate,
             ConfigHostLocation::ReadRuntimeConfig,
         )?;
         let version = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?.version();
-        Ok((self.runtime_fact_snapshot()?, version))
+        let (snapshot, total) = self.runtime_fact_snapshot_kept(key_prefixes)?;
+        Ok((snapshot, version, total))
     }
 
     /// Workflow #429 R-4 (rollback test): records `rows` as `host.config_overrides`, as a later

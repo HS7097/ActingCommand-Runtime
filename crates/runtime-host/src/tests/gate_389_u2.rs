@@ -177,7 +177,7 @@ fn u2_a_bound_connection_marks_its_requests_with_its_channel_whatever_their_enve
         (Some(RuntimeChannel::Cli), None)
     );
     let overrides = {
-        let request = reader.request(RuntimeOperation::RuntimeFactSnapshot);
+        let request = reader.request(RuntimeOperation::runtime_fact_snapshot());
         let receipt = reader.send(&request);
         let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
             panic!("the runtime fact snapshot: {receipt:?}");

@@ -464,9 +464,16 @@ pub fn read(
         ));
         None
     } else {
+        // FACT-PREFIX: the bound's record alone (`config.parameters.scheduling`), kept by a
+        // Runtime whose manifest declares it.
         schedule::not_run(
             client.schedule_explanation(alias, true),
-            client.runtime_fact_snapshot(),
+            crate::runtime_facts::read(
+                client,
+                &[schedule::diagnose_rows_fact_key()],
+                crate::runtime_facts::program_root().as_deref(),
+            )
+            .map(|read| read.snapshot),
             &mut unfinished.warnings,
         )
     };

@@ -167,7 +167,10 @@ pub use pool_view::*;
 // `RuntimeEventQueryPageRequest.with_lifecycle_phase` and the answer member
 // `PublicPayload.lifecycle_phase` (`PublicLifecyclePhase`, its words open `LifecycleWord`s), which
 // only a page that asks for its lifecycle records' phases sends and gets (a page without it is
-// byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26].
+// byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26]. Revision 27
+// (FACT-PREFIX): the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
+// `records_total`, which only a read by key prefixes sends and gets (a read without it is byte for
+// byte that of 26, its answer too); `min` stays 18, declared [18, 27].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4328,7 +4331,20 @@ pub enum RuntimeOperation {
         as_of_ledger_position: u64,
     },
     MonitorStatus,
-    RuntimeFactSnapshot,
+    /// Reads the Runtime's own fact store (a general read that records nothing).
+    RuntimeFactSnapshot {
+        /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"):
+        /// the Runtime keeps only the records whose key starts with one of these, then builds and
+        /// measures the answer, which then carries `records_total`. 1 to
+        /// [`crate::MAX_RUNTIME_FACT_KEY_PREFIXES`] prefixes, each a valid start of a runtime fact
+        /// key ([`crate::validate_runtime_fact_key_prefixes`]). Absent, the request serializes,
+        /// and is answered, byte for byte as under revision 26. A Runtime of 26 or lower does not
+        /// know the member and answers the whole store as if it were absent (an internally tagged
+        /// unit variant passes over the members it does not name): a client sends it only to a
+        /// Runtime whose manifest declares `runtime-client` 27 or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_prefixes: Option<Vec<String>>,
+    },
     /// Reads one instance's facts (Workflow #389 MCP-4, register W2): a general read from memory
     /// that records nothing, like `Status`. `instance` is the registered instance alias; the
     /// answer is `RuntimeResult::InstanceFactSnapshot`.
@@ -4827,6 +4843,25 @@ impl RuntimeOperation {
         }
     }
 
+    /// The whole read of the Runtime's own facts, as every revision sends it
+    /// (`RuntimeFactSnapshot` without `key_prefixes`).
+    pub const fn runtime_fact_snapshot() -> Self {
+        Self::RuntimeFactSnapshot { key_prefixes: None }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27): the read of the Runtime's own facts whose key starts with
+    /// one of `key_prefixes`.
+    pub fn runtime_fact_snapshot_by_prefixes<S: AsRef<str>>(key_prefixes: &[S]) -> Self {
+        Self::RuntimeFactSnapshot {
+            key_prefixes: Some(
+                key_prefixes
+                    .iter()
+                    .map(|prefix| prefix.as_ref().to_owned())
+                    .collect(),
+            ),
+        }
+    }
+
     pub fn acquire_lease(instance_alias: impl Into<String>, holder_id: IssuedHolderId) -> Self {
         Self::AcquireLease {
             instance_alias: instance_alias.into(),
@@ -4883,7 +4918,7 @@ impl RuntimeOperation {
             Self::Health
             | Self::Status { .. }
             | Self::MonitorStatus
-            | Self::RuntimeFactSnapshot
+            | Self::RuntimeFactSnapshot { key_prefixes: None }
             | Self::PerformanceStatus
             | Self::FactRefreshStatus
             | Self::StartReport
@@ -5034,6 +5069,11 @@ impl RuntimeOperation {
                     ))
                 }
             }
+            // FACT-PREFIX: 1 to MAX_RUNTIME_FACT_KEY_PREFIXES starts of a runtime fact key.
+            Self::RuntimeFactSnapshot {
+                key_prefixes: Some(prefixes),
+            } => crate::validate_runtime_fact_key_prefixes(prefixes)
+                .map_err(|error| RuntimeContractError::new(error.code())),
             // Workflow #428 S168-LB1a: a key prefix is a non-empty start of an instance fact key.
             // Workflow #503 FACT-P: a page's cursor names a record's place, a key and a scope.
             Self::InstanceFactSnapshot {
@@ -5261,7 +5301,7 @@ impl fmt::Debug for RuntimeOperation {
                 "RuntimeOperation::ProjectPolicyInputIdentity(<ledger-position>)"
             }
             Self::MonitorStatus => "RuntimeOperation::MonitorStatus",
-            Self::RuntimeFactSnapshot => "RuntimeOperation::RuntimeFactSnapshot",
+            Self::RuntimeFactSnapshot { .. } => "RuntimeOperation::RuntimeFactSnapshot",
             Self::InstanceFactSnapshot { .. } => {
                 "RuntimeOperation::InstanceFactSnapshot(<redacted>)"
             }
@@ -6031,6 +6071,11 @@ pub enum RuntimeResult {
         /// shape). R-4 fills it from 0.12.36 (register §1.239); absent in every answer before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_version: Option<u64>,
+        /// FACT-PREFIX (`runtime-client` 27): the store's records before the request's
+        /// `key_prefixes` kept some of them; absent for a request without them, so a whole read's
+        /// answer is byte for byte that of 26.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        records_total: Option<u32>,
     },
     /// `InstanceFactSnapshot` (Workflow #389 MCP-4, register W2): the instance's facts and the
     /// read's state source (register W1), never a ledger position of the snapshot.
@@ -7585,3 +7630,8 @@ mod gate_479_person;
 // 23).
 #[cfg(test)]
 mod gate_pool_view;
+
+// FACT-PREFIX: the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
+// `records_total` (`runtime-client` 27).
+#[cfg(test)]
+mod gate_fact_prefix;

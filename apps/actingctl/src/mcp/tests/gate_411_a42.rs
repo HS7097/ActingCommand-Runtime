@@ -967,11 +967,12 @@ fn serve(
                     }),
                 },
             ),
-            RuntimeOperation::RuntimeFactSnapshot => completed(
+            RuntimeOperation::RuntimeFactSnapshot { .. } => completed(
                 &request,
                 RuntimeResult::RuntimeFactSnapshot {
                     snapshot: scheduling_parameters(),
                     config_version: None,
+                    records_total: None,
                 },
             ),
             RuntimeOperation::QueryEvents { query, .. } if ledger.refuses(query) => {

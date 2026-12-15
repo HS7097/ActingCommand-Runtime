@@ -111,6 +111,8 @@ pub(crate) struct CheckInputs<'a> {
     pub(crate) started_epoch: Option<&'a str>,
     /// The start's log.
     pub(crate) log: &'a Path,
+    /// FACT-PREFIX: the install root, whose Runtime's manifest says how its facts are read.
+    pub(crate) root: &'a Path,
     /// S0 of the operation that stopped this Runtime, when there is one.
     pub(crate) s0: Option<&'a S0>,
     /// Workflow #454 (register §1.348): the Runtime S0 closed was in its root's first epoch, as
@@ -220,7 +222,7 @@ pub(crate) fn evaluate(
         .status(state_root)
         .map_err(|failure| failure.code().as_str().to_owned());
     let config_seen: Result<ConfigSeen, String> = runtime
-        .config(state_root)
+        .config(state_root, inputs.root)
         .map_err(|failure| failure.code().as_str().to_owned());
     // The report of the start: `None` from a build that does not know the read (its client
     // answered `runtime_operation_unsupported`); any other failure is kept (review S2 H2).

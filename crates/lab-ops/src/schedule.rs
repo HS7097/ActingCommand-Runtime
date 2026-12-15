@@ -230,6 +230,12 @@ fn deferred_rows(explanation: &RuntimeScheduleExplanation, bound: usize) -> NotR
     NotRun { rows, total }
 }
 
+/// FACT-PREFIX: the program fact that holds `scheduling.not_run.diagnose_rows`
+/// (`config.parameters.scheduling`), the one key a diagnosis reads of the Runtime's facts.
+pub fn diagnose_rows_fact_key() -> String {
+    config_parameters_fact_key(config_parameter_section(DIAGNOSE_ROWS_KEY))
+}
+
 /// The value of `scheduling.not_run.diagnose_rows` in the program fact
 /// `config.parameters.scheduling` (one row `{key, value, source, settable}` per parameter of the
 /// section, as the Runtime records the configuration in effect). A snapshot without the record
@@ -238,7 +244,7 @@ fn deferred_rows(explanation: &RuntimeScheduleExplanation, bound: usize) -> NotR
 pub fn diagnose_rows(facts: &RuntimeFactSnapshot) -> Result<usize, Outcome> {
     let missing = || Outcome::new(ActingctlCode::ConfigFactsMissing);
     let unreadable = || Outcome::new(SanitizationCode::InvalidFactSnapshotRecord);
-    let key = config_parameters_fact_key(config_parameter_section(DIAGNOSE_ROWS_KEY));
+    let key = diagnose_rows_fact_key();
     let record = facts
         .records
         .iter()

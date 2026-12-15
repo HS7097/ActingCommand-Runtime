@@ -150,6 +150,10 @@ pub mod unresolved_readings;
 // budget and never written to a file.
 pub mod pools;
 
+// FACT-PREFIX (`runtime-client` 27): the Lab's reads of the Runtime's own facts by key prefix, kept
+// by a Runtime whose manifest declares it and read whole otherwise.
+pub mod runtime_facts;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]

@@ -48,6 +48,8 @@ mod gate_455_rr4b1;
 mod gate_503_factp;
 // POOL-VIEW: an application's pools read now, `runtime-client` 23.
 mod gate_pool_view;
+// FACT-PREFIX: the Runtime's own facts read by key prefixes, `runtime-client` 27.
+mod gate_fact_prefix;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,

@@ -371,7 +371,7 @@ impl HostShared {
             operation,
             RuntimeOperation::RequestShutdown { .. }
                 | RuntimeOperation::Health
-                | RuntimeOperation::RuntimeFactSnapshot
+                | RuntimeOperation::RuntimeFactSnapshot { .. }
                 | RuntimeOperation::QueryEvents { .. }
                 | RuntimeOperation::ReadMaterial { .. }
                 // Workflow #389 section 3.6: accepted while the start prepares.

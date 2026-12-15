@@ -54,7 +54,7 @@ fn denied(request: &RuntimeRequest) -> ScriptedAnswer {
 fn send_every_kind(host: &SystemHost, state: &std::path::Path, owner_epoch: &str) {
     let runtime = host.runtime();
     let reason = SchedulingPauseReason::new("lab-deploy-1").expect("a pause reason");
-    assert!(runtime.config(state).is_err(), "configuration facts");
+    assert!(runtime.config(state, state).is_err(), "configuration facts");
     assert!(runtime.plan(state).is_err(), "plan");
     assert!(runtime.catalog_hash(state).is_err(), "catalog");
     assert!(

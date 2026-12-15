@@ -6441,3 +6441,12 @@ tests = [
     "actingcommand-device::lib::process_tree::tests::s1_a_real_channel_carries_a_request_and_its_answer_to_the_end",
 ]
 incident = ["#501 S1"]
+
+# FACT-PREFIX (the coordinator's work order of 12-15; runtime-client 27; contracts/runtime-fact-store.md, "Read operation"), on a host whose frame is lowered and a manual clock: before the padding, a read by key prefixes (a Runtime-scoped whole key, the starts of two instance-scoped keys) answers record for record the whole read's records kept by the same prefixes, of both scopes, in the store's order, with the whole read's snapshot header (ledger_position the same sealing's, taken_at_unix_ms, snapshot_id, part 1 of 1), its config_version and records_total its count, the whole read carrying none; with Runtime-scoped padding past the frame the whole read is refused runtime_fact_snapshot_too_large_for_frame, the read by prefixes answers the same three records with records_total the store's count, the host's own image's header and the settings' version as before, and prefixes that keep the padding are refused past the frame alike.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_fact_prefix::fact_prefix_p1_a_read_by_prefixes_is_the_whole_reads_records_kept_with_its_header_and_version",
+    "actingcommand-runtime-host::lib::tests::gate_fact_prefix::fact_prefix_p2_past_the_frame_the_whole_read_is_refused_and_the_read_by_prefixes_answers",
+]
+incident = ["FACT-PREFIX"]

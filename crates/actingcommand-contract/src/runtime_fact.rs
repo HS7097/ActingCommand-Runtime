@@ -136,6 +136,32 @@ pub fn validate_runtime_fact_key(key: &str) -> Result<(), SanitizationError> {
     Ok(())
 }
 
+/// FACT-PREFIX (`runtime-client` 27): the most key prefixes one `RuntimeFactSnapshot` read names.
+pub const MAX_RUNTIME_FACT_KEY_PREFIXES: usize = 16;
+
+/// FACT-PREFIX (`runtime-client` 27): the `key_prefixes` of a `RuntimeFactSnapshot` read: 1 to
+/// [`MAX_RUNTIME_FACT_KEY_PREFIXES`] prefixes, each the start of a runtime fact key: not empty, at
+/// most a key's [`MAX_RUNTIME_FACT_KEY_BYTES`], no control or whitespace character. A prefix need
+/// not end at a family's dot, nor name a family: one that no key starts with keeps nothing.
+/// Anything else is `invalid_runtime_fact_key` (`key_prefixes`).
+pub fn validate_runtime_fact_key_prefixes(prefixes: &[String]) -> Result<(), SanitizationError> {
+    let invalid =
+        || SanitizationError::new(SanitizationCode::InvalidRuntimeFactKey, "key_prefixes");
+    if prefixes.is_empty() || prefixes.len() > MAX_RUNTIME_FACT_KEY_PREFIXES {
+        return Err(invalid());
+    }
+    if prefixes.iter().any(|prefix| {
+        prefix.is_empty()
+            || prefix.len() > MAX_RUNTIME_FACT_KEY_BYTES
+            || prefix
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+    }) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// The prefix of the loaded-package table's workbench keys (Workflow #389 §6.5, register U3).
 /// They are not tagged: `host.pack_registry.` is re-observed every session.
 pub const PACK_REGISTRY_FACT_PREFIX: &str = "host.pack_registry.";

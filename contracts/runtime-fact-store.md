@@ -258,28 +258,80 @@ loss from the next durable commit). The snapshot only shortens replay.
 
 ## Read operation
 
-`RuntimeOperation::RuntimeFactSnapshot` (no fields, no source gate beyond a
-valid client origin, like `Status`) returns
-`RuntimeResult::RuntimeFactSnapshot { snapshot }`: the live store sealed under
-the write gate at the ledger's latest sequence, with `taken_at_unix_ms` from
-the host clock, as part 1 of 1 with `snapshot_id` = that sequence (the 512 KiB
-part bound does not apply to the read). `ledger_position` therefore names the
-last event the reader can rely on having been applied; every accepted record
+`RuntimeOperation::RuntimeFactSnapshot` (no source gate beyond a valid client
+origin, like `Status`) returns
+`RuntimeResult::RuntimeFactSnapshot { snapshot, config_version }`: the live store
+sealed under the write gate at the ledger's latest sequence, with
+`taken_at_unix_ms` from the host clock, as part 1 of 1 with `snapshot_id` = that
+sequence (the 512 KiB part bound does not apply to the read), and the settings'
+version read with it under the settings' gate. `ledger_position` therefore names
+the last event the reader can rely on having been applied; every accepted record
 and invalidation at or below it is reflected. The read appends nothing and does not mark the store
 dirty. `RuntimeHost::runtime_fact_snapshot` and
 `RuntimeClient::runtime_fact_snapshot` expose the same read. Over IPC, a store
 whose reply receipt would exceed the host's `maximum_frame_bytes` is refused
 with the request error `runtime_fact_snapshot_too_large_for_frame` (receipt
 state `denied`, not fatal) instead of failing the frame write. There is no
-paged read yet (`actingctl facts --program` reads the whole store); a paged
-read is the follow-up. The offline read below has no frame bound.
+paged whole read yet (`actingctl facts --program` without `--key-prefix` reads
+the whole store, and is refused past the frame); a paged read is a follow-up.
+The offline read below has no frame bound.
+
+**The read by key prefixes** (FACT-PREFIX, `runtime-client` 27; [component-interfaces.md](component-interfaces.md), the `runtime-client` row of revision 27):
+
+- The request's optional member `key_prefixes` names 1 to 16 prefixes
+  (`MAX_RUNTIME_FACT_KEY_PREFIXES`), each not empty, at most 128 bytes (a key's
+  bound) and without a control or whitespace character; any other list is
+  refused as an invalid request (`invalid_runtime_fact_key`, `key_prefixes`). A
+  prefix need not end at a family's dot: a whole key (`host.config_overrides`)
+  is a prefix too, and one no key starts keeps nothing. Without the member the
+  request, and its answer, are byte for byte those of revision 26.
+- **A record is kept when its key starts with any one of the prefixes**, a
+  comparison of the key's bytes, **whatever its scope**: the Runtime-scoped
+  records (`config.parameters.<section>`, `host.config_overrides`) and the
+  instance-scoped ones (`backend.selfcheck.<entry>.<suffix>`, `task.game`,
+  `task.server`, `task.page`, `device.link`) alike, every instance's. The kept
+  records keep the store's order, so they are, record for record, the whole
+  read's records kept by the same prefixes.
+- They are kept under the same write gate the whole read seals under, before
+  the answer is built and measured: **the answer's snapshot header is the whole
+  read's**, `ledger_position` the ledger's sequence at that sealing (with the
+  same meaning), `taken_at_unix_ms`, `snapshot_id` = that sequence and part 1 of
+  1; only `records` is kept. **`config_version` is answered as for the whole
+  read**, the settings' version read with the records under the settings' gate,
+  so a reader of the configuration facts asks only their keys and still has the
+  `expected_version` of its next `ConfigureSettings`; there is no other request
+  kind for it. **The answer adds `records_total`**, the store's records before
+  the prefixes, present exactly when the request carried `key_prefixes`.
+- A read by prefixes whose kept records still pass the frame is refused
+  `runtime_fact_snapshot_too_large_for_frame`, as the whole read is; no new code
+  is added and the sealed snapshot's shape does not change.
+- **A Runtime of revision 26 or lower does not read the member**: its request
+  kind is a unit variant of an internally tagged enum, which passes over a member
+  it does not name, so it answers the whole store without `records_total`, or
+  refuses it past the frame. A client therefore sends `key_prefixes` only to a
+  Runtime whose program root's `runtime\BUILD-MANIFEST.json` declares
+  `runtime-client` 27 or later under `interfaces` (as FGBG-1 reads it before
+  `pending_move`; the installer reads its root's, the Lab the root it runs from,
+  `actingcommand_lab_ops::runtime_facts`). For any other Runtime, a manifest that
+  cannot be read included, it reads the whole store as before and keeps the
+  prefixes itself, its refusal past the frame answered as it is
+  (`RuntimeClient::runtime_fact_snapshot_kept`).
+  `RuntimeClient::runtime_fact_snapshot_by_prefixes` takes an answer without
+  `records_total`, or one that holds a record no prefix starts, as an unexpected
+  result.
+- The installer's configuration read asks only the keys it reads
+  (`config.parameters.`, `config.start`, `config.selection`,
+  `host.config_overrides`, `host.scheduling_pause`, `device.link`), and so do
+  the Lab's readers of the Runtime's facts (the overview, a diagnosis's
+  `not_run`, `perf-preset`, `wake-test`'s row, `evidence confirm-read`'s
+  `covers`, `status --config` and `facts --program --key-prefix`).
 
 `actingctl facts --program --state-root <state-root> [--key-prefix <prefix>]`
 prints the snapshot (Workflow #389 MCP-4, the `ac_facts` answer of scope
 `program`) as `{scope, read_at_unix_ms, snapshot, records_total, records_kept}`:
 `read_at_unix_ms` is the snapshot's `taken_at_unix_ms`, and `--key-prefix` keeps
-only the records whose key starts with it (`records_total` counts the records
-read, `records_kept` those printed). `facts --instance <selector>` reads one
+only the records whose key starts with it, read by that prefix as above
+(`records_total` counts the store's records, `records_kept` those printed). `facts --instance <selector>` reads one
 instance's facts instead ([instance-fact-store.md](instance-fact-store.md),
 "Reading the seeds"); `--program` and `--instance` together are a usage error.
 

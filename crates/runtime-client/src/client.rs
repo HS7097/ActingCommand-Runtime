@@ -497,6 +497,16 @@ pub struct InstanceFactWholeRead {
     pub view_changed: bool,
 }
 
+/// FACT-PREFIX (`runtime-client` 27): the Runtime's own facts whose key starts with one of the
+/// read's prefixes, the settings' version read with them (absent while the Runtime fills none), and
+/// how many records the store held before the prefixes kept some of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeFactRead {
+    pub snapshot: RuntimeFactSnapshot,
+    pub config_version: Option<u64>,
+    pub records_total: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeOfficialOcrFieldsProjection {
@@ -1237,14 +1247,80 @@ impl RuntimeClient {
     ) -> RuntimeClientResult<(RuntimeFactSnapshot, Option<u64>)> {
         match self.execute(
             ClientLocation::RuntimeFactSnapshot.location(),
-            RuntimeOperation::RuntimeFactSnapshot,
+            RuntimeOperation::runtime_fact_snapshot(),
         )? {
             RuntimeResult::RuntimeFactSnapshot {
                 snapshot,
                 config_version,
+                records_total: None,
             } => Ok((snapshot, config_version)),
             _ => Err(self.unexpected_result(ClientLocation::RuntimeFactSnapshot.location())),
         }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"): the
+    /// Runtime's own facts whose key starts with one of `key_prefixes`, which the Runtime keeps
+    /// before it builds and measures its answer (a store whose whole image is over one frame is
+    /// answered for prefixes whose records fit), with `records_total`, the store's records before
+    /// them. A caller sends it only to a Runtime whose manifest declares `runtime-client` 27 or
+    /// later: a Runtime of 26 or lower passes over the member and answers the whole store, without
+    /// `records_total`, which this read refuses as an unexpected result, as it refuses an answer
+    /// that holds a record no prefix starts.
+    pub fn runtime_fact_snapshot_by_prefixes<S: AsRef<str>>(
+        &self,
+        key_prefixes: &[S],
+    ) -> RuntimeClientResult<RuntimeFactRead> {
+        const OPERATION: Location = ClientLocation::RuntimeFactSnapshot.location();
+        let kept = |key: &str| {
+            key_prefixes
+                .iter()
+                .any(|prefix| key.starts_with(prefix.as_ref()))
+        };
+        match self.execute(
+            OPERATION,
+            RuntimeOperation::runtime_fact_snapshot_by_prefixes(key_prefixes),
+        )? {
+            RuntimeResult::RuntimeFactSnapshot {
+                snapshot,
+                config_version,
+                records_total: Some(records_total),
+            } if snapshot.records.iter().all(|record| kept(&record.key)) => Ok(RuntimeFactRead {
+                snapshot,
+                config_version,
+                records_total,
+            }),
+            _ => Err(self.unexpected_result(OPERATION)),
+        }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"): the
+    /// Runtime's own facts whose key starts with one of `key_prefixes`, read the one way its
+    /// revision allows. With `by_prefixes`, which the caller sets only for a Runtime whose manifest
+    /// declares `runtime-client` 27 or later, the Runtime keeps them
+    /// ([`Self::runtime_fact_snapshot_by_prefixes`]). Otherwise the whole read every revision
+    /// answers ([`Self::runtime_fact_snapshot_versioned`]), its failure (a store whose whole image
+    /// is over one frame is refused `runtime_fact_snapshot_too_large_for_frame`) answered as it is,
+    /// and they are kept here, in the same order; `records_total` the whole image's count.
+    pub fn runtime_fact_snapshot_kept<S: AsRef<str>>(
+        &self,
+        key_prefixes: &[S],
+        by_prefixes: bool,
+    ) -> RuntimeClientResult<RuntimeFactRead> {
+        if by_prefixes {
+            return self.runtime_fact_snapshot_by_prefixes(key_prefixes);
+        }
+        let (mut snapshot, config_version) = self.runtime_fact_snapshot_versioned()?;
+        let records_total = u32::try_from(snapshot.records.len()).unwrap_or(u32::MAX);
+        snapshot.records.retain(|record| {
+            key_prefixes
+                .iter()
+                .any(|prefix| record.key.starts_with(prefix.as_ref()))
+        });
+        Ok(RuntimeFactRead {
+            snapshot,
+            config_version,
+            records_total,
+        })
     }
 
     /// Reads one instance's facts (`InstanceFactSnapshot`, Workflow #389 MCP-4, register W2):

@@ -169,9 +169,14 @@ fn covers(
     let observer = actingcommand_runtime_config::EffectiveConfig::default()
         .ledger_observer()
         .map_err(|failure| failure.outcome())?;
-    let snapshot = client
-        .runtime_fact_snapshot()
-        .map_err(|error| error.outcome())?;
+    // FACT-PREFIX: the one record read, kept by a Runtime whose manifest declares it.
+    let snapshot = crate::runtime_facts::read(
+        client,
+        &[config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION)],
+        crate::runtime_facts::program_root().as_deref(),
+    )
+    .map_err(|error| error.outcome())?
+    .snapshot;
     let covers = evidence_covers(
         state_root,
         target.evidence(),

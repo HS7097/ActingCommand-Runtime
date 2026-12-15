@@ -568,6 +568,7 @@ fn inst2_d_4_each_post_start_check_passes_and_fails() {
                 ready: case.ready,
                 started_epoch: Some(started.as_str()),
                 log: &log,
+                root: temp.path(),
                 s0: Some(&s0),
                 first_epoch: false,
                 hold: Some(&hold),

@@ -1232,6 +1232,26 @@ pub(super) struct FakeRuntime {
     /// resume gets no receipt back (the connection lost before it; the Runtime runs on), each once.
     pub(super) refuse_resume: RefCell<Vec<String>>,
     pub(super) unanswered_resume: RefCell<Vec<String>>,
+    /// FACT-PREFIX: the store's whole image passes one frame (unset by default): a configuration
+    /// read the installer sends whole is refused `runtime_fact_snapshot_too_large_for_frame`, as
+    /// the Runtime refuses it; one it sends by prefixes (the root's Runtime manifest declares
+    /// `runtime-client` 27 or later) answers. Every configuration read, in order: whether it was
+    /// sent by prefixes.
+    pub(super) whole_over_frame: Cell<bool>,
+    pub(super) config_reads: RefCell<Vec<bool>>,
+}
+
+/// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
+/// receives it (the denied receipt's outcome).
+fn too_large_for_frame() -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "runtime_fact_snapshot_too_large_for_frame",
+        "category": "error",
+        "values": {},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
 }
 
 /// Workflow #513 B1-2: what an apply judged as the Runtime judges it leaves undone, for the checks
@@ -1350,6 +1370,8 @@ impl FakeRuntime {
             gone_after_refused: Cell::new(None),
             refuse_resume: RefCell::new(Vec::new()),
             unanswered_resume: RefCell::new(Vec::new()),
+            whole_over_frame: Cell::new(false),
+            config_reads: RefCell::new(Vec::new()),
         }
     }
 
@@ -1662,9 +1684,16 @@ impl RuntimeLink for FakeRuntime {
         }))
     }
 
-    fn config(&self, _state_root: &Path) -> Result<ConfigSeen, Outcome> {
+    fn config(&self, _state_root: &Path, root: &Path) -> Result<ConfigSeen, Outcome> {
         if !self.running.get() {
             return Err(refused());
+        }
+        // FACT-PREFIX: the read the module sends to the Runtime of `root`, as the system link
+        // chooses it.
+        let by_prefixes = actingcommand_lab_ops::runtime_facts::by_prefixes(Some(root));
+        self.config_reads.borrow_mut().push(by_prefixes);
+        if self.whole_over_frame.get() && !by_prefixes {
+            return Err(too_large_for_frame());
         }
         let start = self
             .start_fact

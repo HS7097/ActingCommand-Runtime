@@ -399,7 +399,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   refuses and which the Runtime cannot withhold from one (it cannot tell a client's revision),
 ///   so [18, 25]. LIFECYCLE-PHASE raises `max` to 26: the page request member
 ///   `with_lifecycle_phase`, which only a page asking for its lifecycle records' phases sends (a
-///   page without it is byte for byte that of 25, its answer too), so [18, 26].
+///   page without it is byte for byte that of 25, its answer too), so [18, 26]. FACT-PREFIX raises
+///   `max` to 27: the request member `RuntimeFactSnapshot.key_prefixes` with the answer member
+///   `records_total`, which only a read by key prefixes sends and gets (a read without it is byte
+///   for byte that of 26, its answer too), so [18, 27].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -412,7 +415,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 15]),
     ("package", [3, 48]),
-    ("runtime-client", [18, 26]),
+    ("runtime-client", [18, 27]),
     ("runtime-outcomes", [1, 1]),
 ];
 

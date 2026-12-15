@@ -2353,3 +2353,18 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "LIFECYCLE-PHASE (the coordinator's rulings of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 26: the page request member with_lifecycle_phase and the answer member lifecycle_phase of a runtime lifecycle record's public payload, declared [18, 26])"
 reason = "Renamed: the name gave the range [18, 25] and the row of revision 25, while the test asserts the declaration [18, 26] and the rows of revision 25 (its floor 18) and 26 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_26_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 26], the row of revision 25 says min is 18 and the row of revision 26 declares [18, 26]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (FACT-PREFIX, runtime-client [18, 27]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_26"
+ruling = "FACT-PREFIX (the coordinator's work order of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 27: the request member key_prefixes of RuntimeFactSnapshot and the answer member records_total, declared [18, 27])"
+reason = "Renamed: the name gave the range [18, 26] the build declared at LIFECYCLE-PHASE, while the test asserts [18, 27] since FACT-PREFIX (runtime-client max 27), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_27, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 27]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_26_and_its_rows_say_so"
+ruling = "FACT-PREFIX (the coordinator's work order of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 27: the request member key_prefixes of RuntimeFactSnapshot and the answer member records_total, declared [18, 27])"
+reason = "Renamed: the name gave the range [18, 26] and the row of revision 26, while the test asserts the declaration [18, 27] and the rows of revision 25 (its floor 18) and 27 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_27_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 27], the row of revision 25 says min is 18 and the row of revision 27 declares [18, 27]."

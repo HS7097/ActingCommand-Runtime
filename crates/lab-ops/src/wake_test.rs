@@ -32,8 +32,11 @@ pub fn row(
     wait: Duration,
 ) -> Result<Value, RuntimeClientError> {
     let deadline = Instant::now() + wait;
+    // FACT-PREFIX: the one record read, kept by a Runtime whose manifest declares it.
+    let root = crate::runtime_facts::program_root();
     loop {
-        let snapshot = client.runtime_fact_snapshot()?;
+        let snapshot =
+            crate::runtime_facts::read(client, &[AGENT_WAKE_FACT], root.as_deref())?.snapshot;
         let row = snapshot
             .records
             .iter()

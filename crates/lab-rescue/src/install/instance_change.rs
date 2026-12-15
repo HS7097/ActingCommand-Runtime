@@ -438,7 +438,10 @@ pub(crate) fn apply_step(
         let record = json!({"sent": false, "runtime_running": false});
         return Ok(StepEnd::Done(Some(resumed(evidence, record))));
     }
-    if selected(&runtime.config(state_root)?, &intent) {
+    if selected(
+        &runtime.config(state_root, &operation.paths().root)?,
+        &intent,
+    ) {
         let evidence = resumed(evidence, json!({"sent": false}));
         return verify(operation, n, state_root, &intent, evidence);
     }
@@ -563,7 +566,7 @@ fn verify(
     let seen = runtime.status(state_root)?.ok_or_else(|| {
         super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root)
     })?;
-    let config = runtime.config(state_root)?;
+    let config = runtime.config(state_root, &operation.paths().root)?;
     let instance = seen.instance(&intent.alias);
     let pause = instance
         .and_then(|instance| instance.pause.as_ref())
@@ -667,7 +670,10 @@ fn refused_apply(
     let runtime = host.runtime();
     match runtime.status(state_root)? {
         Some(_) => {
-            if selected(&runtime.config(state_root)?, intent) {
+            if selected(
+                &runtime.config(state_root, &operation.paths().root)?,
+                intent,
+            ) {
                 return verify(operation, n, state_root, intent, evidence);
             }
         }
@@ -939,7 +945,10 @@ fn runs_file(
     if runtime.status(state_root).map_err(unreadable)?.is_none() {
         return Ok(false);
     }
-    let selection = runtime.config(state_root).map_err(unreadable)?.selection;
+    let selection = runtime
+        .config(state_root, &operation.paths().root)
+        .map_err(unreadable)?
+        .selection;
     Ok(config_sha256.is_some() && selection.as_deref() == config_sha256)
 }
 

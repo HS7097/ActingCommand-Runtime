@@ -658,6 +658,7 @@ mod tests {
         let encoded = round_trips(&RuntimeResult::RuntimeFactSnapshot {
             snapshot: snapshot.clone(),
             config_version: Some(13),
+            records_total: None,
         });
         assert_eq!(encoded["config_version"], json!(13));
         // Beside the snapshot, never in the persisted snapshot.
@@ -667,6 +668,7 @@ mod tests {
         let encoded = round_trips(&RuntimeResult::RuntimeFactSnapshot {
             snapshot,
             config_version: None,
+            records_total: None,
         });
         assert!(encoded.get("config_version").is_none());
 

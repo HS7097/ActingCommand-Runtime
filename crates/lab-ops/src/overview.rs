@@ -378,7 +378,8 @@ pub fn read(
         };
     let mut incomplete = false;
     // The program facts (Workflow #389 MCP-5b, MCP-9a): read once when a block needs them;
-    // RuntimeFactSnapshot records nothing.
+    // RuntimeFactSnapshot records nothing. FACT-PREFIX: only the keys the blocks read
+    // (`overview_fact_prefixes`), kept by a Runtime whose manifest declares it.
     let facts = if [
         Section::Instances,
         Section::Catalog,
@@ -387,8 +388,8 @@ pub fn read(
     .into_iter()
     .any(|section| sections.contains(section))
     {
-        match client.runtime_fact_snapshot() {
-            Ok(facts) => Some(facts),
+        match crate::runtime_facts::read(client, &overview_fact_prefixes(), place.root) {
+            Ok(read) => Some(read.snapshot),
             Err(error) => {
                 warnings.push(Warning::Runtime(error));
                 incomplete = true;
@@ -1294,6 +1295,26 @@ fn template_allowance_milli(facts: &RuntimeFactSnapshot, instance_id: InstanceId
 const BACKEND_SELFCHECK_PREFIX: &str = "backend.selfcheck.";
 const BACKEND_SELFCHECK_STATUS: &str = "status";
 const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
+
+/// FACT-PREFIX: the program facts the blocks read, as the prefixes of one read: the configuration
+/// the Runtime runs (`config.selection`), the active catalog with its compile warnings and its
+/// provenance, the instances' parameters (`config.parameters.instance`, the template allowance),
+/// and each instance's foreground package, device system, binding and backend self-checks.
+fn overview_fact_prefixes() -> [String; 9] {
+    [
+        CONFIG_SELECTION_FACT_KEY.to_owned(),
+        CONFIG_CATALOG_FACT_KEY.to_owned(),
+        actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
+        actingcommand_contract::CONFIG_CATALOG_PROVENANCE_FACT_KEY.to_owned(),
+        actingcommand_contract::config_parameters_fact_key(
+            actingcommand_runtime_config::INSTANCE_SECTION,
+        ),
+        APPLICATION_FOREGROUND_FACT_KEY.to_owned(),
+        DEVICE_SYSTEM_FACT_KEY.to_owned(),
+        DEVICE_BOUND_FACT_KEY.to_owned(),
+        BACKEND_SELFCHECK_PREFIX.to_owned(),
+    ]
+}
 
 /// `{<entry>: {status, checked_at_unix_ms}}` (#411 A7, register §1.98 A7-1): the last backend
 /// self-check of each entry the instance's program facts hold, `status` verbatim as the Runtime

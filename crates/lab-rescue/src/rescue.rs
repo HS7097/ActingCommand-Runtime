@@ -2179,7 +2179,7 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
         let instructions = context
             .host
             .runtime()
-            .config(&loaded.state_root)
+            .config(&loaded.state_root, &paths.root)
             .map_err(|cause| {
                 install::refusal(DEVICE, InstallRefusal::RuntimeNotRunning)
                     .path(&loaded.state_root)

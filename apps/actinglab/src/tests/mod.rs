@@ -363,6 +363,10 @@ mod gate_503_noise_b;
 // that changed between its pages is answered with its warning.
 #[path = "gate_503_factp.rs"]
 mod gate_503_factp;
+// FACT-PREFIX: the Lab's readers ask only their keys of the Runtime's facts when the program root's
+// manifest declares `runtime-client` 27, and read them whole, as before, otherwise.
+#[path = "gate_fact_prefix.rs"]
+mod gate_fact_prefix;
 // Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
 // nothing else so.
 #[path = "gate_506_s1.rs"]

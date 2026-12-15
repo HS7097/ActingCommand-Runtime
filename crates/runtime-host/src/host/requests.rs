@@ -345,11 +345,14 @@ impl HostShared {
             // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own
             // start, a general read from memory that records nothing.
             RuntimeOperation::StartReport => self.start_report_read(),
-            RuntimeOperation::RuntimeFactSnapshot => {
+            RuntimeOperation::RuntimeFactSnapshot { key_prefixes } => {
                 // Workflow #429 R-4 (register §1.239): with the settings' version now, read with
-                // the snapshot under the settings' gate.
-                let (snapshot, config_version) =
-                    self.runtime_fact_snapshot_versioned().map_err(|error| {
+                // the snapshot under the settings' gate. FACT-PREFIX (`runtime-client` 27): with
+                // `key_prefixes`, only the records whose key starts with one of them, kept under
+                // the fact write gate, and the store's count before them as `records_total`.
+                let (snapshot, config_version, total) = self
+                    .runtime_fact_snapshot_versioned(key_prefixes.as_deref())
+                    .map_err(|error| {
                         if error.is_fatal() {
                             RequestFailure::poison_without_terminal(error)
                         } else {
@@ -359,9 +362,14 @@ impl HostShared {
                 let result = RuntimeResult::RuntimeFactSnapshot {
                     snapshot,
                     config_version: Some(config_version),
+                    records_total: key_prefixes
+                        .as_ref()
+                        .map(|_| u32::try_from(total).unwrap_or(u32::MAX)),
                 };
                 // Workflow #308 5d-1: a store whose reply exceeds one IPC frame is refused
-                // here instead of failing the frame write; paged reads are a follow-up.
+                // here instead of failing the frame write; paged reads are a follow-up. FACT-PREFIX:
+                // a read by prefixes is measured after the prefixes kept their records, and refused
+                // alike when it still passes the frame.
                 let reply_bytes = RuntimeReceipt::success(
                     request,
                     RuntimeReceiptState::Completed,

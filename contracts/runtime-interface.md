@@ -352,7 +352,7 @@ one would be (section Records).
 
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
-| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (FGBG-1, `runtime-client` 25: `Status` takes the optional `with_pending_move`, which asks `emulator_host.pending_move`; absent, the request is revision 24's) | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
+| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (FGBG-1, `runtime-client` 25: `Status` takes the optional `with_pending_move`, which asks `emulator_host.pending_move`; absent, the request is revision 24's; FACT-PREFIX, `runtime-client` 27: `RuntimeFactSnapshot` takes the optional `key_prefixes`, which keeps the records whose key starts with one of them and adds `records_total` to the answer, its header and `config_version` the whole read's; absent, the request is revision 26's, [runtime-fact-store.md](runtime-fact-store.md), "Read operation") | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
 | ObserveReadonly, CaptureSequence | general | read (frames) | cli `observe`, `stream`; mcp `ac_observe`, `ac_stream` (new); both pin `Explicit`. Lab channel: actinglab's capture commands and `runtime observe`, pinned `Lab` | yes |
 | DiscoverInstances | general | read (instance discovery) | cli `emulator discover` (and acsetup's instance step); mcp `ac_emulator_discover` (new); ui instance discovery | yes (the request only; a successful discovery appends no observation record, Workflow #383 AO-4q) |
 
@@ -653,7 +653,7 @@ The runtime client's methods (Workflow #429 R-0c, register §1.216 R0C-1): `run_
 `pack_schedule_view`, one per kind above; `configure_settings` and `apply_resource_targets` take
 `expected_version` and send it as given (absent when `None`), and `configure_settings` returns
 `config_version` beside the settings; `runtime_fact_snapshot_versioned` returns the snapshot
-with its `config_version`. `run_instance_task` mints the holder on its connection, always names
+with its `config_version` (FACT-PREFIX: `runtime_fact_snapshot_by_prefixes` and `runtime_fact_snapshot_kept` return a read by key prefixes with it too, a `RuntimeFactRead`). `run_instance_task` mints the holder on its connection, always names
 `response_deadline_ms` (1 ms to the contained task's maximum, else
 `invalid_contained_task_response_deadline` before anything is sent) and waits for its receipt
 the deadline plus the reset's wait plus the IO margin, since the Runtime resets the device

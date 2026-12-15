@@ -916,9 +916,10 @@ fn serve(mut stream: TcpStream, owner_epoch: OwnerEpoch, ledger: &Ledger) {
                     instances: Vec::new(),
                 }),
             },
-            RuntimeOperation::RuntimeFactSnapshot => RuntimeResult::RuntimeFactSnapshot {
+            RuntimeOperation::RuntimeFactSnapshot { .. } => RuntimeResult::RuntimeFactSnapshot {
                 snapshot: scheduling_parameters(),
                 config_version: None,
+                records_total: None,
             },
             _ => panic!(
                 "the scripted Runtime answers Health, Status, QueryEvents, ScheduleExplanation and RuntimeFactSnapshot only"

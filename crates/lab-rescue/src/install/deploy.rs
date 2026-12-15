@@ -404,7 +404,7 @@ fn reread_s0(
         Ok(None) => return Ok(first_epoch_unread(NO_RUNTIME)),
         Err(cause) => return Ok(first_epoch_unread(cause.code().as_str())),
     };
-    let config = match runtime.config(&loaded.state_root) {
+    let config = match runtime.config(&loaded.state_root, &operation.paths().root) {
         Ok(config) => config,
         Err(cause) => return Ok(first_epoch_unread(cause.code().as_str())),
     };
@@ -816,6 +816,7 @@ fn post_check(
             ready,
             started_epoch,
             log: &log,
+            root: &paths.root,
             s0: journal.s0.as_ref(),
             first_epoch,
             hold: hold.as_ref(),
@@ -1905,7 +1906,7 @@ pub(crate) fn hold_start(
         }
     }
     let config = runtime
-        .config(&loaded.state_root)
+        .config(&loaded.state_root, &paths.root)
         .map_err(|cause| hold::stop_failed(operation, cause))?;
     let plan_seen = runtime.plan(&loaded.state_root);
     let hold = if face.rescue() {
