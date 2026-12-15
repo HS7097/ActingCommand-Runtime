@@ -9,6 +9,31 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.167
+
+预发布。`ledger` 升到修订 15（单向），`runtime-client` 升到修订 27，`package` 升到修订 48。**运行态事实整份超过一帧的安装，要在 Runtime 停着的时候装这一版**，见下面第二条。
+
+### 装之前要知道的
+
+- **账本修订 15，单向。** 这一版成为现役以后，退回 v0.12.166 会被拒。新形状的记录只在一种情况下写出来：包里用了「两个模板之间的认字框」。控制台换上声明 `ledger` 15 的版本以前，先不要放这种包。
+- **运行态事实整份超过一帧（1 MiB）的安装，从 v0.12.166 或更早的版本升级时要先停 Runtime。** 这些版本的安装器在停 Runtime 以前整份读一次运行态事实；整份超过一帧时 Runtime 拒掉这次读（`runtime_fact_snapshot_too_large_for_frame`），于是 Runtime 在跑时的放置、更新、回退、`down`、换配置文件、加减实例都被拒（`runtime_stop_failed`，什么都不动）。这样的安装请按这个顺序升级：`shutdown`（正式关闭）→ `deploy`（Runtime 停着时它直接装，不会自己把 Runtime 起起来）→ `up`。运行态事实没超过一帧的安装照常升级。
+- 升级以后，升级以前就在跑的 Lab 服务进程（比如 MCP 服务）还是旧代码，它做的放置、更新这类操作照旧整份读：重启那个进程，或者改用命令行。
+
+### 新增
+
+- **运行态事实可以按键前缀读**（`runtime-client` 27）。`RuntimeFactSnapshot` 请求多一个可选成员 `key_prefixes`；带了的话 Runtime 只答键以其中任一前缀开头的记录，另给 `records_total`（整份的条数），快照头和设置版本号同整份读。不带时请求和答复逐字节不变。安装器停 Runtime 以前的那次读、启动后的检查，以及 Lab 的总览、诊断、性能预设、唤醒测试、证据确认读、`status --config`，都改成只读自己要的键；`facts --program --key-prefix` 把前缀交给 Runtime 筛。不带前缀的整份读超过一帧照旧被拒。客户端只对清单声明 `runtime-client` 27 或更高的 Runtime 发带前缀的读。
+- **账本事件页可以要生命周期记录的阶段**（`runtime-client` 26）。事件页请求多一个可选的 `with_lifecycle_phase`；为真时，页里每条 Runtime 生命周期记录的公开载荷多一个 `lifecycle_phase`：`kind` 是阶段词（如 `shutdown_request`、`shutdown_requested`），关闭请求另带 `decision`（`accepted`、`busy`、`owner_mismatch`、`already_stopping`），演练记录带 `drill: true`。不带进程号、请求号这类标识。`kind` 和 `decision` 是开放的词，读的一方遇到不认识的词按通用说明处理。不问的请求和答复逐字节不变。
+- **认字框可以由两个模板夹出来**（`package` 48，`ledger` 15）。OCR 目标的区域多一种写法 `between_templates`：区域的左右两边各以一个模板的边为界，两个模板都要唯一地认到才读。写法和认不到时的结果见合同 `ocr-fields.md` 的「A region between two templates」。v0.12.166 及以前的 Runtime 在准入时拒这种包。
+- **按倍数的显示规则下，模板的搜索范围放宽。** 实例的显示规则按倍数（`factor`）时，模板的搜索框沿每条轴往有余量的一侧放宽，盖住它按起、中、止三种落点可能出现的位置。按高、按宽的规则，以及点击框、颜色探针、固定点都不变。
+
+### 接口
+
+`actingd-config` [5, 49]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 27]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+这一版没有新的结果码。
+
 ## v0.12.166
 
 预发布。接口和 v0.12.165 相同，从 v0.12.165 升级不需要额外步骤。
