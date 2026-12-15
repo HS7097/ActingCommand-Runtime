@@ -22,7 +22,10 @@ check (the `gate` job, check name `rust`, on ubuntu)
     way adds no row the head could lack): a test name or a row `key` the merge base holds and the
     head does not leaves only when ci/retired-gates.toml lists it (Alice 10-09: a retirement
     needs its mapping table), and no row may carry a `key` the merge base's fragment does not
-    hold: a row's key is optional history, a new row carries none (Workflow #420 S6). Exits 1 on
+    hold: a row's key is optional history, a new row carries none (Workflow #420 S6). A sharded
+    job (its `CI_SHARD_F<k>` lines, board #499) is held against the job run whole, for every
+    test it ran: one results document per shard, every test in the shard its filters give it,
+    and per test binary the shards together ran all its tests but the job's skips. Exits 1 on
     any violation.
 
 known-unbootable <path> (the `Boot smoke` step of the exact-SHA build, on the Windows runner)
@@ -49,6 +52,10 @@ RETIRED_RECORD = ("covered_by", "reason", "ruling")
 RETIRED_KINDS = ("test", "key")
 GATE_MAP = Path("contracts/test-gates")
 GATE_FRAGMENTS = ("contract", "ledger", "host", "policy", "exec", "apps")
+# A sharded module job's filters of shard k, every shard but its last (board #499).
+SHARD_FILTER_KEY = re.compile(r"^CI_SHARD_F(?P<shard>[1-9][0-9]*)$")
+# How many misplaced tests a sharded job's check names one by one before it counts the rest.
+SHARD_NAMES_SHOWN = 20
 
 # cargo colours its status lines (CARGO_TERM_COLOR=always); the job log shows ESC as `^[`.
 ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*[A-Za-z]")
@@ -513,10 +520,165 @@ def module_jobs(jobs):
             "packages": tokens[1::2],
             "features": features[1] if features else "",
             "extra": extra,
+            "shards": shard_filters(job, keys),
         }
     if not modules:
         fail(f"{CI_WORKFLOW} has no module job (no CI_PACKAGES line)")
     return modules
+
+
+def shard_filters(job, keys):
+    """The libtest filters of a sharded job's shards but the last, `CI_SHARD_F1` … in order
+    (board #499); [] for a job that is not sharded. The job runs one more shard than it has
+    lines (its Test step refuses a matrix of another length)."""
+    numbered = {}
+    for key, value in keys.items():
+        match = SHARD_FILTER_KEY.match(key)
+        if match:
+            numbered[int(match["shard"])] = value.split()
+    if not numbered:
+        return []
+    if sorted(numbered) != list(range(1, len(numbered) + 1)):
+        fail(
+            f"job {job}: its CI_SHARD_F lines are numbered {sorted(numbered)}, not 1 to "
+            f"{len(numbered)}"
+        )
+    for shard in sorted(numbered):
+        if not numbered[shard]:
+            fail(f"job {job}: CI_SHARD_F{shard} names no filter")
+    return [numbered[shard] for shard in sorted(numbered)]
+
+
+def shard_of(path, groups):
+    """The shard (from 1) that runs the test of this libtest path. Shard k below the last passes
+    the filters of `groups[k - 1]` and `--skip` for every filter of the groups before it; the
+    last passes `--skip` for every filter of every group. libtest matches both by substring, so
+    a test runs in the first shard with a filter its path contains, else in the last."""
+    for shard, filters in enumerate(groups, 1):
+        if any(token in path for token in filters):
+            return shard
+    return len(groups) + 1
+
+
+def registered_skips(entries, job):
+    """(package, target, configuration) → how many tests of that binary the job skips: its
+    entries of the flaky mirror, once per configuration of their `features`. Guard 1
+    (`gate_ci_jobs_cover_every_member`) holds each skip path to exactly one test of its job."""
+    skips = {}
+    for entry in entries:
+        name = entry.get("name")
+        parts = split_name(name) if isinstance(name, str) else None
+        if entry.get("job") != job or parts is None:
+            continue
+        for configuration in entry.get("features", []):
+            key = (parts[0], parts[1], configuration)
+            skips[key] = skips.get(key, 0) + 1
+    return skips
+
+
+def shard_violations(results_dir, job, groups, skipped):
+    """A sharded job's results against the job run whole (board #499), for every test it ran.
+
+    `groups` are its shards' filters (`shard_filters`), `skipped` its skips per test binary
+    (`registered_skips`). Every shard runs the same selection, so cargo runs every test binary in
+    every shard, and libtest counts each binary's tests as `running` plus `filtered out` (the
+    shard's filters and the job's skips) whatever it selects. The results folder holds one
+    document per shard, `<job>-<k>.log` for k = 1 … n; every test a shard ran is one `shard_of`
+    gives it, so no test ran in two shards; and, when no shard timed out, every binary ran in
+    every shard with the same count of tests, and the shards together ran that many but its
+    skips, what the job run whole runs: so the shards ran each of its tests exactly once.
+    """
+    violations = []
+    folder = results_dir / f"test-results-{job}"
+    if not folder.is_dir():
+        return violations  # load_results names the missing artifact
+    count = len(groups) + 1
+    log_name = re.compile(rf"^{re.escape(job)}-(?P<shard>[1-9][0-9]*)\.log$")
+    shards = {}
+    for path in sorted(folder.glob("*.results.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("format") != RESULTS_FORMAT or document.get("job") != job:
+            continue  # load_results names it
+        match = log_name.match(document.get("log", ""))
+        if match is None:
+            violations.append(
+                f"job {job}: {path.name} is no shard's results; a shard's log is {job}-<k>.log"
+            )
+            continue
+        shard = int(match["shard"])
+        if shard > count:
+            violations.append(
+                f"job {job}: {path.name} is shard {shard}'s, but its {count - 1} CI_SHARD_F lines "
+                f"make {count} shards"
+            )
+            continue
+        shards[shard] = document
+    missing = [shard for shard in range(1, count + 1) if shard not in shards]
+    if missing:
+        violations.append(
+            f"job {job}: no results of shard {', '.join(map(str, missing))} of its {count}"
+        )
+    ran = {}  # (package, target, configuration) → {libtest path: shard}
+    totals = {}  # (package, target, configuration) → {shard: running + filtered out}
+    misplaced = []  # a test in a shard its filters do not give it, or in a second shard
+    timed_out = False
+    for shard, document in sorted(shards.items()):
+        timed_out = timed_out or document.get("timed_out") is not None
+        configuration = document["configuration"]
+        for binary in document["binaries"]:
+            key = (binary["package"], binary["target"], configuration)
+            seen = ran.setdefault(key, {})
+            summary = binary.get("summary")
+            if summary is not None:
+                totals.setdefault(key, {})[shard] = len(binary["tests"]) + summary["filtered"]
+            for path in binary["tests"]:
+                name = f"{key[0]}::{key[1]}::{path}"
+                owner = shard_of(path, groups)
+                if owner != shard:
+                    misplaced.append(
+                        f"job {job}: {name} ran in shard {shard}, but the CI_SHARD_F lines give it "
+                        f"to shard {owner}"
+                    )
+                if path in seen:
+                    misplaced.append(
+                        f"job {job}: {name} ran in shard {seen[path]} and in shard {shard}"
+                    )
+                else:
+                    seen[path] = shard
+    # A filter line that does not match the matrix's arguments misplaces whole modules: the first
+    # names show it, and the count says how far it goes.
+    violations.extend(misplaced[:SHARD_NAMES_SHOWN])
+    if len(misplaced) > SHARD_NAMES_SHOWN:
+        violations.append(
+            f"job {job}: {len(misplaced) - SHARD_NAMES_SHOWN} more findings of these two kinds (a "
+            "test in a shard its CI_SHARD_F lines do not give it, a test in a second shard)"
+        )
+    if missing or timed_out:
+        # The counts need every shard's whole log; load_results names a time-out.
+        return violations
+    for key in sorted(ran.keys() | totals.keys()):
+        label = f"{key[0]}::{key[1]} [{key[2] or 'default features'}]"
+        counted = totals.get(key, {})
+        if sorted(counted) != list(range(1, count + 1)):
+            where = ", ".join(map(str, sorted(counted))) or "none"
+            violations.append(f"job {job}: {label} ran in shard {where}, not in each of the {count}")
+            continue
+        if len(set(counted.values())) != 1:
+            numbers = ", ".join(f"shard {shard} {total}" for shard, total in sorted(counted.items()))
+            violations.append(
+                f"job {job}: the shards' libtest counts {label} differently ({numbers}); a binary "
+                "holds the same tests in every shard"
+            )
+            continue
+        total = counted[1]
+        skips = skipped.get(key, 0)
+        if len(ran[key]) != total - skips:
+            violations.append(
+                f"job {job}: the shards ran {len(ran[key])} tests of {label}, but the job run whole "
+                f"runs {total - skips} ({total} in it, {skips} skipped as flaky): a test ran in no "
+                "shard, or a CI_SKIP path skips more than its registered test"
+            )
+    return violations
 
 
 def expected_configurations(module, target, path):
@@ -710,10 +872,20 @@ def cmd_check(args):
 
     modules = module_jobs(ci_jobs(CI_WORKFLOW.read_text(encoding="utf-8")))
     owner = {package: job for job, module in modules.items() for package in module["packages"]}
-    mirror = {entry["name"] for entry in tomllib.loads(FLAKY_MIRROR.read_text(encoding="utf-8")).get("test", [])}
+    mirror_entries = tomllib.loads(FLAKY_MIRROR.read_text(encoding="utf-8")).get("test", [])
+    mirror = {entry["name"] for entry in mirror_entries}
 
     # 3. Every module job uploaded attributed results.
     index = load_results(Path(args.results), modules, violations)
+
+    # 3b. Board #499: a sharded job's shards ran each of its tests exactly once, as the job run
+    # whole runs them, every test and not only the map's names.
+    sharded = []
+    for job, module in sorted(modules.items()):
+        if module["shards"]:
+            skipped = registered_skips(mirror_entries, job)
+            violations.extend(shard_violations(Path(args.results), job, module["shards"], skipped))
+            sharded.append(f"{job} ({len(module['shards']) + 1} shards)")
 
     # 2, 4, 5. Each map name: its job, its configurations, exactly one `ok` in each.
     checked = {job: [] for job in modules}
@@ -811,6 +983,7 @@ def cmd_check(args):
     print(f"flaky, skipped ({len(flaky)}):")
     for name in flaky:
         print(f"  {name}")
+    print(f"sharded jobs held against the job run whole: {', '.join(sharded) or 'none'}")
     if counts:
         print("row counts, head vs base:")
         for line in counts:

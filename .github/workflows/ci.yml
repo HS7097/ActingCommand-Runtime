@@ -3,9 +3,9 @@ name: CI
 # Test plan v2.2 §1 (Batch 0a): one lint job, seven module test jobs and the ubuntu summary job
 # `gate`, whose check name stays `rust`. Each module job compiles its selection once
 # (`--no-run`; apps once per call of its Test step), then runs it with the same selection and
-# features. `host-lab` is one job id with a matrix of three shards (board #499): each shard builds
-# and runs the job's whole selection, and libtest filters give it its share of the tests (see the
-# job).
+# features. `host-lab` is one job id with a matrix of five shards (board #499; three until the
+# split under "Time limits"): each shard builds and runs the job's whole selection, and libtest
+# filters give it its share of the tests (see the job).
 #
 # One-line forms (`gate_ci_jobs_cover_every_member` in
 # tools/actinglab-architecture/tests/gate_map.rs reads them without a YAML parser):
@@ -21,6 +21,9 @@ name: CI
 #   non-gating `flaky`; `gate` checks its own needs list again when it runs.
 # - job env `FLAKY_TESTS: <package>::<target>::<libtest path>[@<features>] ...` of `flaky`: each
 #   mirror entry once per configuration its module job runs it in, `''` when the mirror is empty.
+# - optional job env `CI_SHARD_F<k>: <filter> ...`, k = 1, 2, …: the libtest filters of shard k
+#   of a sharded module job, every shard but its last (host-lab). The guard does not read them;
+#   the job's Test step and `ci/gate_check.py check` do.
 #
 # A push to main runs only the five jobs that save a dependency cache (lint, light, exec-core,
 # exec-tooling, apps); pull requests and pushes to stable run every job.
@@ -50,12 +53,17 @@ name: CI
 #   "seen"}]}, the tests that had started and not finished as far as the log tells (libtest's
 #   60-second notice multi-threaded, its `test <path> ... ` single-threaded), and `check` is red
 #   on it, naming them. `gate` runs the logic tests of ci/gate_check.py (ci/test_gate_check.py).
-# - `gate` downloads every `test-results-*`, merges host-lab's three shards into the one folder
+# - `gate` downloads every `test-results-*`, merges host-lab's shards into the one folder
 #   `test-results-host-lab` (each shard's results document names job `host-lab`), and runs
 #   `ci/gate_check.py check`: each name of contracts/test-gates/*.toml runs exactly once per
 #   configuration of its job and passes; a name of ci/flaky-tests.toml is reported as skipped; on
 #   pull requests a name or key that leaves the map since the merge base must be listed in
-#   ci/retired-gates.toml, and no key may be new.
+#   ci/retired-gates.toml, and no key may be new. For a sharded job (its `CI_SHARD_F<k>` lines)
+#   it also holds the shards against the job run whole, for every test and not only the map's:
+#   one results document per shard; every test a shard ran is one its filters give it, so no
+#   test ran in two; and per test binary every shard's libtest counts the same tests in it
+#   (`running` plus `filtered out`), and the shards together ran all of them but the job's
+#   entries of ci/flaky-tests.toml in that binary.
 #
 # Time limits (#71 FLK-13: in run 43070595705 host-lab reached its 35-minute job limit inside its
 # Test step; the job was cancelled, so its log was never attributed or uploaded):
@@ -70,10 +78,25 @@ name: CI
 #   tests, and on main the passing runs of the whole job took 35m56s to 40m49s against its
 #   45-minute limit, so its limits rose to job 60, Test 50. Board #499 then split it into three
 #   shards: in run 44985854498 (job 137096123353) the unsplit job's build took 4m03s and its Test
-#   step 26m41s, 22m12s of that the runtime-host library's 1837 tests. Each shard's job 30, Test
-#   22 leave room for an uneven split; they are tightened once three runs of pull requests on
-#   main show each shard's real times.
-# - light: job 15, Test 8. host-lab: each shard job 30, Test 22. exec-core, exec-tooling, ledger,
+#   step 26m41s, 22m12s of that the runtime-host library's 1837 tests. Each shard got job 30,
+#   Test 22.
+# - Five shards (2026-12-15): the runtime-host library had grown to 2531 tests and every new
+#   module ran in the last shard. In the 13 passing pull-request runs 49275889886 to 49442521386
+#   the three shards' Test steps took 10.4-15.4, 12.4-17.3 and 13.7-18.2 minutes against their
+#   22, their setup at most 1.0 and their build 4.3-8.3, and slow runners run the same tests up
+#   to about 1.4 times as long as fast ones. Each test's share was the gap between its result
+#   line and the one before it in its binary's session (libtest starts tests in name order, so a
+#   module's gaps add up to the wall time it holds), summed per filter prefix over the shards of
+#   runs 49309259057, 49316538006, 49317397908 and 49442521386; the CI_SHARD_F lines split those
+#   sums so that, with the slowest shard logs seen, each of the five Test steps comes to 9.7-10.7
+#   minutes (6.3-8.8 on fast runners) and the last, which gains every new module, is the
+#   lightest. Four shards would leave each at about 12.8 minutes on slow runners even split
+#   evenly; a sixth would cost another setup and build for less than two minutes off the
+#   slowest. Each shard's Test 20 is about twice its slowest 10.7, and its job 32 leaves 12 for
+#   setup and build (9.3 at most in those runs) and the attribution and upload after the Test
+#   step. A shard whose Test step passes about 14 minutes is the sign to move a prefix, by the
+#   same sums over one run's logs.
+# - light: job 15, Test 8. host-lab: each shard job 32, Test 20. exec-core, exec-tooling, ledger,
 #   runtime-client, apps: job 35, Test 15. lint, flaky and gate have no such Test step and keep
 #   only their job limit.
 
@@ -371,31 +394,37 @@ jobs:
   host-lab:
     if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
     runs-on: windows-latest
-    # #71 FLK-13, FLK-19 and board #499: each shard's job 30 leaves its Test step's 22 and 8 for
-    # setup, build, attribution and upload (the head of this file).
-    timeout-minutes: 30
-    # Board #499: three shards of the same selection, flags, skips, features and threads; each
-    # builds the whole selection as the unsplit job did and passes its own libtest filters. Shard 1
-    # runs the tests whose libtest path contains a filter of HOST_LAB_F1; shard 2 those that
-    # contain one of HOST_LAB_F2 and none of HOST_LAB_F1; shard 3 those that contain none of
-    # either. The three conditions exclude each other and together hold for every name, so any
-    # test of any package, target or name runs in exactly one shard: in shard 3 unless a filter
-    # names it. The filters are module-path prefixes that split the runtime-host library's tests
-    # about evenly by count (621, 622 and 592 in run 44985854498); actinglab tests under the same
-    # prefixes run in shards 1 and 2. Without fail-fast a failing shard leaves the others running,
-    # each to its own log. `gate` needs `host-lab`, that is every shard.
+    # #71 FLK-13, FLK-19, board #499 and the five-shard split: each shard's job 32 leaves its
+    # Test step's 20 and 12 for setup, build, attribution and upload (the head of this file).
+    timeout-minutes: 32
+    # Board #499: n shards of the same selection, flags, skips, features and threads (n is the
+    # matrix's length: five since the split the head of this file records); each builds the whole
+    # selection as the unsplit job did and passes its own libtest filters. Shard k < n runs the
+    # tests whose libtest path contains a filter of CI_SHARD_F<k> and none of CI_SHARD_F1 to
+    # CI_SHARD_F<k-1>; shard n those that contain none of CI_SHARD_F1 to CI_SHARD_F<n-1>. So a test
+    # runs in the first shard with a filter its path contains, else in the last: any test of any
+    # package, target or name runs in exactly one shard, and a new test runs in the last unless a
+    # filter names it. The Test step refuses a matrix whose length is not one more than the
+    # number of CI_SHARD_F lines, and `gate` (`ci/gate_check.py check`) holds every shard's
+    # results against the same rule. The filters are module-path prefixes chosen by the measured
+    # times (the head of this file); actinglab tests under the same prefixes run in the same
+    # shards. Without fail-fast a failing shard leaves the others running, each to its own log.
+    # `gate` needs `host-lab`, that is every shard.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     env:
       CI_PACKAGES: -p actingcommand-runtime-host -p actingcommand-host-metrics -p actingcommand-agent-forward -p actingcommand-actinglab -p actingcommand-lab-ops -p actingcommand-watchdog -p actingcommand-lab-rescue
       # actinglab's dev-dependency turns it on anyway; written out so the selection says it.
       CI_FEATURES: --features actingcommand-runtime-host/fixture-backends
       CI_SKIP: tests::facts::fact_snapshot_catches_up_with_critical_ledger_events protocol_goldens_match_current_cli tests::contained_tasks::runtime_executes_neutral_contained_task_without_lab_ownership tests::gate_373_nav6::n6_13_without_interrupts_a_run_records_what_it_records_without_a_root
-      HOST_LAB_SHARD: ${{ matrix.shard }}
-      HOST_LAB_F1: tests::gate_0 tests::gate_3 tests::gate_40 tests::gate_41 tests::gate_42
-      HOST_LAB_F2: tests::gate_4 tests::gate_a tests::gate_h tests::gate_i tests::gate_m
+      CI_SHARD: ${{ matrix.shard }}
+      CI_SHARD_COUNT: ${{ strategy.job-total }}
+      CI_SHARD_F1: tests::gate_0 tests::gate_3 tests::gate_40 tests::gate_42 tests::gate_e tests::gate_l
+      CI_SHARD_F2: tests::gate_41 tests::gate_44 tests::gate_45 tests::gate_h tests::gate_i
+      CI_SHARD_F3: tests::gate_43 tests::gate_46 tests::gate_47 tests::gate_48 tests::gate_a tests::gate_m tests::policy_admission
+      CI_SHARD_F4: tests::gate_49 tests::gate_50 tests::gate_51 tests::gate_r tests::instance_workers
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust-setup
@@ -414,36 +443,45 @@ jobs:
           }
       - name: Test
         id: test
-        timeout-minutes: 22
+        timeout-minutes: 20
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $selection = "$env:CI_PACKAGES $env:CI_FEATURES".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
           $skip = @("$env:CI_SKIP".Split(' ', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { '--skip'; $_ })
-          $first = @("$env:HOST_LAB_F1".Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
-          $second = @("$env:HOST_LAB_F2".Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
-          if ($first.Count -eq 0 -or $second.Count -eq 0) {
-            throw "HOST_LAB_F1 and HOST_LAB_F2 each name at least one filter"
-          }
-          $skipFirst = @($first | ForEach-Object { '--skip'; $_ })
-          $skipSecond = @($second | ForEach-Object { '--skip'; $_ })
           # The shard's libtest arguments (the job's comment: each test in exactly one shard).
-          if ($env:HOST_LAB_SHARD -eq '1') {
-            $filters = $first
-          } elseif ($env:HOST_LAB_SHARD -eq '2') {
-            $filters = $second + $skipFirst
-          } elseif ($env:HOST_LAB_SHARD -eq '3') {
-            $filters = $skipFirst + $skipSecond
-          } else {
-            throw "host-lab shard '$env:HOST_LAB_SHARD' is not 1, 2 or 3"
+          $count = 0
+          $shard = 0
+          if (-not [int]::TryParse("$env:CI_SHARD_COUNT", [ref]$count) -or $count -lt 2) {
+            throw "host-lab's matrix has '$env:CI_SHARD_COUNT' shards, not two or more"
           }
+          if (-not [int]::TryParse("$env:CI_SHARD", [ref]$shard) -or $shard -lt 1 -or $shard -gt $count) {
+            throw "host-lab shard '$env:CI_SHARD' is not one of 1 to $count"
+          }
+          if ([Environment]::GetEnvironmentVariable("CI_SHARD_F$count")) {
+            throw "CI_SHARD_F$count is set, but the matrix has $count shards: the last shard runs what no CI_SHARD_F line names"
+          }
+          $filters = @()
+          for ($k = 1; $k -lt $count; $k++) {
+            $value = [Environment]::GetEnvironmentVariable("CI_SHARD_F$k")
+            $group = @("$value".Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
+            if ($group.Count -eq 0) {
+              throw "CI_SHARD_F$k names no filter, but the matrix has $count shards"
+            }
+            if ($k -eq $shard) {
+              $filters += $group
+            } elseif ($k -lt $shard) {
+              $filters += @($group | ForEach-Object { '--skip'; $_ })
+            }
+          }
+          Write-Host "host-lab shard $shard of ${count}: $($filters -join ' ')"
           $results = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'test-results')
           cargo test --locked --no-fail-fast @selection -- @filters @skip 2>&1 |
             ForEach-Object { '{0:HH:mm:ss.fff} {1}' -f (Get-Date), $_ } |
-            Tee-Object -FilePath (Join-Path $results "$env:GITHUB_JOB-$env:HOST_LAB_SHARD.log")
+            Tee-Object -FilePath (Join-Path $results "$env:GITHUB_JOB-$shard.log")
           if ($LASTEXITCODE -ne 0) {
-            throw "$env:GITHUB_JOB shard $env:HOST_LAB_SHARD tests failed with exit code $LASTEXITCODE"
+            throw "$env:GITHUB_JOB shard $shard tests failed with exit code $LASTEXITCODE"
           }
       - name: Attribute test results
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
@@ -456,15 +494,15 @@ jobs:
           }
           $builds = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'test-build') -Filter '*.jsonl' | ForEach-Object { '--build'; $_.FullName })
           $configuration = "$env:CI_FEATURES" -replace '^--features\s+', ''
-          python ci/gate_check.py attribute --job $env:GITHUB_JOB @builds --log (Join-Path $env:RUNNER_TEMP "test-results/$env:GITHUB_JOB-$env:HOST_LAB_SHARD.log") "--configuration=$configuration"
+          python ci/gate_check.py attribute --job $env:GITHUB_JOB @builds --log (Join-Path $env:RUNNER_TEMP "test-results/$env:GITHUB_JOB-$env:CI_SHARD.log") "--configuration=$configuration"
           if ($LASTEXITCODE -ne 0) {
-            throw "attributing the $env:GITHUB_JOB shard $env:HOST_LAB_SHARD test log failed with exit code $LASTEXITCODE"
+            throw "attributing the $env:GITHUB_JOB shard $env:CI_SHARD test log failed with exit code $LASTEXITCODE"
           }
       - name: Upload test results
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # One name per shard; `gate` merges the three into `test-results-host-lab`.
+          # One name per shard; `gate` merges them all into `test-results-host-lab`.
           name: test-results-${{ github.job }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-results/
           if-no-files-found: error
@@ -794,7 +832,8 @@ jobs:
           path: ${{ runner.temp }}/test-results
       # Board #499: host-lab's shards upload `test-results-host-lab-<shard>`; their logs and
       # results documents (job `host-lab`, file names apart) go into the one folder of job
-      # host-lab that `check` reads. The per-shard folders above are no module job's and unread.
+      # host-lab that `check` reads, and `check` holds the shards against each other there
+      # (CI_SHARD_F<k>). The per-shard folders above are no module job's and unread.
       - name: Merge host-lab's shards
         if: ${{ !cancelled() }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
