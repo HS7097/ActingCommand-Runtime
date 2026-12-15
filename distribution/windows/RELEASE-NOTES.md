@@ -9,6 +9,28 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.166
+
+预发布。接口和 v0.12.165 相同，从 v0.12.165 升级不需要额外步骤。
+
+### 新增
+
+- **关闭请求写明是谁发的。** Runtime 接受关闭请求时，除了账本里原有的那条记录，守护日志里多一行 `runtime_shutdown_accepted`，带请求方（`source`、`actor`，以及连接的通道 `channel`、转交的柜台 `via`）、请求号 `request_id` 和时刻 `at_unix_ms`。这一行总在 `runtime_stopped` 之前；被拒绝的关闭请求不打这一行。
+- **Runtime 停着的时候也查得到上一次是谁关的。** Runtime 被正式关闭以后，看门狗的状态（`actinglab alive`）多一个成员 `last_shutdown`：`requested_at_unix_ms`、`request_id`、`source`、`actor`，有的话还有 `channel`、`via` 和 `completed_at_unix_ms`。不是被请求关闭的（崩溃、进程被结束、旧版本留下的日志）没有这个成员。那一行日志读得到但认不出来时，状态的提醒里多一条 `watchdog_shutdown_line_unrecognised`，看门狗的判定不变。
+
+### 其他
+
+- 自动化测试重新分片，单张变更的检查更快（只影响开发，不影响使用）。
+- README 的名单更新。
+
+### 接口
+
+和 v0.12.165 相同：`actingd-config` [5, 49]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 14]、`runtime-client` [18, 25]、`package` [3, 47]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+`runtime_shutdown_accepted`（守护日志）、`watchdog_shutdown_line_unrecognised`（看门狗状态的提醒）。
+
 ## v0.12.165
 
 本版是 v0.12.164 之后的 9 张 PR：包里可以写一步交给本机登记过的外部程序去做——配置里登记程序 #2171、进程树的运行和收尾 #2172、和 Runtime 之间的行协议 #2175、账本上的标签和结果 #2176、包里的外部步 #2173、Runtime 真正借出设备跑这一步 #2180；实例的显示规则可以直接给倍数 #2177，Lab 的布局探针能扫倍数 #2179；控制台的连接上也回模拟器主程序在哪个桌面 #2178。
