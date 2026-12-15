@@ -3,9 +3,10 @@
 //! The diagnostic JSON objects of ended runs (`contracts/ledger-store.md`, "Frame cleaner"), the
 //! cleaner's half: on the fake ledger query of `tests.rs`, whose statement D answers each object
 //! by the conditions a test sets, and on real files in a temporary state root.
-//! - Without `frame_retention_diagnostic_max_age_days` the cleaner lists no JSON object (a store
-//!   it could not list refuses nothing), asks statement D nothing and touches no file or lock; the
-//!   pass's line ends with three zero counts.
+//! - Without `frame_retention_diagnostic_max_age_days` the cleaner lists no JSON object, asks
+//!   statement D nothing and touches no file or lock; the pass's line ends with three zero counts.
+//!   The pass start walks the live store once: its frames are listed as the frames' own listing
+//!   lists them, with or without the key, and the JSON objects only with it.
 //! - Set to a number of days while the Runtime runs, the key takes effect at the next pass start,
 //!   not before: an ended run's diagnostic of that age is then removed with its use lock, between
 //!   passes, and the next line counts it.
@@ -14,14 +15,24 @@
 //!   row names, an object younger than the age. An object with no row is asked about at two pass
 //!   starts ten minutes apart, then no more; a Lab run's and a referenced object never again; a
 //!   young one at its age (a shorter age at the next pass start); a run not ended's when
-//!   statement C names its run.
+//!   statement C names its run. An object answered `remove` at its examination that a Lab use or
+//!   an index row reaches before the round that removes it stays, and is not asked about again.
 //! - Frames first: a round's 16 objects go to its frames, and only the room they leave to queued
 //!   objects; the frames' counts are as without the key, and the pass completes with objects left,
 //!   which go between passes.
 //! - A removal that fails leaves the object and its lock, is warned once with the object's id, and
-//!   is not tried again by the process.
+//!   is not tried again by the process, the key cleared and set again included.
+//! - A statement D that fails is the round's error and leaves its objects to the next pass start,
+//!   which asks about them again; in a pass's round, one that fails, finds the frame index short
+//!   or is stopped never ends or voids the frames' pass, which completes and prints its line.
+//! - A pass start takes the key before its walk of the store: a longer age whose walk failed is in
+//!   effect all the same, so a queued object is never removed by the shorter one.
+//! - `maintain` on a formal writer ledger keeps the pass's query while objects wait between passes
+//!   and drops it once none is left, or once the key is cleared.
 
+use super::gate_h5g13::{Fixture, artifact_store, formal_writer, round_clock};
 use super::*;
+use actingcommand_ledger::Sha256SecretFingerprinter;
 
 /// One diagnostic JSON object of the root: its id, its file at its object key and its use lock.
 struct Object {
@@ -101,6 +112,44 @@ fn object(root: &Root, fake: &mut Fake) -> Object {
     object_at(root, fake, T0, Some(run), false)
 }
 
+/// A pass start at `now` over the live frames `live` with `settings`, as `maintain` makes it: the
+/// key taken and the store walked, statement W, then the diagnostic work begun.
+fn start(
+    retention: &mut FrameRetention,
+    root: &Root,
+    fake: &mut Fake,
+    live: BTreeSet<ArtifactId>,
+    now: u64,
+    settings: CleanerSettings,
+) {
+    let listed = retention
+        .list_store(&root.path, settings)
+        .expect("the live store is listed");
+    let started = retention
+        .begin_pass(fake, live, Vec::new(), clock(now, 0), settings)
+        .expect("a pass begins");
+    assert_eq!(started, PassStart::Started);
+    retention.begin_diagnostics(&listed.json, clock(now, 0), settings);
+}
+
+/// One between-passes round at `now` that must not warn.
+fn quiet_round(
+    retention: &mut FrameRetention,
+    root: &Root,
+    fake: &mut Fake,
+    now: u64,
+    settings: CleanerSettings,
+) -> RuntimeHostResult<()> {
+    retention.diagnostic_round(
+        fake,
+        &root.path,
+        clock(now, 0),
+        settings,
+        &|| false,
+        &mut |warning| panic!("no warning: {warning:?}"),
+    )
+}
+
 /// One pass at `now` over the live frames `live` with `settings`: its start, its diagnostic work
 /// begun, its rounds until it ends; its line, if printed. Warnings join `warnings`.
 fn pass(
@@ -112,13 +161,7 @@ fn pass(
     settings: CleanerSettings,
     warnings: &mut Vec<FrameRetentionWarning>,
 ) -> Option<SweepReport> {
-    let started = retention
-        .begin_pass(fake, live, Vec::new(), clock(now, 0), settings)
-        .expect("a pass begins");
-    assert_eq!(started, PassStart::Started);
-    retention
-        .begin_diagnostics(&root.path, clock(now, 0), settings)
-        .expect("the diagnostic work begins");
+    start(retention, root, fake, live, now, settings);
     for _ in 0..100 {
         let ended = retention
             .round(
@@ -254,17 +297,34 @@ fn diag_evict_without_the_key_no_json_object_is_listed_asked_about_or_touched() 
         "{report}"
     );
 
-    // Nothing is listed: a store that cannot be listed (a file where `artifacts` stands) refuses
-    // nothing without the key, and refuses the work with it.
+    // The pass start's one walk of the store: its frames as the frames' own listing names them,
+    // with or without the key, and its JSON objects only with the key.
+    let mut both = Root::new();
+    both.frame(FrameRetentionClass::Default, None, None, true);
+    let mut fake = both.answers();
+    let json = object(&both, &mut fake);
+    let mut retention = cleaner();
+    let without = retention
+        .list_store(&both.path, SETTINGS)
+        .expect("the walk without the key");
+    let with = retention
+        .list_store(&both.path, with_days(1))
+        .expect("the walk with the key");
+    let frames = actingcommand_ledger::live_frame_ids(&both.path).expect("the frames' listing");
+    assert_eq!(frames, both.live());
+    assert_eq!((&without.frames, &with.frames), (&frames, &frames));
+    assert!(without.json.is_empty(), "no JSON object without the key");
+    assert_eq!(with.json, BTreeSet::from([json.id]));
+    // A store that cannot be listed (a file where `artifacts` stands) fails the walk, with or
+    // without the key, as it failed the frames' listing.
     let unlistable = Root::new();
     std::fs::write(unlistable.path.join("artifacts"), b"not a folder").expect("a file");
-    let mut retention = cleaner();
-    retention
-        .begin_diagnostics(&unlistable.path, clock(NOW, 0), SETTINGS)
-        .expect("without the key nothing is listed");
-    retention
-        .begin_diagnostics(&unlistable.path, clock(NOW, 0), with_days(1))
-        .expect_err("with the key the store is listed");
+    actingcommand_ledger::live_frame_ids(&unlistable.path).expect_err("the frames' listing fails");
+    for settings in [SETTINGS, with_days(1)] {
+        cleaner()
+            .list_store(&unlistable.path, settings)
+            .expect_err("the walk fails");
+    }
 }
 
 #[test]
@@ -508,8 +568,9 @@ fn diag_evict_each_condition_that_does_not_hold_keeps_its_object_and_lock() {
     assert_removed(&running, "its run ended");
     fake.changes = FrameChanges::default();
 
-    // The age shortened to one day at a pass start makes the young object due then: it is two
-    // hours old at most, so it stays; at one day old it goes.
+    // The age shortened to one day at a pass start does not make the young object due then: it is
+    // examined again when it is one day old by its ingestion time (under two hours old now, it is
+    // not asked about and stays); at one day old it is examined and goes.
     fake.asked_diagnostics.clear();
     let fifth = fourth + SWEEP_INTERVAL_MS;
     pass(
@@ -605,12 +666,14 @@ fn diag_evict_frames_go_first_and_share_each_rounds_sixteen_objects() {
     // The next pass, over twenty due frames: its first round acts on sixteen frames and on no
     // object; its second on the four frames left and twelve objects, and the pass completes.
     let next = NOW + SWEEP_INTERVAL_MS;
-    retention
-        .begin_pass(&mut fake, root.live(), Vec::new(), clock(next, 0), settings)
-        .expect("a pass begins");
-    retention
-        .begin_diagnostics(&root.path, clock(next, 0), settings)
-        .expect("the diagnostic work begins");
+    start(
+        &mut retention,
+        &root,
+        &mut fake,
+        root.live(),
+        next,
+        settings,
+    );
     let first = retention
         .round(
             &mut fake,
@@ -747,4 +810,455 @@ fn diag_evict_a_failed_removal_keeps_the_object_and_its_lock_and_warns_once() {
     assert!(fake.asked_diagnostics.is_empty());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(stuck.path.is_dir() && stuck.lock.is_file());
+    // Nor when the key is cleared at a pass start and set again at the next: warned once per
+    // process.
+    let cleared = next + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        cleared,
+        SETTINGS,
+        &mut warnings,
+    );
+    let again = cleared + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        again,
+        settings,
+        &mut warnings,
+    );
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        again,
+        settings,
+        &mut warnings,
+    );
+    assert!(fake.asked_diagnostics.is_empty(), "not asked about again");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(stuck.path.is_dir() && stuck.lock.is_file());
+}
+
+#[test]
+fn diag_evict_a_failed_statement_d_asks_about_its_objects_again_at_the_next_pass_start() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    let ended = object(&root, &mut fake);
+    let settings = with_days(1);
+    let mut retention = cleaner();
+    let mut warnings = Vec::new();
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        NOW,
+        settings,
+        &mut warnings,
+    );
+    // The examination's statement D fails: the round's error, not fatal; nothing is left to do
+    // until the next pass start.
+    fake.diagnostic_failures.push_back(DiagnosticFailure::Error);
+    let error = quiet_round(&mut retention, &root, &mut fake, NOW, settings)
+        .expect_err("a failed statement is the round's error");
+    assert!(!error.is_fatal(), "{error:?}");
+    assert!(!retention.diagnostics.has_work());
+    assert_kept(&ended, "after the failed examination");
+
+    // The next pass start asks about it again and the examination queues it; the re-check of the
+    // round that would remove it fails, and the pass start after asks about it once more.
+    let next = NOW + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        next,
+        settings,
+        &mut warnings,
+    );
+    quiet_round(&mut retention, &root, &mut fake, next, settings).expect("the examination");
+    assert_eq!(retention.diagnostics.queue.len(), 1);
+    fake.diagnostic_failures.push_back(DiagnosticFailure::Error);
+    quiet_round(&mut retention, &root, &mut fake, next, settings)
+        .expect_err("a failed re-check is the round's error");
+    assert!(!retention.diagnostics.has_work());
+    assert_kept(&ended, "after the failed re-check");
+    let last = next + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        last,
+        settings,
+        &mut warnings,
+    );
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        last,
+        settings,
+        &mut warnings,
+    );
+    assert_removed(&ended, "asked about again at the next pass start");
+    assert_eq!(
+        fake.asked_diagnostics,
+        vec![
+            (NOW, vec![ended.id]),
+            (next, vec![ended.id]),
+            (next, vec![ended.id]),
+            (last, vec![ended.id]),
+            (last, vec![ended.id]),
+        ]
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn diag_evict_a_statement_d_that_fails_or_does_not_answer_in_a_pass_leaves_the_frames_pass_whole() {
+    for failure in [
+        DiagnosticFailure::Error,
+        DiagnosticFailure::Incomplete,
+        DiagnosticFailure::Stopped,
+    ] {
+        let mut root = Root::new();
+        let frames = (0..4)
+            .map(|_| root.frame(FrameRetentionClass::Duplicate, Some(T0), None, true))
+            .collect::<Vec<_>>();
+        let mut fake = root.answers();
+        let queued = object(&root, &mut fake);
+        let settings = with_days(1);
+        let mut retention = cleaner();
+        let mut warnings = Vec::new();
+        // A pass over no frame lists the object; a round between passes queues it.
+        pass(
+            &mut retention,
+            &root,
+            &mut fake,
+            BTreeSet::new(),
+            NOW,
+            settings,
+            &mut warnings,
+        );
+        quiet_round(&mut retention, &root, &mut fake, NOW, settings).expect("the examination");
+        assert_eq!(retention.diagnostics.queue.len(), 1);
+
+        // The next pass over four due frames: its round removes them, then re-checks the object
+        // in the room they leave, and statement D does not answer.
+        fake.diagnostic_failures.push_back(failure);
+        let next = NOW + SWEEP_INTERVAL_MS;
+        start(
+            &mut retention,
+            &root,
+            &mut fake,
+            root.live(),
+            next,
+            settings,
+        );
+        let ended = retention
+            .round(
+                &mut fake,
+                &root.path,
+                clock(next, 0),
+                settings,
+                &|| false,
+                &mut |warning| panic!("no warning: {warning:?}"),
+            )
+            .expect("the objects' statement never fails the frames' round");
+        let Some(PassEnd::Completed(report)) = ended else {
+            panic!("{failure:?}: the frames' pass completes and prints its line");
+        };
+        assert_eq!(
+            (report.frames, report.deleted, report.diagnostic_removed),
+            (4, 4, 0),
+            "{failure:?}"
+        );
+        for index in &frames {
+            assert!(!root.object(*index).exists(), "{failure:?}: frame {index}");
+        }
+        assert_eq!(
+            fake.asked_diagnostics.last(),
+            Some(&(next, vec![queued.id])),
+            "{failure:?}: re-checked at the round's clock"
+        );
+        assert_kept(&queued, "statement D did not answer for it");
+        // A failed statement is held for the round to report as its error, not fatal; the others
+        // are no error. A stopped statement puts the object back; a failed one or an index that
+        // does not cover the ledger drops the work until the next pass start.
+        assert_eq!(
+            retention
+                .take_diagnostic_failure()
+                .map(|error| error.is_fatal()),
+            (failure == DiagnosticFailure::Error).then_some(false),
+            "{failure:?}"
+        );
+        assert_eq!(
+            retention.diagnostics.has_work(),
+            failure == DiagnosticFailure::Stopped,
+            "{failure:?}"
+        );
+        between(
+            &mut retention,
+            &root,
+            &mut fake,
+            next,
+            settings,
+            &mut warnings,
+        );
+        let last = next + SWEEP_INTERVAL_MS;
+        pass(
+            &mut retention,
+            &root,
+            &mut fake,
+            BTreeSet::new(),
+            last,
+            settings,
+            &mut warnings,
+        );
+        between(
+            &mut retention,
+            &root,
+            &mut fake,
+            last,
+            settings,
+            &mut warnings,
+        );
+        assert_removed(&queued, "by a later round");
+        assert!(warnings.is_empty(), "{failure:?}: {warnings:?}");
+    }
+}
+
+#[test]
+fn diag_evict_a_longer_age_whose_pass_start_failed_to_list_never_removes_by_the_shorter_one() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    // Ingested two days before `NOW`.
+    let queued = object(&root, &mut fake);
+    let mut retention = cleaner();
+    let mut warnings = Vec::new();
+    // At one day the object is due: examined and queued to be removed.
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        NOW,
+        with_days(1),
+        &mut warnings,
+    );
+    quiet_round(&mut retention, &root, &mut fake, NOW, with_days(1)).expect("the examination");
+    assert_eq!(retention.diagnostics.queue.len(), 1);
+
+    // The next pass start takes three days, and its walk of the store fails (a file where
+    // `artifacts` stands).
+    let unlistable = Root::new();
+    std::fs::write(unlistable.path.join("artifacts"), b"not a folder").expect("a file");
+    let next = NOW + SWEEP_INTERVAL_MS;
+    retention
+        .list_store(&unlistable.path, with_days(3))
+        .expect_err("the walk fails");
+    // A round that re-checks the queued object still does so at three days: it stays.
+    quiet_round(&mut retention, &root, &mut fake, next, with_days(3)).expect("the re-check");
+    assert_eq!(
+        fake.asked_diagnostics.last(),
+        Some(&(next, vec![queued.id]))
+    );
+    assert_kept(&queued, "two days old at an age of three days");
+    assert!(!retention.diagnostics.has_work());
+
+    // Three days after its ingestion time it goes.
+    let aged = T0 + 3 * DAY_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        aged,
+        with_days(3),
+        &mut warnings,
+    );
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        aged,
+        with_days(3),
+        &mut warnings,
+    );
+    assert_removed(&queued, "at three days");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn diag_evict_an_object_its_removals_recheck_finds_kept_for_good_stays_and_is_not_asked_again() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    let referenced = object(&root, &mut fake);
+    let lab = object(&root, &mut fake);
+    let settings = with_days(1);
+    let mut retention = cleaner();
+    let mut warnings = Vec::new();
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        NOW,
+        settings,
+        &mut warnings,
+    );
+    quiet_round(&mut retention, &root, &mut fake, NOW, settings).expect("the examination");
+    assert_eq!(
+        retention.diagnostics.queue.len(),
+        2,
+        "both answered `remove` at the examination"
+    );
+    // Before the round that removes them, a fact publishes one as its content and a Lab use
+    // reaches the other's run.
+    fake.diagnostics
+        .get_mut(&referenced.id)
+        .expect("the referenced object")
+        .referenced = true;
+    fake.diagnostics
+        .get_mut(&lab.id)
+        .expect("the Lab object")
+        .lab = true;
+    let removal = NOW + 1_000;
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        removal,
+        settings,
+        &mut warnings,
+    );
+    let mut rechecked = fake.asked_diagnostics.last().expect("the re-check").clone();
+    rechecked.1.sort();
+    let mut both = vec![referenced.id, lab.id];
+    both.sort();
+    assert_eq!(
+        rechecked,
+        (removal, both),
+        "re-checked at the round's clock"
+    );
+    assert_kept(&referenced, "an index row names it at the re-check");
+    assert_kept(&lab, "its run is in a Lab scope at the re-check");
+    // Kept for good: no later pass start asks about them.
+    fake.asked_diagnostics.clear();
+    let next = NOW + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        next,
+        settings,
+        &mut warnings,
+    );
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        next,
+        settings,
+        &mut warnings,
+    );
+    assert!(fake.asked_diagnostics.is_empty());
+    assert_kept(&referenced, "named by an index row");
+    assert_kept(&lab, "of a Lab run");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn diag_evict_maintain_keeps_the_pass_query_while_objects_wait_and_drops_it_after() {
+    let temp = tempfile::tempdir().expect("state root");
+    let ledger = formal_writer(temp.path());
+    let fingerprinter =
+        Sha256SecretFingerprinter::new(b"gate-diag-evict-fixture").expect("fingerprinter");
+    let ids = IdentifierIssuer::new().expect("issuer");
+    let owner = *ids.mint_owner_epoch().expect("owner").transport();
+    let fixture = Fixture {
+        ledger: &ledger,
+        fingerprinter: &fingerprinter,
+        ids: &ids,
+        owner,
+        instance: ids.mint_instance_id().expect("instance"),
+    };
+    let artifacts = artifact_store(temp.path(), &ids, owner);
+    fixture.record_owner();
+    // A JSON object of the live store that this ledger has no record of.
+    let stranger = *ids.mint_artifact_id().expect("artifact").transport();
+    let path = artifacts.root().join("artifacts").join("ab").join(format!(
+        "{}.json",
+        crate::failure_identity::identifier_text(&stranger)
+    ));
+    std::fs::create_dir_all(path.parent().expect("shard")).expect("shard folder");
+    std::fs::write(&path, b"{}").expect("a JSON object");
+    // One call of the performance loop, a minute apart on the monotonic clock.
+    let round = |retention: &mut FrameRetention, call: u64, settings: CleanerSettings| {
+        retention
+            .maintain(
+                &ledger,
+                artifacts.root(),
+                round_clock(call),
+                settings,
+                Arc::new(|| false),
+                &|| false,
+                &mut |warning| panic!("no warning: {warning:?}"),
+            )
+            .expect("every round returns Ok")
+    };
+
+    // The first call starts a pass, which lists the object and, with no frame, completes: the
+    // pass's query stays for the objects' work between passes.
+    let settings = with_days(1);
+    let mut retention = cleaner();
+    let first = round(&mut retention, 0, settings);
+    assert!(matches!(first, Some(PassEnd::Completed(_))), "{first:?}");
+    assert!(retention.pass.is_none());
+    assert!(retention.query.is_some(), "kept while objects wait");
+    assert_eq!(
+        retention
+            .diagnostics
+            .examine
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![stranger]
+    );
+    // A minute later, between passes, statement D on that query gives the object no row: nothing
+    // is left to do, and the query goes.
+    assert_eq!(round(&mut retention, 1, settings), None);
+    assert!(retention.query.is_none(), "no query is held without work");
+    assert!(retention.diagnostics.unanswered.contains_key(&stranger));
+    assert!(path.is_file(), "an object this ledger does not know stays");
+    // The key cleared at the next pass start drops the work and its memory; the pass keeps its
+    // query only while it runs.
+    for call in 11..20 {
+        round(&mut retention, call, SETTINGS);
+        if retention.pass.is_none() {
+            break;
+        }
+    }
+    assert!(retention.pass.is_none(), "the pass completes");
+    assert!(retention.query.is_none());
+    assert!(retention.diagnostics.max_age_ms.is_none());
+    assert!(retention.diagnostics.unanswered.is_empty());
+    // Without the key a completed pass keeps no query, and lists no JSON object.
+    let mut plain = cleaner();
+    round(&mut plain, 0, SETTINGS);
+    assert!(plain.pass.is_none() && plain.query.is_none());
+    assert!(plain.diagnostics.examine.is_empty());
+    assert!(path.is_file());
+    ledger
+        .check_writer_health()
+        .expect("the writer stays healthy");
 }

@@ -1190,13 +1190,16 @@ writer keeps no frame facts and answers no frame view.
   deletion only, removes it and its lock, then removes its leaf and its date folder when
   they are empty, never recursively: a folder that is not empty, or is held, stays.
 - **Diagnostic JSON objects of ended runs** (`actingd-config` revision 50). The top-level key
-  `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable, taken at each pass start)
-  has **no default anywhere**: while neither the configuration file names it nor an
-  instruction sets it, the cleaner lists no JSON object, runs no statement about one and
-  removes none, as before. Set, each pass start (once W answered) also lists the live store's
-  JSON objects (`artifacts\<shard>\artifact_<hex>.json`, no content read), and statement D
-  (`frame_query/diagnostics.sql`, pinned and held to the plan rule and its golden text as W,
-  L and K are) answers, per chunk, whether each may go. It answers `remove` only for an object
+  `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable) has **no default
+  anywhere**: while neither the configuration file names it nor an instruction sets it, the
+  cleaner lists no JSON object, runs no statement about one and removes none, as before. Each
+  pass start takes the key before it lists anything, so a listing that fails leaves no earlier
+  age in effect. Set, the pass start's one walk of the live store lists its JSON objects
+  (`artifacts\<shard>\artifact_<hex>.json`, no content read) with its frames, whose listing
+  stays as it is without the key; once W answered, the objects due join the objects to
+  examine, and statement D (`frame_query/diagnostics.sql`, pinned and held to the plan rule
+  and its golden text as W, L and K are) answers, per chunk, whether each may go. It answers
+  `remove` only for an object
   that is a `diagnostic.json` with its own `artifact.verified` row and a run link, whose run
   has ended (a terminal: any for a debug package's run, else a semantic one; or a
   `runtime.started` or `runtime.takeover` after the run's first record, by L's `rw`/`ry`
@@ -1204,19 +1207,39 @@ writer keeps no frame facts and answers no frame view.
   no `published_artifact` or `summary_pin` index row names, and whose ingestion time is at
   least the key's days old; otherwise `keep_lab`, `keep_referenced`, `keep` (younger) or
   `running`, and no row for every other object (a manifest, a report, a diagnostic without a
-  run, an object this ledger does not know), which is never touched. Statement D examines
-  only between passes, at the pass start's time; an object it answers `remove` is removed
-  between passes and, during a pass, in the room a round's frames leave of its 16 objects and
-  1 s (frames first; a backlog never holds a pass open). Each is re-checked by D at the round's
-  time, its own `artifact.verified` record is read and authenticated, and it is removed at its
-  object key only, with its use lock, by the file handling below: a file that cannot be
-  removed keeps its lock. The schedule is this process's memory: a `keep` object is examined
-  again at its age (the age at that pass start), a `running` one when C names its run, a start
-  or a takeover, an object with no row once more at a pass start at least 10 minutes later,
-  and a `keep_lab` or `keep_referenced` object, a removed or absent one and one whose removal
-  failed never again by this process. Its counts go on the pass lines (below). A read of an
-  object removed so reports it missing (`material_read_missing`), as for a frame deleted by
-  hand ([material-read.md](material-read.md)).
+  run, an object this ledger does not know), which is never touched. Unlike L, D does not
+  look for an `artifact.eviction_intent`: a retention fact's identity names a capture frame
+  only (its kind and frame are checked when it is written), so no intent names a JSON
+  object. An object D answers `remove` is re-checked by D at the round's time, its own
+  `artifact.verified` record is read and authenticated, and it is removed at its object key
+  only, with its use lock, by the file handling below: a file that cannot be removed keeps
+  its lock.
+  - **When.** D examines only between passes, at the pass start's time: each round of the
+    performance-monitor loop (every 2 s) between two passes is the objects' own round, which
+    either removes at most 16 queued objects within 1 s (each re-checked first) or runs D once
+    over the next chunk of at most `ledger_observer.frame_query_chunk_frames` (256) objects to
+    examine, paced by its steps as the pass's statements are. A pass that fills its interval
+    (the next pass starts as it completes) leaves no such round, and D examines nothing until
+    a gap between two passes comes. Queued objects are also removed during a pass, in the room
+    a round's frames leave of its 16 objects and 1 s (frames first; a backlog never holds a
+    pass open).
+  - **The schedule** is this process's memory: a `keep` object is examined again at its age
+    (the age at that pass start); a `running` one at every pass start until a pass of this
+    process completed, then when C names its run, a start or a takeover; an object with no row
+    once more at a pass start at least 10 minutes later; a busy one, and one the re-check no
+    longer answers or whose record is not found, at the next pass start; a `keep_lab` or
+    `keep_referenced` object, a removed or absent one, and one whose removal failed (the key
+    cleared and set again included) never again by this process.
+  - **Failures.** A failed statement D or record read that is not fatal is the round's error,
+    as the frames' are (`query_frame_retention`), and drops the objects' work until the next
+    pass start lists again; a D that is not answered because the frame index does not cover the
+    ledger drops it too, and a stopped D puts its objects back. None of them ends or voids the
+    frames' pass, which goes on, completes and prints its line; a fatal error stops the Runtime
+    as the frames' does.
+  - Its counts go on the pass lines (below). A read of an object removed so reports it missing
+    (`material_read_missing`), as for a frame deleted by hand
+    ([material-read.md](material-read.md)), and the forensic export lists one removed while it
+    runs under `material_missing`.
 - **File handling.** The cleaner first stats the path; an absent frame costs no action
   and takes no lock. It then takes the frame's use lock
   (`artifact-use-locks\<name>.lock`) try-only and opens the file for deletion only,
@@ -1274,9 +1297,11 @@ writer keeps no frame facts and answers no frame view.
   waiting=<n> open_runs=<n> oldest_open_run=<run id or none> oldest_open_age_ms=<ms>
   live_unknown=<n> kept_examined=<n> removed_confirmed=<n> removed_expired=<n>
   kept_unknown=<n> query_steps=<n> diagnostic_examined=<n> diagnostic_removed=<n>
-  diagnostic_removed_bytes=<b>`; the last three count the diagnostic JSON objects statement
-  D examined and those removed, with their bytes, since the last completed pass (all 0 while
-  the key is not set), and the frames' counts leave them out. A failed removal of one is the
+  diagnostic_removed_bytes=<b>`; the last three count, since the last completed pass (all 0
+  while the key is not set), the JSON objects statement D examined between passes (every
+  listed JSON object it was asked about, a manifest, a report or one it gave no row as much as
+  a diagnostic; a removal's re-check is not counted) and the diagnostic JSON objects removed,
+  with their bytes; the frames' counts leave them out. A failed removal of one is the
   frames' Warning `frame_retention_remove_failed` (`artifact_id`, `io_kind`, `os_error`), and
   a lock left after it `frame_retention_lock_remove_failed`, each once per object per
   process; no code is new. `frames` counts the frames the pass queued, live and

@@ -11,12 +11,20 @@
 // age (`keep`, one millisecond short of it; a longer age keeps the old one too); a diagnostic
 // without a run, a capture frame and an artifact this ledger does not know give no row. The
 // cleaner's authenticated read of a diagnostic's own `artifact.verified` record names its
-// reference, and names nothing for a capture frame.
+// reference, and names nothing for a capture frame. A run's end by its terminals is statement
+// L's: a debug package's run by any terminal, any other run only by a semantic one (or by a
+// start after its first record); a Lab use in the run's request scope alone keeps its object as
+// one in its correlation does; and a capture summary pins capture frames only, so no `summary_pin`
+// row names a diagnostic.
 
 use super::gate_ln7::{Corpus, DAY_MS, Frame, RunLinks, at};
 use super::missing_material::{formal_root, material_store};
 use crate::global::{DiagnosticQueryAction, FrameQueryOutcome, GlobalLedger};
-use actingcommand_contract::{ArtifactId, EventLinksDraft, IdentifierIssuer};
+use actingcommand_contract::{
+    ArtifactId, AuditInput, CapturePinnedEvidence, EffectDisposition, EventAction, EventActor,
+    EventLinksDraft, EventOrigin, EventSeverity, EventSource, IdentifierIssuer, IssuedRequestId,
+    OriginModule, PinnedFrameReason, TaskPayloadDraft,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -174,5 +182,135 @@ fn diag_evict_statement_d_removes_only_a_diagnostic_of_an_ended_run_at_its_age()
     );
     assert_eq!(query.diagnostic(unknown).expect("no record"), None);
     drop(query);
+    ledger.close().expect("close the writer");
+}
+
+/// The Runtime's origin of a task record.
+fn runtime() -> EventOrigin {
+    EventOrigin::new(
+        EventSource::Runtime,
+        OriginModule::Runtime,
+        EventActor::Runtime,
+    )
+}
+
+/// A run of the corpus's instance in `request`, its `task.requested` and `task.started` of
+/// `action` at `at`, as the Runtime records a debug package's run.
+fn requested_run(
+    corpus: &Corpus<'_>,
+    request: IssuedRequestId,
+    action: EventAction,
+    at: u64,
+) -> RunLinks {
+    let id = corpus.ids.mint_run_id().expect("run");
+    let correlation = corpus.correlation();
+    let links = corpus
+        .scoped_in(request, correlation)
+        .with_task_id(corpus.ids.mint_task_id().expect("task"))
+        .with_run_id(id);
+    for payload in [
+        TaskPayloadDraft::requested(action, AuditInput::new()),
+        TaskPayloadDraft::started(action, AuditInput::new()),
+    ] {
+        corpus.append(
+            at,
+            EventSeverity::Info,
+            runtime(),
+            links.clone(),
+            payload.into(),
+        );
+    }
+    RunLinks {
+        id,
+        links,
+        correlation,
+    }
+}
+
+/// A terminal of `run` that is not semantic: a `task.completed` of `action`, as the Runtime
+/// records the end of a Lab run of a debug package.
+fn completed(corpus: &Corpus<'_>, run: &RunLinks, action: EventAction, at: u64) {
+    corpus.append(
+        at,
+        EventSeverity::Info,
+        runtime(),
+        run.links.clone(),
+        TaskPayloadDraft::completed(action, EffectDisposition::Performed, AuditInput::new()).into(),
+    );
+}
+
+#[test]
+fn diag_evict_statement_d_ends_runs_by_statement_ls_terminals_and_keeps_a_lab_request_scope() {
+    let root = tempfile::tempdir().expect("root");
+    let (_database, ledger) = formal_root(root.path());
+    let artifacts = material_store(root.path());
+    let corpus = Corpus::new(&ledger, &artifacts);
+    corpus.start(at(0));
+    corpus.owner_recorded(at(1));
+    let run_diagnostic = |run: &RunLinks, seconds: u64| -> Frame {
+        corpus.diagnostic(
+            run.links.clone(),
+            run.correlation,
+            Some(run.id),
+            at(seconds),
+        )
+    };
+
+    // A debug package's run whose only terminal is not semantic has ended. (The Runtime's debug
+    // package runs are asked for by the Lab, so their objects are `keep_lab`; this run has no Lab
+    // record, to judge its end alone.)
+    let debug_run = requested_run(
+        &corpus,
+        corpus.request(),
+        EventAction::RuntimeDebugPackage,
+        at(10),
+    );
+    let debug = run_diagnostic(&debug_run, 11);
+    completed(&corpus, &debug_run, EventAction::RuntimeDebugLabRun, at(12));
+    // Any other run with only such a terminal has not.
+    let task_run = corpus.run(at(20));
+    let task = run_diagnostic(&task_run, 21);
+    completed(&corpus, &task_run, EventAction::RuntimeTaskRun, at(22));
+    // An ended run with a Lab use in its request scope alone (another correlation).
+    let request = corpus.request();
+    let lab_run = requested_run(&corpus, request, EventAction::RuntimeTaskRun, at(30));
+    corpus.lab_anchor(
+        EventLinksDraft::default()
+            .with_request_id(request)
+            .with_correlation_id(corpus.correlation()),
+        at(30),
+    );
+    let lab = run_diagnostic(&lab_run, 31);
+    let lab_frame = corpus.run_frame(&lab_run, at(31));
+    corpus.close(&lab_run.links, &[&lab_frame], at(32));
+
+    use DiagnosticQueryAction::{KeepLab, Remove, Running};
+    let objects = [debug.id(), task.id(), lab.id()];
+    let old = at(40) + AGE_MS;
+    assert_eq!(
+        actions(&ledger, &objects, old, AGE_MS),
+        BTreeMap::from([
+            (debug.id(), Remove),
+            (task.id(), Running),
+            (lab.id(), KeepLab),
+        ])
+    );
+    // A start ends the owner epoch, and with it the run without a semantic terminal.
+    corpus.start(at(50));
+    assert_eq!(
+        actions(&ledger, &[task.id()], old, AGE_MS),
+        BTreeMap::from([(task.id(), Remove)])
+    );
+
+    // A capture summary pins capture frames only: no `summary_pin` row can name a diagnostic.
+    assert!(
+        CapturePinnedEvidence::new(
+            Some(0),
+            PinnedFrameReason::PreInput,
+            Some(debug.reference.clone())
+        )
+        .is_err(),
+        "a summary pin of a diagnostic is refused"
+    );
     ledger.close().expect("close the writer");
 }

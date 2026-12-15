@@ -2039,16 +2039,11 @@ fn render_export(
         serde_json::to_string(&eviction_proofs(&events)).map_err(serialization_error)?
     )
     .expect("write String");
-    // Workflow #375 R5b: artifacts whose file does not exist; the export still completes.
-    if !material_missing.is_empty() {
-        writeln!(
-            report,
-            "material_missing: {}",
-            serde_json::to_string(material_missing).map_err(serialization_error)?
-        )
-        .expect("write String");
-    }
-    writeln!(report, "effective_configuration:").expect("write String");
+    // The effective configurations are read before the missing artifacts are written: a store
+    // diagnostic whose object left the store since the open verified it (the frame cleaner
+    // removes the diagnostic JSON objects of ended runs) is missing too, not a failure.
+    let mut missing = material_missing.to_vec();
+    let mut configurations = String::new();
     for event in &events {
         if event.event_type() != EventType::ArtifactVerified {
             continue;
@@ -2058,13 +2053,20 @@ fn render_export(
                 && artifact.producer() == ArtifactProducer::ArtifactStore
         }) {
             let reference = artifact.project(true);
-            if material_missing
+            if missing
                 .iter()
-                .any(|missing| missing.artifact_id == reference.artifact_id)
-                || task_records::is_task_stream(root, &reference)?
+                .any(|known| known.artifact_id == reference.artifact_id)
             {
                 continue;
             }
+            let bytes = match read_stored_diagnostic(root, &reference)? {
+                StoredDiagnostic::TaskStream => continue,
+                StoredDiagnostic::Missing => {
+                    missing.push(reference);
+                    continue;
+                }
+                StoredDiagnostic::Bytes(bytes) => bytes,
+            };
             let invalid = |code| {
                 ForensicError::new(
                     code,
@@ -2072,13 +2074,6 @@ fn render_export(
                     "configuration could not be projected; raw content withheld",
                 )
             };
-            if reference.redaction_state == ArtifactRedactionState::Pending {
-                return Err(invalid(ForensicsCode::ArtifactRedactionPending.code()));
-            }
-            check_diagnostic_artifact_size(root, &reference, MAX_EFFECTIVE_CONFIGURATION_BYTES)
-                .map_err(map_artifact_store_error)?;
-            let bytes =
-                read_projected_verified(root, &reference).map_err(map_artifact_store_error)?;
             let value: serde_json::Value = serde_json::from_slice(&bytes)
                 .map_err(|_| invalid(ForensicsCode::DiagnosticJsonInvalid.code()))?;
             let Some(schema) = value
@@ -2198,11 +2193,81 @@ fn render_export(
                 }
             }
             let line = serde_json::to_string(&json!({"source_sequence":event.sequence(),"artifact":reference,"configuration":record})).map_err(serialization_error)?;
-            writeln!(report, "- {line}").expect("write String");
+            writeln!(configurations, "- {line}").expect("write String");
         }
     }
+    // Workflow #375 R5b: artifacts whose file does not exist; the export still completes.
+    if !missing.is_empty() {
+        writeln!(
+            report,
+            "material_missing: {}",
+            serde_json::to_string(&missing).map_err(serialization_error)?
+        )
+        .expect("write String");
+    }
+    writeln!(report, "effective_configuration:").expect("write String");
+    report.push_str(&configurations);
     Ok(report)
 }
+
+/// What the export reads of a store diagnostic for its effective configuration.
+#[derive(Debug, PartialEq, Eq)]
+enum StoredDiagnostic {
+    /// A task diagnostic stream, which holds no configuration.
+    TaskStream,
+    /// Its object left the store after the open verified it: listed as missing.
+    Missing,
+    /// Its verified bytes.
+    Bytes(Vec<u8>),
+}
+
+/// The export's read of the store diagnostic `reference`, which the open verified: whether it is
+/// a task stream, then its redaction, its size and its verified bytes, in that order. When a step
+/// fails because the object is no longer in the store (the frame cleaner removes the diagnostic
+/// JSON objects of ended runs at any time), the diagnostic is missing, as the open would have
+/// listed it; a redaction still pending, and any other failure, fail the export as before.
+fn read_stored_diagnostic(
+    root: &Path,
+    reference: &ProjectedArtifactReference,
+) -> ForensicResult<StoredDiagnostic> {
+    let task_stream = match task_records::is_task_stream(root, reference) {
+        Ok(task_stream) => task_stream,
+        Err(_) if object_gone(root, reference) => return Ok(StoredDiagnostic::Missing),
+        Err(error) => return Err(error),
+    };
+    if task_stream {
+        return Ok(StoredDiagnostic::TaskStream);
+    }
+    if reference.redaction_state == ArtifactRedactionState::Pending {
+        return Err(ForensicError::new(
+            ForensicsCode::ArtifactRedactionPending.code(),
+            ForensicsLocation::ProjectEffectiveConfiguration.location(),
+            "configuration could not be projected; raw content withheld",
+        ));
+    }
+    match check_diagnostic_artifact_size(root, reference, MAX_EFFECTIVE_CONFIGURATION_BYTES)
+        .and_then(|()| read_projected_verified(root, reference))
+    {
+        Ok(bytes) => Ok(StoredDiagnostic::Bytes(bytes)),
+        Err(error) if error.is_material_missing() || object_gone(root, reference) => {
+            Ok(StoredDiagnostic::Missing)
+        }
+        Err(error) => Err(map_artifact_store_error(error)),
+    }
+}
+
+/// Whether the object of `reference` is no longer in the store: an open finds nothing at its
+/// object key (nor, for a frame, in `kept\`).
+fn object_gone(root: &Path, reference: &ProjectedArtifactReference) -> bool {
+    matches!(
+        open_projected_stream(root, reference),
+        Err(error) if error.is_material_missing()
+    )
+}
+
+#[cfg(test)]
+#[path = "export/tests.rs"]
+mod export_tests;
 
 fn map_ledger_error(error: GlobalLedgerError) -> ForensicError {
     let mut mapped = ForensicError::relayed(error.code(), error.operation(), error.to_string());

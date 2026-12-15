@@ -3,7 +3,7 @@
 use crate::codes::HostLocation;
 use actingcommand_artifact_store::{
     ArtifactStore, ArtifactStoreError, ArtifactStoreResult, FrameFileOutcome, KEPT_DIRECTORY,
-    KeptLeafListing, KeptMoves, StoreLocation, list_kept_folders, list_live_json_objects,
+    KeptLeafListing, KeptMoves, StoreLocation, list_kept_folders, list_live_objects,
     move_frame_file, remove_diagnostic_file, remove_frame_file, remove_kept_frame_file,
     try_artifact_delete_guard,
 };
@@ -182,6 +182,11 @@ impl super::HostShared {
                 }
                 None => {}
             }
+            // A failure of the diagnostic JSON objects' work in this round's pass: the frames'
+            // pass went on (and printed its line); the failure is the round's error all the same.
+            if let Some(error) = retention.take_diagnostic_failure() {
+                return Err(error);
+            }
             Ok(true)
         })();
         match result {
@@ -347,6 +352,14 @@ pub(super) struct CleanerClock {
     pub(super) monotonic_ms: u64,
 }
 
+/// A pass start's one walk of the live store ([`FrameRetention::list_store`]): its frames, and its
+/// JSON objects while `frame_retention_diagnostic_max_age_days` is set (none otherwise).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LiveStore {
+    pub(super) frames: BTreeSet<ArtifactId>,
+    pub(super) json: BTreeSet<ArtifactId>,
+}
+
 /// #422 LN-7c Q: where a pass reads its answers (`final-query.md` §1.2): the ledger's frame query
 /// in the Runtime, a test's fake in the cleaner's tests.
 pub(super) trait FrameAnswers {
@@ -470,8 +483,8 @@ impl FrameAnswers for FrameQuery {
 /// run, lease or capture; a frame with no answer once more, then not until a restart.
 ///
 /// While `frame_retention_diagnostic_max_age_days` is set, it also removes the diagnostic JSON
-/// objects of ended runs with their use locks ([`Diagnostics`]): frames first, and a backlog of
-/// objects never holds a pass open.
+/// objects of ended runs with their use locks ([`Diagnostics`]): frames first, a backlog of
+/// objects never holds a pass open, and a failure of that work never ends or voids a pass.
 pub(super) struct FrameRetention {
     switches: FrameRetentionSwitches,
     moves: KeptMoves,
@@ -510,20 +523,26 @@ pub(super) struct FrameRetention {
     origin: Instant,
     /// The diagnostic JSON objects' work, kept across passes.
     diagnostics: Diagnostics,
+    /// A failure that is not fatal of that work during a pass's round: its work was dropped, the
+    /// frames' pass went on, and the round reports it as its error
+    /// ([`Self::take_diagnostic_failure`]).
+    diagnostic_failure: Option<RuntimeHostError>,
 }
 
 /// The frame cleaner's reclamation of the diagnostic JSON objects of ended runs
 /// (`contracts/ledger-store.md`, "Frame cleaner"). Each pass start takes
-/// `frame_retention_diagnostic_max_age_days`; while it is not set nothing here is listed, asked
-/// about or removed. Otherwise the pass start lists the live store's JSON objects and adds those
-/// due to the objects to examine. Statement D examines them only between passes, and the objects
-/// it answers `remove` are removed between passes and, during a pass, in the room a round's frames
-/// leave of its 16 objects and 1 s; each is re-checked by D at the round's clock first. So frames
-/// go first, and a backlog never holds a pass open. The work stays across passes; this process's
-/// memory alone, as the frames' schedule is.
+/// `frame_retention_diagnostic_max_age_days` before anything else; while it is not set nothing
+/// here is listed, asked about or removed. Otherwise the pass start's one walk of the live store
+/// lists its JSON objects with its frames, and once W answered those due join the objects to
+/// examine. Statement D examines them only between passes, and the objects it answers `remove` are
+/// removed between passes and, during a pass, in the room a round's frames leave of its 16 objects
+/// and 1 s; each is re-checked by D at the round's clock first. So frames go first, and a backlog
+/// never holds a pass open. A failed statement or read of this work (not fatal) drops the work
+/// until the next pass start lists again; it never ends or voids the frames' pass. The work stays
+/// across passes; this process's memory alone, as the frames' schedule is.
 #[derive(Debug, Default)]
 struct Diagnostics {
-    /// The age at the last pass start, in milliseconds; `None` while the key is not set.
+    /// The age taken at the last pass start, in milliseconds; `None` while the key is not set.
     max_age_ms: Option<u64>,
     /// The pass start's clock of the last listing: statement D examines at it.
     listed_unix_ms: u64,
@@ -531,7 +550,8 @@ struct Diagnostics {
     /// row names), or given no row at two pass starts at least `SWEEP_INTERVAL_MS` apart: never
     /// asked about again by this process.
     done: BTreeSet<ArtifactId>,
-    /// Objects whose removal failed: warned once and left until a restart.
+    /// Objects whose removal failed: warned once and left until a restart, the key cleared and set
+    /// again included.
     failed: BTreeSet<ArtifactId>,
     /// Objects D gave no row, with the pass start's time of the first such answer.
     unanswered: BTreeMap<ArtifactId, u64>,
@@ -565,14 +585,26 @@ impl Diagnostics {
     }
 
     /// The key is not set at a pass start: the work and the memory are dropped; the counts stay
-    /// for the pass's line.
+    /// for the pass's line, and the objects whose removal failed stay too (warned once per
+    /// process, so not tried again when the key is set again).
     fn stop(&mut self) {
         *self = Self {
+            failed: std::mem::take(&mut self.failed),
             examined: self.examined,
             removed: self.removed,
             removed_bytes: self.removed_bytes,
             ..Self::default()
         };
+    }
+
+    /// The key as a pass start takes it, before the pass lists anything or anything can fail:
+    /// not set, everything is dropped ([`Self::stop`]); set, its age is in effect from now on, so
+    /// a queued object is never removed by an earlier, shorter age.
+    fn take_age(&mut self, days: Option<u64>) {
+        match days {
+            None => self.stop(),
+            Some(days) => self.max_age_ms = Some(days.saturating_mul(DAY_MS)),
+        }
     }
 
     /// Drops the objects waiting to be examined or removed; the next pass start lists again.
@@ -586,7 +618,9 @@ impl Diagnostics {
     /// left the store are forgotten, and those due join the objects to examine: one new to this
     /// process or given no row once; one kept young whose age has come; one of a run that had not
     /// ended at every pass until a pass of this process completed (`changes_known`), then when
-    /// statement C names its run, a start or a takeover ([`Self::wake`]).
+    /// statement C names its run, a start or a takeover ([`Self::wake`]). An object a failed
+    /// statement took out of the work is in neither list: `pending` is made of the two lists
+    /// again, so it is due again here.
     fn begin(
         &mut self,
         listed: &BTreeSet<ArtifactId>,
@@ -602,7 +636,7 @@ impl Diagnostics {
         self.known.retain(|id, _| listed.contains(id));
         self.examine.retain(|id| listed.contains(id));
         self.queue.retain(|id| listed.contains(id));
-        self.pending.retain(|id| listed.contains(id));
+        self.pending = self.examine.iter().chain(&self.queue).copied().collect();
         for id in listed {
             if self.done.contains(id) || self.failed.contains(id) || self.pending.contains(id) {
                 continue;
@@ -990,6 +1024,15 @@ fn kept_artifact(object_file: &str) -> Option<ArtifactId> {
     serde_json::from_value(serde_json::Value::String(id.to_owned())).ok()
 }
 
+/// The artifact ids of the object file names of a listing; a name that is no artifact id is not
+/// an object of the store and is skipped (as `live_frame_ids` skips it).
+fn artifact_ids(names: BTreeSet<String>) -> BTreeSet<ArtifactId> {
+    names
+        .into_iter()
+        .filter_map(|id| serde_json::from_value(serde_json::Value::String(id)).ok())
+        .collect()
+}
+
 /// The milliseconds `steps` take at `steps_per_second` (§1.5).
 fn paced_ms(steps: u64, steps_per_second: u64) -> u64 {
     steps
@@ -1046,7 +1089,14 @@ impl FrameRetention {
             completed_passes: 0,
             origin: Instant::now(),
             diagnostics: Diagnostics::default(),
+            diagnostic_failure: None,
         }
+    }
+
+    /// The failure of the diagnostic JSON objects' work that a pass's round held for the round to
+    /// report, once.
+    pub(super) fn take_diagnostic_failure(&mut self) -> Option<RuntimeHostError> {
+        self.diagnostic_failure.take()
     }
 
     /// The process's monotonic milliseconds since the cleaner was made.
@@ -1055,13 +1105,14 @@ impl FrameRetention {
     }
 
     /// Called by the performance loop after its sampling locks are released. Starts a pass when
-    /// none runs and the last one started at least `SWEEP_INTERVAL_MS` ago: it lists the live
-    /// frame store (and hands the listing to the writer, which keeps the objects of those frames
-    /// only, §2) and `kept\`, opens the pass's frame query on its own connection, whose statements
-    /// `stop` interrupts, and asks statement W; once W answered, the diagnostic JSON objects' work
-    /// of the pass begins ([`Self::begin_diagnostics`]). Then it runs one round. Between passes a
-    /// round is the diagnostic JSON objects' ([`Self::diagnostic_round`]), on the last pass's query
-    /// while that work lasts.
+    /// none runs and the last one started at least `SWEEP_INTERVAL_MS` ago: it takes the
+    /// diagnostic JSON objects' key and walks the live store once ([`Self::list_store`]), hands
+    /// the frames' listing to the writer (which keeps the objects of those frames only, §2), lists
+    /// `kept\`, opens the pass's frame query on its own connection, whose statements `stop`
+    /// interrupts, and asks statement W; once W answered, the diagnostic JSON objects' work of the
+    /// pass begins ([`Self::begin_diagnostics`]). Then it runs one round. Between passes a round
+    /// is the diagnostic JSON objects' ([`Self::diagnostic_round`]), on the last pass's query while
+    /// that work lasts.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn maintain(
         &mut self,
@@ -1090,16 +1141,7 @@ impl FrameRetention {
             }
             self.last_pass_start_ms = Some(clock.monotonic_ms);
             self.query = None;
-            let live = actingcommand_ledger::live_frame_ids(root).map_err(|error| {
-                RuntimeHostError::relayed_request(
-                    actingcommand_ledger::LedgerCode::LedgerIo.as_str(),
-                    actingcommand_ledger::LedgerLocation::QueryFrameRetention
-                        .location()
-                        .as_str(),
-                    RuntimeErrorCode::RuntimeUnavailable,
-                )
-                .with_native_detail(error.to_string())
-            })?;
+            let LiveStore { frames: live, json } = self.list_store(root, settings)?;
             // #422 QR-1: the writer trims its objects to the listing in bounded chunks, so event
             // writes and reads never wait behind the whole trim.
             let live = Arc::new(live);
@@ -1112,7 +1154,7 @@ impl FrameRetention {
             match self.begin_pass(&mut query, live, kept, clock, settings)? {
                 PassStart::Started => {
                     self.query = Some(query);
-                    self.begin_diagnostics(root, clock, settings)?;
+                    self.begin_diagnostics(&json, clock, settings);
                 }
                 PassStart::Skipped => return Ok(Some(PassEnd::Skipped)),
                 PassStart::Stopped => return Ok(None),
@@ -1129,51 +1171,81 @@ impl FrameRetention {
         ended
     }
 
-    /// The diagnostic JSON objects' work of a pass that began at `clock` (statement W answered),
-    /// by `frame_retention_diagnostic_max_age_days` in `settings`: not set, the work and its memory
-    /// are dropped, and no JSON object is listed; set, the live store's JSON objects are listed and
-    /// those due join the objects to examine ([`Diagnostics::begin`]). A listing failure is the
-    /// round's error, as the frames' is; the frames' pass goes on.
-    pub(super) fn begin_diagnostics(
+    /// A pass start's listing of the live store under `root`, in one walk: first it takes
+    /// `frame_retention_diagnostic_max_age_days` from `settings` ([`Diagnostics::take_age`]), so
+    /// no failure below leaves an earlier age in effect; then it lists the frames, as
+    /// `live_frame_ids` lists them, and the JSON objects only while the key is set. A listing
+    /// failure (`ledger_io`) is the round's error, the same with or without the key.
+    pub(super) fn list_store(
         &mut self,
         root: &Path,
+        settings: CleanerSettings,
+    ) -> RuntimeHostResult<LiveStore> {
+        self.diagnostics.take_age(settings.diagnostic_max_age_days);
+        let json = settings.diagnostic_max_age_days.is_some();
+        let listing = list_live_objects(root, json).map_err(|error| {
+            RuntimeHostError::relayed_request(
+                actingcommand_ledger::LedgerCode::LedgerIo.as_str(),
+                actingcommand_ledger::LedgerLocation::QueryFrameRetention
+                    .location()
+                    .as_str(),
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+            .with_native_detail(error.to_string())
+        })?;
+        Ok(LiveStore {
+            frames: artifact_ids(listing.frames),
+            json: artifact_ids(listing.json),
+        })
+    }
+
+    /// The diagnostic JSON objects' work of a pass that began at `clock` (statement W answered),
+    /// over the JSON objects `listed` by its walk, by `frame_retention_diagnostic_max_age_days` in
+    /// `settings`: not set, the work and its memory are dropped (nothing was listed); set, those
+    /// due join the objects to examine ([`Diagnostics::begin`]).
+    pub(super) fn begin_diagnostics(
+        &mut self,
+        listed: &BTreeSet<ArtifactId>,
         clock: CleanerClock,
         settings: CleanerSettings,
-    ) -> RuntimeHostResult<()> {
+    ) {
         let Some(days) = settings.diagnostic_max_age_days else {
             self.diagnostics.stop();
-            return Ok(());
+            return;
         };
-        let listed = list_live_json_objects(root)
-            .map_err(|error| {
-                RuntimeHostError::relayed_request(
-                    actingcommand_ledger::LedgerCode::LedgerIo.as_str(),
-                    actingcommand_ledger::LedgerLocation::QueryFrameRetention
-                        .location()
-                        .as_str(),
-                    RuntimeErrorCode::RuntimeUnavailable,
-                )
-                .with_native_detail(error.to_string())
-            })?
-            .into_iter()
-            .filter_map(|id| serde_json::from_value(serde_json::Value::String(id)).ok())
-            .collect::<BTreeSet<ArtifactId>>();
         let changes_known = self.seen_through.is_some();
         self.diagnostics.begin(
-            &listed,
+            listed,
             clock.unix_ms,
             days.saturating_mul(DAY_MS),
             changes_known,
         );
-        Ok(())
     }
 
     /// Between passes, one round of the diagnostic JSON objects' work, as its pace allows: the
     /// removal of at most 16 queued objects within 1 s, each re-checked by statement D at the
     /// round's clock first; else statement D for the next chunk of the objects to examine, at the
     /// clock of the pass start that listed them. A statement that is not answered because the
-    /// frame index does not cover the ledger drops the work (the next pass start lists again).
+    /// frame index does not cover the ledger drops the work (the next pass start lists again); so
+    /// does a failed statement or read, which is the round's error.
     pub(super) fn diagnostic_round(
+        &mut self,
+        answers: &mut dyn FrameAnswers,
+        root: &Path,
+        clock: CleanerClock,
+        settings: CleanerSettings,
+        stopping: &dyn Fn() -> bool,
+        warn: &mut dyn FnMut(&FrameRetentionWarning) -> RuntimeHostResult<()>,
+    ) -> RuntimeHostResult<()> {
+        let worked = self.diagnostic_step(answers, root, clock, settings, stopping, warn);
+        if worked.is_err() {
+            self.diagnostics.drop_work();
+        }
+        worked
+    }
+
+    /// The work of [`Self::diagnostic_round`]; an error leaves objects it took out of the work.
+    fn diagnostic_step(
         &mut self,
         answers: &mut dyn FrameAnswers,
         root: &Path,
@@ -1706,7 +1778,7 @@ impl FrameRetention {
     /// at the pass start, so a run that began after W is more than its window after it. A frame
     /// that is absent costs a stat and no action. The room the frames leave of the 16 objects goes
     /// to queued diagnostic JSON objects (frames first), re-checked by statement D at the round's
-    /// clock and removed in the time the frames leave of the 1 s.
+    /// clock and removed in the time the frames leave of the 1 s ([`Self::act_diagnostics`]).
     #[allow(clippy::too_many_arguments)]
     fn act(
         &mut self,
@@ -1722,10 +1794,8 @@ impl FrameRetention {
             .queue
             .drain(..RETENTION_ROUND_OBJECTS.min(pass.queue.len()))
             .collect::<Vec<_>>();
-        // The diagnostic JSON objects in the room the frames leave; none while the key is not set.
-        let objects = self
-            .diagnostics
-            .take_queued(RETENTION_ROUND_OBJECTS.saturating_sub(taken.len()));
+        // The room the frames leave for the diagnostic JSON objects, taken once they are done.
+        let room = RETENTION_ROUND_OBJECTS.saturating_sub(taken.len());
         let live = taken
             .iter()
             .filter_map(|queued| match queued {
@@ -1749,14 +1819,8 @@ impl FrameRetention {
                     live_answers
                         .extend(value.into_iter().map(|answer| (answer.artifact_id, answer)));
                 }
-                FrameQueryOutcome::Incomplete => {
-                    self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Incomplete);
-                }
-                FrameQueryOutcome::Stopped => {
-                    self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Stopped);
-                }
+                FrameQueryOutcome::Incomplete => return Ok(Step::Incomplete),
+                FrameQueryOutcome::Stopped => return Ok(Step::Stopped),
             }
         }
         let mut kept_answers = BTreeMap::new();
@@ -1767,14 +1831,8 @@ impl FrameRetention {
                     kept_answers
                         .extend(value.into_iter().map(|answer| (answer.artifact_id, answer)));
                 }
-                FrameQueryOutcome::Incomplete => {
-                    self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Incomplete);
-                }
-                FrameQueryOutcome::Stopped => {
-                    self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Stopped);
-                }
+                FrameQueryOutcome::Incomplete => return Ok(Step::Incomplete),
+                FrameQueryOutcome::Stopped => return Ok(Step::Stopped),
             }
         }
         pass.paced(clock.monotonic_ms, steps, settings.steps_per_second);
@@ -1803,15 +1861,51 @@ impl FrameRetention {
         for queued in left.rev() {
             pass.queue.push_front(queued);
         }
-        // Then the diagnostic JSON objects, in the time the frames left, each re-checked by
-        // statement D at the round's clock; its steps join the round's pace.
-        let max_age_ms = self.diagnostics.max_age_ms;
-        let Some(max_age_ms) =
-            max_age_ms.filter(|_| !objects.is_empty() && !stopping() && started.elapsed() < budget)
-        else {
-            self.diagnostics.put_back(objects.into_iter());
-            return Ok(Step::Continue);
+        // Then the diagnostic JSON objects, in the room and the time the frames left. Their
+        // failure ends or voids nothing of the frames' pass: a fatal one stops the Runtime as the
+        // frames' does; any other drops their work until the next pass start lists again and is
+        // held for the round to report.
+        if let Err(error) =
+            self.act_diagnostics(pass, answers, root, room, started, settings, stopping, warn)
+        {
+            if error.is_fatal() {
+                return Err(error);
+            }
+            self.diagnostics.drop_work();
+            self.diagnostic_failure = Some(error);
+        }
+        Ok(Step::Continue)
+    }
+
+    /// At most `room` queued diagnostic JSON objects (none while the key is not set), while the
+    /// round's 1 s that began at `started` lasts: re-checked by statement D at the round's clock,
+    /// whose steps join the round's pace, then acted on by that answer ([`Self::act_diagnostic`]);
+    /// the objects the time did not reach go back to the front of the queue. A statement D that is
+    /// not answered because the frame index does not cover the ledger drops the work (the next
+    /// pass start lists again); a stopped one puts its objects back.
+    #[allow(clippy::too_many_arguments)]
+    fn act_diagnostics(
+        &mut self,
+        pass: &mut Pass,
+        answers: &mut dyn FrameAnswers,
+        root: &Path,
+        room: usize,
+        started: Instant,
+        settings: CleanerSettings,
+        stopping: &dyn Fn() -> bool,
+        warn: &mut dyn FnMut(&FrameRetentionWarning) -> RuntimeHostResult<()>,
+    ) -> RuntimeHostResult<()> {
+        let budget = Duration::from_millis(RETENTION_ROUND_START_BUDGET_MS);
+        let Some(max_age_ms) = self.diagnostics.max_age_ms else {
+            return Ok(());
         };
+        if room == 0 || stopping() || started.elapsed() >= budget {
+            return Ok(());
+        }
+        let objects = self.diagnostics.take_queued(room);
+        if objects.is_empty() {
+            return Ok(());
+        }
         let answered =
             match answers.answer_diagnostics(&objects, pass.settings.now_unix_ms, max_age_ms)? {
                 FrameQueryOutcome::Answered { value, steps } => {
@@ -1822,12 +1916,12 @@ impl FrameRetention {
                         .collect::<BTreeMap<_, _>>()
                 }
                 FrameQueryOutcome::Incomplete => {
-                    self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Incomplete);
+                    self.diagnostics.drop_work();
+                    return Ok(());
                 }
                 FrameQueryOutcome::Stopped => {
                     self.diagnostics.put_back(objects.into_iter());
-                    return Ok(Step::Stopped);
+                    return Ok(());
                 }
             };
         let mut left = objects.into_iter();
@@ -1838,7 +1932,7 @@ impl FrameRetention {
             }
         }
         self.diagnostics.put_back(left);
-        Ok(Step::Continue)
+        Ok(())
     }
 
     /// Acts on a live frame by the round's answer: removes it or moves it into its kept folder,

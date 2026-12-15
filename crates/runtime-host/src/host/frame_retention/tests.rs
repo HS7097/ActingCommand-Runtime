@@ -97,6 +97,29 @@ struct Fake {
     /// objects each statement D was asked about, with the time it was asked at.
     diagnostics: BTreeMap<ArtifactId, FakeDiagnostic>,
     asked_diagnostics: Vec<(u64, Vec<ArtifactId>)>,
+    /// How the next statements D end instead of answering, one each, in order.
+    diagnostic_failures: VecDeque<DiagnosticFailure>,
+}
+
+/// A statement D that does not answer: it fails (an error that is not fatal, as a failed
+/// statement or a reply that did not come in time is), the frame index does not cover the
+/// ledger, or the stop interrupted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiagnosticFailure {
+    Error,
+    Incomplete,
+    Stopped,
+}
+
+/// The error of a failed ledger read that is not fatal, as the cleaner's query reports one.
+fn read_failure() -> RuntimeHostError {
+    RuntimeHostError::relayed_request(
+        actingcommand_ledger::LedgerCode::LedgerIo.as_str(),
+        actingcommand_ledger::LedgerLocation::QueryFrameRetention
+            .location()
+            .as_str(),
+        RuntimeErrorCode::RuntimeUnavailable,
+    )
 }
 
 /// A diagnostic JSON object as the fake's statement D answers for it: its reference; its run (none:
@@ -262,7 +285,8 @@ impl FrameAnswers for Fake {
     }
 
     /// Statement D's rules: no row without a run; a Lab run's object and a referenced one kept;
-    /// one younger than the age kept; one whose run has not ended running; else removed.
+    /// one younger than the age kept; one whose run has not ended running; else removed. A
+    /// failure a test queued ends the statement instead.
     fn answer_diagnostics(
         &mut self,
         objects: &[ArtifactId],
@@ -270,6 +294,12 @@ impl FrameAnswers for Fake {
         max_age_ms: u64,
     ) -> RuntimeHostResult<FrameQueryOutcome<Vec<DiagnosticAnswer>>> {
         self.asked_diagnostics.push((now_unix_ms, objects.to_vec()));
+        match self.diagnostic_failures.pop_front() {
+            Some(DiagnosticFailure::Error) => return Err(read_failure()),
+            Some(DiagnosticFailure::Incomplete) => return Ok(FrameQueryOutcome::Incomplete),
+            Some(DiagnosticFailure::Stopped) => return Ok(FrameQueryOutcome::Stopped),
+            None => {}
+        }
         let answers = objects
             .iter()
             .filter_map(|id| self.diagnostics.get(id))
