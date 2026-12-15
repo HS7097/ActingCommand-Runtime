@@ -327,9 +327,12 @@ impl CandidateSampleVariant {
                     .ok_or_else(|| RecognitionPackError::fatal("sample relative y overflows"))?;
                 Ok(())
             }
-            PackRegion::Keyword(_) => Err(RecognitionPackError::fatal(
-                "jitter needs a rectangle or template_relative region",
-            )),
+            // A region between two templates moves with its anchors' edges, which a jitter does
+            // not define.
+            PackRegion::Keyword(_)
+            | PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates { .. }) => Err(
+                RecognitionPackError::fatal("jitter needs a rectangle or template_relative region"),
+            ),
         }
     }
 }
@@ -360,7 +363,11 @@ impl SceneEvaluation<'_> {
         }
         let context = evaluator.scene_context(self.scene());
         match target {
-            RecognitionTarget::Template(target) => evaluator.evaluate_template(&context, &target),
+            RecognitionTarget::Template(target) => evaluator.evaluate_template(
+                &context,
+                &target,
+                target.unique.map(crate::target_unique::SecondPlace::Margin),
+            ),
             RecognitionTarget::Ocr(target) => evaluator.evaluate_ocr(&context, &target),
             RecognitionTarget::Color(target) => evaluator.evaluate_color(self.scene(), &target),
             RecognitionTarget::ColorDigest(target) => {

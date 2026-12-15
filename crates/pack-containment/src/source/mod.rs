@@ -524,10 +524,18 @@ impl OperationParser {
         let mut required = BTreeSet::new();
         for bundle in selected {
             for target in ocr_target_declarations(bundle)? {
-                if target.pointer("/region/mode").and_then(Value::as_str)
-                    == Some("template_relative")
-                {
-                    let anchor = required_string(&target["region"], "anchor_target_id")?;
+                let anchors = match target.pointer("/region/mode").and_then(Value::as_str) {
+                    Some("template_relative") => {
+                        vec![required_string(&target["region"], "anchor_target_id")?]
+                    }
+                    // A region between two templates needs both of its anchors.
+                    Some("between_templates") => vec![
+                        required_string(&target["region"]["left"], "anchor_target_id")?,
+                        required_string(&target["region"]["right"], "anchor_target_id")?,
+                    ],
+                    _ => Vec::new(),
+                };
+                for anchor in anchors {
                     if !available.contains(&anchor) {
                         required.insert(anchor);
                     }
@@ -3403,6 +3411,26 @@ fn ocr_region_to_pack(region: &Value) -> CliOutcome<Value> {
         require_exact_object(&object["offset"], &["x", "y"], "template_relative offset")?;
         return Ok(region.clone());
     }
+    // A region between two templates passes to the pack as declared, as `template_relative` does.
+    if region.get("mode").and_then(Value::as_str) == Some("between_templates") {
+        let object = require_exact_object(
+            region,
+            &["mode", "left", "right", "top", "height", "min_width"],
+            "between_templates region",
+        )?;
+        for field in ["left", "right", "top", "height", "min_width"] {
+            required_map_field(object, field)?;
+        }
+        for side in ["left", "right"] {
+            require_exact_object(
+                &object[side],
+                &["anchor_target_id", "inset"],
+                "between_templates side",
+            )?;
+        }
+        require_exact_object(&object["top"], &["from", "offset"], "between_templates top")?;
+        return Ok(region.clone());
+    }
     let region = require_exact_object(region, &["mode", "rect"], "ocr_targets entry region")?;
     let mode = region.get("mode").and_then(Value::as_str).ok_or_else(|| {
         CliError::package_invalid("ocr_targets entry region missing string field mode")
@@ -3932,6 +3960,29 @@ fn validate_post_admission_ocr_target_region(
         // The complete generated pack validates direct template identity and assets.
         return Ok(());
     }
+    // A region between two templates: its height and its least width within the coordinate
+    // space; the complete generated pack validates its anchors.
+    if target.pointer("/region/mode").and_then(Value::as_str) == Some("between_templates") {
+        let region = ocr_region_to_pack(required_field(target, "region")?)?;
+        let _: actingcommand_recognition_pack::PackRegion = serde_json::from_value(region.clone())
+            .map_err(|error| {
+                CliError::package_invalid(format!("invalid between_templates OCR region: {error}"))
+            })?;
+        for (field, dimension) in [("height", "height"), ("min_width", "width")] {
+            let value = region[field].as_i64().ok_or_else(|| {
+                CliError::package_invalid("between_templates OCR length must be an integer")
+            })?;
+            let bound = bundle.data["coordinate_space"][dimension]
+                .as_u64()
+                .ok_or_else(|| CliError::package_invalid("task coordinate_space is invalid"))?;
+            if value <= 0 || value as u64 > bound {
+                return Err(CliError::package_invalid(
+                    "between_templates OCR lengths exceed coordinate space",
+                ));
+            }
+        }
+        return Ok(());
+    }
     let region = require_exact_object(
         required_map_field(
             target.as_object().ok_or_else(|| {
@@ -4349,12 +4400,17 @@ fn validate_generated_ocr_targets(root: &Path, pack: &Value, files: &ParseFiles)
     if ocr_targets.is_empty() {
         return Ok(());
     }
+    // A `template_relative` region's anchor, and both anchors of a region between two templates.
     let anchors = ocr_targets
         .iter()
-        .filter_map(|target| {
-            target
-                .pointer("/region/anchor_target_id")
-                .and_then(Value::as_str)
+        .flat_map(|target| {
+            [
+                "/region/anchor_target_id",
+                "/region/left/anchor_target_id",
+                "/region/right/anchor_target_id",
+            ]
+            .into_iter()
+            .filter_map(move |pointer| target.pointer(pointer).and_then(Value::as_str))
         })
         .map(str::to_string)
         .collect::<BTreeSet<_>>();
@@ -5758,3 +5814,7 @@ mod gate_503_list_d;
 // Workflow #392 DA-V: a source pack's template variants, admitted with the pack.
 #[cfg(test)]
 mod gate_392_da_v;
+
+// An OCR region between two templates: the declaration gate, the pack and the donor anchors.
+#[cfg(test)]
+mod gate_ocr_between;

@@ -234,6 +234,9 @@ mod scales_tests;
 // Workflow #428 OCR-SCALE-1.
 #[cfg(test)]
 mod ocr_scale_tests;
+// An OCR field whose region lies between two templates.
+#[cfg(test)]
+mod gate_ocr_between;
 // Workflow #386 SR-1.
 #[cfg(test)]
 mod gate_386_sr1;
@@ -11974,20 +11977,21 @@ fn validate_post_admission_ocr_target(
         ));
     }
     match &target.region {
+        // A `template_relative` region, or one between two templates: its anchors are named.
         PackRegion::TemplateRelative(_) => {
-            evaluator
-                .ocr_anchor_target_id(target_id)
+            let anchors = evaluator
+                .ocr_anchor_target_ids(target_id)
                 .map_err(|error| {
                     ContainedTaskError::with_detail(
                         ExecutionKernelCode::ContainedTaskPostAdmissionOcrTargetInvalid.code(),
                         error.to_string(),
                     )
-                })?
-                .ok_or_else(|| {
-                    ContainedTaskError::new(
-                        ExecutionKernelCode::ContainedTaskPostAdmissionOcrTargetInvalid.code(),
-                    )
                 })?;
+            if anchors.is_empty() {
+                return Err(ContainedTaskError::new(
+                    ExecutionKernelCode::ContainedTaskPostAdmissionOcrTargetInvalid.code(),
+                ));
+            }
             Ok(())
         }
         PackRegion::Keyword(value) if value == "full_frame" => Ok(()),

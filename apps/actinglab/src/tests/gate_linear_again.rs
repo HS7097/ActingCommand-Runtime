@@ -5,7 +5,8 @@
 // `linear_steps` pack is refused by every Runtime before it at its declaration gate (`UnknownField`
 // at `/again`), so such a pack takes the `package` revision 45, which `standard-pack build`'s
 // revision table (`apps/actinglab/src/resource_verify/revision.rs`) counts for it and for no other;
-// this build declares [3, 47] since Workflow #501 S3. The zip entries are built in memory as the
+// this build declares [3, 48] since an OCR region between two templates. The zip entries are built
+// in memory as the
 // table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
@@ -72,8 +73,9 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // Ruling test 9: a task's `again` in a pack whose control names `linear_steps` needs 45, whatever it
 // holds (a declared block, `null`); the same task without it stays at 3, and the same member in a
 // `navigable_route` pack (refused by every build, `again requires linear_steps` in this one) needs
-// nothing either. This build's range, [3, 47] (READ-LOUD raised it from [3, 45], Workflow #501 S3
-// to [3, 47]), holds it, and one that ends at 44 does not.
+// nothing either. This build's range, [3, 48] (READ-LOUD raised it from [3, 45], Workflow #501 S3
+// to [3, 47], an OCR region between two templates to [3, 48]), holds it, and one that ends at 44
+// does not.
 #[test]
 fn again_a_block_of_a_linear_steps_pack_needs_revision_45_and_nothing_else_does() {
     let linear = control("linear_steps");
@@ -98,7 +100,7 @@ fn again_a_block_of_a_linear_steps_pack_needs_revision_45_and_nothing_else_does(
         "the member in a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 47]);
+    assert_eq!(own, [3, 48]);
     assert!(package_edge_holds(own, [45, 45]));
     assert!(!package_edge_holds([3, 44], [45, 45]));
 }

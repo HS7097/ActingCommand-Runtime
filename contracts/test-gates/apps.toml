@@ -3891,3 +3891,11 @@ tests = [
     "actingcommand-watchdog::lib::gate_sd_watch::sd_watch_a_live_runtime_has_no_member",
 ]
 incident = ["watchdog_shutdown_line_unrecognised"]
+
+# An OCR region between two templates (contracts/component-interfaces.md, the package row 48; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts a region whose mode is between_templates as package 48, in a pack of either mode, a region beside one anchor and a fixed one as 3; this build's range [3, 48] holds 48 and one that ends at 47 does not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ocr_between::between_a_region_between_two_templates_needs_revision_48_and_nothing_else_does",
+]
+incident = []

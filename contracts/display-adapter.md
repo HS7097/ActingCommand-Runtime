@@ -175,8 +175,9 @@ its text (`locate`) and a candidate layout's shared read's region are search hin
 probe, a colour digest, a template's colour check given as a rectangle, a plain OCR text area, an
 NN target's region, a fixed slot's `rect` and (from Workflow #392 DA-2b-S fix round 1) a candidate
 layout's `readable_band` are positional. The kernel's own: a stability region and a still-frames
-region are positional. Kept as they are: lengths and offsets (a `template_relative` region, a
-feature's `offset` and picture `region`, an `instance_rect`, a sample's jitter, a template's
+region are positional. Kept as they are: lengths and offsets (a `template_relative` region, the
+insets, top offset, height and least width of a region between two templates, whose bounds are its
+two anchors' matches, a feature's `offset` and picture `region`, an `instance_rect`, a sample's jitter, a template's
 `rect_move`), `full_frame` (the whole scale frame) and every input box (a target's, a slot's or a
 layout's `click`), which the input side maps (section 10). So DA-2b-A places a candidate layout's
 `readable_band` wherever recognition reads it on a scale frame (a select step's projection of one

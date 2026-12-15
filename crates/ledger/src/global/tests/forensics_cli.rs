@@ -470,6 +470,7 @@ fn events_cli_parses_bounded_filters_and_reports_next_cursor() {
                                     height: 2,
                                 }),
                                 unresolved: None,
+                                between: None,
                             },
                             raw_text: format!("neutral private {index}"),
                             derived_text: format!("neutral private {index}"),
