@@ -6,7 +6,7 @@ use crate::{ArtifactStoreError, ArtifactStoreResult};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
-    ArtifactEvictionIntentRecord, ArtifactMaterial, ProjectedArtifactReference,
+    ArtifactEvictionIntentRecord, ArtifactKind, ArtifactMaterial, ProjectedArtifactReference,
 };
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -465,6 +465,34 @@ pub fn remove_frame_file(
     };
     drop(hold);
     outcome
+}
+
+/// The frame cleaner's reclamation of the diagnostic JSON objects of ended runs
+/// (`contracts/ledger-store.md`, "Frame cleaner"): it deletes the object at `<root>\<object key>`,
+/// and never anywhere else, with its use lock, as [`remove_frame_file`] deletes a frame: a stat
+/// first, the use lock try-only, the file opened for deletion only; absent and busy are outcomes,
+/// and a file that cannot be deleted keeps its lock (a non-fatal error with its I/O kind and os
+/// error). Only a `diagnostic.json` reference whose object file is `artifact_<hex>.json` is
+/// removed here; any other is refused (`artifact_path_invalid`) and nothing is touched.
+pub fn remove_diagnostic_file(
+    root: impl AsRef<Path>,
+    reference: &ProjectedArtifactReference,
+) -> ArtifactStoreResult<FrameFileOutcome> {
+    let json_object = reference.kind == ArtifactKind::DiagnosticJson
+        && reference
+            .object_key()
+            .and_then(|key| Path::new(key).file_name())
+            .and_then(OsStr::to_str)
+            .and_then(kept::json_object_id)
+            .is_some();
+    if !json_object {
+        return Err(failure(
+            StoreCode::ArtifactPathInvalid.code(),
+            "only a diagnostic JSON object is removed here",
+        )
+        .non_fatal());
+    }
+    remove_frame_file(root, reference)
 }
 
 /// Workflow #375 R5d: the frame cleaner renames the frame at `<root>\<object key>` into

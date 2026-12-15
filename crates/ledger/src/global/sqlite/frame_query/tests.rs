@@ -11,7 +11,7 @@
 //! point passes the rule too.
 
 use super::super::plan_check::{PlanCheck, check_plan};
-use super::{CHANGES, KEPT, LIVE, OWNER, WAITS};
+use super::{CHANGES, DIAGNOSTICS, KEPT, LIVE, OWNER, WAITS};
 
 #[test]
 fn ln7c_q_t_plan_w_l_and_k_pass_the_rule_and_equal_their_golden_plans() {
@@ -59,6 +59,44 @@ fn ln7c_q_t_plan_the_owner_point_statement_passes_the_rule() {
         check.violations.is_empty(),
         "{:?}\n{}",
         check.violations,
+        check.plan.join("\n")
+    );
+}
+
+/// The diagnostic JSON objects of ended runs: statement D passes the rule (no scan of a ledger
+/// table, the type index only with a sequence bound, no history-wide index, no automatic index on
+/// a ledger table), every ledger access is an index named by the statement or a key, and its plan
+/// equals its golden text (`plan_d.txt`); a plan that differs is printed whole between two marker
+/// lines, as T-plan prints it, so a re-record can copy it.
+#[test]
+fn diag_evict_t_plan_statement_d_passes_the_rule_and_equals_its_golden_plan() {
+    let check = check_plan(DIAGNOSTICS);
+    assert!(
+        check.violations.is_empty(),
+        "statement D breaks the plan rule: {:?}\nits plan:\n{}",
+        check.violations,
+        check.plan.join("\n")
+    );
+    for step in check
+        .plan
+        .iter()
+        .filter(|step| step.trim_start().starts_with("SEARCH "))
+    {
+        assert!(
+            step.contains(" USING INDEX ledger_")
+                || step.contains(" USING COVERING INDEX ledger_")
+                || step.contains(" USING INTEGER PRIMARY KEY (rowid=?)")
+                || step.contains(" USING PRIMARY KEY (target_kind=? AND target_id=?")
+                || step.contains(" USING AUTOMATIC COVERING INDEX (run_id=?) LEFT-JOIN"),
+            "statement D reads by an index or a key: {step}\n{}",
+            check.plan.join("\n")
+        );
+    }
+    let golden = include_str!("plan_d.txt");
+    assert!(
+        check.plan == golden.lines().collect::<Vec<_>>(),
+        "statement D's plan is not its golden text plan_d.txt; its plan now:\n\
+         ----- begin plan_d.txt -----\n{}\n----- end plan_d.txt -----",
         check.plan.join("\n")
     );
 }

@@ -922,7 +922,9 @@ impl HostShared {
     /// #422 LN-7c Q (`rd-1026/ln7c/final-query.md` §5): the frame cleaner's keys in effect, read at
     /// each of its rounds: `frame_retention_evidence_max_age_days` (settable; a pass takes it at
     /// its start), `ledger_observer.frame_query_steps_per_second` (settable; read after each
-    /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable).
+    /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable); and
+    /// `frame_retention_diagnostic_max_age_days` (settable, no default: a pass takes it at its
+    /// start, and without it removes no JSON object).
     pub(super) fn frame_cleaner_settings(
         &self,
     ) -> RuntimeHostResult<super::frame_retention::CleanerSettings> {
@@ -942,6 +944,9 @@ impl HostShared {
                 .map_err(refused)?,
             steps_per_second: section.frame_query_steps_per_second,
             chunk_frames: usize::try_from(section.frame_query_chunk_frames).unwrap_or(usize::MAX),
+            diagnostic_max_age_days: config
+                .frame_retention_diagnostic_max_age_days()
+                .map_err(refused)?,
         })
     }
 

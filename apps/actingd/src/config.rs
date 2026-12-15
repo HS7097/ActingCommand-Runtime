@@ -205,6 +205,15 @@ pub(super) struct ActingdConfigFile {
     // before LN-7c Q refuses a file that names it; a file that does not keeps its revision.
     #[serde(default)]
     frame_retention_evidence_max_age_days: Option<serde_json::Value>,
+    /// The frame cleaner's age for the diagnostic JSON objects of ended runs, in days (`1..=3650`,
+    /// settable, no default anywhere: a file that does not name it leaves every JSON object as it
+    /// is); the configuration mechanism checks it and reports it in `config.parameters.top_level`
+    /// only for a file that names it (`crates/runtime-config`, `frame_retention`).
+    // Interface anchor `actingd-config` revision 50 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the key, because the file denies unknown members; a file
+    // that does not name it keeps its revision.
+    #[serde(default)]
+    frame_retention_diagnostic_max_age_days: Option<serde_json::Value>,
     /// Workflow #389 U-2 (model §4.1): the Lab's two options, option one (authoring) and option
     /// two (debugging); absent means not installed. Read and reported only until U-6
     /// (`crates/runtime-config`, `lab_module`); only `actingctl install` writes them (acsetup
@@ -2270,6 +2279,7 @@ impl ActingdConfigFile {
             "ledger_observer": serde_json::to_value(&self.ledger_observer)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "frame_retention_evidence_max_age_days": self.frame_retention_evidence_max_age_days,
+            "frame_retention_diagnostic_max_age_days": self.frame_retention_diagnostic_max_age_days,
             "lab_module_authoring": self.lab_module_authoring,
             "lab_module_debugging": self.lab_module_debugging,
             "device_link": serde_json::to_value(&self.device_link)

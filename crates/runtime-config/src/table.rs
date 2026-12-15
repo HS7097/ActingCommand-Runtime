@@ -212,7 +212,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
 /// T12), the `emulator_control` section (#411 A50), the `emulator_host` section (Workflow #511
 /// HOSTDESK-2), the `watchdog` section (#411 A66), the
 /// `execution` section (PERF-B1), the `idle` section (IDLE-1), the `display_safe_area` section
-/// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q), the `artifact_store` section
+/// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q) with the diagnostic JSON age
+/// (no default, so a file that does not name it renders no row), the `artifact_store` section
 /// (Workflow #407 PF-1), the `install` section
 /// (Workflow #421 INST-1), the `host` section (RB-2), the `store_foreground` section
 /// (STORE-FG-2), the `agent_wake` section (Workflow #432 AGT-1a), the `external_runners` key
