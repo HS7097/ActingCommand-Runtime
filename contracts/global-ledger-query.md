@@ -270,6 +270,59 @@ serializes and the page answers byte for byte as before. The offline view page
 request that names it, so a client sends it only to a Runtime whose manifest
 declares `runtime-client` 22 or later.
 
+LIFECYCLE-PHASE (`runtime-client` 26; the coordinator's rulings of 12-15): a page
+request may ask for its lifecycle records' phases
+(`RuntimeEventQueryPageRequest::with_lifecycle_phase`, the optional request
+member `with_lifecycle_phase: true`). On such a page the public payload of each
+runtime lifecycle record (event type `runtime.lifecycle_observed`, action
+`runtime.action`) carries the member `lifecycle_phase`
+(`PublicPayload::lifecycle_phase`, `PublicLifecyclePhase`), `{kind, decision?,
+drill?}`: `kind` is the record's phase word (its `phase.kind`); `decision` is a
+shutdown request's decision, present on `shutdown_request` alone; `drill` is
+`true` on a drill's own ladder record and absent on every other. The member names
+no process id, owner epoch, time, request, event, instance, configuration name or
+count. A refused shutdown request's code (`runtime_shutdown_denied`,
+`runtime_shutdown_settling`) is in its receipt, not in its record, so the page
+carries its `decision` alone. The two other records of the same event type,
+`device.self_check` and `device.backend_switched`, which are no phase, and every
+record of another type carry no such member. Every row that carries a public
+payload takes it: the lifecycle rows of `ui` and `normal`, and those of `lab` and
+`verbose`, which carry a public payload there; `forensic` rows carry the whole
+payload and stay as they are; `cli` and `concise` rows carry no payload. A page
+that asks for this member and `with_sampling` gets both.
+
+`kind` and `decision` are open words (`LifecycleWord`): 1 to 64 bytes of
+lowercase ASCII letters, digits and `_`, starting with a letter, checked when
+they are read. The words grow as the Runtime records new phases or decisions,
+without a new interface revision; a reader that meets a word it does not know
+explains it generically. The words today: `kind` is one of
+`backend_open_observed`, `prior_epoch_owner_imported`,
+`prior_epoch_scope_closed`, `prior_epoch_owner_released_by_exit`,
+`vendor_stdio_close`, `adb_target_recovery`, `device_diagnostic_detail` (older
+ledgers only), `device_diagnostic_summary`, `policy_forward_entered`,
+`policy_forward_returned`, `strategic_report_entered`,
+`strategic_report_returned`, `shutdown_requested`, `shutdown_request`,
+`resource_quiescence`, `startup_package_scheduled`, `recovery_ladder_started`,
+`recovery_rung_finished`, `instance_preparation_finished`,
+`recovery_environment_ready`, `recovery_instance_stopped`,
+`recovery_ladder_finished`, `recovery_ladder_suppressed`,
+`fact_snapshot_set_skipped`, `resource_fence_lifted`, `standard_pack_read`,
+`device_link_observed`, `device_state_observed`, `tagged_state_loaded` and
+`tagged_state_enabled`; `decision` is one of `accepted`, `busy`,
+`owner_mismatch` and `already_stopping`. A phase's own outcome stays where it
+was, in the payload's `outcome`. The object `lifecycle_phase` refuses an unknown
+member: a member added to it later comes with a request member of its own or a
+raised `min`.
+
+The selection, rows, views, cursor and read scope are those of the same page
+without it (only the response-byte limit, which counts the member, may let it
+hold fewer rows). Absent, the member is `false`: the request serializes and the
+page answers byte for byte as before. The offline view page (`ledger-forensics`'
+`query_view_page`) takes it alike; a subscription does not (its page request is
+the Runtime's own). A Runtime of 25 or lower cannot decode a request that names
+it: it ends the connection without a receipt, so a client sends it only to a
+Runtime whose manifest declares `runtime-client` 26 or later.
+
 #422 P32 B-1 (defined in 0.12.27; served from the release that carries P32 B-3):
 a contained run's status is folded from its facts by one contract function,
 `actingcommand_contract::run_summary::RunFold` (with `RunListingFacts` for a

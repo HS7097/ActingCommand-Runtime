@@ -1095,3 +1095,12 @@ tests = [
     "actingcommand-ledger-forensics::lib::input_pairing::tests::s1_input_as_sent_builds_the_map_of_a_rule_by_a_factor_again_from_its_record",
 ]
 incident = ["#522 S1"]
+
+# LIFECYCLE-PHASE (the coordinator's rulings of 12-15; runtime-client 26; contracts/global-ledger-query.md, the paragraph of with_lifecycle_phase): a view page asked with_lifecycle_phase gives each runtime lifecycle record's public payload its phase, and a page asked without it is the page as before. One correlation's records (a shutdown request accepted, one refused busy or for another owner, a drill's own ladder end, a device self-check, an effect intent sampled uniformly in its box), on the Runtime's view page of a formal root and on the offline one (query_view_page on an opened snapshot), and on the segment store, whose rows the in-memory indexes select: without the member every ui row's public payload is its record's public_projection and none carries lifecycle_phase; with it the lifecycle rows carry {kind: shutdown_request, decision} and {kind: recovery_ladder_finished, drill: true} and differ in their payload alone, the self-check's and the intent's rows are as without it, the page's snapshot, count, cursor and read scope the same; the lab profile's lifecycle rows, which carry a public payload, carry the phase too, every other lab row as without it; asked for both members the lifecycle rows carry their phase and the intent its sampling evidence; the offline rows are the online rows.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_rc26_lifecycle::rc26_t7_a_page_with_lifecycle_phase_carries_each_phase_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_rc26_lifecycle::rc26_t6_the_in_memory_indexes_page_carries_each_lifecycle_records_phase_when_asked",
+]
+incident = ["LIFECYCLE-PHASE"]

@@ -212,3 +212,9 @@ mod gate_512;
 #[cfg(test)]
 #[path = "views/tests/gate_392_rev22.rs"]
 mod gate_392_rev22;
+
+// LIFECYCLE-PHASE (`runtime-client` 26): a page asked `with_lifecycle_phase` carries each runtime
+// lifecycle record's phase alike on the Runtime's view page and `query_view_page`.
+#[cfg(test)]
+#[path = "views/tests/gate_rc26_lifecycle.rs"]
+mod gate_rc26_lifecycle;

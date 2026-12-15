@@ -163,7 +163,11 @@ pub use pool_view::*;
 // request without it is answered as under revision 24 but for the console; the same release
 // answers `emulator_host` on a connection bound to `ui` (or `via` the UI) too, in revision 18's
 // shape from the Runtime's latest read, which a reader of 17 or lower refuses, so `min` is 18:
-// declared [18, 25].
+// declared [18, 25]. Revision 26 (LIFECYCLE-PHASE): the page request member
+// `RuntimeEventQueryPageRequest.with_lifecycle_phase` and the answer member
+// `PublicPayload.lifecycle_phase` (`PublicLifecyclePhase`, its words open `LifecycleWord`s), which
+// only a page that asks for its lifecycle records' phases sends and gets (a page without it is
+// byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -3806,6 +3810,14 @@ pub struct RuntimeEventQueryPageRequest {
     /// whose manifest declares `runtime-client` 22 or later.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     with_sampling: bool,
+    /// LIFECYCLE-PHASE (`runtime-client` 26): each runtime lifecycle record's public payload on
+    /// the page carries its phase (`PublicPayload::lifecycle_phase`, `{kind, decision?, drill?}`):
+    /// the phase's word, a shutdown request's decision and the drill tag, no identity. Absent
+    /// (false), the request serializes, and the page answers, byte for byte as before. A Runtime
+    /// of 25 or lower cannot decode a request that names it: a client sends it only to a Runtime
+    /// whose manifest declares `runtime-client` 26 or later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    with_lifecycle_phase: bool,
 }
 
 impl RuntimeEventQueryPageRequest {
@@ -3816,6 +3828,7 @@ impl RuntimeEventQueryPageRequest {
             snapshot_position: None,
             without_run_recovery: false,
             with_sampling: false,
+            with_lifecycle_phase: false,
         };
         request.validate()?;
         Ok(request)
@@ -3886,6 +3899,20 @@ impl RuntimeEventQueryPageRequest {
     pub const fn carries_sampling(&self) -> bool {
         self.with_sampling
     }
+
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the same page with each runtime lifecycle record's
+    /// public payload carrying its phase.
+    #[must_use]
+    pub fn with_lifecycle_phase(mut self) -> Self {
+        self.with_lifecycle_phase = true;
+        self
+    }
+
+    /// LIFECYCLE-PHASE: whether the page's public payloads carry their lifecycle records' phases
+    /// (not by default).
+    pub const fn carries_lifecycle_phase(&self) -> bool {
+        self.with_lifecycle_phase
+    }
 }
 
 impl Default for RuntimeEventQueryPageRequest {
@@ -3896,6 +3923,7 @@ impl Default for RuntimeEventQueryPageRequest {
             snapshot_position: None,
             without_run_recovery: false,
             with_sampling: false,
+            with_lifecycle_phase: false,
         }
     }
 }
@@ -7286,6 +7314,20 @@ pub enum RuntimeShutdownDecision {
     Busy,
     OwnerMismatch,
     AlreadyStopping,
+}
+
+impl RuntimeShutdownDecision {
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the word the decision serializes as, the
+    /// `decision` of a shutdown request's public phase (`PublicLifecyclePhase`). The match names
+    /// every decision, so a decision added without its word does not compile.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Busy => "busy",
+            Self::OwnerMismatch => "owner_mismatch",
+            Self::AlreadyStopping => "already_stopping",
+        }
+    }
 }
 
 impl RuntimeInfo {

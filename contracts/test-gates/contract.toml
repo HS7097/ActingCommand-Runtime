@@ -1226,3 +1226,16 @@ tests = [
     "actingcommand-runtime-client::lib::client::gate_ocr_between::between_evidence_that_disagrees_with_itself_is_refused",
 ]
 incident = []
+
+# LIFECYCLE-PHASE (the coordinator's rulings of 12-15; runtime-client 26; contracts/global-ledger-query.md, the paragraph of with_lifecycle_phase; contracts/component-interfaces.md, the runtime-client row of revision 26): a page request without with_lifecycle_phase serializes byte for byte as under revision 25 ({"limit":16}) and reads back, one with it, alone or beside with_sampling, names it and round-trips; a shutdown request's public projection asked carries lifecycle_phase {kind: shutdown_request, decision} for each of accepted, busy, owner_mismatch and already_stopping (each decision's as_str its serialized word) and no pid, start time, owner epoch or target; shutdown_requested, prior_epoch_owner_released_by_exit, recovery_ladder_suppressed, policy_forward_returned, resource_quiescence and recovery_ladder_finished carry their kind alone, none of the process, time, rule, event or instance they name; a drill's own ladder record carries drill true; the asked projection is the plain one plus the member; a device self-check and an effect intent project asked as plain, asked for both members the intent carries its sampling alone; every phase's kind_word is its serialized kind, one phase per word, and a plain projection carries no lifecycle_phase; a lifecycle word is 1 to 64 bytes of lowercase ASCII letters, digits and _, starting with a letter, refused otherwise when read (upper case, empty, 65 bytes, a hyphen, a leading _ or digit), a word no phase writes today reads, the phase object refuses an unknown member and the public payload with a bad word.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t1_a_page_request_without_the_member_is_revision_25s_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t2_a_shutdown_request_carries_its_decision_and_no_identity",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t3_a_phase_that_names_identities_carries_its_kind_alone_and_a_drill_says_so",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t4_a_self_check_and_a_task_record_are_projected_as_before_when_asked",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t5_each_phase_writes_its_serialized_kind_and_a_plain_projection_carries_none",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_a_lifecycle_word_is_lowercase_within_64_bytes_and_the_phase_refuses_unknown_members",
+]
+incident = ["LIFECYCLE-PHASE"]

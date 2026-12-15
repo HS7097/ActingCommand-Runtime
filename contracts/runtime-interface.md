@@ -282,7 +282,11 @@ before `runtime_stopped`, which does not change. Its values:
 | `at_unix_ms` | the time of the request's record, the same number | — |
 
 The line carries no other text. A refused request (`runtime_shutdown_denied`,
-`runtime_shutdown_settling`) makes no line; its record says it. A line that cannot be handed over
+`runtime_shutdown_settling`) makes no line; its record says it. A page asked `with_lifecycle_phase`
+(`runtime-client` 26; [global-ledger-query.md](global-ledger-query.md)) shows that record's
+decision publicly, `lifecycle_phase` `{kind: shutdown_request, decision}` with `busy`,
+`owner_mismatch` or `already_stopping` (`accepted` for an accepted one); the refusal's code itself
+is only in the receipt. A line that cannot be handed over
 never holds the stop back: the daemon log says so as it says a skipped step. No interface range
 moves.
 

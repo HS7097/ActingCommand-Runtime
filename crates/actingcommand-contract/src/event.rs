@@ -1053,3 +1053,9 @@ mod gate_482_k1s2;
 #[cfg(test)]
 #[path = "event/gate_512.rs"]
 mod gate_512;
+
+// LIFECYCLE-PHASE (`runtime-client` 26): the page request member `with_lifecycle_phase`, a runtime
+// lifecycle record's public phase and its open words.
+#[cfg(test)]
+#[path = "event/gate_rc26_lifecycle.rs"]
+mod gate_rc26_lifecycle;
