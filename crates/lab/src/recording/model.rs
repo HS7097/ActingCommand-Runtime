@@ -134,6 +134,13 @@ pub struct LabRecording {
     /// earlier build wrote; an earlier build refuses one that holds it.
     #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
     pub step_loop: Option<RecordingLoop>,
+    /// LINEAR-AGAIN (`contracts/lab-recording.md`, "Going again after stop"): the block the stopped
+    /// recording declared to go through again when a round of it did not take (`record mark
+    /// --again-first`), which `record stop` generates as the entry task's `again`. Absent on a
+    /// recording without one, so that it is byte-identical to one an earlier build wrote; an
+    /// earlier build refuses one that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<RecordingAgain>,
 }
 
 /// #463 PRIV-3 (`contracts/lab-recording.md`, "A recording's destination"; the owner's ruling of
@@ -336,6 +343,48 @@ impl RecordingLoop {
         self.empty_ends_run == Some(true)
     }
 }
+
+/// LINEAR-AGAIN (`contracts/lab-recording.md`, "Going again after stop"; `contracts/linear-steps.md`,
+/// "Going again"): the block of a stopped recording's path that a run goes through again from its
+/// start when a round of it came back to the block's first page without taking, the `again` of the
+/// recording: the steps `first` and `last` (serial numbers, `first` a recorded step or a press step
+/// inserted before one) whose operations open and close the block, the rounds a run may make of it
+/// (`at_most`, 2 to 10), the wait after a round that did not take (`settle_ms`, 0 to 60000) and,
+/// optionally, the frames of the screen such a round comes back to, stored in the recording
+/// (`frames`; absent without one). `record stop` generates it as the entry task's `again` and judges
+/// its page on those frames and on the frames recorded after each press of the block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingAgain {
+    pub first: u32,
+    pub last: u32,
+    pub at_most: u32,
+    pub settle_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<RecordedFrame>,
+}
+
+/// LINEAR-AGAIN: the `again` of a `record mark` request on a stopped recording: the members of
+/// [`RecordingAgain`] but its frames, which are PNG files on the caller's machine here (`frames`,
+/// `--again-frame`), copied into the recording.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgainSpec {
+    pub first: u32,
+    pub last: u32,
+    pub at_most: u32,
+    pub settle_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<String>,
+}
+
+/// LINEAR-AGAIN: the fewest rounds an `again` may declare (the declaration gate's,
+/// `contracts/linear-steps.md`, "Going again").
+pub const LAB_RECORDING_MIN_AGAIN_ROUNDS: u32 = 2;
+/// LINEAR-AGAIN: the most rounds an `again` may declare (the declaration gate's).
+pub const LAB_RECORDING_MAX_AGAIN_ROUNDS: u32 = 10;
+/// LINEAR-AGAIN: the longest settle an `again` may declare (the declaration gate's).
+pub const LAB_RECORDING_MAX_AGAIN_SETTLE_MS: u64 = 60_000;
 
 /// #506 T3: the most rounds a loop may declare (`contracts/linear-steps.md`, "A bounded loop").
 pub const LAB_RECORDING_MAX_LOOP_ROUNDS: u32 = 1_000;
@@ -1623,6 +1672,16 @@ pub struct MarkRequest {
     /// request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_loop: bool,
+    /// LINEAR-AGAIN: the block the stopped recording declares to go through again (`record mark
+    /// --again-first <a> --again-last <b> --again-at-most <n> --again-settle-ms <ms>`,
+    /// `--again-frame <png>`), in place of any it held; alone in the request. Absent on a request
+    /// without it, which is then byte for byte what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<AgainSpec>,
+    /// LINEAR-AGAIN: the stopped recording gives up its `again` (`record mark --remove-again`);
+    /// alone in the request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_again: bool,
     /// #463 S2-5 (`contracts/lab-recording.md`, "Drawing a box"): boxes drawn on the step's primary
     /// frame, each a region the step's page is recognized by or the region its click presses;
     /// absent on a request without one, which is then byte for byte what it was.
@@ -2805,6 +2864,13 @@ pub struct MarkOutcome {
     /// #506 T3: the loop the command gave up, as the recording held it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removed_loop: Option<RecordingLoop>,
+    /// LINEAR-AGAIN: the `again` the recording holds after a command that declared one, its frames
+    /// as stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub again: Option<RecordingAgain>,
+    /// LINEAR-AGAIN: the `again` the command gave up, as the recording held it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed_again: Option<RecordingAgain>,
 }
 
 /// #463 S2-5: a box of the request as the step took it: its rectangle and, for a recognize box,
@@ -3030,6 +3096,9 @@ pub struct LabStatusView {
     /// #506 T3: the recording's loop, when it declared one.
     #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
     pub step_loop: Option<RecordingLoop>,
+    /// LINEAR-AGAIN: the recording's `again`, when it declared one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub again: Option<RecordingAgain>,
 }
 
 /// `record status` lab field: unavailable with a reason, or the recording view.
