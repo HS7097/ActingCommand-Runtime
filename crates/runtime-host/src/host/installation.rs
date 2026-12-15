@@ -19,8 +19,9 @@ use super::*;
 use crate::codes::HostCode;
 use crate::codes::HostLocation;
 use crate::codes::ShutdownObstacle;
+use crate::failure_identity::identifier_text;
 use actingcommand_contract::codes::ContractLocation;
-use actingcommand_contract::outcome::Code;
+use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{RuntimeShutdownDecision, RuntimeShutdownTarget};
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -232,6 +233,31 @@ pub(super) fn set_prepared<T>(slot: &OnceLock<T>, value: T) -> RuntimeHostResult
             RuntimeErrorCode::RuntimeHalted,
         )
     })
+}
+
+/// The report line of an accepted shutdown request, `runtime_shutdown_accepted`: who asked and
+/// when, in closed words and two identifiers of the request. `source` and `actor` are the request
+/// envelope's as the client sent them; `channel` the channel the door tagged the request with,
+/// absent for a request that passed no door, and `via` the counter that forwarded it, only where
+/// that binding names one; `request_id` the request's and `at_unix_ms` the time of `record`, the
+/// request's own record of its decision.
+fn shutdown_accepted_line(
+    request: &ValidatedRuntimeRequest<'_>,
+    record: &PersistedEvent,
+) -> Outcome {
+    let line = Outcome::new(HostCode::RuntimeShutdownAccepted)
+        .source(request.source())
+        .actor(request.actor())
+        .request_id(identifier_text(&request.request_id()))
+        .at_unix_ms(record.timestamp_unix_ms());
+    let Some(binding) = request.channel() else {
+        return line;
+    };
+    let line = line.channel(binding.channel);
+    match binding.via {
+        Some(via) => line.via(via),
+        None => line,
+    }
 }
 
 impl HostShared {
@@ -575,6 +601,15 @@ impl HostShared {
             ),
         )?;
         if decision == RuntimeShutdownDecision::Accepted {
+            // Who asked and when, one report line between the decision's record and the stop, so
+            // a stopped Runtime whose ledger cannot be read still names the request in its log. A
+            // line that cannot be handed over never holds the stop back; the log says so as it
+            // says a skipped step.
+            if let Err(error) =
+                self.report_emulator_autostart(shutdown_accepted_line(request, &event))
+            {
+                self.fatal.report_skipped(&error.outcome());
+            }
             admission.closed = true;
             admission.stopping = true;
             admission.settling = SettlingWindow::Closed;

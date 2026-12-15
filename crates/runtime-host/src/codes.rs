@@ -1617,6 +1617,13 @@ actingcommand_contract::outcome_codes! {
         RuntimePerformanceSpawnFailed => "runtime_performance_spawn_failed": error / none,
         RuntimeProtocolInvalid => "runtime_protocol_invalid": error / none,
         RuntimeReferenceLeaked => "runtime_reference_leaked": error / none,
+        /// Info. A shutdown request was accepted: who asked and when, one report line written
+        /// after the request's `runtime.lifecycle_observed` record and before the stop is raised
+        /// (keys `source`, `actor`, the request envelope's; `channel` and `via` as the door tagged
+        /// the request, `channel` absent for a request that passed no door, `via` only where the
+        /// binding names one; `request_id`; `at_unix_ms`, the record's time). A refused request
+        /// makes none.
+        RuntimeShutdownAccepted => "runtime_shutdown_accepted": info / none,
         RuntimeShutdownDenied => "runtime_shutdown_denied": error / none,
         /// Error (Workflow #503 SD-1, since 0.12.83). A shutdown request of this Runtime's own
         /// target found nothing that refuses it but lifecycle work in flight on other threads, and

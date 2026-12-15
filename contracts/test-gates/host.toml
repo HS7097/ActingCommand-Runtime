@@ -4938,6 +4938,18 @@ tests = [
 ]
 incident = ["#503 SD-1"]
 
+# Who asked for an accepted shutdown (contracts/runtime-interface.md, "Who asked for an accepted shutdown"), on one instance, a fake device and a manual Runtime clock: a request accepted on a connection bound to lab with via ui and sent with the Lab's envelope is exactly one runtime_shutdown_accepted report line naming source lab, actor lab, channel lab, via ui, its request_id and at_unix_ms, the time of its shutdown_request record (decision accepted, the receipt's terminal), and no other value; a second request, refused as the Runtime already stops, adds none; a request that passed no door is one line with source and actor cli, its request_id and its record's time, and no channel and no via; a request whose decision record the ledger did not write makes no line; another owner's target, a settling answer and a held lease are each recorded with their decision and make no line; runtime_stopped keeps its spelling, owner, category and values
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_sd_line::sd_line_an_accepted_request_is_one_line_naming_who_asked_and_when",
+    "actingcommand-runtime-host::lib::tests::gate_sd_line::sd_line_a_request_that_passed_no_door_names_no_channel",
+    "actingcommand-runtime-host::lib::tests::gate_sd_line::sd_line_a_decision_whose_record_was_not_written_makes_no_line",
+    "actingcommand-runtime-host::lib::tests::gate_sd_line::sd_line_a_refused_request_makes_no_line",
+    "actingcommand-runtime-host::lib::tests::gate_sd_line::sd_line_runtime_stopped_keeps_its_spelling_and_its_values",
+]
+incident = ["runtime_shutdown_accepted"]
+
 # #503 CYC-1 (0.12.84; register §1.526; brief rd-1123/brief-503-cyc1.md, rulings 1 and 2, the tests of the measurement and of the preview; contracts/scheduling/README.md, "The policy driver's clock and the line of a cycle"), the host's half, on the detection fixture (one instance, a task whose trigger fact is unknown, a detection budget of two runs a window) with given evaluation times; a delay is put into a stretch by advancing the test thread's lap clock, no clock read and no sleep: a delay of 600 s put into each stretch of a cycle in turn (before the gates and after the cycle's inputs by the two older hooks, the gates' wait and the work under them, the wait for the evaluation's policy lock, the evaluation's setup, the no-progress capture, the detection preview, the explanation, what follows the held observation and the capped record by the lap clock's seams) shows in that stretch's member of the measurement and in no other, the named parts lie within the time up to the capped record and what none of them covers stays under a second (h1); the first cycle asks the store for the reservation's id and its window once each and records one reservation; with nothing changed the second and third cycles reserve nothing and ask the store nothing; a new snapshot's reservation counts on the usage this host recorded (dispatch_used 2, 20 000 ms) and asks its own id alone; the budget spent, the exhausted record asks the reservation's id and the exhausted id, and the cycle after it asks nothing and hands the recorder the same record; the ledger holds three planning signals (h2)
 [[gate]]
 coverage = "Y"

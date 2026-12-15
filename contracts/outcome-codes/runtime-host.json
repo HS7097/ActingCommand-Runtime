@@ -18586,6 +18586,31 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "runtime_shutdown_accepted": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "source": "required",
+        "actor": "required",
+        "request_id": "required",
+        "at_unix_ms": "required",
+        "channel": "optional",
+        "via": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.166",
+      "description": "A shutdown request was accepted; this says who asked and when, so a stopped Runtime whose ledger cannot be read still names the request in its daemon log (contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"). Once per accepted request, after the request's runtime.lifecycle_observed record (shutdown_request, decision accepted) and before the stop is raised; a report line, so it comes before runtime_stopped, which does not change. source and actor are the request envelope's as the client sent them; channel is the channel the door tagged the request with, absent for a request that passed no door; via is the counter that forwarded it, only where that binding names one; request_id is the request's; at_unix_ms is the time of the request's record. A refused request (runtime_shutdown_denied, runtime_shutdown_settling) makes no line. A line that could not be handed over does not hold the stop back: the daemon log says so as a skipped step.",
+      "common_causes": "A shutdown request of the console, the Lab or the command line, or the installer's close step.",
+      "handling": "Nothing to do; the request's record in the ledger, of the same request_id, says the same."
+    },
     "runtime_shutdown_denied": {
       "category": "error",
       "ladder_class": "none",
