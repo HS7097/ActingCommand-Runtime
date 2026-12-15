@@ -306,6 +306,10 @@ mod gate_load3;
 #[cfg(test)]
 mod gate_ln7c_q;
 
+// The frame cleaner's age for the diagnostic JSON objects of ended runs, none by default.
+#[cfg(test)]
+mod gate_diag_evict;
+
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]
 mod gate_store_fg2;

@@ -132,6 +132,10 @@ runners" below), reported in `config.parameters.top_level` only for a file that 
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
 `handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
+The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-level
+`frame_retention_diagnostic_max_age_days` (integer `1..=3650`, default `none`, settable, read at
+each pass start of the frame cleaner; "The `ledger_observer` section" below), reported in
+`config.parameters.top_level` only while a file names it or an instruction sets it.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
 `touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
 `capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
@@ -974,6 +978,15 @@ outside its range or of another type is `config_value_invalid`. actingd reports 
 `config.parameters.top_level`, which `actingledger frames` reads
 ([ledger-store.md](ledger-store.md), "Frame cleaner" and "Frame listing"). There is no 14-day
 key (the 14-day question answered A).
+
+The top-level key `frame_retention_diagnostic_max_age_days` (`actingd-config` revision 50; integer
+`1..=3650`, **no default anywhere**, settable, console tier `hidden`) is the age, by its ingestion
+time, at which the frame cleaner removes a diagnostic JSON object of an ended run with its use lock
+([ledger-store.md](ledger-store.md), "Frame cleaner"). While neither the configuration file names
+it nor an instruction sets it, the cleaner lists, asks about and removes no JSON object; a file
+that does not name it renders no row of it. The cleaner takes the value in effect at each pass
+start, so an instruction, or clearing one, takes effect at the next pass; a value outside its range
+or of another type is `config_value_invalid`.
 
 ## The `device_link` section (Workflow #398 RD-2)
 

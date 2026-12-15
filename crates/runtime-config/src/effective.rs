@@ -546,6 +546,14 @@ impl EffectiveConfig {
         crate::frame_retention::evidence_max_age_days(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// `frame_retention_diagnostic_max_age_days` in effect, in days; `None` when neither the
+    /// configuration file nor an instruction sets it (it has no default anywhere), so the frame
+    /// cleaner leaves every diagnostic JSON object as it is. The cleaner reads it at each pass
+    /// start.
+    pub fn frame_retention_diagnostic_max_age_days(&self) -> Result<Option<u64>, ConfigFailure> {
+        crate::frame_retention::diagnostic_max_age_days(&|key: &str| self.value(key).cloned())
+    }
+
     /// Workflow #387 D1c: `host_claims.renewal_slack_ms` in effect, in milliseconds.
     pub fn renewal_slack_ms(&self) -> Result<u64, ConfigFailure> {
         host_claims::renewal_slack_ms(&|key: &str| self.value_or_shipped(key))

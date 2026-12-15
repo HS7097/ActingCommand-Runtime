@@ -1189,6 +1189,34 @@ writer keeps no frame facts and answers no frame view.
   `kept_unknown`. A kept frame's removal takes its use lock try-only, opens the file for
   deletion only, removes it and its lock, then removes its leaf and its date folder when
   they are empty, never recursively: a folder that is not empty, or is held, stays.
+- **Diagnostic JSON objects of ended runs** (`actingd-config` revision 50). The top-level key
+  `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable, taken at each pass start)
+  has **no default anywhere**: while neither the configuration file names it nor an
+  instruction sets it, the cleaner lists no JSON object, runs no statement about one and
+  removes none, as before. Set, each pass start (once W answered) also lists the live store's
+  JSON objects (`artifacts\<shard>\artifact_<hex>.json`, no content read), and statement D
+  (`frame_query/diagnostics.sql`, pinned and held to the plan rule and its golden text as W,
+  L and K are) answers, per chunk, whether each may go. It answers `remove` only for an object
+  that is a `diagnostic.json` with its own `artifact.verified` row and a run link, whose run
+  has ended (a terminal: any for a debug package's run, else a semantic one; or a
+  `runtime.started` or `runtime.takeover` after the run's first record, by L's `rw`/`ry`
+  rule), whose run has no Lab use in its request or correlation scopes (L's `lab_runs`), that
+  no `published_artifact` or `summary_pin` index row names, and whose ingestion time is at
+  least the key's days old; otherwise `keep_lab`, `keep_referenced`, `keep` (younger) or
+  `running`, and no row for every other object (a manifest, a report, a diagnostic without a
+  run, an object this ledger does not know), which is never touched. Statement D examines
+  only between passes, at the pass start's time; an object it answers `remove` is removed
+  between passes and, during a pass, in the room a round's frames leave of its 16 objects and
+  1 s (frames first; a backlog never holds a pass open). Each is re-checked by D at the round's
+  time, its own `artifact.verified` record is read and authenticated, and it is removed at its
+  object key only, with its use lock, by the file handling below: a file that cannot be
+  removed keeps its lock. The schedule is this process's memory: a `keep` object is examined
+  again at its age (the age at that pass start), a `running` one when C names its run, a start
+  or a takeover, an object with no row once more at a pass start at least 10 minutes later,
+  and a `keep_lab` or `keep_referenced` object, a removed or absent one and one whose removal
+  failed never again by this process. Its counts go on the pass lines (below). A read of an
+  object removed so reports it missing (`material_read_missing`), as for a frame deleted by
+  hand ([material-read.md](material-read.md)).
 - **File handling.** The cleaner first stats the path; an absent frame costs no action
   and takes no lock. It then takes the frame's use lock
   (`artifact-use-locks\<name>.lock`) try-only and opens the file for deletion only,
@@ -1238,13 +1266,20 @@ writer keeps no frame facts and answers no frame view.
   `rescanned_absent` count only the frames that left the store after the pass's listing.
 - **Lock.** A round takes the cleaner's lock try-only and skips while `clear-kept` holds
   it.
-- **Fail Loud.** One stdout line per completed pass that queued frames, and always for
+- **Fail Loud.** One stdout line per completed pass that queued frames or after which a
+  diagnostic JSON object was removed, and always for
   the first pass: `actingd frame_retention pass frames=<n> deleted=<n>
   deleted_bytes=<b> moved=<n> moved_bytes=<b> absent=<n> rescanned_absent=<n> busy=<n>
   failed=<n> kept_error=<n> kept_lab=<n> running=<n> rounds=<n> pass_ms=<ms>
   waiting=<n> open_runs=<n> oldest_open_run=<run id or none> oldest_open_age_ms=<ms>
   live_unknown=<n> kept_examined=<n> removed_confirmed=<n> removed_expired=<n>
-  kept_unknown=<n> query_steps=<n>`. `frames` counts the frames the pass queued, live and
+  kept_unknown=<n> query_steps=<n> diagnostic_examined=<n> diagnostic_removed=<n>
+  diagnostic_removed_bytes=<b>`; the last three count the diagnostic JSON objects statement
+  D examined and those removed, with their bytes, since the last completed pass (all 0 while
+  the key is not set), and the frames' counts leave them out. A failed removal of one is the
+  frames' Warning `frame_retention_remove_failed` (`artifact_id`, `io_kind`, `os_error`), and
+  a lock left after it `frame_retention_lock_remove_failed`, each once per object per
+  process; no code is new. `frames` counts the frames the pass queued, live and
   kept; `deleted` the removals of both; `kept_error` and `kept_lab` the live error and Lab
   frames its answers move, `running` the live frames answered running in this pass;
   Workflow #503 FR-1 (0.12.84): `waiting` the live frames answered running before that

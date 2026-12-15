@@ -6450,3 +6450,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_fact_prefix::fact_prefix_p2_past_the_frame_the_whole_read_is_refused_and_the_read_by_prefixes_answers",
 ]
 incident = ["FACT-PREFIX"]
+
+# DIAG-EVICT (the coordinator's work order of 12-15; contracts/ledger-store.md, "Frame cleaner"; contracts/runtime-config.md; actingd-config 50, no new outcome code): the frame cleaner removes the diagnostic JSON objects of ended runs with their use locks, on the fake ledger query and real files. Without frame_retention_diagnostic_max_age_days nothing is listed (a store that cannot be listed refuses nothing), statement D never runs, no file or lock is touched and the pass line ends with three zero counts; set while running, the key takes effect at the next pass start and an ended run's old diagnostic goes with its lock between passes, counted on the next line; each condition that does not hold keeps its object and lock (no row, a run not ended, a Lab run, a referenced object, a young one), a no-row object is asked about at two pass starts ten minutes apart then no more, a Lab or referenced one never again, a young one at its age (a shorter age at the next pass start), a run not ended's when statement C names its run; frames go first in each round's 16 objects and keep their counts, and the pass completes with objects left that go between passes; a failed removal keeps the object and its lock, warns once with the object's id and is not tried again. The configuration's half: the age has no default and no row unless named, an instruction sets it over no base and clearing leaves none, 0, 3651 and a text are config_value_invalid from the file and an instruction
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_diag_evict::diag_evict_without_the_key_no_json_object_is_listed_asked_about_or_touched",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_diag_evict::diag_evict_the_key_set_while_running_takes_effect_at_the_next_pass_with_the_objects_lock",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_diag_evict::diag_evict_each_condition_that_does_not_hold_keeps_its_object_and_lock",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_diag_evict::diag_evict_frames_go_first_and_share_each_rounds_sixteen_objects",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_diag_evict::diag_evict_a_failed_removal_keeps_the_object_and_its_lock_and_warns_once",
+    "actingcommand-runtime-config::lib::gate_diag_evict::diag_evict_the_age_has_no_default_is_settable_within_its_range_and_refused_outside_it",
+]
+incident = ["DIAG-EVICT"]

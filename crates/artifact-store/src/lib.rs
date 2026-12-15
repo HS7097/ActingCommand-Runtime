@@ -36,7 +36,7 @@ pub use exporter::*;
 pub use frame_store::*;
 pub use kept::{
     KEPT_DIRECTORY, KeptFileListing, KeptLeafListing, KeptMoves, list_kept_folders,
-    list_live_frames,
+    list_live_frames, list_live_json_objects,
 };
 #[cfg(feature = "capture")]
 pub use naming::*;

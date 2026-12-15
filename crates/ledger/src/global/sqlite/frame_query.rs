@@ -8,7 +8,10 @@
 //!   epoch once per pass; L (`live.sql`) answers each live frame's class and action for one chunk
 //!   of the live listing; K (`kept.sql`) answers the evidence-frame rule for one chunk of the kept
 //!   listing; Workflow #503 FR-1: C (`changes.sql`) answers, once per pass, what was recorded after
-//!   the last completed pass's head that can end a running frame's wait or a kept frame's keep.
+//!   the last completed pass's head that can end a running frame's wait or a kept frame's keep;
+//!   D (`diagnostics.sql`), only while `frame_retention_diagnostic_max_age_days` is set, answers
+//!   for one chunk of the live store's JSON objects whether each is a diagnostic JSON object of an
+//!   ended run the cleaner may remove (`contracts/ledger-store.md`, "Frame cleaner").
 //!   Every access is pinned (`INDEXED BY`, `CROSS JOIN`, unary `+`, `MATERIALIZED`), so a
 //!   missing index fails the statement instead of reading the whole history; their plans on an
 //!   empty database are held to the §1.3 rule and to golden texts (`plan_*.txt`, test T-plan).
@@ -71,9 +74,13 @@ pub(in crate::global) const KEPT: &str = include_str!("frame_query/kept.sql");
 pub(in crate::global) const OWNER: &str = include_str!("frame_query/owner.sql");
 /// Workflow #503 FR-1, statement C: what was recorded after a head that can end a wait or a keep.
 pub(in crate::global) const CHANGES: &str = include_str!("frame_query/changes.sql");
+/// Statement D: whether the cleaner may remove each diagnostic JSON object of a chunk.
+pub(in crate::global) const DIAGNOSTICS: &str = include_str!("frame_query/diagnostics.sql");
 
 /// A frame's own `artifact.verified` row.
 const VERIFIED_SEQUENCE: &str = "SELECT a.sequence FROM ledger_artifacts a INDEXED BY ledger_artifacts_artifact CROSS JOIN ledger_events e ON e.sequence = a.sequence WHERE a.artifact_id = ?1 AND a.kind = 'capture.frame' AND +e.event_type = 'artifact.verified' ORDER BY a.sequence LIMIT 1";
+/// A diagnostic JSON object's own `artifact.verified` row.
+const VERIFIED_DIAGNOSTIC: &str = "SELECT a.sequence FROM ledger_artifacts a INDEXED BY ledger_artifacts_artifact CROSS JOIN ledger_events e ON e.sequence = a.sequence WHERE a.artifact_id = ?1 AND a.kind = 'diagnostic.json' AND +e.event_type = 'artifact.verified' ORDER BY a.sequence LIMIT 1";
 /// The latest binding of an instance at or before a sequence (its alias there).
 const ALIAS_BINDING: &str = "SELECT e.sequence FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence = e.sequence WHERE e.event_type = 'runtime.instance_bound' AND e.sequence > ?1 AND e.sequence <= ?2 AND l.instance_id = ?3 ORDER BY e.sequence DESC LIMIT 1";
 /// A run's first terminal (`TerminalCommitted`).
@@ -295,6 +302,58 @@ pub struct KeptFrameAnswer {
     pub run_id: Option<RunId>,
     /// `keep`, `remove_confirmed` or `remove_expired`.
     pub action: FrameQueryAction,
+}
+
+/// Statement D's action for one diagnostic JSON object of a run (`contracts/ledger-store.md`,
+/// "Frame cleaner").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticQueryAction {
+    /// Its run is in a Lab scope: kept, and no later record changes that.
+    KeepLab,
+    /// An index row `published_artifact` or `summary_pin` names it: kept, and no later record
+    /// changes that.
+    KeepReferenced,
+    /// Younger than the age by its ingestion time.
+    Keep,
+    /// Its run has not ended: no terminal, and its owner epoch has not ended.
+    Running,
+    /// Every condition holds: removed.
+    Remove,
+}
+
+impl DiagnosticQueryAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::KeepLab => "keep_lab",
+            Self::KeepReferenced => "keep_referenced",
+            Self::Keep => "keep",
+            Self::Running => "running",
+            Self::Remove => "remove",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "keep_lab" => Self::KeepLab,
+            "keep_referenced" => Self::KeepReferenced,
+            "keep" => Self::Keep,
+            "running" => Self::Running,
+            "remove" => Self::Remove,
+            _ => return None,
+        })
+    }
+}
+
+/// One diagnostic JSON object's row of statement D.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticAnswer {
+    pub artifact_id: ArtifactId,
+    /// Its ingestion time, the time its age counts from.
+    pub created_at_unix_ms: u64,
+    /// Its run (its artifact row's run link).
+    pub run_id: RunId,
+    pub action: DiagnosticQueryAction,
 }
 
 /// A frame as its own authenticated `artifact.verified` record names it.
@@ -819,6 +878,76 @@ impl FrameQuery {
                     _ => Err(invalid_row("kept")),
                 })
                 .collect()
+        })
+    }
+
+    /// Statement D for the live store's JSON objects `artifacts` (one chunk), at `now_unix_ms`
+    /// with the age `max_age_ms` (`frame_retention_diagnostic_max_age_days`, in milliseconds).
+    pub fn diagnostics(
+        &mut self,
+        artifacts: &[ArtifactId],
+        now_unix_ms: u64,
+        max_age_ms: u64,
+    ) -> GlobalLedgerResult<FrameQueryOutcome<Vec<DiagnosticAnswer>>> {
+        let parameters = [
+            (":diagnostics", SqlValue::Text(key_list(artifacts)?)),
+            (":now", stored(now_unix_ms)),
+            (":max_age_ms", integer(max_age_ms)),
+        ];
+        self.run(DIAGNOSTICS, &parameters, |rows, _| {
+            rows.into_iter()
+                .map(|row| match row.as_slice() {
+                    [
+                        SqlValue::Text(artifact),
+                        SqlValue::Integer(at),
+                        SqlValue::Text(run),
+                        SqlValue::Text(action),
+                    ] => Ok(DiagnosticAnswer {
+                        artifact_id: identifier(artifact)
+                            .ok_or_else(|| invalid_row("diagnostics"))?,
+                        created_at_unix_ms: decode(*at),
+                        run_id: identifier(run).ok_or_else(|| invalid_row("diagnostics"))?,
+                        action: DiagnosticQueryAction::parse(action)
+                            .ok_or_else(|| invalid_row("diagnostics"))?,
+                    }),
+                    _ => Err(invalid_row("diagnostics")),
+                })
+                .collect()
+        })
+    }
+
+    /// The diagnostic JSON object `artifact` as its own `artifact.verified` record names it, read
+    /// and authenticated; `None` when the ledger has no such record.
+    pub fn diagnostic(
+        &mut self,
+        artifact: ArtifactId,
+    ) -> GlobalLedgerResult<Option<ProjectedArtifactReference>> {
+        let key = views::key(artifact)?;
+        let database = Arc::clone(&self.database);
+        self.read(move |connection| {
+            let rows = read_rows_bound(
+                connection,
+                VERIFIED_DIAGNOSTIC,
+                &[SqlValue::Text(key)],
+                None,
+                &mut 0,
+                false,
+            )?;
+            let Some(sequence) = first_integer(&rows).map(decode) else {
+                return Ok(None);
+            };
+            let event = authenticated_row(&database, connection, sequence)?;
+            let reference = event
+                .projected_artifacts(true)
+                .into_iter()
+                .find(|reference| {
+                    reference.artifact_id == artifact
+                        && reference.kind == ArtifactKind::DiagnosticJson
+                })
+                .ok_or_else(|| {
+                    failure(LedgerCode::ArtifactEventLinksMismatch.code(), location())
+                })?;
+            Ok(Some(reference))
         })
     }
 

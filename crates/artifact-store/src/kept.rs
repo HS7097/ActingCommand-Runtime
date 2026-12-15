@@ -339,6 +339,48 @@ pub fn list_live_frames(root: &Path) -> std::io::Result<std::collections::BTreeS
     Ok(ids)
 }
 
+/// The artifact id of an object file name `artifact_<hex>.json`, a JSON object of the live store
+/// (a diagnostic, a manifest or a report; the ledger knows which).
+pub(crate) fn json_object_id(object_file: &str) -> Option<&str> {
+    let id = object_file.strip_suffix(".json")?;
+    let hex = id.strip_prefix("artifact_")?;
+    (!hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The frame cleaner's reclamation of the diagnostic JSON objects of ended runs
+/// (`contracts/ledger-store.md`, "Frame cleaner"): the JSON objects present in the live store under
+/// `root`, by the canonical artifact id of their object file `artifacts\<shard>\artifact_<hex>.json`,
+/// listed as [`list_live_frames`] lists the frames, which it leaves alone. It reads no file
+/// contents and tells no kind apart. A root without `artifacts\`, and a shard folder that vanishes
+/// meanwhile, hold no object; a name that is not a JSON object file name is skipped; any other
+/// listing error is returned.
+pub fn list_live_json_objects(root: &Path) -> std::io::Result<std::collections::BTreeSet<String>> {
+    let mut ids = std::collections::BTreeSet::new();
+    let shards = match fs::read_dir(root.join(OBJECT_DIRECTORY)) {
+        Ok(shards) => shards,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(ids),
+        Err(error) => return Err(error),
+    };
+    for shard in shards {
+        let shard = shard?;
+        if !shard.file_type()?.is_dir() {
+            continue;
+        }
+        let files = match fs::read_dir(shard.path()) {
+            Ok(files) => files,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for file in files {
+            let file = file?;
+            if let Some(id) = file.file_name().to_str().and_then(json_object_id) {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 /// Workflow #375 R5e: every leaf below `kept\<date>\` with its kept frame files and their sizes,
 /// by the rules of the readers' walk: `kept\` itself absent is no leaf; `kept\` that is a reparse
 /// point, or any other listing error, fails (`artifact_kept_walk_failed`); a reparse point is never
