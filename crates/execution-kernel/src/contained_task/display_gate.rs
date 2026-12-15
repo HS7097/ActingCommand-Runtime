@@ -23,7 +23,10 @@
 //!   anchor area is at least the base along both axes (`anchors_hold_the_base`), where no
 //!   region's placement is refused. Workflow #522 S1 (the coordinator's ruling of 12-14, item 3):
 //!   a translation whose anchor area is smaller than the base along an axis passes too, its search
-//!   hints never smaller than themselves and its positional boxes cut at the scale frame;
+//!   hints never smaller than themselves and its positional boxes cut at the scale frame. Workflow
+//!   #522 S3a: under a rule by `factor` a search hint is, along each axis, the envelope of its
+//!   places by the start, the middle and the end (grown by |room| towards the room's side), cut to
+//!   the scale frame, whatever its corners' zones;
 //! - **anything else** (a frame cropped from its display, a frame turned upright) waits for a
 //!   later slice: `display_map_unresolved` with `translation_unsupported` (a turned frame:
 //!   `orientation_mismatch`) at `display_map_build`, and the run ends with no input;

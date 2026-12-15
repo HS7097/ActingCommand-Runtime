@@ -2614,7 +2614,12 @@ writes it:
   is ([display-adapter.md](display-adapter.md), section 2.3), and the run's records name `factor`,
   the factor as their `scale_num / scale_den` and no `scale_area` (`ledger` revision 14). A Runtime
   before #522 S1 refuses a file that writes the word or the member: take such a rule out of the
-  instance (or write it by `height` or `width`) before going back.
+  instance (or write it by `height` or `width`) before going back. Workflow #522 S3a: under a rule
+  by `factor` a search hint (a template's search region, a text to locate) is, along each axis, the
+  envelope of its places by the start, the middle and the end, the region grown by the room's
+  absolute value towards the room's side and cut to the frame ([display-adapter.md](display-adapter.md),
+  section 3), so a mark the game moves with another zone than its region's corners' is still found
+  there; under `height` and `width`, and for every positional box and point, nothing changes.
 
 ## Template variants (Workflow #392 DA-V, since 0.12.138)
 
