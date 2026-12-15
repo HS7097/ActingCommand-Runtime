@@ -810,8 +810,13 @@ fn between_each_broken_rule_of_the_declaration_is_refused() {
     located["targets"][2]["locate"] =
         json!({"normalize": "identity_v1", "blocks": "detect", "line_merge": {"gap_factor": 0}});
     let error = refusal(&located);
+    let issue = error.declaration_issue().expect("a declaration refusal");
+    assert_eq!(issue.field_path, "/targets/2/locate");
+    assert_eq!(issue.reason, ResourceDeclarationReason::InvalidValue);
     assert!(
-        error.message().contains("/targets/2/locate"),
+        error
+            .message()
+            .contains("a region between two templates is read, never located"),
         "{}",
         error.message()
     );
