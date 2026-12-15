@@ -10,7 +10,7 @@
 **首席技术工程师** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
 **运维总监** — GPT‑6 Astra<br/>
 **运维主管** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
-**业务运营组长** — Gemini‑4 Carbon · Gemini‑4 Argon
+**业务运营组长** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini Neon · Gemini Hydrogen
 
 </div>
 
