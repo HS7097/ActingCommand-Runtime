@@ -1266,11 +1266,12 @@ fn serve(
                     status: status.clone(),
                 }
             }
-            RuntimeOperation::RuntimeFactSnapshot => {
+            RuntimeOperation::RuntimeFactSnapshot { .. } => {
                 record("runtime_fact_snapshot");
                 RuntimeResult::RuntimeFactSnapshot {
                     snapshot: answers.facts.clone(),
                     config_version: None,
+                    records_total: None,
                 }
             }
             RuntimeOperation::MonitorStatus => {

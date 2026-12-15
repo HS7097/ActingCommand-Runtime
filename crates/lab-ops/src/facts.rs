@@ -25,6 +25,14 @@ use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+/// FACT-PREFIX: the records `status --config` answers ([`config_records`]), as the prefixes of
+/// one read.
+const CONFIG_FACT_PREFIXES: [&str; 3] = [
+    CONFIG_SUBSYSTEMS_FACT_KEY,
+    CONFIG_SELECTION_FACT_KEY,
+    CONFIG_PARAMETERS_FACT_PREFIX,
+];
+
 /// The members an answer written whole to its caller's export keeps beside `export` (Workflow
 /// #429 R-4: the config read's `config_version` too). Workflow #434 LAB-5D: moved from MCP's
 /// `ac_facts`.
@@ -145,32 +153,55 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Answered, 
     let mut config_version = None;
     let mut warnings = Vec::new();
     let (read_at_unix_ms, member, body, records_total, records_kept) = match request {
-        FactsRequest::Program { key_prefix } => {
-            let mut snapshot = client.runtime_fact_snapshot().map_err(Failure::Runtime)?;
+        // FACT-PREFIX (`runtime-client` 27): with `--key-prefix`, the Runtime keeps the prefix's
+        // records before it builds and measures its answer when its manifest declares it, and
+        // answers the store's records before them; without one, the whole store, which is refused
+        // past one frame as before (paged whole reads are a later slice).
+        FactsRequest::Program {
+            key_prefix: Some(prefix),
+        } => {
+            let read = crate::runtime_facts::read_as(
+                client,
+                &[prefix],
+                &crate::runtime_facts::program_reading(),
+            )
+            .map_err(Failure::Runtime)?;
+            let answered = read.snapshot.records.len();
+            (
+                read.snapshot.taken_at_unix_ms,
+                "snapshot",
+                encode(&read.snapshot)?,
+                usize::try_from(read.records_total).unwrap_or(usize::MAX),
+                answered,
+            )
+        }
+        FactsRequest::Program { key_prefix: None } => {
+            let snapshot = client.runtime_fact_snapshot().map_err(Failure::Runtime)?;
             let total = snapshot.records.len();
-            snapshot
-                .records
-                .retain(|record| kept(key_prefix.as_deref(), &record.key));
-            let answered = snapshot.records.len();
             (
                 snapshot.taken_at_unix_ms,
                 "snapshot",
                 encode(&snapshot)?,
                 total,
-                answered,
+                total,
             )
         }
+        // FACT-PREFIX: the records `config_records` reads alone, kept by a Runtime whose manifest
+        // declares it; `records_total` the store's records, as before.
         FactsRequest::Config => {
-            let (snapshot, version) = client
-                .runtime_fact_snapshot_versioned()
-                .map_err(Failure::Runtime)?;
-            config_version = version;
-            let records = config_records(&snapshot)?;
+            let read = crate::runtime_facts::read_as(
+                client,
+                &CONFIG_FACT_PREFIXES,
+                &crate::runtime_facts::program_reading(),
+            )
+            .map_err(Failure::Runtime)?;
+            config_version = read.config_version;
+            let records = config_records(&read.snapshot)?;
             (
-                snapshot.taken_at_unix_ms,
+                read.snapshot.taken_at_unix_ms,
                 "records",
                 encode(&records)?,
-                snapshot.records.len(),
+                usize::try_from(read.records_total).unwrap_or(usize::MAX),
                 records.len(),
             )
         }

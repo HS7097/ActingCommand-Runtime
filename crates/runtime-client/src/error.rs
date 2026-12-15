@@ -242,6 +242,9 @@ pub struct RuntimeClientError {
     /// Workflow #433 LABDO-1: the Runtime's answer to a Lab operation whose client check failed
     /// after the receipt arrived.
     lab_operation_answer: Option<Box<LabOperationAnswer>>,
+    /// FACT-PREFIX fix round 1: the caller's own reason for the request it sent, when it gave one
+    /// ([`Self::with_related_outcome`]).
+    related_outcome: Option<Box<Outcome>>,
 }
 
 impl RuntimeClientError {
@@ -362,7 +365,21 @@ impl RuntimeClientError {
             };
             outcome = outcome.link(relation, related.outcome());
         }
+        if let Some(reason) = self.related_outcome.as_deref() {
+            outcome = outcome.link(CauseRelation::Related, reason.clone());
+        }
         outcome
+    }
+
+    /// FACT-PREFIX fix round 1 (`contracts/runtime-fact-store.md`, "Read operation"): this failure
+    /// with `reason`, the caller's own reason for the request it sent, as a `related` link of
+    /// [`Self::outcome`] and at the end of its text. Its code, class and receipts are unchanged.
+    /// The Lab says by it why it read the Runtime's facts whole when that read is refused past one
+    /// frame.
+    #[must_use]
+    pub fn with_related_outcome(mut self, reason: Outcome) -> Self {
+        self.related_outcome = Some(Box::new(reason));
+        self
     }
 
     pub fn committed_receipt(&self) -> Option<&RuntimeReceipt> {
@@ -461,6 +478,7 @@ impl RuntimeClientError {
             receipt_header_io: None,
             player_hold: None,
             lab_operation_answer: None,
+            related_outcome: None,
         }
     }
 
@@ -481,6 +499,7 @@ impl RuntimeClientError {
             receipt_header_io: None,
             player_hold: None,
             lab_operation_answer: None,
+            related_outcome: None,
         }
     }
 
@@ -501,6 +520,7 @@ impl RuntimeClientError {
             receipt_header_io: None,
             player_hold: None,
             lab_operation_answer: None,
+            related_outcome: None,
         }
     }
 
@@ -672,6 +692,7 @@ impl fmt::Debug for RuntimeClientError {
             .field("receipt_header_io", &self.receipt_header_io)
             .field("committed_receipt", &self.committed_receipt.is_some())
             .field("received_receipt", &self.received_receipt().is_some())
+            .field("related_outcome", &self.related_outcome)
             .finish()
     }
 }
@@ -722,6 +743,9 @@ impl fmt::Display for RuntimeClientError {
         }?;
         if let Some(context) = &self.receipt_header_io {
             write!(formatter, "; receipt_header_io={context:?}")?;
+        }
+        if let Some(reason) = &self.related_outcome {
+            write!(formatter, "; related: {reason}")?;
         }
         Ok(())
     }

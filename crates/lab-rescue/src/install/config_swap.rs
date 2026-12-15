@@ -299,7 +299,7 @@ pub(crate) fn instructions_refusal(
     let host = operation.host();
     let rows = host
         .runtime()
-        .config(&loaded.state_root)
+        .config(&loaded.state_root, &operation.paths().root)
         .map_err(|cause| {
             super::refusal(command, InstallRefusal::RuntimeNotRunning)
                 .joined(CauseRelation::CausedBy, cause)

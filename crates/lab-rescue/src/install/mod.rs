@@ -283,6 +283,10 @@ mod gate_place_check;
 // hand back by its own code; a running short-lived helper is renamed aside, never refused.
 #[cfg(test)]
 mod gate_install_busy;
+// Test-only: FACT-PREFIX, the configuration facts read by the keys the installer reads when the
+// root's Runtime declares `runtime-client` 27, so that a stop passes a store over one frame.
+#[cfg(test)]
+mod gate_fact_prefix;
 
 pub(crate) use host::{Host, SystemHost};
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

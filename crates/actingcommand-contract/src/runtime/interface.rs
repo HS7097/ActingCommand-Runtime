@@ -788,7 +788,7 @@ impl RuntimeOperation {
             Self::ProjectInterface { .. } => Kind::ProjectInterface,
             Self::ProjectPolicyInputIdentity { .. } => Kind::ProjectPolicyInputIdentity,
             Self::MonitorStatus => Kind::MonitorStatus,
-            Self::RuntimeFactSnapshot => Kind::RuntimeFactSnapshot,
+            Self::RuntimeFactSnapshot { .. } => Kind::RuntimeFactSnapshot,
             Self::InstanceFactSnapshot { .. } => Kind::InstanceFactSnapshot,
             Self::PerformanceStatus => Kind::PerformanceStatus,
             Self::FactRefreshStatus => Kind::FactRefreshStatus,

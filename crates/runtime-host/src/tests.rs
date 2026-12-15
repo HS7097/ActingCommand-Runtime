@@ -428,6 +428,9 @@ mod gate_455_sl3;
 // cut by its bytes, and a read past the frame refused with its code instead of a dropped
 // connection.
 mod gate_503_factp;
+// FACT-PREFIX (`runtime-client` 27): the Runtime's own facts read by key prefixes, kept under the
+// write gate before the frame is measured, with the whole read's header and settings' version.
+mod gate_fact_prefix;
 
 // #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
 // fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.

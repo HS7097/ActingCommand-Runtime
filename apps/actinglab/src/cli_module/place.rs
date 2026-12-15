@@ -63,3 +63,17 @@ pub(crate) fn installation_location() -> Option<Result<Location, Outcome>> {
     }
     locate::installed_location().transpose()
 }
+
+/// FACT-PREFIX fix round 1 (the independent review's B6): the install root this process's program
+/// runs from by its place alone (`lab_ops::locate::program_root`), reading neither the root's
+/// selection nor its configuration, or why there is none (`install_root_unresolved` outside any
+/// installed root). In test builds the place a test set (`super::authoring::test_place`), as
+/// [`installation_location`] reads it. Its Runtime manifest says whether the Runtime keeps a fact
+/// read's prefixes (`lab_ops::runtime_facts`).
+pub(crate) fn program_root() -> Result<PathBuf, Outcome> {
+    #[cfg(test)]
+    if let Some(program) = super::authoring::test_place::program() {
+        return locate::program_root_of(&program, None);
+    }
+    locate::program_root()
+}

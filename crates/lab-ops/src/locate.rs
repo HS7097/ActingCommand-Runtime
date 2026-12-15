@@ -132,6 +132,29 @@ pub fn installed_location_from(
     }))
 }
 
+/// FACT-PREFIX fix round 1 (the independent review's B6): the install root of this process's
+/// program by its place alone ([`program_root_of`]).
+pub fn program_root() -> Result<PathBuf, Outcome> {
+    let (program, process) = this_program()?;
+    program_root_of(&program, process)
+}
+
+/// FACT-PREFIX fix round 1 (B6): the install root of a program at `program`, started through the
+/// install selection `process` when that is given, by its place alone: the root [`locate_from`]
+/// finds, reading neither the root's selection nor its configuration, so that a configuration that
+/// cannot be read hides no root. Outside any installed root `install_root_unresolved` with the
+/// program as `path`, as [`locate_from`] answers it.
+pub fn program_root_of(
+    program: &Path,
+    process: Option<&InstalledProcess>,
+) -> Result<PathBuf, Outcome> {
+    match process {
+        Some(selected) => Ok(selected.root().to_path_buf()),
+        None => installed_root(program)
+            .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(program)),
+    }
+}
+
 /// The installed root a program at `program` acts in, with the root's selection as it is now
 /// (`None` for a single-location root): the root of `process` when it was started through one,
 /// else the root of its own place ([`installed_root`]); `None` outside any installed root.

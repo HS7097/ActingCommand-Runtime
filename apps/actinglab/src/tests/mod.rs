@@ -363,6 +363,10 @@ mod gate_503_noise_b;
 // that changed between its pages is answered with its warning.
 #[path = "gate_503_factp.rs"]
 mod gate_503_factp;
+// FACT-PREFIX: the Lab's readers ask only their keys of the Runtime's facts when the program root's
+// manifest declares `runtime-client` 27, and read them whole, as before, otherwise.
+#[path = "gate_fact_prefix.rs"]
+mod gate_fact_prefix;
 // Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
 // nothing else so.
 #[path = "gate_506_s1.rs"]
@@ -489,6 +493,14 @@ fn env_lock() -> std::sync::MutexGuard<'static, ()> {
     ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// FACT-PREFIX fix round 1: a deadline no test reaches, for a Lab read that takes its caller's
+/// deadline (the overview's). It only anchors that bound and measures nothing. A gate file reads no
+/// clock itself (test plan v2.2 §2.1 guard 3), so it takes this one, as runtime-client's gate files
+/// take `unreached_deadline` of its `tests.rs`.
+fn unreached_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60 * 60)
 }
 
 fn set_config_env(path: impl AsRef<Path>) {

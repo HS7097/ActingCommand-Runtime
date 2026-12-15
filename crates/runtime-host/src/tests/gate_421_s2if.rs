@@ -107,7 +107,7 @@ fn start_report(host: &RuntimeHost) -> RuntimeStartReport {
 /// (what the installer's check compares with S0).
 fn instructions_in_effect(host: &RuntimeHost) -> Vec<(String, String)> {
     let mut client = TestClient::connect(host);
-    let request = client.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = client.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = client.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("expected the runtime fact snapshot: {receipt:?}");

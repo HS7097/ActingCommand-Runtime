@@ -216,7 +216,7 @@ fn records(host: &RuntimeHost, request: &RuntimeRequest) -> Vec<Recorded> {
 
 // The channel of `key`'s `host.config_overrides` row, read on `reader`.
 fn settings_row_channel(reader: &mut TestClient, key: &str) -> Option<FactScalar> {
-    let request = reader.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = reader.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("the runtime fact snapshot: {receipt:?}");

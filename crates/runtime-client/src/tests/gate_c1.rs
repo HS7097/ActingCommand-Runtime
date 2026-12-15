@@ -332,7 +332,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
         ("status", RuntimeOperation::status(), io),
         (
             "runtime_fact_snapshot",
-            RuntimeOperation::RuntimeFactSnapshot,
+            RuntimeOperation::runtime_fact_snapshot(),
             io,
         ),
     ] {

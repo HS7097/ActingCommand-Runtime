@@ -1239,3 +1239,16 @@ tests = [
     "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_a_lifecycle_word_is_lowercase_within_64_bytes_and_the_phase_refuses_unknown_members",
 ]
 incident = ["LIFECYCLE-PHASE"]
+
+# FACT-PREFIX (the coordinator's work order of 12-15; runtime-client 27; contracts/runtime-fact-store.md, "Read operation"; contracts/component-interfaces.md, the runtime-client row of revision 27): a RuntimeFactSnapshot read without key_prefixes encodes byte for byte as under revision 26 ({"operation":"runtime_fact_snapshot"}), alone and in its envelope, and reads back; one with them names them and round-trips; an answer without records_total names none, one with it round-trips. 1 to 16 prefixes of 1 to 128 bytes without a control or whitespace character validate, a whole key among them; no prefix, 17 prefixes, an empty one, one of 129 bytes, one with a space or a line end are invalid_runtime_fact_key and no request carries them. The request kind as revision 26 declared it (a unit variant of the internally tagged enum, deny_unknown_fields) reads a request with prefixes as the whole read, the member passed over. The client's read by prefixes sends them as given and answers the kept records of the Runtime's scope and of an instance's with the settings' version and records_total; an answer without records_total (a Runtime of 26 or lower) or holding a record no prefix starts is runtime_result_unexpected; for a Runtime whose manifest does not declare 27 it sends the whole read alone, keeps the prefixes itself with the whole count and version, and answers that read's refusal past the frame as it is. Fix round 1 (the independent review's B5): the read without key_prefixes is compared as serialized bytes, alone and as its span in the envelope (no key_prefixes there), and the answer without records_total as the bytes of revision 26's answer kind.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c1_a_read_without_prefixes_is_revision_26s_and_one_with_them_round_trips",
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c2_prefixes_within_their_bounds_validate_and_others_are_refused",
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c3_a_reader_of_revision_26_reads_a_read_by_prefixes_as_the_whole_read",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k1_the_read_by_prefixes_sends_them_and_answers_the_records_of_both_scopes",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k2_an_answer_without_its_total_or_with_a_record_no_prefix_starts_is_unexpected",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k3_a_runtime_below_27_is_read_whole_and_its_refusal_answered_as_it_is",
+]
+incident = ["FACT-PREFIX"]

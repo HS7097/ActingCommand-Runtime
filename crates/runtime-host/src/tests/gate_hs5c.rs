@@ -199,7 +199,7 @@ fn clear_request(ids: &IdentifierIssuer, node: &Node) -> RuntimeRequest {
 fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, String) {
     let receipt = send(
         host,
-        &runtime_request(ids, RuntimeOperation::RuntimeFactSnapshot),
+        &runtime_request(ids, RuntimeOperation::runtime_fact_snapshot()),
         5390,
     );
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {

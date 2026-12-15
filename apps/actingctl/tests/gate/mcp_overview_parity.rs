@@ -615,7 +615,7 @@ fn serve(
                     status: status.clone(),
                 }
             }
-            RuntimeOperation::RuntimeFactSnapshot => {
+            RuntimeOperation::RuntimeFactSnapshot { .. } => {
                 record("runtime_fact_snapshot");
                 RuntimeResult::RuntimeFactSnapshot {
                     snapshot: RuntimeFactSnapshot {
@@ -628,6 +628,7 @@ fn serve(
                         records: Vec::new(),
                     },
                     config_version: None,
+                    records_total: None,
                 }
             }
             RuntimeOperation::MonitorStatus => {
