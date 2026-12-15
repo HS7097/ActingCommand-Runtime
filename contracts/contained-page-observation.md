@@ -203,3 +203,45 @@ is then `rejected`. (DA-5ab's fix round 1 judged both against the package's base
   `session recover` wakes the session on, never that the screen is ready for
   input; observe's `standby` is always `false`, so read `matched` and `state`
   there.
+
+## The brief
+
+#517 BRIEF: `observe --capture --brief` (MCP `ac_lab_observe` with `brief: true`) answers one short
+line in place of the answer above: which page the instance shows, what can be tapped there and what
+text was read there.
+
+- **Its shape.** `{instance, page, matched, frame: [device width, device height], tap: [[name, x, y,
+  w, h], …], gone: [name, …], text: [[field, value], …], omitted: {tap, gone, text}, truncated,
+  projection: [sequence, the first 16 hex digits of content_sha256], warnings}`, from the
+  projection the Runtime answered (`projection_sequence` and the projection's `content_sha256`).
+  `tap` is every element recognised and actionable whose input is a tap, in the projection's order
+  (an element whose input is a drag is no tap and is not listed); `gone` is every entry the
+  projection lists as missing; `text` every value entry that read a text (its `raw_text`, else the
+  first OCR text an evaluation of it read), `[field, null]` for one redacted. A name is the entry's
+  label, else its resource id, a missing target's its target id, a value's its field's id, else its
+  target's; never an element's long `id`; cut to at most 40 bytes at a character boundary.
+- **Its coordinates.** Every rectangle of `tap` is in the device's pixels, the pixels `tap`,
+  `swipe` and `long-tap` take, on any display: the projection's frame (the base under the identity
+  and a pure scale, the scale frame on a translation, which has the device frame's shape) is mapped
+  onto the device frame by the display adapter's own map of a frame read back from its picture
+  (`lab_display_map`, each axis by its own factor), and each rectangle is rounded outward as a
+  projection box is (section 5 of [display-adapter.md](display-adapter.md)). On a translation that
+  factor is the device size over the scale frame's, which is the rule's `s` to within the rounding
+  of the scale frame's size, so a rectangle may differ from the rule's by a pixel.
+- **Its bound.** The line, serialised, is at most 2048 bytes (`MIN_PROJECTION_HARD_LIMIT_BYTES`;
+  the line actinglab prints adds its `outcome`). Over it, entries go from the end of `text`, then
+  of `gone`, then of `tap`, one at a time until it fits; `omitted` counts each list's and
+  `truncated` is true. `instance`, `page`, `matched`, `frame`, `projection` and `warnings` are never
+  cut; a line of those alone over the bound is refused `observe_identity_limit_exceeded`.
+- **Its pins.** Once the observation stands, its debug session's records are read (`QueryEvents`)
+  and the Lab pin of every frame the observation took (its target consensus's, its candidate
+  layout series' and its current frame) is released (`ReleaseLabPin`), so that those frames take
+  the ordinary retention of frames. A pin not released is the warning `observe_frame_pin_kept:
+  <why>` (with the number of frames when several kept theirs for one reason), and the line still
+  stands. A Runtime projection that itself left entries out adds `observe_projection_truncated`.
+  Nothing else is recorded.
+- **Its switch.** Read with `--capture` only; with `--scene` it is refused `conflicting` by the
+  path's read list. With `--fields`, `--verbose` (the verb's or actinglab's global), `--pretty`,
+  `--with-frame`, `--preview` or `--record` it is `validation_failed`, `argument_problem`
+  `conflicting`, before anything is read or captured. Without it every answer is as before, byte
+  for byte.
