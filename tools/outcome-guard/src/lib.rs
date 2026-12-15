@@ -777,6 +777,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         checks: &[Check::G5],
         reason: "standing: watchdog status reads who asked for the shutdown a formal close followed from the closed owner's daemon log, whose line names it by an info code of the runtime host (runtime_shutdown_accepted; contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"), which the watchdog does not depend on outside its tests; this one function spells it",
     },
+    AllowEntry {
+        path: "crates/actingcommand-contract/src/event/payload.rs",
+        item: Some("RuntimeLifecyclePhase::kind_word"),
+        checks: &[Check::G5],
+        reason: "standing: a runtime lifecycle phase's word (LIFECYCLE-PHASE, runtime-client 26: the kind each phase serializes as, which a page asked with_lifecycle_phase shows) is a word of the phase vocabulary, not a code or a location; the phase standard_pack_read shares its spelling with the runtime host's location standard_pack_read, which the contract, a dependency of the runtime host, cannot name; this one function spells the phase words, and a test holds each equal to its phase's serialized kind",
+    },
     // A2d bridges: channels of the execution and recognition group that stay strings until the
     // slice the reason names removes the entry (brief-a2bcd.md).
     bridge(
