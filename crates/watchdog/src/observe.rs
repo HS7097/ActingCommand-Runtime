@@ -16,7 +16,10 @@ use crate::packs::ROOT_CONFIG_FILE;
 use crate::process_probe::NamedProcess;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource};
-use actingcommand_contract::{InstalledProcess, OWNER_JOURNAL_LIMIT, RUNTIME_INFO_FILE};
+use actingcommand_contract::{
+    ChannelVia, EventActor, EventSource, InstalledProcess, OWNER_JOURNAL_LIMIT, RUNTIME_INFO_FILE,
+    RequestId, RuntimeChannel,
+};
 use actingcommand_lab_ops::front;
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig};
@@ -793,6 +796,91 @@ pub fn terminal_outcome(tail: &str, root: Option<&Path>) -> Option<Outcome> {
     match root {
         Some(root) if names_other_root(&outcome, root) => None,
         _ => Some(outcome),
+    }
+}
+
+/// The code of the report line an accepted shutdown request leaves in the daemon log, before
+/// `runtime_stopped` (`contracts/runtime-interface.md`, "Who asked for an accepted shutdown").
+pub const SHUTDOWN_ACCEPTED: &str = "runtime_shutdown_accepted";
+
+/// Who asked for an accepted shutdown and when, as its `runtime_shutdown_accepted` line says:
+/// `requested_at_unix_ms` is the line's `at_unix_ms`; the words are the line's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShutdownRequest {
+    pub requested_at_unix_ms: u64,
+    pub request_id: String,
+    pub source: String,
+    pub actor: String,
+    pub channel: Option<String>,
+    pub via: Option<String>,
+}
+
+/// What a log tail says of the last accepted shutdown request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShutdownLine {
+    /// No `runtime_shutdown_accepted` line that holds an outcome envelope.
+    Absent,
+    Read(ShutdownRequest),
+    /// The last one lacks the value `name`, or holds there no word of that value's vocabulary
+    /// (for `request_id` no request id, for `at_unix_ms` no time).
+    Unrecognised {
+        name: &'static str,
+    },
+}
+
+/// The last `runtime_shutdown_accepted` line of the log at `log`, read as F reads its terminal
+/// outcome: its last 64 KiB, an `OUTCOME actingd:` line that holds no envelope passed over. An
+/// unreadable log is `watchdog_log_unreadable` (`path`).
+pub fn shutdown_accepted(log: &Path) -> Result<ShutdownLine, Outcome> {
+    Ok(shutdown_line(&read_tail(log)?))
+}
+
+/// [`shutdown_accepted`] of a log tail.
+pub fn shutdown_line(tail: &str) -> ShutdownLine {
+    let Some(outcome) = tail.lines().rev().find_map(|line| {
+        let envelope = line.trim().strip_prefix("OUTCOME actingd: ")?;
+        serde_json::from_str::<OutcomeEnvelope>(envelope)
+            .ok()
+            .map(OutcomeEnvelope::into_outcome)
+            .filter(|outcome| outcome.code().as_str() == SHUTDOWN_ACCEPTED)
+    }) else {
+        return ShutdownLine::Absent;
+    };
+    match shutdown_request(&outcome) {
+        Ok(request) => ShutdownLine::Read(request),
+        Err(name) => ShutdownLine::Unrecognised { name },
+    }
+}
+
+/// The request a `runtime_shutdown_accepted` line names, or the name of a value it lacks or
+/// cannot be read. `channel` and `via` may be absent; `source`, `actor`, `request_id` and
+/// `at_unix_ms` may not.
+fn shutdown_request(outcome: &Outcome) -> Result<ShutdownRequest, &'static str> {
+    Ok(ShutdownRequest {
+        source: word::<EventSource>(outcome, "source")?.ok_or("source")?,
+        actor: word::<EventActor>(outcome, "actor")?.ok_or("actor")?,
+        channel: word::<RuntimeChannel>(outcome, "channel")?,
+        via: word::<ChannelVia>(outcome, "via")?,
+        request_id: word::<RequestId>(outcome, "request_id")?.ok_or("request_id")?,
+        requested_at_unix_ms: outcome
+            .value("at_unix_ms")
+            .and_then(Value::as_u64)
+            .ok_or("at_unix_ms")?,
+    })
+}
+
+/// The value `name` of `outcome` as its text when it reads as a `T` (a word of the vocabulary
+/// `T` spells, or a request id): `Ok(None)` without the value, `Err(name)` with any other value.
+fn word<T: serde::de::DeserializeOwned>(
+    outcome: &Outcome,
+    name: &'static str,
+) -> Result<Option<String>, &'static str> {
+    let Some(value) = outcome.value(name) else {
+        return Ok(None);
+    };
+    match (value.as_str(), serde_json::from_value::<T>(value.clone())) {
+        (Some(text), Ok(_)) => Ok(Some(text.to_owned())),
+        _ => Err(name),
     }
 }
 
