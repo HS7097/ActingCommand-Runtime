@@ -215,7 +215,7 @@ text was read there.
   projection: [sequence, the first 16 hex digits of content_sha256], warnings}`, from the
   projection the Runtime answered (`projection_sequence` and the projection's `content_sha256`).
   `tap` is every element recognised and actionable whose input is a tap, in the projection's order
-  (an element whose input is a drag is no tap and is not listed); `gone` is every entry the
+  (an element whose input is a drag is no tap and is not in `tap`); `gone` is every entry the
   projection lists as missing; `text` every value entry that read a text (its `raw_text`, else the
   first OCR text an evaluation of it read), `[field, null]` for one redacted. A name is the entry's
   label, else its resource id, a missing target's its target id, a value's its field's id, else its
@@ -228,18 +228,24 @@ text was read there.
   projection box is (section 5 of [display-adapter.md](display-adapter.md)). On a translation that
   factor is the device size over the scale frame's, which is the rule's `s` to within the rounding
   of the scale frame's size, so a rectangle may differ from the rule's by a pixel.
-- **Its bound.** The line, serialised, is at most 2048 bytes (`MIN_PROJECTION_HARD_LIMIT_BYTES`;
-  the line actinglab prints adds its `outcome`). Over it, entries go from the end of `text`, then
-  of `gone`, then of `tap`, one at a time until it fits; `omitted` counts each list's and
-  `truncated` is true. `instance`, `page`, `matched`, `frame`, `projection` and `warnings` are never
-  cut; a line of those alone over the bound is refused `observe_identity_limit_exceeded`.
+- **Its bound.** What is measured is the whole line actinglab prints for the answer, its
+  `outcome` and `warnings` included, serialised as it is printed (the line of the command line
+  and of a `serve` child alike): at most 2048 bytes (`MIN_PROJECTION_HARD_LIMIT_BYTES`). The
+  `outcome` counts with the bytes it takes, no constant set aside for it. Over the bound, entries
+  go from the end of `text`, then of `gone`, then of `tap`, one at a time until the printed line
+  fits; `omitted` counts each list's and `truncated` is true. `instance`, `page`, `matched`,
+  `frame`, `projection` and `warnings` are never cut; a line of those alone over the bound is
+  refused `observe_identity_limit_exceeded`.
 - **Its pins.** Once the observation stands, its debug session's records are read (`QueryEvents`)
   and the Lab pin of every frame the observation took (its target consensus's, its candidate
   layout series' and its current frame) is released (`ReleaseLabPin`), so that those frames take
   the ordinary retention of frames. A pin not released is the warning `observe_frame_pin_kept:
   <why>` (with the number of frames when several kept theirs for one reason), and the line still
   stands. A Runtime projection that itself left entries out adds `observe_projection_truncated`.
-  Nothing else is recorded.
+  Releasing those pins is all the brief writes: it releases only the Lab pins of the frames this
+  observation took, and writes nothing else, so the row `observe` stays `writes: false`. An
+  observation that fails releases no pin, as one without `--brief` releases none. Under the global
+  `--dry-run` the pins are released all the same.
 - **Its switch.** Read with `--capture` only; with `--scene` it is refused `conflicting` by the
   path's read list. With `--fields`, `--verbose` (the verb's or actinglab's global), `--pretty`,
   `--with-frame`, `--preview` or `--record` it is `validation_failed`, `argument_problem`

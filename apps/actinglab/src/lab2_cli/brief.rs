@@ -21,15 +21,20 @@
 //!   as missing; `text` every value entry that read a text, `[field, null]` for one redacted. A name
 //!   is the entry's label, else its resource id (a missing target's: its target id), never an
 //!   element's long id, cut to at most 40 bytes at a character boundary.
-//! - **The bound**: the line, serialised, is at most `MIN_PROJECTION_HARD_LIMIT_BYTES` (2048)
-//!   bytes. Over it, entries go from the end of `text`, then of `gone`, then of `tap`, one at a
-//!   time until it fits; `omitted` counts each list's, `truncated` is true. `instance`, `page`,
-//!   `matched`, `frame`, `projection` and `warnings` are never cut; a line of those alone over the
-//!   bound is refused `observe_identity_limit_exceeded`.
+//! - **The bound** (the coordinator's ruling of 12-16, point 1): the whole line actinglab prints
+//!   for the answer, its `outcome` and `warnings` included, serialised as it is printed
+//!   (`cli_module::own_line::success`, the line of the command line and of a `serve` child alike),
+//!   is at most `MIN_PROJECTION_HARD_LIMIT_BYTES` (2048) bytes ([`printed_bytes`]: the outcome
+//!   takes the bytes it takes, no constant). Over it, entries go from the end of `text`, then of
+//!   `gone`, then of `tap`, one at a time until it fits; `omitted` counts each list's, `truncated`
+//!   is true. `instance`, `page`, `matched`, `frame`, `projection` and `warnings` are never cut; a
+//!   line of those alone over the bound is refused `observe_identity_limit_exceeded`.
 //! - **The pins** ([`release_frame_pins`]): every frame the observation took has its Lab pin
 //!   released through the Runtime once the observation stands (`ReleaseLabPin`, the pins found in
 //!   the observation's records, `QueryEvents`); a pin not released is a warning
-//!   `observe_frame_pin_kept` with why, and the line still stands. Nothing else is recorded.
+//!   `observe_frame_pin_kept` with why, and the line still stands. Nothing else is written, so the
+//!   row stays `writes: false`; an observation that fails releases nothing, as without `--brief`;
+//!   under the global `--dry-run` the pins are released all the same.
 
 use super::*;
 use actingcommand_contract::page_projection::{Geometry, PageProjection};
@@ -38,6 +43,8 @@ use actingcommand_ledger::MIN_PROJECTION_HARD_LIMIT_BYTES;
 
 /// The switch that asks for the brief line.
 pub(super) const BRIEF_FLAG: &str = "--brief";
+/// The command whose line the brief line is.
+const COMMAND: &str = "observe";
 /// The most bytes a name of the line takes.
 const NAME_MAX_BYTES: usize = 40;
 /// The hex digits of the projection's content hash the line carries.
@@ -136,9 +143,7 @@ pub(super) fn answer(source: BriefSource<'_>) -> CliOutcome<Value> {
             "projection": [source.sequence, digest],
             "warnings": warnings,
         });
-        let bytes = serde_json::to_vec(&line)
-            .map_err(|error| CliError::device(error.to_string()))?
-            .len();
+        let bytes = printed_bytes(&line)?;
         if bytes <= MIN_PROJECTION_HARD_LIMIT_BYTES {
             return Ok(line);
         }
@@ -152,6 +157,17 @@ pub(super) fn answer(source: BriefSource<'_>) -> CliOutcome<Value> {
             return Err(identity_over_bound(bytes));
         }
     }
+}
+
+/// The bytes of the whole line actinglab prints for the answer `answer`: its members and the
+/// `outcome` the line adds, as the command line and a `serve` child build it
+/// (`cli_module::own_line::success`) and serialise it (`Value`'s compact text); why not, when the
+/// line does not encode.
+fn printed_bytes(answer: &Value) -> CliOutcome<usize> {
+    crate::cli_module::own_line::success(COMMAND, answer.clone())
+        .line
+        .map(|line| line.to_string().len())
+        .map_err(CliError::device)
 }
 
 /// The line's `tap`: each element recognised and actionable whose input is a tap, in the

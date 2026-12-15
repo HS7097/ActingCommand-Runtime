@@ -2,10 +2,12 @@
 
 // #517 BRIEF (the coordinator's work order of 12-16; contracts/contained-page-observation.md,
 // "The brief"): `observe --capture --brief` answers {instance, page, matched, frame, tap, gone,
-// text, omitted, truncated, projection, warnings} in at most 2048 bytes.
+// text, omitted, truncated, projection, warnings}; the whole line actinglab prints for it, its
+// `outcome` included (the coordinator's ruling of 12-16, point 1), is at most 2048 bytes.
 //
-// - A line exactly at its bound is answered whole; one byte more cuts the last text, counted in
-//   `omitted`, `truncated` true, and every identity member kept.
+// - A printed line exactly at its bound is answered whole (its members alone are shorter); one
+//   byte more cuts the last text, counted in `omitted`, `truncated` true, and every identity member
+//   kept.
 // - Cuts take `text` from its end first, then `gone`, then `tap`, the fewest that fit.
 // - A name over 40 bytes is cut at a character boundary (a three-byte character included).
 // - A rectangle is in the device's pixels: on a display of the base's size as it is, on a pure
@@ -19,7 +21,9 @@
 // - A pin not released is a warning of a line that stands; each pin known is sent once.
 //
 // The pins of a request's frames found and released through a sealed Runtime host are
-// `runtime_capture_backend::tests::brief_517_every_frame_one_request_took_has_its_lab_pin_released`.
+// `runtime_capture_backend::tests::brief_517_every_frame_one_request_took_has_its_lab_pin_released`;
+// those of a real `observe --capture --brief` (`ObserveContainedPage`) on a Runtime host are
+// `tests::gate_392_da2b_c1b::brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took`.
 
 use super::*;
 use actingcommand_contract::page_projection::{
@@ -177,8 +181,9 @@ fn brief(projection: &PageProjection, device: (u32, u32)) -> Value {
     .expect("the brief line")
 }
 
+/// The bytes of the whole line actinglab prints for the answer `line`, its `outcome` included.
 fn bytes(line: &Value) -> usize {
-    serde_json::to_vec(line).expect("the line as JSON").len()
+    printed_bytes(line).expect("the printed line")
 }
 
 fn names(list: &Value, at: Option<usize>) -> Vec<Value> {
@@ -216,6 +221,20 @@ fn brief_517_a_line_at_its_bound_is_whole_and_one_byte_more_cuts_the_last_text()
     let projection = projected(BASE, page(&fill));
     let whole = brief(&projection, BASE);
     assert_eq!(bytes(&whole), MIN_PROJECTION_HARD_LIMIT_BYTES, "{whole}");
+    // The bound is the printed line's, its outcome included: the members alone are shorter.
+    let printed = crate::cli_module::own_line::success("observe", whole.clone())
+        .line
+        .expect("the printed line");
+    assert_eq!(
+        printed.to_string().len(),
+        MIN_PROJECTION_HARD_LIMIT_BYTES,
+        "{printed}"
+    );
+    assert!(printed.get("outcome").is_some(), "{printed}");
+    assert!(
+        whole.to_string().len() < MIN_PROJECTION_HARD_LIMIT_BYTES,
+        "{whole}"
+    );
     assert_eq!(whole["truncated"], false, "{whole}");
     assert_eq!(whole["omitted"], json!({"tap": 0, "gone": 0, "text": 0}));
     assert_eq!(whole["tap"], json!([["Open", 100, 50, 201, 33]]));
