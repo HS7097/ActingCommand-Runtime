@@ -1424,6 +1424,44 @@ sentence fails that test.
   all: between calls the scheduler may dispatch a task to it, whose screen a look then shows.
   Pause the instance before playing it by hand.
 
+#### A sheet of frames (#517 SHEET)
+
+- **Parameters.** The row `look` with `frames` or `every_ms` (either asks for it) takes a sheet:
+  `frames` captures, 2 to 9 (default 6), `every_ms` apart, 100 to 2000 (default 500), and at most
+  10000 ms from the first start to the last (`every_ms` at most 10000 over `frames` - 1: else
+  `validation_failed`, reason `range`, with that `max` and `frames` in the details). Never with
+  `still_ms`, `interval_ms` or `still_max_ms` (`validation_failed`, reason `conflicting`);
+  `after_ms` stays a flag `look` does not read, as without a sheet. `look_edge` defaults to 1280.
+  Without `frames` and `every_ms` the look and its answer are as above, byte for byte.
+- **Pace.** The first capture at once; each other starts `every_ms` after the start of the one
+  before it, or at once when that one took longer. Each frame's time is its start less the first
+  frame's start, on the Lab's clock.
+- **Layout.** Three columns of landscape frames (as wide as high too), two of portrait ones, by the
+  first frame; as many rows as the frames fill, an empty cell black. The image is that grid of
+  whole frames with its long edge at `look_edge` (a smaller one keeps its size); a cell is the
+  image's width over the columns and its height over the rows, rounded down, what is left at the
+  right or the bottom black. A frame of the first frame's size fills its cell; another is fitted
+  in it keeping its aspect, centred. JPEG quality 75; over the image bound it is laid out and
+  composed once more at half its long edge (`halved`).
+- **Times.** Each cell's top-left corner holds its time in whole milliseconds, in the font of the
+  recording's previews: light digits on a dark ground one font cell wider all round, each font
+  cell `ceil(cell height / 100)` pixels square (at least one), so that the digits are at least a
+  twentieth of the cell high. The answer gives the same times exactly.
+- **Answer.** `{instance, look}`, `look` the block of a look but `still`, `interval_ms`,
+  `still_ms` and `still_max_ms`, which a sheet does not have (absent, not null): `path`, `bytes`,
+  `width` and `height` the sheet's, `device_width` and `device_height` the first frame's, `scale`
+  the device pixels per pixel of a cell, `waited_ms` the last frame's time, `captures` the frames
+  in the sheet, and `sheet {columns, rows, cell: [width, height], frames: [{at_ms,
+  change_milli}]}`: each frame's time, and its change from the frame before it by the Runtime's
+  one frame-change measure (`contracts/color-digest.md`, Frame change; null for the first).
+- **Failure.** A first capture that cannot be taken fails the call as a look's does, a refusal of
+  the Runtime's (another member of a device group holding the device, or the device lent out) as
+  it is, neither retried nor queued. A later one ends the sheet: it holds the frames taken before
+  it, with `unfinished` and `stopped_by`.
+- **Retention.** Every capture's Lab pin is released at once, as a look's. Only the sheet's JPEG
+  is written, into the `look` folder and its newest 200; no frame of it is written as a Lab file,
+  and nothing of it enters the ledger.
+
 ### 9.4 Changing the table
 
 A slice that builds, changes or opens an operation edits its row in the same pull request. A

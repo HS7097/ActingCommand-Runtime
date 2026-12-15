@@ -79,8 +79,9 @@ pub use lock::RecordingLock;
 pub use model::*;
 // #463 RM-1: the warning `record_template_near_threshold` and where its judgement is.
 pub use near::{NearThresholdAt, TemplateNearThreshold};
-// #463 S1-R: the ruler a copy of a stored frame may carry, and what the answer says of it.
-pub use preview::{PreviewRuler, RulerView};
+// #463 S1-R: the ruler a copy of a stored frame may carry, and what the answer says of it. #517
+// SHEET: the built-in digits, which actinglab writes a sheet's times in.
+pub use preview::{DIGITS, PreviewRuler, RulerView};
 pub use ready::{
     PressPointOnly, ReadyCheckRun, ReadyDetails, ReadyItem, ReadyMark, ReadyOptionConflict,
     ReadySources, ReadyWarningItem, RecordReadyOutcome,
