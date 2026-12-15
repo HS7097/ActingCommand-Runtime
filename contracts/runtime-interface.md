@@ -263,6 +263,29 @@ again after `retry_after_ms` within its `install.stop.shutdown_wait_ms`
 ([install-cli.md](install-cli.md), "The close"); every other client asks once, as before. No
 declared interface range moves.
 
+### Who asked for an accepted shutdown
+
+An accepted `RequestShutdown` is also one daemon line, `runtime_shutdown_accepted` (Info), so that
+a stopped Runtime whose ledger cannot be read still names the request in its log. It is made once
+per accepted request, after the request's `runtime.lifecycle_observed` record (`shutdown_request`,
+decision `accepted`) is written and before the stop is raised, and it goes out as a report line
+(actingd writes those while it runs and once more before its terminal outcome), so it always comes
+before `runtime_stopped`, which does not change. Its values:
+
+| Value | What | Words |
+|---|---|---|
+| `source` | the request envelope's source, as the client sent it | vocabulary `event_source` |
+| `actor` | the request envelope's actor, as the client sent it | vocabulary `event_actor` |
+| `channel` | the channel the door tagged the request with, the one its command records name; absent for a request that passed no door | vocabulary `channel` |
+| `via` | the counter that forwarded the request, only where that binding names one | vocabulary `channel_via` |
+| `request_id` | the request's id | — |
+| `at_unix_ms` | the time of the request's record, the same number | — |
+
+The line carries no other text. A refused request (`runtime_shutdown_denied`,
+`runtime_shutdown_settling`) makes no line; its record says it. A line that cannot be handed over
+never holds the stop back: the daemon log says so as it says a skipped step. No interface range
+moves.
+
 ## Blocks
 
 ### Criteria

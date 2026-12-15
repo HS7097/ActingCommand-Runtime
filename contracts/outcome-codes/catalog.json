@@ -1781,6 +1781,18 @@
       "type": "vocab:lab_option",
       "description": "A Lab option of the installer."
     },
+    "source": {
+      "type": "vocab:event_source",
+      "description": "The source a request's envelope names, as the client sent it (runtime_shutdown_accepted)."
+    },
+    "actor": {
+      "type": "vocab:event_actor",
+      "description": "The actor a request's envelope names, as the client sent it (runtime_shutdown_accepted)."
+    },
+    "via": {
+      "type": "vocab:channel_via",
+      "description": "The counter that forwarded a request on the Lab channel, as its connection's binding names it (runtime_shutdown_accepted)."
+    },
     "required_ms": {
       "type": "duration_ms",
       "description": "Time a step, an observation or an operation needs, in milliseconds."
@@ -7614,6 +7626,90 @@
         },
         "debugging": {
           "description": "Option two: debugging."
+        }
+      }
+    },
+    "event_source": {
+      "description": "The source a request's envelope names, as the client sent it; the value source of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/event.rs",
+        "enum": "EventSource"
+      },
+      "tokens": {
+        "runtime": {
+          "description": "The Runtime itself."
+        },
+        "scheduler": {
+          "description": "The scheduler."
+        },
+        "device": {
+          "description": "A device."
+        },
+        "cli": {
+          "description": "actingctl, and every program that sends its envelope."
+        },
+        "ui": {
+          "description": "The console."
+        },
+        "lab": {
+          "description": "The Lab module."
+        },
+        "system": {
+          "description": "The system."
+        },
+        "adapter": {
+          "description": "An adapter."
+        }
+      }
+    },
+    "event_actor": {
+      "description": "The actor a request's envelope names, as the client sent it; the value actor of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/event.rs",
+        "enum": "EventActor"
+      },
+      "tokens": {
+        "user": {
+          "description": "A person at the console."
+        },
+        "runtime": {
+          "description": "The Runtime itself."
+        },
+        "scheduler": {
+          "description": "The scheduler."
+        },
+        "cli": {
+          "description": "actingctl, and every program that sends its envelope."
+        },
+        "ui": {
+          "description": "The console."
+        },
+        "lab": {
+          "description": "The Lab module."
+        },
+        "agent": {
+          "description": "An agent."
+        },
+        "system": {
+          "description": "The system."
+        }
+      }
+    },
+    "channel_via": {
+      "description": "The counter that forwarded a request on the Lab channel, as its connection's binding names it; the value via of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/interface.rs",
+        "enum": "ChannelVia"
+      },
+      "tokens": {
+        "mcp": {
+          "description": "The MCP counter."
+        },
+        "ui": {
+          "description": "The console."
         }
       }
     },

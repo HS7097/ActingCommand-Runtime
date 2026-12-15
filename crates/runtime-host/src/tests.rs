@@ -292,6 +292,9 @@ mod gate_455_rr3;
 // opens a settling window and is answered `runtime_shutdown_settling` with `retry_after_ms`;
 // every other refusal is answered at once and opens none.
 mod gate_503_sd1;
+// An accepted shutdown request is one report line, `runtime_shutdown_accepted`: who asked and
+// when, in closed words, after the request's record; a refused one makes none.
+mod gate_sd_line;
 // #503 CYC-1 (0.12.84; register §1.526): every stretch of a policy cycle is timed, and the
 // detection preview asks the store nothing the host already knows the answer to.
 mod gate_503_cyc1;

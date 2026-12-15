@@ -475,6 +475,12 @@ outcome_keys! {
     channel: vocab(channel),
     lab_option: vocab(lab_option),
     // Workflow #389 U-0. End.
+    // Who asked for an accepted shutdown (`runtime_shutdown_accepted`): the request envelope's
+    // source and actor, and the counter its connection's binding names as the one that forwarded
+    // it.
+    source: vocab(event_source),
+    actor: vocab(event_actor),
+    via: vocab(channel_via),
     // ---- Workflow #386 SR-0 (scheduling rules): begin ----
     required_ms: duration_ms,
     remaining_ms: duration_ms,

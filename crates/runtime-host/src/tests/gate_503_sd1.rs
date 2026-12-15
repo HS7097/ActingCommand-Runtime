@@ -65,7 +65,7 @@ fn ask(host: &RuntimeHost, ids: &IdentifierIssuer, nth: u64) -> RuntimeReceipt {
 
 /// Runs `inside` while another thread holds a policy cycle in flight, as the policy driver holds
 /// `begin_policy_work` for a whole cycle; the cycle ends once `inside` returned.
-fn with_a_cycle_in_flight<T>(host: &RuntimeHost, inside: impl FnOnce() -> T) -> T {
+pub(super) fn with_a_cycle_in_flight<T>(host: &RuntimeHost, inside: impl FnOnce() -> T) -> T {
     let (held_tx, held_rx) = mpsc::channel();
     let (end_tx, end_rx) = mpsc::channel::<()>();
     thread::scope(|scope| {
