@@ -440,6 +440,10 @@ mod gate_392_da2a;
 // pixels, a found box's first brought back to its base box.
 #[cfg(test)]
 mod gate_392_da2b_a;
+// Workflow #522 S3a: under a rule by `factor` a template drawn where another zone than its search
+// box's corners' moves it is still found.
+#[cfg(test)]
+mod gate_522_s3a;
 // Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
 // tracking area and readable band placed by the dispatched frame's map.
 #[cfg(test)]

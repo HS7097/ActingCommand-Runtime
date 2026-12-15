@@ -13,7 +13,9 @@
 //! frame. A box found where the stretches overlap goes back to the first base box, by start,
 //! middle, end, and an input drawn in it lands where the box was found. Every expected value is
 //! worked out by hand from sections 2 to 5 (`by_hand`), never by the code under test; the sizes
-//! are neutral examples.
+//! are neutral examples. Workflow #522 S3a: under a rule by `factor` a search hint is grown by
+//! |room| towards the room's side along each axis (`gate_522_s3a`); the search hints by `factor`
+//! below expect that, each change marked where it is.
 
 use super::*;
 
@@ -131,6 +133,16 @@ impl ByHand {
             self.start + to + near.max(far),
         )
     }
+
+    /// Workflow #522 S3a: a search hint's span `from .. to` under a rule by `factor`, moved whole by
+    /// the start (nothing) and by the end (all of the room), and the envelope of the two: grown by
+    /// |room| towards the room's side.
+    fn grown(self, from: i64, to: i64) -> (i64, i64) {
+        (
+            self.start + from + self.room.min(0),
+            self.start + to + self.room.max(0),
+        )
+    }
 }
 
 /// The two axes of `map` by hand.
@@ -243,6 +255,9 @@ fn s1_a_factor_of_1735_on_2400x1080_gives_a_1383x622_scale_frame_with_rooms_103_
 /// (12x9 by width), an anchor area of the base's size moved by a left inset of 2 (14x6, the anchors
 /// on the safe area), room across moved by insets on both axes (16x8 by height on the safe area,
 /// insets left 1, top 1, bottom 1) and a factor of 2 with room on both axes (30x14: 15x7).
+/// Workflow #522 S3a changed the expectation of the last one only: under a rule by `factor` a
+/// search hint is grown by the room towards the end along each axis, no longer placed corner by
+/// corner.
 #[test]
 fn s1_under_a_room_of_at_least_0_a_search_hint_is_placed_corner_by_corner() {
     let base = (12, 6);
@@ -273,16 +288,26 @@ fn s1_under_a_room_of_at_least_0_a_search_hint_is_placed_corner_by_corner() {
         let display = map(base, observation, rule);
         let (across, down) = by_hand(&display);
         assert!(across.room >= 0 && down.room >= 0, "{observation:?}");
+        // Workflow #522 S3a: the rule by `factor` grows a search hint by the room towards the end.
+        let grows = rule.is_some_and(|rule| rule.scale_by == DisplayScaleBy::Factor);
         for x in 0..12 {
             for width in 1..=12 - x {
                 for y in 0..6 {
                     for height in 1..=6 - y {
                         let region = rect(x, y, width, height);
-                        let expected = cut(
-                            &display,
-                            across.corners(x, x + width),
-                            down.corners(y, y + height),
-                        );
+                        let expected = if grows {
+                            cut(
+                                &display,
+                                across.grown(x, x + width),
+                                down.grown(y, y + height),
+                            )
+                        } else {
+                            cut(
+                                &display,
+                                across.corners(x, x + width),
+                                down.corners(y, y + height),
+                            )
+                        };
                         assert_eq!(
                             display.map_region(region, None, RegionClass::SearchHint),
                             Ok(expected),
@@ -304,24 +329,42 @@ fn s1_under_a_room_of_at_least_0_a_search_hint_is_placed_corner_by_corner() {
 /// rooms of -2 and -1 (a factor of 2 on 20x10: 10x5) every box of positive size inside the base is
 /// the hand envelope, never refused, at least as long as itself before the cut, and covering both
 /// of its landings.
+///
+/// Workflow #522 S3a changed the expectations of the three boxes by the factor 1735 and of the
+/// factor of 2 on 20x10: under a rule by `factor` a search hint is grown by |room| towards the
+/// room's side along each axis, 103 towards the end across and 98 towards the start down here:
+/// (100, 102, 143, 178), (100, 352, 143, 158) and (400, 2, 163, 138), each covering the box moved
+/// whole by the start, the middle (51, -49) and the end (103, -98); on 20x10 every box is the hand
+/// growth, still at least as long as itself and covering both of its corners' landings.
 #[test]
 fn s1_under_a_negative_room_a_search_hint_covers_both_of_its_landings() {
     let wide = factor_1735();
+    // Workflow #522 S3a: grown by the rooms, no longer the corners' envelope (they were
+    // (100, 151, 40, 129), (100, 352, 40, 109) and (400, 100, 111, 40)).
     for (region, expected) in [
-        (rect(100, 200, 40, 80), rect(100, 151, 40, 129)),
-        (rect(100, 450, 40, 60), rect(100, 352, 40, 109)),
-        (rect(400, 100, 60, 40), rect(400, 100, 111, 40)),
+        (rect(100, 200, 40, 80), rect(100, 102, 143, 178)),
+        (rect(100, 450, 40, 60), rect(100, 352, 143, 158)),
+        (rect(400, 100, 60, 40), rect(400, 2, 163, 138)),
     ] {
         assert_eq!(
             wide.map_region(region, None, RegionClass::SearchHint),
             Ok(expected),
             "{region:?}"
         );
+        // Workflow #522 S3a: it covers the box moved whole by each of the three zones.
+        for (across, down) in [(0, 0), (51, -49), (103, -98)] {
+            let landing = rect(
+                region.x + across,
+                region.y + down,
+                region.width,
+                region.height,
+            );
+            assert!(
+                covers(expected, landing),
+                "{region:?}: {expected:?} {landing:?}"
+            );
+        }
     }
-    assert!(covers(rect(100, 151, 40, 129), rect(100, 200, 40, 80)));
-    assert!(covers(rect(100, 151, 40, 129), rect(100, 151, 40, 80)));
-    assert!(covers(rect(100, 352, 40, 109), rect(100, 401, 40, 60)));
-    assert!(covers(rect(100, 352, 40, 109), rect(100, 352, 40, 60)));
 
     let base = (12, 6);
     for (observation, rule) in [
@@ -331,13 +374,18 @@ fn s1_under_a_negative_room_a_search_hint_covers_both_of_its_landings() {
         let display = map(base, observation, rule);
         let (across, down) = by_hand(&display);
         assert!(across.room < 0, "{observation:?}");
+        // Workflow #522 S3a: the rule by `factor` grows a search hint by |room| towards the start.
+        let grows = rule.is_some_and(|rule| rule.scale_by == DisplayScaleBy::Factor);
         for x in 0..12 {
             for width in 1..=12 - x {
                 for y in 0..6 {
                     for height in 1..=6 - y {
                         let region = rect(x, y, width, height);
-                        let (left, right) = across.envelope(x, x + width);
-                        let (top, bottom) = down.envelope(y, y + height);
+                        let ((left, right), (top, bottom)) = if grows {
+                            (across.grown(x, x + width), down.grown(y, y + height))
+                        } else {
+                            (across.envelope(x, x + width), down.envelope(y, y + height))
+                        };
                         assert!(
                             right - left >= width && bottom - top >= height,
                             "{observation:?} {region:?}"

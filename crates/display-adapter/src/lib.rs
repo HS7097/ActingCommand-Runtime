@@ -75,6 +75,14 @@
 //! negative one never smaller than the region, covering both places it may land. A box found where
 //! the zones' stretches overlap (a negative room) goes back to the first base box, by start,
 //! middle, end, the map places there.
+//!
+//! Workflow #522 S3a (`contracts/display-adapter.md` sections 3 and 4): under a rule by `factor`
+//! a search hint without an anchor is, along each axis, the envelope of the region moved whole by
+//! the start's zone, the middle's and the end's, whatever its corners' zones, cut to the frame: the
+//! region grown by |room| towards the room's side (the end under a positive room, the start under a
+//! negative one), so a mark the game moves with another zone than its corners' is still searched
+//! where it lands. Under a rule by `height` or `width`, a positional box, an explicit anchor, a
+//! point and a found box going back to the base are placed as before.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -114,6 +122,10 @@ mod gate_392_da2b_b;
 // Workflow #522 S1: a rule that gives its factor, a negative room, a search hint's envelope.
 #[cfg(test)]
 mod gate_522_s1;
+// Workflow #522 S3a: under a rule by `factor` a search hint is the envelope of its start's and its
+// end's places along each axis.
+#[cfg(test)]
+mod gate_522_s3a;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -516,7 +528,9 @@ pub enum RegionClass {
     /// A search hint (a template's area, a text to locate): each corner by its own anchor, so it
     /// may stretch, which is harmless. Workflow #522 S1: along each axis the envelope of the
     /// region moved whole by each corner's zone, the same under a room of at least 0 and never
-    /// smaller than the region under a negative one.
+    /// smaller than the region under a negative one. Workflow #522 S3a: under a rule by `factor`
+    /// the envelope of the region moved whole by the start's, the middle's and the end's zone, the
+    /// region grown by |room| towards the room's side, cut to the frame.
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
     /// input box; Workflow #392 DA-2b-S fix round 1: a scan's track and a readable band, which a
@@ -974,7 +988,11 @@ impl DisplayMap {
     /// a search hint without an anchor is, along each axis, the envelope of the region moved whole
     /// by its first corner's zone and by its far corner's: corner by corner under a room of at least
     /// 0, as before; under a negative room never smaller than the region, so only a region with no
-    /// width or height is `collapsed`.
+    /// width or height is `collapsed`. Workflow #522 S3a: under a rule by `factor` such a search
+    /// hint is, along each axis, the envelope of the region moved whole by the start's zone, the
+    /// middle's and the end's (the start's and the end's suffice: the middle's move lies between
+    /// them), whatever its corners' zones: the region grown by |room| towards the room's side, then
+    /// cut to the frame. Positional regions and every rule by `height` or `width` are as before.
     pub fn map_region(
         &self,
         region: Rect,
@@ -1706,6 +1724,19 @@ impl DisplayMap {
                 );
                 (centre, centre)
             }
+            // Workflow #522 S3a (`contracts/display-adapter.md` sections 3 and 4): under a rule by
+            // `factor` a search hint without an anchor takes, along each axis, the start's zone and
+            // the end's, whatever its corners' zones: the envelope of the region moved whole by the
+            // start, the middle and the end (the middle's move lies between the other two), the
+            // region grown by |room| towards the room's side. A positional box, an explicit anchor
+            // and every rule by `height` or `width` are placed as before.
+            None if !positional
+                && self
+                    .rule
+                    .is_some_and(|rule| rule.scale_by == DisplayScaleBy::Factor) =>
+            {
+                ((Zone::Start, Zone::Start), (Zone::End, Zone::End))
+            }
             None => (
                 (
                     Zone::of(region.x, self.base.width()),
@@ -1724,7 +1755,9 @@ impl DisplayMap {
         // moved whole, as before; under a room of at least 0 the first corner's zone moves no
         // further than the second's, so it is the region placed corner by corner, as before, pixel
         // for pixel; under a negative room it is never smaller than the region and covers both
-        // places it may land, by the zone of either corner.
+        // places it may land, by the zone of either corner. Workflow #522 S3a: under a rule by
+        // `factor` a search hint's two zones are the start and the end, so it covers every place
+        // the region may land, whichever zone the game moves it with.
         if region.width < 1 || region.height < 1 {
             return Err(self.unresolved(DisplayProblem::Collapsed, stage));
         }
@@ -1794,8 +1827,9 @@ fn place(value: i64, zone: Zone, area_start: i64, area_length: i64, base: u32) -
 }
 
 /// Workflow #522 S1 (`contracts/display-adapter.md` sections 3 and 4): along one axis, the span
-/// `from .. to` of a region moved whole by each of `zones` (its first corner's, its far corner's)
-/// with `place`, and the envelope of the two: the nearer start and the further end.
+/// `from .. to` of a region moved whole by each of `zones` (its first corner's, its far corner's;
+/// Workflow #522 S3a: a search hint's under a rule by `factor`, the start and the end) with
+/// `place`, and the envelope of the two: the nearer start and the further end.
 fn envelope(
     from: i64,
     to: i64,
