@@ -241,6 +241,9 @@ actingcommand_contract::outcome_codes! {
         WatchdogLastStartFailed => "watchdog_last_start_failed": warning / none,
         WatchdogRestartsRepeated => "watchdog_restarts_repeated": warning / none,
         WatchdogTaskMissing => "watchdog_task_missing": warning / none,
+        // Since 0.12.166: status's attention when the last `runtime_shutdown_accepted` line of a
+        // formally closed owner's log cannot be read (`log`, and `name`, the value).
+        WatchdogShutdownLineUnrecognised => "watchdog_shutdown_line_unrecognised": warning / none,
         WatchdogInstallRefused => "watchdog_install_refused": error / none,
         WatchdogLauncherMisplaced => "watchdog_launcher_misplaced": error / none,
         WatchdogLauncherLogUnavailable => "watchdog_launcher_log_unavailable": error / none,

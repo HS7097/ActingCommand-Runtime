@@ -286,6 +286,10 @@ The line carries no other text. A refused request (`runtime_shutdown_denied`,
 never holds the stop back: the daemon log says so as it says a skipped step. No interface range
 moves.
 
+Once the Runtime is formally closed, the watchdog's `status` (and so the Lab's `alive`) reads the
+last such line of the closed owner's own log into `last_shutdown`, with the owner's recorded close
+as `completed_at_unix_ms` ([runtime-watchdog.md](runtime-watchdog.md), "Exit codes").
+
 ## Blocks
 
 ### Criteria

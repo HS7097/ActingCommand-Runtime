@@ -2882,6 +2882,23 @@
       "common_causes": "The watchdog's status found no Task Scheduler task registered for this root (name, ActingCommand Runtime watchdog <fp12>): watchdog install was never run for this root, or the task was removed.",
       "handling": "If the Runtime of this root should be supervised, run actingctl watchdog install --root <root> (or <root>\\tools\\actingwatch.exe install); without the task nothing starts the Runtime again after it goes away."
     },
+    "watchdog_shutdown_line_unrecognised": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "log": "required",
+        "name": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.166",
+      "description": "Watchdog status attention: with a formal close, the last runtime_shutdown_accepted line of the closed owner's log (log) lacks the value name or holds there no word of that value's vocabulary, so the report has no last_shutdown (contracts/runtime-watchdog.md, \"Exit codes\").",
+      "common_causes": "The line in log was written by hand or damaged, or by a Runtime whose words for that value differ from this build's.",
+      "handling": "Nothing restarts the Runtime and the decision stands. Who asked for the shutdown is still in the ledger: the request's runtime.lifecycle_observed record (shutdown_request, decision accepted). Read the line in log for the value name."
+    },
     "watchdog_install_refused": {
       "category": "error",
       "ladder_class": "none",

@@ -771,6 +771,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         checks: &[Check::G5],
         reason: "standing: the UI list's refusal (Workflow #434 LAB-6S3, register section 1.287) names the refused request kind by a location other owners register (the contract, the runtime client, the ledger and this crate), and the runtime client's are out of this crate's reach as types; this one table spells them, and a test holds every spelling registered",
     },
+    AllowEntry {
+        path: "crates/watchdog/src/observe.rs",
+        item: Some("names_shutdown_accepted"),
+        checks: &[Check::G5],
+        reason: "standing: watchdog status reads who asked for the shutdown a formal close followed from the closed owner's daemon log, whose line names it by an info code of the runtime host (runtime_shutdown_accepted; contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"), which the watchdog does not depend on outside its tests; this one function spells it",
+    },
     // A2d bridges: channels of the execution and recognition group that stay strings until the
     // slice the reason names removes the entry (brief-a2bcd.md).
     bridge(

@@ -119,7 +119,8 @@ installer update or rollback (or its undo), a tick that would consider a start a
    0.12.28). An observation lists the candidate logs once: F, the test for a log written
    during the closed epoch (row 6 or 6′) and row 6′'s look-back read that one list. When
    `status` (and so the `overview` block) decides a formal close (row 6), it lists them once
-   more, the same way, for its close evidence (`watchdog_formal_close_unlogged`). Each log's
+   more, the same way, for its close evidence (`watchdog_formal_close_unlogged`), and reads F's
+   log once more, the same way, for `last_shutdown` ("Exit codes"). Each log's
    time is read from the file itself (`fs::metadata`, which opens it without data access, so
    no sharing mode of the writer refuses it, and reads through that handle), not from the
    directory listing's entry. Only when that open is refused as access denied (an access
@@ -493,6 +494,23 @@ single-location root) and `state_root`. A warning, error or fatal top also print
 developer line `<LEVEL> actingctl: <code> …` on stderr; a task tick, whose stderr is
 `watchdog.log`, prints it only for a misconfiguration it could not write there.
 
+`status` (and so the Lab's `alive`) also says who asked for the shutdown when it decides a
+formal close (row 6), since 0.12.166: `last_shutdown {requested_at_unix_ms, request_id, source,
+actor, channel?, via?, completed_at_unix_ms?}`. It is read from the last
+`runtime_shutdown_accepted` line ([runtime-interface.md](runtime-interface.md), "Who asked for an
+accepted shutdown") in F's log, the closed owner's own, read again as F reads it (its last
+64 KiB; a line that holds no envelope is passed over): `requested_at_unix_ms` is the line's
+`at_unix_ms`; `request_id`, `source` and `actor` are its values, and `channel` and `via` too where
+the line has them. `completed_at_unix_ms` is J's `closed_at_unix_ms`, the moment the owner
+recorded its close, and is absent when J has none. The member is absent with any other decision
+(a live Runtime among them), when F found no log (an earlier owner's log, the one row 6′ looks
+back to included, is never this close's) and when F's log holds no such line (a Runtime from
+before the line, a stop no accepted request made). A line whose value is missing or holds no word
+of that value's vocabulary (`request_id` no request id, `at_unix_ms` no time) leaves the member
+out with the attention `watchdog_shutdown_line_unrecognised`; a log that cannot be read again,
+with `watchdog_misconfigured`. Neither changes the decision. The report stays
+`actingcommand.watchdog.report.v2`: a new member is optional, as `layout` and `config` were.
+
 The process exits by the top outcome's category: 0 success, info or warning; 1 error;
 2 fatal. `attention` never changes the exit. This replaces the exit codes 10–17 and
 the launcher's 20–23; their conditions are outcome codes now.
@@ -513,7 +531,8 @@ the launcher's 20–23; their conditions are outcome codes now.
 | `watchdog_last_start_failed` | no owner answers, and the last watchdog start since the last formal start ended other than `watchdog_started_runtime`; its result is the link |
 | `watchdog_restarts_repeated` | 2 or more watchdog starts within 24 hours and since the last formal start |
 | `watchdog_formal_close_unlogged` | no candidate log was written between the closed epoch's start and its close plus 2 s, so the terminal outcome of an unlogged start would be invisible |
-| `watchdog_misconfigured` | the log directories for the close evidence, or the task, could not be read |
+| `watchdog_shutdown_line_unrecognised` | with a formal close, the last `runtime_shutdown_accepted` line of F's log lacks a value or holds there no word of its vocabulary (`log`; `name`, the value); `last_shutdown` is left out |
+| `watchdog_misconfigured` | the log directories for the close evidence, F's log for `last_shutdown`, or the task, could not be read |
 | `watchdog_installer_unfinished` | `install\current.json` names an unfinished installer update or rollback and the decision is another one (Workflow #421 INST-1; row 7a″ decides it when a start would be considered) |
 
 `install` exits 0 with `watchdog_installed`, else 1 with its failure; a refusal by an
