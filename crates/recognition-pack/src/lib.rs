@@ -1570,6 +1570,9 @@ pub struct SceneEvaluation<'a> {
     evaluator: PlacedEvaluator<'a>,
     scene: &'a Scene,
     templates: RefCell<HashMap<String, RecognitionPackResult<TargetEvaluation>>>,
+    /// The templates evaluated as anchors of an OCR region between two templates, apart from
+    /// `templates`: such an anchor's second place is judged by its bar, not its margin.
+    between_anchors: RefCell<HashMap<String, RecognitionPackResult<TargetEvaluation>>>,
     sample_scenes: Vec<&'a Scene>,
     sample_recorder: Option<RefCell<&'a mut TargetSampleRecorder<'a>>>,
     consensus_results: RefCell<HashMap<String, RecognitionPackResult<TargetEvaluation>>>,
@@ -1934,6 +1937,7 @@ impl RecognitionEvaluator {
             evaluator: self.on_scene(scene).unwrap_or(PlacedEvaluator::Base(self)),
             scene,
             templates: RefCell::new(HashMap::new()),
+            between_anchors: RefCell::new(HashMap::new()),
             sample_scenes: vec![scene],
             sample_recorder: None,
             consensus_results: RefCell::new(HashMap::new()),
@@ -2232,7 +2236,11 @@ impl RecognitionEvaluator {
                         target.id
                     )));
                 }
-                self.evaluate_template(context, target)
+                self.evaluate_template(
+                    context,
+                    target,
+                    target.unique.map(target_unique::SecondPlace::Margin),
+                )
             }
             RecognitionTarget::Color(target) => self.evaluate_color(scene, target),
             RecognitionTarget::ClickOnly(target) => Err(RecognitionPackError::fatal(format!(
@@ -2677,10 +2685,14 @@ impl RecognitionEvaluator {
         &self.unsupported_targets
     }
 
+    /// The template `target` evaluated on `context`'s scene; `unique` is the second place that
+    /// fails it (its declared `unique` margin's wherever it is evaluated, its bar's as an anchor
+    /// of an OCR region between two templates).
     fn evaluate_template(
         &self,
         context: &SceneEvaluation<'_>,
         target: &TemplateTarget,
+        unique: Option<target_unique::SecondPlace>,
     ) -> RecognitionPackResult<TargetEvaluation> {
         let scene = context.scene;
         // Workflow #392 DA-V: through the one read of a template image.
@@ -2691,11 +2703,11 @@ impl RecognitionEvaluator {
         let mask = template_mask::scored_mask(&self.pack.schema_version, target);
         // Workflow #411 B13: a declared floor joins the joint acceptance of the search.
         let luma = template_luma::LumaCheck::of(target, &template_png, mask)?;
-        if target.unique.is_some() || mask.is_some() || target.scales.is_some() {
+        if unique.is_some() || mask.is_some() || target.scales.is_some() {
             return self.evaluate_exact_template(
                 context,
                 target,
-                target.unique,
+                unique,
                 mask,
                 &template_png,
                 region,

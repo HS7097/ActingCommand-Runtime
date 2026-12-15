@@ -2,10 +2,14 @@
 
 // An OCR region between two templates (`contracts/ocr-fields.md`, "A region between two
 // templates"). Synthetic 320 x 120 frames, black but for two gray noise icons, the left one and
-// the right one, 16 x 12 when drawn at 1000; each anchor declares `unique` with a margin of 1
-// milli, so that only a copy of its icon is a second place. A scripted provider reads `ALPHA`
-// over whatever region it is given and logs each region. The region of most tests: the left
-// inset 2, the right inset 3, the top the right icon's less 1, 14 tall, at least 10 wide.
+// the right one, 16 x 12 when drawn at 1000; each anchor's threshold is 0.9 and it declares
+// `unique` with a margin of 1 milli. As an anchor of the region a second place that reaches 0.9
+// fails it; evaluated on its own only a second place within that margin of the best does. A left
+// icon may be drawn faded, part of it replaced by noise of its own: kept 84 % it scores 0.982
+// against its template, 72 % 0.931 and 62 % 0.852 (Pearson's correlation over its 192 pixels,
+// worked out off line). A scripted provider reads `ALPHA` over whatever region it is given and
+// logs each region. The region of most tests: the left inset 2, the right inset 3, the top the
+// right icon's less 1, 14 tall, at least 10 wide.
 
 use crate::*;
 use actingcommand_contract::{OcrBetweenSide, ResourceDeclarationReason};
@@ -19,6 +23,8 @@ const ICON_WIDTH: u32 = 16;
 const ICON_HEIGHT: u32 = 12;
 const LEFT_SEED: u64 = 0x0b17_0001;
 const RIGHT_SEED: u64 = 0x0b17_0002;
+/// The noise a faded icon is mixed with.
+const FADE_SEED: u64 = 0x0b17_0003;
 const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// An icon's gray values, row-major: neutral noise with no 0.
@@ -34,21 +40,41 @@ fn icon_values(seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// One icon on a frame: which, its top-left corner and the factor it is drawn at.
+/// An icon's gray values with `kept` percent of each pixel its own and the rest the fade's
+/// noise, rounded half up: the icon itself at 100.
+fn faded_values(seed: u64, kept: u32) -> Vec<u8> {
+    icon_values(seed)
+        .into_iter()
+        .zip(icon_values(FADE_SEED))
+        .map(|(icon, noise)| {
+            ((kept * u32::from(icon) + (100 - kept) * u32::from(noise) + 50) / 100) as u8
+        })
+        .collect()
+}
+
+/// One icon on a frame: which, its top-left corner, the factor it is drawn at and the percent of
+/// it kept.
 #[derive(Clone, Copy)]
 struct Shown {
     seed: u64,
     x: u32,
     y: u32,
     factor: u32,
+    kept: u32,
 }
 
 fn left(x: u32, y: u32) -> Shown {
+    faded_left(x, y, 100)
+}
+
+/// The left icon, `kept` percent of it its own.
+fn faded_left(x: u32, y: u32, kept: u32) -> Shown {
     Shown {
         seed: LEFT_SEED,
         x,
         y,
         factor: 1000,
+        kept,
     }
 }
 
@@ -58,6 +84,7 @@ fn right(x: u32, y: u32) -> Shown {
         x,
         y,
         factor: 1000,
+        kept: 100,
     }
 }
 
@@ -68,7 +95,7 @@ fn scene(shown: &[Shown]) -> Scene {
         let width = scaled_length(ICON_WIDTH, icon.factor);
         let height = scaled_length(ICON_HEIGHT, icon.factor);
         let values = resample_pixels(
-            &icon_values(icon.seed),
+            &faded_values(icon.seed, icon.kept),
             (ICON_WIDTH, ICON_HEIGHT),
             1,
             (width, height),
@@ -215,13 +242,13 @@ fn pack(region: Value, scales: bool) -> Value {
     })
 }
 
-/// An evaluator of `pack` read by `provider`, on a clock that never moves.
+/// An evaluator of `pack` read by `provider`, its searches on a clock that never moves (the logic
+/// tests' epoch).
 fn evaluator(pack: &Value, provider: &Arc<Reads>) -> RecognitionEvaluator {
     let pack = load_pack_from_json_str(&pack.to_string()).expect("pack loads");
-    let now = std::time::Instant::now();
     RecognitionEvaluator::with_vision_provider(pack, Arc::new(Assets), provider.clone())
         .expect("evaluator")
-        .with_search_clock(SearchClock::new(move || now))
+        .with_search_clock(SearchClock::new(crate::ocr_preprocess::test_epoch))
 }
 
 /// `text/between` evaluated over `region` on a frame of `shown`, and the regions read.
@@ -387,11 +414,136 @@ fn between_a_region_that_cannot_be_placed_is_not_read_and_says_why() {
     }
 }
 
-// A region placed past the frame's bottom (`out_of_frame`, its rectangle kept) and one whose top
-// leaves the `i32` range (`coordinate_overflow`) stay errors where a pass is asked, as a
-// `template_relative` region's do; neither is read.
+// The left icon at 0.982 and a second, fainter copy at 0.931, both over the anchor's threshold
+// 0.9 and 51 milli apart, far more than its margin of 1. As the region's anchor it is not unique:
+// the region is `anchor_not_matched` and nothing is read, whichever of the two would have been
+// picked. Evaluated on its own, as a page rule or a check member evaluates it, the same anchor on
+// the same frame still passes by its margin, its match the brighter copy and no second place
+// recorded, before or after the region on one frame alike.
 #[test]
-fn between_out_of_the_frame_or_overflowing_stays_an_error() {
+fn between_an_anchor_with_a_second_place_at_its_bar_does_not_place_the_region() {
+    let frame = scene(&[
+        faded_left(20, 40, 84),
+        faded_left(120, 80, 72),
+        right(60, 41),
+    ]);
+    let provider = Arc::new(Reads::default());
+    let evaluator = evaluator(&pack(between(), false), &provider);
+
+    let evaluation = evaluator
+        .evaluate_target(&frame, "text/between")
+        .expect("evaluated");
+    assert!(!evaluation.passed);
+    let region = region_of(&evaluation);
+    assert_eq!(
+        region.unresolved,
+        Some(OcrRegionUnresolvedReason::AnchorNotMatched)
+    );
+    assert_eq!(region.roi, None);
+    let anchors = region.between.as_ref().expect("both anchors");
+    assert!(!anchors.left.anchor_match.passed);
+    assert!(anchors.right.anchor_match.passed);
+    assert_eq!(anchors.left.anchor_match.rect, icon_box(20, 40, 16, 12));
+    assert!(
+        (0.975..0.99).contains(&anchors.left.anchor_match.score),
+        "{}",
+        anchors.left.anchor_match.score
+    );
+    let error = evaluator
+        .evaluate_ocr_observation(&frame, "text/between")
+        .expect_err("an observation of a region not placed");
+    assert_eq!(
+        error.region().and_then(|region| region.unresolved),
+        Some(OcrRegionUnresolvedReason::AnchorNotMatched)
+    );
+    assert!(provider.regions().is_empty(), "no provider call");
+
+    let alone = evaluator
+        .evaluate_target(&frame, "icon/left")
+        .expect("evaluated");
+    assert!(alone.passed, "{}", alone.message);
+    let template = alone.template.expect("the match");
+    assert_eq!((template.x, template.y), (20, 40));
+    let uniqueness = alone.uniqueness.expect("the uniqueness check");
+    assert_eq!(
+        (uniqueness.margin_milli, uniqueness.second_score_milli),
+        (1, None)
+    );
+
+    for region_first in [true, false] {
+        let context = evaluator.scene_context(&frame);
+        let order: [&str; 2] = if region_first {
+            ["text/between", "icon/left"]
+        } else {
+            ["icon/left", "text/between"]
+        };
+        let mut passed = order.map(|target| {
+            (
+                target,
+                context.evaluate_target(target).expect("evaluated").passed,
+            )
+        });
+        passed.sort_unstable();
+        assert_eq!(
+            passed,
+            [("icon/left", true), ("text/between", false)],
+            "region first: {region_first}"
+        );
+    }
+    assert!(provider.regions().is_empty(), "no provider call");
+}
+
+// The left icon at 0.982 and a fainter copy at 0.852, below the anchor's threshold 0.9; the
+// anchor's margin widened to 200 milli. As the region's anchor it is unique (one place reaches its
+// bar) and the region is read from the brighter copy, as from a single icon. Evaluated on its own
+// the same anchor fails by its margin, the fainter copy its second place.
+#[test]
+fn between_an_anchor_alone_at_its_bar_places_the_region_whatever_its_margin() {
+    let frame = scene(&[
+        faded_left(20, 40, 84),
+        faded_left(120, 80, 62),
+        right(60, 41),
+    ]);
+    let mut wide = pack(between(), false);
+    wide["targets"][0]["unique"]["margin_milli"] = json!(200);
+    let provider = Arc::new(Reads::default());
+    let evaluator = evaluator(&wide, &provider);
+
+    let evaluation = evaluator
+        .evaluate_target(&frame, "text/between")
+        .expect("evaluated");
+    assert!(evaluation.passed, "{}", evaluation.message);
+    assert_eq!(provider.regions(), [rect(38, 40, 19, 14)]);
+    let region = region_of(&evaluation);
+    assert_eq!(region.roi, Some(icon_box(38, 40, 19, 14)));
+    let anchors = region.between.as_ref().expect("both anchors");
+    assert!(anchors.left.anchor_match.passed && anchors.right.anchor_match.passed);
+    assert_eq!(anchors.left.anchor_match.rect, icon_box(20, 40, 16, 12));
+
+    let alone = evaluator
+        .evaluate_target(&frame, "icon/left")
+        .expect("evaluated");
+    assert!(!alone.passed);
+    assert!(
+        alone
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.is(RecognitionPackCode::TargetMatchNotUnique)),
+        "{}",
+        alone.message
+    );
+    let uniqueness = alone.uniqueness.expect("the uniqueness check");
+    assert_eq!(uniqueness.margin_milli, 200);
+    assert_eq!(uniqueness.second_rect, Some(rect(120, 80, 16, 12)));
+}
+
+// A region placed past the frame's bottom (`out_of_frame`, its rectangle kept) stays an error
+// where a pass is asked, as a `template_relative` region's does, and is not read. So does one
+// whose top lies the largest offset the declaration admits (the frame's height, 120) below its
+// anchor: its rectangle is kept and it never overflows (an offset past it is refused, see the
+// declaration's rules).
+#[test]
+fn between_out_of_the_frame_stays_an_error_even_at_the_largest_offset() {
     let provider = Arc::new(Reads::default());
     let error = evaluator(&pack(between(), false), &provider)
         .evaluate_target(&scene(&[left(20, 100), right(60, 108)]), "text/between")
@@ -406,16 +558,16 @@ fn between_out_of_the_frame_or_overflowing_stays_an_error() {
     assert_eq!((region.width, region.height), (19, 14));
 
     let mut far = between();
-    far["top"]["offset"] = json!(i32::MAX);
+    far["top"]["offset"] = json!(120);
     let error = evaluator(&pack(far, false), &provider)
-        .evaluate_target(&scene(&[left(20, 40), right(60, 41)]), "text/between")
-        .expect_err("the top overflows");
+        .evaluate_target(&scene(&[left(20, 40), right(60, 108)]), "text/between")
+        .expect_err("out of the frame");
     let region = error.region().expect("region evidence");
     assert_eq!(
         region.unresolved,
-        Some(OcrRegionUnresolvedReason::CoordinateOverflow)
+        Some(OcrRegionUnresolvedReason::OutOfFrame)
     );
-    assert_eq!(region.roi, None);
+    assert_eq!(region.roi, Some(icon_box(38, 228, 19, 14)));
     assert!(provider.regions().is_empty(), "no provider call");
 }
 
@@ -446,6 +598,7 @@ fn between_each_inset_follows_its_own_anchor_and_the_rest_the_top_ones() {
         x,
         y: 41,
         factor: 2000,
+        kept: 100,
     };
     let (result, regions) = read(between(), true, &[left(20, 40), large_right(100)]);
     let evaluation = result.expect("evaluated");
@@ -453,15 +606,15 @@ fn between_each_inset_follows_its_own_anchor_and_the_rest_the_top_ones() {
     assert_eq!(regions, [rect(38, 39, 56, 28)]);
     let region = region_of(&evaluation);
     assert_eq!((region.width, region.height), (56, 28));
-    let between = region.between.as_ref().expect("both anchors");
-    assert_eq!(between.left.anchor_match.rect, icon_box(20, 40, 16, 12));
-    assert_eq!(between.right.anchor_match.rect, icon_box(100, 41, 32, 24));
+    let anchors = region.between.as_ref().expect("both anchors");
+    assert_eq!(anchors.left.anchor_match.rect, icon_box(20, 40, 16, 12));
+    assert_eq!(anchors.right.anchor_match.rect, icon_box(100, 41, 32, 24));
     assert_eq!(
         (
-            between.left.inset,
-            between.right.inset,
-            between.top_offset,
-            between.min_width
+            anchors.left.inset,
+            anchors.right.inset,
+            anchors.top_offset,
+            anchors.min_width
         ),
         (2, 3, -1, 10)
     );
@@ -528,8 +681,9 @@ fn refusal(pack: &Value) -> RecognitionPackError {
 
 // The declaration: each member and each side's exactly; the two anchors distinct static
 // templates of the pack that declare `unique`; the insets, the height and the least width within
-// the coordinate space; never located, never a color check's region, never sampled, and neither
-// anchor sampled.
+// the coordinate space, the top's offset within its height either way (so that a region placed
+// from an anchor on the frame never leaves the `i32` range); never located, never a color check's
+// region, never sampled, and neither anchor sampled.
 #[test]
 fn between_each_broken_rule_of_the_declaration_is_refused() {
     let region_pack = |change: &dyn Fn(&mut Value)| {
@@ -583,6 +737,21 @@ fn between_each_broken_rule_of_the_declaration_is_refused() {
             "an inset past the width",
             &|region: &mut Value| region["right"]["inset"] = json!(321),
             "right.inset must be in 0..=320",
+        ),
+        (
+            "a top offset above the frame's height",
+            &|region: &mut Value| region["top"]["offset"] = json!(-121),
+            "top.offset must be in -120..=120",
+        ),
+        (
+            "a top offset past the frame's height",
+            &|region: &mut Value| region["top"]["offset"] = json!(121),
+            "top.offset must be in -120..=120",
+        ),
+        (
+            "a top offset that would overflow",
+            &|region: &mut Value| region["top"]["offset"] = json!(i32::MAX),
+            "top.offset must be in -120..=120",
         ),
         (
             "no height",
@@ -673,6 +842,47 @@ fn between_each_broken_rule_of_the_declaration_is_refused() {
             error.message()
         );
     }
+}
+
+// A candidate layout never reads the region. A fixed slot whose target is the region, or the
+// check that holds it as a member, is refused at the slot target's pointer; a feature that would
+// read the region at an offset is refused too, since only a rectangle region moves.
+#[test]
+fn between_a_candidate_layout_never_reads_the_region() {
+    let layout = |feature: Value, slot_targets: Value| {
+        let mut slotted = pack(between(), false);
+        slotted["candidate_layouts"] = json!([{
+            "id": "choices", "page_id": "neutral/list", "kind": "fixed_slots",
+            "features": [feature],
+            "slots": [{"rect": {"x": 40, "y": 20, "width": 120, "height": 60},
+                       "click": {"x": 40, "y": 20, "width": 120, "height": 60},
+                       "targets": slot_targets}]
+        }]);
+        slotted
+    };
+    for target in ["text/between", "check/any"] {
+        let error = refusal(&layout(
+            json!({"name": "business_id", "value": "passed"}),
+            json!({"business_id": target}),
+        ));
+        let words = format!(
+            "/candidate_layouts/0/slots/0/targets/business_id: target '{target}' reads between two templates"
+        );
+        assert!(error.message().contains(&words), "{}", error.message());
+    }
+
+    let error = refusal(&layout(
+        json!({"name": "business_id", "value": "passed",
+               "target": "text/between", "offset": {"x": 0, "y": 0}}),
+        json!({}),
+    ));
+    assert!(
+        error.message().contains(
+            "/candidate_layouts/0/features/0/target: OCR target 'text/between' read at an offset needs a rectangle region"
+        ),
+        "{}",
+        error.message()
+    );
 }
 
 /// An uncompressed RGB PNG.

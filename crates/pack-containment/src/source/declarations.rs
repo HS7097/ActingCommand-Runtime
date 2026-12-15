@@ -2766,10 +2766,10 @@ impl Declaration<'_> {
     /// An OCR target's region between two templates: exactly `mode`, `left`, `right`, `top`,
     /// `height` and `min_width`, each required; each side exactly `anchor_target_id` (a string)
     /// and `inset` (`0..=` the frame's width), the two anchors distinct; `top` exactly `from`
-    /// (`left` or `right`) and `offset` (a signed 32-bit integer); `height` in `1..=` the frame's
-    /// height and `min_width` in `1..=` its width. A member missing is `MissingField`, one of the
-    /// wrong type `InvalidType`, one not of the region `UnknownField`, and a value out of its
-    /// range `InvalidValue`, each at its own pointer.
+    /// (`left` or `right`) and `offset` (an integer in `-height..=height` of the frame); `height`
+    /// in `1..=` the frame's height and `min_width` in `1..=` its width. A member missing is
+    /// `MissingField`, one of the wrong type `InvalidType`, one not of the region `UnknownField`,
+    /// and a value out of its range `InvalidValue`, each at its own pointer.
     fn between_region(&self, value: &Value, pointer: &str, frame: [u64; 2]) -> CliOutcome<()> {
         let object = self.object(
             value,
@@ -2823,7 +2823,7 @@ impl Declaration<'_> {
                 ResourceDeclarationReason::InvalidType,
             ));
         };
-        if i32::try_from(offset).is_err() {
+        if i32::try_from(offset).is_err() || offset.unsigned_abs() > frame[1] {
             return Err(self.error(
                 &child(&top_pointer, "offset"),
                 ResourceDeclarationReason::InvalidValue,

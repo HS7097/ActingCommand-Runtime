@@ -363,7 +363,11 @@ impl SceneEvaluation<'_> {
         }
         let context = evaluator.scene_context(self.scene());
         match target {
-            RecognitionTarget::Template(target) => evaluator.evaluate_template(&context, &target),
+            RecognitionTarget::Template(target) => evaluator.evaluate_template(
+                &context,
+                &target,
+                target.unique.map(crate::target_unique::SecondPlace::Margin),
+            ),
             RecognitionTarget::Ocr(target) => evaluator.evaluate_ocr(&context, &target),
             RecognitionTarget::Color(target) => evaluator.evaluate_color(self.scene(), &target),
             RecognitionTarget::ColorDigest(target) => {

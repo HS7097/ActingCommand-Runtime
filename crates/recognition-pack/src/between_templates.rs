@@ -5,14 +5,18 @@
 //! {"anchor_target_id", "inset"}, "top": {"from", "offset"}, "height", "min_width"}`.
 //!
 //! On a frame both anchors are evaluated, whether or not the first passed, and the evidence keeps
-//! both (`between`). The region's left bound is the left anchor's matched right edge plus its
+//! both (`between`). An anchor here is evaluated as everywhere but for its second place: a second
+//! place in its search region that reaches its own bar (its threshold less the instance's
+//! allowance) fails it however far below the best it scores, where elsewhere only a second place
+//! within its declared `unique` margin does; two places that both look like the anchor never let
+//! one of them be picked. The region's left bound is the left anchor's matched right edge plus its
 //! inset, its right bound the right anchor's matched left edge minus its inset, its top the top of
 //! the `top.from` anchor's match plus `top.offset`, and it is `height` tall. A length follows the
 //! factor its own anchor matched at (an inset), the others that of the `top.from` anchor (the
 //! offset, the height and the least width, these two at least 1). With checked arithmetic:
 //!
-//! - an anchor that did not pass (absent, below its bar, or not unique) leaves the region
-//!   unresolved, `anchor_not_matched`, with no provider call;
+//! - an anchor that did not pass (absent, below its bar, or a second place at its bar) leaves the
+//!   region unresolved, `anchor_not_matched`, with no provider call;
 //! - a length or a bound out of the `i32` range, `coordinate_overflow`;
 //! - a width (right bound less left bound) below `min_width`, the bounds crossed too,
 //!   `region_too_narrow`;
@@ -21,16 +25,17 @@
 //! Nothing falls back to a fixed box: a region that cannot be placed between its two anchors is
 //! not read.
 
+use crate::target_unique::SecondPlace;
 use crate::*;
 use actingcommand_contract::{OcrBetweenEdgeEvidence, OcrBetweenEvidence, OcrBetweenSide};
 use actingcommand_recognition::resample;
 
-/// An anchor's match on the frame and whether it passed.
+/// An anchor's match on the frame and whether it passed, a second place at its bar failing it.
 fn anchor_of(
     context: &SceneEvaluation<'_>,
     anchor_target_id: &str,
 ) -> RecognitionPackResult<(TemplateEvaluation, bool)> {
-    let evaluated = context.evaluate_target(anchor_target_id)?;
+    let evaluated = context.evaluate_between_anchor(anchor_target_id)?;
     let matched = evaluated
         .template
         .ok_or_else(|| RecognitionPackError::fatal("between OCR anchor is not a template"))?;
@@ -83,6 +88,26 @@ fn unresolved(
 }
 
 impl SceneEvaluation<'_> {
+    /// The template target `anchor_target_id` evaluated as an anchor of a region between two
+    /// templates, once per frame: a second place that reaches its bar fails it (see the module
+    /// header). Kept apart from its evaluation anywhere else on the frame, which judges a second
+    /// place by its margin, so that neither takes the other's.
+    fn evaluate_between_anchor(
+        &self,
+        anchor_target_id: &str,
+    ) -> RecognitionPackResult<TargetEvaluation> {
+        if let Some(result) = self.between_anchors.borrow().get(anchor_target_id) {
+            return result.clone();
+        }
+        let result = self
+            .evaluator
+            .evaluate_between_anchor(self, anchor_target_id);
+        self.between_anchors
+            .borrow_mut()
+            .insert(anchor_target_id.to_owned(), result.clone());
+        result
+    }
+
     /// The region of `target`, declared between two templates (see the module header), and its
     /// evidence; a region that cannot be read is the error `ocr_region_unresolved` with its
     /// evidence.
@@ -207,8 +232,10 @@ impl SceneEvaluation<'_> {
 /// The declaration rules of a region between two templates on a parsed pack, for the OCR target
 /// at `index`: each anchor names a template target of the pack whose search region is static (a
 /// rectangle or `full_frame`) and that declares `unique`, so that a second place fails it; the
-/// two anchors differ; each inset lies in `0..=` the coordinate space's width, `height` in `1..=`
-/// its height and `min_width` in `1..=` its width.
+/// two anchors differ; each inset lies in `0..=` the coordinate space's width, `top.offset` in
+/// `-height..=height` of it, `height` in `1..=` its height and `min_width` in `1..=` its width.
+/// So every length is a frame's at most, and no region placed from an anchor inside a frame
+/// leaves the `i32` range.
 pub(crate) fn validate_between_declaration(
     pack: &RecognitionPack,
     index: usize,
@@ -218,9 +245,9 @@ pub(crate) fn validate_between_declaration(
     let TemplateRelativeRegion::BetweenTemplates {
         left,
         right,
+        top,
         height,
         min_width,
-        ..
     } = region
     else {
         return;
@@ -265,6 +292,12 @@ pub(crate) fn validate_between_declaration(
             ));
         }
     }
+    if !within(top.offset, -i64::from(space.height), space.height) {
+        errors.push(format!(
+            "target[{index}] between_templates top.offset must be in -{0}..={0}",
+            space.height
+        ));
+    }
     if !within(*height, 1, space.height) {
         errors.push(format!(
             "target[{index}] between_templates height must be in 1..={}",
@@ -301,6 +334,31 @@ impl RecognitionEvaluator {
     /// target that cannot be placed does not pass, so a page may not forbid it.
     pub fn reads_between_templates(&self, target_id: &str) -> bool {
         reads_between_templates(&self.pack, target_id)
+    }
+
+    /// The template target `anchor_target_id` evaluated on `context`'s scene as an anchor of a
+    /// region between two templates: as a template is evaluated anywhere, but for the second place
+    /// that fails it, any that reaches its bar.
+    fn evaluate_between_anchor(
+        &self,
+        context: &SceneEvaluation<'_>,
+        anchor_target_id: &str,
+    ) -> RecognitionPackResult<TargetEvaluation> {
+        self.validate_coordinate_space(context.scene)?;
+        let RecognitionTarget::Template(target) = self.target(anchor_target_id)? else {
+            return Err(RecognitionPackError::fatal(
+                "between OCR anchor is not a template",
+            ));
+        };
+        if let Some(unsupported) =
+            UnsupportedRecognitionTarget::of_template(target, &self.pack.schema_version)
+        {
+            return Err(RecognitionPackError::fatal(format!(
+                "template target '{}' uses unsupported recognition semantics: {unsupported}",
+                target.id
+            )));
+        }
+        self.evaluate_template(context, target, Some(SecondPlace::Bar))
     }
 }
 

@@ -60,13 +60,16 @@ fn at(pointer: &str, reason: &str) -> (Value, Value) {
     (Value::from(pointer), Value::from(reason))
 }
 
+/// A change to the region, the pointer below the region it is refused at, and the reason.
+type Case<'a> = (&'a dyn Fn(&mut Value), &'a str, &'a str);
+
 #[test]
 fn between_the_source_gate_refuses_each_member_at_its_pointer() {
     gate("ocr_targets", json!([ocr(between())]))
         .unwrap_or_else(|error| panic!("the region is taken: {}", error.message));
 
     let region = "/ocr_targets/0/region";
-    let cases: [(&dyn Fn(&mut Value), &str, &str); 17] = [
+    let cases: [Case<'_>; 19] = [
         (
             &|region: &mut Value| region["left"]["edge"] = json!("right"),
             "/left/edge",
@@ -133,6 +136,16 @@ fn between_the_source_gate_refuses_each_member_at_its_pointer() {
         ),
         (
             &|region: &mut Value| region["top"]["offset"] = json!(2_147_483_648_i64),
+            "/top/offset",
+            "invalid_value",
+        ),
+        (
+            &|region: &mut Value| region["top"]["offset"] = json!(25),
+            "/top/offset",
+            "invalid_value",
+        ),
+        (
+            &|region: &mut Value| region["top"]["offset"] = json!(-25),
             "/top/offset",
             "invalid_value",
         ),

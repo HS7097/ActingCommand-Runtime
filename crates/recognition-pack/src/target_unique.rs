@@ -8,7 +8,9 @@
 //! (in milli, rounded down) makes the target fail under `target_match_not_unique`, so that a
 //! guard sends no input. A template that declares `unique` is scored by the exact score map of
 //! `actingcommand-recognition`; its search limit is the existing 5 s, and a search past it is
-//! the evaluation error `target_match_search_incomplete`.
+//! the evaluation error `target_match_search_incomplete`. Evaluated as an anchor of an OCR region
+//! between two templates, and only there, a template's second place is any that reaches its bar
+//! instead, however far below the best (`SecondPlace::Bar`, `contracts/ocr-fields.md`).
 
 use crate::codes::{RecognitionPackCode, RecognitionPackLocation, TargetMatchKind};
 use crate::*;
@@ -24,6 +26,40 @@ const UNIQUE_MARGIN_MILLI: std::ops::RangeInclusive<i64> = 1..=1000;
 #[serde(deny_unknown_fields)]
 pub struct TargetUnique {
     pub margin_milli: u32,
+}
+
+/// Which second place fails a template that declares `unique`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecondPlace {
+    /// Wherever the target is evaluated: a second place within its declared margin of the best,
+    /// whatever its own score.
+    Margin(TargetUnique),
+    /// As an anchor of an OCR region between two templates (`contracts/ocr-fields.md`, "A region
+    /// between two templates"): a second place that reaches the target's own bar (its threshold
+    /// less the instance's allowance), however far below the best it lies.
+    Bar,
+}
+
+impl SecondPlace {
+    /// The margin below the best match's `score` within which a second place is looked for: the
+    /// declared one, or down to the bar of `threshold`, so that every position that reaches the
+    /// bar is asked.
+    fn margin_milli(self, allowance: TemplateAllowance, score: f32, threshold: f32) -> u32 {
+        match self {
+            Self::Margin(unique) => unique.margin_milli,
+            Self::Bar => recognition::score_milli(score)
+                .saturating_sub(recognition::score_milli(allowance.bar(threshold))),
+        }
+    }
+
+    /// Whether a second place of `score` counts before its joint acceptance: every one within
+    /// the margin, or only one that reaches the bar of `threshold`.
+    fn counts(self, allowance: TemplateAllowance, score: f32, threshold: f32) -> bool {
+        match self {
+            Self::Margin(_) => true,
+            Self::Bar => allowance.admits(score, threshold),
+        }
+    }
 }
 
 /// The uniqueness check of a target that declares `unique`: the best match's score and the
@@ -107,13 +143,15 @@ impl RecognitionEvaluator {
     /// for a second place on every map. Workflow #411 B13: `luma`, the check of a declared
     /// `luma_floor`, joins the joint acceptance. Workflow #392 RM-1: on a resampled scene, a
     /// template whose first maps took no match at its bar is searched once more on maps of both
-    /// sides smoothed ([`recognition::Scene::smoothed_exact_score_maps`]).
+    /// sides smoothed ([`recognition::Scene::smoothed_exact_score_maps`]). `unique` is the second
+    /// place that fails the target: its declared margin's, or (as an anchor of an OCR region
+    /// between two templates) its bar's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_exact_template(
         &self,
         context: &SceneEvaluation<'_>,
         target: &TemplateTarget,
-        unique: Option<TargetUnique>,
+        unique: Option<SecondPlace>,
         mask: Option<recognition::TemplateMask>,
         template_png: &[u8],
         region: Option<recognition::Rect>,
@@ -184,12 +222,12 @@ impl RecognitionEvaluator {
     /// The evaluation of `target` on its exact score `maps` (see
     /// [`Self::evaluate_exact_template`]), and the match that reached the bar: the candidate its
     /// joint acceptance took, or the best position when its score reached the bar; `None` when
-    /// none did. The second place of a target that declares `unique` is checked after.
+    /// none did. The second place `unique` names is checked after.
     fn judge_exact_maps(
         &self,
         scene: &recognition::Scene,
         target: &TemplateTarget,
-        unique: Option<TargetUnique>,
+        unique: Option<SecondPlace>,
         luma: Option<&crate::template_luma::LumaCheck>,
         maps: &recognition::ScaledScoreMaps,
         stage: RecognitionPackLocation,
@@ -198,6 +236,8 @@ impl RecognitionEvaluator {
             .color_check
             .as_ref()
             .is_some_and(|check| matches!(check.region, PackRegion::TemplateRelative(_)));
+        let threshold = self.pack.template_threshold(target);
+        let allowance = self.template_allowance;
         // Workflow #411 B13: a declared floor joins the joint acceptance, here and for a second
         // place.
         if relative || target.luma_floor.is_some() {
@@ -206,23 +246,26 @@ impl RecognitionEvaluator {
             if let (Some(unique), Some(accepted)) = (unique, accepted)
                 && evaluation.passed
             {
+                let margin_milli =
+                    unique.margin_milli(allowance, accepted.matched.score, threshold);
                 let second = maps
-                    .second_within(accepted.matched, unique.margin_milli, |candidate| {
-                        Ok(self
-                            .joint_accepts(
-                                scene,
-                                target,
-                                luma,
-                                candidate.matched,
-                                candidate.scale_milli,
-                            )?
-                            .passed)
+                    .second_within(accepted.matched, margin_milli, |candidate| {
+                        Ok(unique.counts(allowance, candidate.matched.score, threshold)
+                            && self
+                                .joint_accepts(
+                                    scene,
+                                    target,
+                                    luma,
+                                    candidate.matched,
+                                    candidate.scale_milli,
+                                )?
+                                .passed)
                     })
                     .map_err(|error| search_error(&target.id, stage, error))?;
                 apply_uniqueness(
                     &mut evaluation,
                     TargetMatchKind::Template,
-                    unique,
+                    TargetUnique { margin_milli },
                     recognition::score_milli(accepted.matched.score),
                     second.map(|second| {
                         (
@@ -239,7 +282,6 @@ impl RecognitionEvaluator {
             .best()
             .map_err(|error| search_error(&target.id, stage, error))?;
         let best = found.matched;
-        let threshold = self.pack.template_threshold(target);
         // #479 TPL-ALLOW: the instance's allowance lowers the bar.
         let template_ok = self.template_allowance.admits(best.score, threshold);
         let color = match &target.color_check {
@@ -282,13 +324,16 @@ impl RecognitionEvaluator {
             && evaluation.passed
         {
             // An absolute color check holds for every position alike.
+            let margin_milli = unique.margin_milli(allowance, best.score, threshold);
             let second = maps
-                .second_within(best, unique.margin_milli, |_| Ok(true))
+                .second_within(best, margin_milli, |candidate| {
+                    Ok(unique.counts(allowance, candidate.matched.score, threshold))
+                })
                 .map_err(|error| search_error(&target.id, stage, error))?;
             apply_uniqueness(
                 &mut evaluation,
                 TargetMatchKind::Template,
-                unique,
+                TargetUnique { margin_milli },
                 recognition::score_milli(best.score),
                 second.map(|second| {
                     (

@@ -520,10 +520,19 @@ reads the rectangle `(115, 70, 50, 18)`. On an anchor without `scales` the same 
 for a text whose width changes: `{"mode": "between_templates", "left": {"anchor_target_id",
 "inset"}, "right": {"anchor_target_id", "inset"}, "top": {"from", "offset"}, "height",
 "min_width"}`, every member required, no Runtime default. The two anchors are distinct templates of
-the same pack whose search region is static (a rectangle or `full_frame`) and that declare `unique`:
-an anchor seen twice in its search region fails its uniqueness, which is an anchor that did not
-match. Each `inset` is `0..=` the coordinate space's width, `height` `1..=` its height, `min_width`
-`1..=` its width, `top.from` `left` or `right`, `top.offset` a signed 32-bit integer.
+the same pack whose search region is static (a rectangle or `full_frame`) and that declare `unique`.
+As the anchor of such a region a template is not unique when a second place in its search region
+(one whose box does not meet its match's) reaches the template's own bar, its threshold less the
+instance's template allowance, its joint acceptance (a relative colour, a luma floor) holding there
+too, however far below the best that place scores; such an anchor did not match. Its declared
+`margin_milli` plays no part there. Everywhere else (a page rule, a check member, a guard, a
+`template_relative` region's anchor) the same template is judged as before: only a second place
+within that margin of the best fails it. The difference is deliberate: two places that both look
+like the anchor, one scoring a little below the other, would leave the region to whichever scored
+higher, and the text it reads could belong to either. Each `inset` is `0..=` the coordinate
+space's width, `top.offset` `-height..=height` of it (its height either way, so that no region
+placed from an anchor inside a frame leaves the `i32` range), `height` `1..=` its height,
+`min_width` `1..=` its width, `top.from` `left` or `right`.
 
 On each frame both anchors are evaluated, and in checked `i32` arithmetic:
 
