@@ -47,20 +47,56 @@ fn snapshot() -> crate::RuntimeFactSnapshot {
     }
 }
 
+/// Fix round 1 (the independent review's B5): the answer kind as revision 26 declared it, the
+/// variant with the two members it had, to encode its bytes.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum RevisionTwentySixAnswer {
+    RuntimeFactSnapshot {
+        snapshot: crate::RuntimeFactSnapshot,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        config_version: Option<u64>,
+    },
+}
+
+/// Whether `bytes` hold `part` somewhere.
+fn holds(bytes: &[u8], part: &[u8]) -> bool {
+    bytes.windows(part.len()).any(|window| window == part)
+}
+
 #[test]
 fn fact_prefix_c1_a_read_without_prefixes_is_revision_26s_and_one_with_them_round_trips() {
     let whole = RuntimeOperation::runtime_fact_snapshot();
     let revision_26 = json!({"operation": "runtime_fact_snapshot"});
     assert_eq!(wire(&whole), revision_26, "byte for byte revision 26's");
+    // Fix round 1 (B5): the bytes themselves, alone and in the envelope.
+    let revision_26_bytes: &[u8] = br#"{"operation":"runtime_fact_snapshot"}"#;
+    assert_eq!(
+        serde_json::to_vec(&whole).expect("the whole read's bytes"),
+        revision_26_bytes,
+        "byte for byte revision 26's"
+    );
     assert!(
         serde_json::from_value::<RuntimeOperation>(revision_26.clone())
             .expect("revision 26's read decodes")
             == whole
     );
     whole.validate().expect("the whole read");
-    assert_eq!(
-        wire(&envelope(whole).expect("the whole read's envelope"))["operation"],
-        revision_26
+    let whole_envelope = envelope(whole).expect("the whole read's envelope");
+    assert_eq!(wire(&whole_envelope)["operation"], revision_26);
+    let envelope_bytes = serde_json::to_vec(&whole_envelope).expect("the envelope's bytes");
+    assert!(
+        holds(
+            &envelope_bytes,
+            br#""operation":{"operation":"runtime_fact_snapshot"}"#
+        ),
+        "{}",
+        String::from_utf8_lossy(&envelope_bytes)
+    );
+    assert!(
+        !holds(&envelope_bytes, b"key_prefixes"),
+        "{}",
+        String::from_utf8_lossy(&envelope_bytes)
     );
 
     let by_prefixes = RuntimeOperation::runtime_fact_snapshot_by_prefixes(&[
@@ -93,6 +129,16 @@ fn fact_prefix_c1_a_read_without_prefixes_is_revision_26s_and_one_with_them_roun
     let encoded = wire(&answer);
     assert!(encoded.get("records_total").is_none(), "{encoded}");
     assert_eq!(encoded["config_version"], json!(3));
+    // Fix round 1 (B5): byte for byte revision 26's answer.
+    assert_eq!(
+        serde_json::to_vec(&answer).expect("the answer's bytes"),
+        serde_json::to_vec(&RevisionTwentySixAnswer::RuntimeFactSnapshot {
+            snapshot: snapshot(),
+            config_version: Some(3),
+        })
+        .expect("revision 26's answer's bytes"),
+        "byte for byte revision 26's answer"
+    );
     let kept = RuntimeResult::RuntimeFactSnapshot {
         snapshot: snapshot(),
         config_version: Some(3),

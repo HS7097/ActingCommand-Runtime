@@ -15,6 +15,11 @@
 //   refused `runtime_stop_failed` before anything is paused, the Runtime still running.
 // - `fact_prefix_i3_the_prefixes_answer_what_the_whole_read_answers`: `config_seen` of the records
 //   the prefixes keep is `config_seen` of every record, and a record of another key is passed over.
+// - `fact_prefix_i4_every_key_config_seen_compares_is_in_its_prefix_table` (fix round 1, the
+//   independent review's B3): the constants `config_seen` compares a record's key with (`==` or
+//   `starts_with`), as `runtime.rs` writes them, are the entries of `CONFIG_FACT_PREFIXES`, no more
+//   and no fewer, so that a key `config_seen` comes to read without its prefix fails here; a key
+//   compared as a literal fails too.
 // Every id is neutral; no game is named.
 
 use super::fixture::{BuildSpec, C1, FakeHost, code, live_root, run, word};
@@ -23,7 +28,7 @@ use actingcommand_contract::{
     FactScalar, FactValue, IdentifierIssuer, OriginModule, RuntimeFactRecord, RuntimeFactScope,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -243,4 +248,57 @@ fn fact_prefix_i3_the_prefixes_answer_what_the_whole_read_answers() {
     );
     assert_eq!(whole.links.len(), 1, "the instance's link");
     assert!(whole.paused.is_some_and(|paused| paused.contains("node.a")));
+}
+
+/// The source of `runtime.rs`, where `config_seen` and its prefix table are written.
+const RUNTIME_SOURCE: &str = include_str!("runtime.rs");
+
+/// The text of `source` from `head` to the first `end` after it.
+fn item<'a>(source: &'a str, head: &str, end: &str) -> &'a str {
+    let start = source
+        .find(head)
+        .unwrap_or_else(|| panic!("runtime.rs writes {head}"));
+    let rest = &source[start..];
+    let close = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("{head} ends with {end:?}"));
+    &rest[..close]
+}
+
+/// The identifier `text` starts with after white space; empty when it starts with none.
+fn identifier(text: &str) -> &str {
+    let text = text.trim_start();
+    let end = text
+        .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+#[test]
+fn fact_prefix_i4_every_key_config_seen_compares_is_in_its_prefix_table() {
+    let source = RUNTIME_SOURCE.replace("\r\n", "\n");
+    let table = item(&source, "pub(crate) const CONFIG_FACT_PREFIXES", "\n];\n");
+    let (_, entries) = table.split_once("= [").expect("the table's entries");
+    let prefixes = entries
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(prefixes.len(), CONFIG_FACT_PREFIXES.len(), "{prefixes:?}");
+
+    let body = item(&source, "pub(crate) fn config_seen(", "\n}\n");
+    let mut compared = BTreeSet::new();
+    for needle in ["record.key == ", "record.key.starts_with("] {
+        for (at, _) in body.match_indices(needle) {
+            compared.insert(identifier(&body[at + needle.len()..]));
+        }
+    }
+    assert!(
+        !compared.contains(""),
+        "config_seen compares a record's key with a constant, never a literal: {compared:?}"
+    );
+    assert_eq!(
+        compared, prefixes,
+        "every key config_seen reads is a prefix of its read, and nothing else is"
+    );
 }

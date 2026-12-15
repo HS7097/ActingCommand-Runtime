@@ -465,13 +465,14 @@ pub fn read(
         None
     } else {
         // FACT-PREFIX: the bound's record alone (`config.parameters.scheduling`), kept by a
-        // Runtime whose manifest declares it.
+        // Runtime whose manifest declares it (fix round 1: the manifest of the root this program
+        // runs from, found by its place alone).
         schedule::not_run(
             client.schedule_explanation(alias, true),
-            crate::runtime_facts::read(
+            crate::runtime_facts::read_as(
                 client,
                 &[schedule::diagnose_rows_fact_key()],
-                crate::runtime_facts::program_root().as_deref(),
+                &crate::runtime_facts::program_reading(),
             )
             .map(|read| read.snapshot),
             &mut unfinished.warnings,

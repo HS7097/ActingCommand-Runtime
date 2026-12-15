@@ -160,10 +160,10 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Answered, 
         FactsRequest::Program {
             key_prefix: Some(prefix),
         } => {
-            let read = crate::runtime_facts::read(
+            let read = crate::runtime_facts::read_as(
                 client,
                 &[prefix],
-                crate::runtime_facts::program_root().as_deref(),
+                &crate::runtime_facts::program_reading(),
             )
             .map_err(Failure::Runtime)?;
             let answered = read.snapshot.records.len();
@@ -189,10 +189,10 @@ pub fn read(client: &RuntimeClient, request: &FactsRequest) -> Result<Answered, 
         // FACT-PREFIX: the records `config_records` reads alone, kept by a Runtime whose manifest
         // declares it; `records_total` the store's records, as before.
         FactsRequest::Config => {
-            let read = crate::runtime_facts::read(
+            let read = crate::runtime_facts::read_as(
                 client,
                 &CONFIG_FACT_PREFIXES,
-                crate::runtime_facts::program_root().as_deref(),
+                &crate::runtime_facts::program_reading(),
             )
             .map_err(Failure::Runtime)?;
             config_version = read.config_version;

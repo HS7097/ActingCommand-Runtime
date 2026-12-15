@@ -9,8 +9,17 @@
 //! revision a client could read), the program root's `runtime\BUILD-MANIFEST.json` declaring
 //! `runtime-client` [`FACT_PREFIX_REVISION`] or later under `interfaces`. Without a program root or
 //! that manifest, or with one that cannot be read or declares less, the read is the whole one every
-//! revision answers, its refusal answered as it is, and the prefixes are kept here.
+//! revision answers, its refusal answered as it is, and the prefixes are kept here ([`Reading`]).
+//!
+//! Fix round 1 (the independent review's B2 and B6): a reader that has its install root at hand
+//! (the overview's place, the installer's root) reads that root's manifest ([`read`]); the others
+//! read the manifest of the root this program runs from, found by its place alone
+//! ([`program_reading`], `locate::program_root`), so that a configuration that cannot be read hides
+//! no root. When the Runtime's revisions cannot be learnt (no program root, or a manifest that
+//! cannot be read), a refusal of the whole read past the frame says why ([`Reading::Unlearnt`]),
+//! never only that the store is too large.
 
+use crate::codes::ActingctlCode;
 use crate::locate;
 use crate::overview::read_bounded;
 use actingcommand_contract::codes::ContractCode;
@@ -27,12 +36,41 @@ const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
 /// A build manifest is read whole up to this size, as the overview reads it.
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 
+/// How a read of the Runtime's own facts goes to the Runtime of a program root ([`reading`]).
+#[derive(Debug, Clone)]
+pub enum Reading {
+    /// The root's manifest declares `runtime-client` [`FACT_PREFIX_REVISION`] or later: the
+    /// Runtime keeps the read's prefixes.
+    ByPrefixes,
+    /// The root's manifest declares less, or no `runtime-client` revision at all (no manifest
+    /// there, another schema): a Runtime that does not know the member. The whole read every
+    /// revision answers, the prefixes kept here.
+    Whole,
+    /// The whole read too, because the Runtime's revisions could not be learnt, and why: no
+    /// program root (`install_root_unresolved`, or the failure that located none) or a manifest
+    /// that cannot be read (`install_build_manifest_unreadable`, caused by the read's failure).
+    /// [`read_as`] links it `related` to the whole read's refusal past one frame.
+    Unlearnt(Outcome),
+}
+
+impl Reading {
+    /// Whether the Runtime keeps the read's prefixes.
+    pub fn by_prefixes(&self) -> bool {
+        matches!(self, Self::ByPrefixes)
+    }
+}
+
+/// The `runtime\BUILD-MANIFEST.json` of the program root `root`.
+fn manifest_of(root: &Path) -> PathBuf {
+    root.join("runtime").join("BUILD-MANIFEST.json")
+}
+
 /// The highest `runtime-client` revision the Runtime of the program root `root` declares: the
 /// second number of `interfaces.speaks.runtime-client` in its `runtime\BUILD-MANIFEST.json`,
 /// whose `interfaces.schema_version` is the component interfaces' schema. `None` when there is no
 /// such file or it declares none; the failure when the file cannot be read or is no JSON.
 pub fn runtime_client_max(root: &Path) -> Result<Option<u64>, Outcome> {
-    let manifest = root.join("runtime").join("BUILD-MANIFEST.json");
+    let manifest = manifest_of(root);
     if !manifest.is_file() {
         return Ok(None);
     }
@@ -56,33 +94,87 @@ pub fn runtime_client_max(root: &Path) -> Result<Option<u64>, Outcome> {
         .and_then(Value::as_u64))
 }
 
-/// Whether the Runtime of the program root `root` keeps a read's prefixes: its manifest declares
-/// `runtime-client` [`FACT_PREFIX_REVISION`] or later. No root, no manifest, a manifest that cannot
-/// be read and one that declares less all answer no: the whole read follows, which every revision
-/// answers, and whose own failure is the one answered.
-pub fn by_prefixes(root: Option<&Path>) -> bool {
-    root.is_some_and(|root| {
-        runtime_client_max(root)
-            .ok()
-            .flatten()
-            .is_some_and(|max| max >= FACT_PREFIX_REVISION)
-    })
+/// How the Runtime of the program root `root` is read ([`Reading`]): by prefixes when its manifest
+/// declares `runtime-client` [`FACT_PREFIX_REVISION`] or later; whole when it declares less or
+/// none; whole and [`Reading::Unlearnt`] without a root (`install_root_unresolved`) or with a
+/// manifest that cannot be read (`install_build_manifest_unreadable` with the manifest as `path`,
+/// caused by the failure, as FGBG-1 says it).
+pub fn reading(root: Option<&Path>) -> Reading {
+    let Some(root) = root else {
+        return Reading::Unlearnt(Outcome::new(ActingctlCode::InstallRootUnresolved));
+    };
+    match runtime_client_max(root) {
+        Ok(Some(max)) if max >= FACT_PREFIX_REVISION => Reading::ByPrefixes,
+        Ok(_) => Reading::Whole,
+        Err(cause) => {
+            let manifest = manifest_of(root);
+            Reading::Unlearnt(
+                Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                    .path(&manifest)
+                    .caused_by(cause),
+            )
+        }
+    }
 }
 
-/// The install root of this process's program ([`locate::locate`]), whose Runtime the readers
-/// without a place of their own reach; `None` when the program finds none (it runs from no
-/// installation).
-pub fn program_root() -> Option<PathBuf> {
-    locate::locate().ok().map(|location| location.root)
+/// [`reading`] of the program root `root` as it was located: of the root, or
+/// [`Reading::Unlearnt`] with the outcome that located none.
+pub fn located_reading(root: Result<PathBuf, Outcome>) -> Reading {
+    match root {
+        Ok(root) => reading(Some(&root)),
+        Err(why) => Reading::Unlearnt(why),
+    }
+}
+
+/// B6: [`reading`] of the install root this process's program runs from, found by its place
+/// alone (`locate::program_root`, which reads no configuration), for a reader with no root at hand.
+pub fn program_reading() -> Reading {
+    located_reading(locate::program_root())
+}
+
+/// Whether the Runtime of the program root `root` keeps a read's prefixes: its manifest declares
+/// `runtime-client` [`FACT_PREFIX_REVISION`] or later ([`reading`]). No root, no manifest, a
+/// manifest that cannot be read and one that declares less all answer no: the whole read follows,
+/// which every revision answers, and whose own failure is the one answered.
+pub fn by_prefixes(root: Option<&Path>) -> bool {
+    reading(root).by_prefixes()
 }
 
 /// The Runtime's own facts whose key starts with one of `key_prefixes`, read through `client` the
-/// one way the Runtime of the program root `root` allows ([`by_prefixes`]): kept by the Runtime,
-/// or read whole and kept here. `records_total` counts the store's records either way.
+/// one way the Runtime of the program root `root` allows ([`read_as`] of [`reading`]).
 pub fn read<S: AsRef<str>>(
     client: &RuntimeClient,
     key_prefixes: &[S],
     root: Option<&Path>,
 ) -> Result<RuntimeFactRead, RuntimeClientError> {
-    client.runtime_fact_snapshot_kept(key_prefixes, by_prefixes(root))
+    read_as(client, key_prefixes, &reading(root))
+}
+
+/// The Runtime's own facts whose key starts with one of `key_prefixes`, read through `client` as
+/// `reading` says: kept by the Runtime, or read whole and kept here. `records_total` counts the
+/// store's records either way. B2: a whole read the Runtime refuses past one frame because the
+/// Runtime's revisions could not be learnt ([`Reading::Unlearnt`]) carries why as a `related`
+/// link (`RuntimeClientError::with_related_outcome`); every other failure is answered as it is.
+pub fn read_as<S: AsRef<str>>(
+    client: &RuntimeClient,
+    key_prefixes: &[S],
+    reading: &Reading,
+) -> Result<RuntimeFactRead, RuntimeClientError> {
+    client
+        .runtime_fact_snapshot_kept(key_prefixes, reading.by_prefixes())
+        .map_err(|error| match reading {
+            Reading::Unlearnt(why) if too_large_for_frame(&error) => {
+                error.with_related_outcome(why.clone())
+            }
+            _ => error,
+        })
+}
+
+/// Whether `error` is the Runtime's refusal of a fact read whose answer passes one frame
+/// (`runtime_fact_snapshot_too_large_for_frame`, a code of the runtime host, which lab-ops does
+/// not depend on), the one failure a read by prefixes is spared.
+fn too_large_for_frame(error: &RuntimeClientError) -> bool {
+    error.receipt_outcome().is_some_and(|outcome| {
+        outcome.code().as_str() == "runtime_fact_snapshot_too_large_for_frame"
+    })
 }

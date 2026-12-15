@@ -760,6 +760,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: run show and standard-pack trial list what a run's steps passed over by reading its task diagnostic stream, whose rows name it by two info codes of the execution kernel (Workflow #482 K1-V), which lab-ops does not depend on; this one function spells them",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/runtime_facts.rs",
+        item: Some("too_large_for_frame"),
+        checks: &[Check::G5],
+        reason: "standing: a Lab read of the Runtime's facts that went whole because the Runtime's revisions could not be learnt says why beside the Runtime's refusal of that read past the frame, and only there (FACT-PREFIX fix round 1, the independent review's B2), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],

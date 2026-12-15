@@ -72,10 +72,10 @@ impl Failure {
 /// records alone, kept by a Runtime whose manifest declares it.
 fn in_effect(client: &RuntimeClient) -> Result<Vec<ConfigParameter>, Failure> {
     let sections = [performance::SECTION, scheduling::SECTION];
-    let snapshot = crate::runtime_facts::read(
+    let snapshot = crate::runtime_facts::read_as(
         client,
         &sections.map(config_parameters_fact_key),
-        crate::runtime_facts::program_root().as_deref(),
+        &crate::runtime_facts::program_reading(),
     )
     .map_err(Failure::Runtime)?
     .snapshot;

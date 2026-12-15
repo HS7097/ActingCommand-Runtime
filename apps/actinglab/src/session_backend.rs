@@ -29,10 +29,11 @@
 use crate::state_roots::runtime_state_root;
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, runtime_slice_cli};
 use actingcommand_contract::{
-    ConfigSettingChange, FactScalar, FactValue, InstanceId, RuntimeFactScope,
-    config_parameters_fact_key,
+    CONFIG_PARAMETERS_FACT_PREFIX, ConfigSettingChange, FactScalar, FactValue, InstanceId,
+    RuntimeFactScope, config_parameters_fact_key,
 };
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
+use actingcommand_lab_ops::runtime_facts;
+use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeFactRead};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -372,10 +373,27 @@ fn smoothed_retry_of(
     })
 }
 
+/// FACT-PREFIX fix round 1 (the independent review's B1; `contracts/runtime-fact-store.md`, "Read
+/// operation"): the Runtime's configuration in effect, every `config.parameters.<section>` record
+/// (the instances' and the execution's parameters the live forms read, the instances' backends the
+/// listing reads), with the settings' version: one `RuntimeFactSnapshot` on `client` that the
+/// Runtime keeps to that prefix when the manifest of the installation this program runs from
+/// declares `runtime-client` 27 or later, so that a store whose whole image is over one frame still
+/// answers; read whole and kept here otherwise (`lab_ops::runtime_facts`), a refusal past the frame
+/// saying why the read was whole when that manifest could not say. The root is found by the
+/// program's place alone (`cli_module::place::program_root`).
+fn configuration_in_effect(client: &RuntimeClient) -> Result<RuntimeFactRead, RuntimeClientError> {
+    runtime_facts::read_as(
+        client,
+        &[CONFIG_PARAMETERS_FACT_PREFIX],
+        &runtime_facts::located_reading(crate::cli_module::place::program_root()),
+    )
+}
+
 /// A connection to the Runtime, the registry id of its instance `alias` (`Status`) and the
-/// Runtime's facts (`RuntimeFactSnapshot`): two general reads on the Lab channel, which record
-/// nothing. A Runtime that does not answer is mapped as every Runtime-backed Lab command maps it,
-/// and an alias the Runtime has not registered is `instance_not_found`.
+/// Runtime's configuration in effect ([`configuration_in_effect`]): two general reads on the Lab
+/// channel, which record nothing. A Runtime that does not answer is mapped as every Runtime-backed
+/// Lab command maps it, and an alias the Runtime has not registered is `instance_not_found`.
 fn instance_configuration(
     alias: &str,
 ) -> CliOutcome<(
@@ -399,9 +417,9 @@ fn instance_configuration(
             ))
         })?;
     let instance_id = instance_id_text(&registered.instance_id())?;
-    let facts = client
-        .runtime_fact_snapshot()
-        .map_err(runtime_slice_cli::map_runtime_error)?;
+    let facts = configuration_in_effect(&client)
+        .map_err(runtime_slice_cli::map_runtime_error)?
+        .snapshot;
     Ok((client, instance_id, facts))
 }
 
@@ -527,9 +545,12 @@ fn read_runtime_backends() -> CliOutcome<RuntimeBackends> {
     let status = client
         .status()
         .map_err(runtime_slice_cli::map_runtime_error)?;
-    let (snapshot, config_version) = client
-        .runtime_fact_snapshot_versioned()
-        .map_err(runtime_slice_cli::map_runtime_error)?;
+    // FACT-PREFIX fix round 1 (B1): the configuration in effect alone, with its version.
+    let RuntimeFactRead {
+        snapshot,
+        config_version,
+        ..
+    } = configuration_in_effect(&client).map_err(runtime_slice_cli::map_runtime_error)?;
     let section = config_parameters_fact_key("instance");
     let rows: Vec<&BTreeMap<String, FactScalar>> = match snapshot
         .records

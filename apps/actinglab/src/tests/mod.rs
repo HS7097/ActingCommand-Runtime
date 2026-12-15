@@ -495,6 +495,14 @@ fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// FACT-PREFIX fix round 1: a deadline no test reaches, for a Lab read that takes its caller's
+/// deadline (the overview's). It only anchors that bound and measures nothing. A gate file reads no
+/// clock itself (test plan v2.2 §2.1 guard 3), so it takes this one, as runtime-client's gate files
+/// take `unreached_deadline` of its `tests.rs`.
+fn unreached_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60 * 60)
+}
+
 fn set_config_env(path: impl AsRef<Path>) {
     unsafe {
         env::set_var(CONFIG_ENV, path.as_ref());

@@ -170,10 +170,10 @@ fn covers(
         .ledger_observer()
         .map_err(|failure| failure.outcome())?;
     // FACT-PREFIX: the one record read, kept by a Runtime whose manifest declares it.
-    let snapshot = crate::runtime_facts::read(
+    let snapshot = crate::runtime_facts::read_as(
         client,
         &[config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION)],
-        crate::runtime_facts::program_root().as_deref(),
+        &crate::runtime_facts::program_reading(),
     )
     .map_err(|error| error.outcome())?
     .snapshot;

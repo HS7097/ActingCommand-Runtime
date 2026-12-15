@@ -311,11 +311,15 @@ The offline read below has no frame bound.
   refuses it past the frame. A client therefore sends `key_prefixes` only to a
   Runtime whose program root's `runtime\BUILD-MANIFEST.json` declares
   `runtime-client` 27 or later under `interfaces` (as FGBG-1 reads it before
-  `pending_move`; the installer reads its root's, the Lab the root it runs from,
-  `actingcommand_lab_ops::runtime_facts`). For any other Runtime, a manifest that
-  cannot be read included, it reads the whole store as before and keeps the
-  prefixes itself, its refusal past the frame answered as it is
-  (`RuntimeClient::runtime_fact_snapshot_kept`).
+  `pending_move`; the installer reads its root's, the overview its place's, the
+  Lab's other readers the root they run from, found by the program's place alone
+  without reading the configuration, `actingcommand_lab_ops::runtime_facts`). For
+  any other Runtime, a manifest that cannot be read included, it reads the whole
+  store as before and keeps the prefixes itself, its refusal past the frame
+  answered as it is (`RuntimeClient::runtime_fact_snapshot_kept`). When the
+  revisions could not be learnt, that refusal says why the read was whole, as a
+  `related` link: `install_root_unresolved` (no program root) or
+  `install_build_manifest_unreadable` (the manifest could not be read).
   `RuntimeClient::runtime_fact_snapshot_by_prefixes` takes an answer without
   `records_total`, or one that holds a record no prefix starts, as an unexpected
   result.
@@ -324,7 +328,9 @@ The offline read below has no frame bound.
   `host.config_overrides`, `host.scheduling_pause`, `device.link`), and so do
   the Lab's readers of the Runtime's facts (the overview, a diagnosis's
   `not_run`, `perf-preset`, `wake-test`'s row, `evidence confirm-read`'s
-  `covers`, `status --config` and `facts --program --key-prefix`).
+  `covers`, `status --config` and `facts --program --key-prefix`; the instance
+  settings `do`, `ensure`, `wait` and `session recover --capture` read, and the
+  instance listing's `runtime_backends`, by `config.parameters.`).
 
 `actingctl facts --program --state-root <state-root> [--key-prefix <prefix>]`
 prints the snapshot (Workflow #389 MCP-4, the `ac_facts` answer of scope

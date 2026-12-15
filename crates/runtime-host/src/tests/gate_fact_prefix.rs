@@ -8,15 +8,20 @@
 // and the starts of two keys of the instance's families.
 // - p1: before the padding the whole read fits. A read by the prefixes answers, record for record,
 //   the whole read's records kept by the same prefixes, the Runtime's and the instance's alike, in
-//   the same order; its snapshot header is the whole read's (the same `ledger_position`, read at the
-//   same sealing, `taken_at_unix_ms`, `snapshot_id`, part 1 of 1), its `config_version` the whole
-//   read's, and its `records_total` the whole read's count. The whole read carries no
-//   `records_total`.
+//   the same order; its snapshot header follows the whole read's ([`header_follows`]), its
+//   `config_version` is the whole read's, and its `records_total` the whole read's count when no
+//   append came between them. The whole read carries no `records_total`.
 // - p2: with the padding, Runtime-scoped records together past the frame, the whole read is refused
 //   (`runtime_fact_snapshot_too_large_for_frame`). The read by the prefixes still answers the same
-//   three records, its `records_total` the store's count as the host's own image counts it, its
-//   header the host's own image's, and the settings' version it answered before the padding; a read
-//   whose prefixes keep the padding too is refused past the frame as the whole read is.
+//   three records, its header following the host's own image's and its `records_total` the store's
+//   count as that image counts it when no append came between them, and the settings' version it
+//   answered before the padding; a read whose prefixes keep the padding too is refused past the
+//   frame as the whole read is.
+// Fix round 1 (the independent review's B4): the host records facts of its own (an instance's
+// backend self-check among them), so a ledger append may come between two reads. A header is held
+// to itself (`snapshot_id` its `ledger_position`, part 1 of 1) and to the earlier read's (its
+// position and time never before them), and is the earlier read's only when no append came
+// between; the kept records are compared exactly, as before.
 
 use super::*;
 use actingcommand_contract::{RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot};
@@ -119,6 +124,50 @@ fn header(snapshot: &RuntimeFactSnapshot) -> RuntimeFactSnapshot {
     }
 }
 
+/// Fix round 1 (B4): the header of `snapshot`, a read answered after `earlier` on the same host,
+/// with its `records_total` `total`: it holds together (`snapshot_id` its `ledger_position`, part
+/// 1 of 1, `earlier`'s schema) and neither its position nor its time is before `earlier`'s. When
+/// no ledger append came between the two (the same position) it is `earlier`'s header and `total`
+/// is `earlier_count`, the records `earlier` held.
+#[track_caller]
+fn header_follows(
+    snapshot: &RuntimeFactSnapshot,
+    total: Option<u32>,
+    earlier: &RuntimeFactSnapshot,
+    earlier_count: usize,
+) {
+    assert_eq!(
+        snapshot.snapshot_id, snapshot.ledger_position,
+        "the snapshot id is its sealing's sequence"
+    );
+    assert_eq!((snapshot.part, snapshot.parts), (1, 1));
+    assert_eq!(snapshot.schema_version, earlier.schema_version);
+    assert!(
+        snapshot.ledger_position >= earlier.ledger_position,
+        "the position never goes back: {} after {}",
+        snapshot.ledger_position,
+        earlier.ledger_position
+    );
+    assert!(
+        snapshot.taken_at_unix_ms >= earlier.taken_at_unix_ms,
+        "the time never goes back: {} after {}",
+        snapshot.taken_at_unix_ms,
+        earlier.taken_at_unix_ms
+    );
+    if snapshot.ledger_position == earlier.ledger_position {
+        assert_eq!(
+            header(snapshot),
+            header(earlier),
+            "no append between them: the same header"
+        );
+        assert_eq!(
+            total,
+            Some(u32::try_from(earlier_count).expect("a record count")),
+            "no append between them: the same store's records"
+        );
+    }
+}
+
 /// `records` kept by [`PREFIXES`], as a client keeps them: a record whose key starts with any one.
 fn kept(records: &[RuntimeFactRecord]) -> Vec<RuntimeFactRecord> {
     records
@@ -177,18 +226,15 @@ fn fact_prefix_p1_a_read_by_prefixes_is_the_whole_reads_records_kept_with_its_he
         "record for record the whole read's, kept by the same prefixes, in its order"
     );
     the_three_records(&snapshot.records);
-    assert_eq!(header(&snapshot), header(&whole), "the whole read's header");
-    assert_eq!(snapshot.snapshot_id, snapshot.ledger_position);
-    assert_eq!((snapshot.part, snapshot.parts), (1, 1));
+    header_follows(&snapshot, total, &whole, whole.records.len());
     assert!(whole_version.is_some(), "the whole read's settings version");
     assert_eq!(
         version, whole_version,
         "the settings' version as the whole read"
     );
-    assert_eq!(
-        total,
-        Some(u32::try_from(whole.records.len()).expect("a record count")),
-        "the store's records before the prefixes"
+    assert!(
+        usize::try_from(total.unwrap_or_default()).unwrap_or_default() >= snapshot.records.len(),
+        "the store's records before the prefixes: {total:?}"
     );
 
     drop(client);
@@ -225,17 +271,8 @@ fn fact_prefix_p2_past_the_frame_the_whole_read_is_refused_and_the_read_by_prefi
     let (snapshot, version, total) = answered(&client.send(&by_prefixes));
     the_three_records(&snapshot.records);
     assert_eq!(snapshot.records, kept(&image.records));
-    assert_eq!(
-        header(&snapshot),
-        header(&image),
-        "the host's own image's header"
-    );
+    header_follows(&snapshot, total, &image, image.records.len());
     assert_eq!(version, version_before, "the settings' version as before");
-    assert_eq!(
-        total,
-        Some(u32::try_from(image.records.len()).expect("a record count")),
-        "the store's records, the padding among them"
-    );
     assert!(
         usize::try_from(total.unwrap_or_default()).unwrap_or_default() > PADDING,
         "{total:?}"
