@@ -24,6 +24,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-L0 | the Lab's layout probe: where each template mark of a page went on a saved frame of the base's ratio or wider, offline | section 14, 0.12.83 |
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
+| #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -138,7 +139,17 @@ frame–display check below.
   before. Under a negative room (the anchor area smaller than the base along that axis) it is never
   smaller than the box and covers both places the box may land: on 2400×1080 by the factor 1735
   (room −98 down) the hint (100, 200, 40, 80) across the first third line lands at 200 .. 280 by
-  the start and at 151 .. 231 by the middle, and is (100, 151, 40, 129).
+  the start and at 151 .. 231 by the middle, and its corners' envelope is (100, 151, 40, 129)
+  (since #522 S3a that rule by `factor` gives more, below; a rule by `height` or `width` keeps the
+  corners' envelope). Workflow #522 S3a: under a rule by `factor` a search hint without an
+  anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and
+  the end's zone, whatever its corners' zones (the middle's move lies between the other two, so
+  the start's and the end's give it): the box grown by |room| towards the room's side, then cut to
+  the frame. On 2400×1080 by the factor 1734 with insets of 30 left and right on the safe area
+  (scale frame 1384×623, anchor area (17, 0, 1350, 623), rooms 70 and −97) the hint
+  (77, 680, 49, 18) is (94, 583, 119, 40), and the hint (100, 200, 40, 80) by the factor 1735 on
+  the screen is (100, 102, 143, 178). A positional box, an explicit anchor, a point and a rule by
+  `height` or `width` are placed as before.
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -162,7 +173,7 @@ frame–display check below.
 
 | Class | Examples | Under a translation, without an anchor, across a third line |
 |---|---|---|
-| search hint | a template's area, a text to locate, a shared read's region | mapped corner by corner (it stretches; harmless); Workflow #522 S1: along each axis the envelope of the box moved whole by each corner's zone, the same under a room of at least 0, never smaller than the box under a negative one (section 3) |
+| search hint | a template's area, a text to locate, a shared read's region | mapped corner by corner (it stretches; harmless); Workflow #522 S1: along each axis the envelope of the box moved whole by each corner's zone, the same under a room of at least 0, never smaller than the box under a negative one (section 3); Workflow #522 S3a: under a rule by `factor` along each axis the envelope of the box moved whole by the start's, the middle's and the end's zone, whatever its corners' zones: the box grown by the room's absolute value towards the room's side, cut to the frame (section 3) |
 | positional | a plain text area, a colour probe, a slot, a still-frame region, an input box, a candidate layout's readable band, a scan's tracking area | moved whole with the zone of its centre, its size kept (section 3; the coordinator's ruling of 2026-12-03, which replaces the refusal `straddles_zones` of the coordinator's ruling of 2026-10-13, item 1) |
 
 The identity and a pure scale never refuse a crossing box, and place every box where it is.
