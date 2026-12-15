@@ -44,6 +44,9 @@ mod gate_434_lab6s2b1;
 // probe's line on every tick).
 #[cfg(test)]
 mod gate_503_halt1;
+// Test-only: who asked for the shutdown a formal close followed (`status`'s `last_shutdown`).
+#[cfg(test)]
+mod gate_sd_watch;
 // Test-only: Workflow #390 WD-1, the watchdog of a single-location root.
 #[cfg(test)]
 mod gate_wd1;
@@ -678,6 +681,12 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
             }
         });
     }
+    let last_shutdown = last_shutdown(
+        &decision,
+        tick.record(),
+        tick.terminal.as_ref(),
+        &mut attention,
+    );
     if !matches!(decision, Decision::Alive { .. })
         && let Some(last) = state.last_start()
         && !last.start_result.is(ActingctlCode::WatchdogStartedRuntime)
@@ -703,6 +712,9 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
     let mut report = report(&tick, &decision, &state, &directory);
     report.attention = attention;
     report.insert("close_evidence", json!(close_evidence));
+    if let Some(last_shutdown) = last_shutdown {
+        report.insert("last_shutdown", last_shutdown);
+    }
     report.insert("watchdog_starts_24h", json!(starts_24h));
     report.insert("task", task_section);
     match loaded {
@@ -714,6 +726,56 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
         }
     }
     report
+}
+
+/// `status`'s `last_shutdown` (`contracts/runtime-watchdog.md`, "Exit codes"): with a formal
+/// close only, who asked for the shutdown and when, from the last `runtime_shutdown_accepted`
+/// line of the closed owner's own log, the one F read the terminal outcome from (never an earlier
+/// owner's log, the one row 6′ looks back to included). `completed_at_unix_ms` is the closed
+/// record's `closed_at_unix_ms`, when it has one. Without F's log or without the line there is no
+/// member. A line whose value is missing or holds no word of its vocabulary is no member and the
+/// attention `watchdog_shutdown_line_unrecognised` (`log`, `name`); a log that cannot be read
+/// again is no member and the attention `watchdog_misconfigured`, as for the close evidence.
+fn last_shutdown(
+    decision: &Decision,
+    record: Option<&OwnerRecord>,
+    terminal: Option<&decide::Terminal>,
+    attention: &mut Vec<Outcome>,
+) -> Option<Value> {
+    let (Decision::FormalClose { .. }, Some(terminal)) = (decision, terminal) else {
+        return None;
+    };
+    let request = match observe::shutdown_accepted(Path::new(&terminal.log)) {
+        Ok(observe::ShutdownLine::Read(request)) => request,
+        Ok(observe::ShutdownLine::Absent) => return None,
+        Ok(observe::ShutdownLine::Unrecognised { name }) => {
+            attention.push(
+                Outcome::new(ActingctlCode::WatchdogShutdownLineUnrecognised)
+                    .log(&terminal.log)
+                    .name(name),
+            );
+            return None;
+        }
+        Err(failure) => {
+            attention.push(Decision::Misconfigured(failure).outcome());
+            return None;
+        }
+    };
+    let mut member = json!({
+        "requested_at_unix_ms": request.requested_at_unix_ms,
+        "request_id": request.request_id,
+        "source": request.source,
+        "actor": request.actor,
+    });
+    for (name, word) in [("channel", request.channel), ("via", request.via)] {
+        if let Some(word) = word {
+            member[name] = json!(word);
+        }
+    }
+    if let Some(completed_at) = record.and_then(|record| record.closed_at_unix_ms) {
+        member["completed_at_unix_ms"] = json!(completed_at);
+    }
+    Some(member)
 }
 
 /// `run-once`: one supervision tick (`contracts/runtime-watchdog.md`, "Decision"). Workflow #434

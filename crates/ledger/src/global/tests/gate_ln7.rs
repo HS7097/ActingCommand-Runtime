@@ -446,6 +446,55 @@ impl<'a> Corpus<'a> {
         }
     }
 
+    /// The diagnostic JSON objects of ended runs (statement D): a diagnostic JSON object published
+    /// through the store at `at` in the scope of `links` (whose correlation is `correlation`),
+    /// linked to `run` when there is one, as the host publishes a run's diagnostics; no pin.
+    pub(super) fn diagnostic(
+        &self,
+        links: EventLinksDraft,
+        correlation: IssuedCorrelationId,
+        run: Option<IssuedRunId>,
+        at: u64,
+    ) -> Frame {
+        let mut artifact_links = ArtifactLinksDraft::default().with_correlation_id(correlation);
+        if let Some(run) = run {
+            artifact_links = artifact_links.with_run_id(run);
+        }
+        let mut sink = Sink {
+            corpus: self,
+            verified: None,
+        };
+        let bytes = format!("{{\"diagnostic_at\":{at}}}").into_bytes();
+        let stored = self
+            .artifacts
+            .put(
+                ArtifactWriteRequest::new(
+                    ArtifactKind::DiagnosticJson,
+                    &bytes,
+                    ArtifactWriteContext::new(artifact_links, links.clone(), at),
+                    ArtifactIssuePolicy::new(
+                        ArtifactProducer::CapturePipeline,
+                        RetentionClass::DebugFull,
+                        ArtifactRedactionState::NotRequired,
+                    ),
+                ),
+                &mut sink,
+            )
+            .expect("diagnostic publication");
+        let verified = sink.verified.take().expect("verified receipt");
+        let reference = verified
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.kind() == ArtifactKind::DiagnosticJson)
+            .expect("diagnostic reference")
+            .project(true);
+        Frame {
+            reference,
+            material: stored.path().to_path_buf(),
+            links,
+        }
+    }
+
     /// A run-less observe frame of the instance at `at` in its own request and correlation, and
     /// its `capture.completed`.
     pub(super) fn observe(&self, at: u64) -> Frame {
@@ -570,6 +619,7 @@ impl<'a> Corpus<'a> {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )

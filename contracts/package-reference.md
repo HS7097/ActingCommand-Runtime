@@ -709,7 +709,9 @@ recognize-only, stability termination, post-admission OCR/fields, resource readi
 designated operations, and (STORE-FG-1) refuse a `store_update` package. Return-home packages additionally declare no prerequisite of
 their own. A recognition package is no `recognize_only` package, declares no stability
 termination and no designated operation and carries at least one reading mark (Workflow #384
-D2-S2); it takes no part in the chains. The shared `PrerequisiteChain` predicate owns game/server/resolution
+D2-S2); it takes no part in the chains. A package whose step plan holds an external step
+(Workflow #501 S3 fix rounds 1 and 2, [linear-steps.md](linear-steps.md), "External steps")
+qualifies for none of the three uses, `reason=external_step`. The shared `PrerequisiteChain` predicate owns game/server/resolution
 compatibility, cycle detection, three declared layers and the 1,000-step aggregate bound.
 A return-home fallback is outside the three declared layers. A layer with a page entry
 and no declared prerequisite selects that fallback: a linear package with a resolved

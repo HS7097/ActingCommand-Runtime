@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::env_detection::load_scene;
-use crate::{Lab, LabPorts, frames_in_base, package_base};
+use crate::{Lab, LabPorts, frames_in_base_under, package_base};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{EnvResolved, LabError, LabErrorClass, LabResult};
 use actingcommand_execution_kernel::{ReadonlyRecognitionEngine, ReadonlyRecognitionError};
@@ -18,18 +18,27 @@ impl<P: LabPorts> Lab<P> {
     /// scale of it reduced to it first (`display_base`); the train of DA-5: by the live
     /// observation's own reduction, and the answer about a reduced frame names its base and what it
     /// was reduced from (`frame_coordinates`). So `detect-page`, `current-page` and `is-visible`.
+    /// Workflow #522 S2: with a display rule given (`ReadonlyRecognitionInput::display_rule`), every
+    /// frame is brought by the kernel's frame gate under it (`frames_in_base_under`), so a saved
+    /// frame that is not of the base's size nor a pure scale of it is read as a run of an instance of
+    /// that rule reads it; without one, as before.
     pub fn recognize(
         &mut self,
         mut request: crate::RecognizeRequest,
     ) -> LabResult<crate::RecognizeResponse> {
         let (evaluator, env_resolved) = load_evaluator(self, &mut request.input)?;
         let base = package_base(&evaluator);
+        let rule = request.input.display_rule;
         let engine = ReadonlyRecognitionEngine::new(evaluator, env_resolved);
         let (frames, frame_coordinates) = if engine
             .target_requires_scene(&request.target)
             .map_err(readonly_error)?
         {
-            frames_in_base(base, recognition_frames(self, &mut request.input)?)?
+            frames_in_base_under(
+                base,
+                recognition_frames(self, &mut request.input)?,
+                rule.as_ref(),
+            )?
         } else {
             (Vec::new(), None)
         };
@@ -52,11 +61,16 @@ impl<P: LabPorts> Lab<P> {
             "detect-page requires --pages or --resource-root --game",
         )?;
         let base = package_base(&evaluator);
+        let rule = request.input.display_rule;
         let engine = ReadonlyRecognitionEngine::new(evaluator, env_resolved);
         let (frames, frame_coordinates) = if request.check_pages {
             (Vec::new(), None)
         } else {
-            frames_in_base(base, recognition_frames(self, &mut request.input)?)?
+            frames_in_base_under(
+                base,
+                recognition_frames(self, &mut request.input)?,
+                rule.as_ref(),
+            )?
         };
         let mut output = engine
             .detect_page_frames(&detector, &frame_refs(&frames), request.check_pages)
@@ -76,9 +90,11 @@ impl<P: LabPorts> Lab<P> {
             &request.input,
             "semantic page commands require --pages or --resource-root --game",
         )?;
-        let (frames, frame_coordinates) = frames_in_base(
+        let rule = request.input.display_rule;
+        let (frames, frame_coordinates) = frames_in_base_under(
             package_base(&evaluator),
             recognition_frames(self, &mut request.input)?,
+            rule.as_ref(),
         )?;
         let mut response = ReadonlyRecognitionEngine::new(evaluator, env_resolved)
             .current_page_frames(&detector, &frame_refs(&frames))
@@ -93,12 +109,17 @@ impl<P: LabPorts> Lab<P> {
     ) -> LabResult<crate::IsVisibleResponse> {
         let (evaluator, env_resolved) = load_evaluator(self, &mut request.input)?;
         let base = package_base(&evaluator);
+        let rule = request.input.display_rule;
         let engine = ReadonlyRecognitionEngine::new(evaluator, env_resolved);
         let (frames, frame_coordinates) = if engine
             .target_requires_scene(&request.target)
             .map_err(readonly_error)?
         {
-            frames_in_base(base, recognition_frames(self, &mut request.input)?)?
+            frames_in_base_under(
+                base,
+                recognition_frames(self, &mut request.input)?,
+                rule.as_ref(),
+            )?
         } else {
             (Vec::new(), None)
         };

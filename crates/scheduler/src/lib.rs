@@ -741,6 +741,10 @@ struct LeaseEntry {
     destructive_step: Option<(std::num::NonZeroU64, FencedWritePurpose)>,
     preempt_requested: bool,
     kind: ClaimKind,
+    /// Workflow #501 S4 fix round 1: the holder lends the device to an external step's program
+    /// ([`SeedScheduler::set_lease_lent`]); a pre-emption of the lease waits for the lend's end as
+    /// it waits for a destructive step's.
+    lent: bool,
     /// Workflow #437 MAPP-1c: the close lease of a keyless observation's session of a member of
     /// a device group of several ([`SeedScheduler::prepare_session_close_ahead`]).
     closes_ahead: bool,
@@ -1565,6 +1569,7 @@ impl SeedScheduler {
             destructive_step: None,
             preempt_requested: false,
             kind: prepared.kind,
+            lent: false,
             closes_ahead: prepared.closes_ahead,
         });
         refresh_preempt_requested(state);
@@ -2321,6 +2326,26 @@ impl SeedScheduler {
         Ok(witness)
     }
 
+    /// Workflow #501 S4 fix round 1: marks the lease of `token` as lent to an external step's
+    /// program (`lent`), or no longer. While it is lent, a pre-emption of it is deferred
+    /// ([`TransferPreparation::Deferred`]) as during a destructive step; every other end of the
+    /// lease is not. A lease that is gone or another's is refused as a write of it is
+    /// (`LeaseMissing`, `LeaseMismatch`), and nothing changes.
+    pub fn set_lease_lent(&mut self, token: &LeaseToken, lent: bool) -> SchedulerResult<()> {
+        self.validate_epoch(token)?;
+        let device = self.locate_token_instance(token)?;
+        let lease = self
+            .instances
+            .get_mut(&device)
+            .and_then(|state| state.lease.as_mut())
+            .ok_or(SchedulerError::LeaseMissing)?;
+        if lease.token != *token {
+            return Err(SchedulerError::LeaseMismatch);
+        }
+        lease.lent = lent;
+        Ok(())
+    }
+
     pub fn finish_destructive_step(
         &mut self,
         witness: FencedWrite,
@@ -2386,6 +2411,12 @@ impl SeedScheduler {
         }
         let lease = self.transferable_lease(token, connection_id)?;
         if lease.destructive_step.is_some() {
+            return Ok(TransferPreparation::Deferred);
+        }
+        // Workflow #501 S4 fix round 1: while the holder lends the device to an external step's
+        // program, which drives it with no destructive step of the holder's, a pre-emption waits
+        // as it waits for a destructive step: the device is never handed on under the program.
+        if reason == LeaseTransferReason::Preempted && lease.lent {
             return Ok(TransferPreparation::Deferred);
         }
         let state = self
@@ -2645,6 +2676,7 @@ impl SeedScheduler {
             } else {
                 queued.kind
             },
+            lent: false,
             closes_ahead: false,
         });
         refresh_preempt_requested(state);

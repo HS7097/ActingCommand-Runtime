@@ -9,6 +9,8 @@ mod gate_480_pg1;
 // #480 PG-2b (register §1.471): the close lease of an instance pause's hand-back passes only the
 // paused member's own entries that its pause holds back.
 mod gate_480_pg2b;
+// Workflow #501 S4 fix round 1: a lent lease defers its pre-emption.
+mod gate_501_s4;
 // Workflow #513 B1-3a (the coordinator's ruling 77): the door an instance's removal closes.
 mod gate_513_b1_3a;
 mod gate_mapp1;

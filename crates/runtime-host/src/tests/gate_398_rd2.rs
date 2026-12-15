@@ -125,7 +125,7 @@ pub(super) fn instance_facts(
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let receipt = host
         .process_request_for_test(
-            &runtime_request(&ids, RuntimeOperation::RuntimeFactSnapshot),
+            &runtime_request(&ids, RuntimeOperation::runtime_fact_snapshot()),
             ConnectionId::new(398).expect("connection"),
         )
         .expect("fact snapshot receipt");

@@ -24,7 +24,7 @@ and `operation explain` keep their existing behavior.
 
 | Declaration | Existing rule owner |
 | --- | --- |
-| `operations/*/task.json`, `operations/resources.json` | `pack-containment::source` declaration APIs (an operation carries exactly one effect: `click`, the `application { action }` effect of `contracts/application-lifecycle.md`, or a `select` step of `contracts/selection-graph.md`) |
+| `operations/*/task.json`, `operations/resources.json` | `pack-containment::source` declaration APIs (an operation carries exactly one effect: `click`, the `application { action }` effect of `contracts/application-lifecycle.md`, or a `select` step of `contracts/selection-graph.md`; Workflow #501 S3, since 0.12.165: or an `external` step of [linear-steps.md](linear-steps.md), "External steps", whose shape the gate holds in a task of any mode and which only a `linear_steps` task admits: a page-graph task that declares one is refused at admission, `contained_task_operation_invalid`, detail `operation=<id> external requires linear_steps`) |
 | Task truth-set and dictionary JSON | The task owner's `declaration_file_requests` and declaration validation |
 | Task selection-policy documents (`operations/*/policies/*.json`) | The task owner's `declaration_file_requests` (read category `SelectionPolicy`) and the selection-policy crate's document reading, with the select step's checks (`contracts/selection-graph.md`, section Select step); reported with the family `selection_policy` |
 | `recognition/*.pack.json` | `load_pack_from_json_str` |
@@ -562,7 +562,7 @@ derives every document byte for byte as before; one that uses `locate` derives p
 
 | Declaration | Rule |
 | --- | --- |
-| `ocr_targets[].locate` | `{"normalize": "identity_v1", "blocks": "detect" \| "region", "line_merge"?, "cells"?}` (`ocr-fields.md`, section Located text). The target is never an OCR field or reading target, an OCR relative anchor, a candidate layout slot target or feature, nor declares `target_consensus`. |
+| `ocr_targets[].locate` | `{"normalize": "identity_v1", "blocks": "detect" \| "region", "line_merge"?, "cells"?}` (`ocr-fields.md`, section Located text). The target is never an OCR field or reading target, an OCR relative anchor, a candidate layout slot target or feature, nor declares `target_consensus`; its region is never one between two templates (`InvalidValue` at `/targets/<i>/locate`). |
 | `operations[].guard.verify_text` | A string naming the guard's own `target_id`, a locate OCR target. The guard evaluates that target; a `target` or `offset` click takes the found cell, or block, as its box; `target_center` is refused. |
 
 ### Task schema `0.9` value tests
@@ -647,7 +647,11 @@ target is admitted only when its anchor template stands directly in the same pag
 (`InvalidValue`), for the reason a value test is: without its anchor it would let the page match
 unseen. With the anchor required, a missing anchor rules the page out through `required`, and a
 present one evaluates the text as usual (the text present rules the page out). An anchor inside
-a required check does not count.
+a required check does not count. A region between two templates (`ocr-fields.md`, "A region
+between two templates") does not pass either when it cannot be placed (`anchor_not_matched`,
+`region_too_narrow`), which two templates found elsewhere may be with both anchors required, so in
+`forbidden`, directly or as a member of a check, it is always refused (`InvalidValue` at
+`/pages/<i>/forbidden/<j>`).
 
 A page recognition evaluates each page's immediate targets first, in the order `required`,
 `any_of`, `optional`, `forbidden`. Its lazy targets (located text, value tests and checks
@@ -671,10 +675,12 @@ refuses it with `UnconsumedField`. `margin_milli` is required (`MissingField`), 
 (`InvalidType`) from 1 to 1000 (`InvalidValue`); there is no default.
 
 The declaration holds wherever the target is evaluated: page rules, guards, clicks, OCR
-anchors, checks and candidate layout slots. A candidate layout feature read at an offset and a
-`repeated_anchor` anchor (`candidate-projection.md`) check no second place, so a template that
-declares `unique` is refused in either role when the evaluator is built, at the feature's
-`target` or the layout's `anchor`. A target that would pass fails when a second place
+anchors, checks and candidate layout slots. The one exception is an anchor of an OCR region
+between two templates: there any second place that reaches the template's bar fails it, whatever
+its margin (`ocr-fields.md`, "A region between two templates"). A candidate layout feature read
+at an offset and a `repeated_anchor` anchor (`candidate-projection.md`) check no second place,
+so a template that declares `unique` is refused in either role when the evaluator is built, at
+the feature's `target` or the layout's `anchor`. A target that would pass fails when a second place
 scores at least the best match's score minus `margin_milli`. Scores are compared in milli,
 rounded down: a template's normalized match score under its own metric, a text block's
 confidence (0 when absent).

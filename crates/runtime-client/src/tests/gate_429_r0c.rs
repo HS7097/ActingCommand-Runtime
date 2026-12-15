@@ -501,6 +501,7 @@ fn r0c_each_method_sends_its_request_member_by_member_and_reads_its_completed_an
                     RuntimeResult::RuntimeFactSnapshot {
                         snapshot: fact_snapshot(),
                         config_version: Some(13),
+                        records_total: None,
                     },
                 )
             })
@@ -511,6 +512,7 @@ fn r0c_each_method_sends_its_request_member_by_member_and_reads_its_completed_an
                     RuntimeResult::RuntimeFactSnapshot {
                         snapshot: fact_snapshot(),
                         config_version: None,
+                        records_total: None,
                     },
                 )
             })
@@ -521,6 +523,7 @@ fn r0c_each_method_sends_its_request_member_by_member_and_reads_its_completed_an
                     RuntimeResult::RuntimeFactSnapshot {
                         snapshot: fact_snapshot(),
                         config_version: Some(13),
+                        records_total: None,
                     },
                 )
             });

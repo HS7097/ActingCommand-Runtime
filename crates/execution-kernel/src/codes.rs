@@ -156,6 +156,29 @@ actingcommand_contract::outcome_codes! {
         // does not send that key, as its capability table declares; refused after `RunStarted` and
         // before any capture, input or effect intent (key `pack_operation_id`, the first key step).
         ContainedTaskLinearKeyUnsupported => "contained_task_linear_key_unsupported": error / declaration_error,
+        // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the ends of a linear
+        // external step (keys `pack_operation_id`, `external_runner`; `exit_code` of an exit with
+        // another code than 0, `timeout_ms` of the limit reached). The runtime runs no external
+        // step; an exit with 0 whose destination did not pass; the instance's backend gives no adb
+        // path or device address an argument names; the process did not start; it started and did
+        // not answer the Runtime's handshake as its rule says within its time; it ran to its
+        // limit; it exited with another code than 0. A runner the configuration does not name and
+        // a file of it missing or hashing otherwise end the step with the contract's shared
+        // `external_runner_unknown` and `external_runner_hash_mismatch`, which the configuration's
+        // recheck emits too.
+        ContainedTaskLinearExternalUnsupported => "contained_task_linear_external_unsupported": error / declaration_error,
+        ContainedTaskLinearExternalUnconfirmed => "contained_task_linear_external_unconfirmed": error / pack_logic_mismatch,
+        ExternalRunUnsupportedBackend => "external_run_unsupported_backend": error / declaration_error,
+        ExternalRunSpawnFailed => "external_run_spawn_failed": error / environment_fault,
+        ExternalRunHandshakeFailed => "external_run_handshake_failed": error / environment_fault,
+        ExternalRunTimedOut => "external_run_timed_out": error / environment_fault,
+        ExternalRunExitNonzero => "external_run_exit_nonzero": error / pack_logic_mismatch,
+        // Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): an argument whose value,
+        // once the runtime filled it, holds `://` or is no text an argument takes (key `index`, the
+        // argument's place among the step's own); the wait for the started process failed while it
+        // ran, and its process tree was ended and confirmed empty.
+        ExternalRunArgumentRefused => "external_run_argument_refused": error / declaration_error,
+        ExternalRunWaitFailed => "external_run_wait_failed": error / environment_fault,
         // Workflow #390 EXEC-2: a declared stability wait ended before its frames held (keys
         // `pack_operation_id`, `timeout_ms`).
         ContainedTaskInputStabilityUnconfirmed => "contained_task_input_stability_unconfirmed": error / pack_logic_mismatch,
@@ -591,6 +614,73 @@ actingcommand_contract::outcome_vocabulary! {
         TargetNotPassed => "target_not_passed",
         /// The page changed during the wait before a trusted-coordinate input.
         PageMoved => "page_moved",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #501 S4 fix round 1 (vocabulary `external_handshake_failure`;
+    /// `contracts/linear-steps.md`, "External steps", "The host"; `contracts/external-proxy.md`,
+    /// "Handshake"): why the handshake of an external step's program failed, the value of
+    /// `external_run_handshake_failed`. One word per situation; `exit_code` beside `exited`.
+    pub enum ExternalHandshakeFailure: "external_handshake_failure" {
+        /// No valid `ready` came within the handshake's time.
+        NoReply => "no_reply",
+        /// The `ready` carried another nonce than the greeting's.
+        NonceMismatch => "nonce_mismatch",
+        /// The `ready` named another protocol than the greeting's.
+        ProtocolMismatch => "protocol_mismatch",
+        /// The program's output began with something else than a valid `ready`: another kind,
+        /// bytes that are no frame, a reply of another shape.
+        OutputBeforeReply => "output_before_reply",
+        /// The program's output ended before its `ready`, and the program had not exited within
+        /// the handshake's time.
+        OutputEnded => "output_ended",
+        /// The program exited before its `ready`, or before it was told it may begin.
+        Exited => "exited",
+        /// The program's input did not take the greeting or the `begin` (it closed its input, or
+        /// read nothing of it within the handshake's time).
+        InputRefused => "input_refused",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #501 S4 fix round 1 (vocabulary `external_run_stage`; `contracts/linear-steps.md`,
+    /// "External steps", "The host"): where the run of an external step's program failed, the
+    /// value of `external_run_spawn_failed` (the steps before and of its start) and of
+    /// `external_run_wait_failed` (`wait`, `read`); `os_error` beside it when the system gave one.
+    pub enum ExternalRunStage: "external_run_stage" {
+        /// The runner's working directory could not be made.
+        WorkDir => "work_dir",
+        /// The system's random generator gave no nonce for the greeting.
+        Nonce => "nonce",
+        /// The greeting could not be made.
+        Greeting => "greeting",
+        /// The program's path is not absolute.
+        ProgramNotAbsolute => "program_not_absolute",
+        /// The working directory's path is not absolute.
+        DirectoryNotAbsolute => "directory_not_absolute",
+        /// The program's path, the directory or an argument holds a NUL character.
+        NulCharacter => "nul_character",
+        /// This platform starts no process tree.
+        Unsupported => "unsupported",
+        /// The user's default environment could not be made.
+        Environment => "environment",
+        /// A pipe could not be made, or its inheritance set.
+        Pipes => "pipes",
+        /// The job could not be made, or its limits set.
+        Job => "job",
+        /// The list of the handles the program inherits could not be made.
+        HandleList => "handle_list",
+        /// The process could not be created.
+        Create => "create",
+        /// The process could not be put into its job.
+        Assign => "assign",
+        /// The process, in its job, could not be resumed.
+        Resume => "resume",
+        /// The wait for the started process failed.
+        Wait => "wait",
+        /// The read of what the process wrote to its standard output failed.
+        Read => "read",
     }
 }
 

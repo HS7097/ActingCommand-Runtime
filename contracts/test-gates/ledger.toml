@@ -961,7 +961,7 @@ tests = [
 ]
 incident = ["#392 DA-2b-B"]
 
-# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused
+# Workflow #392 DA-2b-R (0.12.124; contracts/display-adapter.md section 10, "The task evidence"): the public input_as_sent converts an effect intent's input by its run's records as the product sent it, and the pairing compares with it: on 1334x750 without a rule (22, 234) in (22, 234, 1, 1) is (23, 244); under the rule by height (22, 234) is (23, 244), (466, 283) in (466, 283, 1, 1) is (485, 295) and (1229, 24) in (1220, 20, 20, 25) is (1281, 25), each pairing with that input only; on 1560x720 under the rule a point in a box of each third moves with its box, by 0, 140 and 280; on the base's size, with no record or a record that maps it to itself, and with no frame size recorded, the input is as asked; a 1440x1080 frame under the rule and a point outside its box are refused (Workflow #522 S1: the 1440x1080 frame is sent under, the tap (22, 234) at (33, 351))
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1087,3 +1087,31 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_run_lease_end::run_lease_end_t4_a_run_with_its_terminal_and_its_lease_held_holds_nothing_as_before",
 ]
 incident = ["RUN-LEASE-END"]
+
+# Workflow #522 S1 (ledger revision 14; the coordinator's ruling of 12-14, items 6 and 9; contracts/display-adapter.md section 10, "The task evidence"): input_as_sent builds the map of a record by factor again from its record (347/200 on 2400x1080, rooms 103 and -98): (120, 320) in (100, 300, 40, 40) at (208, 470), (1200, 600) in (1180, 580, 40, 40) at (2261, 871), (640, 360) in (620, 340, 40, 40) at (1199, 540), and the pairing pairs each with that input, not with the input asked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::s1_input_as_sent_builds_the_map_of_a_rule_by_a_factor_again_from_its_record",
+]
+incident = ["#522 S1"]
+
+# LIFECYCLE-PHASE (the coordinator's rulings of 12-15; runtime-client 26; contracts/global-ledger-query.md, the paragraph of with_lifecycle_phase): a view page asked with_lifecycle_phase gives each runtime lifecycle record's public payload its phase, and a page asked without it is the page as before. One correlation's records (a shutdown request accepted, one refused busy or for another owner, a drill's own ladder end, a device self-check, an effect intent sampled uniformly in its box), on the Runtime's view page of a formal root and on the offline one (query_view_page on an opened snapshot), and on the segment store, whose rows the in-memory indexes select: without the member every ui row's public payload is its record's public_projection and none carries lifecycle_phase; with it the lifecycle rows carry {kind: shutdown_request, decision} and {kind: recovery_ladder_finished, drill: true} and differ in their payload alone, the self-check's and the intent's rows are as without it, the page's snapshot, count, cursor and read scope the same; the lab profile's lifecycle rows, which carry a public payload, carry the phase too, every other lab row as without it; asked for both members the lifecycle rows carry their phase and the intent its sampling evidence; the offline rows are the online rows.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::views::gate_rc26_lifecycle::rc26_t7_a_page_with_lifecycle_phase_carries_each_phase_online_and_offline",
+    "actingcommand-ledger::lib::global::tests::gate_rc26_lifecycle::rc26_t6_the_in_memory_indexes_page_carries_each_lifecycle_records_phase_when_asked",
+]
+incident = ["LIFECYCLE-PHASE"]
+
+# DIAG-EVICT (the coordinator's work order of 12-15; contracts/ledger-store.md, "Frame cleaner"): statement D, the frame cleaner's read of the diagnostic JSON objects of ended runs, passes the plan rule on an empty database, reads only by named indexes or keys and equals its golden plan (plan_d.txt); on a real formal root it answers remove only for a diagnostic.json with its artifact.verified row and a run link whose run ended (its semantic terminal, or a start after its first record), outside every Lab scope, named by no published_artifact index row and at least the age old (one millisecond short it keeps it, a longer age keeps it); a run still open is running, a Lab run's object keep_lab, a published one keep_referenced, and a diagnostic without a run, a capture frame and an unknown artifact give no row; the authenticated read of a diagnostic's own verified record names its reference and names nothing for a frame. Fix round 1 of the review: a debug package's run whose only terminal is not semantic has ended, any other run with only such a terminal is running until a start; a Lab use in the run's request scope alone keeps its object keep_lab; a capture summary cannot pin a diagnostic, so no summary_pin row names one; the forensic export reads a store diagnostic the frame cleaner removed after the open as missing, not as a failure, while a present object that does not verify or cannot be read still fails it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::frame_query::tests::diag_evict_t_plan_statement_d_passes_the_rule_and_equals_its_golden_plan",
+    "actingcommand-ledger::lib::global::tests::gate_diag_evict::diag_evict_statement_d_removes_only_a_diagnostic_of_an_ended_run_at_its_age",
+    "actingcommand-ledger::lib::global::tests::gate_diag_evict::diag_evict_statement_d_ends_runs_by_statement_ls_terminals_and_keeps_a_lab_request_scope",
+    "actingcommand-ledger-forensics::lib::export_tests::diag_evict_a_store_diagnostic_removed_after_the_open_is_missing_not_an_export_failure",
+]
+incident = ["DIAG-EVICT"]

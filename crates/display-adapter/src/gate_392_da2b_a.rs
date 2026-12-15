@@ -14,12 +14,14 @@ const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 const BY_WIDTH: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Width,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -207,20 +209,25 @@ fn da2b_a_the_identity_and_a_pure_scale_place_every_box_where_it_is() {
 /// four such maps: room across (15x6 by height), room down (12x9 by width), an anchor area of the
 /// base's size moved by a left inset of 2 (14x6, the anchors on the safe area), and room across
 /// moved by insets on both axes (16x8 by height on the safe area, insets left 1, top 1, bottom 1).
-/// Where the anchor area is narrower than the base (10x6 by height, room -2) a box can collapse:
-/// the search hint (3, 0, 1, 1), whose far edge lies on the first third line and moves back by 1
-/// onto its near edge. The kernel's frame gate refuses such a frame before recognition.
+/// Where the anchor area is narrower than the base (10x6 by height, room -2) a box could collapse
+/// corner by corner: the search hint (3, 0, 1, 1), whose far edge lies on the first third line and
+/// moved back by 1 onto its near edge; the kernel's frame gate refused such a frame. Workflow #522
+/// S1 (the coordinator's ruling of 12-14, items 3 and 4): the gate admits it, and the hint is the
+/// envelope of the box moved whole by the start's zone (3 .. 4) and by the middle's (2 .. 3),
+/// (2, 0, 2, 1), never smaller than itself.
 #[test]
 fn da2b_a_an_anchor_area_at_least_the_base_places_every_box() {
     const BY_HEIGHT_ON_THE_SAFE_AREA: DisplayRule = DisplayRule {
         scale_by: DisplayScaleBy::Height,
         scale_area: DisplayArea::SafeArea,
         anchor_area: DisplayArea::SafeArea,
+        factor: None,
     };
     const ANCHORS_ON_THE_SAFE_AREA: DisplayRule = DisplayRule {
         scale_by: DisplayScaleBy::Height,
         scale_area: DisplayArea::Screen,
         anchor_area: DisplayArea::SafeArea,
+        factor: None,
     };
     let inset = |width: u32, height: u32, (left, top, right, bottom): (u32, u32, u32, u32)| {
         DisplayObservation {
@@ -291,6 +298,6 @@ fn da2b_a_an_anchor_area_at_least_the_base_places_every_box() {
         narrow
             .map_region(rect(3, 0, 1, 1), None, RegionClass::SearchHint)
             .map_err(|refused| refused.problem),
-        Err(DisplayProblem::Collapsed)
+        Ok(rect(2, 0, 2, 1))
     );
 }

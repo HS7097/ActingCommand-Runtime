@@ -419,7 +419,7 @@ pub(super) fn by_height_record(num: u32, den: u32, width: u32) -> TaskGeometryDi
         base_width: 1280,
         base_height: 720,
         scale_by: DisplayScaleBy::Height,
-        scale_area: DisplayArea::Screen,
+        scale_area: Some(DisplayArea::Screen),
         anchor_area: DisplayArea::Screen,
         insets_source: None,
         declared: true,
@@ -519,38 +519,165 @@ fn da2b_b_an_instances_rule_maps_every_tap_and_drag_of_a_translated_run() {
     }
 }
 
+/// Workflow #522 S1: the device pixel of the base point `(x, y)` drawn in the base box
+/// `(bx, by, w, h)` under the factor 1735 (347/200) on 2400x1080, by the contract's hand rule: along
+/// each axis the box and the point move by the share of the room of the box centre's third
+/// (nothing, half rounded down, all; the room 103 across and -98 down), then to the nearest device
+/// pixel, a pixel outside the box's inward device box going to its nearest pixel.
+fn by_factor_1735((x, y): (i32, i32), (bx, by, w, h): (i32, i32, i32, i32)) -> (i32, i32) {
+    let axis = |value: i32, start: i32, length: i32, side: i64, room: i64| {
+        let twice_centre = 3 * (2 * i64::from(start) + i64::from(length));
+        let shift = if twice_centre < 2 * side {
+            0
+        } else if twice_centre > 4 * side {
+            room
+        } else {
+            room.div_euclid(2)
+        };
+        let value = i64::from(value) + shift;
+        let start = i64::from(start) + shift;
+        let end = start + i64::from(length);
+        let nearest = (2 * value * 347 + 200).div_euclid(400);
+        let low = -(-start * 347).div_euclid(200);
+        let high = (end * 347).div_euclid(200);
+        i32::try_from(nearest.clamp(low, high - 1)).expect("a device pixel")
+    };
+    (axis(x, bx, w, 1280, 103), axis(y, by, h, 720, -98))
+}
+
+/// Workflow #522 S1: the device input of the base input `action` drawn in `boxes` (one per point)
+/// under the factor 1735 on 2400x1080 ([`by_factor_1735`]).
+fn by_factor_1735_input(action: &InputAction, boxes: &[(i32, i32, i32, i32)]) -> InputAction {
+    match (action, boxes) {
+        (InputAction::Tap { x, y }, [drawn]) => {
+            let (x, y) = by_factor_1735((*x, *y), *drawn);
+            InputAction::Tap { x, y }
+        }
+        (
+            InputAction::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms,
+            },
+            [from, to],
+        ) => {
+            let (x1, y1) = by_factor_1735((*x1, *y1), *from);
+            let (x2, y2) = by_factor_1735((*x2, *y2), *to);
+            InputAction::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms: *duration_ms,
+            }
+        }
+        other => panic!("a tap or a swipe drawn in its boxes: {other:?}"),
+    }
+}
+
+/// Workflow #522 S1 (the coordinator's ruling of 12-14, items 1 to 3, 6 and 9): an instance whose
+/// entry writes the rule by the factor 1735 on the screen (`scale.by` `factor`,
+/// `scale.factor_milli` 1735, `anchor_area` `screen`), on a game root without
+/// `display-layout.json`, on 2400x1080. The frame gate passes the translation of 347/200, its scale
+/// frame 1383x622 (a room of 103 across and of -98 down); the run recognises its pages and
+/// completes on `terminal`; its effect intents keep the base inputs and boxes, and every input the
+/// device receives, and its input intent records, is the base input by the hand rule
+/// ([`by_factor_1735`]): the left tap's box in the first third across and the middle down, the
+/// middle one's across the first third line, moved with its centre, the right one's in the last
+/// third across, and the swipe from the first third both ways to the last third both ways. The
+/// run's geometry record names `factor`, 347/200, the scale space 1383x622 and no scale area, and
+/// the task evidence, building the map again from that record, pairs every input with its step,
+/// `linked`, no `source_mismatch`.
+#[test]
+fn s1_an_instances_rule_by_a_factor_maps_every_tap_and_drag_of_a_run_on_2400x1080() {
+    let temp = TempDir::new().expect("tempdir");
+    let rule = json!({"scale": {"by": "factor", "factor_milli": 1735}, "anchor_area": "screen"});
+    let (host, state, _) = device_host(&temp, (2400, 1080), None, Some(rule));
+    let run = run(&host, &temp, "by-factor", &package());
+    host.close().expect("close runtime host");
+    assert_completed(&run, "2400x1080");
+    let drawn = drawn(&run);
+    assert_eq!(
+        drawn
+            .iter()
+            .map(|(_, boxes)| boxes.clone())
+            .collect::<Vec<_>>(),
+        [vec![LEFT], vec![MIDDLE], vec![RIGHT], vec![FROM, TO]]
+    );
+    let expected = drawn
+        .iter()
+        .map(|(action, boxes)| by_factor_1735_input(action, boxes))
+        .collect::<Vec<_>>();
+    assert_eq!(run.inputs, expected, "the input intents");
+    assert_eq!(
+        *state.input_actions.lock().expect("fake input actions"),
+        expected,
+        "the device"
+    );
+    assert_eq!(
+        run.effects
+            .iter()
+            .map(|effect| effect
+                .frame_extent
+                .map(|extent| (extent.width(), extent.height())))
+            .collect::<Vec<_>>(),
+        [Some((2400, 1080)); 4]
+    );
+    assert_eq!(
+        run.geometry
+            .first()
+            .and_then(|observation| observation.display_map),
+        Some(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 347,
+            scale_den: 200,
+            scale_width: 1383,
+            scale_height: 622,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        })
+    );
+    assert_eq!(task_evidence(&temp, &run), (vec!["linked"; 4], false));
+}
+
 /// A game root's own `display-layout.json` decides over the instance's rule: the game scales by
 /// width, the instance by height. On 1560x720 the game's rule makes a translation whose anchor area
-/// (1280x591) is lower than the base, which the frame gate refuses before any input,
-/// `display_map_unresolved` (`translation_unsupported`) at `display_map_build`; the run's geometry
-/// record names the game's rule (by width, declared). The instance's rule alone completes the same
-/// run (the first test).
+/// (1280x591) is lower than the base; the run's geometry record names the game's rule (by width,
+/// declared), its factor 39/32 and its scale space 1280x591, not the instance's (by height, 1/1,
+/// 1560x720). The instance's rule alone completes the same run (the first test). Until Workflow #522
+/// S1 the frame gate refused that frame before any input (`translation_unsupported`); from it the
+/// gate passes it (the coordinator's ruling of 12-14, item 3), so this test no longer reads the
+/// run's end, only which rule its map was built by.
 #[test]
 fn da2b_b_a_game_layout_decides_over_the_instances_rule() {
     let temp = TempDir::new().expect("tempdir");
     let root = game_root(&temp, "width");
-    let (host, state, _) = device_host(&temp, (1560, 720), Some(&root), Some(by_height()));
+    let (host, _, _) = device_host(&temp, (1560, 720), Some(&root), Some(by_height()));
     let run = run(&host, &temp, "game-decides", &package());
     host.close().expect("close runtime host");
-    assert_eq!(
-        run.receipt.state(),
-        RuntimeReceiptState::Failed,
-        "{:?}",
-        run.receipt
-    );
-    let outcome = run.receipt.outcome();
-    assert_eq!(outcome.code().as_str(), "display_map_unresolved");
-    assert_eq!(
-        outcome.value("display_problem").and_then(Value::as_str),
-        Some("translation_unsupported")
-    );
-    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "no input");
     let map = run
         .geometry
         .first()
         .and_then(|observation| observation.display_map)
         .expect("the record names the game's map");
     assert_eq!((map.scale_by, map.declared), (DisplayScaleBy::Width, true));
+    assert_eq!(
+        (
+            map.kind,
+            map.scale_num,
+            map.scale_den,
+            map.scale_width,
+            map.scale_height
+        ),
+        (DisplayMapKind::Translate, 39, 32, 1280, 591)
+    );
 }
 
 /// Without a rule a run is as before, byte for byte, and the same package gives the same inputs on

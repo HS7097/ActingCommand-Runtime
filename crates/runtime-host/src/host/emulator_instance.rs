@@ -2844,8 +2844,14 @@ impl HostShared {
         Ok(())
     }
 
-    /// Invalidates one instance fact with `device_closed`; an absent key is not an error.
-    fn invalidate_present_fact(&self, instance_id: InstanceId, key: &str) -> RuntimeHostResult<()> {
+    /// Invalidates one instance fact with `device_closed`; an absent key is not an error. Workflow
+    /// #501 S4: an external step's device, back from its runner, drops its foreground and page
+    /// facts so.
+    pub(super) fn invalidate_present_fact(
+        &self,
+        instance_id: InstanceId,
+        key: &str,
+    ) -> RuntimeHostResult<()> {
         match self.invalidate_runtime_fact(
             &RuntimeFactScope::Instance { instance_id },
             key,

@@ -459,7 +459,7 @@ fn x7_a_geometry_observation_names_the_display_map_it_used() {
             base_width: 1280,
             base_height: 720,
             scale_by: DisplayScaleBy::Height,
-            scale_area: DisplayArea::Screen,
+            scale_area: Some(DisplayArea::Screen),
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: true,
@@ -510,6 +510,99 @@ fn x7_a_geometry_observation_names_the_display_map_it_used() {
     for value in &bad {
         refused(with_map(value));
     }
+}
+
+/// Workflow #522 S1 (`ledger` revision 14): a map built under a rule by `factor` names the word
+/// `factor` and the given factor as its `scale_num / scale_den` (1735 thousandths, 347/200, on a
+/// 2400x1080 frame: the scale space 1383x622), and no `scale_area`, which nothing was measured on;
+/// it reads back byte for byte, with its anchors on the screen or (insets declared) on the safe
+/// area. A map by `factor` that names a scale area, and one by `height` or `width` that names
+/// none, are refused; every map of before keeps its bytes.
+#[test]
+fn s1_a_display_map_by_a_factor_names_no_scale_area() {
+    let ids = ids();
+    let factor = json!({
+        "kind": "translate",
+        "scale_num": 347,
+        "scale_den": 200,
+        "scale_width": 1383,
+        "scale_height": 622,
+        "base_width": 1280,
+        "base_height": 720,
+        "scale_by": "factor",
+        "anchor_area": "screen",
+        "declared": true,
+    });
+    let edit = |edits: &[(&str, Value)]| {
+        let mut value = factor.clone();
+        for (member, replacement) in edits {
+            value[*member] = replacement.clone();
+        }
+        value
+    };
+    let on_the_safe_area = edit(&[
+        ("anchor_area", json!("safe_area")),
+        ("insets_source", json!("declared")),
+    ]);
+    let plain = observed(&ids, TaskGeometryPhase::Initial, None, None, None);
+    let with_map = |value: &Value| {
+        let mut stored = plain.clone();
+        observation_of(&mut stored).insert("display_map".to_owned(), value.clone());
+        stored
+    };
+    for good in [&factor, &on_the_safe_area] {
+        let payload = read_back(&with_map(good));
+        let EventPayload::Task(TaskPayload::Semantic(semantic)) = &payload else {
+            panic!("a task record");
+        };
+        let TaskSemanticFact::GeometryObserved { observation } = semantic.fact() else {
+            panic!("a geometry record");
+        };
+        let map = observation.display_map.expect("the map");
+        assert_eq!(map.scale_by, DisplayScaleBy::Factor);
+        assert_eq!(map.scale_area, None);
+        assert_eq!(token(map), good.clone());
+    }
+    let typed = observed(
+        &ids,
+        TaskGeometryPhase::Initial,
+        None,
+        None,
+        Some(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 347,
+            scale_den: 200,
+            scale_width: 1383,
+            scale_height: 622,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        }),
+    );
+    assert_eq!(observation_of(&mut typed.clone())["display_map"], factor);
+    assert!(
+        !observation_of(&mut typed.clone())["display_map"]
+            .to_string()
+            .contains("scale_area")
+    );
+    for bad in [
+        // a factor was measured on nothing
+        edit(&[("scale_area", json!("screen"))]),
+        // a measured factor names its area
+        edit(&[("scale_by", json!("height"))]),
+        edit(&[("scale_by", json!("width"))]),
+        // the safe area names its insets' source, under a factor too
+        edit(&[("anchor_area", json!("safe_area"))]),
+        // the factor is reduced
+        edit(&[("scale_num", json!(1735)), ("scale_den", json!(1000))]),
+    ] {
+        refused(with_map(&bad));
+    }
+    assert_eq!(token(DisplayScaleBy::Factor), json!("factor"));
 }
 
 #[test]

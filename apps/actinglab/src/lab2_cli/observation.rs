@@ -46,6 +46,8 @@ pub(super) fn detect(
             // #479 TPL-OFFLINE: the allowance the command line gave; none without it.
             template_allowance: template_allowance
                 .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
+            // Workflow #522 S2: offline `observe` takes no display rule; its frames as before.
+            display_rule: None,
         },
     })?;
     let evaluations = response

@@ -773,6 +773,7 @@ fn ln5_t4_run_rules_see_the_records_staged_in_the_same_batch() {
     let completed = |step_index| TaskSemanticFact::EffectCompleted {
         step_index,
         operation_label: OPERATION.to_owned(),
+        external_result: None,
     };
     let refused = |step_index| TaskSemanticFact::EffectRefused {
         step_index,

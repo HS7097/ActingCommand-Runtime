@@ -297,11 +297,12 @@ fn assert_rejected_on_ui(host: &RuntimeHost, request: &RuntimeRequest, operation
 
 // The settings' version and whether `host.config_overrides` holds a record, read on `reader`.
 fn settings_state(reader: &mut TestClient) -> (Option<u64>, bool) {
-    let request = reader.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = reader.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot {
         snapshot,
         config_version,
+        ..
     }) = receipt.result()
     else {
         panic!("the runtime fact snapshot: {receipt:?}");
@@ -358,7 +359,7 @@ fn lab6s3_a_ui_connection_is_refused_a_kind_off_the_list_however_it_was_bound() 
         &implied,
         EventActor::User,
         EventSource::Ui,
-        RuntimeOperation::Status,
+        RuntimeOperation::status(),
     );
     let first = implied.send(&first);
     assert_eq!(
@@ -371,7 +372,7 @@ fn lab6s3_a_ui_connection_is_refused_a_kind_off_the_list_however_it_was_bound() 
         (&mut implied, EventActor::User, EventSource::Ui),
     ] {
         let full = source == EventSource::Cli;
-        let status = request_as(client, actor, source, RuntimeOperation::Status);
+        let status = request_as(client, actor, source, RuntimeOperation::status());
         let taken = client.send(&status);
         assert_eq!(
             (taken.state(), taken.channel()),

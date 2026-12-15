@@ -238,31 +238,58 @@ pub(super) fn help_data() -> Value {
         "--template-variants <name>[,<name>...] (the template variants of the instance whose frame it is, 1 to {} in order; each template is read from the first that holds its image, else its own; the answer names them as template_variants when given)",
         actingcommand_contract::MAX_INSTANCE_TEMPLATE_VARIANTS
     );
-    help["command_options"]["recognize"] =
-        json!(["--target <id>", scene, package, allowance, variants]);
+    // Workflow #522 S2: the display rule an offline reading of a saved frame is read under.
+    let (least, most) = actingcommand_lab::display_factor_bounds();
+    let factor = format!(
+        "--factor-milli <n> (a display rule by factor, in thousandths, {least} to {most}: the frame is brought by the frame gate under it, whatever its size; the answer names it as display_rule)"
+    );
+    let anchors = "--anchor-area screen|safe_area (where the rule's anchors lie; default screen) and --inset-left-px, --inset-top-px, --inset-right-px, --inset-bottom-px <n> (the safe area's insets in the frame's pixels; default 0)";
+    help["command_options"]["recognize"] = json!([
+        "--target <id>",
+        scene,
+        package,
+        allowance,
+        variants,
+        factor,
+        anchors
+    ]);
     help["command_options"]["detect-page"] = json!([
         scene,
         package,
         "--check-pages (checks the page set and evaluates nothing)",
         allowance,
-        variants
+        variants,
+        factor,
+        anchors
     ]);
-    help["command_options"]["current-page"] = json!([scene, package, allowance, variants]);
+    help["command_options"]["current-page"] =
+        json!([scene, package, allowance, variants, factor, anchors]);
     help["command_options"]["is-visible"] = json!([
         "<target> | --target <id>",
         scene,
         package,
         allowance,
-        variants
+        variants,
+        factor,
+        anchors
     ]);
-    // Workflow #392 DA-L0: one saved frame of the base's ratio or wider, read offline.
+    // Workflow #392 DA-L0: one saved frame of the base's ratio or wider, read offline. Workflow
+    // #522 S2: or of any size under a rule given, or the factor swept.
     help["command_options"]["layout probe"] = json!([
-        "--scene <png> (one saved frame of the base's orientation, at least its height, of its ratio or wider)",
+        "--scene <png> (one saved frame of the base's orientation, at least its height, of its ratio or wider; any size under a rule)",
         package,
         "--page <id> (one page of the package; without it every page)",
         "--tolerance-px <n> (how far a mark may lie from a place and still be at it; default 4)",
         allowance,
-        variants
+        variants,
+        "--factor-milli <n> (measures under a display rule by factor, in thousandths; rooms and places across and down)",
+        anchors,
+        format!(
+            "--sweep (sweeps the factor and answers at the best) with --sweep-from-milli and --sweep-to-milli <n> (default the frame's width and height over the base's), --sweep-coarse-milli <n> (default {}), --sweep-fine-milli <n> (default {}), --sweep-marks <id>[,<id>...] (default the template marks --page requires), --sweep-limit-s <n> (default {})",
+            actingcommand_lab::LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI,
+            actingcommand_lab::LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI,
+            actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S
+        )
     ]);
     help
 }

@@ -66,9 +66,9 @@ pub(crate) use lab_operation::lab_declared_operation_response_timeout;
 mod run_status;
 pub use run_status::{
     ContainedRunEvidence, ContainedRunLease, ContainedRunPage, ContainedRunProgress,
-    ContainedRunState, ContainedRunStatus, ContainedRunTerminal, ListedContainedRun,
-    RecentContainedRuns, RunDispatch, RunKey, RunListFilter, RunListPosition, RunOrigin,
-    RunStatusMode, WindowRun, WindowRunListing, WindowRunStatus,
+    ContainedRunState, ContainedRunStatus, ContainedRunTerminal, ExternalStepProbe,
+    ListedContainedRun, RecentContainedRuns, RunDispatch, RunKey, RunListFilter, RunListPosition,
+    RunOrigin, RunStatusMode, WindowRun, WindowRunListing, WindowRunStatus,
 };
 // Workflow #429 R-7a (register §1.233): the player hold's methods and their settlement.
 mod player_hold;
@@ -79,6 +79,9 @@ pub use player_hold::{PreparedPlayerHoldAcquire, PreparedPlayerHoldRelease};
 // Workflow #407 GPU-1 C: official OCR reads DirectML evidence.
 #[cfg(test)]
 mod gate_407_gpu1c;
+// The evidence of an OCR region between two templates (ledger revision 15).
+#[cfg(test)]
+mod gate_ocr_between;
 
 #[cfg(feature = "test-observation")]
 use crate::test_observation::{
@@ -492,6 +495,16 @@ pub struct InstanceFactPageRead {
 pub struct InstanceFactWholeRead {
     pub read: InstanceFactRead,
     pub view_changed: bool,
+}
+
+/// FACT-PREFIX (`runtime-client` 27): the Runtime's own facts whose key starts with one of the
+/// read's prefixes, the settings' version read with them (absent while the Runtime fills none), and
+/// how many records the store held before the prefixes kept some of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeFactRead {
+    pub snapshot: RuntimeFactSnapshot,
+    pub config_version: Option<u64>,
+    pub records_total: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1183,10 +1196,25 @@ impl RuntimeClient {
     pub fn status(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
         match self.execute(
             ClientLocation::RuntimeStatus.location(),
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         )? {
             RuntimeResult::Status { status } => Ok(status),
             _ => Err(self.unexpected_result(ClientLocation::RuntimeStatus.location())),
+        }
+    }
+
+    /// FGBG-1 (`runtime-client` 25): [`Self::status`] that asks `emulator_host.pending_move` too
+    /// (`Status.with_pending_move`). A caller sends it only to a Runtime whose manifest declares
+    /// `runtime-client` 25 or later; a Runtime that does not know the member and drops the
+    /// connection is reported as `runtime_operation_unsupported`, as `pool_view` reports it.
+    pub fn status_with_pending_move(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        const OPERATION: Location = ClientLocation::RuntimeStatus.location();
+        match self.send_or_dropped(OPERATION, RuntimeOperation::status_with_pending_move())? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::Status { status } => Ok(status),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
         }
     }
 
@@ -1219,14 +1247,80 @@ impl RuntimeClient {
     ) -> RuntimeClientResult<(RuntimeFactSnapshot, Option<u64>)> {
         match self.execute(
             ClientLocation::RuntimeFactSnapshot.location(),
-            RuntimeOperation::RuntimeFactSnapshot,
+            RuntimeOperation::runtime_fact_snapshot(),
         )? {
             RuntimeResult::RuntimeFactSnapshot {
                 snapshot,
                 config_version,
+                records_total: None,
             } => Ok((snapshot, config_version)),
             _ => Err(self.unexpected_result(ClientLocation::RuntimeFactSnapshot.location())),
         }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"): the
+    /// Runtime's own facts whose key starts with one of `key_prefixes`, which the Runtime keeps
+    /// before it builds and measures its answer (a store whose whole image is over one frame is
+    /// answered for prefixes whose records fit), with `records_total`, the store's records before
+    /// them. A caller sends it only to a Runtime whose manifest declares `runtime-client` 27 or
+    /// later: a Runtime of 26 or lower passes over the member and answers the whole store, without
+    /// `records_total`, which this read refuses as an unexpected result, as it refuses an answer
+    /// that holds a record no prefix starts.
+    pub fn runtime_fact_snapshot_by_prefixes<S: AsRef<str>>(
+        &self,
+        key_prefixes: &[S],
+    ) -> RuntimeClientResult<RuntimeFactRead> {
+        const OPERATION: Location = ClientLocation::RuntimeFactSnapshot.location();
+        let kept = |key: &str| {
+            key_prefixes
+                .iter()
+                .any(|prefix| key.starts_with(prefix.as_ref()))
+        };
+        match self.execute(
+            OPERATION,
+            RuntimeOperation::runtime_fact_snapshot_by_prefixes(key_prefixes),
+        )? {
+            RuntimeResult::RuntimeFactSnapshot {
+                snapshot,
+                config_version,
+                records_total: Some(records_total),
+            } if snapshot.records.iter().all(|record| kept(&record.key)) => Ok(RuntimeFactRead {
+                snapshot,
+                config_version,
+                records_total,
+            }),
+            _ => Err(self.unexpected_result(OPERATION)),
+        }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"): the
+    /// Runtime's own facts whose key starts with one of `key_prefixes`, read the one way its
+    /// revision allows. With `by_prefixes`, which the caller sets only for a Runtime whose manifest
+    /// declares `runtime-client` 27 or later, the Runtime keeps them
+    /// ([`Self::runtime_fact_snapshot_by_prefixes`]). Otherwise the whole read every revision
+    /// answers ([`Self::runtime_fact_snapshot_versioned`]), its failure (a store whose whole image
+    /// is over one frame is refused `runtime_fact_snapshot_too_large_for_frame`) answered as it is,
+    /// and they are kept here, in the same order; `records_total` the whole image's count.
+    pub fn runtime_fact_snapshot_kept<S: AsRef<str>>(
+        &self,
+        key_prefixes: &[S],
+        by_prefixes: bool,
+    ) -> RuntimeClientResult<RuntimeFactRead> {
+        if by_prefixes {
+            return self.runtime_fact_snapshot_by_prefixes(key_prefixes);
+        }
+        let (mut snapshot, config_version) = self.runtime_fact_snapshot_versioned()?;
+        let records_total = u32::try_from(snapshot.records.len()).unwrap_or(u32::MAX);
+        snapshot.records.retain(|record| {
+            key_prefixes
+                .iter()
+                .any(|prefix| record.key.starts_with(prefix.as_ref()))
+        });
+        Ok(RuntimeFactRead {
+            snapshot,
+            config_version,
+            records_total,
+        })
     }
 
     /// Reads one instance's facts (`InstanceFactSnapshot`, Workflow #389 MCP-4, register W2):
@@ -5559,6 +5653,10 @@ fn validate_ocr_region_evidence(
     {
         return Err(invalid());
     }
+    // Ledger revision 15: a region between two templates names its two anchors in `between`.
+    if let Some(between) = &region.between {
+        return validate_between_region_evidence(region, between);
+    }
     match (
         &region.anchor_target_id,
         &region.anchor_match,
@@ -5625,6 +5723,86 @@ fn validate_ocr_region_evidence(
             }
         }
         _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+/// Ledger revision 15: the evidence of a region between two templates. It names no single anchor;
+/// each of its two anchors (distinct, named) has a box in the frame and a comparison its own rule
+/// makes, its insets are at least 0 and its least width at least 1. Either anchor that did not
+/// pass is `anchor_not_matched` with no region; both passed and no region is `region_too_narrow`
+/// or `coordinate_overflow`; a region has the evidence's size, lies across between the left
+/// anchor's left edge and the right anchor's right edge, and is `out_of_frame` exactly when it
+/// leaves the frame. The exact bounds are not recomputed: in device-frame pixels the boxes are
+/// rounded outward, which keeps only these relations.
+fn validate_between_region_evidence(
+    region: &actingcommand_contract::OcrRegionEvidence,
+    between: &actingcommand_contract::OcrBetweenEvidence,
+) -> RuntimeClientResult<()> {
+    use actingcommand_contract::OcrRegionUnresolvedReason as Reason;
+    let invalid = || official_ocr_error(ClientCode::RuntimeOfficialOcrRegionInvalid);
+    let within = |rect: &actingcommand_contract::OcrRegionRect| {
+        rect.x >= 0
+            && rect.y >= 0
+            && rect.width > 0
+            && rect.height > 0
+            && i64::from(rect.x) + i64::from(rect.width) <= i64::from(region.frame_width)
+            && i64::from(rect.y) + i64::from(rect.height) <= i64::from(region.frame_height)
+    };
+    let anchor_holds = |id: &str, anchor: &actingcommand_contract::OcrAnchorMatch| {
+        !id.is_empty()
+            && id.len() <= 4096
+            && within(&anchor.rect)
+            && anchor.raw_score.is_finite()
+            && anchor.score.is_finite()
+            && (0.0..=1.0).contains(&anchor.score)
+            && anchor.threshold.is_finite()
+            && (0.0..=1.0).contains(&anchor.threshold)
+            && anchor_comparison_holds(anchor)
+    };
+    let (left, right) = (&between.left.anchor_match, &between.right.anchor_match);
+    if region.anchor_target_id.is_some()
+        || region.anchor_match.is_some()
+        || region.offset.is_some()
+        || between.left.anchor_target_id == between.right.anchor_target_id
+        || between.left.inset < 0
+        || between.right.inset < 0
+        || between.min_width <= 0
+        || !anchor_holds(&between.left.anchor_target_id, left)
+        || !anchor_holds(&between.right.anchor_target_id, right)
+    {
+        return Err(invalid());
+    }
+    if !left.passed || !right.passed {
+        return if region.unresolved == Some(Reason::AnchorNotMatched) && region.roi.is_none() {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    }
+    let Some(roi) = region.roi.as_ref() else {
+        return if matches!(
+            region.unresolved,
+            Some(Reason::RegionTooNarrow | Reason::CoordinateOverflow)
+        ) {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    };
+    let expected = if within(roi) {
+        None
+    } else {
+        Some(Reason::OutOfFrame)
+    };
+    if roi.width != region.width
+        || roi.height != region.height
+        || i64::from(roi.x) < i64::from(left.rect.x)
+        || i64::from(roi.x) + i64::from(roi.width)
+            > i64::from(right.rect.x) + i64::from(right.rect.width)
+        || region.unresolved != expected
+    {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -7954,6 +8132,7 @@ mod run_summary_stopped_tests {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )

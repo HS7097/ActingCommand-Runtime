@@ -177,7 +177,7 @@ fn u2_a_bound_connection_marks_its_requests_with_its_channel_whatever_their_enve
         (Some(RuntimeChannel::Cli), None)
     );
     let overrides = {
-        let request = reader.request(RuntimeOperation::RuntimeFactSnapshot);
+        let request = reader.request(RuntimeOperation::runtime_fact_snapshot());
         let receipt = reader.send(&request);
         let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
             panic!("the runtime fact snapshot: {receipt:?}");
@@ -204,7 +204,7 @@ fn u2_a_bound_connection_marks_its_requests_with_its_channel_whatever_their_enve
     assert_eq!(again.outcome().value("channel"), Some(&json!("cli")));
     assert_eq!(again.channel(), Some(RuntimeChannel::Cli));
 
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     let status = client.send(&status);
     assert_eq!(status.channel(), Some(RuntimeChannel::Cli));
     let Some(RuntimeResult::Status { status }) = status.result() else {
@@ -232,7 +232,7 @@ fn u2_the_handshake_and_a_status_read_append_nothing_and_a_write_names_its_chann
     assert_eq!(client.send(&health).state(), RuntimeReceiptState::Completed);
     let bound = bind(&mut client, RuntimeChannel::Mcp, None);
     assert_eq!(bound.state(), RuntimeReceiptState::Completed);
-    let status = client.request(RuntimeOperation::Status);
+    let status = client.request(RuntimeOperation::status());
     assert_eq!(client.send(&status).state(), RuntimeReceiptState::Completed);
     assert_eq!(ledger_head(&mut reader), before);
 
@@ -266,7 +266,7 @@ fn u2_an_unbound_connection_is_bound_from_its_first_request_s_envelope_until_u6(
         (EventActor::Agent, EventSource::Adapter, "cli"),
     ] {
         let mut client = TestClient::connect(&host);
-        let status = request_as(&client, actor, source, RuntimeOperation::Status);
+        let status = request_as(&client, actor, source, RuntimeOperation::status());
         let receipt = client.send(&status);
         assert_eq!(receipt.state(), RuntimeReceiptState::Completed);
         assert_eq!(
@@ -482,7 +482,7 @@ const LEGACY_ENVELOPES: [(EventActor, EventSource); 5] = [
 // it encodes to.
 fn console_reads(client: &mut TestClient, actor: EventActor, source: EventSource) -> Vec<String> {
     [
-        RuntimeOperation::Status,
+        RuntimeOperation::status(),
         RuntimeOperation::QueryEvents {
             query: EventQuery::default(),
             profile: ProjectionProfile::Concise,

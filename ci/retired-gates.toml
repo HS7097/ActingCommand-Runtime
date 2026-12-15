@@ -3763,3 +3763,103 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "HOLD-WAIT (the coordinator's ruling HW8; contracts/component-interfaces.md, the runtime-client row of revision 24: a tool's hold that asks no run to stop and PauseScheduling.drain_timeout_ms up to 3600000, declared [12, 24])"
 reason = "Renamed: the name gave the range [12, 23] and the row of revision 23, while the test asserts the declaration [12, 24] and the rows of revision 12 (its floor 12) and 24 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [12, 24], the row of revision 12 says min is 12 and the row of revision 24 declares [12, 24]."
+
+# Workflow #522 S1: exec.toml, the row of Workflow #392 DA-2b-A fix round 1 (the reading mark and
+# the narrow translations); host.toml, the row of Workflow #392 DA-2b-B fix round 1 (review item 3).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::da2b_a_a_translation_whose_anchor_area_is_smaller_than_the_base_is_refused_at_the_gate"
+ruling = "Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, item 3: a translation of an uncropped, upright frame whose anchor area is smaller than the base is no longer refused at the frame gate or at the input side; contracts/display-adapter.md section 8, \"Translations\")"
+reason = "Renamed: the name said the gate refuses such a translation, which it no longer does; the test now asserts that the same four frames, and 2400x1080 under an instance's rule by the factor 1735, pass the gate onto their scale frames."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_a::s1_a_translation_whose_anchor_area_is_smaller_than_the_base_passes_the_gate, in the same exec.toml row (Workflow #392 DA-2b-A fix round 1): 1440x1080, 1920x1200, 2520x1080 and a 1280x720 frame with a top inset of 40 under anchors on the safe area, and 2400x1080 by the factor 1735, are translations the gate passes onto 960x720, 1152x720, 1280x549, 1280x720 and 1383x622, each scene carrying the map."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da4bd::da2b_b_fix1_t2_an_inset_leaving_the_anchors_below_the_base_ends_the_run_at_once"
+ruling = "Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, item 3: the refusal of a translation whose anchor area is smaller than the base is removed; contracts/display-adapter.md sections 8 and 9)"
+reason = "Renamed: the name said a top inset leaving the anchors below the base ends the run at once, a refusal the frame gate no longer gives; the test now asserts that the first frame after the input is recorded changed under the translation the inset makes and the run completes on it."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da4bd::s1_an_inset_leaving_the_anchors_below_the_base_is_mapped_at_the_next_frame, in the same host.toml row (Workflow #392 DA-2b-B fix round 1, review item 3): the frame with top 40 is recorded changed (insets_changed), its map the translation of a room of -40 down, the anchors on the safe area, and the run reads terminal there and completes."
+
+# host.toml, the row of #503 FACT-R (the declared ledger range; Workflow #501 L-1 and Workflow #522 S1,
+# the one revision 14).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_13"
+ruling = "Workflow #501 L-1 (the coordinator's rulings of 12-14, LD6) and Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, item 7); contracts/component-interfaces.md, the ledger row of revision 14: the optional members of an external step and the word factor of a geometry record's display_map.scale_by, declared [3, 14]"
+reason = "Renamed: the name gave the range [3, 13] the build declared since Workflow #392 RM-1, while the test asserts the declaration [3, 14] since Workflow #501 L-1 and Workflow #522 S1 (ledger max 14), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_14, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 14], the rows of revisions 11 to 13 still say [3, 11], [3, 12] and [3, 13] and the row of revision 14 [3, 14]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e; host.toml, the row of Workflow #511 HOSTDESK-1 (FGBG-1, runtime-client [18, 25]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_12_to_24"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
+reason = "Renamed: the name gave the range [12, 24] the build declared at HOLD-WAIT, while the test asserts [18, 25] since FGBG-1 (runtime-client min 18, max 25), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_25, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 25]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_12_pairs_and_one_whose_max_is_below_12_is_refused"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
+reason = "Renamed and adapted: the test pinned that a console speaking at most 12 pairs with this build, the floor being 12. The floor is 18 since FGBG-1, so a console whose max is below 18 no longer pairs and the name said the opposite."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused, in the apps.toml row of Workflow #429 R-0b: a console of [12, 18], [12, 24] or [18, 25] pairs, one of [12, 17], [3, 11] or [2, 2] fails ui_meets_next alone."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
+reason = "Renamed: the name gave the range [12, 24] and the rows of revisions 12 and 24, while the test asserts the declaration [18, 25] and the row of revision 25, which states both the floor 18 and the range."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_25_and_its_row_says_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 25] and the row of revision 25 says min is 18 and declares [18, 25]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_0_12_74_and_the_way_back_to_0_12_74_and_0_12_73_pass"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
+reason = "Renamed and adapted: 0.12.73 and 0.12.74 declare runtime-client [3, 12], which no longer meets this build's [18, 25], so the way back to them is refused now; the test asks the build before this one ([12, 24]) instead."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass, in the apps.toml row of #480 PG-2e: the update from a build of [12, 24], by its installer or this build's, and the way back to it pass every edge without a flag."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_gets_status_as_before"
+ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
+reason = "Renamed and adapted: the test pinned that a ui connection's Status never carries emulator_host. Since FGBG-1 it carries the Runtime's kept read in revision 18's shape once a read was kept, so the name said the opposite; what stays is that a ui connection reads nothing."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_reads_nothing, in the host.toml row of Workflow #511 HOSTDESK-1; actingcommand-runtime-host::lib::tests::gate_fgbg_b1::fgbg_b1_t3_not_asked_no_connection_gets_pending_move_and_revision_24_decodes_it, in the host.toml row of FGBG-1."
+
+# host.toml, the row of #503 FACT-R (the declared ledger range; an OCR region between two
+# templates, revision 15).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_14"
+ruling = "An OCR region between two templates (the coordinator's work order; contracts/component-interfaces.md, the ledger row of revision 15: the optional member between of an OCR region's evidence and the word region_too_narrow of its unresolved, declared [3, 15])"
+reason = "Renamed: the name gave the range [3, 14] the build declared since Workflow #501 L-1 and Workflow #522 S1, while the test asserts the declaration [3, 15] (ledger max 15), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_15, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 15], the rows of revisions 11 to 14 still say [3, 11], [3, 12], [3, 13] and [3, 14] and the row of revision 15 [3, 15]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (LIFECYCLE-PHASE, runtime-client [18, 26]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_25"
+ruling = "LIFECYCLE-PHASE (the coordinator's rulings of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 26: the page request member with_lifecycle_phase and the answer member lifecycle_phase of a runtime lifecycle record's public payload, declared [18, 26])"
+reason = "Renamed: the name gave the range [18, 25] the build declared at FGBG-1, while the test asserts [18, 26] since LIFECYCLE-PHASE (runtime-client max 26), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_26, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 26]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_25_and_its_row_says_so"
+ruling = "LIFECYCLE-PHASE (the coordinator's rulings of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 26: the page request member with_lifecycle_phase and the answer member lifecycle_phase of a runtime lifecycle record's public payload, declared [18, 26])"
+reason = "Renamed: the name gave the range [18, 25] and the row of revision 25, while the test asserts the declaration [18, 26] and the rows of revision 25 (its floor 18) and 26 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_26_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 26], the row of revision 25 says min is 18 and the row of revision 26 declares [18, 26]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (FACT-PREFIX, runtime-client [18, 27]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_26"
+ruling = "FACT-PREFIX (the coordinator's work order of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 27: the request member key_prefixes of RuntimeFactSnapshot and the answer member records_total, declared [18, 27])"
+reason = "Renamed: the name gave the range [18, 26] the build declared at LIFECYCLE-PHASE, while the test asserts [18, 27] since FACT-PREFIX (runtime-client max 27), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_27, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 27]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_26_and_its_rows_say_so"
+ruling = "FACT-PREFIX (the coordinator's work order of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 27: the request member key_prefixes of RuntimeFactSnapshot and the answer member records_total, declared [18, 27])"
+reason = "Renamed: the name gave the range [18, 26] and the row of revision 26, while the test asserts the declaration [18, 27] and the rows of revision 25 (its floor 18) and 27 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_27_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 27], the row of revision 25 says min is 18 and the row of revision 27 declares [18, 27]."

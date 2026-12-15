@@ -216,7 +216,7 @@ fn records(host: &RuntimeHost, request: &RuntimeRequest) -> Vec<Recorded> {
 
 // The channel of `key`'s `host.config_overrides` row, read on `reader`.
 fn settings_row_channel(reader: &mut TestClient, key: &str) -> Option<FactScalar> {
-    let request = reader.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = reader.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("the runtime fact snapshot: {receipt:?}");
@@ -456,7 +456,7 @@ fn lab6s2m_the_receipt_rule_on_a_lab_binding_that_declares_a_word() {
             (EventActor::Cli, EventSource::Cli),
             (EventActor::Agent, EventSource::Adapter),
         ] {
-            for operation in [RuntimeOperation::Status, RuntimeOperation::Health] {
+            for operation in [RuntimeOperation::status(), RuntimeOperation::Health] {
                 let request = request_as(&client, actor, source, operation);
                 let receipt = client.send(&request);
                 assert_eq!(
@@ -484,7 +484,7 @@ fn lab6s2m_the_receipt_rule_on_a_lab_binding_that_declares_a_word() {
             &client,
             EventActor::Lab,
             EventSource::Lab,
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         );
         let receipt = client.send(&from_lab);
         assert_eq!(

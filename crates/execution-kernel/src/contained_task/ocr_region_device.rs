@@ -17,13 +17,17 @@
 //!   device box from the anchor's, and its device box's size;
 //! - a region not read (its anchor did not match) keeps its declared offset and size; a region
 //!   whose coordinates overflowed (`coordinate_overflow`), and one whose device box no coordinate
-//!   of the evidence holds, keeps every number as recognition found it but its frame's size.
+//!   of the evidence holds, keeps every number as recognition found it but its frame's size;
+//! - a region between two templates (ledger revision 15) has each of its two anchors' matched
+//!   rectangles brought to the device frame as a single anchor's is; it names no single anchor and
+//!   no offset, a region read keeps its device box's size and one not read its declared least width
+//!   and height.
 //!
 //! The plain identity's evidence is recognition's own, byte for byte. The task diagnostic stream's
 //! rows keep scale-frame pixels (section 8).
 
 use actingcommand_contract::{
-    OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
+    OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
 };
 use actingcommand_display_adapter::{DisplayMap, Rect};
 
@@ -56,11 +60,22 @@ fn device_boxes(
         i64::from(kept.frame_width),
         i64::from(kept.frame_height),
     );
+    let device_anchor = |anchor: &OcrAnchorMatch| {
+        let mut anchor = anchor.clone();
+        anchor.rect = narrow(held(map.device_evidence_box(wide(anchor.rect)), frame))?;
+        Some(anchor)
+    };
     let anchor_match = match &region.anchor_match {
-        Some(anchor) => {
-            let mut anchor = anchor.clone();
-            anchor.rect = narrow(held(map.device_evidence_box(wide(anchor.rect)), frame))?;
-            Some(anchor)
+        Some(anchor) => Some(device_anchor(anchor)?),
+        None => None,
+    };
+    // Ledger revision 15: both anchors of a region between two templates.
+    let between = match &region.between {
+        Some(between) => {
+            let mut between = between.clone();
+            between.left.anchor_match = device_anchor(&between.left.anchor_match)?;
+            between.right.anchor_match = device_anchor(&between.right.anchor_match)?;
+            Some(between)
         }
         None => None,
     };
@@ -97,6 +112,7 @@ fn device_boxes(
         height,
         roi,
         unresolved: region.unresolved,
+        between,
     })
 }
 
@@ -128,4 +144,130 @@ fn narrow(rect: Rect) -> Option<OcrRegionRect> {
         width: i32::try_from(rect.width).ok()?,
         height: i32::try_from(rect.height).ok()?,
     })
+}
+
+// A region between two templates on a frame twice its base (a pure scale, no plain identity):
+// both anchors' boxes and the region read come to the device frame, doubled; the declared insets,
+// top offset and least width stay; a region not read keeps its declared least width and height.
+// On the plain identity the evidence is recognition's own.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actingcommand_contract::{
+        CaptureExtent, OcrBetweenEdgeEvidence, OcrBetweenEvidence, OcrBetweenSide,
+    };
+    use actingcommand_display_adapter::DisplayObservation;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> OcrRegionRect {
+        OcrRegionRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn anchor(x: i32) -> OcrAnchorMatch {
+        OcrAnchorMatch {
+            rect: rect(x, 10, 8, 8),
+            raw_score: 0.95,
+            score: 0.95,
+            threshold: 0.9,
+            passed: true,
+            allowance: None,
+        }
+    }
+
+    /// On a 100 x 40 base: the left anchor at x 10, the right one at x 60.
+    fn region(
+        roi: Option<OcrRegionRect>,
+        unresolved: Option<OcrRegionUnresolvedReason>,
+    ) -> OcrRegionEvidence {
+        OcrRegionEvidence {
+            frame_width: 100,
+            frame_height: 40,
+            anchor_target_id: None,
+            anchor_match: None,
+            offset: None,
+            width: roi.map_or(10, |roi| roi.width),
+            height: 12,
+            roi,
+            unresolved,
+            between: Some(OcrBetweenEvidence {
+                left: OcrBetweenEdgeEvidence {
+                    anchor_target_id: "icon/left".to_owned(),
+                    anchor_match: anchor(10),
+                    inset: 2,
+                },
+                right: OcrBetweenEdgeEvidence {
+                    anchor_target_id: "icon/right".to_owned(),
+                    anchor_match: anchor(60),
+                    inset: 3,
+                },
+                top_from: OcrBetweenSide::Right,
+                top_offset: -1,
+                min_width: 10,
+            }),
+        }
+    }
+
+    fn map(width: u32, height: u32) -> DisplayMap {
+        let extent = |width, height| CaptureExtent::new(width, height).expect("extent");
+        DisplayMap::build(
+            extent(100, 40),
+            DisplayObservation {
+                frame: extent(width, height),
+                display: extent(width, height),
+                rotation: None,
+                crop: None,
+                insets: None,
+            },
+            None,
+        )
+        .expect("the frame's map")
+    }
+
+    #[test]
+    fn between_both_anchors_and_the_region_go_to_the_device_frame() {
+        let doubled = map(200, 80);
+        assert!(!doubled.is_plain_identity());
+
+        let read = region(Some(rect(20, 9, 37, 12)), None);
+        let device = device_ocr_region(&doubled, &read);
+        assert_eq!((device.frame_width, device.frame_height), (200, 80));
+        assert_eq!(device.roi, Some(rect(40, 18, 74, 24)));
+        assert_eq!((device.width, device.height), (74, 24));
+        assert_eq!(device.unresolved, None);
+        assert_eq!(device.anchor_target_id, None);
+        assert_eq!(device.anchor_match, None);
+        assert_eq!(device.offset, None);
+        let between = device.between.as_ref().expect("both anchors");
+        assert_eq!(between.left.anchor_match.rect, rect(20, 20, 16, 16));
+        assert_eq!(between.right.anchor_match.rect, rect(120, 20, 16, 16));
+        assert_eq!(
+            (
+                between.left.inset,
+                between.right.inset,
+                between.top_offset,
+                between.min_width
+            ),
+            (2, 3, -1, 10)
+        );
+
+        let narrow = region(None, Some(OcrRegionUnresolvedReason::RegionTooNarrow));
+        let device = device_ocr_region(&doubled, &narrow);
+        assert_eq!(device.roi, None);
+        assert_eq!((device.width, device.height), (10, 12));
+        assert_eq!(
+            device.unresolved,
+            Some(OcrRegionUnresolvedReason::RegionTooNarrow)
+        );
+        let between = device.between.as_ref().expect("both anchors");
+        assert_eq!(between.left.anchor_match.rect, rect(20, 20, 16, 16));
+        assert_eq!(between.right.anchor_match.rect, rect(120, 20, 16, 16));
+
+        let identity = map(100, 40);
+        assert!(identity.is_plain_identity());
+        assert_eq!(device_ocr_region(&identity, &read), read);
+    }
 }

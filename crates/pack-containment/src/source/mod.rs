@@ -483,8 +483,9 @@ impl OperationParser {
             // carries no such member for it.
             let read_list_step = is_read_list_step(operation);
             // Workflow #463 KP-1: a key step ([`is_key_step`]) keeps its `key` and its declared
-            // guard; no click is inferred.
-            let key_step = is_key_step(operation);
+            // guard; no click is inferred. Workflow #501 S3: so does an external step
+            // ([`is_external_step`]) its `external`.
+            let key_step = is_key_step(operation) || is_external_step(operation);
             let object = operation.as_object_mut().ok_or_else(|| {
                 CliError::package_invalid(format!("task '{task_id}' operation must be an object"))
             })?;
@@ -523,10 +524,18 @@ impl OperationParser {
         let mut required = BTreeSet::new();
         for bundle in selected {
             for target in ocr_target_declarations(bundle)? {
-                if target.pointer("/region/mode").and_then(Value::as_str)
-                    == Some("template_relative")
-                {
-                    let anchor = required_string(&target["region"], "anchor_target_id")?;
+                let anchors = match target.pointer("/region/mode").and_then(Value::as_str) {
+                    Some("template_relative") => {
+                        vec![required_string(&target["region"], "anchor_target_id")?]
+                    }
+                    // A region between two templates needs both of its anchors.
+                    Some("between_templates") => vec![
+                        required_string(&target["region"]["left"], "anchor_target_id")?,
+                        required_string(&target["region"]["right"], "anchor_target_id")?,
+                    ],
+                    _ => Vec::new(),
+                };
+                for anchor in anchors {
                     if !available.contains(&anchor) {
                         required.insert(anchor);
                     }
@@ -1297,13 +1306,14 @@ impl OperationParser {
                 // B36/B19 (A35-S3): nor does a wait step, which makes no input. Workflow #428
                 // S168-4: nor does a list reading, whose moves a route never passes and whose
                 // `to` is its `from`. Workflow #463 KP-1: nor does a key step, a `linear_steps`
-                // step that presses no point.
+                // step that presses no point; Workflow #501 S3: nor an external step.
                 if (to_pages.is_none() && !is_page_change(operation))
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
                     || is_key_step(operation)
+                    || is_external_step(operation)
                 {
                     continue;
                 }
@@ -1391,13 +1401,15 @@ impl OperationParser {
         let mut page_operations = Vec::new();
         for bundle in &self.bundles {
             for operation in array_field(&bundle.data, "operations") {
-                // Workflow #463 KP-1: a key step is no page operation either.
+                // Workflow #463 KP-1: a key step is no page operation either, nor (Workflow #501
+                // S3) an external step.
                 if operation.get("to") != Some(&Value::Null)
                     || is_application_effect(operation)
                     || is_select_effect(operation)
                     || is_wait_step(operation)
                     || is_read_list_step(operation)
                     || is_key_step(operation)
+                    || is_external_step(operation)
                 {
                     continue;
                 }
@@ -1603,6 +1615,13 @@ impl OperationParser {
                 if let Some(key) = operation.get(KEY_MEMBER).filter(|value| !value.is_null()) {
                     primitive.insert(KEY_MEMBER.to_string(), key.clone());
                 }
+                // Workflow #501 S3: an external step adds its `external`.
+                if let Some(external) = operation
+                    .get(EXTERNAL_MEMBER)
+                    .filter(|value| !value.is_null())
+                {
+                    primitive.insert(EXTERNAL_MEMBER.to_string(), external.clone());
+                }
                 primitives.push(Value::Object(primitive));
             }
         }
@@ -1635,7 +1654,8 @@ impl OperationParser {
         bundle: &Bundle,
         operation: &Value,
     ) -> CliOutcome<(Value, Value, Value, Value)> {
-        if is_key_step(operation) {
+        // Workflow #501 S3: an external step ([`is_external_step`]) is taken as a key step is.
+        if is_key_step(operation) || is_external_step(operation) {
             let guard = canonicalize_guard_page_id(
                 &self.game,
                 operation.get("guard").unwrap_or(&Value::Null),
@@ -2185,6 +2205,21 @@ fn is_key_step(operation: &Value) -> bool {
         .is_some_and(|value| !value.is_null())
 }
 
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the operation member that
+/// declares an external step.
+const EXTERNAL_MEMBER: &str = "external";
+
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): an external step, an operation
+/// that declares `external`. As a key step ([`is_key_step`]), its shape is the declaration gate's
+/// and every rule of its form Runtime admission's alone: the parser keeps its declared guard
+/// (none, which admission holds), infers no click, keeps every other member as declared and hands
+/// the step on as it is.
+fn is_external_step(operation: &Value) -> bool {
+    operation
+        .get(EXTERNAL_MEMBER)
+        .is_some_and(|value| !value.is_null())
+}
+
 /// #411 B36/B19 (A35-S3): the page a confirmation's wait page names, which no other operation
 /// field names.
 fn operation_wait_page_id(operation: &Value) -> Option<&str> {
@@ -2209,8 +2244,13 @@ fn validate_click_shape(bundle: &Bundle, operation: &Value, errors: &mut Vec<Str
     let path = task_json_path.as_path();
     // #411 B36/B19 (A35-S3): a wait step has no click; Workflow #428 S168-4: nor has a list
     // reading, whose shape is the declaration gate's. Workflow #463 KP-1: nor has a key step,
-    // whose form is Runtime admission's alone ([`is_key_step`]).
-    if is_wait_step(operation) || is_read_list_step(operation) || is_key_step(operation) {
+    // whose form is Runtime admission's alone ([`is_key_step`]); Workflow #501 S3: nor has an
+    // external step ([`is_external_step`]).
+    if is_wait_step(operation)
+        || is_read_list_step(operation)
+        || is_key_step(operation)
+        || is_external_step(operation)
+    {
         return;
     }
     // A select step's shape is the declaration gate's; it carries no other effect.
@@ -3371,6 +3411,26 @@ fn ocr_region_to_pack(region: &Value) -> CliOutcome<Value> {
         require_exact_object(&object["offset"], &["x", "y"], "template_relative offset")?;
         return Ok(region.clone());
     }
+    // A region between two templates passes to the pack as declared, as `template_relative` does.
+    if region.get("mode").and_then(Value::as_str) == Some("between_templates") {
+        let object = require_exact_object(
+            region,
+            &["mode", "left", "right", "top", "height", "min_width"],
+            "between_templates region",
+        )?;
+        for field in ["left", "right", "top", "height", "min_width"] {
+            required_map_field(object, field)?;
+        }
+        for side in ["left", "right"] {
+            require_exact_object(
+                &object[side],
+                &["anchor_target_id", "inset"],
+                "between_templates side",
+            )?;
+        }
+        require_exact_object(&object["top"], &["from", "offset"], "between_templates top")?;
+        return Ok(region.clone());
+    }
     let region = require_exact_object(region, &["mode", "rect"], "ocr_targets entry region")?;
     let mode = region.get("mode").and_then(Value::as_str).ok_or_else(|| {
         CliError::package_invalid("ocr_targets entry region missing string field mode")
@@ -3900,6 +3960,29 @@ fn validate_post_admission_ocr_target_region(
         // The complete generated pack validates direct template identity and assets.
         return Ok(());
     }
+    // A region between two templates: its height and its least width within the coordinate
+    // space; the complete generated pack validates its anchors.
+    if target.pointer("/region/mode").and_then(Value::as_str) == Some("between_templates") {
+        let region = ocr_region_to_pack(required_field(target, "region")?)?;
+        let _: actingcommand_recognition_pack::PackRegion = serde_json::from_value(region.clone())
+            .map_err(|error| {
+                CliError::package_invalid(format!("invalid between_templates OCR region: {error}"))
+            })?;
+        for (field, dimension) in [("height", "height"), ("min_width", "width")] {
+            let value = region[field].as_i64().ok_or_else(|| {
+                CliError::package_invalid("between_templates OCR length must be an integer")
+            })?;
+            let bound = bundle.data["coordinate_space"][dimension]
+                .as_u64()
+                .ok_or_else(|| CliError::package_invalid("task coordinate_space is invalid"))?;
+            if value <= 0 || value as u64 > bound {
+                return Err(CliError::package_invalid(
+                    "between_templates OCR lengths exceed coordinate space",
+                ));
+            }
+        }
+        return Ok(());
+    }
     let region = require_exact_object(
         required_map_field(
             target.as_object().ok_or_else(|| {
@@ -4317,12 +4400,17 @@ fn validate_generated_ocr_targets(root: &Path, pack: &Value, files: &ParseFiles)
     if ocr_targets.is_empty() {
         return Ok(());
     }
+    // A `template_relative` region's anchor, and both anchors of a region between two templates.
     let anchors = ocr_targets
         .iter()
-        .filter_map(|target| {
-            target
-                .pointer("/region/anchor_target_id")
-                .and_then(Value::as_str)
+        .flat_map(|target| {
+            [
+                "/region/anchor_target_id",
+                "/region/left/anchor_target_id",
+                "/region/right/anchor_target_id",
+            ]
+            .into_iter()
+            .filter_map(move |pointer| target.pointer(pointer).and_then(Value::as_str))
         })
         .map(str::to_string)
         .collect::<BTreeSet<_>>();
@@ -5726,3 +5814,7 @@ mod gate_503_list_d;
 // Workflow #392 DA-V: a source pack's template variants, admitted with the pack.
 #[cfg(test)]
 mod gate_392_da_v;
+
+// An OCR region between two templates: the declaration gate, the pack and the donor anchors.
+#[cfg(test)]
+mod gate_ocr_between;

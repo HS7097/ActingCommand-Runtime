@@ -31,6 +31,27 @@ pub struct ReadonlyRecognitionInput {
     /// TPL-OFFLINE: `recognize`, `current-page`, `is-visible`, `tap-target` and `navigate` too);
     /// `TemplateAllowance::NONE` judges as before.
     pub template_allowance: actingcommand_recognition_pack::TemplateAllowance,
+    /// Workflow #522 S2 (`contracts/display-adapter.md` section 12): the display rule the caller
+    /// gives `recognize`, `detect-page`, `current-page` and `is-visible` (`--factor-milli`, the
+    /// anchor area and the insets), under which every frame is brought to its scale frame by the
+    /// kernel's frame gate (`crate::scene_under_rule`); `None` reads every frame as before.
+    pub display_rule: Option<crate::OfflineDisplayRule>,
+}
+
+/// Workflow #522 S2 (`contracts/display-adapter.md` sections 12 and 14): the bounds, in
+/// thousandths, of the factor an offline reading of a saved frame is given (`--factor-milli`):
+/// those of the instance key it stands for, `instance.<instance id>.display_layout.scale.factor_milli`,
+/// read from the key table's one declaration of them (`display_layout::SCALE_FACTOR_MILLI_RANGE`),
+/// so that the two never part.
+pub fn display_factor_bounds() -> (u32, u32) {
+    match actingcommand_runtime_config::display_layout::SCALE_FACTOR_MILLI_RANGE {
+        actingcommand_runtime_config::KeyRange::Integer { min, max } => (
+            u32::try_from(min).unwrap_or(0),
+            u32::try_from(max).unwrap_or(u32::MAX),
+        ),
+        actingcommand_runtime_config::KeyRange::Any
+        | actingcommand_runtime_config::KeyRange::Tokens(_) => (0, u32::MAX),
+    }
 }
 
 /// #479 TPL-OFFLINE (`contracts/runtime-config.md`, "Template allowance"): the bounds, in
@@ -117,7 +138,8 @@ pub fn instance_template_variants(
 /// Workflow #392 DA-2b-C1b (`contracts/display-adapter.md` section 11; `contracts/runtime-config.md`,
 /// "An instance's display layout"): the display layout rule the Runtime instance whose registry id
 /// is `instance_id` declares in effect, as `facts`, a snapshot of the Runtime's facts, holds it: the
-/// rows of its three keys `instance.<instance id>.display_layout.*` in `config.parameters.instance`,
+/// rows of its keys `instance.<instance id>.display_layout.*` (Workflow #522 S1: four, the factor of
+/// a rule by `factor` among them) in `config.parameters.instance`,
 /// read by the configuration's own reading (`EffectiveConfig::display_layout_rule`, the one the
 /// Runtime settles the instance's rule with), as [`instance_template_allowance`] reads the
 /// allowance. None where the fact holds none of the three. Refused, never read as none: a
@@ -133,8 +155,11 @@ pub fn instance_display_rule(
     Option<actingcommand_runtime_config::InstanceDisplayRule>,
     actingcommand_contract::outcome::Outcome,
 > {
-    use actingcommand_runtime_config::display_layout::{ANCHOR_AREA, SCALE_AREA, SCALE_BY};
-    let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA]
+    use actingcommand_runtime_config::display_layout::{
+        ANCHOR_AREA, SCALE_AREA, SCALE_BY, SCALE_FACTOR_MILLI,
+    };
+    // Workflow #522 S1: and the factor of a rule by `factor`, the fourth key.
+    let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA, SCALE_FACTOR_MILLI]
         .map(|member| actingcommand_runtime_config::instance_key(instance_id, member));
     let parameters = instance_parameters(facts, &keys)?;
     actingcommand_runtime_config::EffectiveConfig::from_manifest(

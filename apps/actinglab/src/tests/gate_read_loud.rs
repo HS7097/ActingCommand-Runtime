@@ -7,8 +7,9 @@
 // field list's `on_unresolved` there too, whatever it holds (`UnknownField`), so such a pack takes
 // the `package` revision 46, which `standard-pack build`'s revision table
 // (`apps/actinglab/src/resource_verify/revision.rs`) counts for it, in a pack of either mode, and
-// for nothing else; `fail` keeps row 39's revision. This build declares [3, 46]. The zip entries
-// are built in memory as the table reads them; every name is made up.
+// for nothing else; `fail` keeps row 39's revision. This build declares [3, 48] since an OCR region
+// between two templates. The zip entries are built in memory as the table reads them; every name
+// is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
@@ -87,8 +88,8 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // and `null` keep row 39's revision; a field list's `on_unresolved` needs 46 whatever it holds
 // (`warn`, `fail`, `null`: every Runtime before it refuses the name), where the same field list
 // without it keeps row 11's revision; the word `warn` under a select step's member of the same
-// name counts nothing here. This build's range, [3, 46], holds 46, and one that ends at 45 does
-// not.
+// name counts nothing here. This build's range, [3, 48] (Workflow #501 S3 raised it from [3, 46],
+// an OCR region between two templates to [3, 48]), holds 46, and one that ends at 45 does not.
 #[test]
 fn read_loud_a_list_that_only_warns_and_a_field_lists_member_need_revision_46() {
     for mode in ["linear_steps", "navigable_route"] {
@@ -125,7 +126,7 @@ fn read_loud_a_list_that_only_warns_and_a_field_lists_member_need_revision_46() 
         "a select step's member of the same name"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 46]);
+    assert_eq!(own, [3, 48]);
     assert!(package_edge_holds(own, [46, 46]));
     assert!(!package_edge_holds([3, 45], [46, 46]));
 }

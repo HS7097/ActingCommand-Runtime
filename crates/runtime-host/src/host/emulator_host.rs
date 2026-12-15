@@ -6,10 +6,12 @@
 //! (HOSTDESK-3's placement, below, does, through the provider), and nothing here runs on a thread
 //! or timer of its own.
 //!
-//! - **When it reads.** Only at a decision to start an emulator and for a `Status` answer (the
-//!   latter in `read_events.rs`, which records nothing). Every decision reads through the provider
-//!   (`read_emulator_host`); a provider without an emulator host answers nothing and nothing is
-//!   held or refused.
+//! - **When it reads.** At a decision to start an emulator and for a `Status` answer (the latter
+//!   in `read_events.rs`, which records nothing); FGBG-1: also once at the end of each poll of the
+//!   emulator watch, which, like a `Status` answer's read, is kept for the console
+//!   (`emulator_host_move.rs`). Every decision reads through the provider (`read_emulator_host`)
+//!   and keeps nothing; a provider without an emulator host answers nothing and nothing is held or
+//!   refused.
 //! - **What holds or refuses.** Only the two danger states the device crate judges from a read
 //!   (`actingcommand_device::placement_hazard`), strong evidence both: the emulators' windows on
 //!   two desktops or a service running twice (`split`), and every running emulator on one desktop

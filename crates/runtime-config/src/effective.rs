@@ -21,6 +21,7 @@ use crate::device_link::DeviceLinkConfig;
 use crate::device_state::DeviceStateConfig;
 use crate::display_safe_area::DisplaySafeAreaConfig;
 use crate::execution::{CaptureCadenceConfig, LoadingModeConfig};
+use crate::external_runners::{self, ExternalRunners};
 use crate::host::HostProcessConfig;
 use crate::idle::IdleConfig;
 use crate::instance::BackendKindRules;
@@ -44,9 +45,9 @@ use crate::{
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSettingChange, ConfigSubsystem,
-    ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung, RuntimeConfigManifest,
-    config_parameter_section,
+    CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
+    ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
+    RuntimeConfigManifest, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -165,12 +166,16 @@ pub struct ConfigFailure {
     /// the configuration file), the entry's id when it has a usable one and (Workflow #386
     /// SR-4a1) the list it is in, the values of `blackout_config_invalid`. This member and
     /// `pointer` are rarely set, so both are boxed: that keeps the failure well under clippy's
-    /// `result_large_err` size (80 of 128 bytes on 64-bit).
+    /// `result_large_err` size (88 of 128 bytes on 64-bit, with `external_runner`).
     blackout: Option<Box<(String, Option<String>, BlackoutSource)>>,
     /// Workflow #411 B15 R3: the JSON pointer, into the refused key's value, of the remedy choice
     /// row (and member) that breaks a rule. Not an outcome value: `config_value_invalid` declares
     /// no pointer key.
     pointer: Option<Box<str>>,
+    /// Workflow #501 S2 fix round 2: the external runner a refusal of the `external_runners`
+    /// section's shape concerns and, for its program or an entry of its `files`, the file's place
+    /// (`external_runner`, `external_runner_file`). Boxed as `blackout` is.
+    external_runner: Option<Box<(String, Option<usize>)>>,
 }
 
 impl ConfigFailure {
@@ -182,7 +187,16 @@ impl ConfigFailure {
             range: None,
             blackout: None,
             pointer: None,
+            external_runner: None,
         }
+    }
+
+    /// Workflow #501 S2 fix round 2: the failure naming the external runner `runner` and, for a
+    /// mistake of one of its files, the file by its place (0 the program, n the n-th entry of
+    /// `files`), never by its path.
+    pub fn with_external_runner(mut self, runner: &str, file: Option<usize>) -> Self {
+        self.external_runner = Some(Box::new((runner.to_owned(), file)));
+        self
     }
 
     /// Workflow #411 B15 R3: the failure with the JSON pointer, into the key's value, of the
@@ -288,7 +302,9 @@ impl ConfigFailure {
     /// `outcome` with this failure's values: `config_key`, `config_value_problem` when the value
     /// is refused and, for a bounded key, `range_min` and `range_max`; for
     /// `blackout_config_invalid` (Workflow #386 SR-1) `field`, `blackout_id` and (SR-4a1)
-    /// `blackout_source` instead, the keys that code declares.
+    /// `blackout_source` instead, the keys that code declares. Workflow #501 S2 fix round 2: for a
+    /// refusal of an external runner's shape also `external_runner` and, for one of its files,
+    /// `external_runner_file`.
     pub fn with_values(&self, outcome: Outcome) -> Outcome {
         if let Some((field, blackout_id, source)) = self.blackout.as_deref() {
             let outcome = outcome.field(field.clone()).blackout_source(*source);
@@ -300,6 +316,13 @@ impl ConfigFailure {
         let outcome = outcome.config_key(self.config_key.clone());
         let outcome = match self.problem {
             Some(problem) => outcome.config_value_problem(problem),
+            None => outcome,
+        };
+        let outcome = match self.external_runner.as_deref() {
+            Some((runner, Some(file))) => outcome
+                .external_runner(runner.clone())
+                .external_runner_file(*file),
+            Some((runner, None)) => outcome.external_runner(runner.clone()),
             None => outcome,
         };
         match self.range {
@@ -523,6 +546,14 @@ impl EffectiveConfig {
         crate::frame_retention::evidence_max_age_days(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// `frame_retention_diagnostic_max_age_days` in effect, in days; `None` when neither the
+    /// configuration file nor an instruction sets it (it has no default anywhere), so the frame
+    /// cleaner leaves every diagnostic JSON object as it is. The cleaner reads it at each pass
+    /// start.
+    pub fn frame_retention_diagnostic_max_age_days(&self) -> Result<Option<u64>, ConfigFailure> {
+        crate::frame_retention::diagnostic_max_age_days(&|key: &str| self.value(key).cloned())
+    }
+
     /// Workflow #387 D1c: `host_claims.renewal_slack_ms` in effect, in milliseconds.
     pub fn renewal_slack_ms(&self) -> Result<u64, ConfigFailure> {
         host_claims::renewal_slack_ms(&|key: &str| self.value_or_shipped(key))
@@ -646,6 +677,14 @@ impl EffectiveConfig {
             return Ok(None);
         }
         AgentWakeConfig::parse(&|key: &str| self.value(key).cloned()).map(Some)
+    }
+
+    /// Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): the
+    /// `external_runners` section in effect, checked whole; no runner for a configuration that
+    /// does not carry it. Not settable, so it is the configuration file's, as the start read it;
+    /// the host rechecks a runner's files from it before each start of its program.
+    pub fn external_runners(&self) -> Result<ExternalRunners, ConfigFailure> {
+        ExternalRunners::in_effect(self.value_or_shipped(external_runners::EXTERNAL_RUNNERS))
     }
 
     /// PERF-B1 (Workflow #407 B1): the `execution.capture` keys in effect, the kernel's capture
@@ -1215,6 +1254,10 @@ impl EffectiveConfig {
         }
         if sections.contains(agent_wake::SECTION) {
             self.agent_wake()?;
+        }
+        // Workflow #501 S2: `external_runners` is a top-level key.
+        if sections.contains(CONFIG_TOP_LEVEL_SECTION) {
+            self.external_runners()?;
         }
         // ACT-2: a change of either side may break `random_min_ms` at most `random_max_ms`.
         if sections.contains(execution::SECTION) || sections.contains(INSTANCE_SECTION) {

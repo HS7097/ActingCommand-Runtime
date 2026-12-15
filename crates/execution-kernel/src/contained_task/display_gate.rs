@@ -21,10 +21,14 @@
 //!   (`RecognitionEvaluator::on_scene`; search hints corner by corner, positional boxes whole with
 //!   the zone of their centre) while its lengths stay base pixels. Fix round 1: only while its
 //!   anchor area is at least the base along both axes (`anchors_hold_the_base`), where no
-//!   region's placement is refused;
-//! - **anything else** (a frame cropped from its display, a translation whose anchor area is
-//!   smaller than the base along either axis, a frame turned upright) waits for a later slice:
-//!   `display_map_unresolved` with `translation_unsupported` (a turned frame:
+//!   region's placement is refused. Workflow #522 S1 (the coordinator's ruling of 12-14, item 3):
+//!   a translation whose anchor area is smaller than the base along an axis passes too, its search
+//!   hints never smaller than themselves and its positional boxes cut at the scale frame. Workflow
+//!   #522 S3a: under a rule by `factor` a search hint is, along each axis, the envelope of its
+//!   places by the start, the middle and the end (grown by |room| towards the room's side), cut to
+//!   the scale frame, whatever its corners' zones;
+//! - **anything else** (a frame cropped from its display, a frame turned upright) waits for a
+//!   later slice: `display_map_unresolved` with `translation_unsupported` (a turned frame:
 //!   `orientation_mismatch`) at `display_map_build`, and the run ends with no input;
 //! - **a frame the map refuses**: `display_map_unresolved` with the map's own `display_problem`
 //!   (a frame whose geometry does not show its display: `contained_task_frame_invalid`).
@@ -230,13 +234,12 @@ impl Resolution {
             return Err(waits(DisplayProblem::OrientationMismatch));
         }
         // Workflow #392 DA-2b-A: a translation of an uncropped frame passes; a cropped frame
-        // still waits, whatever its map. Fix round 1: so does a translation whose anchor area is
-        // smaller than the base along either axis (a display narrower than the base's ratio
-        // scaled by height, one wider scaled by width, or insets that leave the anchors less than
-        // the base), whose room is negative there: some regions would collapse when placed.
-        // Workflow #392 DA-2b-B: the adapter's own test (`DisplayMap::anchors_hold_the_base`), the
-        // one the input side admits a translation by.
-        if map.crop().is_some() || !map.anchors_hold_the_base() {
+        // still waits, whatever its map. Fix round 1 refused a translation whose anchor area is
+        // smaller than the base along either axis too, whose room is negative there. Workflow #522
+        // S1 (the coordinator's ruling of 12-14, item 3): it passes, as the input side admits it
+        // (`DisplayMap::admit_input`): a search hint is never smaller than itself there and a
+        // positional box keeps its size, cut at the scale frame.
+        if map.crop().is_some() {
             return Err(waits(DisplayProblem::TranslationUnsupported));
         }
         Ok(map)
@@ -454,8 +457,8 @@ pub(super) fn scan_draw_part(
 
 /// Along one axis of `length` base pixels, the first run of the coordinates `0 .. length` that
 /// `moved` moves by no more than `tolerance` more or less than `shift`, as `first .. end`; `(0, 0)`
-/// when none is. The zones lie in order and their shifts never fall, so those coordinates are one
-/// run.
+/// when none is. The zones lie in order and their shifts never fall (Workflow #522 S1: under a
+/// negative room never rise), so those coordinates are one run.
 fn moved_alike(
     length: i64,
     (shift, tolerance): (i64, i64),

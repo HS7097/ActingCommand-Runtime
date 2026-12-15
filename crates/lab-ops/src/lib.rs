@@ -150,6 +150,10 @@ pub mod unresolved_readings;
 // budget and never written to a file.
 pub mod pools;
 
+// FACT-PREFIX (`runtime-client` 27): the Lab's reads of the Runtime's own facts by key prefix, kept
+// by a Runtime whose manifest declares it and read whole otherwise.
+pub mod runtime_facts;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]
@@ -222,6 +226,10 @@ mod gate_pool_view;
 // sends (the pause's bounds and empty instance, run start's deadline and recovery package).
 #[cfg(test)]
 mod gate_434_lab7;
+// Test-only: Workflow #501 L-1 (ledger revision 14), the tags of a run's external steps in the
+// answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
+#[cfg(test)]
+mod gate_501_l1;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

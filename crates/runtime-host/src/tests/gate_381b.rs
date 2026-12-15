@@ -101,7 +101,7 @@ fn host_code(receipt: &RuntimeReceipt) -> Option<&str> {
 /// The port the Runtime reports the instance bound to (`actingctl emulator status`); `None`
 /// while the binding is pending.
 fn status_port(host: &RuntimeHost) -> Option<u16> {
-    let receipt = send(host, RuntimeOperation::Status);
+    let receipt = send(host, RuntimeOperation::status());
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
     };
@@ -114,7 +114,7 @@ fn status_port(host: &RuntimeHost) -> Option<u16> {
 }
 
 fn instance_facts(host: &RuntimeHost, instance_id: InstanceId) -> Vec<RuntimeFactRecord> {
-    let receipt = send(host, RuntimeOperation::RuntimeFactSnapshot);
+    let receipt = send(host, RuntimeOperation::runtime_fact_snapshot());
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("a fact snapshot: {receipt:?}");
     };

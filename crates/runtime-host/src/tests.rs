@@ -292,6 +292,9 @@ mod gate_455_rr3;
 // opens a settling window and is answered `runtime_shutdown_settling` with `retry_after_ms`;
 // every other refusal is answered at once and opens none.
 mod gate_503_sd1;
+// An accepted shutdown request is one report line, `runtime_shutdown_accepted`: who asked and
+// when, in closed words, after the request's record; a refused one makes none.
+mod gate_sd_line;
 // #503 CYC-1 (0.12.84; register §1.526): every stretch of a policy cycle is timed, and the
 // detection preview asks the store nothing the host already knows the answer to.
 mod gate_503_cyc1;
@@ -425,6 +428,9 @@ mod gate_455_sl3;
 // cut by its bytes, and a read past the frame refused with its code instead of a dropped
 // connection.
 mod gate_503_factp;
+// FACT-PREFIX (`runtime-client` 27): the Runtime's own facts read by key prefixes, kept under the
+// write gate before the frame is measured, with the whole read's header and settings' version.
+mod gate_fact_prefix;
 
 // #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
 // fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.
@@ -1105,8 +1111,18 @@ mod gate_482_k1l;
 // its list and the rule that stops on that outcome is not stopped; one read whole without a row
 // succeeds and its pool reads that row 0.
 mod gate_read_loud;
+// Workflow #501 S3 (contracts/policy-suspension.md, "detail′"): an external step's process that
+// exited with another code than 0 fails with an identity that keeps the runner and the code, and
+// accumulates toward a pause.
+mod gate_501_s3;
+// Workflow #501 S4 (contracts/linear-steps.md, "External steps", "The host"): an external step's
+// program run, greeted and lent the device once it answered, its tree ended at every end, its
+// probe's events kept within their bounds, its result where the ledger takes it; a lent instance's
+// observation refused; a run without an external step writes no external member.
+mod gate_501_s4;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
-// for the answer, where the provider has an emulator host and the connection is not bound to `ui`.
+// for the answer, where the provider has an emulator host and the connection is not bound to `ui`
+// (FGBG-1: a `ui` connection is answered the kept read, reading nothing).
 mod gate_511_hostdesk1;
 // Workflow #511 HOSTDESK-2 (0.12.114): a danger state of where the emulator host program runs holds
 // an automatic start until it is gone and refuses a person's; a read that cannot tell and a setting
@@ -1121,6 +1137,9 @@ mod gate_511_hostdesk4;
 // Workflow #511 HOSTDESK-HELD: a held placement is one warning per word within the spacing, and the
 // emulator watch reads every instance before a restart it requests places the host program.
 mod gate_511_hostdesk_held;
+// FGBG-1 (`runtime-client` [18, 25]): the move `emulator_host.next_start` asks for is shown with
+// what holds each running application; the console is answered the kept read, reading nothing.
+mod gate_fgbg_b1;
 mod home_entry;
 mod input;
 mod input_failure;

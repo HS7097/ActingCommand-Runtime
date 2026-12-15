@@ -197,7 +197,8 @@ mod gate_480_pg2c;
 mod gate_480_pg2d;
 // Test-only: #480 PG-2e, `runtime-client` `min` 12 ([12, 13] with revision 13): the update from
 // 0.12.74 and the way back to 0.12.74 and 0.12.73 pass, a build whose tools end at 11 is refused
-// (register §1.485).
+// (register §1.485). FGBG-1: `min` 18 ([18, 25]), the update from the build before and the way
+// back to it pass.
 #[cfg(test)]
 mod gate_480_pg2e;
 // Test-only: Workflow #453 S5 and S6, the rescue module's `place` with no instance bound to the
@@ -283,6 +284,10 @@ mod gate_place_check;
 // hand back by its own code; a running short-lived helper is renamed aside, never refused.
 #[cfg(test)]
 mod gate_install_busy;
+// Test-only: FACT-PREFIX, the configuration facts read by the keys the installer reads when the
+// root's Runtime declares `runtime-client` 27, so that a stop passes a store over one frame.
+#[cfg(test)]
+mod gate_fact_prefix;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

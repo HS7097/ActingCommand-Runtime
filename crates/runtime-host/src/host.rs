@@ -190,6 +190,9 @@ pub use emulator_autostart::EmulatorAutostartReports;
 // Workflow #511 HOSTDESK-2: where the emulator host program runs, at a decision to start an
 // emulator: a danger state holds an automatic start and refuses a person's.
 mod emulator_host;
+// FGBG-1 (`runtime-client` [18, 25]): the latest read of where the emulator host program runs,
+// kept in memory, and the move the setting asks for while it is not met, shown in the status.
+mod emulator_host_move;
 mod emulator_instance;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
@@ -362,6 +365,9 @@ mod startup_package;
 mod state_control;
 // Workflow #429 R-6: `StopInstanceRun`, a client's direct run stopped and reset by the Runtime.
 mod stop_instance_run;
+// Workflow #501 S4: the host's half of an external step: its device lent to a runner's program
+// through the process tree runner and the line protocol's handshake.
+pub(crate) mod external_step;
 // Workflow #437 MAPP-2a: the parts of the switch before a member's run on a device group of
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
@@ -2412,6 +2418,7 @@ impl RuntimeHost {
             )),
             contained_runs: Mutex::new(BTreeMap::new()),
             stopped_runs: stop_instance_run::StoppedRuns::default(),
+            external_steps: external_step::ExternalSteps::new(config.state_root.join("private")),
             instance_activities: instance_activity::InstanceActivities::default(),
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
@@ -2436,6 +2443,7 @@ impl RuntimeHost {
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
+            emulator_host_kept: Mutex::new(None),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
@@ -6930,6 +6938,7 @@ impl RuntimeHost {
                     task_timing: None,
                     resource_readings: None,
                     update_clear_alias: None,
+                    external_result: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -7020,6 +7029,7 @@ impl RuntimeHost {
                     task_timing: None,
                     resource_readings: None,
                     update_clear_alias: None,
+                    external_result: None,
                 },
             )
             .map(|event| terminal(&event))
@@ -8040,6 +8050,9 @@ struct HostShared {
     contained_runs: Mutex<BTreeMap<RequestId, Arc<ContainedRunControl>>>,
     // Workflow #429 R-6 (register §1.302): each instance's latest stopped run (memory only).
     stopped_runs: stop_instance_run::StoppedRuns,
+    // Workflow #501 S4: where each external runner's working directory is, and the instances whose
+    // device a run lends to an external runner now (memory only; a leaf lock).
+    external_steps: external_step::ExternalSteps,
     // Workflow #429 R-0b (register §1.238): what each instance does now, as the status shows it
     // (memory only; never read from the ledger). A leaf lock.
     instance_activities: instance_activity::InstanceActivities,
@@ -8105,6 +8118,10 @@ struct HostShared {
     // attempted; held through a placement, so placements run one at a time (taken under no other
     // lock but an instance's admission guard, and it takes none but the leaf locks of a record).
     emulator_host_placement: Mutex<emulator_host::PlacementAttempts>,
+    // FGBG-1: the latest read of where the emulator host program runs that a poll of the emulator
+    // watch or a `Status` answer read for itself made, in memory only (a leaf lock); `None` before
+    // the first, and after a read that found no emulator host.
+    emulator_host_kept: Mutex<Option<emulator_host_move::KeptHostRead>>,
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,

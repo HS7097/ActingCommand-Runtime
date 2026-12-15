@@ -792,7 +792,7 @@ fn g1_a_failure_of_the_runtimes_own_on_the_device_hold_is_still_fatal() {
 
 /// The device hold `Status` reports in `alias`'s row.
 fn status_device_held(device: &Device, alias: &str) -> Option<InstanceDeviceHeld> {
-    let receipt = device.process(RuntimeOperation::Status);
+    let receipt = device.process(RuntimeOperation::status());
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status result: {receipt:?}");
     };

@@ -1042,7 +1042,7 @@ fn pause_operation(scope: SchedulingPauseScope, reason: &str) -> RuntimeOperatio
 
 /// The owner epoch the host's status names.
 fn owner_epoch(host: &RuntimeHost) -> OwnerEpoch {
-    let receipt = send(host, RuntimeOperation::Status, 4_780);
+    let receipt = send(host, RuntimeOperation::status(), 4_780);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
     };

@@ -178,6 +178,19 @@ pub(crate) fn pause_rows(value: &FactValue) -> Option<BTreeSet<String>> {
     Some(paused)
 }
 
+/// FACT-PREFIX (`runtime-client` 27): the keys [`config_seen`] reads, as the prefixes of one read
+/// of the Runtime's facts: the parameters' sources, what the start found, the configuration file
+/// in use, the run-time instructions, the held pauses and each bound handset's link. A record of
+/// any other key is passed over there, so a read of these alone answers what the whole one did.
+pub(crate) const CONFIG_FACT_PREFIXES: [&str; 6] = [
+    CONFIG_PARAMETERS_FACT_PREFIX,
+    CONFIG_START_FACT_KEY,
+    CONFIG_SELECTION_FACT_KEY,
+    CONFIG_OVERRIDES_FACT_KEY,
+    SCHEDULING_PAUSE_FACT_KEY,
+    DEVICE_LINK_FACT_KEY,
+];
+
 /// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 64 of 12-05): what the records of a
 /// runtime fact snapshot say of the configuration ([`ConfigSeen`]), with nothing else read: each
 /// record of a key it knows read as above, every other one passed over. A row of
@@ -389,8 +402,12 @@ pub(crate) struct Closed {
 pub(crate) trait RuntimeLink {
     /// The answering Runtime; `None` when no Runtime holds the state root's owner lock.
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome>;
-    /// The configuration facts.
-    fn config(&self, state_root: &Path) -> Result<ConfigSeen, Outcome>;
+    /// The configuration facts. FACT-PREFIX (`runtime-client` 27): only the records
+    /// [`config_seen`] reads ([`CONFIG_FACT_PREFIXES`]), read the one way the Runtime of the
+    /// install root `root` allows (`actingcommand_lab_ops::runtime_facts::by_prefixes`): kept by a
+    /// Runtime whose manifest declares it, so that a store whose whole image is over one frame
+    /// still answers; read whole otherwise, its refusal answered as it is.
+    fn config(&self, state_root: &Path, root: &Path) -> Result<ConfigSeen, Outcome>;
     /// The latest policy evaluation's plan, with its due tasks.
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome>;
     /// Pauses the instance `alias` with `reason`, its in-flight runs waited for within
@@ -605,12 +622,12 @@ impl RuntimeLink for SystemRuntime {
             .map_err(|error| error.outcome())
     }
 
-    fn config(&self, state_root: &Path) -> Result<ConfigSeen, Outcome> {
+    fn config(&self, state_root: &Path, root: &Path) -> Result<ConfigSeen, Outcome> {
         let client = connect(state_root, self.initiator)?;
-        let snapshot = client
-            .runtime_fact_snapshot()
-            .map_err(|error| error.outcome())?;
-        config_seen(&snapshot.records)
+        let read =
+            actingcommand_lab_ops::runtime_facts::read(&client, &CONFIG_FACT_PREFIXES, Some(root))
+                .map_err(|error| error.outcome())?;
+        config_seen(&read.snapshot.records)
     }
 
     fn plan(&self, state_root: &Path) -> Result<PlanSeen, Outcome> {

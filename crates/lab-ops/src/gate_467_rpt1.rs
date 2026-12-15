@@ -227,6 +227,8 @@ impl StepSpec {
             started_unix_ms: NOW - HOUR,
             finished_unix_ms: (!self.failed).then_some(NOW - HOUR + 1_000),
             failure: self.failed.then(ending),
+            external: None,
+            probe: None,
         }
     }
 }

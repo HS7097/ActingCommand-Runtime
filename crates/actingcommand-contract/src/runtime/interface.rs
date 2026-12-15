@@ -51,6 +51,19 @@ impl crate::outcome::VocabularyToken for RuntimeChannel {
     }
 }
 
+/// The counter that forwarded a request, as `runtime_shutdown_accepted` says who asked; the
+/// tokens are the wire's spellings.
+impl crate::outcome::VocabularyToken for ChannelVia {
+    const VOCABULARY: &'static str = "channel_via";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Ui => "ui",
+        }
+    }
+}
+
 impl RuntimeChannel {
     /// The channel's spelling on the wire and in the ledger.
     pub const fn as_str(self) -> &'static str {
@@ -771,11 +784,11 @@ impl RuntimeOperation {
         match self {
             Self::Health => Kind::Health,
             Self::RequestShutdown { .. } => Kind::RequestShutdown,
-            Self::Status => Kind::Status,
+            Self::Status { .. } => Kind::Status,
             Self::ProjectInterface { .. } => Kind::ProjectInterface,
             Self::ProjectPolicyInputIdentity { .. } => Kind::ProjectPolicyInputIdentity,
             Self::MonitorStatus => Kind::MonitorStatus,
-            Self::RuntimeFactSnapshot => Kind::RuntimeFactSnapshot,
+            Self::RuntimeFactSnapshot { .. } => Kind::RuntimeFactSnapshot,
             Self::InstanceFactSnapshot { .. } => Kind::InstanceFactSnapshot,
             Self::PerformanceStatus => Kind::PerformanceStatus,
             Self::FactRefreshStatus => Kind::FactRefreshStatus,

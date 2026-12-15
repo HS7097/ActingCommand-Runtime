@@ -754,6 +754,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: run show and standard-pack trial list what a run's steps passed over by reading its task diagnostic stream, whose rows name it by two info codes of the execution kernel (Workflow #482 K1-V), which lab-ops does not depend on; this one function spells them",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/runtime_facts.rs",
+        item: Some("too_large_for_frame"),
+        checks: &[Check::G5],
+        reason: "standing: a Lab read of the Runtime's facts that went whole because the Runtime's revisions could not be learnt says why beside the Runtime's refusal of that read past the frame, and only there (FACT-PREFIX fix round 1, the independent review's B2), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],
@@ -764,6 +770,18 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         item: Some("kind_location"),
         checks: &[Check::G5],
         reason: "standing: the UI list's refusal (Workflow #434 LAB-6S3, register section 1.287) names the refused request kind by a location other owners register (the contract, the runtime client, the ledger and this crate), and the runtime client's are out of this crate's reach as types; this one table spells them, and a test holds every spelling registered",
+    },
+    AllowEntry {
+        path: "crates/watchdog/src/observe.rs",
+        item: Some("names_shutdown_accepted"),
+        checks: &[Check::G5],
+        reason: "standing: watchdog status reads who asked for the shutdown a formal close followed from the closed owner's daemon log, whose line names it by an info code of the runtime host (runtime_shutdown_accepted; contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"), which the watchdog does not depend on outside its tests; this one function spells it",
+    },
+    AllowEntry {
+        path: "crates/actingcommand-contract/src/event/payload.rs",
+        item: Some("RuntimeLifecyclePhase::kind_word"),
+        checks: &[Check::G5],
+        reason: "standing: a runtime lifecycle phase's word (LIFECYCLE-PHASE, runtime-client 26: the kind each phase serializes as, which a page asked with_lifecycle_phase shows) is a word of the phase vocabulary, not a code or a location; the phase standard_pack_read shares its spelling with the runtime host's location standard_pack_read, which the contract, a dependency of the runtime host, cannot name; this one function spells the phase words, and a test holds each equal to its phase's serialized kind",
     },
     // A2d bridges: channels of the execution and recognition group that stay strings until the
     // slice the reason names removes the entry (brief-a2bcd.md).

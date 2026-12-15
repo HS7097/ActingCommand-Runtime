@@ -68,7 +68,9 @@
 //! program runs, the status member of the one Status read, which the Runtime read for that
 //! answer; absent where its provider has no emulator host to read, and MCP never cuts it.
 //! HOSTDESK-2: `{observed_at_unix_ms, placement, next_start, background_desktop, mismatch?}`,
-//! passed through as the Runtime answers it.
+//! passed through as the Runtime answers it; FGBG-1 (`runtime-client` 25): and `pending_move?`,
+//! which the read asks (`Status.with_pending_move`) only of a Runtime whose manifest in the program
+//! root declares `runtime-client` 25 or later, as Workflow #392 asks `DisplayRuleView`.
 //!
 //! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
 //! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
@@ -346,7 +348,15 @@ pub fn read(
             return Ok(Overview { result, warnings });
         }
     };
-    let status = client.status().map_err(Failure::Runtime)?;
+    // FGBG-1: `emulator_host.pending_move` is asked only of a Runtime whose manifest declares it.
+    let status = if sections.contains(Section::EmulatorHost)
+        && asks_pending_move(place, sections.contains(Section::Install), &mut warnings)
+    {
+        client.status_with_pending_move()
+    } else {
+        client.status()
+    }
+    .map_err(Failure::Runtime)?;
     let selected_alias = match &request.instance {
         Some(selector) => Some(
             instance_selector::select(status.instances(), selector)
@@ -368,7 +378,8 @@ pub fn read(
         };
     let mut incomplete = false;
     // The program facts (Workflow #389 MCP-5b, MCP-9a): read once when a block needs them;
-    // RuntimeFactSnapshot records nothing.
+    // RuntimeFactSnapshot records nothing. FACT-PREFIX: only the keys the blocks read
+    // (`overview_fact_prefixes`), kept by a Runtime whose manifest declares it.
     let facts = if [
         Section::Instances,
         Section::Catalog,
@@ -377,8 +388,8 @@ pub fn read(
     .into_iter()
     .any(|section| sections.contains(section))
     {
-        match client.runtime_fact_snapshot() {
-            Ok(facts) => Some(facts),
+        match crate::runtime_facts::read(client, &overview_fact_prefixes(), place.root) {
+            Ok(read) => Some(read.snapshot),
             Err(error) => {
                 warnings.push(Warning::Runtime(error));
                 incomplete = true;
@@ -1285,6 +1296,26 @@ const BACKEND_SELFCHECK_PREFIX: &str = "backend.selfcheck.";
 const BACKEND_SELFCHECK_STATUS: &str = "status";
 const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 
+/// FACT-PREFIX: the program facts the blocks read, as the prefixes of one read: the configuration
+/// the Runtime runs (`config.selection`), the active catalog with its compile warnings and its
+/// provenance, the instances' parameters (`config.parameters.instance`, the template allowance),
+/// and each instance's foreground package, device system, binding and backend self-checks.
+fn overview_fact_prefixes() -> [String; 9] {
+    [
+        CONFIG_SELECTION_FACT_KEY.to_owned(),
+        CONFIG_CATALOG_FACT_KEY.to_owned(),
+        actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
+        actingcommand_contract::CONFIG_CATALOG_PROVENANCE_FACT_KEY.to_owned(),
+        actingcommand_contract::config_parameters_fact_key(
+            actingcommand_runtime_config::INSTANCE_SECTION,
+        ),
+        APPLICATION_FOREGROUND_FACT_KEY.to_owned(),
+        DEVICE_SYSTEM_FACT_KEY.to_owned(),
+        DEVICE_BOUND_FACT_KEY.to_owned(),
+        BACKEND_SELFCHECK_PREFIX.to_owned(),
+    ]
+}
+
 /// `{<entry>: {status, checked_at_unix_ms}}` (#411 A7, register §1.98 A7-1): the last backend
 /// self-check of each entry the instance's program facts hold, `status` verbatim as the Runtime
 /// wrote it (`passed`, `failed` or `unknown`) and the time of that check. An entry without a
@@ -1376,6 +1407,60 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
         }
     }
     Value::Object(install)
+}
+
+/// FGBG-1: the `runtime-client` revision from which a Runtime answers `emulator_host.pending_move`
+/// to a `Status` that asks it (`with_pending_move`).
+const PENDING_MOVE_REVISION: u64 = 25;
+/// The schema of a component interface declaration (`contracts/component-interfaces.md`).
+const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
+
+/// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
+/// Runtime itself carries no revision a client could read): whether the Runtime of `place`
+/// answers `pending_move`, its program root's `runtime\BUILD-MANIFEST.json` declaring
+/// `runtime-client` [`PENDING_MOVE_REVISION`] or later under `interfaces`. Without a program root
+/// or that manifest, no: the status is read as before. A manifest that cannot be read is taken as
+/// one that declares less, and is said (`install_build_manifest_unreadable`) unless the install
+/// block of the same overview says it already (`said`).
+fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> bool {
+    let Some(manifest) = place
+        .root
+        .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
+        .filter(|manifest| manifest.is_file())
+    else {
+        return false;
+    };
+    let document = read_bounded(&manifest, MAX_MANIFEST_BYTES).and_then(|bytes| {
+        serde_json::from_slice::<Value>(&bytes).map_err(|error| {
+            Outcome::new(ContractCode::ForeignDataError)
+                .raw_source(RawSource::Json)
+                .raw_text(error.to_string())
+                .path(&manifest)
+        })
+    });
+    match document {
+        Ok(document) => {
+            let interfaces = document.get("interfaces");
+            interfaces
+                .and_then(|interfaces| interfaces.get("schema_version"))
+                .and_then(Value::as_str)
+                == Some(INTERFACES_SCHEMA)
+                && interfaces
+                    .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
+                    .and_then(Value::as_u64)
+                    .is_some_and(|max| max >= PENDING_MOVE_REVISION)
+        }
+        Err(cause) => {
+            if !said {
+                warnings.push(Warning::Outcome(
+                    Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                        .path(&manifest)
+                        .caused_by(cause),
+                ));
+            }
+            false
+        }
+    }
 }
 
 // Workflow #434 LAB-5D (register §1.287, "Slice LAB-5D"): the cut of an overview to its caller's

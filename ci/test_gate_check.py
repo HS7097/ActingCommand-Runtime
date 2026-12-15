@@ -275,5 +275,166 @@ class RetirementTests(unittest.TestCase):
         self.assertIn("contract.toml: test sample::lib::tests::retired_guard is at base", violations[0])
 
 
+# Board #499: a job of three shards. Shard 1 passes the first group's filters, shard 2 the
+# second's and `--skip` for the first's, shard 3 `--skip` for both.
+SHARD_GROUPS = [["tests::gate_0", "tests::gate_3"], ["tests::gate_4"]]
+# The binary holds these five tests and one the job skips as flaky.
+SHARD_TESTS = {
+    1: ["tests::gate_012::first", "tests::gate_311::second"],
+    2: ["tests::gate_411::third"],
+    3: ["tests::other::fourth", "tests::gate_m::fifth"],
+}
+SHARD_TOTAL = 6
+SHARD_SKIPS = {("sample", "lib", ""): 1}
+
+
+def shard_document(shard, tests, total=SHARD_TOTAL):
+    """The results document of shard `shard` of job `sample`: one binary that ran `tests` and
+    whose libtest counted `total` tests in it."""
+    return {
+        "format": gate_check.RESULTS_FORMAT,
+        "job": "sample",
+        "log": f"sample-{shard}.log",
+        "configuration": "",
+        "binaries": [
+            {
+                "package": "sample",
+                "target": "lib",
+                "exe": "sample-0123456789abcdef.exe",
+                "running": len(tests),
+                "summary": {
+                    "passed": len(tests),
+                    "failed": 0,
+                    "ignored": 0,
+                    "measured": 0,
+                    "filtered": total - len(tests),
+                },
+                "tests": {name: "ok" for name in tests},
+            }
+        ],
+    }
+
+
+def shard_check(documents):
+    """shard_violations of job `sample` over these results documents."""
+    with tempfile.TemporaryDirectory() as folder:
+        results = Path(folder) / "test-results-sample"
+        results.mkdir()
+        for document in documents:
+            stem = document["log"].removesuffix(".log")
+            (results / f"{stem}.results.json").write_text(json.dumps(document), encoding="utf-8")
+        return gate_check.shard_violations(Path(folder), "sample", SHARD_GROUPS, SHARD_SKIPS)
+
+
+class ShardTests(unittest.TestCase):
+    def test_a_path_runs_in_the_first_shard_with_a_filter_it_contains_else_in_the_last(self):
+        self.assertEqual(gate_check.shard_of("tests::gate_311::a", SHARD_GROUPS), 1)
+        self.assertEqual(gate_check.shard_of("tests::gate_411::a", SHARD_GROUPS), 2)
+        # Shard 2 skips shard 1's filters, so a path that holds both runs in shard 1 only.
+        self.assertEqual(gate_check.shard_of("tests::gate_411::tests::gate_0x", SHARD_GROUPS), 1)
+        self.assertEqual(gate_check.shard_of("tests::a_new_module::a", SHARD_GROUPS), 3)
+
+    def test_the_filters_are_the_numbered_lines_of_a_job_and_a_gap_fails(self):
+        text = "\n".join([
+            "jobs:",
+            "  sharded:",
+            "    env:",
+            "      CI_PACKAGES: -p sample",
+            "      CI_SKIP: ''",
+            "      CI_SHARD_F2: tests::gate_4",
+            "      CI_SHARD_F1: tests::gate_0 tests::gate_3",
+            "  whole:",
+            "    env:",
+            "      CI_PACKAGES: -p other",
+            "      CI_SKIP: ''",
+        ])
+        modules = gate_check.module_jobs(gate_check.ci_jobs(text))
+        self.assertEqual(modules["sharded"]["shards"], SHARD_GROUPS)
+        self.assertEqual(modules["whole"]["shards"], [])
+        gapped = text.replace("CI_SHARD_F2", "CI_SHARD_F3")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gate_check.module_jobs(gate_check.ci_jobs(gapped))
+
+    def test_the_skips_of_a_binary_are_its_mirror_entries_once_per_configuration(self):
+        entries = [
+            {"name": "sample::lib::tests::flaky", "job": "sample", "features": ["", "extra"]},
+            {"name": "sample::it::flaky_too", "job": "sample", "features": [""]},
+            {"name": "other::lib::tests::elsewhere", "job": "other", "features": [""]},
+        ]
+        self.assertEqual(
+            gate_check.registered_skips(entries, "sample"),
+            {("sample", "lib", ""): 1, ("sample", "lib", "extra"): 1, ("sample", "it", ""): 1},
+        )
+
+    def test_shards_that_ran_each_test_once_as_the_job_run_whole_pass(self):
+        documents = [shard_document(shard, tests) for shard, tests in SHARD_TESTS.items()]
+        self.assertEqual(shard_check(documents), [])
+
+    def test_a_test_in_a_second_shard_is_named(self):
+        tests = dict(SHARD_TESTS)
+        tests[2] = tests[2] + ["tests::gate_311::second"]
+        self.assertEqual(
+            shard_check([shard_document(shard, names) for shard, names in tests.items()]),
+            [
+                "job sample: sample::lib::tests::gate_311::second ran in shard 2, but the "
+                "CI_SHARD_F lines give it to shard 1",
+                "job sample: sample::lib::tests::gate_311::second ran in shard 1 and in shard 2",
+            ],
+        )
+
+    def test_a_test_that_ran_in_no_shard_fails_the_count(self):
+        tests = dict(SHARD_TESTS)
+        tests[3] = ["tests::other::fourth"]
+        self.assertEqual(
+            shard_check([shard_document(shard, names) for shard, names in tests.items()]),
+            [
+                "job sample: the shards ran 4 tests of sample::lib [default features], but the job "
+                "run whole runs 5 (6 in it, 1 skipped as flaky): a test ran in no shard, or a "
+                "CI_SKIP path skips more than its registered test"
+            ],
+        )
+
+    def test_counts_that_differ_between_shards_are_named(self):
+        documents = [shard_document(shard, tests) for shard, tests in SHARD_TESTS.items()]
+        documents[1] = shard_document(2, SHARD_TESTS[2], total=7)
+        self.assertEqual(
+            shard_check(documents),
+            [
+                "job sample: the shards' libtest counts sample::lib [default features] differently "
+                "(shard 1 6, shard 2 7, shard 3 6); a binary holds the same tests in every shard"
+            ],
+        )
+
+    def test_a_missing_shard_and_a_shard_the_lines_do_not_make_are_named(self):
+        documents = [
+            shard_document(1, SHARD_TESTS[1]),
+            shard_document(3, SHARD_TESTS[3]),
+            shard_document(4, []),
+        ]
+        self.assertEqual(
+            shard_check(documents),
+            [
+                "job sample: sample-4.results.json is shard 4's, but its 2 CI_SHARD_F lines make "
+                "3 shards",
+                "job sample: no results of shard 2 of its 3",
+            ],
+        )
+
+    def test_a_shard_that_timed_out_is_still_held_to_its_filters_but_not_counted(self):
+        # load_results names the time-out; the shard's log stops before its binary's summary.
+        documents = [shard_document(shard, tests) for shard, tests in SHARD_TESTS.items()]
+        documents[2] = shard_document(3, ["tests::other::fourth", "tests::gate_411::third"])
+        documents[2]["binaries"][0]["summary"] = None
+        documents[2]["timed_out"] = {"line": 9, "stamp": None, "in": "sample::lib"}
+        self.assertEqual(
+            shard_check(documents),
+            [
+                "job sample: sample::lib::tests::gate_411::third ran in shard 3, but the "
+                "CI_SHARD_F lines give it to shard 2",
+                "job sample: sample::lib::tests::gate_411::third ran in shard 2 and in shard 3",
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

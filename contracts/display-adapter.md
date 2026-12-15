@@ -13,7 +13,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-2b-B | the input side under the translations DA-2b-A admits: every tap and drag of a run leaves through the frame's map, a point drawn in a box moving with the box's zones, and a box or a point recognition found goes back to the base box or point placed there (`between_zones` where none is); an instance's own display layout rule, for a game that declares none; fix round 1 (the coordinator's rulings of 2026-12-03): an input box with no whole device pixel takes the pixel holding its centre under every map (it replaces DA-NEAREST's `collapsed`), a found box with no base box of its size is clicked in its longest part that has one, a click's offset is added where the box was found | sections 2, 5, 7, 8, 10 and 11, 0.12.123 |
 | DA-2b-S | a select step's scan and a list reading under the translations DA-2b-A admits: the session reads the scale frame, its tracking area and its layout's readable band placed once by the dispatched frame's map, its lengths in base pixels, its moves and the selecting tap leaving through the frame's map; fix round 1 (the coordinator's rulings of 2026-12-03): the tracking area and the readable band (in a projection of one frame too) move whole with the zone of their centre; fix round 2 (the coordinator's ruling of 2026-12-03, replacing fix round 1's part of the tracking area): a scan's drags are cut only to the part of the base the map moves within the scan's position tolerance of its tracking area, never to the tracking area nor for a brake, and a drag the session makes with a box wholly outside that part is refused before any input (`translation_unsupported`) | sections 4, 8 and 10, 0.12.124 |
 | DA-2b-C1 | the Lab's requests the Runtime serves (`observe --capture`, a Lab operation) under the rule a run of their instance takes: the frame gate with the rule; on a translation the Lab speaks the scale frame (its projection, an element's press brought back to the base as a found box, the records), and a coordinate selection is refused; fix round 1 (the independent review): under a rule on the safe area the Lab's frames take the insets a run's frames take (an emulator that declares no device model: 0), and of the game root the Lab reads only `display-layout.json` | section 11, 0.12.125 |
-| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base, the rest of the Lab on a translated frame (section 11, "Not in this section"), the nearest correction window, the `anchor` member | later |
+| DA-2b | cropped and turned frames, a translation whose anchor area is smaller than the base (done by #522 S1), the rest of the Lab on a translated frame (section 11, "Not in this section"), the nearest correction window, the `anchor` member | later |
 | DA-4b-D | the declared safe area: declaration files of device models, an instance's model setting, the live change (Alice's ruling 69; it replaces DA-4b, which read a device's cutout) | section 9 |
 | DA-3 | the input side: every click and drag kind, `display_map_stale`, the crop offset and the turn undone for input | section 10, built in 0.12.59 for the identity and the pure scales whose double is a whole number (3/2, 2, 5/2, 3, …); every other pure scale from DA-NEAREST |
 | DA-NEAREST | the input side under every pure scale: a point that rounds outside the device box of its own box goes to the box's nearest pixel, at most one device pixel along each axis | section 10, "Points", 0.12.111 |
@@ -22,6 +22,9 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-5 | task schema `0.10` and box references; the conversion of a recording made on a display that is not the base size | later |
 | F-3b | without a rule, a display within a pixel of the base's shape is the base's display scaled, each axis by its own factor (Workflow #479) | section 13, 0.12.75 |
 | DA-L0 | the Lab's layout probe: where each template mark of a page went on a saved frame of the base's ratio or wider, offline | section 14, 0.12.83 |
+| #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
+| #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
+| #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -51,7 +54,9 @@ stream recorded one, and the insets in use (logical-display pixels at the curren
 `None` when the game declares no display layout. Workflow #392 DA-2b-B: for a game that declares
 none, the rule an instance declares in its configuration (`instance.<id>.display_layout.*`, the same
 three words, [runtime-config.md](runtime-config.md), "An instance's display layout") is the run's;
-a game's own declaration always decides for its runs. A map
+a game's own declaration always decides for its runs. Workflow #522 S1: an instance's rule may
+write `scale_by` `factor` with the factor itself (`scale.factor_milli`, section 2.3) and no
+`scale_area`; a game's declaration may not (`display_layout_invalid`). A map
 holds while the frame size, display, rotation, crop, insets, rule and base hold.
 
 ### 2.1 Orientation (the rotation table)
@@ -89,6 +94,13 @@ frame–display check below.
   `Wb` (`by: width`). The screen is the whole layout; the safe area is the layout less the
   insets, and needs insets (declared, section 9; else the host's
   `contained_task_geometry_unavailable`) that leave a width and a height (else `collapsed`).
+- **A factor given** (Workflow #522 S1, `by: factor`, an instance's rule only;
+  [runtime-config.md](runtime-config.md), "An instance's display layout"): `s` is the rule's
+  factor in thousandths, `factor_milli / 1000` reduced (1735: 347/200), taken as it is and measured
+  on nothing, so no scale area is read and the rule writes none. The rounding table (section 5) is
+  unchanged: every row reads `num / den`. On 2400×1080 for a 1280×720 base 1735 gives the scale
+  space 1383×622 (`round_half_up(2400 · 200 / 347)`, `round_half_up(1080 · 200 / 347)`), a room of
+  103 across and of −98 down.
 - `s` below 1 is refused: `scale_below_base`.
 
 ### 2.4 Scale space, anchor area, frame area
@@ -119,7 +131,25 @@ frame–display check below.
   all of it for the end.
 - A box maps corner by corner: its top-left corner by the zones of `(x, y)`, its bottom-right
   corner by the zones of its open ends `(x + width, y + height)`. With an explicit anchor the
-  whole box moves with that anchor and keeps its size.
+  whole box moves with that anchor and keeps its size. Workflow #522 S1 (the coordinator's ruling
+  of 12-14, item 4): along each axis on its own, a search hint is the box moved whole by the zone of
+  its first corner and moved whole by the zone of its far corner, the envelope of the two (the
+  nearer start, the further end). Under a room of at least 0 the first corner's zone moves no
+  further than the far corner's, so this is the box placed corner by corner, pixel for pixel as
+  before. Under a negative room (the anchor area smaller than the base along that axis) it is never
+  smaller than the box and covers both places the box may land: on 2400×1080 by the factor 1735
+  (room −98 down) the hint (100, 200, 40, 80) across the first third line lands at 200 .. 280 by
+  the start and at 151 .. 231 by the middle, and its corners' envelope is (100, 151, 40, 129)
+  (since #522 S3a that rule by `factor` gives more, below; a rule by `height` or `width` keeps the
+  corners' envelope). Workflow #522 S3a: under a rule by `factor` a search hint without an
+  anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and
+  the end's zone, whatever its corners' zones (the middle's move lies between the other two, so
+  the start's and the end's give it): the box grown by |room| towards the room's side, then cut to
+  the frame. On 2400×1080 by the factor 1734 with insets of 30 left and right on the safe area
+  (scale frame 1384×623, anchor area (17, 0, 1350, 623), rooms 70 and −97) the hint
+  (77, 680, 49, 18) is (94, 583, 119, 40), and the hint (100, 200, 40, 80) by the factor 1735 on
+  the screen is (100, 102, 143, 178). A positional box, an explicit anchor, a point and a rule by
+  `height` or `width` are placed as before.
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -129,13 +159,21 @@ frame–display check below.
   at 426 2/3: a centre of 426.5 is the start, one of 427 the middle.
 - A mapped box with no width or height left is `collapsed`; it is then cut to the scale frame
   (the frame area's offset subtracted), and a box with nothing left is `outside_frame`. A point
-  outside the scale frame is `outside_frame` too.
+  outside the scale frame is `outside_frame` too. Workflow #522 S1: a box with no width or height
+  is `collapsed` before it is placed; a search hint or a positional box of positive size never is.
+- **The invariant** (Workflow #522 S1, replacing "the anchor area holds the base" of DA-2b-A fix
+  round 1): on an uncropped, upright frame every box of positive size inside the base lands in the
+  scale frame or is cut short by it; a search hint is never smaller than itself, and a positional
+  box keeps its size (a positional box taller or wider than the scale frame is cut to it). That
+  holds while the anchor area is longer than a third of the base along each axis (on 2400×1080 by
+  the factor 1735 it is 622 of 720 down); under a factor so large that it is not, a box may lie
+  wholly outside the frame and is `outside_frame`, as any box outside it.
 
 ## 4 Region classes
 
 | Class | Examples | Under a translation, without an anchor, across a third line |
 |---|---|---|
-| search hint | a template's area, a text to locate, a shared read's region | mapped corner by corner (it stretches; harmless) |
+| search hint | a template's area, a text to locate, a shared read's region | mapped corner by corner (it stretches; harmless); Workflow #522 S1: along each axis the envelope of the box moved whole by each corner's zone, the same under a room of at least 0, never smaller than the box under a negative one (section 3); Workflow #522 S3a: under a rule by `factor` along each axis the envelope of the box moved whole by the start's, the middle's and the end's zone, whatever its corners' zones: the box grown by the room's absolute value towards the room's side, cut to the frame (section 3) |
 | positional | a plain text area, a colour probe, a slot, a still-frame region, an input box, a candidate layout's readable band, a scan's tracking area | moved whole with the zone of its centre, its size kept (section 3; the coordinator's ruling of 2026-12-03, which replaces the refusal `straddles_zones` of the coordinator's ruling of 2026-10-13, item 1) |
 
 The identity and a pure scale never refuse a crossing box, and place every box where it is.
@@ -148,8 +186,9 @@ its text (`locate`) and a candidate layout's shared read's region are search hin
 probe, a colour digest, a template's colour check given as a rectangle, a plain OCR text area, an
 NN target's region, a fixed slot's `rect` and (from Workflow #392 DA-2b-S fix round 1) a candidate
 layout's `readable_band` are positional. The kernel's own: a stability region and a still-frames
-region are positional. Kept as they are: lengths and offsets (a `template_relative` region, a
-feature's `offset` and picture `region`, an `instance_rect`, a sample's jitter, a template's
+region are positional. Kept as they are: lengths and offsets (a `template_relative` region, the
+insets, top offset, height and least width of a region between two templates, whose bounds are its
+two anchors' matches, a feature's `offset` and picture `region`, an `instance_rect`, a sample's jitter, a template's
 `rect_move`), `full_frame` (the whole scale frame) and every input box (a target's, a slot's or a
 layout's `click`), which the input side maps (section 10). So DA-2b-A places a candidate layout's
 `readable_band` wherever recognition reads it on a scale frame (a select step's projection of one
@@ -271,7 +310,7 @@ DA-3.
   | the identity, no crop | the frame itself, its own buffer | — |
   | a pure scale, no crop | the frame resampled once to the base's size (REC-5, area average) | — |
   | a translation, no crop, its anchor area at least the base along both axes (DA-2b-A) | the frame resampled once to `Wc` x `Hc` (REC-5, area average), its scene carrying the map | — |
-  | a translation whose anchor area is smaller than the base along either axis (DA-2b-A fix round 1) | — | `display_map_unresolved` (`translation_unsupported`), until DA-2b |
+  | a translation, no crop, its anchor area smaller than the base along either axis (refused by DA-2b-A fix round 1; passed from Workflow #522 S1) | the frame resampled once to `Wc` x `Hc`, its scene carrying the map | — |
   | any map of a cropped frame | — | `display_map_unresolved` (`translation_unsupported`), until DA-2b |
   | a frame turned upright | — | `display_map_unresolved` (`orientation_mismatch`), until DA-2b |
   | a refusal of the map | — | `display_map_unresolved` with the map's problem; a frame whose geometry does not show its display is `contained_task_frame_invalid` |
@@ -310,7 +349,9 @@ DA-3.
   (`runtime_official_ocr_region_frame_mismatch`).
 - **Geometry records and rebuilds.** The host builds the same map from the same frame for the
   run's task geometry. A passed observation names `display_map` (register §1.25 X7) when the map
-  is not the plain identity; the identity leaves the record as it was. A frame whose size, or
+  is not the plain identity; the identity leaves the record as it was. Workflow #522 S1 (`ledger`
+  revision 14): the map of a rule by `factor` names `scale_by` `factor`, the factor as its
+  `scale_num / scale_den` and no `scale_area`. A frame whose size, or
   whose producer's rotation, crop or insets, differ from those the run's map was built on reads
   the display's geometry again and is recorded `changed`, with the first change as its trigger
   (`extent_changed`, `rotation_changed`, `insets_changed`; register §1.25 X8); its map is rebuilt
@@ -328,14 +369,21 @@ DA-3.
   turned passes the gate while its anchor area is at least the base along both axes. A translation
   whose anchor area is smaller than the base along either axis (a display narrower than the base's
   ratio scaled by height, one wider scaled by width, or insets that leave the anchors less than the
-  base) has a negative room there, where a box can collapse; fix round 1 refuses it at the gate as
-  before DA-2b-A: `display_map_unresolved` (`translation_unsupported`) at stage
-  `display_map_build`, with no recognition and no input. **The invariant** the gate keeps so: on an
-  uncropped frame whose anchor area holds the base, every box of positive size inside the base is
-  placed inside the scale frame, a positional box with its own size and a search hint with at
-  least its own (section 3; each zone's offset is nothing, half the room or all of it, none
+  base) has a negative room there, where a box placed corner by corner can collapse; fix round 1
+  refused it at the gate as before DA-2b-A: `display_map_unresolved` (`translation_unsupported`)
+  at stage `display_map_build`, with no recognition and no input. **The invariant** the gate kept
+  so: on an uncropped frame whose anchor area holds the base, every box of positive size inside the
+  base is placed inside the scale frame, a positional box with its own size and a search hint with
+  at least its own (section 3; each zone's offset is nothing, half the room or all of it, none
   negative), so no placement a frame through the gate meets is refused, and a region never fails
-  as `contained_task_recognition_failed` for its place. A passed frame is resampled once to its scale frame, `Wc` x `Hc`, by the same
+  as `contained_task_recognition_failed` for its place. Workflow #522 S1 (the coordinator's ruling
+  of 12-14, items 3 and 8): the gate passes a translation of an uncropped, upright frame whatever
+  its room, and the invariant becomes section 3's: every box of positive size inside the base lands
+  in the scale frame or is cut short by it, a search hint never smaller than itself (the envelope of
+  its two landings) and a positional box with its own size. Only a cropped frame and a turned frame
+  are refused as before. Going back: a Runtime before S1 refuses such a frame again, so take the
+  rule that makes it (an instance's rule by `factor`, or one whose anchor area is smaller than the
+  base) out of the instance before going back to it. A passed frame is resampled once to its scale frame, `Wc` x `Hc`, by the same
   primitive, and recognised there; its scene carries the frame's map, and every region recognition
   reads on it is placed by the map (section 4 for which region is which): the recognition pack is
   read by a copy of it whose regions are placed for that map and whose coordinate space is the
@@ -419,7 +467,9 @@ DA-3.
   and offline readings take their scenes from that one place (`ScaleFrame::scene`), so all are
   marked alike; the two that resample by themselves, the layout probe (section 14) and the
   conversion of a recording's end frames (section 12), are not; a scene that is not marked keeps
-  nothing for it. On a marked scene a template target's evaluation (a page's `required`, `any_of`,
+  nothing for it. Workflow #522 S2: under a rule given the layout probe takes its scene from that
+  place too, marked, and still compares once (section 14, it searches the exact score maps
+  itself). On a marked scene a template target's evaluation (a page's `required`, `any_of`,
   `optional` and `forbidden` targets, a check's members, a guard, an `expect_after` target, a
   relative OCR region's anchor) of a pack that compares by `ccoeff_normed` first compares as
   before; when a candidate of that search reaches its bar in gray (its threshold less the
@@ -589,7 +639,7 @@ X6), where the run's map (section 2) and the kernel's frame gate read them. A ma
 translation, which waited for DA-2b until DA-2b-A (section 8, "Translations") passes it while its
 anchor area is at least the base along both axes (insets that leave the anchors less than the base,
 for example a top inset under a scale by width on the screen with the anchors on the safe area,
-still wait); insets
+still waited until Workflow #522 S1, which passes them too); insets
 that leave the scale space and the anchor area as the base (for example a top inset under a scale
 by width on the safe area with the anchors on the screen) keep the identity.
 
@@ -661,7 +711,13 @@ with no interface revision, no new code and no record gaining a member.
   translation the capture side admits, an uncropped, upright frame whose anchor area holds the
   base (`DisplayMap::anchors_hold_the_base`), each point by "Points" below; a cropped frame and a
   translation whose anchor area is smaller than the base stay `translation_unsupported`, a turned
-  frame `orientation_mismatch`. No interface revision moves for it and no record gains a member. Until DA-NEAREST a pure scale whose double is not a whole number was
+  frame `orientation_mismatch`. No interface revision moves for it and no record gains a member.
+  Workflow #522 S1 (the coordinator's ruling of 12-14, item 3): the input side sends under every
+  translation of an uncropped, upright frame, its anchor area smaller than the base or not, as the
+  frame gate passes it; a cropped frame stays `translation_unsupported` and a turned frame
+  `orientation_mismatch`. A point drawn in no box keeps its own zone and lands in the scale frame
+  under section 3's invariant; a point drawn in a box larger than the scale frame may fall outside it
+  (`outside_frame`). Until DA-NEAREST a pure scale whose double is not a whole number was
   refused `input_scale_unsupported` at the run's first input, whatever its point, because a point
   on a box's edge could round outside the box's device box; DA-NEAREST moves such a point into its
   box instead ("Points"), and no input is refused with that token any more.
@@ -779,8 +835,14 @@ with no interface revision, no new code and no record gaining a member.
   base place: `display_map_unresolved` (`between_zones`) at stage `display_input_map`, before
   anything is drawn or recorded, and nothing is sent. A fixed slot's `click` and every declared
   click box are base boxes already. Under every map but a translation each box and point is itself.
-  Fix round 1 (the coordinator's rulings of 2026-12-03 and the review's item 2), along each axis on
-  its own:
+  Workflow #522 S1 (the coordinator's ruling of 12-14, item 5): along an axis whose room is
+  negative the stretches overlap (the middle's moved back by half the room, the end's by all of
+  it), so a found box may have a base box of its size in two zones; the first of start, middle and
+  end is taken, and either moves whole, with the zone of its centre, onto the box as found, so the
+  input drawn in it lands where the box was found. On 2400×1080 by the factor 1735 (room −98 down)
+  the box found at (600, 420, 20, 20) goes back to the middle's (549, 469, 20, 20), not the end's
+  (y 518). Such an axis has no room between stretches. Fix round 1 (the coordinator's rulings of
+  2026-12-03 and the review's item 2), along each axis on its own:
   1. A click's `offset` is added where the box was found, in the scale frame (an offset is a
      length, section 4), and only that box goes back to the base, for a `target`, a
      `target_center` and an `offset` click alike: the click lands at the position found plus the
@@ -837,7 +899,8 @@ with no interface revision, no new code and no record gaining a member.
   builds the map under that rule (`scale_by`, `scale_area`, `anchor_area`), with the insets the
   record's frame carried (`frame.producer.safe_insets`) when it measures on the safe area, so a
   translated run's inputs pair, each point moved with its box; a record without one builds the map
-  as before. Workflow #392 DA-2b-R: the conversion is `ledger-forensics`' public `input_as_sent`,
+  as before. Workflow #522 S1 (`ledger` revision 14): a record by `factor` names no `scale_area` and
+  builds the map with its `scale_num / scale_den` as the factor. Workflow #392 DA-2b-R: the conversion is `ledger-forensics`' public `input_as_sent`,
   what the product sent for an effect intent's input by its run's records (`AsAsked`,
   `Converted` with the input in the device's display coordinates, or `Refused`); the pairing
   compares the input sent with it, byte for byte as before, and an interface that draws where an
@@ -1188,6 +1251,26 @@ presses on such a display are section 11's.
   anything); `record_frame_size_mismatch`, a frame of another size than the recording already has
   (the display changed during the recording). Recording on a display that is not the base size
   stays refused: no recording is made of reduced frames.
+- **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). `recognize`,
+  `detect-page`, `current-page` and `is-visible` take a display rule for their saved frames, the
+  rule an instance writes by `factor` (section 2.3): `--factor-milli <n>` (MCP `factor_milli`,
+  1000 to 8000, the range of `instance.<id>.display_layout.scale.factor_milli`), `--anchor-area
+  screen|safe_area` (the screen without it) and, for the safe area, `--inset-left-px`,
+  `--inset-top-px`, `--inset-right-px` and `--inset-bottom-px` (the frame's own pixels, 0 without
+  them; a saved frame shows itself, so they are its display's insets). With it every frame of the
+  set is brought by the kernel's frame gate under that rule (`lab_scene_under`: the map built with
+  the rule and its one resample, the code a run of such an instance takes), whatever its size, and
+  read on its scale frame, every region placed by the map as a run's (section 8, "Translations");
+  `frame_coordinates` are the base form under a pure scale, the scale frame's form under a
+  translation (section 11, "On a translation") and absent under the identity; the answer carries
+  `display_rule {factor_milli, anchor_area, insets{left, top, right, bottom}}` after its other
+  members. A frame the gate refuses under the rule is `lab_scene_size_unsupported` with the gate's
+  word (a frame of the base's other orientation `orientation_mismatch`, insets that leave no width
+  or height `collapsed`). Refused `validation_failed` before the package is loaded: a factor
+  outside its range (`out_of_range`, with `range_min` and `range_max`), the anchor area or an inset
+  without a factor and an inset above 0 with the anchors on the screen (`conflicting`). A package
+  that declares no base is `package_invalid`. Without the options every reading and every answer is
+  as before, byte for byte, and such a frame is still refused.
 - **Still open.** Converting such a recording, or recording on a scaled display in base
   coordinates (its frames reduced as they arrive, its presses mapped by section 10), is not done:
   the study behind this slice proposes it as the larger form of its slice (c), and the recording's
@@ -1404,6 +1487,56 @@ as a translation, section 8, "Translations").
   The answer's first member, `pages_by_share`, orders the chosen pages by the share of their
   template marks found, the highest first, pages of one share in the package's order: the frame
   shows one page, and the caller reads the best.
+- **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). With
+  `factor_milli` (`--factor-milli`, 1000 to 8000), `anchor_area` (`screen`, the default, or
+  `safe_area`) and the safe area's four insets (`inset_left_px`, `inset_top_px`, `inset_right_px`,
+  `inset_bottom_px`, the frame's pixels, default 0), the rule an instance writes by `factor`
+  (section 2.3), the frame is brought by the kernel's frame gate under that rule
+  (`lab_scene_under`, the map and the one resample a run of such an instance takes), whatever its
+  size, and measured on that scale frame. Each axis has its room, the anchor area's length less
+  the base's, of either sign (`room` across, `room_down` down), and its places, the anchor area's
+  start plus 0, `⌊R / 2⌋` (towards negative infinity) and `R` (`places`, `places_down`). A found
+  mark whose `dy` (when known) lies within the tolerance of a place down is classed across as
+  above, by the places across; one whose `dy` lies at no place down is `other`. Too small: either
+  axis's room not 0 with its two nearest places at most twice the tolerance apart. Each mark also
+  answers `across` and `down`, `{place, off_by}`: the place its offset lies nearest (`start`,
+  `centre` or `end`, the earlier at a tie) and how far from it, signed (both null where that axis's
+  base place is unknown). The answer names `rule {factor_milli, anchor_area, insets{left, top,
+  right, bottom}}` after `base`; a frame the gate refuses under the rule is
+  `lab_scene_size_unsupported` with the gate's word. The anchor area or an inset without a factor
+  or a sweep, and an inset above 0 with the anchors on the screen, are `validation_failed`
+  (`conflicting`) before anything is read.
+- **The sweep** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). With `sweep`
+  the factor is not given but found. The range is `sweep_from_milli` to `sweep_to_milli`, by
+  default the lower of the frame's width and height over the base's, rounded down, to the higher,
+  rounded up, each held to 1000 to 8000. The coarse scan takes the range's start, then
+  `sweep_coarse_milli` (default 10) at a time, and its end where no step lands on it; the fine
+  scan takes, `sweep_fine_milli` (default 1, no longer than the coarse step) at a time, the
+  factors within a coarse step either side of the coarse scan's best that it has not scored. Each
+  candidate brings the frame by the frame gate under the rule of that factor (with the anchor area
+  and the insets given) once, and searches each mark it judges by once as a mark is searched above:
+  the same resample, the same comparison (the exact score maps with the pack's metric, mask and
+  factors), the same threshold and the same allowance as a run's recognition, and never the second
+  comparison on a resampled frame (section 8), which would widen the peak. The marks it judges by
+  are `sweep_marks` (comma-separated template marks of the pack), else the template marks the page
+  `page` requires; neither is `validation_failed`, as is a mark the pack does not hold as a
+  template this build searches, before the frame is read. A candidate's score is the lowest of its
+  marks' scores; it **qualifies** when each of them is found (its score reaches its threshold, under
+  the allowance) and found exactly once (`matches` 1). **Early stop:** the coarse scan, smallest
+  first, stops once its best score so far is at least 0.800 and two coarse steps in a row lie more
+  than 0.050 below it; a step that does not lie so far below starts the count again, since
+  neighbouring steps jitter. The constants are the Lab's (`LAYOUT_PROBE_SWEEP_HIGH_MILLI`,
+  `LAYOUT_PROBE_SWEEP_DROP_MILLI`, `LAYOUT_PROBE_SWEEP_DROP_STEPS`). **The best** is the highest
+  score; factors that bring the frame to the same scale frame score alike, so of a run of
+  neighbouring candidates of that score the middle one (the lower of two middles). **The time
+  limit** `sweep_limit_s` (1 to 600, default 60) holds for the whole sweep, read on the Lab's clock
+  before each candidate but the first: past it no further candidate is scored and the sweep is not
+  complete. The answer is the whole answer of a rule given at the best factor, with `sweep
+  {from_milli, to_milli, coarse_step_milli, fine_step_milli, limit_s, marks, curve[{factor_milli,
+  score, qualified}], best{factor_milli, score, qualified}, stopped_early, complete}` last: every
+  candidate scored, by factor; whether the coarse scan stopped early; `complete` false where the
+  time limit ended the sweep where it got. A best that does not qualify is answered as it is. With
+  `factor_milli` it is `validation_failed` (`conflicting`), as is a sweep option without `sweep`.
 - **What the answer holds.** Mark and page ids, rectangles, offsets, scores and thresholds,
   counts, the frame's size, the base's, the factor and the scale frame's size, the room, the
   tolerance, the places, the classes and the readings; no pixel, no text read from the frame and no
@@ -1413,11 +1546,17 @@ as a translation, section 8, "Translations").
   `pages[{page, marks[{id, rule, region, template{width, height}, base{x{at, by}, y{at, by}},
   best, score, threshold, matches, repeated, dx, dy, class}], not_probed[{id, rule, kind,
   region}], summary}]` and `overall`; a summary is `{probed, found, counts{as_mapped, start,
-  centre, end, other, missing, unknown}, dx_values[{dx, count}], reading}`.
+  centre, end, other, missing, unknown}, dx_values[{dx, count}], reading}`. Workflow #522 S2:
+  under a rule given (or swept) also `rule` after `base`, `room_down` after `room`,
+  `places_down` after `places`, each mark's `across` and `down` after `class`, and with a sweep
+  `sweep` last; without one none of them, so the answer is as before, byte for byte.
 - **What is not changed.** The kernel's frame gate (section 8), the host's input and the adapter's
   admission (section 10) and every run: a run on a frame wider than the base's ratio is refused at
   its first frame exactly as before (DA-2b-A: without a declaration that maps it as a translation,
   section 8). The recognition pack scores as before: fix round 1 made its
   `scored_mask` and `searched_factors` public and wrote the order of a template's threshold once
   (`RecognitionPack::template_threshold`), which its own evaluations, the kernel's selection check
-  and the probe call. No interface revision moves and no configuration key is added.
+  and the probe call. No interface revision moves and no configuration key is added. Workflow #522
+  S2 the same: the rule given and the sweep are the Lab's, offline; they write no record, no fact
+  and no declaration, and no code is added (the refusals are `validation_failed` and
+  `lab_scene_size_unsupported`, an unfinished sweep the answer's `complete`).

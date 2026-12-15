@@ -66,6 +66,22 @@
 // build declares [12, 24]. The first test, renamed for the range it asserts, reads it and the rows
 // that state it (revision 12 its floor, revision 24 the range); the other two ask the same edges on
 // [12, 24] (I [12, 24] in the refused row).
+// FGBG-1 (the `runtime-client` row of revision 25) raises `max` to 25 and the floor to 18: the
+// Runtime answers `emulator_host` on the console's connections too, which a reader below 18
+// refuses, so this build declares [18, 25]. The first test, renamed for the range it asserts, reads
+// it and the row that states both (revision 25: the floor and the range); the second, renamed,
+// asks the update from the build before this one ([12, 24]) and the way back to it, which pass;
+// the third asks the same refused edge on [18, 25] (I [18, 25] in the refused row).
+// LIFECYCLE-PHASE (the `runtime-client` row of revision 26) raises `max` to 26 and keeps the
+// floor: this build declares [18, 26]. The first test, renamed for the range it asserts, reads it
+// and the rows that state it (revision 25 its floor, revision 26 the range); the second asks the
+// update from the build before this one, now FGBG-1's [18, 25], and the way back to it; the third
+// asks the same refused edge on [18, 26] (I [18, 26] in the refused row).
+// FACT-PREFIX (the `runtime-client` row of revision 27) raises `max` to 27 and keeps the floor:
+// this build declares [18, 27]. The first test, renamed for the range it asserts, reads it and the
+// rows that state it (revision 25 its floor, revision 27 the range); the second asks the update
+// from the build before this one, now LIFECYCLE-PHASE's [18, 26], and the way back to it; the third
+// asks the same refused edge on [18, 27] (I [18, 27] in the refused row).
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -136,22 +152,23 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_12_to_24_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[12, 24]));
+fn pg2e_the_build_declares_runtime_client_18_to_27_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 27]));
     assert!(
-        client_row(12).contains("`min` is 12"),
-        "the row of revision 12 states the floor"
+        client_row(25).contains("`min` is 18"),
+        "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(24).contains("declares [12, 24]"),
-        "the row of revision 24 states the range"
+        client_row(27).contains("declares [18, 27]"),
+        "the row of revision 27 states the range"
     );
 }
 
 #[test]
-fn pg2e_the_update_from_0_12_74_and_the_way_back_to_0_12_74_and_0_12_73_pass() {
-    // 0.12.73 and 0.12.74, for the interfaces these edges read.
-    let previous = with_client([3, 12]);
+fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
+    // The build before FACT-PREFIX (LIFECYCLE-PHASE's [18, 26]), for the interfaces these edges
+    // read.
+    let previous = with_client([18, 26]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -192,7 +209,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [12, 24]},
+                {"party": "I", "source": "declaration", "range": [18, 27]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

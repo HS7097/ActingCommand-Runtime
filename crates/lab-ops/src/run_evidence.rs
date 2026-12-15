@@ -22,6 +22,13 @@
 //! - `frames` are the material refs (`{ref}`, for `ac_material`) of the frame the step decided
 //!   on and of every frame captured while it ran.
 //!
+//! Ledger revision 14 (Workflow #501 L-1): a step an external runner performed carries, after
+//! `page` and in each of the three row forms below, `external` `{runner, device_access}` as its
+//! start recorded it and, when its information probe was on, `probe`, the probe summary its
+//! effect recorded, or, for the step the run ended in whose program did not exit on its own (so
+//! it has no effect), the one the run's failed or cancelled terminal recorded; a native step's
+//! rows keep their bytes.
+//!
 //! `final` is the terminal's page and the material ref of the run's last frame. `overlay` is the
 //! material ref of the run's task diagnostic stream, the JSON with every evaluated target's box
 //! and score per frame; `ac_material` reads it, and exports it whole when it is large.
@@ -47,9 +54,9 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, Outcome, RawSource};
 use actingcommand_contract::{
     ArtifactKind, ArtifactProducer, ArtifactRedactionState, EventPayload, EventQuery, EventType,
-    FrameId, InputAction, InputSamplingEvidence, ProjectedArtifactReference, ProjectedEvent,
-    ProjectionPayload, ProjectionProfile, RecognizedTarget, RequestId, RunId, TaskPayload,
-    TaskSemanticFact,
+    ExternalProbeSummary, ExternalRunnerTag, FrameId, InputAction, InputSamplingEvidence,
+    ProjectedArtifactReference, ProjectedEvent, ProjectionPayload, ProjectionProfile,
+    RecognizedTarget, RequestId, RunId, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ContainedRunState, RunKey, RunStatusMode, RuntimeClient, RuntimeClientError,
@@ -74,9 +81,12 @@ const CLI_READ_BUDGET: Duration = Duration::from_secs(60);
 /// Each is bounded far below the Runtime's response limit by its contract (pages and targets
 /// are counted lists, an outcome envelope is at most 32 KiB, an `artifact.verified` record
 /// carries one artifact), so every page of them is answerable.
-const EVIDENCE_EVENT_TYPES: [EventType; 8] = [
+/// Ledger revision 14 (Workflow #501 L-1): and a step's effect, whose external program's result
+/// holds the step's probe summary (a native step's effect carries none and changes no row).
+const EVIDENCE_EVENT_TYPES: [EventType; 9] = [
     EventType::TaskStepStarted,
     EventType::TaskEffectIntent,
+    EventType::TaskEffectCompleted,
     EventType::TaskStepFinished,
     EventType::TaskRecognitionCompleted,
     EventType::TaskCompleted,
@@ -332,14 +342,25 @@ pub struct StepEvidence {
     pub finished_unix_ms: Option<u64>,
     /// The run's terminal failure, on the step that was running when the run ended.
     pub failure: Option<CodeStr>,
+    /// Ledger revision 14 (Workflow #501 L-1, LD3): the tag its start carries when an external
+    /// runner performed it; `None` for a native step.
+    pub external: Option<ExternalRunnerTag>,
+    /// Ledger revision 14 (Workflow #501 L-1, the coordinator's addition of 12-14): what its
+    /// information probe kept, as its effect's program result recorded it, or the run's failed
+    /// or cancelled terminal's for the step the run ended in; `None` for a native step and an
+    /// external step whose probe was off.
+    pub probe: Option<ExternalProbeSummary>,
 }
 
 impl StepEvidence {
-    /// `{step_index, page, targets, action?, frames}` (command table §4.7).
+    /// `{step_index, page, external?, probe?, targets, action?, frames}` (command table §4.7;
+    /// `external` and `probe` since ledger revision 14, Workflow #501 L-1, only on an external
+    /// step, `probe` only when its probe was on).
     pub fn full_row(&self) -> Value {
         let mut row = Map::new();
         row.insert("step_index".to_owned(), json!(self.step_index));
         row.insert("page".to_owned(), json!(self.page));
+        self.insert_external(&mut row);
         row.insert("targets".to_owned(), Value::Array(self.targets.clone()));
         if let Some(action) = &self.action {
             row.insert("action".to_owned(), action.clone());
@@ -357,6 +378,7 @@ impl StepEvidence {
         let mut row = Map::new();
         row.insert("step_index".to_owned(), json!(self.step_index));
         row.insert("page".to_owned(), json!(self.page));
+        self.insert_external(&mut row);
         let mut omitted = vec!["frames"];
         if omit == Omit::FramesAndTargets {
             omitted.push("targets");
@@ -379,16 +401,17 @@ impl StepEvidence {
         Value::Object(row)
     }
 
-    /// `{step_index, page, kind?, started_unix_ms, duration_ms?, frames_total, frame_sequence?,
-    /// finished?, failure_code?}` (#411 A42): its first input's kind; when it started and how
-    /// long it took to finish; how many frames it has and the ledger sequence of the frame it
-    /// decided on (its `artifact.verified`; the step's whole answer names its material ref);
-    /// `finished: false` when it never finished, and then the run's terminal failure code when
-    /// the run ended in it.
+    /// `{step_index, page, external?, probe?, kind?, started_unix_ms, duration_ms?, frames_total,
+    /// frame_sequence?, finished?, failure_code?}` (#411 A42): its first input's kind; when it
+    /// started and how long it took to finish; how many frames it has and the ledger sequence of
+    /// the frame it decided on (its `artifact.verified`; the step's whole answer names its material
+    /// ref); `finished: false` when it never finished, and then the run's terminal failure code
+    /// when the run ended in it. `external` and `probe` as in [`Self::full_row`].
     pub fn summary_row(&self) -> Value {
         let mut row = Map::new();
         row.insert("step_index".to_owned(), json!(self.step_index));
         row.insert("page".to_owned(), json!(self.page));
+        self.insert_external(&mut row);
         if let Some(kind) = self.action.as_ref().and_then(|action| action.get("kind")) {
             row.insert("kind".to_owned(), kind.clone());
         }
@@ -420,6 +443,18 @@ impl StepEvidence {
                 .map(|(_, reference)| json!({"ref": reference}))
                 .collect(),
         )
+    }
+
+    /// Ledger revision 14 (Workflow #501 L-1): `external` `{runner, device_access}` and then
+    /// `probe`, its probe summary as recorded, after `page` on each of the three rows of an
+    /// external step; a native step's rows keep their bytes.
+    fn insert_external(&self, row: &mut Map<String, Value>) {
+        if let Some(tag) = &self.external {
+            row.insert("external".to_owned(), json!(tag));
+        }
+        if let Some(probe) = &self.probe {
+            row.insert("probe".to_owned(), json!(probe));
+        }
     }
 }
 
@@ -494,6 +529,10 @@ struct Step {
     finished_unix_ms: Option<u64>,
     /// The sequence of its first input, the frame that input was computed on, and the input.
     effect: Option<(u64, Option<FrameId>, Value)>,
+    /// Ledger revision 14 (Workflow #501 L-1): its external runner's tag, from its start.
+    external: Option<ExternalRunnerTag>,
+    /// Ledger revision 14 (Workflow #501 L-1): its probe summary, from its effect.
+    probe: Option<ExternalProbeSummary>,
 }
 
 /// One recognition fact: its sequence, its frame and its targets as the step rows show them.
@@ -514,6 +553,10 @@ struct Assembly {
     frames: Vec<(u64, Option<FrameId>, String)>,
     final_page: Option<String>,
     failure: Option<CodeStr>,
+    /// Ledger revision 14 (Workflow #501 L-1): the probe summary the run's failed or cancelled
+    /// terminal recorded for the external step the run ended in, whose program did not exit on
+    /// its own.
+    ended_probe: Option<ExternalProbeSummary>,
     overlay: Option<String>,
     unencodable: Option<serde_json::Error>,
 }
@@ -549,6 +592,7 @@ impl Assembly {
             TaskSemanticFact::StepStarted {
                 step_index,
                 from_page,
+                external,
                 ..
             } => self.steps.push(Step {
                 step_index: *step_index,
@@ -558,7 +602,26 @@ impl Assembly {
                 finished: None,
                 finished_unix_ms: None,
                 effect: None,
+                external: external.clone(),
+                probe: None,
             }),
+            // Ledger revision 14 (Workflow #501 L-1): an external step's effect holds what its
+            // probe kept; a native step's effect holds nothing the rows show.
+            TaskSemanticFact::EffectCompleted {
+                step_index,
+                external_result: Some(result),
+                ..
+            } => {
+                if let Some(probe) = result.probe
+                    && let Some(step) = self
+                        .steps
+                        .iter_mut()
+                        .rev()
+                        .find(|step| step.step_index == *step_index && step.finished.is_none())
+                {
+                    step.probe = Some(probe);
+                }
+            }
             TaskSemanticFact::EffectIntent {
                 step_index, action, ..
             } => {
@@ -603,10 +666,12 @@ impl Assembly {
             TaskSemanticFact::TerminalCommitted {
                 final_page: page,
                 outcome,
+                external_result,
                 ..
             } => {
                 self.final_page = page.clone();
                 self.failure = outcome.as_ref().map(|outcome| outcome.code().clone());
+                self.ended_probe = external_result.as_ref().and_then(|result| result.probe);
             }
             _ => {}
         }
@@ -630,9 +695,14 @@ impl Assembly {
                         .map_or(u64::MAX, |next| next.started.saturating_sub(1))
                 });
                 let mut evidence = step_evidence(step, end, &self.recognitions, &self.frames);
-                // The run ended in the step it never finished: its terminal failure is there.
+                // The run ended in the step it never finished: its terminal failure is there, and
+                // (ledger revision 14, Workflow #501 L-1) when an external runner performed it
+                // and its effect recorded no probe summary, the one its terminal recorded.
                 if Some(position) == last && step.finished.is_none() {
                     evidence.failure.clone_from(&self.failure);
+                    if evidence.external.is_some() && evidence.probe.is_none() {
+                        evidence.probe = self.ended_probe;
+                    }
                 }
                 evidence
             })
@@ -650,6 +720,17 @@ impl Assembly {
             overlay: self.overlay.map(|reference| json!({"ref": reference})),
         })
     }
+}
+
+/// Workflow #501 L-1 (tests only): what `events`, oldest first, fold into, as [`read`] folds a
+/// run's pages as they arrive.
+#[cfg(test)]
+pub(crate) fn assemble(events: &[ProjectedEvent]) -> Result<Assembled, Failure> {
+    let mut assembly = Assembly::default();
+    for event in events {
+        assembly.push(event);
+    }
+    assembly.finish()
 }
 
 /// Whether `artifact` of the record `event` is the run's task diagnostic stream: sealed by the
@@ -729,6 +810,8 @@ fn step_evidence(
         started_unix_ms: step.started_unix_ms,
         finished_unix_ms: step.finished_unix_ms,
         failure: None,
+        external: step.external.clone(),
+        probe: step.probe,
     }
 }
 

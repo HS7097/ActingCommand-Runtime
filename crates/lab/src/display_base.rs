@@ -23,15 +23,21 @@
 //!   item and a frame added to such a recording. The train's fix round 1: on the paths that press,
 //!   the first frame of a recording is judged before it is stored as if the recording already had
 //!   its size ([`admit_pressed_first_frame`]), a header with a base size or not.
+//! - **A rule given** (Workflow #522 S2, `contracts/display-adapter.md` sections 12 and 14). An
+//!   offline reading given a display rule ([`OfflineDisplayRule`]: a factor, the anchor area and
+//!   the safe area's insets, the rule an instance writes by `factor`) brings any scene by the
+//!   kernel's frame gate under that rule ([`scene_under_rule`], `lab_scene_under`: the gate's map
+//!   and its one resample, a run's), so a saved frame that is neither the base's size nor a pure
+//!   scale of it is read as a run of an instance of that rule reads it. Without a rule nothing
+//!   changes.
 
 use crate::FrameCoordinates;
 use crate::codes::LabCode;
 use crate::recording::model::{LabRecording, RecordSize};
 use actingcommand_contract::outcome::{Detail, Outcome, VocabularyToken};
 use actingcommand_contract::{
-    CaptureExtent, DisplayLayoutCorrection, DisplayLayoutScale, DisplayMapKind, LabError,
+    CaptureExtent, CaptureInsets, DisplayArea, DisplayMapKind, DisplayScaleBy, LabError,
     LabErrorClass, LabResult, STANDARD_PACK_BASE_SIZE, StandardPackDisplayLayout,
-    StandardPackDisplayLayoutVersion,
 };
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_display_adapter::{
@@ -39,12 +45,111 @@ use actingcommand_display_adapter::{
     DisplayProblem,
 };
 use actingcommand_execution_kernel::{
-    ContainedTaskError, lab_display_map_under, lab_scene_on_base,
+    ContainedTaskError, LabBaseScene, lab_display_map_under, lab_scene_on_base, lab_scene_under,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::RecognitionEvaluator;
 use actingcommand_runtime_config::InstanceDisplayRule;
+use serde::Serialize;
 use serde_json::json;
+
+/// Workflow #522 S2 (`contracts/display-adapter.md` sections 12 and 14): a display layout rule the
+/// caller gives an offline reading of a saved frame, the rule an instance writes by `factor`
+/// (`instance.<id>.display_layout.scale.by` `factor`, section 2.3): the factor in thousandths
+/// (1000 to 8000, the instance key's range), the area the nine anchors lie on and, for the safe
+/// area, its insets in the saved frame's pixels. A saved frame records no producer geometry, so it
+/// shows itself: its display is its own size and has no rotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OfflineDisplayRule {
+    pub factor_milli: u32,
+    pub anchor_area: DisplayArea,
+    /// The safe area's insets, device pixels; read only with the anchors on the safe area.
+    pub insets: CaptureInsets,
+}
+
+impl OfflineDisplayRule {
+    /// The declaration the frame gate maps under: the instance's own rule by `factor`, built as a
+    /// run of such an instance builds it (`InstanceDisplayRule::layout`), so the factor reaches the
+    /// map as it does in a run.
+    pub fn layout(&self) -> StandardPackDisplayLayout {
+        InstanceDisplayRule {
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: self.anchor_area,
+            factor_milli: Some(self.factor_milli),
+        }
+        .layout("")
+    }
+
+    /// The insets the gate gives the frame: the safe area's under anchors on the safe area; none on
+    /// the screen, whose map reads none.
+    pub fn safe_insets(&self) -> Option<CaptureInsets> {
+        (self.anchor_area == DisplayArea::SafeArea).then_some(self.insets)
+    }
+}
+
+/// Workflow #522 S2: `scene` brought to the scale frame of its package's base `base` by the
+/// kernel's frame gate under `rule` (`lab_scene_under`: the gate's map built with the rule and its
+/// one resample, the code a run's frame takes), with the `frame_coordinates` of an answer about it:
+/// none under the identity (a scene of the base's size by 1000 on the screen), the base form under a
+/// pure scale, the scale frame's form under a translation (`FrameCoordinates::projected`). A scene
+/// the gate refuses is `lab_scene_size_unsupported` with the gate's word.
+pub fn scene_under_rule(
+    base: (u32, u32),
+    scene: &Scene,
+    rule: &OfflineDisplayRule,
+) -> LabResult<(LabBaseScene, Option<FrameCoordinates>)> {
+    let given = (scene.width(), scene.height());
+    let layout = rule.layout();
+    let mapped = lab_scene_under(base, scene, Some(&layout), rule.safe_insets())
+        .map_err(|refusal| scene_refused_under(&refusal, given, base, rule))?
+        .ok_or_else(|| {
+            LabError::device(format!(
+                "the frame gate answered no map for the {}x{} scene under the factor {}",
+                given.0, given.1, rule.factor_milli
+            ))
+        })?;
+    let coordinates = match mapped.map.kind() {
+        DisplayMapKind::Identity => None,
+        DisplayMapKind::Scale | DisplayMapKind::Translate => {
+            let frame = mapped.map.scale_frame_extent();
+            Some(FrameCoordinates::projected(
+                base,
+                (frame.width(), frame.height()),
+                given,
+            ))
+        }
+    };
+    Ok((mapped, coordinates))
+}
+
+/// Workflow #522 S2: [`frames_in_base`] under `rule`, when one is given: every frame of the set
+/// brought by [`scene_under_rule`], the `frame_coordinates` of the current frame. Without a rule it
+/// is [`frames_in_base`] itself, byte for byte. A rule for a package that declares no base is
+/// refused `package_invalid` before any frame is read.
+pub fn frames_in_base_under(
+    base: Option<(u32, u32)>,
+    frames: Vec<Scene>,
+    rule: Option<&OfflineDisplayRule>,
+) -> LabResult<(Vec<Scene>, Option<FrameCoordinates>)> {
+    let Some(rule) = rule else {
+        return frames_in_base(base, frames);
+    };
+    let Some(base) = base else {
+        return Err(LabError::package_invalid(
+            "the package declares no coordinate_space, the base a display rule (--factor-milli) \
+             brings a saved frame to; nothing was evaluated",
+        ));
+    };
+    let mut coordinates = None;
+    let mut reduced = Vec::with_capacity(frames.len());
+    for scene in frames {
+        let (mapped, stated) = scene_under_rule(base, &scene, rule)?;
+        coordinates = stated;
+        reduced.push(mapped.scene);
+    }
+    Ok((reduced, coordinates))
+}
 
 /// The base (width, height) `evaluator`'s package declares, its `coordinate_space`, which a scene
 /// is brought to; `None` when it declares none, and then every scene is evaluated as it is.
@@ -109,16 +214,8 @@ pub fn client_frame_under_rule(
     frame: (u32, u32),
     rule: &InstanceDisplayRule,
 ) -> Result<(), Outcome> {
-    let layout = StandardPackDisplayLayout {
-        schema_version: StandardPackDisplayLayoutVersion::V1,
-        game: String::new(),
-        scale: DisplayLayoutScale {
-            by: rule.scale_by,
-            area: rule.scale_area,
-        },
-        anchor_area: rule.anchor_area,
-        correction: DisplayLayoutCorrection { radius_px: 0 },
-    };
+    // Workflow #522 S1: a rule by `factor` carries its factor (`InstanceDisplayRule::layout`).
+    let layout = rule.layout("");
     let map = lab_display_map_under(base, frame, Some(&layout), None)
         .map_err(|refusal| refusal.outcome())?;
     if map.kind() != DisplayMapKind::Translate {
@@ -171,6 +268,54 @@ pub fn scene_png(scene: &Scene) -> LabResult<Vec<u8>> {
 /// and the base's. A refusal that carries no such word (a frame the gate could not read at all) is
 /// no size of a scene: it is relayed as the device error it is, with its code in the text.
 fn scene_refused(refusal: &ContainedTaskError, given: (u32, u32), base: (u32, u32)) -> LabError {
+    refused_with_word(
+        refusal,
+        given,
+        base,
+        format!(
+            "the scene is {}x{} and its package's coordinate_space {}x{}: a scene of that size, \
+             or one the Lab's live observation would bring to it (its ratio, not smaller, its \
+             orientation), is evaluated; nothing was evaluated",
+            given.0, given.1, base.0, base.1
+        ),
+    )
+}
+
+/// Workflow #522 S2: `lab_scene_size_unsupported` of a scene of `given` size that the kernel's
+/// frame gate refused under the display rule `rule` for the base `base`, with the gate's word, as
+/// [`scene_refused`] refuses one without a rule.
+pub(crate) fn scene_refused_under(
+    refusal: &ContainedTaskError,
+    given: (u32, u32),
+    base: (u32, u32),
+    rule: &OfflineDisplayRule,
+) -> LabError {
+    let anchors = match rule.anchor_area {
+        DisplayArea::Screen => "the screen",
+        DisplayArea::SafeArea => "the safe area",
+    };
+    refused_with_word(
+        refusal,
+        given,
+        base,
+        format!(
+            "the scene is {}x{} and its package's coordinate_space {}x{}: the frame gate does not \
+             take it under the factor {} with its anchors on {anchors}; nothing was evaluated",
+            given.0, given.1, base.0, base.1, rule.factor_milli
+        ),
+    )
+}
+
+/// The refusal of a scene the frame gate refused (`refusal`): `lab_scene_size_unsupported` with
+/// `message` and the gate's own word, the `display_problem` its refusal carries; a refusal that
+/// carries no such word (a frame the gate could not read at all) is relayed as the device error it
+/// is, with its code in the text.
+fn refused_with_word(
+    refusal: &ContainedTaskError,
+    given: (u32, u32),
+    base: (u32, u32),
+    message: String,
+) -> LabError {
     let carried = refusal.outcome();
     let problem = carried
         .value(DisplayProblem::VOCABULARY)
@@ -192,17 +337,7 @@ fn scene_refused(refusal: &ContainedTaskError, given: (u32, u32), base: (u32, u3
             refusal.code()
         ));
     };
-    scene_size_unsupported(
-        problem,
-        given,
-        base,
-        format!(
-            "the scene is {}x{} and its package's coordinate_space {}x{}: a scene of that size, \
-             or one the Lab's live observation would bring to it (its ratio, not smaller, its \
-             orientation), is evaluated; nothing was evaluated",
-            given.0, given.1, base.0, base.1
-        ),
-    )
+    scene_size_unsupported(problem, given, base, message)
 }
 
 /// `lab_scene_size_unsupported` of a scene of `given` size (width, height) for its package's base

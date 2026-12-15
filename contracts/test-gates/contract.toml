@@ -1151,3 +1151,104 @@ tests = [
     "actingcommand-runtime-config::lib::install::tests::hold_wait_t5_the_drain_key_allows_exactly_the_drains_the_runtime_takes",
 ]
 incident = ["HOLD-WAIT"]
+
+# Workflow #501 L-1 (ledger revision 14; the coordinator's rulings of 12-14 on external execution, LD1 to LD6 and H5; contracts/component-interfaces.md, the ledger row of revision 14): the optional members of an external step, shapes only, no writer, with the probe summary the coordinator added the same day (external_result.probe). A native step's start and effect, a frame request and an application intent as a revision-13 writer writes them are spelled as revision 13 spelled them and read back to the same bytes (t1); a step's tag (lent and proxy), a whole program result (output and proxy counts), a bare one, one with a probe that kept everything and its events' attachment and one with a probe that dropped some and no attachment, and a frame request's and an application intent's source step each round-trip as the row spells them, to the same bytes (t2); a device_access, hash_check or probe level word outside its vocabulary, or an unknown member of the tag, the handshake or the probe, does not decode (t3); a runner not of the configuration's form (empty, uppercase, a hyphen, a space, a dot, non-ASCII, 33 bytes), a handshake text empty, past its bound (65, 65 and 129 bytes) or not printable ASCII, and a probe complete with drops, incomplete without drops or with more dropped than received are refused invalid_task_semantic_payload, the tag at external and the result at external_result, while 32-byte runners, 64-, 64- and 128-byte texts, a probe at off and one that dropped all it received are taken (t4); a source step on a recognition request, an input's completion or a step's observation record is refused invalid_sanitized_payload at source_step_action_id (t5); the public projection keeps a step's tag, and an effect's projection with a program result and its probe is byte for byte the one without (t6). The run fold: a native run has no tags and its brief status encodes without the member; one external step gives its tag and the status round-trips with it; different tags are listed sorted by runner, then by access; a tag repeated on two steps counts once, and in all 120 orders of five facts, each fed twice, the fold is one fold. The run status over the scripted ledger: both reads list the tags; the full read follows each external step by its action id to its effect and carries its probe summary (none for a step whose probe was off), the brief read none, and a native run's full status has neither member. Adapted: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once (ledger [3, 14]); runtime-host's gate_503_factr test k (host.toml).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t1_a_revision_13_record_reads_back_to_the_same_bytes",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t2_each_new_member_round_trips_as_the_row_spells_it",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t3_a_word_or_member_outside_the_shapes_does_not_decode",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t4_a_malformed_runner_handshake_text_or_probe_summary_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t5_a_source_step_on_any_other_record_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t6_the_public_projection_keeps_the_tag_and_carries_no_result",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_a_native_run_has_no_tags_and_its_status_encodes_without_them",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_one_external_step_gives_its_tag",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_two_different_tags_are_listed_sorted",
+    "actingcommand-contract::lib::run_summary::gate_501_l1::l1_fold_a_repeated_tag_counts_once_in_every_order",
+    "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_each_external_steps_probe_and_the_brief_none",
+]
+incident = ["#501 L-1"]
+
+# Workflow #501 L-1, the independent review's addition (ledger revision 14, no further revision; contracts/component-interfaces.md, the ledger row of revision 14): a step whose program did not exit on its own has no effect, so the run's failed or cancelled terminal, its failure record, carries the same optional external_result, its exit_code and handshake each only when there was one; shapes only, no writer. A failed and a cancelled terminal without it hold exactly their revision-13 members and read back to the same bytes; with a result of a program stopped after its handshake (output and probe), of one that exited before its handshake (exit code, no handshake) and of one that never started (neither), each round-trips as the row spells it, to the same bytes (t7); on a successful terminal the writer refuses it invalid_task_terminal at external_result and the reader refuses the record; an effect's result without an exit code or without a handshake passes the terminal's form and is refused by the effect's, invalid_task_semantic_payload at external_result, by the writer and the reader; on a step's finish or a terminal's intent it does not decode (t8); a failed or cancelled terminal's public projection with a result and its probe is byte for byte the one without (t9). The run status over the scripted ledger: the full read carries, after an earlier external step's probe summary, the one the failed terminal recorded for the external step the run ended in, which has no effect, and the brief read none; a run that ended in a native step gives the terminal's summary to no step.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t7_a_terminal_without_the_result_keeps_its_bytes_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t8_the_result_on_a_successful_terminal_an_unexited_effect_or_another_record_is_refused",
+    "actingcommand-contract::lib::event::tests::gate_501_l1::l1_t9_a_terminals_public_projection_carries_no_result",
+    "actingcommand-runtime-client::lib::tests::gate_c2::l1_the_full_status_carries_the_probe_of_the_external_step_the_run_ended_in",
+]
+incident = ["#501 L-1"]
+
+# Workflow #501 P1 (contracts/external-proxy.md; interface external-proxy [1, 1]; codes external_proxy_protocol_invalid and external_proxy_request_unsupported registered, no call site): the line protocol's pure codec, through the bytes a writer writes and the reader reads, no clock, no process, no device. t1: both greetings and every request kind (the three application actions among them) with every answer it can get round-trip; a greeting, a tap and a frame answer are pinned byte for byte. t2: the lent form: no device in its greeting; before ready a request or an event is handshake_expected; after it events and images are taken, each numbered on its own, and a request, a capture, ready again or an unknown kind is lent_frame. t3: the proxy form: requests numbered 1, 2, 3 (a gap, a repeat or 0 sequence_mismatch); a kind outside the closed set kind_unknown; a member outside a kind's own header_shape; values out of bounds value_invalid written and read, at their bounds taken; a body on a request body_unexpected. t4: framing: an empty stream a closed output; a log line magic_mismatch at its first differing byte; truncated wherever the stream ends; a header of 16 384 bytes read, one more header_too_long, a body over 64 MiB body_too_long, both from the prefix; frames read one by one; header_unreadable and header_shape. t5: protocol_mismatch on both sides, nonce_mismatch, labels of 0 or 65 bytes or not printable ASCII value_invalid, 64 taken. t6: a frame answer's body is width by height by 3 or 4, another size body_size_mismatch written and read, a zero side or id value_invalid, a frame only for a capture, bodies elsewhere body_unexpected, another seq sequence_mismatch. t7: one case and one word for each of the 15 refusals. t8: the probe messages (the coordinator's addition): an event and an image (rgb8, rgba8, PNG, naming an event) round-trip between requests; events and images numbered on their own; a topic outside a-z 0-9 _ or over 32 bytes value_invalid; a format outside rgb8, rgba8, png header_shape; an event body over 256 KiB and an image body over 32 MiB body_too_long; a raw image of another size or a PNG naming another size body_size_mismatch, bytes that are no PNG or an event not yet sent value_invalid; the probe level only says what the run keeps. Adapted: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once and the_exact_sha_build_validates_every_declared_interface (external-proxy [1, 1] declared and validated by the exact-SHA build).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t1_every_request_and_answer_round_trips",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t2_lent_takes_the_handshake_then_only_probe_messages",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t3_proxy_serves_requests_of_the_closed_set_in_sequence",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t4_framing_refuses_a_wrong_magic_overlong_parts_and_truncated_input",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t5_the_handshake_checks_protocol_nonce_and_labels_on_both_sides",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t6_a_frame_answer_carries_width_by_height_by_pixel_bytes",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t7_every_refusal_has_its_own_case_and_its_own_word",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::p1_t8_probe_messages_round_trip_numbered_and_bounded",
+]
+incident = ["#501 P1"]
+
+# Workflow #501 S4 fix round 1 (contracts/external-proxy.md, "Handshake", "Probe messages"; external-proxy 1, unreleased): a lent handshake's third step, the Runtime's begin, is made only after the program's ready and once, {"kind":"begin"} and no body, which a program reads back; another kind, member or a body is refused on reading, and a begin a program sends is handshake_expected or lent_frame (1). An event whose frame is whole and within the frame's bound, its header an event's and next in sequence, but whose body is over an event's bound is an oversized event, no refusal, and the next event follows it; out of sequence or of a bad topic it is still refused, and a frame over the frame's bound is still body_too_long (2). The process's one start lock: a start on another thread waits while it is held and takes it once it is free (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::s4_codec_a_lent_handshake_ends_with_the_runtimes_begin",
+    "actingcommand-contract::lib::external_proxy::gate_501_p1::s4_codec_an_event_over_its_bound_within_the_frame_is_no_refusal",
+    "actingcommand-contract::lib::process_start::tests::s4_a_start_on_another_thread_waits_for_the_one_start_lock",
+]
+incident = ["#501 S4"]
+
+# Workflow #522 S1 (ledger revision 14; the coordinator's ruling of 12-14, item 6): a geometry record's display_map by factor names the word factor, its factor as scale_num / scale_den (347/200, 1383x622) and no scale_area, and reads back byte for byte, its anchors on the screen or, insets declared, on the safe area; one by factor with a scale area, one by height or width without one, one on the safe area without its insets' source and an unreduced factor are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::tests::sh2::s1_a_display_map_by_a_factor_names_no_scale_area",
+]
+incident = ["#522 S1"]
+
+# An OCR region between two templates (ledger revision 15; contracts/ocr-fields.md, "A region between two templates"; contracts/component-interfaces.md, the ledger row of revision 15): a region's evidence with the optional member between (both anchors, each with its match and its inset, the side the top follows, its offset and the least width) reads and is written back byte for byte, a member more or a third side refused (1); the word region_too_narrow of unresolved reads and is written, anchor_not_matched with it (2); a record of revision 14, a fixed region and one beside one anchor, reads and is written byte for byte with no between (3); the page projection counts an OCR target that shares either anchor of a personal region between two templates as personal, and one of neither anchor public (4). The reader of an official OCR region takes each shape recognition writes for such a region (read, either anchor missing, too narrow, overflowing, out of the frame) (5) and refuses each evidence that disagrees with itself: a single anchor or an offset beside between, a region left of the left anchor or past the right one, a size other than the evidence's, a reason that does not fit the region or the anchors, one anchor on both sides, no least width, a negative inset, an anchor passed below its bar or out of the frame (6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_evidence_round_trips_and_names_both_anchors",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_the_word_region_too_narrow_reads_and_writes",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_a_record_without_it_keeps_its_bytes",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_a_personal_target_makes_the_targets_of_either_anchor_personal",
+    "actingcommand-runtime-client::lib::client::gate_ocr_between::between_each_shape_recognition_writes_is_taken",
+    "actingcommand-runtime-client::lib::client::gate_ocr_between::between_evidence_that_disagrees_with_itself_is_refused",
+]
+incident = []
+
+# LIFECYCLE-PHASE (the coordinator's rulings of 12-15; runtime-client 26; contracts/global-ledger-query.md, the paragraph of with_lifecycle_phase; contracts/component-interfaces.md, the runtime-client row of revision 26): a page request without with_lifecycle_phase serializes byte for byte as under revision 25 ({"limit":16}) and reads back, one with it, alone or beside with_sampling, names it and round-trips; a shutdown request's public projection asked carries lifecycle_phase {kind: shutdown_request, decision} for each of accepted, busy, owner_mismatch and already_stopping (each decision's as_str its serialized word) and no pid, start time, owner epoch or target; shutdown_requested, prior_epoch_owner_released_by_exit, recovery_ladder_suppressed, policy_forward_returned, resource_quiescence and recovery_ladder_finished carry their kind alone, none of the process, time, rule, event or instance they name; a drill's own ladder record carries drill true; the asked projection is the plain one plus the member; a device self-check and an effect intent project asked as plain, asked for both members the intent carries its sampling alone; every phase's kind_word is its serialized kind, one phase per word, and a plain projection carries no lifecycle_phase; a lifecycle word is 1 to 64 bytes of lowercase ASCII letters, digits and _, starting with a letter, refused otherwise when read (upper case, empty, 65 bytes, a hyphen, a leading _ or digit), a word no phase writes today reads, the phase object refuses an unknown member and the public payload with a bad word.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t1_a_page_request_without_the_member_is_revision_25s_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t2_a_shutdown_request_carries_its_decision_and_no_identity",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t3_a_phase_that_names_identities_carries_its_kind_alone_and_a_drill_says_so",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t4_a_self_check_and_a_task_record_are_projected_as_before_when_asked",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_t5_each_phase_writes_its_serialized_kind_and_a_plain_projection_carries_none",
+    "actingcommand-contract::lib::event::gate_rc26_lifecycle::rc26_a_lifecycle_word_is_lowercase_within_64_bytes_and_the_phase_refuses_unknown_members",
+]
+incident = ["LIFECYCLE-PHASE"]
+
+# FACT-PREFIX (the coordinator's work order of 12-15; runtime-client 27; contracts/runtime-fact-store.md, "Read operation"; contracts/component-interfaces.md, the runtime-client row of revision 27): a RuntimeFactSnapshot read without key_prefixes encodes byte for byte as under revision 26 ({"operation":"runtime_fact_snapshot"}), alone and in its envelope, and reads back; one with them names them and round-trips; an answer without records_total names none, one with it round-trips. 1 to 16 prefixes of 1 to 128 bytes without a control or whitespace character validate, a whole key among them; no prefix, 17 prefixes, an empty one, one of 129 bytes, one with a space or a line end are invalid_runtime_fact_key and no request carries them. The request kind as revision 26 declared it (a unit variant of the internally tagged enum, deny_unknown_fields) reads a request with prefixes as the whole read, the member passed over. The client's read by prefixes sends them as given and answers the kept records of the Runtime's scope and of an instance's with the settings' version and records_total; an answer without records_total (a Runtime of 26 or lower) or holding a record no prefix starts is runtime_result_unexpected; for a Runtime whose manifest does not declare 27 it sends the whole read alone, keeps the prefixes itself with the whole count and version, and answers that read's refusal past the frame as it is. Fix round 1 (the independent review's B5): the read without key_prefixes is compared as serialized bytes, alone and as its span in the envelope (no key_prefixes there), and the answer without records_total as the bytes of revision 26's answer kind.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c1_a_read_without_prefixes_is_revision_26s_and_one_with_them_round_trips",
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c2_prefixes_within_their_bounds_validate_and_others_are_refused",
+    "actingcommand-contract::lib::runtime::gate_fact_prefix::fact_prefix_c3_a_reader_of_revision_26_reads_a_read_by_prefixes_as_the_whole_read",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k1_the_read_by_prefixes_sends_them_and_answers_the_records_of_both_scopes",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k2_an_answer_without_its_total_or_with_a_record_no_prefix_starts_is_unexpected",
+    "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k3_a_runtime_below_27_is_read_whole_and_its_refusal_answered_as_it_is",
+]
+incident = ["FACT-PREFIX"]

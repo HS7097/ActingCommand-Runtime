@@ -66,7 +66,7 @@ fn w1_8_t7_status_monitor_and_fact_snapshot_answer_at_the_published_head_while_t
         // that read's own answer is not this test's subject.
         let held = scope.spawn(move || host.query_persisted_events_for_test(EventQuery::default()));
         assert!(hold.wait_held(GATE_WAIT), "the writer is in a read");
-        let status = read(host, &ids, RuntimeOperation::Status);
+        let status = read(host, &ids, RuntimeOperation::status());
         let Some(RuntimeResult::Status { status }) = status.result() else {
             panic!("a status: {status:?}");
         };
@@ -74,7 +74,7 @@ fn w1_8_t7_status_monitor_and_fact_snapshot_answer_at_the_published_head_while_t
         let Some(RuntimeResult::MonitorStatus { status: monitor }) = monitor.result() else {
             panic!("a monitor status: {monitor:?}");
         };
-        let facts = read(host, &ids, RuntimeOperation::RuntimeFactSnapshot);
+        let facts = read(host, &ids, RuntimeOperation::runtime_fact_snapshot());
         let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = facts.result() else {
             panic!("a fact snapshot: {facts:?}");
         };

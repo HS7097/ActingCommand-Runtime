@@ -83,6 +83,10 @@ mod gate_store_fg2;
 // Test-only: Workflow #432 AGT-1a, the `agent_wake` section's keys, row and refusals.
 #[cfg(test)]
 mod gate_agt_1a;
+// Test-only: Workflow #501 S2, the `external_runners` section's refusals, its files at assembly
+// and the host's recheck of them.
+#[cfg(test)]
+mod gate_501_s2;
 // Test-only: #402 HS-1, the instances' backend rows and `nemu_app_index` as revision 26 reads it.
 #[cfg(test)]
 mod gate_hs1;
@@ -201,6 +205,15 @@ pub(super) struct ActingdConfigFile {
     // before LN-7c Q refuses a file that names it; a file that does not keeps its revision.
     #[serde(default)]
     frame_retention_evidence_max_age_days: Option<serde_json::Value>,
+    /// The frame cleaner's age for the diagnostic JSON objects of ended runs, in days (`1..=3650`,
+    /// settable, no default anywhere: a file that does not name it leaves every JSON object as it
+    /// is); the configuration mechanism checks it and reports it in `config.parameters.top_level`
+    /// only for a file that names it (`crates/runtime-config`, `frame_retention`).
+    // Interface anchor `actingd-config` revision 50 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the key, because the file denies unknown members; a file
+    // that does not name it keeps its revision.
+    #[serde(default)]
+    frame_retention_diagnostic_max_age_days: Option<serde_json::Value>,
     /// Workflow #389 U-2 (model §4.1): the Lab's two options, option one (authoring) and option
     /// two (debugging); absent means not installed. Read and reported only until U-6
     /// (`crates/runtime-config`, `lab_module`); only `actingctl install` writes them (acsetup
@@ -385,6 +398,14 @@ pub(super) struct ActingdConfigFile {
     /// or absent, with no default anywhere. Interface anchor: see the type.
     #[serde(default)]
     agent_wake: Option<actingcommand_runtime_config::AgentWakeFile>,
+    /// Workflow #501 S2: the programs an external step may run on this machine, with their files
+    /// and optional digests (`external_runners`), only from this file; no default. The
+    /// configuration mechanism checks the value's shape, the assembly the files.
+    // Interface anchor `actingd-config` revision 49 (contracts/component-interfaces.md): a Runtime
+    // before Workflow #501 S2 refuses a file that names the member, because the file denies unknown
+    // members; a file that does not name it keeps its revision.
+    #[serde(default)]
+    external_runners: Option<serde_json::Value>,
     instances: Vec<InstanceConfig>,
     #[serde(skip)]
     source_root: PathBuf,
@@ -1153,8 +1174,9 @@ struct InstanceConfig {
     #[serde(default)]
     display_safe_area: Option<actingcommand_runtime_config::InstanceDisplaySafeAreaFile>,
     /// Workflow #392 DA-2b-B: the instance's own display layout rule
-    /// (`instance.<id>.display_layout.scale.by`, `.scale.area`, `.anchor_area`), read for a game
-    /// that declares none; left out, none.
+    /// (`instance.<id>.display_layout.scale.by`, `.scale.area`, `.anchor_area`; Workflow #522 S1:
+    /// `.scale.factor_milli` of a rule by `factor`), read for a game that declares none; left out,
+    /// none.
     // Interface anchor `actingd-config` revision 42: a Runtime before DA-2b-B refuses an entry
     // that names it, because the entry denies unknown members.
     #[serde(default)]
@@ -1315,6 +1337,12 @@ pub(super) struct RuntimeAssembly {
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
+    /// Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"): one
+    /// `external_runner_unavailable` per external runner one of whose files the assembly found
+    /// missing, unreadable or of another digest, in identifier order (the manifest's
+    /// `external_runners` row carries the same as `note` links): a start writes each as a warning
+    /// daemon line and goes on, check-config notes each.
+    pub(super) external_runners_unavailable: Vec<Outcome>,
 }
 
 /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): the configured iOS
@@ -1572,7 +1600,8 @@ fn assemble_instance(
             .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
     );
     // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
-    // `.scale.area` and `.anchor_area` when the file names them; left out, none.
+    // `.scale.area` and `.anchor_area` (Workflow #522 S1: and `.scale.factor_milli`) when the file
+    // names them; left out, none.
     members.insert(
         actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
         serde_json::to_value(&instance.display_layout)
@@ -2230,6 +2259,9 @@ impl ActingdConfigFile {
                 .with_policy_cadence(policy_cadence.clone())
                 .with_governance_policy(governance_policy);
         let instances_startup_package_count = startup_packages.len();
+        // Workflow #501 S2 fix round 2: a file that names `external_runners`, even `{}`, has the
+        // subsystem row of it.
+        let external_runners_named = self.external_runners.is_some();
         // Workflow #387 D1c: the sections the configuration mechanism resolves, as the file
         // names them, before the standard-pack root is resolved against the file's directory.
         let file_layer = serde_json::json!({
@@ -2247,6 +2279,7 @@ impl ActingdConfigFile {
             "ledger_observer": serde_json::to_value(&self.ledger_observer)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "frame_retention_evidence_max_age_days": self.frame_retention_evidence_max_age_days,
+            "frame_retention_diagnostic_max_age_days": self.frame_retention_diagnostic_max_age_days,
             "lab_module_authoring": self.lab_module_authoring,
             "lab_module_debugging": self.lab_module_debugging,
             "device_link": serde_json::to_value(&self.device_link)
@@ -2279,6 +2312,7 @@ impl ActingdConfigFile {
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "agent_wake": serde_json::to_value(&self.agent_wake)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "external_runners": self.external_runners,
         });
         // Workflow #432 AGT-1a: an empty section renders no row, and is still a section.
         let agent_wake_named = self.agent_wake.is_some();
@@ -2426,7 +2460,7 @@ impl ActingdConfigFile {
         // Workflow #387 D1b: the whole-section checks of the file layer, with the facts of other
         // crates they read (§5.3); a start and check-config refuse the same way.
         // RB-2: the start applies the `host` section to its own process right after this.
-        let (process_priority, agent_wake_row) =
+        let (process_priority, agent_wake_row, external_runners) =
             actingcommand_runtime_config::EffectiveConfig::from_manifest(&manifest)
                 .and_then(|effective| {
                     // #402 HS-1: with the backends each kind of device has, as the host's.
@@ -2451,14 +2485,38 @@ impl ActingdConfigFile {
                             )
                         })
                         .transpose()?;
-                    Ok((effective.host_process()?, agent_wake_row))
+                    Ok((
+                        effective.host_process()?,
+                        agent_wake_row,
+                        effective.external_runners()?,
+                    ))
                 })
                 .map_err(|failure| {
                     *refused = Some(failure.outcome());
                     failure.failure_code().code()
                 })?;
+        // Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): each external
+        // runner's program and files read here once, each with the digest the section writes for
+        // it (a digest is optional). Fix round 2 of the review: a file that is not there, cannot
+        // be read or has another digest refuses nothing; that runner is set aside as unavailable,
+        // in the `external_runners` row and as one warning, and the Runtime starts. The host's
+        // recheck before each start of a program, which reads them again, is what keeps a program
+        // from running.
+        let external_runners_unavailable = external_runners
+            .unavailable()
+            .iter()
+            .map(actingcommand_runtime_config::RunnerRefusal::unavailable_warning)
+            .collect::<Vec<_>>();
         if let Some(row) = agent_wake_row {
             manifest::insert_agent_wake(&mut manifest, row);
+        }
+        if external_runners_named {
+            manifest
+                .subsystems
+                .push(manifest::external_runners_subsystem(
+                    external_runners.runners().len(),
+                    &external_runners_unavailable,
+                ));
         }
         host = host.with_config_manifest(manifest.clone());
         if let Some(selection) = &config_selection {
@@ -2504,6 +2562,7 @@ impl ActingdConfigFile {
             emulator_autostart,
             process_priority,
             device_groups,
+            external_runners_unavailable,
         })
     }
 

@@ -17,7 +17,9 @@
 //! `config.parameters` row of them.
 
 use crate::table::{KeyName, find_row};
-use crate::{frame_retention, host, idle, instance, lab_module, performance, scheduling};
+use crate::{
+    emulator_host, frame_retention, host, idle, instance, lab_module, performance, scheduling,
+};
 
 /// The tier of one configuration key in the console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -74,6 +76,9 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
         UiTier::Daily,
     ),
     (KeyName::PerInstance(idle::ACTION), UiTier::Daily),
+    // FGBG-1: the desktop the emulator host program's next start belongs on, which the console
+    // shows beside the status's `emulator_host`.
+    (KeyName::Exact(emulator_host::NEXT_START), UiTier::Daily),
     // The third tier.
     (KeyName::Exact(MUMU_ROOT), UiTier::Advanced),
     (

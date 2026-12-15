@@ -1822,6 +1822,26 @@ impl fmt::Debug for ResolvedExecutionInstance {
 ///     let _ = provider.outcomes();
 /// }
 /// ```
+/// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): how an external runner
+/// reaches an instance's device itself while the run lends it: the adb the instance's own commands
+/// run (a path as the configuration gives it) and the device's address on that adb. Its `Debug`
+/// names neither.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExternalRunnerDevice {
+    pub adb_path: String,
+    pub address: String,
+}
+
+impl fmt::Debug for ExternalRunnerDevice {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExternalRunnerDevice")
+            .field("adb_path", &"<redacted>")
+            .field("address", &"<redacted>")
+            .finish()
+    }
+}
+
 /// One read-only foreground observation of a running instance (slice #316-B3): what Android
 /// reported as the resumed package, next to the application the instance is assigned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1930,6 +1950,15 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         instance_alias: &str,
         action: ApplicationLifecycleAction,
     ) -> DeviceResult<()>;
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the adb an external
+    /// runner of `instance_alias` is handed (`{adb_path}`) and its device's address on that adb
+    /// (`{device_address}`): the adb and the target the instance's own application commands use.
+    /// `None` for an instance whose backend gives none: a fixture, an iOS handset, an unbound
+    /// handset, an endpoint still pending. Read from memory; nothing is run.
+    fn external_runner_device(&self, _instance_alias: &str) -> Option<ExternalRunnerDevice> {
+        None
+    }
 
     /// One ADB baseline probe of a bound instance (slice #316-B3): `ensure_device` with a
     /// connect attempt allowed, nothing else. `Ok` means adbd answered `device`; an error is

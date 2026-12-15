@@ -363,6 +363,10 @@ mod gate_503_noise_b;
 // that changed between its pages is answered with its warning.
 #[path = "gate_503_factp.rs"]
 mod gate_503_factp;
+// FACT-PREFIX: the Lab's readers ask only their keys of the Runtime's facts when the program root's
+// manifest declares `runtime-client` 27, and read them whole, as before, otherwise.
+#[path = "gate_fact_prefix.rs"]
+mod gate_fact_prefix;
 // Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
 // nothing else so.
 #[path = "gate_506_s1.rs"]
@@ -459,6 +463,18 @@ mod gate_linear_again;
 // `on_unresolved` as `package` 46, in a pack of either mode, and nothing else so.
 #[path = "gate_read_loud.rs"]
 mod gate_read_loud;
+// Workflow #501 S3: the revision table counts an operation's `external` as `package` 47, in a
+// `linear_steps` pack, and nothing else so.
+#[path = "gate_501_s3.rs"]
+mod gate_501_s3;
+// An OCR region between two templates: the revision table counts a region's `mode`
+// `between_templates` as `package` 48, in a pack of either mode, and nothing else so.
+#[path = "gate_ocr_between.rs"]
+mod gate_ocr_between;
+// Workflow #522 S2: `layout probe` under a rule given and with the factor swept, and the offline
+// readers of a saved frame under a rule given.
+#[path = "gate_522_s2.rs"]
+mod gate_522_s2;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
@@ -477,6 +493,14 @@ fn env_lock() -> std::sync::MutexGuard<'static, ()> {
     ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// FACT-PREFIX fix round 1: a deadline no test reaches, for a Lab read that takes its caller's
+/// deadline (the overview's). It only anchors that bound and measures nothing. A gate file reads no
+/// clock itself (test plan v2.2 §2.1 guard 3), so it takes this one, as runtime-client's gate files
+/// take `unreached_deadline` of its `tests.rs`.
+fn unreached_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60 * 60)
 }
 
 fn set_config_env(path: impl AsRef<Path>) {

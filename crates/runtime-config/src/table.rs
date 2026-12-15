@@ -7,8 +7,8 @@
 
 use crate::{
     action_gap, agent_wake, device_link, device_state, display_safe_area, emulator_control,
-    emulator_host, execution, existing, frame_retention, host, host_claims, idle, install,
-    instance, lab_module, ledger_observer, performance, recovery_ladder, scheduling,
+    emulator_host, execution, existing, external_runners, frame_retention, host, host_claims, idle,
+    install, instance, lab_module, ledger_observer, performance, recovery_ladder, scheduling,
     standard_packs, startup_discovery, store_foreground, touch, watchdog,
 };
 
@@ -196,6 +196,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
         // Workflow #432 AGT-1a: every default is none, so a file that does not name the section
         // renders no row of it.
         agent_wake::ROWS,
+        // Workflow #501 S2: no default either; a file that does not name the key renders no row.
+        external_runners::ROWS,
         instance::ROWS,
         action_gap::INSTANCE_ROWS,
     ]
@@ -210,11 +212,13 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
 /// T12), the `emulator_control` section (#411 A50), the `emulator_host` section (Workflow #511
 /// HOSTDESK-2), the `watchdog` section (#411 A66), the
 /// `execution` section (PERF-B1), the `idle` section (IDLE-1), the `display_safe_area` section
-/// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q), the `artifact_store` section
+/// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q) with the diagnostic JSON age
+/// (no default, so a file that does not name it renders no row), the `artifact_store` section
 /// (Workflow #407 PF-1), the `install` section
 /// (Workflow #421 INST-1), the `host` section (RB-2), the `store_foreground` section
-/// (STORE-FG-2), the `agent_wake` section (Workflow #432 AGT-1a), then the per-instance section
-/// (D1b) with its `execution.action_gap` keys (ACT-1).
+/// (STORE-FG-2), the `agent_wake` section (Workflow #432 AGT-1a), the `external_runners` key
+/// (Workflow #501 S2), then the per-instance section (D1b) with its `execution.action_gap` keys
+/// (ACT-1).
 pub fn mechanism_rows() -> Vec<KeyRow> {
     mechanism_sections()
         .into_iter()

@@ -28,8 +28,8 @@ mod session;
 
 pub use bundle::*;
 pub use codes::{
-    ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation, GuardProblem,
-    LoadingEventKind, ProgramProblem,
+    ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation, ExternalHandshakeFailure,
+    ExternalRunStage, GuardProblem, LoadingEventKind, ProgramProblem,
 };
 pub use contained_task::*;
 pub use drive::*;

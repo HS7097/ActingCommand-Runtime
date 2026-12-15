@@ -74,6 +74,7 @@ fn gate_recent_runs_of_an_instance_with_more_lab_events_than_one_read_keeps_come
             failure_severe: false,
             scheduling_disposition: None,
             task_timing: None,
+            external_result: None,
         },
     ];
     let runtime_origin = EventOrigin::new(

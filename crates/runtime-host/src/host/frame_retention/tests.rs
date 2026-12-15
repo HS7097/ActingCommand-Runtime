@@ -31,6 +31,7 @@ use std::path::PathBuf;
 
 mod gate_411_e3;
 mod gate_503_fr1;
+mod gate_diag_evict;
 mod gate_h5g13;
 mod gate_h5g14;
 mod gate_ln7;
@@ -50,6 +51,7 @@ const SETTINGS: CleanerSettings = CleanerSettings {
     evidence_max_age_days: 15,
     steps_per_second: 500_000,
     chunk_frames: 256,
+    diagnostic_max_age_days: None,
 };
 
 /// One frame as the fake answers for it: its class (which a test may change), its due time
@@ -91,6 +93,45 @@ struct Fake {
     head: u64,
     changes: FrameChanges,
     asked_changes: Vec<u64>,
+    /// The diagnostic JSON objects statement D knows, by the conditions a test sets, and the
+    /// objects each statement D was asked about, with the time it was asked at.
+    diagnostics: BTreeMap<ArtifactId, FakeDiagnostic>,
+    asked_diagnostics: Vec<(u64, Vec<ArtifactId>)>,
+    /// How the next statements D end instead of answering, one each, in order.
+    diagnostic_failures: VecDeque<DiagnosticFailure>,
+}
+
+/// A statement D that does not answer: it fails (an error that is not fatal, as a failed
+/// statement or a reply that did not come in time is), the frame index does not cover the
+/// ledger, or the stop interrupted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiagnosticFailure {
+    Error,
+    Incomplete,
+    Stopped,
+}
+
+/// The error of a failed ledger read that is not fatal, as the cleaner's query reports one.
+fn read_failure() -> RuntimeHostError {
+    RuntimeHostError::relayed_request(
+        actingcommand_ledger::LedgerCode::LedgerIo.as_str(),
+        actingcommand_ledger::LedgerLocation::QueryFrameRetention
+            .location()
+            .as_str(),
+        RuntimeErrorCode::RuntimeUnavailable,
+    )
+}
+
+/// A diagnostic JSON object as the fake's statement D answers for it: its reference; its run (none:
+/// no row, as for any object that is no diagnostic of a run); whether its run ended, whether its
+/// run is in a Lab scope and whether an index row names it, each of which a test may change.
+#[derive(Clone)]
+struct FakeDiagnostic {
+    reference: ProjectedArtifactReference,
+    run: Option<RunId>,
+    ended: bool,
+    lab: bool,
+    referenced: bool,
 }
 
 impl Fake {
@@ -241,6 +282,60 @@ impl FrameAnswers for Fake {
             .get(&frame.reference.artifact_id)
             .and_then(|known| known.folder.clone())
             .expect("a moved fake frame has its folder"))
+    }
+
+    /// Statement D's rules: no row without a run; a Lab run's object and a referenced one kept;
+    /// one younger than the age kept; one whose run has not ended running; else removed. A
+    /// failure a test queued ends the statement instead.
+    fn answer_diagnostics(
+        &mut self,
+        objects: &[ArtifactId],
+        now_unix_ms: u64,
+        max_age_ms: u64,
+    ) -> RuntimeHostResult<FrameQueryOutcome<Vec<DiagnosticAnswer>>> {
+        self.asked_diagnostics.push((now_unix_ms, objects.to_vec()));
+        match self.diagnostic_failures.pop_front() {
+            Some(DiagnosticFailure::Error) => return Err(read_failure()),
+            Some(DiagnosticFailure::Incomplete) => return Ok(FrameQueryOutcome::Incomplete),
+            Some(DiagnosticFailure::Stopped) => return Ok(FrameQueryOutcome::Stopped),
+            None => {}
+        }
+        let answers = objects
+            .iter()
+            .filter_map(|id| self.diagnostics.get(id))
+            .filter_map(|object| {
+                let run_id = object.run?;
+                let at = object.reference.created_at_unix_ms;
+                let action = if object.lab {
+                    DiagnosticQueryAction::KeepLab
+                } else if object.referenced {
+                    DiagnosticQueryAction::KeepReferenced
+                } else if at.saturating_add(max_age_ms) > now_unix_ms {
+                    DiagnosticQueryAction::Keep
+                } else if !object.ended {
+                    DiagnosticQueryAction::Running
+                } else {
+                    DiagnosticQueryAction::Remove
+                };
+                Some(DiagnosticAnswer {
+                    artifact_id: object.reference.artifact_id,
+                    created_at_unix_ms: at,
+                    run_id,
+                    action,
+                })
+            })
+            .collect();
+        Ok(self.answered(answers))
+    }
+
+    fn verified_diagnostic(
+        &mut self,
+        artifact: ArtifactId,
+    ) -> RuntimeHostResult<Option<ProjectedArtifactReference>> {
+        Ok(self
+            .diagnostics
+            .get(&artifact)
+            .map(|object| object.reference.clone()))
     }
 }
 
@@ -528,7 +623,8 @@ fn a_sweep_removes_due_frames_moves_kept_frames_and_leaves_the_rest() {
          busy=0 failed=0 kept_error=1 kept_lab=1 running=1 rounds=1 pass_ms="
     ));
     assert!(report.to_string().ends_with(
-        " kept_examined=0 removed_confirmed=0 removed_expired=0 kept_unknown=0 query_steps=0"
+        " kept_examined=0 removed_confirmed=0 removed_expired=0 kept_unknown=0 query_steps=0 \
+         diagnostic_examined=0 diagnostic_removed=0 diagnostic_removed_bytes=0"
     ));
     // Handled frames are never visited again: a later idle sweep prints nothing.
     let (again, warnings) = sweep(&mut retention, &root, &mut root.answers());

@@ -2437,6 +2437,31 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "publish_run_list_reading",
         &[Kept::FactStore],
     ),
+    // Workflow #501 S4 fix round 1 (an external step; a failure of one run ends that run or
+    // fences its instance, never the Runtime): what is left poisons only where the Runtime's own
+    // state failed. A refusal of the configuration's `external_runners`, of the run's key at the
+    // lend, of an invalidation of the device's facts, and a fence with no registered instance to
+    // take it end the run alone; a tree not confirmed empty fences its instance.
+    // - The configuration's lock (`external_runners_in_effect`'s fatal failure; its refusal of
+    //   the section is not fatal and ends the run alone).
+    ("external_runners", "error", &[Kept::SharedState]),
+    // - The monotonic clock read for the run's time left, as at its end phase.
+    ("external_step", "monotonic_ms", &[Kept::Clock]),
+    // - The system clock read for an attachment's context, as for the run's configuration.
+    ("external_step", "unix_ms_now", &[Kept::Clock]),
+    // - The lend's locks (the admission guard, the scheduler, the lent table: `lend_instance`'s
+    //   fatal failure; the scheduler's refusal of the key is not fatal and ends the run alone), and
+    //   the fact store's own failure at the device's return, which `invalidate_runtime_fact`
+    //   latched already (an invalidation refused for itself is not fatal and ends the run alone).
+    (
+        "external_step",
+        "error",
+        &[Kept::SharedState, Kept::FactStore],
+    ),
+    // - A fence of an unconfirmed tree that could not be written (its lock, its clock, its record):
+    //   containment never fails silently (ISO-M R0.7), as `contain_failure` latches a fence that
+    //   failed; what the program started may still drive the device.
+    ("fence_external_tree", "failure", &[Kept::Ledger]),
 ];
 
 /// What poisons the Runtime: the constructors of a failure that poisons, and (fix round 1, U8) an

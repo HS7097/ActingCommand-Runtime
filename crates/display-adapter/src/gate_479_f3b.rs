@@ -23,12 +23,14 @@ const BY_WIDTH: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Width,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 const BY_HEIGHT: DisplayRule = DisplayRule {
     scale_by: DisplayScaleBy::Height,
     scale_area: DisplayArea::Screen,
     anchor_area: DisplayArea::Screen,
+    factor: None,
 };
 
 fn extent(width: u32, height: u32) -> CaptureExtent {
@@ -78,7 +80,7 @@ fn scale_record(num: u32, den: u32) -> TaskGeometryDisplayMap {
         base_width: 1280,
         base_height: 720,
         scale_by: DisplayScaleBy::Width,
-        scale_area: DisplayArea::Screen,
+        scale_area: Some(DisplayArea::Screen),
         anchor_area: DisplayArea::Screen,
         insets_source: None,
         declared: false,

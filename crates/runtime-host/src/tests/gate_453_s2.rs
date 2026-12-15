@@ -246,7 +246,7 @@ fn await_recorded(host: &RuntimeHost, event_type: EventType, after: u64) {
 
 /// The owner epoch the host's status names.
 fn owner_epoch(host: &RuntimeHost) -> OwnerEpoch {
-    let receipt = send(host, RuntimeOperation::Status, 4598);
+    let receipt = send(host, RuntimeOperation::status(), 4598);
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
     };

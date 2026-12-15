@@ -114,7 +114,8 @@ it reads at an offset:
 - **A press box is not in it**: a target's `click`, a click-only target, a slot's or a layout's
   `click`. Pressing reads nothing.
 - **Where a region lies**: a fixed rectangle of the base; `full_frame`, the whole frame; or no fixed
-  rectangle (`template_relative`, placed where a template was found, or another keyword). A fixed
+  rectangle (`template_relative` or a region between two templates, placed where templates were
+  found, or another keyword). A fixed
   rectangle carries its reach ("Where a read can reach"); a region with no fixed rectangle carries
   the rectangle it is confined to, when the pack guarantees one ("Where an unbounded read is
   confined").
@@ -217,8 +218,8 @@ decided in this order:
    and keeps its own size, so neither the instance's rectangle nor the band holds it, and the row
    reads its own pixels.
 
-A region placed relative to where a template was found (`template_relative`) and a keyword other
-than `full_frame` are confined by nothing.
+A region placed relative to where a template was found (`template_relative`), one between two
+templates and a keyword other than `full_frame` are confined by nothing.
 
 ## The comparison
 

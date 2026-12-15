@@ -68,11 +68,19 @@ impl Failure {
 }
 
 /// The parameters in effect the current preset reads: every row of `config.parameters.performance`
-/// and `config.parameters.scheduling`, from one RuntimeFactSnapshot.
+/// and `config.parameters.scheduling`, from one RuntimeFactSnapshot. FACT-PREFIX: of those two
+/// records alone, kept by a Runtime whose manifest declares it.
 fn in_effect(client: &RuntimeClient) -> Result<Vec<ConfigParameter>, Failure> {
-    let snapshot = client.runtime_fact_snapshot().map_err(Failure::Runtime)?;
+    let sections = [performance::SECTION, scheduling::SECTION];
+    let snapshot = crate::runtime_facts::read_as(
+        client,
+        &sections.map(config_parameters_fact_key),
+        &crate::runtime_facts::program_reading(),
+    )
+    .map_err(Failure::Runtime)?
+    .snapshot;
     let mut parameters = Vec::new();
-    for section in [performance::SECTION, scheduling::SECTION] {
+    for section in sections {
         let key = config_parameters_fact_key(section);
         let record = snapshot
             .records

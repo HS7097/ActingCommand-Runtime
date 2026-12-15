@@ -162,7 +162,7 @@ fn status_of(
 
 fn status_answer(request: &RuntimeRequest, status: RuntimeControlPlaneStatus) -> ScriptedAnswer {
     assert!(
-        matches!(request.operation(), RuntimeOperation::Status),
+        matches!(request.operation(), RuntimeOperation::Status { .. }),
         "a status read, got {:?}",
         request.operation()
     );
@@ -821,7 +821,7 @@ fn r7a_the_receipt_waits_are_the_contracts_formulas() {
             waits.socket
         );
     }
-    assert!(player_hold_receipt_waits(&RuntimeOperation::Status, io).is_none());
+    assert!(player_hold_receipt_waits(&RuntimeOperation::status(), io).is_none());
 }
 
 // 2: at the IPC layer, a connection that ends before the deadline is `runtime_receipt_header_failed`
@@ -856,7 +856,7 @@ fn r7a_a_close_before_the_deadline_is_dropped_and_after_it_is_a_timeout() {
             EventActor::Cli,
             EventSource::Cli,
             1,
-            RuntimeOperation::Status,
+            RuntimeOperation::status(),
         )
         .expect("request");
         let error = exchange::<_, RuntimeReceipt>(

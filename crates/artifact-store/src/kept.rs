@@ -311,12 +311,42 @@ const OBJECT_DIRECTORY: &str = "artifacts";
 /// `root`, by the canonical artifact id of their object file `artifacts\<shard>\artifact_<hex>.png`.
 /// Frames in `kept\` are not live. It reads no file contents. A root without `artifacts\`, and a
 /// shard folder that vanishes meanwhile, hold no frame; a name that is not an object file name is
-/// skipped; any other listing error is returned.
+/// skipped; any other listing error is returned. It is [`list_live_objects`] without the JSON
+/// objects.
 pub fn list_live_frames(root: &Path) -> std::io::Result<std::collections::BTreeSet<String>> {
-    let mut ids = std::collections::BTreeSet::new();
+    Ok(list_live_objects(root, false)?.frames)
+}
+
+/// One walk of the live store ([`list_live_objects`]): its capture frames, and its JSON objects
+/// when they were asked for (none otherwise).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveObjectListing {
+    /// `artifacts\<shard>\artifact_<hex>.png`, by artifact id.
+    pub frames: std::collections::BTreeSet<String>,
+    /// `artifacts\<shard>\artifact_<hex>.json`, by artifact id.
+    pub json: std::collections::BTreeSet<String>,
+}
+
+/// The artifact id of an object file name `artifact_<hex>.json`, a JSON object of the live store
+/// (a diagnostic, a manifest or a report; the ledger knows which).
+pub(crate) fn json_object_id(object_file: &str) -> Option<&str> {
+    let id = object_file.strip_suffix(".json")?;
+    let hex = id.strip_prefix("artifact_")?;
+    (!hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The frame cleaner's pass start (`contracts/ledger-store.md`, "Frame cleaner"): one walk of the
+/// live store under `root` that lists its capture frames, as [`list_live_frames`] does, and, only
+/// when `json` is set (the diagnostic JSON objects' key), its JSON objects
+/// (`artifacts\<shard>\artifact_<hex>.json`), each by the canonical artifact id of its object file.
+/// It reads no file contents and tells no JSON kind apart. A root without `artifacts\`, and a
+/// shard folder that vanishes meanwhile, hold no object; a name that is neither object file name
+/// is skipped; any other listing error is returned, the same with or without `json`.
+pub fn list_live_objects(root: &Path, json: bool) -> std::io::Result<LiveObjectListing> {
+    let mut listing = LiveObjectListing::default();
     let shards = match fs::read_dir(root.join(OBJECT_DIRECTORY)) {
         Ok(shards) => shards,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(ids),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(listing),
         Err(error) => return Err(error),
     };
     for shard in shards {
@@ -331,12 +361,18 @@ pub fn list_live_frames(root: &Path) -> std::io::Result<std::collections::BTreeS
         };
         for file in files {
             let file = file?;
-            if let Some(id) = file.file_name().to_str().and_then(object_id) {
-                ids.insert(id.to_owned());
+            let name = file.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if let Some(id) = object_id(name) {
+                listing.frames.insert(id.to_owned());
+            } else if json && let Some(id) = json_object_id(name) {
+                listing.json.insert(id.to_owned());
             }
         }
     }
-    Ok(ids)
+    Ok(listing)
 }
 
 /// Workflow #375 R5e: every leaf below `kept\<date>\` with its kept frame files and their sizes,

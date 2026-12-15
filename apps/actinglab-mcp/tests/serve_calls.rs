@@ -678,7 +678,7 @@ fn status_listing(
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send {
     move |request| {
         assert!(
-            matches!(request.operation(), RuntimeOperation::Status),
+            matches!(request.operation(), RuntimeOperation::Status { .. }),
             "a status read, not {:?}",
             request.operation()
         );

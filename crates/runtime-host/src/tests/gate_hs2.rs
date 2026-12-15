@@ -254,7 +254,7 @@ fn overrides_records(host: &RuntimeHost) -> usize {
 fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, String) {
     let receipt = send(
         host,
-        &runtime_request(ids, RuntimeOperation::RuntimeFactSnapshot),
+        &runtime_request(ids, RuntimeOperation::runtime_fact_snapshot()),
         4290,
     );
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
@@ -949,7 +949,7 @@ fn hs2_status_read_not_blocked_during_switch() {
         // device steps do not hold.
         let snapshot = send(
             &host,
-            &runtime_request(&ids, RuntimeOperation::RuntimeFactSnapshot),
+            &runtime_request(&ids, RuntimeOperation::runtime_fact_snapshot()),
             4218,
         );
         release.send(()).expect("let the open go on");

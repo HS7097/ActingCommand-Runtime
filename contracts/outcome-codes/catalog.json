@@ -872,7 +872,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
     },
     "files": {
       "type": "records",
@@ -1335,7 +1335,7 @@
     },
     "index": {
       "type": "integer",
-      "description": "An entry index in an archive."
+      "description": "An entry index in an archive; Workflow #501 S4: the place of an external step's argument among the step's own arguments, from 0."
     },
     "inherited": {
       "type": "boolean",
@@ -1780,6 +1780,18 @@
     "lab_option": {
       "type": "vocab:lab_option",
       "description": "A Lab option of the installer."
+    },
+    "source": {
+      "type": "vocab:event_source",
+      "description": "The source a request's envelope names, as the client sent it (runtime_shutdown_accepted)."
+    },
+    "actor": {
+      "type": "vocab:event_actor",
+      "description": "The actor a request's envelope names, as the client sent it (runtime_shutdown_accepted)."
+    },
+    "via": {
+      "type": "vocab:channel_via",
+      "description": "The counter that forwarded a request on the Lab channel, as its connection's binding names it (runtime_shutdown_accepted)."
     },
     "required_ms": {
       "type": "duration_ms",
@@ -3176,6 +3188,22 @@
         "reading_problem": "required"
       },
       "description": "The readings a record of one successful run names, in the order the run first judged each: the reading's id (a mark's, an adjustment's, or a list's: a read_list step's operation id or a field list's id), its key and a problem. On contained_task_resource_reading_unresolved every reading the run left unresolved, with the problem it gave; on contained_task_resource_reading_recovered every reading the run read again, with the problem its last miss gave. No text read, no value (MARK-LOUD, contracts/resource-readings.md \"A reading the run left unresolved\", since 0.12.161)."
+    },
+    "external_runner": {
+      "type": "token",
+      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+    },
+    "external_runner_file": {
+      "type": "integer",
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
+    },
+    "external_handshake_failure": {
+      "type": "vocab:external_handshake_failure",
+      "description": "How the handshake of an external step's program failed, on external_run_handshake_failed, with exit_code beside exited (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", contracts/external-proxy.md \"Handshake\", since 0.12.165)."
+    },
+    "external_run_stage": {
+      "type": "vocab:external_run_stage",
+      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait or the read on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
     }
   },
   "vocabularies": {
@@ -4163,6 +4191,9 @@
         },
         "linear_again": {
           "description": "The bound package's step plan declares again, a block it goes through again when the screen comes back to the block's first page, whose rounds a reader's run has no use for (LINEAR-AGAIN, contracts/linear-steps.md \"Going again\", since 0.12.154)."
+        },
+        "external_step": {
+          "description": "The bound package's step plan holds an external step, which lends the instance to an external runner; a fact refresh's reading run is one the Runtime starts for its own ends, and such a run lends the instance to none (Workflow #501 S3 fix round 2, contracts/linear-steps.md \"External steps\", since 0.12.165)."
         }
       }
     },
@@ -7594,6 +7625,90 @@
         }
       }
     },
+    "event_source": {
+      "description": "The source a request's envelope names, as the client sent it; the value source of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/event.rs",
+        "enum": "EventSource"
+      },
+      "tokens": {
+        "runtime": {
+          "description": "The Runtime itself."
+        },
+        "scheduler": {
+          "description": "The scheduler."
+        },
+        "device": {
+          "description": "A device."
+        },
+        "cli": {
+          "description": "actingctl, and every program that sends its envelope."
+        },
+        "ui": {
+          "description": "The console."
+        },
+        "lab": {
+          "description": "The Lab module."
+        },
+        "system": {
+          "description": "The system."
+        },
+        "adapter": {
+          "description": "An adapter."
+        }
+      }
+    },
+    "event_actor": {
+      "description": "The actor a request's envelope names, as the client sent it; the value actor of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/event.rs",
+        "enum": "EventActor"
+      },
+      "tokens": {
+        "user": {
+          "description": "A person at the console."
+        },
+        "runtime": {
+          "description": "The Runtime itself."
+        },
+        "scheduler": {
+          "description": "The scheduler."
+        },
+        "cli": {
+          "description": "actingctl, and every program that sends its envelope."
+        },
+        "ui": {
+          "description": "The console."
+        },
+        "lab": {
+          "description": "The Lab module."
+        },
+        "agent": {
+          "description": "An agent."
+        },
+        "system": {
+          "description": "The system."
+        }
+      }
+    },
+    "channel_via": {
+      "description": "The counter that forwarded a request on the Lab channel, as its connection's binding names it; the value via of runtime_shutdown_accepted.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/interface.rs",
+        "enum": "ChannelVia"
+      },
+      "tokens": {
+        "mcp": {
+          "description": "The MCP counter."
+        },
+        "ui": {
+          "description": "The console."
+        }
+      }
+    },
     "pacing_stage": {
       "description": "A performance pacing stage of an instance (Workflow #385): s0 is normal pacing, each later stage a worse responsiveness band.",
       "review": "pending",
@@ -8598,7 +8713,7 @@
           "description": "A table holds more than 8192 rows or 2 MiB, or is a game root's 65th table or later by file name (Workflow #357 DB-1)."
         },
         "display_layout_invalid": {
-          "description": "display-layout.json breaks one of its rules: its correction.radius_px is above 64 (Workflow #392 DA-4, model 392 v1.2 section 4.1)."
+          "description": "display-layout.json breaks one of its rules: its correction.radius_px is above 64 (Workflow #392 DA-4, model 392 v1.2 section 4.1), or (Workflow #522 S1) its scale.by is factor, a factor given and not measured, which only an instance's own rule writes (instance.<id>.display_layout.scale.factor_milli), at /scale/by."
         },
         "catalog_out_of_limits": {
           "description": "pack-catalog.json is larger than 1 MiB, or one of its lists, texts, locales, words, pool ids or amounts is outside its limit, at the pointer of what exceeds: an error in the business part and of the file as a whole, a warning in the display part (Workflow #477 PC-1, since 0.12.68). It replaced ui_out_of_limits of ui.json (Workflow #429 R-11), which no program reads any more. The 0.12.71 train (Workflow #477 PC-2, since 0.12.71): standard-pack catalog refuses so, an error at its pointer, an entry it would leave out whose package_id, or a pool it would drop whose pool_id, no warning can name (over 256 bytes, or with a control character), its value not echoed."
@@ -8994,7 +9109,7 @@
           "description": "A ladder claim's TTL not above the heartbeat bound, beyond the longest renewal, or below the hold margin."
         },
         "required_missing": {
-          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a)."
+          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2)."
         },
         "kind_unknown": {
           "description": "An agent_wake rule's kind outside the section's closed list."
@@ -9034,6 +9149,24 @@
         },
         "channel_program_missing": {
           "description": "A note, never a refusal: a program a registered channel names is not there."
+        },
+        "runner_id_invalid": {
+          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2)."
+        },
+        "path_not_absolute": {
+          "description": "An external runner's program, or a path of its files, that is not absolute (Workflow #501 S2)."
+        },
+        "sha256_invalid": {
+          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
+        },
+        "device_access_unknown": {
+          "description": "An external runner's device_access that is not a word the section takes: lent, the only one so far (Workflow #501 S2)."
+        },
+        "member_unknown": {
+          "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
+        },
+        "probe_level_unknown": {
+          "description": "An external runner's probe.level that is not off, events or frames (Workflow #501 S2)."
         }
       }
     },
@@ -10354,7 +10487,7 @@
           "description": "The scale factor would be below 1: the device is smaller than the package's base."
         },
         "collapsed": {
-          "description": "The mapped region, input box or area has no width or no height left. Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's): an input box at least one pixel wide and high is never refused with it on the device side; along an axis where it keeps no whole device pixel inward it takes the device pixel holding the centre of its exact device range (contracts/display-adapter.md sections 5 and 10)."
+          "description": "The mapped region, input box or area has no width or no height left. Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's): an input box at least one pixel wide and high is never refused with it on the device side; along an axis where it keeps no whole device pixel inward it takes the device pixel holding the centre of its exact device range (contracts/display-adapter.md sections 5 and 10). Workflow #522 S1: a search hint is the envelope of its two landings and never smaller than itself, also where the anchor area is smaller than the base, so a region is collapsed only when it has no width or no height (contracts/display-adapter.md section 3)."
         },
         "outside_frame": {
           "description": "The mapped region or point lies wholly outside the frame."
@@ -10366,7 +10499,7 @@
           "description": "The frame disagrees with the package's orientation, and its display does too or no rotation says it is a turned frame of an agreeing display: the application is not in its orientation yet. Until Workflow #392 DA-2b the run ends with it (as it ended with the retired contained_task_frame_resolution_mismatch); DA-2b makes it only the cause under the run's own end."
         },
         "translation_unsupported": {
-          "description": "The map moves regions (a translation, or a frame cropped from its display), which this Runtime does not map yet: translations and crops come with Workflow #392 DA-2b. The kernel's frame gate refuses the frame and the run ends with no input. From Workflow #392 DA-2b-A (0.12.123) the gate maps a translation of an uncropped frame whose anchor area is at least the base along both axes and names a cropped frame, or a translation whose anchor area is smaller than the base along either axis, so (stage display_map_build); under a translation it names an input, the host's and the kernel's before it draws one (stage display_input_map), and a scan's or a list reading's viewports, which move the list by input (stage display_region_map). Each ends the run with no input. From Workflow #392 DA-2b-B (0.12.123) the input side sends under the translations the gate admits, so at stage display_input_map it names an input only under a cropped frame or a translation whose anchor area is smaller than the base; a scan's or a list reading's viewports on a translated frame still. From Workflow #392 DA-2b-S (0.12.124) a scan and a list reading run on such a translated frame, their tracking area and readable band placed by the frame's map, so it no longer names their viewports (stage display_region_map). Its fix round 2 (the coordinator's ruling of 2026-12-03; contracts/display-adapter.md section 8, \"Scans\"): at stage display_input_map it also names such a scan with a drag the session makes one of whose boxes lies wholly in zones the map moves otherwise than the scan's tracking area, beyond its position tolerance, which this Runtime does not do yet: the scan is refused when its session starts, before it sends anything, and the failure's detail names the drag and its box (advance.from, advance.to, reposition.from or reposition.to)."
+          "description": "The map moves regions (a translation, or a frame cropped from its display), which this Runtime does not map yet: translations and crops come with Workflow #392 DA-2b. The kernel's frame gate refuses the frame and the run ends with no input. From Workflow #392 DA-2b-A (0.12.123) the gate maps a translation of an uncropped frame whose anchor area is at least the base along both axes and names a cropped frame, or a translation whose anchor area is smaller than the base along either axis, so (stage display_map_build); under a translation it names an input, the host's and the kernel's before it draws one (stage display_input_map), and a scan's or a list reading's viewports, which move the list by input (stage display_region_map). Each ends the run with no input. From Workflow #392 DA-2b-B (0.12.123) the input side sends under the translations the gate admits, so at stage display_input_map it names an input only under a cropped frame or a translation whose anchor area is smaller than the base; a scan's or a list reading's viewports on a translated frame still. From Workflow #392 DA-2b-S (0.12.124) a scan and a list reading run on such a translated frame, their tracking area and readable band placed by the frame's map, so it no longer names their viewports (stage display_region_map). Its fix round 2 (the coordinator's ruling of 2026-12-03; contracts/display-adapter.md section 8, \"Scans\"): at stage display_input_map it also names such a scan with a drag the session makes one of whose boxes lies wholly in zones the map moves otherwise than the scan's tracking area, beyond its position tolerance, which this Runtime does not do yet: the scan is refused when its session starts, before it sends anything, and the failure's detail names the drag and its box (advance.from, advance.to, reposition.from or reposition.to). From Workflow #522 S1 (the coordinator's ruling of 12-14, item 3) a translation whose anchor area is smaller than the base along either axis is no longer refused, at the gate or at the input side: at stage display_map_build it names only a cropped frame, and at display_input_map a cropped frame and the scan's drag above."
         },
         "input_scale_unsupported": {
           "description": "The frame's map is not the plain identity (a pure scale) and the input side does not map the input to the device frame: the host sends nothing and the run ends. Until Workflow #392 DA-3 every input under a pure scale; from DA-3 every input under a pure scale whose double is not a whole number (a point on a box's edge could map outside the box's device box); from DA-3 until Workflow #392 DA-5ab also every input of a Lab declared operation on a frame of another size than its package, which DA-5ab sends under the frame's map as a run's input, so that a Lab operation's input too is refused only under such a scale. From DA-3 until Workflow #392 DA-3b also a vertical-brake drag under any scale, whose brake the contract holds at exactly 100 pixels while the map would change it; DA-3b sends that drag as a drag with a pause and a brake. From Workflow #392 DA-NEAREST (0.12.111) no input is refused with it: the input side sends under every pure scale, and a point that rounds outside its device box goes to the box's nearest pixel, at most one device pixel along each axis (contracts/display-adapter.md section 10)."
@@ -12212,6 +12345,95 @@
           "description": "The image's width or height differs from the template it stands for."
         }
       }
+    },
+    "external_handshake_failure": {
+      "description": "How the handshake of an external step's program failed, the value external_handshake_failure of external_run_handshake_failed (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", contracts/external-proxy.md \"Handshake\", since 0.12.165). One word per situation; the handshake is the Runtime's hello, the program's ready and, on a lent stream, the Runtime's begin once the device is lent. Nothing was lent but where a begin was due, and the program's tree was ended. The first bytes the program wrote, when it wrote any, are an attachment of the run kept in this machine's ledger only.",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "ExternalHandshakeFailure"
+      },
+      "tokens": {
+        "no_reply": {
+          "description": "No valid ready came within the handshake's time (the runner's handshake_ms, or the step's limit when that is shorter)."
+        },
+        "nonce_mismatch": {
+          "description": "The ready carried another nonce than the greeting's."
+        },
+        "protocol_mismatch": {
+          "description": "The ready named another protocol than the greeting's."
+        },
+        "output_before_reply": {
+          "description": "The program's output began with something else than a valid ready: another kind, bytes that are no frame (a log line), a reply of another shape."
+        },
+        "output_ended": {
+          "description": "The program's output ended before its ready, and the program had not exited within the handshake's time."
+        },
+        "exited": {
+          "description": "The program exited before its ready, or after it and before the Runtime's begin was written; exit_code its exit code."
+        },
+        "input_refused": {
+          "description": "The program's input did not take the greeting or the begin: it closed its input, or read none of it within the handshake's time."
+        }
+      }
+    },
+    "external_run_stage": {
+      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "ExternalRunStage"
+      },
+      "tokens": {
+        "work_dir": {
+          "description": "The runner's working directory under the state root could not be made."
+        },
+        "nonce": {
+          "description": "The system's random generator gave no nonce for the greeting."
+        },
+        "greeting": {
+          "description": "The greeting could not be made."
+        },
+        "program_not_absolute": {
+          "description": "The program's path is not absolute."
+        },
+        "directory_not_absolute": {
+          "description": "The working directory's path is not absolute."
+        },
+        "nul_character": {
+          "description": "The program's path, the working directory or an argument holds a NUL character."
+        },
+        "unsupported": {
+          "description": "This platform starts no process tree."
+        },
+        "environment": {
+          "description": "The user's default environment could not be made."
+        },
+        "pipes": {
+          "description": "A pipe of the program's standard streams could not be made, or its inheritance set."
+        },
+        "job": {
+          "description": "The program's job could not be made, or its limits set."
+        },
+        "handle_list": {
+          "description": "The list of the handles the program inherits could not be made."
+        },
+        "create": {
+          "description": "The process could not be created."
+        },
+        "assign": {
+          "description": "The process could not be put into its job."
+        },
+        "resume": {
+          "description": "The process, in its job, could not be resumed."
+        },
+        "wait": {
+          "description": "The wait for the started process failed while it ran."
+        },
+        "read": {
+          "description": "The read of what the started process wrote to its standard output failed while it ran."
+        }
+      }
     }
   },
   "domains": {
@@ -13160,6 +13382,17 @@
       "artifact-store",
       "contract",
       "runtime-host"
+    ],
+    "external_": [
+      "execution-kernel",
+      "runtime-host"
+    ],
+    "external_proxy_": [
+      "contract"
+    ],
+    "external_runner_": [
+      "contract",
+      "runtime-config"
     ],
     "fact_": [
       "contract",

@@ -690,16 +690,20 @@ impl HostShared {
 
     /// Workflow #429 R-4 (register §1.239): the runtime fact snapshot with the settings' version
     /// now, both read under the gate every commit of the settings holds, so the snapshot's
-    /// `config.*` records are those of that version.
+    /// `config.*` records are those of that version. FACT-PREFIX (`runtime-client` 27): with
+    /// `key_prefixes`, only the records whose key starts with one of them
+    /// ([`Self::runtime_fact_snapshot_kept`]); and the store's records before them.
     pub(super) fn runtime_fact_snapshot_versioned(
         &self,
-    ) -> RuntimeHostResult<(RuntimeFactSnapshot, u64)> {
+        key_prefixes: Option<&[String]>,
+    ) -> RuntimeHostResult<(RuntimeFactSnapshot, u64, usize)> {
         let _gate = lock(
             &self.config_override_gate,
             ConfigHostLocation::ReadRuntimeConfig,
         )?;
         let version = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?.version();
-        Ok((self.runtime_fact_snapshot()?, version))
+        let (snapshot, total) = self.runtime_fact_snapshot_kept(key_prefixes)?;
+        Ok((snapshot, version, total))
     }
 
     /// Workflow #429 R-4 (rollback test): records `rows` as `host.config_overrides`, as a later
@@ -806,6 +810,28 @@ impl HostShared {
         }
     }
 
+    /// Workflow #501 S4 (`contracts/runtime-config.md`, "External runners"): the
+    /// `external_runners` section in effect, which a run's external steps read (its runners'
+    /// identifiers, device access and probe, and each one's recheck before its program starts).
+    /// The section passed its whole-section check when the configuration was assembled and is not
+    /// settable. Fix round 1 (the run-scope tripwire): a refusal here is not fatal, so the run that
+    /// reads the section ends alone with it; only the configuration's lock that failed (fatal, as
+    /// every lock of a table every instance shares) is the Runtime's.
+    pub(super) fn external_runners_in_effect(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .external_runners()
+            .map_err(|failure| {
+                RuntimeHostError::request(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// Workflow #387 D1c: the `recovery_ladder` section in effect, read and checked once per
     /// change of the configuration. A ladder takes the one in effect when it is admitted as
     /// its snapshot (§4.7).
@@ -896,7 +922,9 @@ impl HostShared {
     /// #422 LN-7c Q (`rd-1026/ln7c/final-query.md` §5): the frame cleaner's keys in effect, read at
     /// each of its rounds: `frame_retention_evidence_max_age_days` (settable; a pass takes it at
     /// its start), `ledger_observer.frame_query_steps_per_second` (settable; read after each
-    /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable).
+    /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable); and
+    /// `frame_retention_diagnostic_max_age_days` (settable, no default: a pass takes it at its
+    /// start, and without it removes no JSON object).
     pub(super) fn frame_cleaner_settings(
         &self,
     ) -> RuntimeHostResult<super::frame_retention::CleanerSettings> {
@@ -916,6 +944,9 @@ impl HostShared {
                 .map_err(refused)?,
             steps_per_second: section.frame_query_steps_per_second,
             chunk_frames: usize::try_from(section.frame_query_chunk_frames).unwrap_or(usize::MAX),
+            diagnostic_max_age_days: config
+                .frame_retention_diagnostic_max_age_days()
+                .map_err(refused)?,
         })
     }
 

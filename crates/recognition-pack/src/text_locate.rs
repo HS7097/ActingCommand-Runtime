@@ -499,6 +499,18 @@ impl RecognitionEvaluator {
                         height: *height,
                     }),
                 ),
+                // A region between two templates is at most the frame's width, `height` tall.
+                (
+                    PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates {
+                        height,
+                        ..
+                    }),
+                    _,
+                ) => (
+                    StaticTextRegion::Relative(target.id.clone()),
+                    u64::from(frame.map_or(0, |(width, _)| width))
+                        .saturating_mul(u64::try_from(*height).unwrap_or(0)),
+                ),
                 // An unusable region is refused by the pack's own validation.
                 (PackRegion::Keyword(_), _) => return Ok(()),
             };
@@ -834,6 +846,14 @@ pub(crate) fn validate_locate_declarations(pack: &RecognitionPack) -> Result<(),
                 format!("locate requires schema_version '{SCHEMA_0_7}'"),
             )?;
         }
+        // A region between two templates has no declared size for a grid or a block search.
+        if crate::is_between_templates(&target.region) {
+            refuse(
+                format!("{base}/locate"),
+                ResourceDeclarationReason::InvalidValue,
+                "a region between two templates is read, never located",
+            )?;
+        }
         if target.case_sensitive {
             refuse(
                 format!("{base}/case_sensitive"),
@@ -890,6 +910,10 @@ pub(crate) fn validate_locate_declarations(pack: &RecognitionPack) -> Result<(),
                     height,
                     ..
                 }) => Some((i64::from(*width), i64::from(*height))),
+                // Refused above.
+                PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates {
+                    ..
+                }) => None,
             };
             validate_cells(cells, region, &format!("{base}/locate/cells"))?;
         }

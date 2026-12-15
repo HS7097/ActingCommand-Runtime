@@ -475,6 +475,12 @@ outcome_keys! {
     channel: vocab(channel),
     lab_option: vocab(lab_option),
     // Workflow #389 U-0. End.
+    // Who asked for an accepted shutdown (`runtime_shutdown_accepted`): the request envelope's
+    // source and actor, and the counter its connection's binding names as the one that forwarded
+    // it.
+    source: vocab(event_source),
+    actor: vocab(event_actor),
+    via: vocab(channel_via),
     // ---- Workflow #386 SR-0 (scheduling rules): begin ----
     required_ms: duration_ms,
     remaining_ms: duration_ms,
@@ -1046,4 +1052,18 @@ outcome_keys! {
     // (`contained_task_resource_reading_unresolved`, `contained_task_resource_reading_recovered`).
     // ----
     reading_misses: records(reading_id, fact_key, reading_problem),
+    // ---- Workflow #501 S2 (contracts/runtime-config.md "External runners"): the external runner a
+    // refusal or a warning names, and which of its files by place, never by path
+    // (`external_runner_unknown`, `external_runner_hash_mismatch`, and since fix round 2
+    // `external_runner_unavailable` and `config_value_invalid` for a runner's shape); Workflow
+    // #501 S3 (contracts/linear-steps.md "External steps"): also the runner a linear step names,
+    // by the identifier the configuration lists it under. ----
+    external_runner: token,
+    external_runner_file: integer,
+    // ---- Workflow #501 S4 fix round 1 (contracts/linear-steps.md "External steps", "The host"):
+    // how the handshake of an external step's program failed (`external_run_handshake_failed`),
+    // and where its start or the wait for it stopped (`external_run_spawn_failed`,
+    // `external_run_wait_failed`). ----
+    external_handshake_failure: vocab(external_handshake_failure),
+    external_run_stage: vocab(external_run_stage),
 }

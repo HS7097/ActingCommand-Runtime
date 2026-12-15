@@ -51,6 +51,7 @@ pub(super) const SETTINGS: CleanerSettings = CleanerSettings {
     evidence_max_age_days: 15,
     steps_per_second: 500_000,
     chunk_frames: 256,
+    diagnostic_max_age_days: None,
 };
 
 /// #422 LN-7c Q: the cleaner's clock at its `round`th call, a minute apart on the monotonic

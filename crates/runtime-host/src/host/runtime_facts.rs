@@ -1408,6 +1408,19 @@ impl HostShared {
 
     /// Seals the live store at the ledger's committed head. Writes nothing.
     pub(super) fn runtime_fact_snapshot(&self) -> RuntimeHostResult<RuntimeFactSnapshot> {
+        self.runtime_fact_snapshot_kept(None)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"): the
+    /// live store sealed at the ledger's committed head as [`Self::runtime_fact_snapshot`] seals
+    /// it, of the records whose key starts with one of `key_prefixes` (every record without them),
+    /// kept under the fact write gate in the store's order, so that only the records answered are
+    /// cloned; and how many records the store held. Writes nothing.
+    pub(super) fn runtime_fact_snapshot_kept(
+        &self,
+        key_prefixes: Option<&[String]>,
+    ) -> RuntimeHostResult<(RuntimeFactSnapshot, usize)> {
         let _gate = lock(&self.fact_write_gate, HostLocation::ReadRuntimeFactSnapshot)?;
         // #422 W1-8 (P30; #422 6463703245): the head the writer last published, read without a
         // writer command. Every record of the store was appended and answered under this gate,
@@ -1419,10 +1432,23 @@ impl HostShared {
             .published_head()
             .map_err(|error| ledger_read_error(&error, HostLocation::ReadRuntimeFactPosition))?;
         let taken_at_unix_ms = self.clock.sample()?.unix_ms;
-        Ok(
-            lock(&self.runtime_facts, HostLocation::ReadRuntimeFactSnapshot)?
-                .snapshot(ledger_position, taken_at_unix_ms),
-        )
+        let store = lock(&self.runtime_facts, HostLocation::ReadRuntimeFactSnapshot)?;
+        let total = store.len();
+        let Some(prefixes) = key_prefixes else {
+            return Ok((store.snapshot(ledger_position, taken_at_unix_ms), total));
+        };
+        let records = store
+            .records()
+            .filter(|record| {
+                prefixes
+                    .iter()
+                    .any(|prefix| record.key.starts_with(prefix.as_str()))
+            })
+            .cloned()
+            .collect();
+        // The image of an empty store, the same header as the whole read's.
+        let sealed = RuntimeFactStore::new().snapshot(ledger_position, taken_at_unix_ms);
+        Ok((RuntimeFactSnapshot { records, ..sealed }, total))
     }
 
     /// Seals the store when it changed since the last seal (Workflow #308 5d-1): the records

@@ -142,17 +142,33 @@
 //! from `first` on the frame P passes on once `settle_ms` has passed, awaited as the entry is, at
 //! most `at_most` rounds ([`PreparedContainedTask::linear_go_again`]).
 //! A task without `again` is admitted, run and recorded as before.
+//!
+//! Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"; [`super::external_step`]): an
+//! operation's effect may be an external step, `"external": {"runner", "args", "max_ms"}`. A run of
+//! a package with one first asks the runtime whether its configuration names each runner
+//! ([`PreparedContainedTask::refuse_unknown_runner`]). The step goes as an application step goes:
+//! its page passed on its frame, it starts, and the runtime runs the runner's one process
+//! ([`ContainedTaskRuntime::run_external`]), no guard, no effect intent and no input of the
+//! kernel's. A process that exited by itself is followed by the effect completion; then an exit
+//! with 0 goes on to the post-input wait and the arrival of its destination, which may be its own
+//! page, an arrival that does not come ending the run with
+//! `contained_task_linear_external_unconfirmed`, and another exit code ends the step and the run
+//! (`external_run_exit_nonzero`). Every end without such an exit ends them with its own code and no
+//! effect completion. It is never retried and has no retry decision. A task without an external
+//! step is admitted, run and recorded as before.
 
 use super::designated_effects::CapFacts;
+use super::external_step::LinearExternal;
 use super::loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use super::observation_window::StillScreen;
 use super::{
     ApplicationEffectSupport, CaptureBackoff, ColorDigest, ContainedTaskBoundaryTiming,
     ContainedTaskError, ContainedTaskGuardOutcome, ContainedTaskOutcome, ContainedTaskRunError,
     ContainedTaskRuntime, ContainedTaskTimingContext, ContainedTaskTrace, DEFAULT_TASK_TIMEOUT_MS,
-    ExtraRounds, InputRecheck, KeyInputSupport, MAX_DECLARED_INTERVAL_MS, MAX_STEP_TIMEOUT_MS,
-    MAX_STEPS, MAX_TASK_TIMEOUT_MS, ObservationFailure, PaceClock, PageCandidates, PageObservation,
-    PointDraw, PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
+    ExternalRunnerSupport, ExternalStepAnswer, ExtraRounds, InputRecheck, KeyInputSupport,
+    MAX_DECLARED_INTERVAL_MS, MAX_STEP_TIMEOUT_MS, MAX_STEPS, MAX_TASK_TIMEOUT_MS,
+    ObservationFailure, PaceClock, PageCandidates, PageObservation, PointDraw,
+    PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
     SharedInterruptShown, StepDraw, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
     invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
@@ -195,6 +211,8 @@ const APPLICATION_UNCONFIRMED: Code =
 const PAGE_CONFIRMATION_FAILED: Code = ExecutionKernelCode::PageConfirmationFailed.code();
 const UNRECORDED_SCREEN: Code = ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.code();
 const KEY_UNSUPPORTED: Code = ExecutionKernelCode::ContainedTaskLinearKeyUnsupported.code();
+const EXTERNAL_UNCONFIRMED: Code =
+    ExecutionKernelCode::ContainedTaskLinearExternalUnconfirmed.code();
 const UNRECOGNIZED_PAGE: &str = "<unrecognized>";
 /// The `from` / `entry_page` of an application entry: any screen, never a detector page.
 pub(super) const ANY_PAGE: &str = "any";
@@ -316,6 +334,9 @@ pub(super) struct LinearStep {
     /// Workflow #477 LR-1: how often a press step presses on its page; `None` for every other
     /// step.
     pub(super) presses: Option<LinearPresses>,
+    /// Workflow #501 S3: an external step's runner, arguments and limit; `None` for every other
+    /// step.
+    external: Option<LinearExternal>,
 }
 
 impl LinearStep {
@@ -758,8 +779,9 @@ impl LinearFrom {
 
 /// A step's one effect: a click, an application lifecycle action (Workflow #336 R24),
 /// (Workflow #463 K1) a select step's one tap on the candidate its attempt chose, (Workflow
-/// #463 KP-1) the key a key step presses, or (Workflow #428 S168-LK) a list reading, whose scan's
-/// moves are its only inputs.
+/// #463 KP-1) the key a key step presses, (Workflow #428 S168-LK) a list reading, whose scan's
+/// moves are its only inputs, or (Workflow #501 S3) an external step, whose runner's process the
+/// runtime runs (the step's `external` holds what it runs).
 #[derive(Clone, Copy)]
 pub(super) enum LinearEffect {
     Click,
@@ -767,6 +789,7 @@ pub(super) enum LinearEffect {
     Select,
     Key(StepKey),
     ReadList,
+    External,
 }
 
 /// How one operation ended without a failure.
@@ -1137,6 +1160,32 @@ fn closing_end(
     }
 }
 
+/// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): an external step whose
+/// process exited with 0 and whose destination did not pass: never retried, as an application
+/// step (§5.3 h), its detail an application step's with the runner in place of the action, its
+/// values naming the step and the runner. A wait that ended on the attempt's loading allowance adds
+/// its loading values.
+fn external_unconfirmed(
+    operation: &TaskOperation,
+    step: &LinearStep,
+    external: &LinearExternal,
+    miss: LinearMiss,
+    awaited: &str,
+) -> ContainedTaskError {
+    ContainedTaskError::with_detail(
+        EXTERNAL_UNCONFIRMED,
+        format!(
+            "{} attempts=1 {} intermediate_seen={}{awaited}",
+            external.detail(&operation.id),
+            step.transition_detail(),
+            miss.kind == LinearMissKind::AfterIntermediate
+        ),
+    )
+    .with_values(external.values(EXTERNAL_UNCONFIRMED, &operation.id))
+    .with_timing(postcondition_timing(miss.elapsed, miss.limit))
+    .with_loading_limit(miss.loading_limit)
+}
+
 /// An application step whose next page did not pass (§5.3 h): never retried. Workflow #407
 /// LOAD-4: a wait that ended on the attempt's loading allowance adds its loading values.
 fn application_unconfirmed(
@@ -1313,7 +1362,9 @@ impl TaskProgram {
             }
             // Workflow #463 KP-1: or a key step, whose word is one of the vocabulary's; a key beside
             // another effect is `operation_effect`. Workflow #428 S168-LK: or a list reading, whose
-            // members were checked above (another effect beside it is refused there).
+            // members were checked above (another effect beside it is refused there). Workflow #501
+            // S3: or an external step, alone too.
+            let external = operation.external.is_some();
             let effect = match (
                 &operation.click,
                 &operation.application,
@@ -1321,17 +1372,24 @@ impl TaskProgram {
                 &operation.key,
                 operation.declares_read_list(),
             ) {
-                (Some(_), None, None, None, false) => LinearEffect::Click,
-                (None, Some(application), None, None, false) => {
+                (Some(_), None, None, None, false) if !external => LinearEffect::Click,
+                (None, Some(application), None, None, false) if !external => {
                     LinearEffect::Application(application.action)
                 }
-                (None, None, Some(_), None, false) => LinearEffect::Select,
-                (None, None, None, Some(key), false) => LinearEffect::Key(
+                (None, None, Some(_), None, false) if !external => LinearEffect::Select,
+                (None, None, None, Some(key), false) if !external => LinearEffect::Key(
                     StepKey::from_word(&key.key)
                         .ok_or_else(|| invalid("key_unknown", Some(operation)))?,
                 ),
-                (None, None, None, None, true) => LinearEffect::ReadList,
+                (None, None, None, None, true) if !external => LinearEffect::ReadList,
+                (None, None, None, None, false) if external => LinearEffect::External,
                 _ => return Err(invalid("operation_effect", Some(operation))),
+            };
+            // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): the external step's
+            // own rules, once it is the operation's one effect.
+            let external = match &operation.external {
+                Some(declared) => Some(declared.admit(operation, control, invalid)?),
+                None => None,
             };
             if matches!(effect, LinearEffect::Application(_))
                 && (operation.retryable.is_some()
@@ -1388,13 +1446,16 @@ impl TaskProgram {
                 }
                 // Workflow #463 K1: a select step chooses on a page, so it never starts from any
                 // screen either; Workflow #463 KP-1: nor does a key step, whose guard is on a page;
-                // Workflow #428 S168-LK: nor does a list reading, whose list is on its page.
+                // Workflow #428 S168-LK: nor does a list reading, whose list is on its page;
+                // Workflow #501 S3 (E5): nor does an external step, whose page is recognised before
+                // the instance is lent.
                 if matches!(
                     effect,
                     LinearEffect::Click
                         | LinearEffect::Select
                         | LinearEffect::Key(_)
                         | LinearEffect::ReadList
+                        | LinearEffect::External
                 ) {
                     return Err(invalid("any_requires_application", Some(operation)));
                 }
@@ -1409,9 +1470,11 @@ impl TaskProgram {
             // Workflow #428 S168-LK: a list reading alone stays on its page (its `to` is its
             // `from`, checked with its members above). Workflow #477 LR-1: and a press step, which
             // must; the declaration gate refuses one whose destination is written as another page
-            // first.
+            // first. Workflow #501 S3 (K3): and an external step may, as a list reading.
             let stays = matches!(&from, LinearFrom::Page(page) if *page == to);
-            if (stays && !matches!(effect, LinearEffect::ReadList) && presses.is_none())
+            if (stays
+                && !matches!(effect, LinearEffect::ReadList | LinearEffect::External)
+                && presses.is_none())
                 || (presses.is_some() && !stays)
             {
                 return Err(invalid("to_equals_from", Some(operation)));
@@ -1510,6 +1573,7 @@ impl TaskProgram {
                 run: None,
                 loading_added,
                 presses,
+                external,
             });
         }
         // Workflow #477 LR-1 fix round 1 (the coordinator's ruling on the review): a press step's
@@ -1880,6 +1944,90 @@ impl PreparedContainedTask {
             .with_values(Outcome::new(KEY_UNSUPPORTED).pack_operation_id(operation.id.as_str()))
             .into()),
         }
+    }
+
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps", K4): the run of an admitted
+    /// plan with external steps asks the runtime once for each runner they name, in path order,
+    /// whether its configuration names it, after `RunStarted` and before any capture, input or
+    /// effect intent, as an instance without an assigned application refuses an application step
+    /// there. The first it does not name ends the run here with `external_runner_unknown`, naming
+    /// the first step of that runner (`pack_operation_id`, `external_runner`): nothing was sent
+    /// and nothing was lent. A plan without an external step asks nothing.
+    pub(super) fn refuse_unknown_runner<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        plan: &LinearPlan,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        let mut asked = BTreeSet::new();
+        for (step, operation) in plan.steps.iter().zip(&self.program.operations) {
+            let Some(external) = &step.external else {
+                continue;
+            };
+            if !asked.insert(external.runner()) {
+                continue;
+            }
+            match runtime
+                .external_runner_support(external.runner())
+                .map_err(ContainedTaskRunError::operation::<R>)?
+            {
+                ExternalRunnerSupport::Configured => {}
+                ExternalRunnerSupport::Unknown => {
+                    return Err(external.unknown_runner(&operation.id).into());
+                }
+                // Workflow #501 S4: a file of the runner that does not pass its check now refuses
+                // the run here as well, with `external_runner_hash_mismatch`.
+                ExternalRunnerSupport::HashMismatch { file, state } => {
+                    return Err(external.hash_mismatch(&operation.id, file, state).into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"; the coordinator's ruling,
+    /// item 1 of what S3 left to S4): the same question as [`Self::refuse_unknown_runner`], asked
+    /// by the host once the run's start is recorded and before anything of it touches the device:
+    /// the store's foreground, a handset's start gate, an entry gate's first capture, a
+    /// prerequisite, navigation or return-home layer, the package's own first capture. A package
+    /// that is no `linear_steps` package, or holds no external step, asks nothing. The kernel's own
+    /// run asks the same again after `RunStarted`, with the same answer.
+    pub fn refuse_unready_runners<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        if self.control.execution_mode != LINEAR_STEPS
+            || !self
+                .program
+                .operations
+                .iter()
+                .any(|operation| operation.external.is_some())
+        {
+            return Ok(());
+        }
+        let plan = self
+            .program
+            .validate_linear(&self.control, &self.detector)?;
+        self.refuse_unknown_runner(runtime, &plan)
+    }
+
+    /// Workflow #501 S4: the package's external steps, each its operation id and its runner's
+    /// identifier, in the order the package writes them; empty for a package that is no
+    /// `linear_steps` package or holds none. The host tags the start of such a step of the run's
+    /// own package with its runner (ledger revision 14, `external`).
+    pub fn external_steps(&self) -> Vec<(String, String)> {
+        if self.control.execution_mode != LINEAR_STEPS {
+            return Vec::new();
+        }
+        self.program
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                operation
+                    .external
+                    .as_ref()
+                    .map(|external| (operation.id.clone(), external.runner().to_owned()))
+            })
+            .collect()
     }
 
     /// Workflow #477 LR-1 (`contracts/linear-steps.md`, "Pressing on one page"; the coordinator's
@@ -2523,6 +2671,19 @@ impl PreparedContainedTask {
                 LinearEffect::Application(action) => {
                     self.linear_application(runtime, run, step_index, operation, action)?;
                 }
+                // Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"; E5): the step's
+                // page passed on the frame it was handed, as a click step's must; then the runtime
+                // runs the runner's one process, as an application step's effect goes (§5.3 b–d).
+                // It declares no retry, so this is its one attempt.
+                LinearEffect::External => {
+                    observation.as_ref().ok_or_else(|| {
+                        ContainedTaskError::new(SharedCode::ContainedTaskPageUnknown.code())
+                    })?;
+                    let external = step.external.as_ref().ok_or_else(|| {
+                        invariant_broken(|outcome| outcome.pack_operation_id(operation.id.as_str()))
+                    })?;
+                    self.linear_external(runtime, run, step_index, operation, external)?;
+                }
                 // Workflow #428 S168-LK (`contracts/linear-steps.md`, "List reading steps"): the
                 // list is read from the frame on which the step's page passed, its first viewport,
                 // within its scan's `max_ms` (the step's window), as on the page graph: its moves
@@ -2599,6 +2760,12 @@ impl PreparedContainedTask {
                 return Err(
                     application_unconfirmed(operation, step, action, miss, &awaited).into(),
                 );
+            }
+            // Workflow #501 S3 (E4): nor is an external step, whose process exited with 0 and whose
+            // destination did not come; the step's own code, not the closing decision's.
+            if let Some(external) = &step.external {
+                Self::linear_step_finished(runtime, step_index, operation, UNRECOGNIZED_PAGE)?;
+                return Err(external_unconfirmed(operation, step, external, miss, &awaited).into());
             }
             // LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A2): a step of
             // `again`'s block that leaves the block's page declares no retry (admission holds it),
@@ -3860,6 +4027,49 @@ impl PreparedContainedTask {
             }
         }
         Self::linear_effect_completed(runtime, run, step_index, operation)
+    }
+
+    /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"; E4): an external step's
+    /// effect, as an application step's (§5.3 b–d): no guard, no effect intent and no input of the
+    /// kernel's. After the task deadline check the runtime runs the runner's one process and
+    /// answers how it ended. A process that exited by itself, whatever its exit code, is followed by
+    /// the effect completion; then an exit with 0 goes on to the step's post-input wait and arrival,
+    /// and any other code ends the step and the run with `external_run_exit_nonzero`, naming the
+    /// runner and the code. Every end without such an exit (the runtime runs none, the process did
+    /// not start, it ran to its limit, the runner is unknown or hashes otherwise, the backend gives
+    /// no address) ends the step and the run with its own code and no effect completion; a stop of
+    /// the run ends it with the runtime's error. No `StepFinished` follows any of these ends: no
+    /// page was awaited.
+    fn linear_external<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        run: LinearRun,
+        step_index: u32,
+        operation: &TaskOperation,
+        external: &LinearExternal,
+    ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        let deadline = run.timing.deadline();
+        if budget_now(runtime, run.timing.pace()) >= deadline {
+            return Err(self
+                .task_timeout_error(
+                    runtime,
+                    TaskTimingStage::BeforeInput,
+                    deadline,
+                    None,
+                    run.timing.pace(),
+                )
+                .into());
+        }
+        let answer = runtime
+            .run_external(&external.request(&operation.id))
+            .map_err(ContainedTaskRunError::operation::<R>)?;
+        if matches!(answer, ExternalStepAnswer::Exited { .. }) {
+            Self::linear_effect_completed(runtime, run, step_index, operation)?;
+        }
+        match external.failure(&operation.id, answer) {
+            Some(failure) => Err(failure.into()),
+            None => Ok(()),
+        }
     }
 
     /// `EffectCompleted` at the `EffectCompletedRecord` boundary, after a click or an

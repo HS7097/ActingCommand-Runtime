@@ -134,10 +134,10 @@ pub use pool_view::*;
 // `ContainedTaskRequest.prerequisite_paths` (`ContainedTaskPrerequisitePath`), which only a direct
 // run given paths sends; a request without it is byte for byte that of 16, declared [12, 17].
 // Revision 18 (Workflow #511 HOSTDESK-1, since 0.12.114): the status member `emulator_host`
-// (`emulator_host.rs`), which a reader of 17 or lower refuses; the Runtime answers it on no
-// connection bound to `ui` (nor one that came `via` the UI), so the console gets every answer as
-// before, and `min` stays 12: declared [12, 18]. HOSTDESK-2 (the same release, before the
-// revision was first released) changes the member's shape in place: `placement` is where the
+// (`emulator_host.rs`), which a reader of 17 or lower refuses; until FGBG-1 the Runtime answered
+// it on no connection bound to `ui` (nor one that came `via` the UI), so the console got every
+// answer as before, and `min` stayed 12: declared [12, 18]. HOSTDESK-2 (the same release, before
+// the revision was first released) changes the member's shape in place: `placement` is where the
 // host program runs, each desktop's emulators, a service running twice and the Runtime's own
 // desktop, beside the setting `next_start`, `background_desktop` and `mismatch`. Revision 19 (#479
 // PERSON fix round 1, since 0.12.116): the request member `ResumeScheduling.person_dealt_with`, a
@@ -157,7 +157,20 @@ pub use pool_view::*;
 // `DisplayRuleViewed` (`display_rule.rs`), which no client of 21 sends; every other request is
 // answered as before, declared [12, 22]. Revision 23 (POOL-VIEW): the request kind `PoolView` with
 // its result `PoolViewed` (`pool_view.rs`), which no client of 22 sends; every earlier request is
-// answered as before, declared [12, 23].
+// answered as before, declared [12, 23]. Revision 25 (FGBG-1): the request member
+// `Status.with_pending_move` and the status member `emulator_host.pending_move`
+// (`EmulatorHostPendingMove`), answered only to a `Status` that asks it, on any channel, so a
+// request without it is answered as under revision 24 but for the console; the same release
+// answers `emulator_host` on a connection bound to `ui` (or `via` the UI) too, in revision 18's
+// shape from the Runtime's latest read, which a reader of 17 or lower refuses, so `min` is 18:
+// declared [18, 25]. Revision 26 (LIFECYCLE-PHASE): the page request member
+// `RuntimeEventQueryPageRequest.with_lifecycle_phase` and the answer member
+// `PublicPayload.lifecycle_phase` (`PublicLifecyclePhase`, its words open `LifecycleWord`s), which
+// only a page that asks for its lifecycle records' phases sends and gets (a page without it is
+// byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26]. Revision 27
+// (FACT-PREFIX): the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
+// `records_total`, which only a read by key prefixes sends and gets (a read without it is byte for
+// byte that of 26, its answer too); `min` stays 18, declared [18, 27].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -2117,10 +2130,12 @@ pub struct RuntimeControlPlaneStatus {
     agent_wake: Option<AgentWakeStatus>,
     /// Workflow #511 HOSTDESK-1 (since 0.12.114, `runtime-client` 18): where the emulator host
     /// program runs, one bounded read made for this answer; absent where the provider has no
-    /// emulator host to read and on a connection bound to `ui` (or `via` the UI). Boxed (HOSTDESK-2):
-    /// the member grew with the read's sides and the setting, and inline it would make this status,
-    /// and so the observed-state fact that carries it, far larger than that fact's other variants;
-    /// the wire is the same.
+    /// emulator host to read. FGBG-1 (`runtime-client` [18, 25]): on a connection bound to `ui`
+    /// (or `via` the UI) the Runtime's latest read, absent until it made one; on any other bound
+    /// connection a read made for this answer; `pending_move` only when the `Status` asked it. Boxed
+    /// (HOSTDESK-2): the member grew with the read's sides and the setting, and inline it would
+    /// make this status, and so the observed-state fact that carries it, far larger than that
+    /// fact's other variants; the wire is the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emulator_host: Option<Box<EmulatorHostStatus>>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
@@ -3798,6 +3813,14 @@ pub struct RuntimeEventQueryPageRequest {
     /// whose manifest declares `runtime-client` 22 or later.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     with_sampling: bool,
+    /// LIFECYCLE-PHASE (`runtime-client` 26): each runtime lifecycle record's public payload on
+    /// the page carries its phase (`PublicPayload::lifecycle_phase`, `{kind, decision?, drill?}`):
+    /// the phase's word, a shutdown request's decision and the drill tag, no identity. Absent
+    /// (false), the request serializes, and the page answers, byte for byte as before. A Runtime
+    /// of 25 or lower cannot decode a request that names it: a client sends it only to a Runtime
+    /// whose manifest declares `runtime-client` 26 or later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    with_lifecycle_phase: bool,
 }
 
 impl RuntimeEventQueryPageRequest {
@@ -3808,6 +3831,7 @@ impl RuntimeEventQueryPageRequest {
             snapshot_position: None,
             without_run_recovery: false,
             with_sampling: false,
+            with_lifecycle_phase: false,
         };
         request.validate()?;
         Ok(request)
@@ -3878,6 +3902,20 @@ impl RuntimeEventQueryPageRequest {
     pub const fn carries_sampling(&self) -> bool {
         self.with_sampling
     }
+
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the same page with each runtime lifecycle record's
+    /// public payload carrying its phase.
+    #[must_use]
+    pub fn with_lifecycle_phase(mut self) -> Self {
+        self.with_lifecycle_phase = true;
+        self
+    }
+
+    /// LIFECYCLE-PHASE: whether the page's public payloads carry their lifecycle records' phases
+    /// (not by default).
+    pub const fn carries_lifecycle_phase(&self) -> bool {
+        self.with_lifecycle_phase
+    }
 }
 
 impl Default for RuntimeEventQueryPageRequest {
@@ -3888,6 +3926,7 @@ impl Default for RuntimeEventQueryPageRequest {
             snapshot_position: None,
             without_run_recovery: false,
             with_sampling: false,
+            with_lifecycle_phase: false,
         }
     }
 }
@@ -4276,7 +4315,15 @@ pub enum RuntimeOperation {
     RequestShutdown {
         target: RuntimeShutdownTarget,
     },
-    Status,
+    /// The control plane's status. FGBG-1 (`runtime-client` 25): `with_pending_move` asks
+    /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
+    /// Absent (false), the request serializes, and the status answers, byte for byte as under
+    /// revision 24. A client sends it only to a Runtime whose manifest declares `runtime-client`
+    /// 25 or later.
+    Status {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_pending_move: bool,
+    },
     ProjectInterface {
         request: ProjectInterfaceRequest,
     },
@@ -4284,7 +4331,20 @@ pub enum RuntimeOperation {
         as_of_ledger_position: u64,
     },
     MonitorStatus,
-    RuntimeFactSnapshot,
+    /// Reads the Runtime's own fact store (a general read that records nothing).
+    RuntimeFactSnapshot {
+        /// FACT-PREFIX (`runtime-client` 27; `contracts/runtime-fact-store.md`, "Read operation"):
+        /// the Runtime keeps only the records whose key starts with one of these, then builds and
+        /// measures the answer, which then carries `records_total`. 1 to
+        /// [`crate::MAX_RUNTIME_FACT_KEY_PREFIXES`] prefixes, each a valid start of a runtime fact
+        /// key ([`crate::validate_runtime_fact_key_prefixes`]). Absent, the request serializes,
+        /// and is answered, byte for byte as under revision 26. A Runtime of 26 or lower does not
+        /// know the member and answers the whole store as if it were absent (an internally tagged
+        /// unit variant passes over the members it does not name): a client sends it only to a
+        /// Runtime whose manifest declares `runtime-client` 27 or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_prefixes: Option<Vec<String>>,
+    },
     /// Reads one instance's facts (Workflow #389 MCP-4, register W2): a general read from memory
     /// that records nothing, like `Status`. `instance` is the registered instance alias; the
     /// answer is `RuntimeResult::InstanceFactSnapshot`.
@@ -4769,6 +4829,39 @@ pub enum RuntimeOperation {
 }
 
 impl RuntimeOperation {
+    /// The status read, as every revision sends it (`Status` without `with_pending_move`).
+    pub const fn status() -> Self {
+        Self::Status {
+            with_pending_move: false,
+        }
+    }
+
+    /// FGBG-1 (`runtime-client` 25): the status read that asks `emulator_host.pending_move` too.
+    pub const fn status_with_pending_move() -> Self {
+        Self::Status {
+            with_pending_move: true,
+        }
+    }
+
+    /// The whole read of the Runtime's own facts, as every revision sends it
+    /// (`RuntimeFactSnapshot` without `key_prefixes`).
+    pub const fn runtime_fact_snapshot() -> Self {
+        Self::RuntimeFactSnapshot { key_prefixes: None }
+    }
+
+    /// FACT-PREFIX (`runtime-client` 27): the read of the Runtime's own facts whose key starts with
+    /// one of `key_prefixes`.
+    pub fn runtime_fact_snapshot_by_prefixes<S: AsRef<str>>(key_prefixes: &[S]) -> Self {
+        Self::RuntimeFactSnapshot {
+            key_prefixes: Some(
+                key_prefixes
+                    .iter()
+                    .map(|prefix| prefix.as_ref().to_owned())
+                    .collect(),
+            ),
+        }
+    }
+
     pub fn acquire_lease(instance_alias: impl Into<String>, holder_id: IssuedHolderId) -> Self {
         Self::AcquireLease {
             instance_alias: instance_alias.into(),
@@ -4823,9 +4916,9 @@ impl RuntimeOperation {
         match self {
             Self::RequestShutdown { target } => target.validate(),
             Self::Health
-            | Self::Status
+            | Self::Status { .. }
             | Self::MonitorStatus
-            | Self::RuntimeFactSnapshot
+            | Self::RuntimeFactSnapshot { key_prefixes: None }
             | Self::PerformanceStatus
             | Self::FactRefreshStatus
             | Self::StartReport
@@ -4976,6 +5069,11 @@ impl RuntimeOperation {
                     ))
                 }
             }
+            // FACT-PREFIX: 1 to MAX_RUNTIME_FACT_KEY_PREFIXES starts of a runtime fact key.
+            Self::RuntimeFactSnapshot {
+                key_prefixes: Some(prefixes),
+            } => crate::validate_runtime_fact_key_prefixes(prefixes)
+                .map_err(|error| RuntimeContractError::new(error.code())),
             // Workflow #428 S168-LB1a: a key prefix is a non-empty start of an instance fact key.
             // Workflow #503 FACT-P: a page's cursor names a record's place, a key and a scope.
             Self::InstanceFactSnapshot {
@@ -5195,7 +5293,7 @@ impl fmt::Debug for RuntimeOperation {
         formatter.write_str(match self {
             Self::Health => "RuntimeOperation::Health",
             Self::RequestShutdown { .. } => "RuntimeOperation::RequestShutdown",
-            Self::Status => "RuntimeOperation::Status",
+            Self::Status { .. } => "RuntimeOperation::Status",
             Self::ProjectInterface { .. } => {
                 "RuntimeOperation::ProjectInterface(<version-negotiation>)"
             }
@@ -5203,7 +5301,7 @@ impl fmt::Debug for RuntimeOperation {
                 "RuntimeOperation::ProjectPolicyInputIdentity(<ledger-position>)"
             }
             Self::MonitorStatus => "RuntimeOperation::MonitorStatus",
-            Self::RuntimeFactSnapshot => "RuntimeOperation::RuntimeFactSnapshot",
+            Self::RuntimeFactSnapshot { .. } => "RuntimeOperation::RuntimeFactSnapshot",
             Self::InstanceFactSnapshot { .. } => {
                 "RuntimeOperation::InstanceFactSnapshot(<redacted>)"
             }
@@ -5973,6 +6071,11 @@ pub enum RuntimeResult {
         /// shape). R-4 fills it from 0.12.36 (register §1.239); absent in every answer before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_version: Option<u64>,
+        /// FACT-PREFIX (`runtime-client` 27): the store's records before the request's
+        /// `key_prefixes` kept some of them; absent for a request without them, so a whole read's
+        /// answer is byte for byte that of 26.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        records_total: Option<u32>,
     },
     /// `InstanceFactSnapshot` (Workflow #389 MCP-4, register W2): the instance's facts and the
     /// read's state source (register W1), never a ledger position of the snapshot.
@@ -7258,6 +7361,20 @@ pub enum RuntimeShutdownDecision {
     AlreadyStopping,
 }
 
+impl RuntimeShutdownDecision {
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the word the decision serializes as, the
+    /// `decision` of a shutdown request's public phase (`PublicLifecyclePhase`). The match names
+    /// every decision, so a decision added without its word does not compile.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Busy => "busy",
+            Self::OwnerMismatch => "owner_mismatch",
+            Self::AlreadyStopping => "already_stopping",
+        }
+    }
+}
+
 impl RuntimeInfo {
     pub const fn shutdown_target(&self) -> RuntimeShutdownTarget {
         RuntimeShutdownTarget {
@@ -7513,3 +7630,8 @@ mod gate_479_person;
 // 23).
 #[cfg(test)]
 mod gate_pool_view;
+
+// FACT-PREFIX: the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
+// `records_total` (`runtime-client` 27).
+#[cfg(test)]
+mod gate_fact_prefix;

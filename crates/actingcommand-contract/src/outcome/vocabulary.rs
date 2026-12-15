@@ -6,8 +6,8 @@
 
 use super::VocabularyToken;
 use crate::{
-    InstallSlot, InstallTransitionPhase, LedgerSegmentEdge, LedgerSource, RuntimeReceiptState,
-    Sensitivity,
+    EventActor, EventSource, InstallSlot, InstallTransitionPhase, LedgerSegmentEdge, LedgerSource,
+    RuntimeReceiptState, Sensitivity,
 };
 
 crate::outcome_vocabulary! {
@@ -348,6 +348,44 @@ impl VocabularyToken for RuntimeReceiptState {
             Self::Completed => "completed",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// The source a request's envelope names, as `runtime_shutdown_accepted` says who asked; the
+/// tokens are the envelope's own spellings.
+impl VocabularyToken for EventSource {
+    const VOCABULARY: &'static str = "event_source";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime",
+            Self::Scheduler => "scheduler",
+            Self::Device => "device",
+            Self::Cli => "cli",
+            Self::Ui => "ui",
+            Self::Lab => "lab",
+            Self::System => "system",
+            Self::Adapter => "adapter",
+        }
+    }
+}
+
+/// The actor a request's envelope names, as `runtime_shutdown_accepted` says who asked; the
+/// tokens are the envelope's own spellings.
+impl VocabularyToken for EventActor {
+    const VOCABULARY: &'static str = "event_actor";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Runtime => "runtime",
+            Self::Scheduler => "scheduler",
+            Self::Cli => "cli",
+            Self::Ui => "ui",
+            Self::Lab => "lab",
+            Self::Agent => "agent",
+            Self::System => "system",
         }
     }
 }

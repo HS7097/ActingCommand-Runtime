@@ -21,6 +21,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# Workflow #501 S4 fix round 1: the process's one start lock, which a helper's start takes.
+actingcommand-contract = { workspace = true }
 # AGT-T1: `probe_process`, a session owner's id and creation time.
 actingcommand-host-metrics = { workspace = true }
 # AGT-T3: a DSH message's two request ids, derived from its id. AGT-T1b: the compiled Claude

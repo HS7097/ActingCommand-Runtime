@@ -87,7 +87,15 @@ pub(crate) fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
-    let mut child = command.spawn().map_err(RunFailure::Spawn)?;
+    // Workflow #501 S4 fix round 1: the start under the process's one start lock
+    // (`actingcommand_contract::process_start`), held for the start alone, so that the helper
+    // never inherits a pipe end the Runtime's process-tree runner makes inheritable for its own
+    // program's start.
+    let spawned = {
+        let _start = actingcommand_contract::process_start::process_start_lock();
+        command.spawn()
+    };
+    let mut child = spawned.map_err(RunFailure::Spawn)?;
     let supervised = supervise(&mut child, input, bounds, deadline, stopped, now);
     let ended = end(&mut child);
     match (supervised, ended) {

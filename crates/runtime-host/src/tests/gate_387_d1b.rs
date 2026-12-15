@@ -121,7 +121,7 @@ fn configure(
 
 /// The rows of one runtime fact, from the Runtime's fact snapshot.
 fn fact_rows(client: &mut TestClient, key: &str) -> Option<Vec<BTreeMap<String, FactScalar>>> {
-    let request = client.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = client.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = client.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("expected the runtime fact snapshot: {receipt:?}");
@@ -139,7 +139,7 @@ fn fact_rows(client: &mut TestClient, key: &str) -> Option<Vec<BTreeMap<String, 
 /// Workflow #429 R-4: the settings' version the Runtime's fact snapshot answers now (its
 /// `config_version`, beside the snapshot).
 fn snapshot_version(client: &mut TestClient) -> u64 {
-    let request = client.request(RuntimeOperation::RuntimeFactSnapshot);
+    let request = client.request(RuntimeOperation::runtime_fact_snapshot());
     let receipt = client.send(&request);
     let Some(RuntimeResult::RuntimeFactSnapshot {
         config_version: Some(version),

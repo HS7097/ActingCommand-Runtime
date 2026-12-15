@@ -48,6 +48,8 @@ mod gate_455_rr4b1;
 mod gate_503_factp;
 // POOL-VIEW: an application's pools read now, `runtime-client` 23.
 mod gate_pool_view;
+// FACT-PREFIX: the Runtime's own facts read by key prefixes, `runtime-client` 27.
+mod gate_fact_prefix;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,
@@ -454,6 +456,7 @@ fn fields_v1_task_run_projects_verified_fields_and_redacts_personal_values() {
                         failure_severe: false,
                         scheduling_disposition: if failed { None } else { Some(disposition) },
                         task_timing: None,
+                        external_result: None,
                     },
                     AuditInput::new(),
                 )
@@ -736,6 +739,7 @@ fn projected_terminal_task_event(issuer: &IdentifierIssuer, sequence: u64) -> Pr
                 failure_severe: false,
                 scheduling_disposition: Some(disposition),
                 task_timing: None,
+                external_result: None,
             },
             AuditInput::new(),
         )

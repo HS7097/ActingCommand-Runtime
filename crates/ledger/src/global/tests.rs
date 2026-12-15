@@ -605,6 +605,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -634,6 +635,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                         .expect("mapped disposition"),
                     ),
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -663,6 +665,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                         .expect("mapped disposition"),
                     ),
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -686,6 +689,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -709,6 +713,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: true,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -732,6 +737,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -757,6 +763,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -1056,6 +1063,7 @@ fn scheduled_recovery_drafts() -> ScheduledRecoveryDrafts {
                     failure_severe: false,
                     scheduling_disposition: None,
                     task_timing: None,
+                    external_result: None,
                 },
                 AuditInput::new(),
             )
@@ -3247,6 +3255,10 @@ mod gate_ln7c_o;
 // evidence-frame rule (T-evidence), the open that reads no frame (T-open) and the stop (T-pace).
 #[path = "tests/gate_ln7c_q.rs"]
 mod gate_ln7c_q;
+// The diagnostic JSON objects of ended runs: statement D answers `remove` only when every
+// condition holds, on a real formal root.
+#[path = "tests/gate_diag_evict.rs"]
+mod gate_diag_evict;
 // #422 LN-7c V: `ledger-maintenance verify` checks the frame cleaner's statements against the full
 // view: a matching root reports nothing, a consistently wrong frame index row is reported.
 #[path = "tests/gate_ln7c_v.rs"]
@@ -3311,6 +3323,11 @@ mod gate_512;
 // effect intent's sampling evidence (the SQLite view pages are the forensics crate's gate).
 #[path = "tests/gate_392_rev22.rs"]
 mod gate_392_rev22;
+// LIFECYCLE-PHASE (`runtime-client` 26): a page asked `with_lifecycle_phase` on the segment store
+// carries each runtime lifecycle record's phase (the SQLite view pages are the forensics crate's
+// gate).
+#[path = "tests/gate_rc26_lifecycle.rs"]
+mod gate_rc26_lifecycle;
 // RUN-LEASE-END (O1): a run of the current epoch whose lease was released or expired without a
 // terminal holds no frame of its instance; the full view classes the frames as the query does.
 #[path = "tests/gate_run_lease_end.rs"]
