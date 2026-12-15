@@ -153,6 +153,8 @@ impl Fixture {
         set_modified(&path, modified);
     }
 
+    /// The observation of this state root. `status` reads F's log once more after it decides, so
+    /// the fixture outlives every `status_of` of its observation.
     fn observed(&self) -> Observed {
         observe::observe_owner(
             &self.state,
@@ -240,7 +242,8 @@ fn sd_watch_a_close_after_an_accepted_request_names_who_asked_and_when() {
         EventActor::Lab,
         Some((RuntimeChannel::Lab, Some(ChannelVia::Ui))),
     );
-    let observed = Fixture::closed_owner(&stopped_log(&line)).observed();
+    let fixture = Fixture::closed_owner(&stopped_log(&line));
+    let observed = fixture.observed();
     let (decision, member, attention) = status_of(&observed);
     assert_eq!(envelope(&decision), formal_close("epoch_closed"));
     assert!(attention.is_empty(), "{attention:?}");
@@ -271,7 +274,8 @@ fn sd_watch_a_close_after_an_accepted_request_names_who_asked_and_when() {
     );
 
     let no_door = accepted(EventSource::Cli, EventActor::Cli, None);
-    let observed = Fixture::closed_owner(&stopped_log(&no_door)).observed();
+    let fixture = Fixture::closed_owner(&stopped_log(&no_door));
+    let observed = fixture.observed();
     let (decision, member, attention) = status_of(&observed);
     assert_eq!(envelope(&decision), formal_close("epoch_closed"));
     assert!(attention.is_empty(), "{attention:?}");
@@ -308,7 +312,8 @@ fn sd_watch_a_close_after_an_accepted_request_names_who_asked_and_when() {
 fn sd_watch_a_close_without_the_line_has_no_member() {
     let torn = "OUTCOME actingd: {\"schema_version\":\"actingcommand.outcome.v1\",\"code\":\"runtime_shutdown_accepted\",\"cat\n";
     for log in [stopped_log(""), stopped_log(torn)] {
-        let observed = Fixture::closed_owner(&log).observed();
+        let fixture = Fixture::closed_owner(&log);
+        let observed = fixture.observed();
         let (decision, member, attention) = status_of(&observed);
         assert_eq!(envelope(&decision), formal_close("epoch_closed"), "{log}");
         assert_eq!(member, None, "{log}");
@@ -344,8 +349,12 @@ fn sd_watch_a_broken_line_has_no_member_and_one_warning() {
                     .expect("a value of the whole line");
             }
         }
-        let line = daemon_lines("INFO", &info(observe::SHUTDOWN_ACCEPTED, values));
-        let observed = Fixture::closed_owner(&stopped_log(&line)).observed();
+        let line = daemon_lines(
+            "INFO",
+            &info(HostCode::RuntimeShutdownAccepted.as_str(), values),
+        );
+        let fixture = Fixture::closed_owner(&stopped_log(&line));
+        let observed = fixture.observed();
         let (decision, member, attention) = status_of(&observed);
         assert_eq!(envelope(&decision), formal_close("epoch_closed"), "{line}");
         assert_eq!(member, None, "{line}");
@@ -431,7 +440,8 @@ fn sd_watch_a_live_runtime_has_no_member() {
         EventActor::User,
         Some((RuntimeChannel::Ui, None)),
     );
-    let closed = Fixture::closed_owner(&stopped_log(&line)).observed();
+    let fixture = Fixture::closed_owner(&stopped_log(&line));
+    let closed = fixture.observed();
     let (_, member, _) = status_of(&closed);
     assert!(member.is_some(), "the closed owner's line is read");
 

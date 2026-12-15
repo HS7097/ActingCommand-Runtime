@@ -799,9 +799,13 @@ pub fn terminal_outcome(tail: &str, root: Option<&Path>) -> Option<Outcome> {
     }
 }
 
-/// The code of the report line an accepted shutdown request leaves in the daemon log, before
-/// `runtime_stopped` (`contracts/runtime-interface.md`, "Who asked for an accepted shutdown").
-pub const SHUTDOWN_ACCEPTED: &str = "runtime_shutdown_accepted";
+/// Whether `outcome` is the report line an accepted shutdown request leaves in the daemon log,
+/// before `runtime_stopped` (`contracts/runtime-interface.md`, "Who asked for an accepted
+/// shutdown"). Its code is the runtime host's, which this crate does not depend on outside its
+/// tests, so this one function spells it (the outcome guard's standing entry of it).
+fn names_shutdown_accepted(outcome: &Outcome) -> bool {
+    outcome.code().as_str() == "runtime_shutdown_accepted"
+}
 
 /// Who asked for an accepted shutdown and when, as its `runtime_shutdown_accepted` line says:
 /// `requested_at_unix_ms` is the line's `at_unix_ms`; the words are the line's own.
@@ -842,45 +846,50 @@ pub fn shutdown_line(tail: &str) -> ShutdownLine {
         serde_json::from_str::<OutcomeEnvelope>(envelope)
             .ok()
             .map(OutcomeEnvelope::into_outcome)
-            .filter(|outcome| outcome.code().as_str() == SHUTDOWN_ACCEPTED)
+            .filter(names_shutdown_accepted)
     }) else {
         return ShutdownLine::Absent;
     };
     match shutdown_request(&outcome) {
         Ok(request) => ShutdownLine::Read(request),
-        Err(name) => ShutdownLine::Unrecognised { name },
+        Err(UnreadValue(name)) => ShutdownLine::Unrecognised { name },
     }
 }
+
+/// The name of the value a `runtime_shutdown_accepted` line lacks or holds no word of its
+/// vocabulary in ([`ShutdownLine::Unrecognised`]).
+struct UnreadValue(&'static str);
 
 /// The request a `runtime_shutdown_accepted` line names, or the name of a value it lacks or
 /// cannot be read. `channel` and `via` may be absent; `source`, `actor`, `request_id` and
 /// `at_unix_ms` may not.
-fn shutdown_request(outcome: &Outcome) -> Result<ShutdownRequest, &'static str> {
+fn shutdown_request(outcome: &Outcome) -> Result<ShutdownRequest, UnreadValue> {
     Ok(ShutdownRequest {
-        source: word::<EventSource>(outcome, "source")?.ok_or("source")?,
-        actor: word::<EventActor>(outcome, "actor")?.ok_or("actor")?,
+        source: word::<EventSource>(outcome, "source")?.ok_or(UnreadValue("source"))?,
+        actor: word::<EventActor>(outcome, "actor")?.ok_or(UnreadValue("actor"))?,
         channel: word::<RuntimeChannel>(outcome, "channel")?,
         via: word::<ChannelVia>(outcome, "via")?,
-        request_id: word::<RequestId>(outcome, "request_id")?.ok_or("request_id")?,
+        request_id: word::<RequestId>(outcome, "request_id")?.ok_or(UnreadValue("request_id"))?,
         requested_at_unix_ms: outcome
             .value("at_unix_ms")
             .and_then(Value::as_u64)
-            .ok_or("at_unix_ms")?,
+            .ok_or(UnreadValue("at_unix_ms"))?,
     })
 }
 
 /// The value `name` of `outcome` as its text when it reads as a `T` (a word of the vocabulary
-/// `T` spells, or a request id): `Ok(None)` without the value, `Err(name)` with any other value.
+/// `T` spells, or a request id): `Ok(None)` without the value, `Err` naming `name` with any other
+/// value.
 fn word<T: serde::de::DeserializeOwned>(
     outcome: &Outcome,
     name: &'static str,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<String>, UnreadValue> {
     let Some(value) = outcome.value(name) else {
         return Ok(None);
     };
     match (value.as_str(), serde_json::from_value::<T>(value.clone())) {
         (Some(text), Ok(_)) => Ok(Some(text.to_owned())),
-        _ => Err(name),
+        _ => Err(UnreadValue(name)),
     }
 }
 
