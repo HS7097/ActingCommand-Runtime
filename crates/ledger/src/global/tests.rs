@@ -3319,6 +3319,11 @@ mod gate_512;
 // effect intent's sampling evidence (the SQLite view pages are the forensics crate's gate).
 #[path = "tests/gate_392_rev22.rs"]
 mod gate_392_rev22;
+// LIFECYCLE-PHASE (`runtime-client` 26): a page asked `with_lifecycle_phase` on the segment store
+// carries each runtime lifecycle record's phase (the SQLite view pages are the forensics crate's
+// gate).
+#[path = "tests/gate_rc26_lifecycle.rs"]
+mod gate_rc26_lifecycle;
 // RUN-LEASE-END (O1): a run of the current epoch whose lease was released or expired without a
 // terminal holds no frame of its instance; the full view classes the frames as the query does.
 #[path = "tests/gate_run_lease_end.rs"]

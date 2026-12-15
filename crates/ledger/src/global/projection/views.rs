@@ -4,9 +4,9 @@ use super::*;
 use actingcommand_contract::outcome::{LadderClass, catalog_json};
 use actingcommand_contract::{
     EventSeverity, InputPayload, LedgerEventPosition, LedgerFailureResolution, LedgerPageLimit,
-    LedgerReadScope, LedgerRecoveryGap, LedgerRecoveryState, LedgerRunRecovery, RecognitionPayload,
-    RecognitionVerdict, RunId, RuntimeEventQueryCursor, RuntimeEventQueryPage,
-    RuntimeEventQueryPageRequest, parse_ladder_class,
+    LedgerReadScope, LedgerRecoveryGap, LedgerRecoveryState, LedgerRunRecovery,
+    PublicProjectionAsked, RecognitionPayload, RecognitionVerdict, RunId, RuntimeEventQueryCursor,
+    RuntimeEventQueryPage, RuntimeEventQueryPageRequest, parse_ladder_class,
 };
 
 // The existing query bound also caps recovery context. Truncation is an explicit Unknown.
@@ -195,17 +195,24 @@ pub(in crate::global) fn project_selected<E: LedgerEventRead>(
         budget_stop.unwrap_or(snapshot)
     };
     let budget_limited = !count_limited && budget_stop.is_some();
+    // Workflow #392 (`runtime-client` 22) and LIFECYCLE-PHASE (`runtime-client` 26): what the page
+    // asks its public payloads to carry, its effect intents' sampling evidence and its lifecycle
+    // records' phases.
+    let asked = PublicProjectionAsked {
+        sampling: request.carries_sampling(),
+        lifecycle_phase: request.carries_lifecycle_phase(),
+    };
     let mut rows: Vec<_> = selected
         .iter()
         .map(|event| {
             let mut row = project_at(event, profile, snapshot);
-            // Workflow #392 (`runtime-client` 22): a page asked with sampling gives each public
-            // payload the sampling evidence its effect intent keeps; a full payload has it already,
-            // and a page asked without it is projected as before.
-            if request.carries_sampling()
+            // A page that asks for either gets each public payload projected once more, carrying
+            // what it asks; a full payload has the sampling evidence already and no public phase,
+            // and a page that asks for neither is projected as before.
+            if asked.any()
                 && let ProjectionPayload::Public(public) = &mut row.payload
             {
-                **public = event.payload().public_projection_with_sampling();
+                **public = event.payload().public_projection_asked(asked);
             }
             if let Some(retention) = context.retention {
                 row.artifact_evictions = retention.observations(event, snapshot);

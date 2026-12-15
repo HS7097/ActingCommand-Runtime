@@ -2144,6 +2144,46 @@ pub enum RuntimeLifecyclePhase {
     },
 }
 
+impl RuntimeLifecyclePhase {
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the word the phase serializes as its `kind`, the
+    /// `kind` of its public phase ([`PublicLifecyclePhase`]). The match names every phase, so a
+    /// phase added without its word does not compile.
+    pub fn kind_word(&self) -> &'static str {
+        match self {
+            Self::BackendOpenObserved => "backend_open_observed",
+            Self::PriorEpochOwnerImported => "prior_epoch_owner_imported",
+            Self::PriorEpochScopeClosed => "prior_epoch_scope_closed",
+            Self::PriorEpochOwnerReleasedByExit { .. } => "prior_epoch_owner_released_by_exit",
+            Self::VendorStdioClose { .. } => "vendor_stdio_close",
+            Self::AdbTargetRecovery => "adb_target_recovery",
+            Self::DeviceDiagnosticDetail => "device_diagnostic_detail",
+            Self::DeviceDiagnosticSummary => "device_diagnostic_summary",
+            Self::PolicyForwardEntered => "policy_forward_entered",
+            Self::PolicyForwardReturned { .. } => "policy_forward_returned",
+            Self::StrategicReportEntered => "strategic_report_entered",
+            Self::StrategicReportReturned { .. } => "strategic_report_returned",
+            Self::ShutdownRequested => "shutdown_requested",
+            Self::ShutdownRequest { .. } => "shutdown_request",
+            Self::ResourceQuiescence { .. } => "resource_quiescence",
+            Self::StartupPackageScheduled { .. } => "startup_package_scheduled",
+            Self::RecoveryLadderStarted { .. } => "recovery_ladder_started",
+            Self::RecoveryRungFinished { .. } => "recovery_rung_finished",
+            Self::InstancePreparationFinished { .. } => "instance_preparation_finished",
+            Self::RecoveryEnvironmentReady { .. } => "recovery_environment_ready",
+            Self::RecoveryInstanceStopped { .. } => "recovery_instance_stopped",
+            Self::RecoveryLadderFinished { .. } => "recovery_ladder_finished",
+            Self::RecoveryLadderSuppressed { .. } => "recovery_ladder_suppressed",
+            Self::FactSnapshotSetSkipped { .. } => "fact_snapshot_set_skipped",
+            Self::ResourceFenceLifted { .. } => "resource_fence_lifted",
+            Self::StandardPackRead { .. } => "standard_pack_read",
+            Self::DeviceLinkObserved { .. } => "device_link_observed",
+            Self::DeviceStateObserved { .. } => "device_state_observed",
+            Self::TaggedStateLoaded { .. } => "tagged_state_loaded",
+            Self::TaggedStateEnabled { .. } => "tagged_state_enabled",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeLifecyclePayload {
@@ -2215,6 +2255,24 @@ impl RuntimeLifecyclePayload {
 
     pub fn phase(&self) -> RuntimeLifecyclePhase {
         self.phase.clone()
+    }
+
+    /// LIFECYCLE-PHASE (`runtime-client` 26): the record's phase as a page asked
+    /// `with_lifecycle_phase` shows it: the phase's word, a shutdown request's decision and the
+    /// drill tag; nothing that identifies a process, an owner, a request, an event, an instance
+    /// or a configuration, and no time or count.
+    pub fn public_phase(&self) -> PublicLifecyclePhase {
+        let decision = match &self.phase {
+            RuntimeLifecyclePhase::ShutdownRequest { decision, .. } => {
+                Some(LifecycleWord::written(decision.as_str()))
+            }
+            _ => None,
+        };
+        PublicLifecyclePhase {
+            kind: LifecycleWord::written(self.phase.kind_word()),
+            decision,
+            drill: self.drill,
+        }
     }
 }
 
@@ -13861,7 +13919,7 @@ impl EventPayload {
     }
 
     pub fn public_projection(&self) -> PublicEventPayload {
-        self.public_projection_of(None)
+        self.public_projection_asked(PublicProjectionAsked::default())
     }
 
     /// Workflow #392 (`runtime-client` 22): [`Self::public_projection`] that carries an effect
@@ -13869,10 +13927,18 @@ impl EventPayload {
     /// record, and an effect intent recorded without one, projects exactly as
     /// [`Self::public_projection`] does.
     pub fn public_projection_with_sampling(&self) -> PublicEventPayload {
-        self.public_projection_of(effect_intent_sampling(self))
+        self.public_projection_asked(PublicProjectionAsked {
+            sampling: true,
+            lifecycle_phase: false,
+        })
     }
 
-    fn public_projection_of(&self, sampling: Option<&InputSamplingEvidence>) -> PublicEventPayload {
+    /// LIFECYCLE-PHASE (`runtime-client` 26): [`Self::public_projection`] carrying what `asked`
+    /// asks for: an effect intent's input sampling evidence as its record keeps it (`sampling`,
+    /// as [`Self::public_projection_with_sampling`] does) and a runtime lifecycle record's public
+    /// phase (`lifecycle_phase`, [`RuntimeLifecyclePayload::public_phase`]). A record that has
+    /// neither, and every projection that asks for nothing, is [`Self::public_projection`].
+    pub fn public_projection_asked(&self, asked: PublicProjectionAsked) -> PublicEventPayload {
         let event_type = self.event_type();
         let detail = self.family_payload().detail();
         let authoring = resource_authoring(self);
@@ -14040,7 +14106,12 @@ impl EventPayload {
             agent_attempt_limit: agent_wake
                 .map(|value| value.budget().max_attempts())
                 .or_else(|| agent_session.map(|value| value.status().budget().max_attempts())),
-            sampling: sampling.map(|value| Box::new(value.clone())),
+            sampling: effect_intent_sampling(self)
+                .filter(|_| asked.sampling)
+                .map(|value| Box::new(value.clone())),
+            lifecycle_phase: runtime_lifecycle(self)
+                .filter(|_| asked.lifecycle_phase)
+                .map(|value| Box::new(value.public_phase())),
         };
         match self {
             Self::Provider(_) => PublicEventPayload::Provider(payload),
@@ -14309,6 +14380,16 @@ fn effect_intent_sampling(payload: &EventPayload) -> Option<&InputSamplingEviden
     }
 }
 
+/// LIFECYCLE-PHASE: a runtime lifecycle record's payload, the one whose phase a page may ask
+/// for; `None` for every other record, the two other payloads of its event type
+/// (`device.self_check`, `device.backend_switched`) among them.
+fn runtime_lifecycle(payload: &EventPayload) -> Option<&RuntimeLifecyclePayload> {
+    match payload {
+        EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) => Some(value),
+        _ => None,
+    }
+}
+
 fn policy_dispatch(payload: &EventPayload) -> Option<&PolicyDispatchPayload> {
     match payload {
         EventPayload::Policy(PolicyPayload::DispatchIntent(value))
@@ -14340,6 +14421,112 @@ fn catalog_transition(payload: &EventPayload) -> Option<&CatalogTransitionPayloa
         | EventPayload::Catalog(CatalogPayload::RolledBack(value))
         | EventPayload::Catalog(CatalogPayload::TransitionFailed(value)) => Some(value),
         _ => None,
+    }
+}
+
+/// LIFECYCLE-PHASE (`runtime-client` 26): what a page asks its public payloads to carry beyond
+/// [`EventPayload::public_projection`], the page request's `with_sampling` and
+/// `with_lifecycle_phase`; the default asks for nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PublicProjectionAsked {
+    /// Workflow #392: an effect intent's input sampling evidence (`sampling`).
+    pub sampling: bool,
+    /// LIFECYCLE-PHASE: a runtime lifecycle record's public phase (`lifecycle_phase`).
+    pub lifecycle_phase: bool,
+}
+
+impl PublicProjectionAsked {
+    /// Whether it asks for anything: a page that asks for nothing is projected as before.
+    pub const fn any(self) -> bool {
+        self.sampling || self.lifecycle_phase
+    }
+}
+
+/// LIFECYCLE-PHASE (`runtime-client` 26): the longest [`LifecycleWord`].
+pub const MAX_LIFECYCLE_WORD_BYTES: usize = 64;
+
+/// LIFECYCLE-PHASE (`runtime-client` 26): one word of a runtime lifecycle record's public phase,
+/// its `kind` or its `decision` ([`PublicLifecyclePhase`]): 1 to 64 bytes of lowercase ASCII
+/// letters, digits and `_`, starting with a letter, checked when it is read. The vocabulary is
+/// open: the Runtime writes the words of the phases and decisions it records, which grow without a
+/// new interface revision, so a reader meets words it does not know and explains them generically.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct LifecycleWord(Box<str>);
+
+impl LifecycleWord {
+    /// The word `text`; `None` when it is not of the form.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::valid(text).then(|| Self(text.into()))
+    }
+
+    /// Whether `text` has the form of a word.
+    pub fn valid(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        (1..=MAX_LIFECYCLE_WORD_BYTES).contains(&bytes.len())
+            && bytes[0].is_ascii_lowercase()
+            && bytes
+                .iter()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// A word of the Runtime's own vocabulary: a phase's `kind_word` or a decision's word.
+    fn written(word: &'static str) -> Self {
+        debug_assert!(Self::valid(word), "a lifecycle word: {word}");
+        Self(word.into())
+    }
+}
+
+impl<'de> Deserialize<'de> for LifecycleWord {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if Self::valid(&text) {
+            Ok(Self(text.into_boxed_str()))
+        } else {
+            Err(de::Error::invalid_value(
+                de::Unexpected::Str(&text),
+                &"a lifecycle word: 1 to 64 bytes of lowercase ASCII letters, digits and _, \
+                  starting with a letter",
+            ))
+        }
+    }
+}
+
+/// LIFECYCLE-PHASE (`runtime-client` 26): a runtime lifecycle record's phase on a page asked
+/// `with_lifecycle_phase` ([`PublicPayload::lifecycle_phase`]). `kind` is the phase's word (the
+/// record's `phase.kind`); `decision` is a shutdown request's decision, on `shutdown_request`
+/// alone; `drill` is `true` on a drill's own ladder record and absent on every other. It names
+/// nothing that identifies a process, an owner, a request, an event, an instance or a
+/// configuration, and no time or count. Unknown members are refused: a member added later comes
+/// with a request member of its own or a raised `min`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicLifecyclePhase {
+    kind: LifecycleWord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decision: Option<LifecycleWord>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    drill: bool,
+}
+
+impl PublicLifecyclePhase {
+    /// The phase's word.
+    pub const fn kind(&self) -> &LifecycleWord {
+        &self.kind
+    }
+
+    /// A shutdown request's decision; `None` on every other phase.
+    pub const fn decision(&self) -> Option<&LifecycleWord> {
+        self.decision.as_ref()
+    }
+
+    /// Whether the record is a drill's own ladder record.
+    pub const fn drill(&self) -> bool {
+        self.drill
     }
 }
 
@@ -14505,6 +14692,11 @@ pub struct PublicPayload {
     /// serializes byte for byte as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sampling: Option<Box<InputSamplingEvidence>>,
+    /// LIFECYCLE-PHASE (`runtime-client` 26): a runtime lifecycle record's public phase, only on
+    /// a page asked `with_lifecycle_phase` ([`EventPayload::public_projection_asked`]); absent on
+    /// every other record and every other projection, which serializes byte for byte as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifecycle_phase: Option<Box<PublicLifecyclePhase>>,
 }
 
 impl PublicPayload {
@@ -14512,6 +14704,12 @@ impl PublicPayload {
     /// `with_sampling`.
     pub fn sampling(&self) -> Option<&InputSamplingEvidence> {
         self.sampling.as_deref()
+    }
+
+    /// LIFECYCLE-PHASE: the runtime lifecycle record's public phase, on a page asked
+    /// `with_lifecycle_phase`.
+    pub fn lifecycle_phase(&self) -> Option<&PublicLifecyclePhase> {
+        self.lifecycle_phase.as_deref()
     }
 
     pub fn backend_open(&self) -> Option<&crate::BackendOpenSummary> {
