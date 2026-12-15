@@ -3995,6 +3995,17 @@ pub(crate) fn validate_candidate_layouts(pack: &RecognitionPack, errors: &mut Ve
                     Some(RecognitionTarget::ClickOnly(_)) => errors.push(format!(
                         "{target_pointer}: target '{target_id}' is click-only and cannot be evaluated"
                     )),
+                    // A region between two templates is read on its own, never as a slot's.
+                    Some(target)
+                        if crate::between_templates::reads_between_templates(
+                            pack,
+                            target.id(),
+                        ) =>
+                    {
+                        errors.push(format!(
+                            "{target_pointer}: target '{target_id}' reads between two templates, which a candidate layout does not read"
+                        ))
+                    }
                     Some(RecognitionTarget::Composite(_))
                         if *value == CandidateFeatureValue::MeasureMilli =>
                     {

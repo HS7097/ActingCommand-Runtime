@@ -135,7 +135,9 @@ pub struct ProjectionCatalog {
     pub fields: BTreeSet<FieldKey>,
     pub pages: BTreeSet<String>,
     field_privacy: BTreeMap<FieldKey, Privacy>,
-    relative_anchors: BTreeMap<String, String>,
+    /// The anchors of each OCR target placed by templates: one beside a `template_relative`
+    /// region's anchor, two for a region between two templates.
+    relative_anchors: BTreeMap<String, Vec<String>>,
     /// Composite checks and the members they evaluate, and value tests (Workflow #396 REC-6)
     /// and the OCR targets their sides read.
     composite_members: BTreeMap<String, Vec<String>>,
@@ -228,14 +230,26 @@ impl ProjectionCatalog {
         };
         for target in rows(pack, "targets")? {
             unique(&mut catalog.targets, id(target, "id")?)?;
-            if target.get("type").and_then(Value::as_str) == Some("ocr")
-                && target.pointer("/region/mode").and_then(Value::as_str)
-                    == Some("template_relative")
-            {
-                catalog.relative_anchors.insert(
-                    id(target, "id")?,
-                    id(&target["region"], "anchor_target_id")?,
-                );
+            if target.get("type").and_then(Value::as_str) == Some("ocr") {
+                match target.pointer("/region/mode").and_then(Value::as_str) {
+                    Some("template_relative") => {
+                        catalog.relative_anchors.insert(
+                            id(target, "id")?,
+                            vec![id(&target["region"], "anchor_target_id")?],
+                        );
+                    }
+                    // A region between two templates hangs on both of its anchors.
+                    Some("between_templates") => {
+                        catalog.relative_anchors.insert(
+                            id(target, "id")?,
+                            vec![
+                                id(&target["region"]["left"], "anchor_target_id")?,
+                                id(&target["region"]["right"], "anchor_target_id")?,
+                            ],
+                        );
+                    }
+                    _ => {}
+                }
             }
             if target.get("type").and_then(Value::as_str) == Some("composite") {
                 let members = rows(target, "members")?
@@ -522,22 +536,24 @@ impl VerifiedProjectionMetadata {
                     }))
     }
 
-    /// A personal classification on the target, a field bound to it, or a target sharing its
-    /// relative OCR anchor.
+    /// A personal classification on the target, a field bound to it, or a target sharing one of
+    /// its relative OCR anchors (one, or two for a region between two templates).
     fn classified_personal(&self, target: &str) -> bool {
-        let root = self
-            .catalog
-            .relative_anchors
-            .get(target)
-            .map(String::as_str)
-            .unwrap_or(target);
+        let roots = match self.catalog.relative_anchors.get(target) {
+            Some(anchors) => anchors.iter().map(String::as_str).collect::<Vec<_>>(),
+            None => vec![target],
+        };
         let related = |candidate: &str| {
-            candidate == root
+            roots.contains(&candidate)
                 || self
                     .catalog
                     .relative_anchors
                     .get(candidate)
-                    .is_some_and(|anchor| anchor == root)
+                    .is_some_and(|anchors| {
+                        anchors
+                            .iter()
+                            .any(|anchor| roots.contains(&anchor.as_str()))
+                    })
         };
         self.declaration
             .targets

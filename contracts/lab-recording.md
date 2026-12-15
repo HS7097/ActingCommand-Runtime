@@ -6137,7 +6137,7 @@ the package it came with.
   each such case with the warning `record_case_whole_frame` (`{code, case, page, targets,
   message}`, `targets` the targets of its page that read the whole frame; exit 0), so that the
   agent who chose that region sees it. The tool proposes nothing and refuses nothing for it. A target whose region
-  is no fixed rectangle inside the frame (relative to a template, or the keyword `full_frame`; no
+  is no fixed rectangle inside the frame (relative to a template or between two, or the keyword `full_frame`; no
   recording generates one) cannot be pasted where it is read, and the check stops there with an
   error.
 - **A public recording's scenes hold no pixel of a value reading** (#463 PRIV-3, 0.12.74; the
@@ -6157,7 +6157,7 @@ the package it came with.
     read's rectangle): the whole **bound** (a row cut by the band's edge shows its quantity too);
   - a layout's shared read that the list marks a reading: its rectangle **as a whole** (a target the
     shared read serves takes its text from blocks anywhere inside it);
-  - a reading nothing confines (the keyword `full_frame`, a region placed relative to a template, a
+  - a reading nothing confines (the keyword `full_frame`, a region placed relative to a template or between two, a
     `repeated_anchor` layout without a band), or whose bound is the whole coordinate space: no scene
     can be made without its pixels, so the recording cannot be public. The self-check `cases`
     refuses with `record_case_reading_unbounded` (3, `details{target}`), one for each such target,

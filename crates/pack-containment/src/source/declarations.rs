@@ -263,6 +263,17 @@ pub(super) fn task_declaration_error(
     error
 }
 
+/// Where a source `region` stands, which decides the modes it takes: a static one (`full_frame`
+/// or `rect`) anywhere, `template_relative` in a template's color check or an OCR target, and a
+/// region between two templates in an OCR target only, checked against the task's coordinate
+/// space `[width, height]`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RegionUse {
+    Static,
+    ColorCheck,
+    OcrTarget([u64; 2]),
+}
+
 /// Workflow #428 CFL-2 (design CF v2 §5.12): whether an OCR target's source `region` is the whole
 /// frame: `full_frame`, or a `rect` or `template_relative` region the size of `frame` (the
 /// declared `coordinate_space`).
@@ -2418,7 +2429,7 @@ impl Declaration<'_> {
         self.source_region(
             self.required(object, pointer, "region")?,
             &child(pointer, "region"),
-            false,
+            RegionUse::Static,
         )?;
         // Workflow #463 SEL-GRID G2: `{"max": m, "line_height": h}`, both unsigned; their values
         // are the derived recognition pack's (`contracts/selection-graph.md`, "The lines of a name
@@ -2681,13 +2692,22 @@ impl Declaration<'_> {
         }
     }
 
-    fn source_region(&self, value: &Value, pointer: &str, relative: bool) -> CliOutcome<()> {
+    fn source_region(&self, value: &Value, pointer: &str, used: RegionUse) -> CliOutcome<()> {
+        let relative = used != RegionUse::Static;
         let mode = value.get("mode").and_then(Value::as_str).ok_or_else(|| {
             self.error(
                 &child(pointer, "mode"),
                 ResourceDeclarationReason::InvalidType,
             )
         })?;
+        // An OCR target's region between two templates (`contracts/ocr-fields.md`, "A region
+        // between two templates"), within the task's coordinate space; any other use refuses its
+        // mode below.
+        if mode == "between_templates"
+            && let RegionUse::OcrTarget(frame) = used
+        {
+            return self.between_region(value, pointer, frame);
+        }
         match mode {
             "full_frame" => {
                 self.object(value, pointer, &["mode"])?;
@@ -2736,6 +2756,88 @@ impl Declaration<'_> {
             _ => {
                 return Err(self.error(
                     &child(pointer, "mode"),
+                    ResourceDeclarationReason::InvalidValue,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// An OCR target's region between two templates: exactly `mode`, `left`, `right`, `top`,
+    /// `height` and `min_width`, each required; each side exactly `anchor_target_id` (a string)
+    /// and `inset` (`0..=` the frame's width), the two anchors distinct; `top` exactly `from`
+    /// (`left` or `right`) and `offset` (a signed 32-bit integer); `height` in `1..=` the frame's
+    /// height and `min_width` in `1..=` its width. A member missing is `MissingField`, one of the
+    /// wrong type `InvalidType`, one not of the region `UnknownField`, and a value out of its
+    /// range `InvalidValue`, each at its own pointer.
+    fn between_region(&self, value: &Value, pointer: &str, frame: [u64; 2]) -> CliOutcome<()> {
+        let object = self.object(
+            value,
+            pointer,
+            &["mode", "left", "right", "top", "height", "min_width"],
+        )?;
+        let mut anchors = Vec::new();
+        for side in ["left", "right"] {
+            let side_pointer = child(pointer, side);
+            let edge = self.object(
+                self.required(object, pointer, side)?,
+                &side_pointer,
+                &["anchor_target_id", "inset"],
+            )?;
+            let anchor = self.required(edge, &side_pointer, "anchor_target_id")?;
+            self.string(anchor, &child(&side_pointer, "anchor_target_id"))?;
+            let inset = self.required(edge, &side_pointer, "inset")?;
+            self.unsigned(inset, &child(&side_pointer, "inset"))?;
+            if inset.as_u64().is_some_and(|inset| inset > frame[0]) {
+                return Err(self.error(
+                    &child(&side_pointer, "inset"),
+                    ResourceDeclarationReason::InvalidValue,
+                ));
+            }
+            anchors.push(anchor);
+        }
+        if anchors[0] == anchors[1] {
+            return Err(self.error(
+                &child(&child(pointer, "right"), "anchor_target_id"),
+                ResourceDeclarationReason::InvalidValue,
+            ));
+        }
+        let top_pointer = child(pointer, "top");
+        let top = self.object(
+            self.required(object, pointer, "top")?,
+            &top_pointer,
+            &["from", "offset"],
+        )?;
+        let from = self.required(top, &top_pointer, "from")?;
+        self.string(from, &child(&top_pointer, "from"))?;
+        if !matches!(from.as_str(), Some("left" | "right")) {
+            return Err(self.error(
+                &child(&top_pointer, "from"),
+                ResourceDeclarationReason::InvalidValue,
+            ));
+        }
+        let offset = self.required(top, &top_pointer, "offset")?;
+        let Some(offset) = offset.as_i64() else {
+            return Err(self.error(
+                &child(&top_pointer, "offset"),
+                ResourceDeclarationReason::InvalidType,
+            ));
+        };
+        if i32::try_from(offset).is_err() {
+            return Err(self.error(
+                &child(&top_pointer, "offset"),
+                ResourceDeclarationReason::InvalidValue,
+            ));
+        }
+        for (field, bound) in [("height", frame[1]), ("min_width", frame[0])] {
+            let length = self.required(object, pointer, field)?;
+            self.unsigned(length, &child(pointer, field))?;
+            if length
+                .as_u64()
+                .is_some_and(|length| length == 0 || length > bound)
+            {
+                return Err(self.error(
+                    &child(pointer, field),
                     ResourceDeclarationReason::InvalidValue,
                 ));
             }
@@ -2816,7 +2918,12 @@ impl Declaration<'_> {
         let object = self.object(value, pointer, fields)?;
         self.string(self.required(object, pointer, "id")?, &child(pointer, "id"))?;
         if let Some(region) = object.get("region") {
-            self.source_region(region, &child(pointer, "region"), family == "ocr_targets")?;
+            let used = if family == "ocr_targets" {
+                RegionUse::OcrTarget(frame)
+            } else {
+                RegionUse::Static
+            };
+            self.source_region(region, &child(pointer, "region"), used)?;
         } else if !canonical || family != "anchors" {
             self.required(object, pointer, "region")?;
         }
@@ -2874,7 +2981,11 @@ impl Declaration<'_> {
                     )?;
                     let region = self.required(check, &pointer, "region")?;
                     if region.get("mode").is_some() {
-                        self.source_region(region, &child(&pointer, "region"), true)?;
+                        self.source_region(
+                            region,
+                            &child(&pointer, "region"),
+                            RegionUse::ColorCheck,
+                        )?;
                     } else {
                         self.rect(region, &child(&pointer, "region"))?;
                     }

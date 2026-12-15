@@ -308,6 +308,7 @@ fn read_at(frame: (u32, u32), (x, y, width, height): (i32, i32, i32, i32)) -> Oc
             height,
         }),
         unresolved: None,
+        between: None,
     }
 }
 

@@ -514,6 +514,49 @@ For example, `offset` `(28, 0)`, 56 by 20, on an anchor that matched at `(90, 70
 reads the rectangle `(115, 70, 50, 18)`. On an anchor without `scales` the same box stays 56 by
 20 wherever the anchor matched.
 
+## A region between two templates
+
+`package` revision 48, `ledger` revision 15. An OCR target's region may lie between two templates,
+for a text whose width changes: `{"mode": "between_templates", "left": {"anchor_target_id",
+"inset"}, "right": {"anchor_target_id", "inset"}, "top": {"from", "offset"}, "height",
+"min_width"}`, every member required, no Runtime default. The two anchors are distinct templates of
+the same pack whose search region is static (a rectangle or `full_frame`) and that declare `unique`:
+an anchor seen twice in its search region fails its uniqueness, which is an anchor that did not
+match. Each `inset` is `0..=` the coordinate space's width, `height` `1..=` its height, `min_width`
+`1..=` its width, `top.from` `left` or `right`, `top.offset` a signed 32-bit integer.
+
+On each frame both anchors are evaluated, and in checked `i32` arithmetic:
+
+1. either anchor that did not pass leaves the region unresolved, `anchor_not_matched`;
+2. a length follows the factor its own anchor matched at (each `inset`), the others that of the
+   `top.from` anchor (`top.offset`, `height` and `min_width`, these two at least 1), each as a
+   `template_relative` box's lengths scale; a value out of range is `coordinate_overflow`;
+3. the left bound is the left anchor's matched right edge (`x + width`) plus its inset, the right
+   bound the right anchor's matched left edge (`x`) less its inset, the top the `top.from` anchor's
+   matched top plus `top.offset`; a value out of range is `coordinate_overflow`;
+4. a width (right bound less left bound) below `min_width`, the bounds crossed included, is
+   `region_too_narrow`;
+5. a rectangle `(left, top, width, height)` not inside the frame is `out_of_frame`, its rectangle
+   kept in `roi`;
+6. else it is the region read.
+
+There is no fallback to a fixed box or a fixed bound: a region that cannot be placed between its
+two anchors is not read and no provider is called. A required field fails the task with
+`contained_task_ocr_fields_unresolved`, a reading has the problem `region_unresolved`, a value
+test's side `region_unresolved`. Asked whether it passed (a page rule, a check member, a guard), a
+region with `anchor_not_matched` or `region_too_narrow` did not pass (`failure`
+`ocr_region_unresolved`, Workflow #390 R-10); `out_of_frame` and `coordinate_overflow` stay
+evaluation errors. Such a target is refused in a page's `forbidden`, directly or as a check member,
+and it is never located (`locate`), sampled (`target_consensus`, a sample's jitter), a candidate
+layout's slot target, feature or shared read's target, or a color check's region; neither anchor
+declares `target_consensus`.
+
+Its evidence (`ledger` 15) names no `anchor_target_id`, `anchor_match` or `offset`; `between` holds
+both anchors with their matches (whether or not they passed) and declared insets, `top_from`,
+`top_offset` and `min_width`, as declared. `width` and `height` are the rectangle's when there is
+one (read or `out_of_frame`), else the declared `min_width` and `height`. A run's evidence brings
+both anchors' boxes to the device frame as a single anchor's (`display-adapter.md`, section 8).
+
 ## Located text
 
 Workflow #396 REC-1. An OCR target of recognition pack schema `0.7` (task schema `0.9`

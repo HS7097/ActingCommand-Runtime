@@ -1311,6 +1311,7 @@ fn filters_events_by_persisted_fields_with_stable_cursor() {
                         height: 2,
                     }),
                     unresolved: None,
+                    between: None,
                 },
                 raw_text: "neutral ".repeat(8000),
                 derived_text: "neutral".to_owned(),

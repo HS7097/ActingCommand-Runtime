@@ -135,6 +135,9 @@
 //! - **A `linear_steps` external step**, 47 (Workflow #501 S3): the member `external` of an
 //!   operation, whatever it holds, in a `linear_steps` pack, read where the kernel's admission
 //!   reads it, as revisions 17 and 22 read a key step and a list reading, a row of [`ROWS`].
+//! - **An OCR region between two templates**, 48: the word `between_templates` of a region's
+//!   `mode`, in a pack of either mode, a row of [`ROWS`]; a region of another mode keeps its
+//!   revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -289,6 +292,9 @@ const READ_LOUD_REVISION: u64 = 46;
 /// Revision 47: a `linear_steps` external step (Workflow #501 S3), the member `external` of an
 /// operation (a row of [`ROWS`]).
 const EXTERNAL_REVISION: u64 = 47;
+/// Revision 48: an OCR target's region between two templates, the word `between_templates` of a
+/// region's `mode` (a row of [`ROWS`]).
+const BETWEEN_TEMPLATES_REVISION: u64 = 48;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -433,11 +439,11 @@ const fn when(
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
-/// (READ-LOUD) 46, and (Workflow #501 S3) 47, and the register sections they cite, and the B
-/// train's sections, put into a revision: each with its file, its place, what it holds, its
-/// condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists them
-/// with their sources).
-const ROWS: [Row; 78] = [
+/// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and the
+/// register sections they cite, and the B train's sections, put into a revision: each with its
+/// file, its place, what it holds, its condition and its revision (`contracts/resource-verify.md`,
+/// "The `package` revision", lists them with their sources).
+const ROWS: [Row; 79] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -949,6 +955,18 @@ const ROWS: [Row; 78] = [
         Place::Under("operations"),
         Condition::LinearSteps,
         EXTERNAL_REVISION,
+    ),
+    // 48 (contracts/ocr-fields.md, "A region between two templates"): an OCR target's region
+    // between two templates, the word `between_templates` of a `region`'s `mode`, in a pack of
+    // either mode: every Runtime before it refuses the word at its declaration gate
+    // (`InvalidValue` at `/ocr_targets/<i>/region/mode`). A region of another mode keeps its
+    // revision.
+    holding(
+        TASK,
+        "mode",
+        Place::Under("region"),
+        Holds::Text("between_templates"),
+        BETWEEN_TEMPLATES_REVISION,
     ),
 ];
 

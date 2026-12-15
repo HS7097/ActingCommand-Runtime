@@ -2953,6 +2953,40 @@ pub enum OcrRegionUnresolvedReason {
     AnchorNotMatched,
     CoordinateOverflow,
     OutOfFrame,
+    /// Ledger revision 15: a region between two templates whose left bound does not lie at least
+    /// its declared `min_width` left of its right bound (the bounds crossed, or too close).
+    RegionTooNarrow,
+}
+
+/// A side of a region between two templates (`contracts/ocr-fields.md`, "A region between two
+/// templates"): the anchor whose top the region's top follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrBetweenSide {
+    Left,
+    Right,
+}
+
+/// Ledger revision 15: one side's anchor of a region between two templates, as it was evaluated
+/// on the frame (whether or not it passed), with the side's declared inset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcrBetweenEdgeEvidence {
+    pub anchor_target_id: String,
+    pub anchor_match: OcrAnchorMatch,
+    pub inset: i32,
+}
+
+/// Ledger revision 15: the two anchors of a region between two templates and the declared values
+/// that place it between them, as declared (before any scale of an anchor's match).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcrBetweenEvidence {
+    pub left: OcrBetweenEdgeEvidence,
+    pub right: OcrBetweenEdgeEvidence,
+    pub top_from: OcrBetweenSide,
+    pub top_offset: i32,
+    pub min_width: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2967,6 +3001,11 @@ pub struct OcrRegionEvidence {
     pub height: i32,
     pub roi: Option<OcrRegionRect>,
     pub unresolved: Option<OcrRegionUnresolvedReason>,
+    /// Ledger revision 15: a region between two templates names its two anchors here, and then no
+    /// `anchor_target_id`, `anchor_match` or `offset`; absent for every other region, whose
+    /// evidence keeps its revision-14 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub between: Option<OcrBetweenEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3067,3 +3106,8 @@ pub enum TaskParamValue {
 #[cfg(test)]
 #[path = "taskflow/gate_450_fl1.rs"]
 mod gate_450_fl1;
+
+// The region evidence of an OCR region between two templates (ledger revision 15).
+#[cfg(test)]
+#[path = "taskflow/gate_ocr_between.rs"]
+mod gate_ocr_between;

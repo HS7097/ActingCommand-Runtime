@@ -175,7 +175,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `application.intent`, shapes only (no Runtime of L-1 writes one); Workflow #522 S1 shares the
 ///   revision: the word `factor` of a run's geometry record's `display_map.scale_by`, whose map
 ///   then names no `scale_area`; revision-3 to revision-13 ledgers are still read, so [3, 14], one
-///   way.
+///   way. An OCR region between two templates raises `max` to 15: the optional member `between` of
+///   an OCR region's evidence and the word `region_too_narrow` of its `unresolved`; revision-3 to
+///   revision-14 ledgers are still read, so [3, 15], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -312,7 +314,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   pack without them keeps its revision, so [3, 46]. Workflow #501 S3 raises it to 47: a
 ///   `linear_steps` operation's `external`, an external step, which every Runtime before it
 ///   refuses at its declaration gate (`UnknownField` at `/operations/<i>/external`); a pack
-///   without it keeps its revision, so [3, 47].
+///   without it keeps its revision, so [3, 47]. An OCR region between two templates raises it to
+///   48: the `mode` `between_templates` of an OCR target's region, which every Runtime before it
+///   refuses at its declaration gate (`InvalidValue` at `/ocr_targets/<i>/region/mode`); a pack
+///   without it keeps its revision, so [3, 48].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -403,8 +408,8 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 14]),
-    ("package", [3, 47]),
+    ("ledger", [3, 15]),
+    ("package", [3, 48]),
     ("runtime-client", [18, 25]),
     ("runtime-outcomes", [1, 1]),
 ];

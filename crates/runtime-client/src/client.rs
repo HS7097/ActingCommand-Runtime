@@ -79,6 +79,9 @@ pub use player_hold::{PreparedPlayerHoldAcquire, PreparedPlayerHoldRelease};
 // Workflow #407 GPU-1 C: official OCR reads DirectML evidence.
 #[cfg(test)]
 mod gate_407_gpu1c;
+// The evidence of an OCR region between two templates (ledger revision 15).
+#[cfg(test)]
+mod gate_ocr_between;
 
 #[cfg(feature = "test-observation")]
 use crate::test_observation::{
@@ -5574,6 +5577,10 @@ fn validate_ocr_region_evidence(
     {
         return Err(invalid());
     }
+    // Ledger revision 15: a region between two templates names its two anchors in `between`.
+    if let Some(between) = &region.between {
+        return validate_between_region_evidence(region, between);
+    }
     match (
         &region.anchor_target_id,
         &region.anchor_match,
@@ -5640,6 +5647,86 @@ fn validate_ocr_region_evidence(
             }
         }
         _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+/// Ledger revision 15: the evidence of a region between two templates. It names no single anchor;
+/// each of its two anchors (distinct, named) has a box in the frame and a comparison its own rule
+/// makes, its insets are at least 0 and its least width at least 1. Either anchor that did not
+/// pass is `anchor_not_matched` with no region; both passed and no region is `region_too_narrow`
+/// or `coordinate_overflow`; a region has the evidence's size, lies across between the left
+/// anchor's left edge and the right anchor's right edge, and is `out_of_frame` exactly when it
+/// leaves the frame. The exact bounds are not recomputed: in device-frame pixels the boxes are
+/// rounded outward, which keeps only these relations.
+fn validate_between_region_evidence(
+    region: &actingcommand_contract::OcrRegionEvidence,
+    between: &actingcommand_contract::OcrBetweenEvidence,
+) -> RuntimeClientResult<()> {
+    use actingcommand_contract::OcrRegionUnresolvedReason as Reason;
+    let invalid = || official_ocr_error(ClientCode::RuntimeOfficialOcrRegionInvalid);
+    let within = |rect: &actingcommand_contract::OcrRegionRect| {
+        rect.x >= 0
+            && rect.y >= 0
+            && rect.width > 0
+            && rect.height > 0
+            && i64::from(rect.x) + i64::from(rect.width) <= i64::from(region.frame_width)
+            && i64::from(rect.y) + i64::from(rect.height) <= i64::from(region.frame_height)
+    };
+    let anchor_holds = |id: &str, anchor: &actingcommand_contract::OcrAnchorMatch| {
+        !id.is_empty()
+            && id.len() <= 4096
+            && within(&anchor.rect)
+            && anchor.raw_score.is_finite()
+            && anchor.score.is_finite()
+            && (0.0..=1.0).contains(&anchor.score)
+            && anchor.threshold.is_finite()
+            && (0.0..=1.0).contains(&anchor.threshold)
+            && anchor_comparison_holds(anchor)
+    };
+    let (left, right) = (&between.left.anchor_match, &between.right.anchor_match);
+    if region.anchor_target_id.is_some()
+        || region.anchor_match.is_some()
+        || region.offset.is_some()
+        || between.left.anchor_target_id == between.right.anchor_target_id
+        || between.left.inset < 0
+        || between.right.inset < 0
+        || between.min_width <= 0
+        || !anchor_holds(&between.left.anchor_target_id, left)
+        || !anchor_holds(&between.right.anchor_target_id, right)
+    {
+        return Err(invalid());
+    }
+    if !left.passed || !right.passed {
+        return if region.unresolved == Some(Reason::AnchorNotMatched) && region.roi.is_none() {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    }
+    let Some(roi) = region.roi.as_ref() else {
+        return if matches!(
+            region.unresolved,
+            Some(Reason::RegionTooNarrow | Reason::CoordinateOverflow)
+        ) {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    };
+    let expected = if within(roi) {
+        None
+    } else {
+        Some(Reason::OutOfFrame)
+    };
+    if roi.width != region.width
+        || roi.height != region.height
+        || i64::from(roi.x) < i64::from(left.rect.x)
+        || i64::from(roi.x) + i64::from(roi.width)
+            > i64::from(right.rect.x) + i64::from(right.rect.width)
+        || region.unresolved != expected
+    {
+        return Err(invalid());
     }
     Ok(())
 }

@@ -327,9 +327,12 @@ impl CandidateSampleVariant {
                     .ok_or_else(|| RecognitionPackError::fatal("sample relative y overflows"))?;
                 Ok(())
             }
-            PackRegion::Keyword(_) => Err(RecognitionPackError::fatal(
-                "jitter needs a rectangle or template_relative region",
-            )),
+            // A region between two templates moves with its anchors' edges, which a jitter does
+            // not define.
+            PackRegion::Keyword(_)
+            | PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates { .. }) => Err(
+                RecognitionPackError::fatal("jitter needs a rectangle or template_relative region"),
+            ),
         }
     }
 }

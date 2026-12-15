@@ -81,6 +81,22 @@ pub(crate) fn validate_target_consensus(pack: &RecognitionPack, errors: &mut Vec
                 target.id
             ));
         }
+        // A region between two templates: neither anchor samples (and nor does the target, see
+        // `validate_sample_variants`).
+        if let RecognitionTarget::Ocr(target) = target
+            && let PackRegion::TemplateRelative(
+                region @ TemplateRelativeRegion::BetweenTemplates { .. },
+            ) = &target.region
+            && region
+                .anchor_target_ids()
+                .into_iter()
+                .any(|anchor| pack.target_consensus.contains_key(anchor))
+        {
+            errors.push(format!(
+                "OCR target '{}': its per-frame template anchors cannot declare target consensus",
+                target.id
+            ));
+        }
     }
     for (id, declaration) in &pack.target_consensus {
         if let Err(error) = declaration.validate() {
@@ -151,6 +167,16 @@ pub(crate) fn validate_sample_variants(
         && pack.target_consensus.contains_key(anchor_target_id)
     {
         errors.push("sampled OCR uses a per-frame template anchor; the anchor cannot itself declare target consensus".into());
+    }
+    // A region between two templates is placed by its anchors' edges on each frame, which a
+    // sample's jitter does not define: such a target is never sampled.
+    if let RecognitionTarget::Ocr(target) = target
+        && crate::is_between_templates(&target.region)
+    {
+        errors.push(format!(
+            "OCR target '{}': a region between two templates cannot be sampled",
+            target.id
+        ));
     }
 }
 

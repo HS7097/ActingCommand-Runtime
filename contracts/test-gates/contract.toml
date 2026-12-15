@@ -1213,3 +1213,16 @@ tests = [
     "actingcommand-contract::lib::event::tests::sh2::s1_a_display_map_by_a_factor_names_no_scale_area",
 ]
 incident = ["#522 S1"]
+
+# An OCR region between two templates (ledger revision 15; contracts/ocr-fields.md, "A region between two templates"; contracts/component-interfaces.md, the ledger row of revision 15): a region's evidence with the optional member between (both anchors, each with its match and its inset, the side the top follows, its offset and the least width) reads and is written back byte for byte, a member more or a third side refused (1); the word region_too_narrow of unresolved reads and is written, anchor_not_matched with it (2); a record of revision 14, a fixed region and one beside one anchor, reads and is written byte for byte with no between (3); the page projection counts an OCR target that shares either anchor of a personal region between two templates as personal, and one of neither anchor public (4). The reader of an official OCR region takes each shape recognition writes for such a region (read, either anchor missing, too narrow, overflowing, out of the frame) (5) and refuses each evidence that disagrees with itself: a single anchor or an offset beside between, a region left of the left anchor or past the right one, a size other than the evidence's, a reason that does not fit the region or the anchors, one anchor on both sides, no least width, a negative inset, an anchor passed below its bar or out of the frame (6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_evidence_round_trips_and_names_both_anchors",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_the_word_region_too_narrow_reads_and_writes",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_a_record_without_it_keeps_its_bytes",
+    "actingcommand-contract::lib::taskflow::gate_ocr_between::between_a_personal_target_makes_the_targets_of_either_anchor_personal",
+    "actingcommand-runtime-client::lib::client::gate_ocr_between::between_each_shape_recognition_writes_is_taken",
+    "actingcommand-runtime-client::lib::client::gate_ocr_between::between_evidence_that_disagrees_with_itself_is_refused",
+]
+incident = []

@@ -1128,9 +1128,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // of a shared read's lines, LINEAR-IDENTITY to [3, 43], a select step's own
     // `expect_identity` in a step plan, MAINT-HOLD to [3, 44], an interrupt page's result
     // `maintenance`, LINEAR-AGAIN to [3, 45], a step plan's block gone through again, READ-LOUD
-    // to [3, 46], a list that only warns when it gives no reading, and Workflow #501 S3 to [3, 47],
-    // a step plan's external step; [20, 20] stays within it.
-    assert_eq!(own, [3, 47]);
+    // to [3, 46], a list that only warns when it gives no reading, Workflow #501 S3 to [3, 47], a
+    // step plan's external step, and [3, 48], an OCR region between two templates; [20, 20] stays
+    // within it.
+    assert_eq!(own, [3, 48]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

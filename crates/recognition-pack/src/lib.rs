@@ -25,6 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+// An OCR region between two templates.
+mod between_templates;
 mod candidate_consensus;
 mod candidate_identity;
 mod candidate_layout;
@@ -375,6 +377,60 @@ pub enum TemplateRelativeRegion {
         width: i32,
         height: i32,
     },
+    /// An OCR region between two templates (`contracts/ocr-fields.md`, "A region between two
+    /// templates"): its left bound the left anchor's matched right edge plus `left.inset`, its
+    /// right bound the right anchor's matched left edge minus `right.inset`, its top the top of
+    /// the `top.from` anchor's match plus `top.offset`, `height` tall; one narrower than
+    /// `min_width` is not read. Every member is declared; nothing falls back to a fixed box.
+    BetweenTemplates {
+        left: BetweenEdge,
+        right: BetweenEdge,
+        top: BetweenTop,
+        height: i32,
+        min_width: i32,
+    },
+}
+
+/// One side of a region between two templates: its anchor template and the inset of its bound
+/// from that anchor's matched edge, toward the region.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BetweenEdge {
+    pub anchor_target_id: String,
+    pub inset: i32,
+}
+
+/// The top of a region between two templates: the side whose anchor it follows and its offset
+/// from the top of that anchor's match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BetweenTop {
+    pub from: actingcommand_contract::OcrBetweenSide,
+    pub offset: i32,
+}
+
+impl TemplateRelativeRegion {
+    /// The anchor templates the region hangs on: one beside a `template_relative` region, the
+    /// left and the right one between two templates.
+    pub fn anchor_target_ids(&self) -> Vec<&str> {
+        match self {
+            Self::TemplateRelative {
+                anchor_target_id, ..
+            } => vec![anchor_target_id.as_str()],
+            Self::BetweenTemplates { left, right, .. } => vec![
+                left.anchor_target_id.as_str(),
+                right.anchor_target_id.as_str(),
+            ],
+        }
+    }
+}
+
+/// Whether `region` is a region between two templates.
+pub fn is_between_templates(region: &PackRegion) -> bool {
+    matches!(
+        region,
+        PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates { .. })
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,7 +720,9 @@ impl ColorCheck {
                     &mut errors,
                 );
             }
-            PackRegion::Keyword(_) => errors
+            // A region between two templates is an OCR region only.
+            PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates { .. })
+            | PackRegion::Keyword(_) => errors
                 .push("color_check.region must be a rectangle or template_relative".to_string()),
         }
         if errors.is_empty() {
@@ -1638,6 +1696,16 @@ impl SceneEvaluation<'_> {
         &self,
         target: &OcrTarget,
     ) -> RecognitionPackResult<(PackRect, OcrRegionEvidence)> {
+        if let PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates {
+            left,
+            right,
+            top,
+            height,
+            min_width,
+        }) = &target.region
+        {
+            return self.between_region(target, left, right, *top, *height, *min_width);
+        }
         let PackRegion::TemplateRelative(TemplateRelativeRegion::TemplateRelative {
             anchor_target_id,
             offset,
@@ -1658,6 +1726,7 @@ impl SceneEvaluation<'_> {
                     height: rect.height,
                     roi: Some(rect.into()),
                     unresolved: None,
+                    between: None,
                 },
             ));
         };
@@ -1688,6 +1757,7 @@ impl SceneEvaluation<'_> {
             height: *height,
             roi: None,
             unresolved: None,
+            between: None,
         };
         let fail = |mut region: OcrRegionEvidence, reason| {
             region.unresolved = Some(reason);
@@ -1746,17 +1816,29 @@ impl SceneEvaluation<'_> {
 /// cannot be evaluated. Asked for its pass or fail (a page rule, a check member, a guard), it
 /// did not pass: `failure` `ocr_region_unresolved`, its region evidence (`unresolved`
 /// `anchor_not_matched`), no provider call and no error. Every other error of its region
-/// (`out_of_frame`, `coordinate_overflow`, an anchor evaluation that failed) is returned.
+/// (`out_of_frame`, `coordinate_overflow`, an anchor evaluation that failed) is returned. A
+/// region between two templates did not pass the same way when either anchor did not, and when
+/// its bounds lie closer than its least width (`region_too_narrow`), which two templates found
+/// elsewhere on a frame of another page may well be.
 pub(crate) fn anchor_not_matched(
     target: &OcrTarget,
     error: RecognitionPackError,
 ) -> RecognitionPackResult<TargetEvaluation> {
-    let evidence = match error.region.as_deref() {
+    let (evidence, message) = match error.region.as_deref() {
         Some(evidence)
             if error.code == RecognitionPackErrorCode::RegionUnresolved
                 && evidence.unresolved == Some(OcrRegionUnresolvedReason::AnchorNotMatched) =>
         {
-            evidence.clone()
+            (
+                evidence.clone(),
+                "ocr region unresolved: anchor not matched",
+            )
+        }
+        Some(evidence)
+            if error.code == RecognitionPackErrorCode::RegionUnresolved
+                && evidence.unresolved == Some(OcrRegionUnresolvedReason::RegionTooNarrow) =>
+        {
+            (evidence.clone(), "ocr region unresolved: region too narrow")
         }
         _ => return Err(error),
     };
@@ -1789,7 +1871,7 @@ pub(crate) fn anchor_not_matched(
         value_test: None,
         failure: Some(Outcome::new(RecognitionPackCode::OcrRegionUnresolved)),
         uniqueness: None,
-        message: "ocr region unresolved: anchor not matched".to_owned(),
+        message: message.to_owned(),
     })
 }
 
@@ -1815,23 +1897,21 @@ impl From<PackRect> for OcrRegionRect {
 }
 
 impl RecognitionEvaluator {
-    pub fn ocr_anchor_target_id(&self, target_id: &str) -> RecognitionPackResult<Option<&str>> {
+    /// The anchor templates of the OCR target `target_id`: one for a `template_relative` region,
+    /// the left and the right one for a region between two templates, none for any other target.
+    pub fn ocr_anchor_target_ids(&self, target_id: &str) -> RecognitionPackResult<Vec<&str>> {
         Ok(match self.target(target_id)? {
             RecognitionTarget::Ocr(OcrTarget {
-                region:
-                    PackRegion::TemplateRelative(TemplateRelativeRegion::TemplateRelative {
-                        anchor_target_id,
-                        ..
-                    }),
+                region: PackRegion::TemplateRelative(region),
                 ..
-            }) => Some(anchor_target_id.as_str()),
-            _ => None,
+            }) => region.anchor_target_ids(),
+            _ => Vec::new(),
         })
     }
 
     /// Workflow #390 R-10 (REC-M §8.6): the anchor templates of the anchored OCR targets that
-    /// `target_id` names: its own anchor when it is an OCR target with a `template_relative`
-    /// region, each such member's anchor when it is a check.
+    /// `target_id` names: its own anchors when it is an OCR target with a `template_relative`
+    /// region (or one between two templates), each such member's anchors when it is a check.
     pub fn ocr_anchors(&self, target_id: &str) -> RecognitionPackResult<Vec<&str>> {
         let members: Vec<&str> = match self.target(target_id)? {
             RecognitionTarget::Composite(composite) => {
@@ -1841,9 +1921,7 @@ impl RecognitionEvaluator {
         };
         let mut anchors = Vec::new();
         for member in members {
-            if let Some(anchor) = self.ocr_anchor_target_id(member)? {
-                anchors.push(anchor);
-            }
+            anchors.extend(self.ocr_anchor_target_ids(member)?);
         }
         Ok(anchors)
     }
@@ -3763,6 +3841,32 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                             "template_relative region is only valid for OCR",
                         ));
                     }
+                    // An OCR region between two templates: exactly its members, each side's and
+                    // the top's too.
+                    if rect.get("mode").and_then(Value::as_str) == Some("between_templates") {
+                        let pointer = format!("/targets/{index}/region");
+                        validate_strict_object(
+                            rect,
+                            &["mode", "left", "right", "top", "height", "min_width"],
+                            &pointer,
+                        )?;
+                        for (member, fields) in [
+                            ("left", &["anchor_target_id", "inset"][..]),
+                            ("right", &["anchor_target_id", "inset"][..]),
+                            ("top", &["from", "offset"][..]),
+                        ] {
+                            validate_strict_object(
+                                rect.get(member).ok_or_else(|| {
+                                    RecognitionPackError::fatal(format!(
+                                        "between_templates region {member} missing"
+                                    ))
+                                })?,
+                                fields,
+                                &format!("{pointer}/{member}"),
+                            )?;
+                        }
+                        continue;
+                    }
                     validate_strict_object(
                         rect,
                         &["mode", "anchor_target_id", "offset", "width", "height"],
@@ -3800,6 +3904,16 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
             )?;
             if let Some(region) = color_check.get("region") {
                 if region.get("mode").is_some() {
+                    // A color check's region hangs on its own template alone.
+                    if region.get("mode").and_then(Value::as_str) != Some("template_relative") {
+                        return Err(RecognitionPackError::fatal(
+                            "a color check's region with a mode must be template_relative",
+                        )
+                        .at_declaration(
+                            format!("/targets/{index}/color_check/region/mode"),
+                            actingcommand_contract::ResourceDeclarationReason::InvalidValue,
+                        ));
+                    }
                     validate_strict_object(
                         region,
                         &["mode", "anchor_target_id", "offset", "width", "height"],
@@ -4093,6 +4207,11 @@ fn validate_pack(
                             "target[{index}] relative OCR dimensions exceed coordinate space"
                         ));
                     }
+                } else if let PackRegion::TemplateRelative(
+                    region @ TemplateRelativeRegion::BetweenTemplates { .. },
+                ) = &target.region
+                {
+                    between_templates::validate_between_declaration(pack, index, region, errors);
                 } else {
                     validate_region_shape(
                         &target.region,

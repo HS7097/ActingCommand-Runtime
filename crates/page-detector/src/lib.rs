@@ -10,6 +10,9 @@ mod unique_tests;
 // Workflow #396 REC-6.
 #[cfg(test)]
 mod lazy_tests;
+// An OCR region between two templates, never forbidden.
+#[cfg(test)]
+mod gate_ocr_between;
 
 pub use codes::PageDetectorCode;
 
@@ -550,6 +553,19 @@ impl PageDetector {
                         forbidden_index,
                         format!(
                             "page '{}' forbids '{target_id}', which tests values",
+                            page.id
+                        ),
+                    ));
+                }
+                // A region between two templates that cannot be placed (an anchor missing, the
+                // bounds too close) does not pass, with both anchors required too, so in
+                // `forbidden` it would let the page match unseen: it is refused there, directly or
+                // as a member of a check.
+                if evaluator.reads_between_templates(target_id) {
+                    return Err(refused(
+                        forbidden_index,
+                        format!(
+                            "page '{}' forbids '{target_id}', which reads between two templates",
                             page.id
                         ),
                     ));

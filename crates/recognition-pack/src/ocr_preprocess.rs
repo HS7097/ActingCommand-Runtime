@@ -736,6 +736,8 @@ pub(crate) fn validate_preprocess_declarations(
                 height,
                 ..
             }) => Some((i64::from(*width), i64::from(*height))),
+            // A region between two templates has no declared width: never the whole frame.
+            PackRegion::TemplateRelative(TemplateRelativeRegion::BetweenTemplates { .. }) => None,
         };
         let full_frame = matches!(&target.region, PackRegion::Keyword(value) if value == "full_frame")
             || (size.is_some() && size == space);

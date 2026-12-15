@@ -562,7 +562,7 @@ derives every document byte for byte as before; one that uses `locate` derives p
 
 | Declaration | Rule |
 | --- | --- |
-| `ocr_targets[].locate` | `{"normalize": "identity_v1", "blocks": "detect" \| "region", "line_merge"?, "cells"?}` (`ocr-fields.md`, section Located text). The target is never an OCR field or reading target, an OCR relative anchor, a candidate layout slot target or feature, nor declares `target_consensus`. |
+| `ocr_targets[].locate` | `{"normalize": "identity_v1", "blocks": "detect" \| "region", "line_merge"?, "cells"?}` (`ocr-fields.md`, section Located text). The target is never an OCR field or reading target, an OCR relative anchor, a candidate layout slot target or feature, nor declares `target_consensus`; its region is never one between two templates (`InvalidValue` at `/targets/<i>/locate`). |
 | `operations[].guard.verify_text` | A string naming the guard's own `target_id`, a locate OCR target. The guard evaluates that target; a `target` or `offset` click takes the found cell, or block, as its box; `target_center` is refused. |
 
 ### Task schema `0.9` value tests
@@ -647,7 +647,11 @@ target is admitted only when its anchor template stands directly in the same pag
 (`InvalidValue`), for the reason a value test is: without its anchor it would let the page match
 unseen. With the anchor required, a missing anchor rules the page out through `required`, and a
 present one evaluates the text as usual (the text present rules the page out). An anchor inside
-a required check does not count.
+a required check does not count. A region between two templates (`ocr-fields.md`, "A region
+between two templates") does not pass either when it cannot be placed (`anchor_not_matched`,
+`region_too_narrow`), which two templates found elsewhere may be with both anchors required, so in
+`forbidden`, directly or as a member of a check, it is always refused (`InvalidValue` at
+`/pages/<i>/forbidden/<j>`).
 
 A page recognition evaluates each page's immediate targets first, in the order `required`,
 `any_of`, `optional`, `forbidden`. Its lazy targets (located text, value tests and checks

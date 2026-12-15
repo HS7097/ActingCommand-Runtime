@@ -463,6 +463,10 @@ mod gate_read_loud;
 // `linear_steps` pack, and nothing else so.
 #[path = "gate_501_s3.rs"]
 mod gate_501_s3;
+// An OCR region between two templates: the revision table counts a region's `mode`
+// `between_templates` as `package` 48, in a pack of either mode, and nothing else so.
+#[path = "gate_ocr_between.rs"]
+mod gate_ocr_between;
 // Workflow #522 S2: `layout probe` under a rule given and with the factor swept, and the offline
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]

@@ -2329,3 +2329,12 @@ test = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_
 ruling = "FGBG-1 (the coordinator's rulings of 12-14; contracts/component-interfaces.md, the runtime-client row of revision 25: emulator_host answered on the console's connections from the kept read, and pending_move only to a Status that asks it, declared [18, 25])"
 reason = "Renamed and adapted: the test pinned that a ui connection's Status never carries emulator_host. Since FGBG-1 it carries the Runtime's kept read in revision 18's shape once a read was kept, so the name said the opposite; what stays is that a ui connection reads nothing."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_511_hostdesk1::hostdesk1_a_lab_connection_reads_where_the_host_runs_and_a_ui_one_reads_nothing, in the host.toml row of Workflow #511 HOSTDESK-1; actingcommand-runtime-host::lib::tests::gate_fgbg_b1::fgbg_b1_t3_not_asked_no_connection_gets_pending_move_and_revision_24_decodes_it, in the host.toml row of FGBG-1."
+
+# host.toml, the row of #503 FACT-R (the declared ledger range; an OCR region between two
+# templates, revision 15).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_14"
+ruling = "An OCR region between two templates (the coordinator's work order; contracts/component-interfaces.md, the ledger row of revision 15: the optional member between of an OCR region's evidence and the word region_too_narrow of its unresolved, declared [3, 15])"
+reason = "Renamed: the name gave the range [3, 14] the build declared since Workflow #501 L-1 and Workflow #522 S1, while the test asserts the declaration [3, 15] (ledger max 15), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_15, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 15], the rows of revisions 11 to 14 still say [3, 11], [3, 12], [3, 13] and [3, 14] and the row of revision 15 [3, 15]."
