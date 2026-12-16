@@ -1824,7 +1824,24 @@ fn commit(
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
     let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
-    let mut swapped = crate::install::update::run(operation, loaded)?;
+    let mut swapped = match crate::install::update::run(operation, loaded) {
+        Ok(swapped) => swapped,
+        // Workflow #515 START-ROLLBACK: the new file did not start and the return to the file it
+        // replaced stopped before its end (a swap not put back, a Runtime found running): the
+        // operation stays unfinished, nothing is started, and the answer says where the return
+        // stopped, the hold kept and `next` naming `op resume` and `undo` of it.
+        Err(failure) => {
+            let Some(members) = deploy::config_rollback_stopped(
+                context.host,
+                paths,
+                &loaded.state_root,
+                &operation_id,
+            ) else {
+                return Err(failure);
+            };
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
     if stops(&swapped) {
         // INST-5: a stop after the swap may leave a Runtime running the added instance (Workflow
         // #453 S3: only on the path with a Runtime; the swap alone starts none).

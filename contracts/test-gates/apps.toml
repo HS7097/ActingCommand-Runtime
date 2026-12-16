@@ -3529,3 +3529,15 @@ tests = [
     "actingcommand-lab-ops::lib::devices::tests::device_row_515_t2_a_row_without_a_usb_word_or_an_address_binds_to_a_usb_handset",
 ]
 incident = ["#515 DEVICE-ROW"]
+
+# Workflow #515 START-ROLLBACK (the coordinator's work order of 12-16; contracts/install-cli.md, "The return to the replaced configuration", "No residue after a refusal"): on the rescue module's fake Runtime, instance device to a handset whose new start exits returns by itself: the binding file then the configuration put back (the reverse_files evidence names them in that order), both byte for byte the files of before, the Runtime started once more on the file of before, the return's check config passed against inputs.replaced_sha256, not the new file's, the hold's global pause and instance pauses handed back, and the answer runtime_start_failed (the new start's exited_during_startup its cause) with rollback {to, candidate (its failure and log), config_restored true, runtime_running true, released true}; the configuration's kept copy gone, the binding file is put back and the configuration is not: install_operation_interrupted caused by swap_not_reversed, two spawns and no more, the Runtime stopped, the hold kept, the operation unfinished, rollback {config_restored false, runtime_running false, stopped_at reverse_files}, next resume (op resume <op>) and undo, and with the copy back op resume puts the configuration back, starts once and hands the hold back; instance add whose new start and the return's start both exit ends runtime_start_failed with the file of before in place, four spawns (the return tried once), no Runtime, the hold and its global pause kept, next up and release-hold; after that operation's undo (its pause step's record kept whole, kept beside it) and up, release-hold of its reason hands back the global pause and both instance pauses (count 2, global_resumed); up with no hold whose start exits, a config replace whose start is left running at its deadline and a composite update whose new start exits are as before (no rollback member; the update still deploy_rolled_back to C1 behind its rollback gate)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t1_a_new_file_that_does_not_start_is_put_back_and_runs_again",
+    "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t3_a_return_whose_start_ends_too_stops_with_the_hold_kept",
+    "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t4_release_hold_after_an_undo_hands_back_the_global_and_instance_pauses",
+    "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t5_no_hold_a_start_left_running_and_an_update_are_as_before",
+]
+incident = ["#515 START-ROLLBACK"]

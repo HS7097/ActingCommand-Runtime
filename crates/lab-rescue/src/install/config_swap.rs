@@ -791,6 +791,28 @@ pub(crate) fn put_back(operation: &Operation<'_>, n: usize) -> Result<(), Outcom
     })
 }
 
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"): the swap steps of a `config_replace` operation's `steps` that its automatic
+/// return puts back ([`put_back`]), in the order it puts them back: the private binding file's
+/// first (its file named absolute), then the configuration's, whatever order they were swapped in;
+/// each only while it is started or done (one already put back is undone).
+pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
+    let mut order = Vec::new();
+    for configuration in [false, true] {
+        order.extend(
+            steps
+                .iter()
+                .filter(|step| {
+                    step.kind == StepKind::SwapFile
+                        && matches!(step.state, StepState::Started | StepState::Done)
+                        && (step.target == CONFIG_FILE) == configuration
+                })
+                .map(|step| step.n),
+        );
+    }
+    order
+}
+
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 37): the configuration's swap step `n`
 /// of `operation`, about to be put back, whose file is neither the operation's own version nor the
 /// one from before it: another hand replaced it since the swap, so [`put_back`] would never succeed.
