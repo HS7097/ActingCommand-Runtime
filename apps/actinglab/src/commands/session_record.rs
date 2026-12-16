@@ -28,6 +28,8 @@ use actingcommand_lab::{
 use actingcommand_lab::{InsertBeforeSpec, LAB_RECORDING_MAX_PRESSES, StepPresses};
 // #506 T3: a loop a stopped recording declares over steps of its path.
 use actingcommand_lab::RecordingLoop;
+// LINEAR-AGAIN: a block a stopped recording goes through again when a round of it did not take.
+use actingcommand_lab::AgainSpec;
 // #463 S1-R: the ruler of `record review`'s previews.
 use actingcommand_lab::PreviewRuler;
 use actingcommand_lab::RecordDestination;
@@ -609,7 +611,7 @@ fn record_reads(action: &str) -> Option<&'static FlagReads> {
 /// Workflow #434 LAB-5B4: the switches of `record mark` (read with `record_flag_switch`), which
 /// take no value from the next word but `true` or `false` (`FlagArgs::parse_switches`); the
 /// register reads them (`cli_module::own_flags`).
-pub(crate) const RECORD_MARK_SWITCHES: [&str; 11] = [
+pub(crate) const RECORD_MARK_SWITCHES: [&str; 12] = [
     "--dry-run",
     "--replace-click",
     "--replace-transition",
@@ -625,6 +627,8 @@ pub(crate) const RECORD_MARK_SWITCHES: [&str; 11] = [
     "--maximum",
     // #506 T3.
     "--remove-loop",
+    // LINEAR-AGAIN.
+    "--remove-again",
 ];
 
 /// Workflow #434 LAB-5B4: the switch of `record stop` (read with `record_flag_switch`), as
@@ -3278,6 +3282,14 @@ pub(crate) const RECORD_MARK_SHORTCUT_FLAGS: &[&str] = &[
     "--remove-loop",
     // #482 R2: the readings a round of the loop reads for itself.
     "--loop-reads",
+    // LINEAR-AGAIN: a block a stopped recording goes through again when a round of it did not
+    // take, the frames of the screen such a round comes back to, and giving it up.
+    "--again-first",
+    "--again-last",
+    "--again-at-most",
+    "--again-settle-ms",
+    "--again-frame",
+    "--remove-again",
     // #463 S2-5: a box drawn on the step's primary frame by two opposite corners.
     "--box",
     // #463 S2-8': the swipes before a press folded into its scrolling search, and unfolded.
@@ -3875,6 +3887,10 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         // #506 T3: a loop is declared below from its four flags; `--remove-loop` gives it up.
         step_loop: None,
         remove_loop: record_flag_switch(flags, "--remove-loop")?,
+        // LINEAR-AGAIN: an again is declared below from its four flags; `--remove-again` gives it
+        // up.
+        again: None,
+        remove_again: record_flag_switch(flags, "--remove-again")?,
         // #463 S2-5: `--box <use>=x1,y1:x2,y2`, the request form's `boxes`; beside `--ending`,
         // `--optional-after` or `--transition` they stay in the request, which the Lab refuses:
         // nothing is dropped.
@@ -4065,6 +4081,41 @@ fn record_mark_request_from_flags(flags: &FlagArgs) -> CliOutcome<MarkRequest> {
         _ => {
             return Err(CliError::usage(
                 "--loop-first, --loop-last, --rounds-at-most and --round-ms go together",
+            ));
+        }
+    }
+    // LINEAR-AGAIN: `--again-first <a> --again-last <b> --again-at-most <n> --again-settle-ms <ms>`,
+    // with `--again-frame <png>`…, is the request form's `again`: the four go together, and
+    // `--again-frame` only with them. Every other flag stays the request's own, which the Lab
+    // refuses beside it (`validation_failed`, `again_problem` `with_other_change`): nothing is
+    // dropped. The Lab checks the ranges.
+    let again_frames = flags.values("--again-frame");
+    match (
+        number("--again-first")?,
+        number("--again-last")?,
+        whole("--again-at-most")?,
+        millis("--again-settle-ms")?,
+    ) {
+        (Some(first), Some(last), Some(at_most), Some(settle_ms)) => {
+            request.again = Some(AgainSpec {
+                first,
+                last,
+                at_most,
+                settle_ms,
+                frames: again_frames,
+            });
+        }
+        (None, None, None, None) => {
+            if !again_frames.is_empty() {
+                return Err(CliError::usage(
+                    "--again-frame needs --again-first, --again-last, --again-at-most and \
+                     --again-settle-ms",
+                ));
+            }
+        }
+        _ => {
+            return Err(CliError::usage(
+                "--again-first, --again-last, --again-at-most and --again-settle-ms go together",
             ));
         }
     }
@@ -4770,6 +4821,78 @@ mod lab2_tests {
         let mut empty_id = line[..8].to_vec();
         empty_id.extend_from_slice(&["--loop-reads", "balance,"]);
         for given in [&["--loop-reads", "balance"][..], &empty_id[..]] {
+            let error = record_mark_request_from_flags(&flags(given)).expect_err("refused");
+            assert_eq!(
+                error.code, "validation_failed",
+                "{given:?}: {}",
+                error.message
+            );
+        }
+    }
+
+    // LINEAR-AGAIN (contracts/lab-recording.md, "Going again after stop"): `record mark
+    // --again-first 1 --again-last 2 --again-at-most 3 --again-settle-ms 2000 --again-frame a.png
+    // --again-frame b.png` is the request form's `again` with its frames in the order given,
+    // without `--again-frame` the same again without them, and `--remove-again` its
+    // `remove_again`, so the command line and the MCP tool give the Lab the same request; one of
+    // the four without the others, `--again-frame` without them and a count that is no number are
+    // refused.
+    #[test]
+    fn again_the_flags_declare_the_request_forms_again() {
+        let line = [
+            "--again-first",
+            "1",
+            "--again-last",
+            "2",
+            "--again-at-most",
+            "3",
+            "--again-settle-ms",
+            "2000",
+        ];
+        let mut with_frames = line.to_vec();
+        with_frames.extend_from_slice(&["--again-frame", "a.png", "--again-frame", "b.png"]);
+        for (given, declared) in [
+            (
+                with_frames,
+                json!({"first": 1, "last": 2, "at_most": 3, "settle_ms": 2000,
+                       "frames": ["a.png", "b.png"]}),
+            ),
+            (
+                line.to_vec(),
+                json!({"first": 1, "last": 2, "at_most": 3, "settle_ms": 2000}),
+            ),
+        ] {
+            let shortcut = record_mark_request_from_flags(&flags(&given)).expect("request");
+            let request: MarkRequest = serde_json::from_value(json!({
+                "schema_version": LAB_RECORD_MARK_SCHEMA,
+                "again": declared
+            }))
+            .expect("the request form");
+            assert_eq!(shortcut, request);
+        }
+        let removed = record_mark_request_from_flags(&flags(&["--remove-again"])).expect("request");
+        let request: MarkRequest = serde_json::from_value(json!({
+            "schema_version": LAB_RECORD_MARK_SCHEMA,
+            "remove_again": true
+        }))
+        .expect("the request form");
+        assert_eq!(removed, request);
+
+        for given in [
+            &line[..6],
+            &["--again-first", "1"][..],
+            &["--again-frame", "a.png"][..],
+            &[
+                "--again-first",
+                "1",
+                "--again-last",
+                "2",
+                "--again-at-most",
+                "many",
+                "--again-settle-ms",
+                "2000",
+            ][..],
+        ] {
             let error = record_mark_request_from_flags(&flags(given)).expect_err("refused");
             assert_eq!(
                 error.code, "validation_failed",

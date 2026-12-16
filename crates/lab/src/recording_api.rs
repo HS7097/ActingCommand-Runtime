@@ -7,6 +7,7 @@
 use crate::LabOcr;
 use crate::codes::{LabCode, ReadyCheck, ReadyCheckStop, ReadySource};
 use crate::display_base::{admit_pressed_first_frame, admit_recording_frame, recording_not_base};
+use crate::recording::again::{take_again, validate_again_request};
 use crate::recording::archive::{ARCHIVED, latest_manifest, read_recording};
 use crate::recording::boxes::{expanded_add, validate_boxes, with_press_click};
 use crate::recording::cases::{CaseSet, cases_dir_name, regression_cases};
@@ -17,8 +18,8 @@ use crate::recording::container::{
 };
 use crate::recording::crosscheck::{
     CheckFailure, CheckRun, CrossCheck, EndingChecks, Failures, FirstDecision, FrameCache, Locus,
-    SelectChecks, SelectPagePassesAfterPress, admit, cross_check, ending_checks, evaluator_bundle,
-    first_decision, round_trip, select_checks,
+    SelectChecks, SelectPagePassesAfterPress, admit, again_checks, cross_check, ending_checks,
+    evaluator_bundle, first_decision, round_trip, select_checks,
 };
 use crate::recording::ending::{remove_ending, validate_ending_request};
 use crate::recording::generate::{
@@ -55,7 +56,7 @@ use crate::recording::scan::{scan_crops, scan_screen_frames};
 use crate::recording::select::{not_evaluated_id, validate_select_request};
 use crate::recording::steps::{
     Arrival, ArrivalMode, FrameMeta, Session, application_action, application_with_click,
-    apply_ending, apply_insert_before, apply_loop, apply_marks, apply_optional_after,
+    apply_again, apply_ending, apply_insert_before, apply_loop, apply_marks, apply_optional_after,
     apply_step_action, apply_transition, arrive, arrive_after_press, check_device_arrival,
     commit_application, commit_click, default_recording_defaults, effective_indices,
     effective_step, has_marks, lab_unavailable, live_primary, name_after_frame, new_recording,
@@ -208,6 +209,8 @@ pub fn record_status(state_dir: &Path, instance: &str) -> LabResult<Option<LabSt
                 amended_at_unix_ms: recording.amended_at_unix_ms,
                 endings: recording.endings.clone(),
                 step_loop: recording.step_loop.clone(),
+                // LINEAR-AGAIN: and its again.
+                again: recording.again.clone(),
             }))))
         }
     }
@@ -1376,7 +1379,14 @@ fn package_checks(
     if runner.ends() {
         return None;
     }
-    let checks = cross_check(plan, evaluator, &cache, ocr, bound, &mut runner.failures);
+    // LINEAR-AGAIN: the again's block page on its given frames and after each press of the block,
+    // part of the cross-check, after the rest of it.
+    let checks = cross_check(plan, evaluator, &cache, ocr, bound, &mut runner.failures).and_then(
+        |mut checks| {
+            again_checks(plan, evaluator, &cache, ocr, &mut runner.failures)?.attach(&mut checks);
+            Ok(checks)
+        },
+    );
     let checks = runner.last(ReadyCheck::CrossCheck, ReadyCheckStop::CheckError, checks);
     if runner.ends() {
         return None;
@@ -1592,6 +1602,25 @@ fn load_package_inputs(
                     cache.insert(frame.sha256.clone(), loaded);
                 }
                 Err(error) => failures.fail(Locus::on_ending(ending).with_frame(frame), error)?,
+            }
+        }
+    }
+    // LINEAR-AGAIN: and every frame given with the again.
+    if let Some(again) = &plan.again {
+        for frame in again
+            .declared
+            .frames
+            .iter()
+            .filter(|frame| !frame.superseded)
+        {
+            if cache.contains_key(&frame.sha256) {
+                continue;
+            }
+            match read_package_frame(plan, frame) {
+                Ok(loaded) => {
+                    cache.insert(frame.sha256.clone(), loaded);
+                }
+                Err(error) => failures.fail(Locus::default().with_frame(frame), error)?,
             }
         }
     }
@@ -2137,6 +2166,10 @@ fn validate_mark_request(request: &MarkRequest) -> LabResult<()> {
     if request.insert_before.is_some() {
         return validate_insert_before_request(request);
     }
+    // LINEAR-AGAIN: and an again declared over steps of the path, or one to give up.
+    if request.again.is_some() || request.remove_again {
+        return validate_again_request(request);
+    }
     // #506 T3: and a loop declared over steps of the path, or one to give up.
     if request.step_loop.is_some() || request.remove_loop {
         return validate_loop_request(request);
@@ -2373,7 +2406,27 @@ fn mark_session(
         key: None,
         step_loop: None,
         removed_loop: None,
+        again: None,
+        removed_again: None,
     };
+    // LINEAR-AGAIN: an again declared over steps of the stopped recording, or given up; it is no
+    // step, so the answer names none.
+    if let Some(spec) = &request.again {
+        let declared = apply_again(session, spec)?;
+        if !dry_run {
+            outcome.status = "again_declared".to_string();
+        }
+        outcome.again = Some(declared);
+        return Ok(outcome);
+    }
+    if request.remove_again {
+        let removed = take_again(&mut session.recording, session.stopped)?;
+        if !dry_run {
+            outcome.status = "again_removed".to_string();
+        }
+        outcome.removed_again = Some(removed);
+        return Ok(outcome);
+    }
     // #506 T3: a loop declared over steps of the stopped recording, or given up; it is no step, so
     // the answer names none.
     if let Some(declared) = &request.step_loop {
