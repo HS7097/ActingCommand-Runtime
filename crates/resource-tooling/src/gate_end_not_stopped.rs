@@ -12,6 +12,10 @@
 //   page's (r2); a package whose ends are busy, served by a remedy or uncertain gives none (r3);
 //   nor does a package without `scheduling_outcome` (r4); a rule that stops on every end where
 //   nothing was done is told nothing, the end where the work was done may keep it due (r5).
+//   The step leaves the rules of a package the reader cannot read unjudged (the check's admission
+//   of every package refuses such a root first), so every page a fixture's mapping ends on is
+//   declared as every page of a task is, by a page rule, and r2 to r4 first hold their package to
+//   reading.
 // - The three callers, each warning beside what it did before: `standard-pack check` of an
 //   installed root (c1), `package bundle --schedule` (c2), and `standard-pack adopt`, whose
 //   derived stop names every normal end of the package, so its own rule is never told, while
@@ -21,7 +25,8 @@
 
 use crate::gate_464_p1::NoLab;
 use crate::gate_503_spc1::{GAME, SERVER, hourly, outcome, rule};
-use crate::standard_pack_check::rule_ends_not_stopped;
+use crate::package_directory::PACK_DEADLINE;
+use crate::standard_pack_check::{CHECK_LABEL, rule_ends_not_stopped};
 use crate::{
     AdoptDecision, AdoptLab, AdoptSource, AdoptWorktree, PackageBundleRequest,
     StandardPackAdoptRequest, StandardPackCheckRequest, StandardPackRootFiles,
@@ -32,9 +37,11 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     StandardPackRoot, StandardPackRootBytes, canonical_json_bytes, read_standard_pack_root,
 };
+use actingcommand_execution_kernel::PreparedContainedTask;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tempfile::TempDir;
 
 /// A page-graph package whose designated operation `go` maps `done` and whose other end on the
@@ -42,8 +49,10 @@ use tempfile::TempDir;
 const GRAPH: &str = "neutral.ens.graph";
 /// A page-graph package whose three ends are busy, served by a remedy and uncertain.
 const MARKED: &str = "neutral.ens.marked";
-/// A `linear_steps` package: `done_k` on its target page, `ended_k` on an ending page, `empty_k`
-/// on the page where a select step's `on_empty` would end it.
+/// A `linear_steps` package: `done_k` on its target page, `ended_k` on an ending page (a page no
+/// step leaves or reaches, declared by its page rule as a package declares its ending pages),
+/// `empty_k` on the last step's page, where a select step's `on_empty` would end it (the metadata
+/// reader runs no linear admission, which would want that select step there).
 const LINEAR: &str = "neutral.ens.linear";
 /// A page-graph package without `scheduling_outcome`.
 const PLAIN: &str = "neutral.ens.plain";
@@ -82,8 +91,15 @@ fn probe(page: &str, expected: [u8; 3]) -> Value {
 }
 
 /// The page-graph package `package_id` (`gate_503_spc1`'s): one trusted click `go` from `home` (a
-/// blue first pixel) to `page_b` (a red one), with `scheduling_outcome` when given.
-fn write_graph(directory: &Path, package_id: &str, scheduling_outcome: Option<Value>) {
+/// blue first pixel) to `page_b` (a red one), with `scheduling_outcome` when given, and `ends`, the
+/// further pages its mappings end on, each declared as `home` and `page_b` are, by a colour probe
+/// of its first pixel and a page rule.
+fn write_graph(
+    directory: &Path,
+    package_id: &str,
+    scheduling_outcome: Option<Value>,
+    ends: &[(&str, [u8; 3])],
+) {
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
         "package_id": package_id,
@@ -119,6 +135,13 @@ fn write_graph(directory: &Path, package_id: &str, scheduling_outcome: Option<Va
             "unguarded_trusted_coordinate": true, "retryable": false
         }]
     });
+    for &(page, expected) in ends {
+        task["color_probes"]
+            .as_array_mut()
+            .expect("the colour probes")
+            .push(probe(page, expected));
+        task["page_rules"][page] = json!({"required": [format!("{page}_colour")]});
+    }
     if let Some(declaration) = scheduling_outcome {
         task["scheduling_outcome"] = declaration;
     }
@@ -126,7 +149,9 @@ fn write_graph(directory: &Path, package_id: &str, scheduling_outcome: Option<Va
 }
 
 /// The `linear_steps` package `package_id` (`gate_506_s4`'s shape): `open` from `home` into
-/// `list`, `start` from `list` to its target page `done`, with `scheduling_outcome`.
+/// `list`, `start` from `list` to its target page `done`, with `scheduling_outcome`; its ending
+/// page `ended` is declared as the others are, by a colour probe and a page rule (as the host's
+/// `gate_463_k2` package declares its ending page), with no step to or from it.
 fn write_linear(directory: &Path, package_id: &str, scheduling_outcome: Value) {
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -158,12 +183,14 @@ fn write_linear(directory: &Path, package_id: &str, scheduling_outcome: Value) {
         "color_probes": [
             probe("home", [0, 0, 255]),
             probe("list", [255, 0, 0]),
-            probe("done", [255, 255, 0])
+            probe("done", [255, 255, 0]),
+            probe("ended", [0, 255, 0])
         ],
         "page_rules": {
             "home": {"required": ["home_colour"]},
             "list": {"required": ["list_colour"]},
-            "done": {"required": ["done_colour"]}
+            "done": {"required": ["done_colour"]},
+            "ended": {"required": ["ended_colour"]}
         },
         "entry_page": "home",
         "target_page": "done",
@@ -193,6 +220,7 @@ fn installed(game_root: &Path) -> StandardPackRoot {
             mapping("done", "designated_effect_completed", "page_b", json!({})),
             mapping("nothing", "no_designated_effect", "page_b", json!({})),
         ]})),
+        &[],
     );
     write_graph(
         &game_root.join(MARKED),
@@ -203,6 +231,7 @@ fn installed(game_root: &Path) -> StandardPackRoot {
                 {"need": "need_a", "capabilities": ["cap_z"], "default": ["cap_z"]}})),
             mapping("unsure_k", "no_designated_effect", "page_b", json!({"uncertain": true})),
         ]})),
+        &[("busy_page", [0, 255, 0]), ("short_page", [255, 255, 255])],
     );
     write_linear(
         &game_root.join(LINEAR),
@@ -213,7 +242,7 @@ fn installed(game_root: &Path) -> StandardPackRoot {
             mapping("empty_k", "no_designated_effect", "list", json!({})),
         ]}),
     );
-    write_graph(&game_root.join(PLAIN), PLAIN, None);
+    write_graph(&game_root.join(PLAIN), PLAIN, None, &[]);
     let listed = [GRAPH, MARKED, LINEAR, PLAIN]
         .iter()
         .map(|package_id| {
@@ -312,6 +341,22 @@ fn step_of(document: &Value) -> Vec<Told> {
     .collect()
 }
 
+/// The outcome keys and the ends on which a run did nothing of the package `package_id` of
+/// [`installed`], as the Runtime's metadata reader reads them for the step; a package it cannot
+/// read fails the test, since the step would leave its rules unjudged and so tell nothing.
+fn read_ends(package_id: &str) -> (Vec<String>, Vec<String>) {
+    let temp = TempDir::new().expect("temporary directory");
+    let game_root = temp.path().join(GAME);
+    installed(&game_root);
+    let read = PreparedContainedTask::read_remedy_declarations(
+        CHECK_LABEL,
+        &game_root.join(package_id),
+        Instant::now() + PACK_DEADLINE,
+    )
+    .unwrap_or_else(|error| panic!("{package_id} reads: {error}"));
+    (read.outcome_keys, read.no_effect_end_keys)
+}
+
 // Of the page-graph package the end mapped `no_designated_effect` is told, at the rule's
 // `feedback_stop`; the end its designated operation completed is not, though the rule stops on
 // neither (its stop is a clock).
@@ -325,24 +370,49 @@ fn ens_r1_a_page_graph_pack_tells_its_end_without_the_effect_not_the_one_with_it
 
 // Of the `linear_steps` package, which declares no effect, by its pages: its ending page's end and
 // the end on the page of a select step's `on_empty` are told, two warnings of one rule in mapping
-// order; its target page's end is not.
+// order; its target page's end is not. The reader reads the package and those two ends of it.
 #[test]
 fn ens_r2_a_linear_pack_tells_its_ending_and_on_empty_ends_not_its_target_pages() {
+    assert_eq!(
+        read_ends(LINEAR),
+        (
+            vec![
+                "done_k".to_owned(),
+                "ended_k".to_owned(),
+                "empty_k".to_owned()
+            ],
+            vec!["ended_k".to_owned(), "empty_k".to_owned()],
+        )
+    );
     assert_eq!(
         step_of(&schedule_of(vec![unbounded_rule(LINEAR, hourly())])),
         [told(0, LINEAR, "ended_k"), told(0, LINEAR, "empty_k")]
     );
 }
 
-// Ends that are busy, served by a remedy or uncertain are no normal ends: nothing is told.
+// Ends that are busy, served by a remedy or uncertain are no normal ends: the reader reads the
+// package's three keys and none of them as an end on which a run did nothing, and nothing is told.
 #[test]
 fn ens_r3_busy_remedy_and_uncertain_ends_tell_nothing() {
+    assert_eq!(
+        read_ends(MARKED),
+        (
+            vec![
+                "busy_k".to_owned(),
+                "short_k".to_owned(),
+                "unsure_k".to_owned()
+            ],
+            Vec::new(),
+        )
+    );
     assert!(step_of(&schedule_of(vec![unbounded_rule(MARKED, hourly())])).is_empty());
 }
 
-// A package without `scheduling_outcome` declares no end: nothing is told.
+// A package without `scheduling_outcome` declares no end: the reader reads it and no key of it,
+// and nothing is told.
 #[test]
 fn ens_r4_a_pack_without_scheduling_outcome_tells_nothing() {
+    assert_eq!(read_ends(PLAIN), (Vec::new(), Vec::new()));
     assert!(step_of(&schedule_of(vec![unbounded_rule(PLAIN, hourly())])).is_empty());
 }
 
@@ -371,7 +441,7 @@ fn ens_r5_a_rule_that_stops_on_every_end_where_nothing_was_done_is_told_nothing(
 fn installed_own(schedule: &Value) -> (TempDir, PathBuf) {
     let temp = TempDir::new().expect("temporary directory");
     let game_root = temp.path().join("packages").join(GAME);
-    write_graph(&game_root.join(OWN), OWN, Some(own_outcome()));
+    write_graph(&game_root.join(OWN), OWN, Some(own_outcome()), &[]);
     write_json(
         &game_root.join("bundle.json"),
         &json!({"schema_version": "actingcommand.bundle.v4", "game": GAME, "packs": [{
@@ -432,7 +502,7 @@ fn ens_c2_package_bundle_with_a_schedule_warns_and_writes() {
         }),
     );
     let packs_root = temp.path().join("sources");
-    write_graph(&packs_root.join(OWN), OWN, Some(own_outcome()));
+    write_graph(&packs_root.join(OWN), OWN, Some(own_outcome()), &[]);
     let schedule_file = temp.path().join("schedule.json");
     write_json(
         &schedule_file,
@@ -501,6 +571,7 @@ fn ens_c3_an_adopted_rule_with_its_derived_stop_is_never_told() {
         &repo.join("packs").join(EXISTING),
         EXISTING,
         Some(own_outcome()),
+        &[],
     );
     write_canonical(
         &repo.join("schedule.json"),
@@ -508,7 +579,7 @@ fn ens_c3_an_adopted_rule_with_its_derived_stop_is_never_told() {
     );
     // The adopted package, its entry task's provenance a recording checked offline.
     let source = temp.path().join("source");
-    write_graph(&source, ADOPTED, Some(own_outcome()));
+    write_graph(&source, ADOPTED, Some(own_outcome()), &[]);
     let task_path = source
         .join("resources")
         .join("operations")
