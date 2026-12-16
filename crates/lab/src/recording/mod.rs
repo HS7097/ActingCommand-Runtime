@@ -7,6 +7,9 @@
 //! package `record stop` generates with its self-checks (L4). The ActingLab CLI only parses
 //! arguments and prints these results; nothing here touches the ledger.
 
+// LINEAR-AGAIN: a block of a stopped recording's path gone through again when a round of it did
+// not take.
+pub(crate) mod again;
 // Workflow #449 REC-ARCH: a recording ended as material only, reopened later.
 pub(crate) mod archive;
 // #463 S2-13: the stored frames just before and just after one step's press, read on request.

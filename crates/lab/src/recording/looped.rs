@@ -131,6 +131,9 @@ fn members_beside_loop(request: &MarkRequest) -> Vec<&'static str> {
         ("optional_after", request.optional_after.is_some()),
         ("remove_inserted", request.remove_inserted.is_some()),
         ("insert_before", request.insert_before.is_some()),
+        // LINEAR-AGAIN: an again, or giving one up, stands alone too.
+        ("again", request.again.is_some()),
+        ("remove_again", request.remove_again),
         (
             "remove_loop",
             request.step_loop.is_some() && request.remove_loop,

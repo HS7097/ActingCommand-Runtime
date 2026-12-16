@@ -1334,10 +1334,12 @@ every run with `contained_task_again_rounds_exhausted`, which does not accumulat
 plan order; the block's page P is `first`'s `from`, written nowhere else. `at_most` is a whole number
 from 2 to 10, the rounds a run may make of the block; `settle_ms` a whole number of milliseconds
 from 0 to 60000. All four are required. The recorded chain is unchanged: a Lab recording shows one
-round that took, and this member is added to the stopped recording's package by hand until the
-Lab records it (ruling A7). Whoever adds it by hand raises the task's `timeout_ms` too, which a
-recording sets for one round: by about (`at_most` − 1) × (the arrival budget of the step that leaves
-P + `settle_ms`), the time each round that does not take may use.
+round that took, and a stopped recording declares this member (ruling A7; `record mark
+--again-first`, [lab-recording.md](lab-recording.md), "Going again after stop"), which `record stop`
+generates with the default timeout grown for it. Whoever adds it to a package by hand raises the
+task's `timeout_ms` too, which a recording sets for one round: by about (`at_most` − 1) × (the
+arrival budget of the step that leaves P + `settle_ms`), the time each round that does not take may
+use.
 
 **The declaration gate** (`resource_declaration_invalid`, each at its pointer, task schema `0.9`
 only, `UnconsumedField` before it; `again: null` is none): an object of `first`, `last`, `at_most`

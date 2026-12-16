@@ -5,6 +5,7 @@
 //! task, control and resources documents, the guard of every click, and the timeouts with
 //! their clamp warnings. Everything here is computed in memory; nothing is written.
 
+use super::again::{AgainPlaces, again_holds};
 use super::crosscheck::public_self_test;
 use super::ending::{ending_page_id, ending_rule_refusals};
 use super::fold::scan_not_selected;
@@ -15,10 +16,10 @@ use super::looped::{LoopPlaces, loop_holds};
 use super::marks::{reading_declaration, value_test_declaration, value_test_side_ocr};
 use super::model::{
     ClickFollowForm, ClickGesture, LabRecording, MarkFamily, RecordDestination, RecordRect,
-    RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingDefaults, RecordingEnding,
-    RecordingLoop, RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec, SelectSpec,
-    SelfTest, SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses, StepSelect,
-    StepTransition,
+    RecordSize, RecordedFrame, RecordedKey, RecordedMark, RecordingAgain, RecordingDefaults,
+    RecordingEnding, RecordingLoop, RecordingStep, ScanNumber, SelectConfirmSpec, SelectNameSpec,
+    SelectSpec, SelfTest, SelfTestMargin, SelfTestStatus, StepClick, StepOptional, StepPresses,
+    StepSelect, StepTransition,
 };
 use super::select::{empty_end_key, on_empty_key, select_invalid};
 use super::steps::path_order;
@@ -240,6 +241,15 @@ pub(crate) struct PlanLoop {
     pub(crate) declared: RecordingLoop,
 }
 
+/// LINEAR-AGAIN: the recording's again as the package declares it: where its block lies among the
+/// plan's steps (the indexes of its first and last steps) and the again as the recording declared
+/// it, its given frames among it.
+#[derive(Debug, Clone)]
+pub(crate) struct PlanAgain {
+    pub(crate) places: AgainPlaces,
+    pub(crate) declared: RecordingAgain,
+}
+
 /// The package a recording generates, before it is encoded.
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
@@ -281,6 +291,9 @@ pub(crate) struct Plan {
     pub(crate) destination: RecordDestination,
     /// #506 T3: the recording's loop, generated as the entry task's `loop`; `None` without one.
     pub(crate) step_loop: Option<PlanLoop>,
+    /// LINEAR-AGAIN: the recording's again, generated as the entry task's `again`; `None` without
+    /// one.
+    pub(crate) again: Option<PlanAgain>,
 }
 
 impl Plan {
@@ -1264,6 +1277,15 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
             Err(error) => lacks.or_refusal(error)?,
         }
     }
+    // LINEAR-AGAIN: so does the recording's again (the rules of the kernel's admission the
+    // recording decides); one that no longer holds generates no package.
+    let mut again_places = None;
+    if let Some(declared) = &recording.again {
+        match again_holds(recording, &effective, declared) {
+            Ok(places) => again_places = Some(places),
+            Err(error) => lacks.or_refusal(error)?,
+        }
+    }
     let returning_index = looped.map(|places| effective[places.returning].index);
     for (position, pair) in effective.windows(2).enumerate() {
         let after_stop = pair[0]
@@ -1638,6 +1660,10 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
     let step_loop = looped
         .zip(recording.step_loop.clone())
         .map(|(places, declared)| PlanLoop { places, declared });
+    // LINEAR-AGAIN: the recording's again as the package declares it.
+    let again = again_places
+        .zip(recording.again.clone())
+        .map(|(places, declared)| PlanAgain { places, declared });
     let timeout_ms = match settings.timeout_ms {
         Some(timeout) => timeout,
         None => {
@@ -1646,9 +1672,22 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
                 u64::from(looped.declared.rounds_at_most.saturating_sub(1))
                     .saturating_mul(looped.declared.round_ms)
             });
+            // LINEAR-AGAIN: and the again's rounds after the first, each the default time of its
+            // block's steps alone (the formula below over the block: the wait for the block's
+            // page, its steps, the margin) and its settle.
+            let again_after_first = again.as_ref().map_or(0, |again| {
+                let block = steps
+                    .get(again.places.first..=again.places.last)
+                    .unwrap_or_default();
+                u64::from(again.declared.at_most.saturating_sub(1)).saturating_mul(
+                    default_timeout(block, &[], step_timeout, arrival, application_arrival)
+                        .saturating_add(again.declared.settle_ms),
+                )
+            });
             let computed =
                 default_timeout(&steps, &runs, step_timeout, arrival, application_arrival)
-                    .saturating_add(rounds_after_first);
+                    .saturating_add(rounds_after_first)
+                    .saturating_add(again_after_first);
             if computed > MAX_TIMEOUT_MS {
                 warnings.push(json!({
                     "code": "task_timeout_clamped",
@@ -1723,6 +1762,7 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
         endings,
         destination: recording.destination,
         step_loop,
+        again,
     })))
 }
 
@@ -3393,6 +3433,7 @@ pub(crate) fn select_probe_plan(
         // #463 PRIV-3: a probe package is written nowhere and made no case of.
         destination: RecordDestination::Public,
         step_loop: None,
+        again: None,
     })
 }
 
@@ -3735,6 +3776,18 @@ fn loop_json(plan: &Plan, looped: &PlanLoop) -> Value {
     Value::Object(member)
 }
 
+/// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"): the entry task's `again` of the
+/// recording's again: the operations of its first and last steps, its rounds and its settle, the
+/// four members the declaration gate requires; the frames it was given are no member of it.
+fn again_json(plan: &Plan, again: &PlanAgain) -> Value {
+    json!({
+        "first": plan.operation_id(&plan.steps[again.places.first]),
+        "last": plan.operation_id(&plan.steps[again.places.last]),
+        "at_most": again.declared.at_most,
+        "settle_ms": again.declared.settle_ms
+    })
+}
+
 /// #482 R1 (`contracts/lab-recording.md`, "Reading a number"): the entry task's
 /// `resource_readings`, one per generated mark that declares a reading, in package order (the
 /// steps' own marks, then the endings'): its target the mark's OCR target, its page the one the
@@ -4071,6 +4124,10 @@ pub(crate) fn render(
     // #506 T3: the recording's loop, from its first step's operation to its last's.
     if let Some(looped) = &plan.step_loop {
         task.insert("loop".into(), loop_json(plan, looped));
+    }
+    // LINEAR-AGAIN: the recording's again, from its first step's operation to its last's.
+    if let Some(again) = &plan.again {
+        task.insert("again".into(), again_json(plan, again));
     }
     // #482 R1: the readings of the package's marks, present only when a mark declares one.
     let readings = resource_readings(plan)?;
