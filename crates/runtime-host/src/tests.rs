@@ -784,6 +784,12 @@ mod gate_392_da2b_c1;
 // Workflow #392 (`runtime-client` 22): `DisplayRuleView` answers as the frame gate judges a frame
 // of that size in the same fixture.
 mod gate_392_rev22;
+// Workflow #522 S5: on an instance that declares a device model, the Lab's requests the Runtime
+// serves take the insets a run's frame takes, frame by frame.
+mod gate_522_s5;
+// Workflow #522 S5b: a frame whose source records no rotation takes its model's one form of the
+// frame's display size, never one of two; a run, the Lab and the client forms' question alike.
+mod gate_522_s5b;
 // POOL-VIEW (`runtime-client` 23): `PoolView` reads each pool of an application now, with its
 // names, and records nothing; its refusals carry no reading.
 mod gate_pool_view;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The core operations of the CLI module (Workflow #434 LAB-2), and the four debugging operations
-//! whose source is no actinglab command (`run start`, `run stop`, `reset`, `drill`). Every core
-//! row is served by `crates/lab-ops` (`served::SERVED`):
+//! The core operations of the CLI module (Workflow #434 LAB-2), and the debugging operations whose
+//! source is no actinglab command (`run start`, `run stop`, `reset`, `drill` and, since #517
+//! TAKEOVER, `takeover`, `handback`). Every core row is served by `crates/lab-ops`
+//! (`served::SERVED`):
 //! - the commands LAB-1 moved there with their own parsing (`dispatch`) are given actingctl's
 //!   words for the operation's parameters and answer the line actingctl prints for them, on the
 //!   Lab channel (`lab_ops::front`);
@@ -52,7 +53,7 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
     packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, targets, unresolved_readings, wait, wake_test,
+    schedule, scheduling, shutdown, takeover, targets, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -131,10 +132,13 @@ pub struct Caller<'a> {
 }
 
 /// The operations of this module: the core rows (but those actinglab's own command serves) and
-/// `run start`, `run stop`, `reset`, `drill`.
+/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`.
 pub fn serves(operation: &Operation) -> bool {
     let name = operation.name.as_str();
-    if matches!(name, "run start" | "run stop" | "reset" | "drill") {
+    if matches!(
+        name,
+        "run start" | "run stop" | "reset" | "drill" | "takeover" | "handback"
+    ) {
         return true;
     }
     // `app launch|restart|stop` are actinglab's own `session app` (the engine), and (Workflow #434
@@ -213,6 +217,14 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // Workflow #467 RPT-1: the report refuses its output before it connects.
     if name == report::ROW {
         return match report_line(params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // #517 TAKEOVER: `takeover` refuses its minutes, and `handback` its takeover id, before it
+    // connects; both rows read the members of the device as the Runtime of the install root allows
+    // its facts to be read.
+    if name == takeover::TAKEOVER || name == takeover::HANDBACK {
+        return match takeover_line(name, params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -329,6 +341,55 @@ fn report_line(
     )
     .map_err(|outcome| cli_line::refused(&outcome, None))?;
     Ok(report::line(&exported))
+}
+
+/// #517 TAKEOVER (`contracts/lab-two-entries.md` §9.3, "Taking an application over"):
+/// `takeover <inst> [--minutes <n>]` and `handback <inst> --takeover <id>` (`name`). `minutes`
+/// (takeover only) is refused out of [`takeover::MIN_MINUTES`] to [`takeover::MAX_MINUTES`], or no
+/// whole number, and (fix round 1) the takeover id (handback only) when it is absent (`required`)
+/// or no takeover id (`not_recognised`, [`takeover::TakeoverId::parse`]), before the Runtime is
+/// reached; then the row's steps on one connection (`takeover::take`, `takeover::hand_back`). Its
+/// answer beside `lab_operation_completed`; a refusal with what the call did beside its outcome.
+fn takeover_line(
+    name: &str,
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    // The row's own parameter, read before the Runtime is reached.
+    enum Given {
+        Take { minutes: u64 },
+        HandBack { id: takeover::TakeoverId },
+    }
+    let given = if name == takeover::HANDBACK {
+        let id = text(params, "takeover")
+            .ok_or_else(|| usage("--takeover", ArgumentProblem::Required))?;
+        let id = takeover::TakeoverId::parse(id)
+            .ok_or_else(|| usage("--takeover", ArgumentProblem::NotRecognised))?;
+        Given::HandBack { id }
+    } else {
+        let minutes = within(
+            params,
+            "minutes",
+            (takeover::MIN_MINUTES, takeover::MAX_MINUTES),
+            takeover::DEFAULT_MINUTES,
+        )?;
+        Given::Take { minutes }
+    };
+    let selector = required_text(params, "instance")?;
+    let client = connect(state_root, connection)?;
+    let root = place.root.as_deref();
+    let answered = match &given {
+        Given::Take { minutes } => takeover::take(&client, selector, *minutes, root),
+        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root),
+    };
+    Ok(match answered {
+        Ok(answer) => {
+            cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
+        }
+        Err(refusal) => refusal.into_exit(),
+    })
 }
 
 /// Workflow #467 RPT-1: the whole-number parameter `name`, `default` when it is absent, within

@@ -1348,13 +1348,23 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
     `safe_area_model_repeated`, `safe_area_model_undeclared` or `safe_area_form_undeclared` with its
     path, other path or setting, as a run's frame is refused).
   - absent, or `{"state": "not_provided_by_source"}`: the rotation is unknown, which is no refusal
-    of the request: the answer is `unresolved` `display_map_unresolved` with `display_problem`
-    `rotation_unknown` at `display_map_build` with the frame's size. **`rotation_unknown` does not
-    say a run would be refused**: a run's frame records its rotation, and the run takes the insets
-    of that rotation; it says only that the Runtime cannot judge the frame without it.
+    of the request. Workflow #522 S5b (0.12.170): on an emulator instance (one bound to no
+    handset), where the model's declaration file has exactly one form whose display is the frame's
+    size, the Runtime takes that form's insets, as a run's frame from a source that records no
+    rotation takes them, and answers as the gate judges the frame under them. Otherwise (two or
+    more forms of that size, of other rotations, which it never chooses between; none; a
+    declaration that refuses the model; or a handset, whose display turns both ways, the
+    coordinator's ruling) the answer is `unresolved`
+    `display_map_unresolved` with `display_problem` `rotation_unknown` at `display_map_build` with
+    the frame's size, as before. **`rotation_unknown` does not say a run would be refused**: a
+    run's frame that records its rotation takes the insets of that rotation; it says only that the
+    Runtime cannot judge the frame without it.
 
-  `observe --capture`, whose frame is read back from its picture and records no rotation, is still
-  refused `safe_area_unavailable` on such an instance. The answer carries no insets.
+  `observe --capture`, whose frame is read back from its picture and records no rotation, was
+  refused `safe_area_unavailable` on such an instance until Workflow #522 S5; from 0.12.170 it
+  takes the insets of the frame the Runtime captures for it, by the display and the rotation that
+  frame's capture recorded, as a run's frame does ([display-adapter.md](display-adapter.md) section
+  11). The answer carries no insets.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that

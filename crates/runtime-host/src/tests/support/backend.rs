@@ -20,6 +20,11 @@ pub(super) struct FakeState {
     // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
     // `physical_task_geometry` records, `r0` when not set.
     physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
+    // Workflow #522 S5b: while set, the frames of `physical_task_geometry` come from an emulator's
+    // screenshot source, whose capture geometry records no rotation (`not_provided_by_source`):
+    // the frames and the geometry name that source's backend and display; unset, `adb_screencap`
+    // at `physical_task_rotation` as before.
+    physical_task_rotation_unrecorded: AtomicBool,
     // REC-CONTENT (the coordinator's ruling of 12-10, test 4): the safe insets the capture geometry
     // of `physical_task_geometry` reports, none when not set.
     physical_task_safe_insets: std::sync::Mutex<Option<actingcommand_contract::CaptureInsets>>,
@@ -682,6 +687,16 @@ impl CaptureBackend for FakeCapture {
             pixels,
             PixelFormat::Rgb8,
             match self.provenance {
+                // Workflow #522 S5b: an emulator's screenshot source names its own backend.
+                ExecutionBackendProvenance::PhysicalDevice
+                    if physical_task_geometry
+                        && self
+                            .state
+                            .physical_task_rotation_unrecorded
+                            .load(Ordering::Acquire) =>
+                {
+                    CaptureBackendName::NemuIpc
+                }
                 ExecutionBackendProvenance::PhysicalDevice => CaptureBackendName::AdbScreencap,
                 ExecutionBackendProvenance::FixtureSimulation => {
                     CaptureBackendName::FixtureSimulation
@@ -742,7 +757,7 @@ impl CaptureBackend for FakeCapture {
         _deadline: std::time::Instant,
     ) -> DeviceResult<actingcommand_contract::CaptureGeometryObservation> {
         use actingcommand_contract::{
-            CaptureExtent, CaptureGeometry, CaptureGeometryNotApplicable,
+            CaptureAdbDisplayMapping, CaptureExtent, CaptureGeometry, CaptureGeometryNotApplicable,
             CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
             CaptureRotation, CaptureRotationObservation, CaptureRotationSource, CaptureWmSizeKind,
         };
@@ -770,6 +785,31 @@ impl CaptureBackend for FakeCapture {
         // The existing fake supplies these dimensions and binding; no device is queried.
         let (width, height) = self.state.physical_task_extent();
         let extent = CaptureExtent::new(width, height).expect("positive fake Task extent");
+        let safe_insets = *self
+            .state
+            .physical_task_safe_insets
+            .lock()
+            .expect("fake physical task safe insets");
+        // Workflow #522 S5b: an emulator's screenshot source records its display and no rotation.
+        if self
+            .state
+            .physical_task_rotation_unrecorded
+            .load(Ordering::Acquire)
+        {
+            return Ok(CaptureGeometryObservation::Observed(CaptureGeometry {
+                backend: CaptureBackendName::NemuIpc,
+                source: CaptureGeometrySource::NemuSdkDisplay {
+                    sdk_instance_id: 0,
+                    sdk_display_id: 0,
+                    adb_display_mapping: CaptureAdbDisplayMapping::Unproven,
+                },
+                logical_display_extent: extent,
+                rotation: CaptureRotationObservation::NotProvidedBySource,
+                sampled_at: std::time::SystemTime::now(),
+                frame_transform: None,
+                safe_insets,
+            }));
+        }
         Ok(CaptureGeometryObservation::Observed(CaptureGeometry {
             backend: CaptureBackendName::AdbScreencap,
             source: CaptureGeometrySource::AdbDefaultDisplay {
@@ -789,11 +829,7 @@ impl CaptureBackend for FakeCapture {
             },
             sampled_at: std::time::SystemTime::now(),
             frame_transform: None,
-            safe_insets: *self
-                .state
-                .physical_task_safe_insets
-                .lock()
-                .expect("fake physical task safe insets"),
+            safe_insets,
         }))
     }
 

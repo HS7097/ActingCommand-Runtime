@@ -216,6 +216,10 @@ mod gate_480_pg2c;
 // PAUSE-EXPIRY fix round 1: `record start` never borrows a pause with a deadline.
 #[path = "gate_pause_expiry.rs"]
 mod gate_pause_expiry;
+// #517 TAKEOVER: `takeover` holds every application of a device until one deadline, borrows a
+// pause without one, refuses another's with one and undoes itself; `handback` releases only its own.
+#[path = "gate_517_takeover.rs"]
+mod gate_517_takeover;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;

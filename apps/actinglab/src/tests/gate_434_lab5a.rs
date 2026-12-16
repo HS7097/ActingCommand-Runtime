@@ -152,8 +152,16 @@ fn lab5a_rows_take_what_they_took() {
     // `standard-pack ready`, a second core row actinglab's own command serves; Workflow #463 V3,
     // adapted: and the core row `package variables`, a third) has one entry in
     // `engine::COMMANDS`, each entry an offered row; the rows whose command line is read as
-    // declared are those that never took their command's further flags.
-    let module_rows = ["run start", "run stop", "reset", "drill"];
+    // declared are those that never took their command's further flags. #517 TAKEOVER fix round
+    // 1, adapted: the module serves the debugging rows `takeover` and `handback` too.
+    let module_rows = [
+        "run start",
+        "run stop",
+        "reset",
+        "drill",
+        "takeover",
+        "handback",
+    ];
     let mut commands = BTreeSet::new();
     for (name, command, line) in engine::COMMANDS {
         assert!(commands.insert(name), "{name} twice in engine::COMMANDS");

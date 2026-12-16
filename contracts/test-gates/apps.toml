@@ -3501,3 +3501,22 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took",
 ]
 incident = ["517-BRIEF"]
+
+# #517 TAKEOVER (0.12.170; the coordinator's work order of 12-16; contracts/lab-two-entries.md §9.3, "Taking an application over"): on a scripted Runtime whose statuses carry the Runtime clock's sample, takeover holds every member of the application's device (the configuration facts' device_group rows) with its own takeover id lab-takeover-<deadline> as the reason, quiet_or_lift, the 300000 ms drain and one deadline minutes after that sample (default 30, 2 and 240 taken, 1, 241 and no whole number refused before the Runtime is reached), answers the id, and a handback given it whose status is sampled at the deadline finds them gone (already_gone); a person's pause is borrowed and stays through the handback, which resumes only the takeover's hold by the epoch and revision shown; another party's hold with a deadline refuses the whole takeover (scheduling_pause_held_until_deadline) after the two reads; a second member not held undoes the first, the failure naming the id; a second takeover while one runs is refused the same way (no renewal); a handback after the deadline, after a person's pause took the hold's place, or with its resume denied and the pause then shown gone answers already_gone, exit 0. Fix round 1: two takeover ids are their own (a second agent's takeover is refused naming the first's id, its handback with its own id releases nothing of the first's; the first's late handback after a second takeover leaves the second's holds, which the second's handback then releases); the undo releases a failed member whose pause may stand, a release refused there kept beside the id; a pause whose reason merely begins with lab-takeover- and has no deadline is borrowed and released by no handback; handback without --takeover, or with no takeover id, is refused before the Runtime is reached.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t1_every_free_member_is_held_until_one_deadline_and_gone_after_it",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t2_a_persons_pause_is_borrowed_and_stays_through_the_handback",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t3_another_partys_hold_with_a_deadline_refuses_the_whole_takeover",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t4_a_second_member_not_held_releases_the_first",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t5_a_second_takeover_keeps_its_deadline_and_a_handback_releases_only_its_own",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t6_a_handback_after_the_deadline_or_a_displacement_answers_already_gone",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t7_minutes_default_bounds_and_wrong_values",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t8_two_takeover_ids_are_their_own",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t9_a_late_handback_leaves_the_takeover_after_it",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t10_an_undo_releases_the_failed_member_whose_pause_may_stand",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t11_a_lookalike_reason_without_a_deadline_is_borrowed",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t12_a_handback_without_its_takeover_id_is_refused_before_the_runtime",
+]
+incident = ["517-TAKEOVER"]
