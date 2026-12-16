@@ -417,10 +417,10 @@ fn t1a_5_a_word_that_closes_the_connection_ends_the_session_and_is_never_asked_a
             })
             .collect(),
     );
-    let source = source(&launcher);
+    let gestures = source(&launcher);
     let rejected = InputBridgeDisposition::RejectedNotExecuted;
     for (index, (word, _)) in words.into_iter().enumerate() {
-        let end = gesture_on(&source, FRAME, &tap(1200, 540));
+        let end = gesture_on(&gestures, FRAME, &tap(1200, 540));
         let expected = InputBridgeTouchFailure::answered(
             InputBridgeStep::Down,
             closed_by(Some(word), rejected),
