@@ -3763,9 +3763,10 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_codes! {
     /// The host's codes of a handset's device state (Workflow #398 RD-5b, model-398 v1.1 §7,
     /// §10.1): the holds its sampling or its start gate finds, their lifting, the wake key, and
-    /// the sampling itself. The three screen-check codes (`device_wake_failed`,
-    /// `device_keyguard_dismiss_failed`, `device_locked`) and `device_state_unreadable` are the
-    /// device layer's (`actingcommand_device::DeviceStateCode`, RD-5a).
+    /// the sampling itself. The screen-check codes (`device_wake_failed`,
+    /// `device_keyguard_dismiss_failed`, `device_locked`, and since Workflow #515 NO-WAKE
+    /// `device_asleep`) and `device_state_unreadable` are the device layer's
+    /// (`actingcommand_device::DeviceStateCode`, RD-5a).
     pub(crate) enum DeviceStateHostCode {
         /// Warning. The handset's thermal status reached `device_state.thermal_hold_at`: it is
         /// unavailable (`device_state:thermal`) until the status falls below
@@ -3806,6 +3807,9 @@ actingcommand_contract::outcome_vocabulary! {
         BatteryLow => "battery_low",
         /// Another application was in the foreground at a run's start (`device_in_use`).
         InUse => "in_use",
+        /// Workflow #515 NO-WAKE: the screen was not awake under `device_state.screen_asleep`
+        /// `wait` (`device_asleep`).
+        Asleep => "asleep",
     }
 }
 

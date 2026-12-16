@@ -33,6 +33,7 @@ fn config(
         wake_settle_ms: 1_000,
         keepalive_margin_ms,
         keyguard_insecure: KeyguardInsecureAction::Dismiss,
+        screen_asleep: AsleepScreenAction::Wait,
         battery_min_percent,
         thermal_hold_at: thermal.0,
         thermal_resume_below: thermal.1,
@@ -304,7 +305,7 @@ fn rd5b_t3_a_locked_handset_holds_until_a_sample_finds_no_keyguard() {
     let handset = instance();
     let mut machine = machine(handset, &config);
     assert_eq!(
-        machine.on_screen_check(handset, true),
+        machine.on_screen_check(handset, true, false),
         [HoldChange::Entered(HoldEntry::Locked)]
     );
     assert_eq!(machine.hold(handset), Some(DeviceHold::Locked));
@@ -357,4 +358,123 @@ fn rd5b_t9_an_input_late_by_the_timeout_less_the_margin_checks_the_screen_first(
         machine.gate_passed(handset, 0, None);
         assert!(!machine.keepalive_due(handset, 10 * TIMEOUT_MS, margin));
     }
+}
+
+// Workflow #515 NO-WAKE, the hold: a screen check that ended `device_asleep` holds the handset
+// (`asleep`), as one that ended `device_locked` holds it `locked`; a sample whose screen is not
+// awake, or whose power read failed, keeps it under `wait`; one that reads the screen awake (a
+// person woke it) lifts it, as does any screen read once the key is `wake` (the start gate then
+// wakes the screen itself). A ready check lifts it too, and a sample never enters it.
+#[test]
+fn no_wake_an_asleep_handset_holds_until_a_sample_reads_the_screen_awake() {
+    let config = defaults();
+    let handset = instance();
+    let mut machine = machine(handset, &config);
+    let screen = |screen| Sample {
+        screen,
+        ..Sample::default()
+    };
+    // A sample that reads the screen dark enters nothing.
+    let (changes, _) = machine.on_sample(
+        handset,
+        1,
+        &config,
+        &screen(Some(ScreenState::Asleep)),
+        false,
+    );
+    assert!(changes.is_empty());
+    assert_eq!(machine.hold(handset), None);
+
+    assert_eq!(
+        machine.on_screen_check(handset, false, true),
+        [HoldChange::Entered(HoldEntry::Asleep)]
+    );
+    assert_eq!(machine.hold(handset), Some(DeviceHold::Asleep));
+    for (at, read) in [
+        (2, Some(ScreenState::Asleep)),
+        (3, Some(ScreenState::Dozing)),
+        (4, Some(ScreenState::Dreaming)),
+        (5, None),
+    ] {
+        let (changes, _) = machine.on_sample(handset, at, &config, &screen(read), read.is_none());
+        assert!(changes.is_empty(), "{read:?}");
+        assert_eq!(machine.hold(handset), Some(DeviceHold::Asleep), "{read:?}");
+    }
+    let (changes, _) = machine.on_sample(
+        handset,
+        6,
+        &config,
+        &screen(Some(ScreenState::Awake)),
+        false,
+    );
+    assert_eq!(changes, [HoldChange::Lifted(DeviceHold::Asleep)]);
+    assert_eq!(machine.hold(handset), None);
+
+    // Held again; the key turned to `wake` lifts it at the next screen read, dark or not.
+    machine.on_screen_check(handset, false, true);
+    let wake = DeviceStateConfig {
+        screen_asleep: AsleepScreenAction::Wake,
+        ..config
+    };
+    let (changes, _) =
+        machine.on_sample(handset, 7, &wake, &screen(Some(ScreenState::Asleep)), false);
+    assert_eq!(changes, [HoldChange::Lifted(DeviceHold::Asleep)]);
+
+    // Held again; a check that ended ready lifts it.
+    machine.on_screen_check(handset, false, true);
+    assert_eq!(
+        machine.on_screen_check(handset, false, false),
+        [HoldChange::Lifted(DeviceHold::Asleep)]
+    );
+    assert_eq!(machine.hold(handset), None);
+}
+
+// Workflow #515 NO-WAKE, the check before an input under `wait`: it reads only the latest reading
+// of the screen the machine keeps. No reading yet, or a start gate that passed (its check found
+// the screen awake), is awake; a later sample that read the screen dark is not, while it is at
+// most the given age, and counts as awake once older; a newer reading replaces it, an older one
+// (a sample whose pass began before the gate passed) does not. `asleep` then enters the hold.
+#[test]
+fn no_wake_the_check_before_an_input_reads_the_latest_screen_reading_only() {
+    const FRESH_MS: u64 = 180_000;
+    let config = defaults();
+    let handset = instance();
+    let mut machine = machine(handset, &config);
+    assert!(!machine.read_asleep(handset, 0, FRESH_MS), "no reading yet");
+
+    machine.gate_passed(handset, 1_000, None);
+    assert!(
+        !machine.read_asleep(handset, 2_000, FRESH_MS),
+        "the gate read it awake"
+    );
+    let dark = Sample {
+        screen: Some(ScreenState::Asleep),
+        ..Sample::default()
+    };
+    let (changes, _) = machine.on_sample(handset, 3_000, &config, &dark, false);
+    assert!(changes.is_empty(), "a sample enters no hold");
+    assert!(machine.read_asleep(handset, 4_000, FRESH_MS));
+    assert!(machine.read_asleep(handset, 3_000 + FRESH_MS, FRESH_MS));
+    assert!(
+        !machine.read_asleep(handset, 3_001 + FRESH_MS, FRESH_MS),
+        "too old a reading counts as awake"
+    );
+    // A sample whose power read failed leaves the reading as it is.
+    machine.on_sample(handset, 5_000, &config, &Sample::default(), true);
+    assert!(machine.read_asleep(handset, 6_000, FRESH_MS));
+
+    // A reading older than the kept one changes nothing; a newer one replaces it.
+    machine.screen_seen(handset, 2_500, true);
+    assert!(machine.read_asleep(handset, 6_000, FRESH_MS));
+    machine.gate_passed(handset, 7_000, None);
+    assert!(!machine.read_asleep(handset, 8_000, FRESH_MS));
+    machine.screen_seen(handset, 9_000, false);
+    assert!(machine.read_asleep(handset, 10_000, FRESH_MS));
+
+    assert_eq!(
+        machine.hold_asleep(handset),
+        [HoldChange::Entered(HoldEntry::Asleep)]
+    );
+    assert_eq!(machine.hold(handset), Some(DeviceHold::Asleep));
+    assert!(machine.hold_asleep(handset).is_empty(), "held already");
 }

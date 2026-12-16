@@ -1400,8 +1400,8 @@ Under `exhaust` and `last_rung` a start rung is checked against the section's `r
 before. No code, skip reason or record member is added for the rule. B5 applies to a handset's
 start gate ([application-lifecycle.md](application-lifecycle.md), "The handset start gate"): a
 rung whose run the gate holds before its first step (`device_locked`, `device_thermal_hold`,
-`device_battery_low`, `device_in_use`) is skipped `device_not_ready`
-(`recovery_rung_skipped_device_not_ready`), or fails with that code under
+`device_battery_low`, `device_in_use`, and since Workflow #515 NO-WAKE `device_asleep`) is skipped
+`device_not_ready` (`recovery_rung_skipped_device_not_ready`), or fails with that code under
 `rules.entry_unavailable = fail`; after the application restart's stop it fails, as every
 unavailable entry after the stop does.
 

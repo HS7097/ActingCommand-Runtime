@@ -340,8 +340,9 @@ It reads the instance's active record of scope `instance { instance_id:
 - Workflow #398 RD-5b (model-398 v1.1 §7.3-§7.6): a bound handset under a
   device-state hold is unavailable whatever its self-check says, with
   `source_detector` `runtime.device-state` and `source_snapshot_id`
-  `device_state:<hold>` (`locked`, `thermal`, `battery_low`, `in_use`, the first
-  of them in that order), unless that record is already in effect. A device-link
+  `device_state:<hold>` (`locked`, `thermal`, `battery_low`, `in_use`, and since
+  Workflow #515 NO-WAKE `asleep`, the first of them in that order), unless that
+  record is already in effect. A device-link
   withdrawal comes first. When the last hold lifts (`device_hold_lifted`), a
   passing self-check restores the seed as a `backend_selfcheck:` withdrawal is
   restored.

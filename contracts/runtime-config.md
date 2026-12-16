@@ -1040,6 +1040,7 @@ model-398 §16 item 2).
 | `device_state.wake_settle_ms` | milliseconds `100..=10000` | `1000` | yes |
 | `device_state.keepalive_margin_ms` | milliseconds | `60000` | yes |
 | `device_state.keyguard_insecure` | `dismiss` or `wait` | `dismiss` | yes |
+| `device_state.screen_asleep` | `wait` or `wake` | `wait` | yes |
 | `device_state.battery_min_percent` | integer `0..=100` | `15` | yes |
 | `device_state.thermal_hold_at` | a thermal status (`none`, `light`, `moderate`, `severe`, `critical`, `emergency`, `shutdown`) | `severe` | yes |
 | `device_state.thermal_resume_below` | a thermal status below `thermal_hold_at` | `moderate` | yes |
@@ -1052,6 +1053,15 @@ model-398 §16 item 2).
   screen-off timeout read on the handset less `keepalive_margin_ms`, a dark screen gets one wake
   key and waits `wake_settle_ms`; a keyguard without a credential gets one dismissal under
   `dismiss`, or waits for a person under `wait`.
+- Workflow #515 NO-WAKE (`actingd-config` 53): the wake key above is sent only under
+  `screen_asleep` `wake`. Under `wait`, the default, a screen that is not awake gets nothing: at
+  a run's start the run does not start (`device_asleep`), and the handset holds
+  (`device_state:asleep`) until a sample reads its screen awake; no sample and no start gate reads
+  the two screen-timeout settings. Before an input of a run nothing is sent to the handset: the
+  latest reading the Runtime keeps of the screen (the start gate's, or a later sample's, at most
+  `fact_ttl_ms` old; none or an older one counts as awake) decides, and one that found it not
+  awake ends the run `device_asleep` before the input. Changing the default moved no running
+  instance: no production instance was a bound handset when it changed.
 - On no power source below `battery_min_percent`, at or above `thermal_hold_at`, and (with
   `in_use_gate`) another application in front at a run's start, the handset holds; a thermal hold
   lifts only below `thermal_resume_below`, an in-use hold only at a sample after

@@ -1212,6 +1212,9 @@ pub(super) struct FakeHandsetState {
     // Workflow #398 RD-4: the next this many keyguard reads find a keyguard that waits for a
     // person (shown and secure), whatever the state says; each read takes one.
     pub(super) locked_keyguard_reads: u32,
+    // Workflow #515 NO-WAKE: the next this many power reads find the screen awake, whatever the
+    // state says; each read takes one.
+    pub(super) awake_power_reads: u32,
 }
 
 impl Default for FakeHandsetState {
@@ -1231,6 +1234,7 @@ impl Default for FakeHandsetState {
             wake_fails: false,
             dismiss_fails: false,
             locked_keyguard_reads: 0,
+            awake_power_reads: 0,
         }
     }
 }
@@ -1272,6 +1276,11 @@ impl FakeHandset {
                 locked.keyguard_showing = true;
                 locked.keyguard_secure = true;
                 locked
+            } else if command == Read::Power && state.awake_power_reads > 0 {
+                state.awake_power_reads -= 1;
+                let mut awake = state.clone();
+                awake.screen = "Awake";
+                awake
             } else {
                 state.clone()
             }

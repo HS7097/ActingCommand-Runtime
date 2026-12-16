@@ -83,7 +83,9 @@ fn instance_rows(id: InstanceId) -> Vec<ConfigParameter> {
     ]
 }
 
-/// A manifest of `ids`' rows and `bind_port` (`settable` from the key table).
+/// A manifest of `ids`' rows and `bind_port` (`settable` from the key table). Workflow #515
+/// NO-WAKE: the file writes `device_state.screen_asleep` `wake`, under which the handset rows'
+/// start gate wakes a dark screen, the behaviour they were written for.
 fn manifest(ids: &[InstanceId]) -> RuntimeConfigManifest {
     let mut parameters = ids
         .iter()
@@ -93,6 +95,12 @@ fn manifest(ids: &[InstanceId]) -> RuntimeConfigManifest {
         key: "bind_port".to_owned(),
         value: FactScalar::Integer(0),
         source: ConfigParameterSource::Default,
+        settable: false,
+    });
+    parameters.push(ConfigParameter {
+        key: "device_state.screen_asleep".to_owned(),
+        value: FactScalar::String("wake".to_owned()),
+        source: ConfigParameterSource::Explicit,
         settable: false,
     });
     actingcommand_runtime_config::annotate_settable(&mut parameters)
