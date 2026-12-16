@@ -23177,7 +23177,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The start gate of a run on a handset, or the check before an input, lit the screen with the wake key (#398 R1 RD-5b, model-398 section 7.3); the run goes on.",
+      "description": "The start gate of a run on a handset, or the check before an input, lit the screen with the wake key (#398 R1 RD-5b, model-398 section 7.3); the run goes on. Only under device_state.screen_asleep wake (Workflow #515 NO-WAKE); under wait, the default, nothing wakes the screen (device_asleep).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -23199,7 +23199,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A hold of a handset lifted (#398 R1 RD-5b, model-398 section 7.4): a sample found it cooled, plugged in, unlocked or no longer in use, or a run's start gate found it ready. With no hold left it is available again as its self-check and its link allow.",
+      "description": "A hold of a handset lifted (#398 R1 RD-5b, model-398 section 7.4): a sample found it cooled, plugged in, unlocked, awake (Workflow #515 NO-WAKE) or no longer in use, or a run's start gate found it ready. With no hold left it is available again as its self-check and its link allow.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

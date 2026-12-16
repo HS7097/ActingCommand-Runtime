@@ -1227,7 +1227,7 @@ struct InstanceConfig {
     /// the phone's owner, when the entry names none; a clone's user, for example `999`). An
     /// Android handset's member only (`device_config_invalid` `android_handset_member` beside any
     /// other kind); read once at assembly, no manifest row.
-    // Interface anchor `actingd-config` revision 53: a Runtime before #515 T3 refuses an entry that
+    // Interface anchor `actingd-config` revision 54: a Runtime before #515 T3 refuses an entry that
     // names it, because the entry denies unknown members (`config_decode_failed`).
     #[serde(default)]
     android_user_id: Option<u32>,
@@ -1235,7 +1235,7 @@ struct InstanceConfig {
     /// `<package>/<activity>` (the package the entry's `application_id`), started as it is; when the
     /// entry names none, the handset resolves it at each launch. An Android handset's member only,
     /// as `android_user_id`; a value of another form is `instance_config_invalid`.
-    // Interface anchor `actingd-config` revision 53, as `android_user_id`.
+    // Interface anchor `actingd-config` revision 54, as `android_user_id`.
     #[serde(default)]
     launch_component: Option<String>,
     /// Workflow #398 RD-1b: a handset's device from the private binding file, bound or unbound,

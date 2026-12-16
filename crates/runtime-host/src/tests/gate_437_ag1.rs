@@ -593,12 +593,14 @@ fn ag1_h6_a_member_in_front_named_by_its_package_is_the_one_stopped() {
 /// `device_state:battery_low`); plugged in again, A's gate lifts that of both and A's run
 /// completes, both available. That gate passed is B's too (the screen-off timeout it read), A's
 /// input, one step of the clock after it, is B's last interaction, and a sample skipped because the
-/// device's link is not `device` puts off both members' next samples.
+/// device's link is not `device` puts off both members' next samples. Workflow #515 NO-WAKE: under
+/// `device_state.screen_asleep` `wake`, the one value under which the start gate reads the
+/// screen-off timeout.
 #[test]
 fn ag1_h7_a_start_gate_that_reads_the_phone_hot_or_low_holds_and_lifts_the_other_member_too() {
     const TIMEOUT_MS: u64 = 300_000;
     const STEP_MS: u64 = 1;
-    let group = group(&json!({}), &json!({}));
+    let group = group(&json!({"screen_asleep": "wake"}), &json!({}));
     group.handset.script(|state| state.thermal_status = 3);
     let refused = assert_refused(&group.run(A), DeviceStateHostCode::ThermalHold);
     assert_eq!(outcome_str(&refused, "thermal_status"), Some("severe"));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset";
-// contracts/device-group.md, "The configuration form"; `actingd-config` revision 53): an Android
+// contracts/device-group.md, "The configuration form"; `actingd-config` revision 54): an Android
 // handset's entry takes `android_user_id` (the Android user its package is installed for, `0` when
 // it names none) and `launch_component` (`<package>/<activity>`):
 // - t3_config_members: an Android handset that names both assembles and its registration carries

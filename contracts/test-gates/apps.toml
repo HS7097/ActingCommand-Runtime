@@ -3447,6 +3447,14 @@ tests = [
 ]
 incident = []
 
+# Workflow #522 S4b (contracts/component-interfaces.md, the package row 49; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts a box's display_anchor anywhere in a task file (a colour probe's, an OCR target's, a verify template's, a colour check's), whatever it holds, as package 49, in a pack of either mode, and a task file without it as 3; this build's range [3, 49] holds 49 and one that ends at 48 does not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4b::s4b_a_display_anchor_needs_revision_49_and_a_task_without_it_keeps_its_revision",
+]
+incident = ["#522 S4b"]
+
 # FACT-PREFIX (the coordinator's work order of 12-15; runtime-client 27; contracts/runtime-fact-store.md, "Read operation"): the installer's configuration read asks the keys config_seen reads (config.parameters., config.start, config.selection, host.config_overrides, host.scheduling_pause, device.link) of a Runtime whose root's live manifest declares runtime-client 27: with the fake Runtime's whole store past the frame, stop --hold reads by prefixes, pauses, closes and records the instruction in its S0; against a live build declaring 26 it reads whole and is refused runtime_stop_failed before anything is paused; config_seen of the records those prefixes keep is config_seen of every record. The Lab's overview asks its blocks' keys of a Runtime whose program root declares 27 and answers its catalog block with no warning; against one declaring 26 it reads whole and the refusal past the frame is its warning, as before; the manifest's reading keeps prefixes for 27 and 28 alone, not without a root or a manifest, for another schema, for 26 or for a manifest that is no JSON (the reading's failure). Fix round 1 (the independent review's B1, B2, B3 and B6): the constants config_seen compares a record's key with are the entries of its prefix table, no more and no fewer; from a root declaring 27 whose configuration file is not there (found by the program's place alone), the instance settings the live forms read (do, ensure, wait, session recover --capture) and the instance listing's backend column come from one read by the prefix config.parameters. each, past the frame; from a program outside any installed root, or a root whose manifest is no JSON, the whole read's refusal past the frame names why it was whole (install_root_unresolved, install_build_manifest_unreadable).
 [[gate]]
 coverage = "Y"
@@ -3513,7 +3521,7 @@ tests = [
 ]
 incident = ["517-TAKEOVER"]
 
-# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 53): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 54): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3523,3 +3531,12 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_479_inst_h::t3_instance_add_writes_an_android_handsets_user_and_launch_component",
 ]
 incident = ["#515"]
+
+# Workflow #515 DEVICE-ROW (contracts/device-binding.md, "Choosing a device", A row's transport): a row of adb devices -l is usb when it has a usb: word, else tcp when its serial is <host>:<port> (an IPv4 address, a host name, an IPv6 address in brackets with its zone or without), holds adb's wireless-debugging service (._adb-tls-connect._tcp, ._adb-tls-pairing._tcp, the older discovery's ._adb._tcp) or is an emulator's console (emulator-<digits>), and usb for any other serial, the near misses (no port, an empty host or port, a port that is no number or past 65535, an IPv6 address without brackets, a host name ending with a hyphen, emulator- without its number) usb (1); on a listing without any usb: word (a system that prints no USB path) the phone's row is usb with the handle usb:<id> and binds to the handset that declares usb and to the one that declares no transport, the rows of a network address, a wireless service, an emulator's console and a loopback address are tcp and refused device_row_unbindable transport_mismatch for both, the loopback row with its endpoint as before, no refusal writing the private file and no answer naming a serial (2). RD-1c's and DB-2's tests are unchanged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::devices::tests::device_row_515_t1_a_row_is_tcp_by_a_network_or_emulator_serial_and_usb_otherwise",
+    "actingcommand-lab-ops::lib::devices::tests::device_row_515_t2_a_row_without_a_usb_word_or_an_address_binds_to_a_usb_handset",
+]
+incident = ["#515 DEVICE-ROW"]

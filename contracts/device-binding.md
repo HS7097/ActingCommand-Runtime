@@ -38,7 +38,7 @@ An instance entry of the actingd configuration takes an optional member `device`
   only, `android` (also what an absent `system` means) or `ios` ("An iOS handset", below); an iOS
   handset names no touch or capture backend and no member only a device reached through adb has
   (`adb_path`, `command_timeout_ms`, a touch tool's member).
-- Workflow #515 T3 (`actingd-config` revision 53): `android_user_id` and `launch_component` are an
+- Workflow #515 T3 (`actingd-config` revision 54): `android_user_id` and `launch_component` are an
   Android handset's members only ("The application commands of an Android handset", below); an
   emulator and an iOS handset name neither.
 
@@ -381,12 +381,23 @@ the Lab's MCP server:
   selection, below). It runs `adb devices -l` once per `list` and once per `bind`.
 - **A row** is one device of adb's list: `handle` `<transport>:<transport_id>` (the adb server's
   session number for the device, never a device value; it changes when the device is replugged
-  or the server restarts), `transport` `usb` when the row has a `usb:` segment and `tcp`
-  otherwise, `state` as adb reports it (`device`, `unauthorized`, `offline`, …), `model`, the
-  aliases the private file binds the device to (`bound_aliases`, compared locally; Workflow #479
-  G1, 0.12.115: every one of them, in the file's order, where the member `bound_alias` named the
-  first alone) and, for a `tcp` row whose address is a loopback address (an emulator),
-  `endpoint`. A row without a `transport_id` has no handle. **No row names a serial.**
+  or the server restarts), `transport` (below), `state` as adb reports it (`device`,
+  `unauthorized`, `offline`, …), `model`, the aliases the private file binds the device to
+  (`bound_aliases`, compared locally; Workflow #479 G1, 0.12.115: every one of them, in the
+  file's order, where the member `bound_alias` named the first alone) and, for a `tcp` row whose
+  address is a loopback address (an emulator), `endpoint`. A row without a `transport_id` has no
+  handle. **No row names a serial.**
+- **A row's transport** (Workflow #515 DEVICE-ROW) is `usb` when the row has a `usb:` segment.
+  adb writes that segment only on a system that prints a device's USB path: **on a system that
+  does not (Windows), the row of a device plugged in by USB has no `usb:` segment**. So a row
+  without one is read by the form of its serial alone: `tcp` for a network serial,
+  `<host>:<port>` (an IPv4 address, a host name or an IPv6 address in brackets, and a decimal
+  port), or one holding adb's wireless-debugging service (`._adb-tls-connect._tcp`,
+  `._adb-tls-pairing._tcp`, or the older discovery's `._adb._tcp`), and for a local emulator's
+  console serial, `emulator-<digits>`; `usb` for any other serial. The handle follows: a phone on
+  USB is `usb:<transport_id>` on every system. Until Workflow #515 a row without the segment was
+  `tcp`, so on Windows a phone plugged in by USB was `tcp:<transport_id>` and no handset could be
+  bound to it.
 - **`bind`** checks that the selected configuration has the alias as a handset (`instance_unknown`
   with `instance_selector` when it has no such instance, `device_kind_unsupported` with `alias`
   when the instance is not a handset; actingd reports a handset's broken fields as
@@ -516,8 +527,13 @@ the Lab's MCP server:
   (`unauthorized`, `offline`, no permissions, which `adb devices -l` prints as `no`,
   `authorizing`, `recovery` and the rest), and a row whose transport is not the one the handset
   declares (`device.transport`, `usb` when it names none: a handset on USB is not bound to a `tcp`
-  row, an emulator's loopback row among them). Each is `device_row_unbindable` with `alias`, the
-  row's `handle` when it has one and `device_row_problem` (`state_not_device`,
+  row, an emulator's loopback row among them). The transport is the row's as read above ("A
+  row's transport", Workflow #515 DEVICE-ROW): a row with a `usb:` segment, or without one and
+  with a serial of no network or emulator form (a phone plugged in by USB on Windows), has the
+  transport of a handset on USB; a row of a network address, a wireless-debugging service or an
+  emulator's console is refused, `transport: tcp` staying reserved. Each is
+  `device_row_unbindable` with `alias`, the row's `handle` when it has one and
+  `device_row_problem` (`state_not_device`,
   `transport_mismatch`); fix round 1: `state_not_device` with `device_link_state`, the row's state
   as a word of that vocabulary (`unauthorized`, `offline`, `no_permissions` for adb's `no`,
   `other`), never the row's text. This changes what `bind` accepted before 0.12.72, which bound

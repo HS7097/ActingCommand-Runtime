@@ -12,6 +12,11 @@
 //!   time since the last one passes the screen-off timeout read on the handset less this margin;
 //! - `keyguard_insecure`: `dismiss` (one `wm dismiss-keyguard`) or `wait` for a keyguard that
 //!   asks for no credential;
+//! - `screen_asleep` (Workflow #515 NO-WAKE): `wait` (the default: nothing is sent, the run does
+//!   not start or ends `device_asleep`, and the next sample that reads the screen awake lifts the
+//!   hold) or `wake` (one `KEYCODE_WAKEUP`, the behaviour before the key) for a screen that is not
+//!   awake; under `wait` the two screen-timeout settings, which serve only the keepalive's wake,
+//!   are not read;
 //! - `battery_min_percent`: below it, and on no power source, the handset holds (`battery_low`);
 //! - `thermal_hold_at` and `thermal_resume_below`: the thermal status that holds the handset and
 //!   the one it must fall below before the hold lifts (hysteresis);
@@ -46,6 +51,8 @@ pub const WAKE_SETTLE_MS: &str = "device_state.wake_settle_ms";
 pub const KEEPALIVE_MARGIN_MS: &str = "device_state.keepalive_margin_ms";
 /// What a keyguard without a credential gets: `dismiss` or `wait`.
 pub const KEYGUARD_INSECURE: &str = "device_state.keyguard_insecure";
+/// Workflow #515 NO-WAKE: what a screen that is not awake gets: `wait` or `wake`.
+pub const SCREEN_ASLEEP: &str = "device_state.screen_asleep";
 /// The battery level below which a handset on no power source holds, in percent.
 pub const BATTERY_MIN_PERCENT: &str = "device_state.battery_min_percent";
 /// The thermal status at which a handset holds.
@@ -59,6 +66,8 @@ pub const IN_USE_BACKOFF_MS: &str = "device_state.in_use_backoff_ms";
 
 /// The words of `keyguard_insecure`.
 pub const KEYGUARD_INSECURE_TOKENS: &[&str] = &["dismiss", "wait"];
+/// The words of `screen_asleep`.
+pub const SCREEN_ASLEEP_TOKENS: &[&str] = &["wait", "wake"];
 /// The sampling interval's bounds (model-398 §7.8). Schema.
 const MIN_SAMPLE_INTERVAL_MS: i64 = 5_000;
 const MAX_SAMPLE_INTERVAL_MS: i64 = 3_600_000;
@@ -113,6 +122,8 @@ pub struct DeviceStateFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keyguard_insecure: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen_asleep: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     battery_min_percent: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thermal_hold_at: Option<Value>,
@@ -158,6 +169,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::String,
         KeyRange::Tokens(KEYGUARD_INSECURE_TOKENS),
     ),
+    // Workflow #515 NO-WAKE: read at each start gate and each input of a run, so an instruction
+    // takes effect at the next one.
+    KeyRow {
+        name: KeyName::Exact(SCREEN_ASLEEP),
+        file_path: FilePath::Key,
+        value_type: ValueType::String,
+        range: KeyRange::Tokens(SCREEN_ASLEEP_TOKENS),
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "#515 NO-WAKE",
+        since: "0.12.170",
+    },
     row(
         BATTERY_MIN_PERCENT,
         ValueType::Integer,
@@ -193,6 +216,16 @@ pub enum KeyguardInsecureAction {
     Wait,
 }
 
+/// Workflow #515 NO-WAKE: what a screen that is not awake gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsleepScreenAction {
+    /// Nothing is sent; a person wakes the handset, as a person unlocks one under a keyguard that
+    /// waits. The two screen-timeout settings are not read.
+    Wait,
+    /// One `KEYCODE_WAKEUP`.
+    Wake,
+}
+
 /// The `device_state` section in effect, read and checked whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceStateConfig {
@@ -201,6 +234,7 @@ pub struct DeviceStateConfig {
     pub wake_settle_ms: u64,
     pub keepalive_margin_ms: u64,
     pub keyguard_insecure: KeyguardInsecureAction,
+    pub screen_asleep: AsleepScreenAction,
     pub battery_min_percent: u8,
     pub thermal_hold_at: ThermalLevel,
     pub thermal_resume_below: ThermalLevel,
@@ -259,6 +293,14 @@ impl DeviceStateConfig {
             }
             _ => return Err(invalid(KEYGUARD_INSECURE, ConfigValueProblem::WrongType)),
         };
+        let screen_asleep = match reader.scalar(SCREEN_ASLEEP)? {
+            FactScalar::String(action) if action == "wait" => AsleepScreenAction::Wait,
+            FactScalar::String(action) if action == "wake" => AsleepScreenAction::Wake,
+            FactScalar::String(_) => {
+                return Err(invalid(SCREEN_ASLEEP, ConfigValueProblem::OutOfRange));
+            }
+            _ => return Err(invalid(SCREEN_ASLEEP, ConfigValueProblem::WrongType)),
+        };
         let battery_min_percent = match reader.scalar(BATTERY_MIN_PERCENT)? {
             FactScalar::Integer(percent) => u8::try_from(percent)
                 .ok()
@@ -285,6 +327,7 @@ impl DeviceStateConfig {
             wake_settle_ms: reader.duration(WAKE_SETTLE_MS)?,
             keepalive_margin_ms: reader.duration(KEEPALIVE_MARGIN_MS)?,
             keyguard_insecure,
+            screen_asleep,
             battery_min_percent,
             thermal_hold_at,
             thermal_resume_below,

@@ -61,6 +61,10 @@ actingcommand_contract::outcome_codes! {
         /// `device_label`). Workflow #469 D4a (since 0.12.62): of the ladder class
         /// `planned_stop`, as the host's three other holds of a handset's start gate are.
         DeviceLocked => "device_locked": warning / planned_stop,
+        /// Workflow #515 NO-WAKE: the screen was not awake and `device_state.screen_asleep` is
+        /// `wait`: nothing is sent and a person wakes the handset (value `device_label`). Of the
+        /// ladder class `planned_stop`, as `device_locked`.
+        DeviceAsleep => "device_asleep": warning / planned_stop,
     }
 }
 // Workflow #398 RD-5a (end).

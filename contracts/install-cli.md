@@ -1140,7 +1140,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     (`device_group_config_invalid` `startup_package_missing`). Which path it takes is the
     running Runtime's to say ("An Android handset without a restart", below); the module does not
     look at who else is in the group. The iOS form and an emulator's are those of before. Workflow
-    #515 T3 (`actingd-config` 53; [device-binding.md](device-binding.md), "The application
+    #515 T3 (`actingd-config` 54; [device-binding.md](device-binding.md), "The application
     commands of an Android handset"): `[--android-user-id <n>] [--launch-component
     <package>/<activity>]` beside it, each written, only when given, as the entry's
     `android_user_id` and `launch_component` after its device (and its group's two members), and
