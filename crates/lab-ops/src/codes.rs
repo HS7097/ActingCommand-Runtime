@@ -728,6 +728,11 @@ actingcommand_contract::outcome_vocabulary! {
         // device (`alias` the instance, none for the global pause; the Runtime's refusal the
         // cause); every other pause was still asked, the hold stays on that one.
         HoldReleaseRefused => "hold_release_refused",
+        // Workflow #515 START-ROLLBACK fix round 1 (contracts/install-cli.md, "The return to the
+        // replaced configuration"): a `config_replace` operation with a hold whose new file did not
+        // start returned by itself to the file it replaced and every step of that return ran
+        // (`install_operation_id`; the new start's `runtime_start_failed` the cause).
+        ConfigRolledBack => "config_rolled_back",
     }
 }
 

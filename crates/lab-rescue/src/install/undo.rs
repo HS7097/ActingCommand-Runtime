@@ -35,7 +35,7 @@ use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal, RollbackGatePart};
 use crate::watchdog::decide::{Journal as OwnerJournal, OwnerLock};
 use crate::watchdog::observe;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -317,6 +317,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     } else {
         None
     };
+    // Workflow #515 START-ROLLBACK fix round 2: a swap whose kept copy is gone while its file is
+    // still the operation's version refuses before anything is moved or written.
+    refuse_kept_copy_gone(&operation)?;
     // Workflow #463 S3-18: what the undo of a placement changes of its game's scheduling, read
     // before its first step and recorded with its start; fix round 1: an undo run again after it
     // stopped answers what its record holds.
@@ -344,7 +347,7 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             .map_err(|cause| operation.interrupted(cause))?;
         kept.extend(evidence.iter().cloned());
         operation
-            .undone(step.n, Some(json!({ "kept": evidence })))
+            .undone(step.n, Some(undone_record(step, &evidence)))
             .map_err(|cause| operation.interrupted(cause))?;
         // Workflow #463 S3-18 fix round 1: a test stops the undo here, as if the process died.
         host.after_undone(operation.id(), step.n)
@@ -376,14 +379,8 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             if let Some(n) = held_step
                 && super::deploy::handed_back(&handed)
             {
-                let mut evidence = steps[n - 1]
-                    .evidence
-                    .clone()
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| json!({}));
-                evidence["kept"] = json!([]);
                 operation
-                    .undone(n, Some(evidence))
+                    .undone(n, Some(undone_record(&steps[n - 1], &[])))
                     .map_err(|cause| operation.interrupted(cause))?;
                 host.after_undone(operation.id(), n)
                     .map_err(|cause| operation.interrupted(cause))?;
@@ -443,6 +440,59 @@ fn planned(
         Some(undone) => answer.with("schedule_changes", undone.value()),
         None => Ok(answer),
     }
+}
+
+/// The record of a step the undo reversed: `{kept}`, the paths it set aside. Workflow #515
+/// START-ROLLBACK (3a; the form of Workflow #513 B1-3b's ruling 100): of a `pause` step, its own
+/// record whole with `kept` beside it, so that the module's `release-hold` of its reason still finds
+/// the pauses the step set as its own after the undo (`super::deploy::owned_hold` reads its `drained`
+/// and `own_pauses`, the global pause's revision among them) and hands back the global pause and
+/// every instance pause; before, the record was replaced and that `release-hold` answered
+/// `hold_not_owned`.
+fn undone_record(step: &journal::Step, kept: &[String]) -> Value {
+    if step.kind != StepKind::Pause {
+        return json!({ "kept": kept });
+    }
+    let mut record = step
+        .evidence
+        .clone()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    record["kept"] = json!(kept);
+    record
+}
+
+/// Workflow #515 START-ROLLBACK fix round 2 (`contracts/install-cli.md`, "Undo and resume"): the
+/// undo refuses, before it moves or writes anything, while a swap step it would reverse replaced a
+/// file (`old` and `old_sha256` in its intent) whose kept copy (`old`) is gone and its file still
+/// holds the operation's version (`sha256`): reversed, that file would be set aside and its path
+/// left without one, the undo answering done. The refusal is `swap_not_reversed` of `install undo`
+/// with `files` ([`super::config_swap::swap_files`]: the file, the kept copy and the part, each as
+/// it is now), caused by `build_invalid` naming the kept copy, as a put-back that finds no copy is
+/// refused. A copy put back, the undo runs again as before.
+fn refuse_kept_copy_gone(operation: &Operation<'_>) -> Result<(), Outcome> {
+    let paths = operation.paths();
+    for step in reversed_steps(&operation.journal().steps) {
+        if step.kind != StepKind::SwapFile {
+            continue;
+        }
+        let intent: SwapIntent = operation.intent(step.n)?;
+        let (Some(old), Some(_)) = (&intent.old, &intent.old_sha256) else {
+            continue;
+        };
+        let old = paths.step(old);
+        let own = files::sha256_file(&paths.step(&intent.dst))
+            .is_ok_and(|(actual, _)| actual == intent.sha256);
+        if own && !old.exists() {
+            return Err(super::refusal(UNDO, InstallRefusal::SwapNotReversed)
+                .files(super::config_swap::swap_files(operation, step.n)?)
+                .joined(
+                    CauseRelation::CausedBy,
+                    super::refusal(UNDO, InstallRefusal::BuildInvalid).path(&old),
+                ));
+        }
+    }
+    Ok(())
 }
 
 /// Reverses one started or done step of `operation` (`install undo`'s table, and an automatic

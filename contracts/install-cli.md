@@ -438,7 +438,11 @@ edges or the gate ("Undo and resume", below).
   it; once a Runtime of the undone build has started, inside the operation or after it (below), the
   undo is a rollback and the interface edges, then the whole rollback gate, must pass; with none
   started neither is judged. Every step is reversed as the step table says; every displaced file
-  is kept. Result: done (`install_operation_id`).
+  is kept. Result: done (`install_operation_id`). Workflow #515 START-ROLLBACK fix round 2: a
+  `swap_file` step that replaced a file whose kept copy is gone while the path still holds the
+  operation's version refuses the undo before anything is moved or written: `swap_not_reversed`
+  (`files`: the file, the copy, the part, each as it is now), caused by `build_invalid` naming the
+  copy; put the copy back, then undo again.
 - `resume` continues an unfinished operation: each step's postcondition is checked on disk, a
   step already true is done, a missing half is finished. Result: done (`install_operation_id`)
   with the operation's own result members, and the operation's own result as its `related`
@@ -730,6 +734,60 @@ judges against.
   also when scheduling resumed. After the resume nothing rolls back by itself; `install rollback
   plan|apply` (gated) remains. A composite rollback, or a stop or start of their own, never rolls
   back: a failed fail-class check ends it `post_check_failed` (the hold stays).
+- **The return to the replaced configuration** (Workflow #515 START-ROLLBACK; the coordinator's
+  work order of 12-16, not the owner's words). A `config_replace` operation with a hold (the rescue
+  module's `config replace`, `config restore`, and `instance add` and `instance device` on their
+  restart path) whose new start ends without readiness (not `start_timeout`, whose process the
+  stall rule leaves running) returns by itself, once, to the file it replaced. The build is the
+  same, so no rollback gate is judged. Before anything acts it journals `rollback` (`to` the
+  replaced file's `sha256:<hex>`, `failed` `["ready"]`), marks the new file's checks `{"skipped":
+  "rollback"}` and plans, each `rollback: true`: `close` (no Runtime answering: `already_stopped`;
+  fix round 2: a Runtime that does not stop, or after the close the owner lock held, an actingd
+  under the root or processes that cannot be read, leave the operation unfinished as the reversal's
+  check does, never ended on the new files);
+  `reverse_files` (no owner lock held and no actingd under the root, else the operation stays
+  unfinished; then each swap put back as it was, **in the reverse of the order it was swapped in,
+  the last one first**, as `undo` and a failed second swap put them back (fix round 1, the
+  coordinator's ruling of 12-16): a handset added or made one, the binding file's, then the
+  configuration's; a binding taken away (`instance device` back to an emulator), the
+  configuration's, then the binding file's. The forward order ("A handset") leaves, stopped between
+  its two swaps, a handset the file does not bind, never a row of an alias the configuration has no
+  handset of; put back in reverse, a return stopped between the two leaves that same state. Each by
+  a copy of the new file kept as its part and the replaced file renamed over it in one replacing
+  rename, both checked, each step recorded undone once its file is back; then the parts set aside
+  `.abandoned-<ms2>` and `reversed_at_unix_ms` recorded); `start` and `post_check` on the replaced
+  file (`config` judged against `inputs.replaced_sha256`, never the new file's; `no_seeding` reads
+  the first epoch of the close that stopped S0's Runtime); and `release_hold` when those checks
+  passed. Whether the operation returned is read from `reversed_at_unix_ms` (its swaps put back),
+  never from the `rollback` record alone, which is written before the return's steps (fix round 2:
+  a crash between those writes leaves a record with nothing returned, and `op resume` starts the
+  new files again; one that comes ready ends as the operation's own start would). Its answers, never
+  a success: every step ran: refused `config_rolled_back`
+  (`install_operation_id`; fix round 1: one code for this one end, as `deploy_rolled_back` is the
+  update's), caused by the new start's `runtime_start_failed` (`path` the new start's log, the start
+  path's own code its cause), with `start` (here the new file's start's evidence) and `rollback` `{to,
+  candidate: {config_sha256, failure, terminal, log}, config_restored, runtime_running, start,
+  post_check, released}` (`terminal` the code the new start's log ended with, `runtime_running`
+  whether a Runtime answers now, `false` too when its status cannot be read), the hold handed back,
+  or kept with `next` `release_hold` and the
+  caveat `post_check_mismatch` when the return's checks failed. The return's own
+  start ends too: `runtime_start_failed` of that start, the replaced files in place, no Runtime, the
+  hold kept (`next` `start` and `release_hold`), `start` here the return's start's evidence,
+  `rollback` `config_restored: true`, `runtime_running: false`. The return's release refused (the
+  fourth end): the release's own refusal at the top (as the module's `release-hold` refuses, e.g.
+  `hold_release_refused`), not `config_rolled_back`, with what that release kept and `rollback`
+  (`config_restored: true`, `released: false`). A swap that cannot be put back, or (fix round 2) a
+  close of the return refused: `install_operation_interrupted` caused by `swap_not_reversed`
+  (`files`) or by the close's refusal, nothing more put back or started, the hold kept, the
+  operation unfinished; the rescue module adds `rollback` (`config_restored: false`, `stopped_at {n,
+  kind}`), `hold` `kept: true` and `next` `resume` alone (`op resume <op>`: once the cause is gone,
+  the close, the rest put back, the start, its checks and the release); and an `op resume` that
+  stops again answers the same members. Fix round 2: never `undo` there: with a kept copy gone it
+  would leave the path without a file, with an actingd running it would move files under it. Clear
+  the cause first (put the kept copy back, let the actingd end), then `op resume`. A failed
+  post-start check after a start that came ready returns nothing by itself (`post_check_failed`,
+  the hold kept), as before. The `install_refusal` word `config_rolled_back` is new; no key or
+  location is.
 - `--detach` first refuses an unfinished operation and a configuration or install section that
   cannot be read, then runs the same command again without it through the watchdog's
   manual-run method (WMI `Win32_Process.Create`, hidden, no handle of the caller, so it outlives
@@ -1607,7 +1665,13 @@ The rescue face:
   keeps as a known pause). A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
   a change on disk the hold stays (a failed start or post-check,
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
-  applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
+  applies); Workflow #515: a `config replace`, `config restore`, `instance add` or `instance
+  device` whose new file does not start first returns to the file it replaced and hands the hold
+  back when that start's checks pass, refused `config_rolled_back` ("The return to the replaced
+  configuration"). `undo` keeps the
+  record of the operation's pause step whole (`kept` beside it), so `release-hold <its reason>`
+  after an undo still hands back the hold's global pause and each instance pause (before, the
+  record was replaced and it answered `hold_not_owned`). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
   INSTALL-BUSY: a release of the module's own hold (`release-hold`, the hand-back after a refusal)
   asks the hold's global pause and every instance as the installer's `release-hold` does and refuses by
@@ -2869,6 +2933,10 @@ LAB-3 fix 1: the evidence of the module's `pause` step carries `"own_pauses": {"
 (fix 2: no start step records it any more, and the epoch and revisions are evidence only; "The
 Lab's rescue module").
 
+Workflow #515 START-ROLLBACK: the `rollback` record of a `config_replace` operation's return to
+the file it replaced names that file's `sha256:<hex>` as `to` ("The return to the replaced
+configuration"); its steps carry `rollback: true`, `reverse_files` too.
+
 Workflow #454 (0.12.59; register §1.348; fix 1): the evidence of a `close` step that is not an
 automatic rollback's carries `first_epoch` and, when they apply, `first_epoch_unread` and
 `first_epoch_guard` ("The post-start checks (INST-2)"), written by the close of the rescue
@@ -2897,12 +2965,12 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `stage_file` | `<dst>.new-<ms>.part` holds the wanted SHA-256 | copy again | part → `.abandoned-<ms2>` |
 | `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>` |
 | `record_state` | `state.json` says so | rewrite | rewrite the previous state |
-| `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`) |
+| `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`; Workflow #515: the step's record kept whole, `kept` beside it, which `release-hold` reads) |
 | `close` | no Runtime answers; S0's head recorded | close again | — |
 | `start` | a Runtime answers whose owner started at or after the step's first spawn | start again | — |
 | `post_check` | — | check again | — |
 | `release_hold` | no instance paused with the reason | release again | — |
-| `reverse_files` | the previous build verified in place | reverse what is not yet reversed | — |
+| `reverse_files` | the previous build verified in place (Workflow #515, a `config_replace`'s return: every swap put back, the last one swapped first) | reverse what is not yet reversed | — |
 | `config_swap` | INST-3 | | |
 | `pack_item` | INST-4, as `swap_file` per item | | |
 | `write_config` | Workflow #453 S4 (`new`): `actingd.config.json` is in place | check the part (written first when it is not there) with the live build's check-config, then rename it in | `actingd.config.json` → `.rolledback-<ms2>`; its part → `.abandoned-<ms2>` |
@@ -3308,6 +3376,18 @@ the fragment registers, names the command.
   `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
   handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
   no code, location or key is new.
+- **Workflow #515 START-ROLLBACK** ("The return to the replaced configuration"): a
+  `config_replace` operation's return whose every step ran answers `install_refusal`
+  `config_rolled_back` (fix round 1; `install_operation_id`, caused by the new start's
+  `runtime_start_failed` with `path` and the start path's code as its cause), which only the rescue
+  module answers; a return whose own start ends answers the existing `runtime_start_failed` of that
+  start (`path`, the start path's code as its cause), one with a file it cannot put back the
+  existing `swap_not_reversed` (`files`, the cause of `install_operation_interrupted`), and each
+  the result's `rollback`; no code, location or key is new. Fix round 2: a close of the return
+  refused is `install_operation_interrupted` caused by the close's existing refusal
+  (`runtime_stop_failed`, `runtime_running`, `owner_lock_held`, `processes_unreadable`), and
+  `install undo` answers the existing `swap_not_reversed` (`files`, caused by `build_invalid`) for a
+  swap whose kept copy is gone; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

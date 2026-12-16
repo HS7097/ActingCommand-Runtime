@@ -791,6 +791,31 @@ pub(crate) fn put_back(operation: &Operation<'_>, n: usize) -> Result<(), Outcom
     })
 }
 
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"; the coordinator's ruling of 12-16 on fix round 1): the swap steps of a
+/// `config_replace` operation's `steps` that its automatic return puts back ([`put_back`]), in the
+/// order it puts them back: the reverse of the order they were swapped in, the last one swapped
+/// first, as `install undo` and [`swap_failed`] put them back. A handset added or made one (the
+/// configuration swapped, then the binding file): the binding file's first, then the
+/// configuration's; a binding taken away (`instance device` back to an emulator: the binding file
+/// swapped, then the configuration): the configuration's first, then the binding file's. The
+/// forward order is chosen ([`BindingsSwap`]) "so that an operation that stops between the two
+/// swaps leaves a handset the file does not bind, never a row of an alias the configuration has no
+/// handset of"; put back in reverse, a return stopped between the two leaves the same state the
+/// forward order passes through. Each only while it is started or done (one already put back is
+/// undone).
+pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
+    steps
+        .iter()
+        .rev()
+        .filter(|step| {
+            step.kind == StepKind::SwapFile
+                && matches!(step.state, StepState::Started | StepState::Done)
+        })
+        .map(|step| step.n)
+        .collect()
+}
+
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 37): the configuration's swap step `n`
 /// of `operation`, about to be put back, whose file is neither the operation's own version nor the
 /// one from before it: another hand replaced it since the swap, so [`put_back`] would never succeed.
