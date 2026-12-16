@@ -1862,6 +1862,9 @@ fn pauses_seen(
         .collect()
 }
 
+/// The hold's reads and guards from the running Runtime, before anything is paused or recorded.
+/// PAUSE-EXPIRY fix round 2: `deadlines` says what the hold does with another party's pause that
+/// has a deadline on an instance it takes ([`hold::DeadlinePauses`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hold_start(
     host: &dyn Host,
@@ -1872,6 +1875,7 @@ pub(crate) fn hold_start(
     with_memory: bool,
     acks: &[String],
     face: super::Face,
+    deadlines: hold::DeadlinePauses,
 ) -> Result<Result<HoldStart, Answer>, Outcome> {
     let runtime = host.runtime();
     let seen = match runtime.status(&loaded.state_root) {
@@ -1914,6 +1918,29 @@ pub(crate) fn hold_start(
     } else {
         hold.clone()
     };
+    // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"): a
+    // pause with a deadline ends by itself. Fix round 2 (the coordinator's rule): a hold that
+    // stops or restarts the Runtime anyway borrows it as another party's pause without a deadline
+    // (`Borrow`: listed as a known pause, never released by the hold); every other one is refused
+    // here, `scheduling_pause_held_until_deadline` its causes, one per such instance, before
+    // anything is recorded or paused. Only the instances the hold takes count (`only`).
+    if deadlines == hold::DeadlinePauses::Refuse
+        && let Some(refusal) = hold::held_until_deadline(
+            &seen,
+            seen.instances
+                .iter()
+                .filter(|instance| {
+                    hold.only
+                        .as_ref()
+                        .is_none_or(|only| only.contains(&instance.alias))
+                })
+                .map(|instance| instance.alias.as_str()),
+            &hold.reason,
+            operation,
+        )
+    {
+        return Err(refusal);
+    }
     let mut held = hold::held_instances(&seen, &hold.reason);
     if let Some(only) = &hold.only {
         held.retain(|alias| only.contains(alias));
@@ -1968,7 +1995,12 @@ pub(crate) fn open_composite<'h>(
             .pid(image.pid);
         return Ok(Err(planned.answer(refusal)?));
     }
-    let begun = match hold_start(host, paths, loaded, operation, hold, start, acks, face)? {
+    // PAUSE-EXPIRY fix round 2: a pause with a deadline is borrowed only when the build installed
+    // reads deadlines (its `runtime-client`); else it would come back without one at the start.
+    let deadlines = hold::deadlines_for_install(planned.target.speaks().as_ref());
+    let begun = match hold_start(
+        host, paths, loaded, operation, hold, start, acks, face, deadlines,
+    )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(Err(answer)),
     };
@@ -2047,7 +2079,17 @@ pub(crate) fn stop_command(
     let acks = guards::parse_acks(&flags.list("--ack-guard"))?;
     journal::refuse_unfinished(STOP, &paths)?;
     let loaded = plan::load(&paths, STOP)?;
-    let begun = match hold_start(host, &paths, &loaded, STOP, &hold, false, &acks, face)? {
+    let begun = match hold_start(
+        host,
+        &paths,
+        &loaded,
+        STOP,
+        &hold,
+        false,
+        &acks,
+        face,
+        hold::DeadlinePauses::Borrow,
+    )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(answer),
     };

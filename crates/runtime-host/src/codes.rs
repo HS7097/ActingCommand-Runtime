@@ -2174,6 +2174,28 @@ actingcommand_contract::outcome_codes! {
         /// does.
         SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
         // ---- RESUME-DEFER: end
+        // ---- PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): begin
+        /// Info (since 0.12.169). The Runtime lifted a tool's instance hold at the deadline its
+        /// request gave it (keys `pause_reason` the hold's reason, `due_at_unix_ms` its deadline,
+        /// `pause_stage` the stage it had reached; `alias` on a start's line): one
+        /// `device_state_observed` record under the pause's links (else the instance's fresh system
+        /// links), the cause a hold's request still running its stages answers, and a start's daemon
+        /// line for a persisted pause whose deadline had come, which it does not restore. A pause
+        /// lifted in stage `released` is reconnected as a resume reconnects it.
+        SchedulingPauseExpired => "scheduling_pause_expired": info / none,
+        /// Info (since 0.12.169). A person's pause displaced the tool's instance hold that had a
+        /// deadline (keys `pause_reason` the displaced hold's reason, `due_at_unix_ms` its
+        /// deadline, `pause_stage` the stage it had reached): one `device_state_observed` record
+        /// under the displaced hold's links, and the cause the displaced hold's request answers
+        /// when it still ran its stages. Fix round 1: never the displacing request's cause, which
+        /// answers as a person's pause on a free instance does.
+        SchedulingPauseDisplaced => "scheduling_pause_displaced": info / none,
+        /// Error (since 0.12.169, fix round 2). A tool's instance hold whose stages found their
+        /// pause no longer held at its revision, with no note of how it ended (key `pause_stage`
+        /// the stage they had reached): another path ended it. That request alone fails (receipt
+        /// `Failed`, `runtime_unavailable`) and lifts nothing; the Runtime goes on.
+        SchedulingPauseEndedUnnoted => "scheduling_pause_ended_unnoted": error / none,
+        // ---- PAUSE-EXPIRY: end
         // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin
         /// Error. The process tree of an external step could not be confirmed empty once the
         /// Runtime ended it (keys `pack_operation_id`, `external_runner`; fix round 1: `count`
@@ -3204,6 +3226,12 @@ actingcommand_contract::outcome_locations! {
         QueueDeferredResumeReconnect => "queue_deferred_resume_reconnect",
         RunDeferredResumeReconnect => "run_deferred_resume_reconnect",
         ReadDeferredResumeReconnect => "read_deferred_resume_reconnect",
+        // PAUSE-EXPIRY: the lease sweep's step that lifts the instance pauses whose deadline has
+        // come (the read of the due ones, a lift without a reconnect, the queueing of a claim of
+        // the Runtime's own, a failure's rest), and that claim's run on the device's worker (the
+        // lift under the persist gate and the reconnect on its key).
+        ExpireSchedulingPauses => "expire_scheduling_pauses",
+        RunSchedulingPauseExpiry => "run_scheduling_pause_expiry",
     }
 }
 
@@ -3282,6 +3310,9 @@ pub(crate) mod test_spellings {
             // #480 PG-2c fix round 1: a check of a pause's hand-back made to fail as a failure of
             // the Runtime that is not fatal and concerns only the operation does.
             PauseCheckFailedForTest => "pause_check_failed_for_test": error / none,
+            // PAUSE-EXPIRY: a lift of a pause at its deadline made to fail as a failure of the
+            // Runtime that is not fatal does.
+            PauseExpiryFailedForTest => "pause_expiry_failed_for_test": error / none,
             PolicyOutcomeProjectionInjectedFailure => "policy_outcome_projection_injected_failure": error / none,
             PolicyOutcomeTransitionTestHookAlreadyInstalled => "policy_outcome_transition_test_hook_already_installed": error / none,
             QueueOperationTestHookAlreadyInstalled => "queue_operation_test_hook_already_installed": error / none,

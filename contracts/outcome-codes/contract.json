@@ -5589,6 +5589,92 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_scheduling_pause_expiry": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "due_at_unix_ms": "required",
+        "window_start_unix_ms": "optional",
+        "window_end_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the request was taken (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused or recorded. due_at_unix_ms is the deadline the request gave, window_start_unix_ms and window_end_unix_ms the earliest and the latest deadline the Runtime took at that moment (each left out where it would pass the clock's range), so the side the deadline passed shows. The earliest is counted from the moment the request is taken, not from the moment it was sent.",
+      "common_causes": "A caller that computed the deadline from a clock of its own that runs apart from the Runtime's, a duration of under a minute or over a day, a deadline of exactly one minute that the way to the Runtime took a few milliseconds of, or a request sent again long after its deadline was computed.",
+      "handling": "Compute the deadline again from the Runtime's clock (a status read's time) within one minute to one day ahead, with a margin for the way to the Runtime, and send the pause again."
+    },
+    "invalid_scheduling_pause_expiry_scope": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent its deadline with the global scope.",
+      "handling": "Pause each instance with its own deadline, or pause globally without one."
+    },
+    "invalid_scheduling_pause_expiry_mode": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold (quiet_or_lift) may end by itself, and a person's pause stands until a person lifts it (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent a deadline with the absent or stand mode.",
+      "handling": "Send the deadline with pause_mode quiet_or_lift, or send a person's pause without a deadline."
+    },
+    "scheduling_pause_held_until_deadline": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "optional",
+        "due_at_unix_ms": "optional",
+        "alias": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "A code two owners emit with one meaning (contract-owned, PAUSE-EXPIRY fix round 1; contracts/scheduling-pause.md \"Persistence and expiry\"): the result: a tool's hold (pause_mode quiet_or_lift, with a deadline or without one) of an application whose own pause has a deadline (another tool's or an agent's hold that ends by itself) was not made: only a person's pause takes the place of such a pause, and no tool borrows a pause that ends by itself in the middle of its work. Nothing was paused, recorded or changed: the holding pause keeps its reason, revision, stage and deadline. The operation: the Runtime's pause request, denied before anything is recorded (receipt Denied, runtime_code invalid_request), pause_reason and due_at_unix_ms the holding pause's reason and deadline, answered on every connection but one bound to the console; and the Lab's holds that must not borrow such a pause (fix round 2: a recording's start, a placement's hold of its applications, an instance remove's hold of its application, and a deploy's or a rollback's hold when the build it installs declares runtime-client below 28, which would restore the pause without its deadline so that it never ends), which read the status first and, finding such a pause there, end that step with this code before they pause anything, one per application held so (alias, pause_reason, due_at_unix_ms; in the rescue module the causes of the step's refusal, which names every such application), so nothing of theirs is held. The holds that stop or restart the Runtime anyway (a down, a deploy or rollback to a build that declares runtime-client 28 or later, a configuration commit that restarts it, such as an instance add or a device change) borrow such a pause as another party's pause without a deadline and never release it: a deadline not yet come is restored at the next start and still ends the pause. A pause without a deadline is met as before (scheduling_already_paused, or borrowed where a hold borrows another party's pause).",
+      "common_causes": "An agent or a tool held the application with a deadline, and a recording, a placement, an instance remove, an install of an older build or another tool's hold came while it held it.",
+      "handling": "Nothing to repair: try again once the holder hands the application back or its deadline (due_at_unix_ms) has passed, which the status shows. A person who needs the application now pauses it (a person's pause takes the hold's place), does the operation and resumes it after. Before installing a build that declares runtime-client below 28, wait for the deadline or have a person pause that application first, so that no pause with a deadline is restored without it."
+    },
     "unsupported_request_schema": {
       "category": "error",
       "ladder_class": "none",

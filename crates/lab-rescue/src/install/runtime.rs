@@ -78,11 +78,15 @@ impl PauseFailed {
 }
 
 /// One scheduling pause as a status read shows it: its reason (a pause reason name, never a
-/// code) and its revision.
+/// code) and its revision. PAUSE-EXPIRY fix round 1: and its deadline when it has one (a tool's or
+/// an agent's hold that ends by itself, `runtime-client` 28), which the hold never borrows; absent,
+/// and so in no record or answer, for every other pause.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct PauseSeen {
     pub(crate) reason: SchedulingPauseReason,
     pub(crate) revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) expires_at_unix_ms: Option<u64>,
 }
 
 /// One registered instance as a status read shows it.
@@ -149,7 +153,7 @@ pub(crate) struct ConfigSeen {
 }
 
 /// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
-/// "Persistence, no expiry"; scope Runtime, a record list, one row per held pause, an instance's
+/// "Persistence and expiry"; scope Runtime, a record list, one row per held pause, an instance's
 /// row naming it by `instance_alias`), as the runtime host writes it.
 pub(crate) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
 /// The members of a pause row that say its scope (`instance` or `global`) and name its instance
@@ -596,6 +600,7 @@ impl RuntimeLink for SystemRuntime {
             global_pause: status.scheduling_pause().map(|pause| PauseSeen {
                 reason: pause.pause_reason.clone(),
                 revision: pause.revision,
+                expires_at_unix_ms: None,
             }),
             instances: status
                 .instances()
@@ -605,6 +610,7 @@ impl RuntimeLink for SystemRuntime {
                     pause: instance.pause().map(|pause| PauseSeen {
                         reason: pause.pause_reason.clone(),
                         revision: pause.revision,
+                        expires_at_unix_ms: pause.expires_at_unix_ms,
                     }),
                     lease_active: instance.lease_active(),
                     queued_requests: instance.queued_request_count(),

@@ -564,6 +564,7 @@ fn hs2_paused_instance_switches() {
                 .expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         },
     );
     assert_eq!(

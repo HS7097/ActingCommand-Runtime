@@ -141,7 +141,9 @@ impl HostShared {
         }
         let diagnostics = self.recent_project_diagnostics(ledger_position)?;
         let (state, source) = self.observe_runtime_state(|| {
-            let status = self.control_plane_status_projection()?;
+            // PAUSE-EXPIRY: the project interface is the console's read; it never carries a
+            // pause's deadline.
+            let status = self.control_plane_status_projection(false)?;
             let fatal = self
                 .fatal
                 .current()
@@ -430,9 +432,14 @@ impl HostShared {
         channel: Option<actingcommand_contract::ChannelBinding>,
         with_pending_move: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): a pause's
+        // deadline is answered on no connection bound to `ui`, whose reader of revision 27 or lower
+        // refuses a status that carries it, as Workflow #511 HOSTDESK-1 kept `emulator_host` from
+        // them; fix round 2 (the review's G3): a Lab connection that came `via` the UI gets it.
+        let console = bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
-                status: self.control_plane_status_projection()?,
+                status: self.control_plane_status_projection(!console)?,
             })
         })?;
         let actingcommand_contract::RuntimeObservedState::ControlPlane { status } = state else {
@@ -576,8 +583,11 @@ impl HostShared {
         Ok((state, source))
     }
 
+    /// The control plane's status. PAUSE-EXPIRY: `with_pause_expiry`, whether an instance's pause
+    /// carries its deadline (a connection not bound to the console's).
     pub(super) fn control_plane_status_projection(
         &self,
+        with_pause_expiry: bool,
     ) -> Result<RuntimeControlPlaneStatus, RequestFailure> {
         let now = self
             .monotonic_ms()
@@ -680,7 +690,8 @@ impl HostShared {
             // #480 PG-2e (register §1.485): the instance's pause with its mode and, before stage
             // `released`, what its own latest check noted in its way, from the copy of the pause
             // table read above: no check runs here and no other lock is taken.
-            let pause = scheduling_pause.answered_instance_state(&instance.instance_alias);
+            let pause = scheduling_pause
+                .answered_instance_state(&instance.instance_alias, with_pause_expiry);
             let resource_fence = resource_fences.get(&instance_id).cloned();
             let device_held = device_holds.remove(&instance_id).map(|alias| {
                 actingcommand_contract::InstanceDeviceHeld {
@@ -812,6 +823,17 @@ fn lagged_subscription_failure(
             .resume_after_sequence(resume_after_sequence)
     });
     RequestFailure::request(lagged, RuntimeReceiptState::Failed, None)
+}
+
+/// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): whether a request
+/// came on a connection bound to `ui` (the console's), which is answered no pause's deadline: not
+/// in a status, nor (fix round 1) in the values of the refusal `scheduling_pause_held_until_deadline`.
+/// Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI is the
+/// Lab's (`via` is taken on that channel alone), whose reader of the same build reads the member,
+/// so it is answered as every other Lab connection, and a recording the console starts through the
+/// Lab sees the deadline and refuses to borrow the pause.
+pub(super) fn bound_to_console(channel: Option<&actingcommand_contract::ChannelBinding>) -> bool {
+    channel.is_some_and(|binding| binding.channel == actingcommand_contract::RuntimeChannel::Ui)
 }
 
 #[cfg(test)]

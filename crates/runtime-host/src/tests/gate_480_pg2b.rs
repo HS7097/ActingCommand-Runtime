@@ -77,6 +77,7 @@ pub(super) fn instance_pause_as(alias: &str, mode: SchedulingPauseMode) -> Runti
             pause_reason: SchedulingPauseReason::new("pg2b_pause").expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: mode,
+            expires_at_unix_ms: None,
         },
     )
 }

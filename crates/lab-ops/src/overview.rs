@@ -833,6 +833,17 @@ pub fn set_watchdog_block(block: WatchdogBlock) -> bool {
     WATCHDOG_BLOCK.set(block).is_ok()
 }
 
+/// PAUSE-EXPIRY fix round 2 (the review's G3; `contracts/scheduling-pause.md`, "Status"): set
+/// once by a Lab process the console started (`--via ui`), whose printed status a console of
+/// `runtime-client` 27 or lower may read: its instance rows then leave a pause's deadline
+/// (`expires_at_unix_ms`) out, though the Runtime answers it to the process's connections.
+static FOR_THE_CONSOLE: OnceLock<()> = OnceLock::new();
+
+/// Says, once, that this process prints its status for the console (`FOR_THE_CONSOLE`).
+pub fn print_for_the_console() {
+    let _ = FOR_THE_CONSOLE.set(());
+}
+
 /// Workflow #385 P-m (PERF §4.6): the shadow measurement's status (`PerformanceStatus`), its
 /// rows narrowed to the instance `selected` names (an alias) when given. `perf-status` prints
 /// it and `ac_overview` answers it as its `performance` block.
@@ -1118,6 +1129,14 @@ pub(crate) fn instance_row(
         }
         if !pause.in_the_way.is_empty() {
             members.insert("in_the_way".to_owned(), json!(pause.in_the_way));
+        }
+        // PAUSE-EXPIRY (`runtime-client` 28): when the Runtime lifts the pause by itself, as it
+        // answers it to a connection not bound to the console (absent for a pause without one).
+        // Fix round 2 (the review's G3): left out of what a process the console started prints.
+        if let Some(expires_at_unix_ms) = pause.expires_at_unix_ms
+            && FOR_THE_CONSOLE.get().is_none()
+        {
+            members.insert("expires_at_unix_ms".to_owned(), json!(expires_at_unix_ms));
         }
         row.insert("pause".to_owned(), Value::Object(members));
     }

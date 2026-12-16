@@ -40,6 +40,7 @@
 use super::device_link::PendingLinkRestore;
 use super::emulator_autostart::PendingAutostart;
 use super::idle::PendingIdleAction;
+use super::pause_expiry::PendingPauseExpiry;
 use super::recovery_ladder::PendingRecoveryLadder;
 use super::resource_close::{PendingDeferredResumeReconnect, PendingHeldStartPreparation};
 use super::resource_fence::PendingFenceRecheck;
@@ -82,6 +83,10 @@ pub(super) enum HostClaimWork {
     /// resume that another member's holder of the device kept from its claim, queued by the resume
     /// on a claim of the Runtime's own of the resume's kind (`resume_reconnect`).
     DeferredResumeReconnect(PendingDeferredResumeReconnect),
+    /// PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): the lift of a
+    /// `released` instance pause at its deadline and the instance's reconnect, queued by the lease
+    /// sweep on a claim of the Runtime's own of the resume's kind (`resume_reconnect`).
+    PauseExpiry(PendingPauseExpiry),
 }
 
 impl HostClaimWork {
@@ -103,6 +108,8 @@ impl HostClaimWork {
             Self::UnavailableProbe(_) => HostLocation::RunUnavailableProbe.as_str(),
             // The payload runs the registered host operation of a deferred resume's reconnect.
             Self::DeferredResumeReconnect(_) => HostLocation::RunDeferredResumeReconnect.as_str(),
+            // The payload runs the registered host operation of a pause's lift at its deadline.
+            Self::PauseExpiry(_) => HostLocation::RunSchedulingPauseExpiry.as_str(),
         }
     }
 }
@@ -593,6 +600,7 @@ impl HostShared {
             HostClaimWork::DeferredResumeReconnect(pending) => {
                 self.run_deferred_resume_reconnect(&pending, key)
             }
+            HostClaimWork::PauseExpiry(pending) => self.run_pause_expiry(&pending, key),
         }
     }
 
@@ -638,6 +646,7 @@ impl HostShared {
             HostClaimWork::HeldStartPreparation(pending) => pending.links.clone(),
             HostClaimWork::UnavailableProbe(pending) => pending.links.clone(),
             HostClaimWork::DeferredResumeReconnect(pending) => pending.links.clone(),
+            HostClaimWork::PauseExpiry(pending) => pending.links.clone(),
         })
     }
 

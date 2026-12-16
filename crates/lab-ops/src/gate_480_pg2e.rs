@@ -45,6 +45,7 @@ fn paused(
             stage,
             pause_mode,
             in_the_way,
+            expires_at_unix_ms: None,
         }))
         .expect("a paused instance's status")
 }

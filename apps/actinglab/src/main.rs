@@ -285,6 +285,16 @@ fn main() -> ExitCode {
     // until LAB-5, printed without `--json` too when stdout is no terminal, as before; every other
     // own command line prints the CLI module's line, for people without `--json`.
     let via_line = own_line::via_line(&arguments);
+    // PAUSE-EXPIRY fix round 2 (the review's G3; `contracts/scheduling-pause.md`, "Status"): a
+    // process the console started (`--via ui`) prints no pause's deadline in its status rows, whose
+    // reader may be a console of `runtime-client` 27 or lower; its Runtime connections still read
+    // the deadline, so its own holds refuse a pause that has one.
+    if arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--via" && pair[1] == "ui")
+    {
+        actingcommand_lab_ops::overview::print_for_the_console();
+    }
     let envelope_by_default =
         own_line::envelope_by_default(&arguments, !io::stdout().is_terminal());
     // Workflow #434 LAB-2 fix 1: the CLI module answers `serve` and the operations it serves

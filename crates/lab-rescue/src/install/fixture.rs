@@ -1182,6 +1182,9 @@ pub(super) struct FakeRuntime {
     /// instances it gained, each `(alias, reason)` (a Runtime with Workflow #453 S2 holds an entry
     /// that declares `start_paused` with `instance.added`); none by default.
     pub(super) pauses_at_start: RefCell<Vec<(String, String)>>,
+    /// PAUSE-EXPIRY fix round 1: the deadline, by alias, of a pause of `pauses_at_start` that has
+    /// one (another tool's or an agent's hold that ends by itself); none by default.
+    pub(super) deadlines_at_start: RefCell<BTreeMap<String, u64>>,
     /// Workflow #453 S3: the aliases whose next resume the Runtime answers by holding the instance
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
@@ -1355,6 +1358,7 @@ impl FakeRuntime {
             start_fact: RefCell::new(BTreeMap::new()),
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
+            deadlines_at_start: RefCell::new(BTreeMap::new()),
             holds_at_release: RefCell::new(Vec::new()),
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
@@ -1404,6 +1408,17 @@ impl FakeRuntime {
 
     /// Sets the pause of `alias` (another party's, say).
     pub(super) fn pause_as(&self, alias: &str, reason: &str) {
+        self.pause_with(alias, reason, None);
+    }
+
+    /// PAUSE-EXPIRY fix round 1: sets the pause of `alias` with the deadline `expires_at_unix_ms`
+    /// (another tool's or an agent's hold that ends by itself), as a Runtime of `runtime-client` 28
+    /// shows it on the module's connection.
+    pub(super) fn pause_until(&self, alias: &str, reason: &str, expires_at_unix_ms: u64) {
+        self.pause_with(alias, reason, Some(expires_at_unix_ms));
+    }
+
+    fn pause_with(&self, alias: &str, reason: &str, expires_at_unix_ms: Option<u64>) {
         let revision = self.revisions.get() + 1;
         self.revisions.set(revision);
         if let Some(instance) = self
@@ -1415,6 +1430,7 @@ impl FakeRuntime {
             instance.pause = Some(PauseSeen {
                 reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
                 revision,
+                expires_at_unix_ms,
             });
         }
     }
@@ -1426,6 +1442,7 @@ impl FakeRuntime {
         *self.global_pause.borrow_mut() = Some(PauseSeen {
             reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
             revision,
+            expires_at_unix_ms: None,
         });
     }
 
@@ -1508,6 +1525,16 @@ impl FakeRuntime {
             .find(|instance| instance.alias == alias)
             .and_then(|instance| instance.pause.as_ref())
             .map(|pause| pause.reason.as_str().to_owned())
+    }
+
+    /// PAUSE-EXPIRY fix round 2: the deadline of the pause of `alias`, if it is paused with one.
+    pub(super) fn deadline_of(&self, alias: &str) -> Option<u64> {
+        self.instances
+            .borrow()
+            .iter()
+            .find(|instance| instance.alias == alias)
+            .and_then(|instance| instance.pause.as_ref())
+            .and_then(|pause| pause.expires_at_unix_ms)
     }
 
     /// Whether `alias` has a queued request now, on the fake clock.
@@ -1923,6 +1950,7 @@ impl RuntimeLink for FakeRuntime {
                 )
                 .expect("a pause reason"),
                 revision,
+                expires_at_unix_ms: None,
             });
             return Ok(Resumed::HeldAgain { revision });
         }
@@ -2037,7 +2065,11 @@ impl RuntimeLink for FakeRuntime {
             }
             let held = std::mem::take(&mut *self.pauses_at_start.borrow_mut());
             for (alias, reason) in held {
-                self.pause_as(&alias, &reason);
+                let deadline = self.deadlines_at_start.borrow_mut().remove(&alias);
+                match deadline {
+                    Some(deadline) => self.pause_until(&alias, &reason, deadline),
+                    None => self.pause_as(&alias, &reason),
+                }
             }
             let lost = std::mem::take(&mut *self.drops_at_start.borrow_mut());
             self.instances

@@ -617,6 +617,16 @@ crate::outcome_codes! {
         // `state`). A run adds `pack_operation_id`, the step.
         ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
         ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
+        // PAUSE-EXPIRY fix round 1 (`runtime-client` 28; contracts/scheduling-pause.md,
+        // "Persistence and expiry"): a tool's pause of an instance whose pause has a deadline was
+        // not made, since only a person's pause takes such a pause's place and no tool borrows one
+        // that ends by itself. The runtime host denies the pause with it (keys `pause_reason` and
+        // `due_at_unix_ms`, the holding pause's, on a connection not bound to the console), and the
+        // Lab's recording and the rescue module's holds that must not borrow such a pause (fix
+        // round 2: a placement, an instance remove, an install of a build below `runtime-client`
+        // 28) end their step with it when the status shows one where they would hold or borrow,
+        // one per instance (key `alias`).
+        SchedulingPauseHeldUntilDeadline => "scheduling_pause_held_until_deadline": error / none,
     }
 }
 
@@ -705,6 +715,12 @@ crate::outcome_codes! {
         InvalidCatalogProposal => "invalid_catalog_proposal": error / none,
         InvalidRuntimeMonitorPolicy => "invalid_runtime_monitor_policy": error / none,
         InvalidSchedulingPauseDrainTimeout => "invalid_scheduling_pause_drain_timeout": error / none,
+        // PAUSE-EXPIRY (`runtime-client` 28; contracts/scheduling-pause.md, "Persistence and
+        // expiry"): a pause's deadline outside its bounds of the Runtime's clock, on the global
+        // scope, or on a person's pause (`stand`).
+        InvalidSchedulingPauseExpiry => "invalid_scheduling_pause_expiry": error / none,
+        InvalidSchedulingPauseExpiryScope => "invalid_scheduling_pause_expiry_scope": error / none,
+        InvalidSchedulingPauseExpiryMode => "invalid_scheduling_pause_expiry_mode": error / none,
         UnsupportedRequestSchema => "unsupported_request_schema": error / none,
         InvalidRequestTimestamp => "invalid_request_timestamp": error / none,
         InvalidClientOrigin => "invalid_client_origin": error / none,

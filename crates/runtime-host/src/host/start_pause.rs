@@ -338,6 +338,22 @@ impl HostShared {
         instance_id: InstanceId,
         prospective: &mut SchedulingPauseTable,
     ) -> Result<Option<u64>, RequestFailure> {
+        Ok(self
+            .hold_start_pause_at_release_noting(instance_alias, instance_id, prospective, None)?
+            .map(|held| held.revision))
+    }
+
+    /// `hold_start_pause_at_release` that, when it replaces the pause, notes `end` (the
+    /// replaced pause's revision and how it ended) on the live table under the lock that replaces
+    /// it, just before the change (`SchedulingPauseTable::note_end`; PAUSE-EXPIRY fix round 2: the
+    /// lift at a deadline notes there how its pause ended), and answers what was noted.
+    pub(super) fn hold_start_pause_at_release_noting(
+        &self,
+        instance_alias: &str,
+        instance_id: InstanceId,
+        prospective: &mut SchedulingPauseTable,
+        end: Option<(u64, &Outcome)>,
+    ) -> Result<Option<HeldAtRelease>, RequestFailure> {
         // No configured entry declares the member (every installation without it): return before
         // any other lock, so that a release takes exactly the locks it takes without this slice
         // but the instance table's short read (Workflow #513 B1-0, a leaf lock).
@@ -375,8 +391,10 @@ impl HostShared {
             origin.clone(),
         )?;
         self.persist_scheduling_pauses(prospective)?;
-        let held = {
+        let (held, noted) = {
             let mut table = lock(&self.scheduling_pause, ContractLocation::ResumeScheduling)?;
+            let noted = end
+                .and_then(|(revision, end)| table.note_end(instance_alias, revision, end.clone()));
             table.lift_instance(instance_alias)?;
             table.hold_named_instance_at_start(
                 instance_alias,
@@ -384,7 +402,7 @@ impl HostShared {
                 since_unix_ms,
                 origin,
             )?;
-            table.instance_state(instance_alias)
+            (table.instance_state(instance_alias), noted)
         };
         let Some(held) = held else {
             return Err(RequestFailure::poison_without_terminal(
@@ -402,6 +420,18 @@ impl HostShared {
             HostLocation::HoldStartInstancePause,
         )?
         .remove(&instance_id);
-        Ok(Some(held.revision))
+        Ok(Some(HeldAtRelease {
+            revision: held.revision,
+            noted,
+        }))
     }
+}
+
+/// What `hold_start_pause_at_release_noting` did when it held an instance again with
+/// `instance.added`: the new pause's revision, and the end it noted of the pause it replaced
+/// (PAUSE-EXPIRY fix round 2; none when it was asked to note none, or that pause had no stage to
+/// read).
+pub(super) struct HeldAtRelease {
+    pub(super) revision: u64,
+    pub(super) noted: Option<Outcome>,
 }
