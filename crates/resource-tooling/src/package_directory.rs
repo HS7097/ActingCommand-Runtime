@@ -29,8 +29,9 @@ use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
 use crate::package_loading::{LoadingRoot, check_loading, named_packs, stale_copies};
 use crate::standard_pack_check::{
-    RootFileInputs, RuleOutcomes, cross_check, probe_keys_marked, rule_outcome_undeclared,
-    rule_stop_uncertain, store_update_cooldowns, uncertain_rule_stops, undeclared_rule_outcomes,
+    RootFileInputs, RuleOutcomes, cross_check, probe_keys_marked, rule_ends_not_stopped,
+    rule_outcome_undeclared, rule_stop_uncertain, store_update_cooldowns, uncertain_rule_stops,
+    undeclared_rule_outcomes,
 };
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
@@ -425,6 +426,16 @@ fn write_bundle(
                         first,
                     ));
                 }
+                // STOP-LINT: and one warning per end on which a run did nothing that a rule,
+                // bounded by nothing of its own, does not stop on; nothing is refused (deferred,
+                // the caller's root check warns of them).
+                warnings.extend(rule_ends_not_stopped(
+                    &applications.game,
+                    &root,
+                    &schedule.bytes,
+                    &schedule.path,
+                    &|directory: &str| packs_dir.join(directory),
+                )?);
             }
         }
         // Workflow #455 G-R1 (register §1.356): `--goals`, after the composition; a refused file

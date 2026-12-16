@@ -108,8 +108,8 @@ use actingcommand_policy::{
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
-    standard_pack_maximum_not_opted_in, standard_pack_schedule_takes_catalog,
-    standard_pack_undeclared_outcomes,
+    standard_pack_ends_not_stopped, standard_pack_maximum_not_opted_in,
+    standard_pack_schedule_takes_catalog, standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -573,6 +573,10 @@ const UNDECLARED_OUTCOME_KEY: &str = "outcome-undeclared:";
 /// maximum and that does not opt in to its dispatch's values is recorded once, the rule's id after
 /// it; cleared when the game is composed without it.
 const MAXIMUM_NOT_OPTED_IN_KEY: &str = "maximum-not-opted-in:";
+/// STOP-LINT: the prefix of the key under which an end on which a run did nothing that a rule,
+/// bounded by nothing of its own, does not stop on is recorded once, the rule's id and the end's
+/// key after it; cleared when the game is composed without it.
+const END_NOT_STOPPED_KEY: &str = "end-not-stopped:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
@@ -752,6 +756,10 @@ struct RootDeclarations {
     /// entry task that presses a dialog's maximum, `None` for one without; a package it could not
     /// read is not here, and its rules are not judged.
     maximum_presses: BTreeMap<String, Option<String>>,
+    /// STOP-LINT: of each package the reader read, the keys of its entry task's normal ends on
+    /// which a run did nothing; a package it could not read is not here, and its rules are not
+    /// judged.
+    no_effect_end_keys: BTreeMap<String, Vec<String>>,
 }
 
 /// G-R2s: one package's directory and the marks of its declaration files.
@@ -796,6 +804,7 @@ fn read_declarations(
     let mut unreadable = BTreeMap::new();
     let mut outcome_keys = BTreeMap::new();
     let mut maximum_presses = BTreeMap::new();
+    let mut no_effect_end_keys = BTreeMap::new();
     for package_id in root.registry.package_ids() {
         let Some(entry) = root.registry.get(package_id) else {
             declared.insert(package_id.to_owned(), None);
@@ -827,6 +836,9 @@ fn read_declarations(
                     );
                     // Workflow #506 S4: and the step that presses a dialog's maximum, if any.
                     maximum_presses.insert(package_id.to_owned(), declarations.maximum_press);
+                    // STOP-LINT: and its ends on which a run did nothing.
+                    no_effect_end_keys
+                        .insert(package_id.to_owned(), declarations.no_effect_end_keys);
                     // Workflow #463 V2 fix round 1: and what it declares of variables.
                     variables.push(RootPackageVariables {
                         package_id: package_id.to_owned(),
@@ -869,6 +881,7 @@ fn read_declarations(
         goal_tables,
         outcome_keys,
         maximum_presses,
+        no_effect_end_keys,
     }
 }
 
@@ -1886,6 +1899,15 @@ impl HostShared {
                     files,
                     schedules.get(game).map(Vec::as_slice),
                 )?;
+                // STOP-LINT: and an end on which a run did nothing that a rule, bounded by nothing
+                // of its own, does not stop on, once per rule and end.
+                self.report_ends_not_stopped(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
             }
         }
         if !failed_roots.is_empty() {
@@ -2513,6 +2535,57 @@ impl HostShared {
         }
         state.reported.retain(|(reported, key)| {
             reported != game || !key.starts_with(MAXIMUM_NOT_OPTED_IN_KEY) || named.contains(key)
+        });
+        Ok(())
+    }
+
+    /// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+    /// done"): one `standard_pack_rule_end_not_stopped` per rule of `game`'s composed
+    /// `schedule.json` (`schedule`, its bytes; the root `files` as this check read it, below
+    /// `root`), held or not, and per end of its package on which a run did nothing that the rule,
+    /// bounded by nothing of its own, neither stops on nor names in its trigger, by the policy
+    /// crate's one comparison over the ends `files`' declarations read: recorded once while the
+    /// rule does not ([`Self::report_once`]), and again only after a composition of the game in
+    /// which it does. A warning: nothing is refused, the generation is activated as without it, and
+    /// the rule is dispatched as before. A package whose declaration could not be read is recorded
+    /// as such above, and its rules are not judged.
+    fn report_ends_not_stopped(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let found = standard_pack_ends_not_stopped(&schedule, |package_id| {
+            Ok::<_, Infallible>(declarations.no_effect_end_keys.get(package_id).cloned())
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for end in &found {
+            let key = format!("{END_NOT_STOPPED_KEY}{}#{}", end.task_id, end.outcome_key);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleEndNotStopped)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(end.file_pointer())
+                .task_id(end.task_id.as_str())
+                .package_id(end.package_id.as_str())
+                .outcome_key(end.outcome_key.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(END_NOT_STOPPED_KEY) || named.contains(key)
         });
         Ok(())
     }

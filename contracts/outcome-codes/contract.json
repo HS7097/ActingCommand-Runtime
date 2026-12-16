@@ -18583,6 +18583,32 @@
       "common_causes": "A take-all purchase package placed under a rule that was written before the rule's opt-in, or a package whose quantity step was changed to the maximum while its rule stayed as it was.",
       "handling": "If the package is meant to run under the scheduler, write dispatch_parameters true in the rule (and keep anything that bounds the task's spending off it, or the run is refused for that reason); if it is meant for direct runs only, nothing is needed; if a bound applies, record the quantity as presses that read run_cap instead of the maximum."
     },
+    "standard_pack_rule_end_not_stopped": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "outcome_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer its feedback_stop), held or not, is bounded by nothing of its own, and its package package_id declares the end outcome_key, on which a run did nothing, which the rule neither stops on nor names in its trigger: after such a run the rule's trigger stays true and only its cooldown keeps it from being dispatched again and again (contracts/standard-pack-schedule.md \"A rule that runs again after nothing was done\"). Bounded by nothing of its own: its trigger reaches, from its root through all alone, no clock, no dependency_completed with since_own_run true, no fact_time_reached, no fact or record_deadline on a resource. or inventory. key and no resource_projection (an any bounds it when each of its members does, nothing under not does); it declares no reserves; its loop_budget writes neither daily_limit nor window_iteration_limit; its feedback_stop reads no such key and no pool, and does not stop, at its root or through any, on its own dependency_completed that takes succeeded. An end on which a run did nothing: of a page-graph package, a mapping of the effect no_designated_effect; of a linear_steps package, a mapping none of whose terminal pages is the task's target page (an ending page, or the page of a select step's on_empty); in both, not busy, without a remedy and not uncertain, the normal ends standard-pack adopt derives a stop from. The operation: the policy crate's comparison of each rule with its package's declaration (standard_pack_ends_not_stopped), one finding per rule and end, the package read by the Runtime's metadata reader (its no_effect_end_keys); a package whose declaration cannot be read is not judged here. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records it once per rule and end when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The Runtime's scheduling does not change.",
+      "common_causes": "A rule written by hand, or a stop given in an adoption's overrides, that stops only on the end where the run did its work, so that the end where there was nothing to do leaves the rule due; or a package that gained such an end while its rule stayed as it was. A rule meant to try again after a while is written the same way and is told alike.",
+      "handling": "Name the end in the rule's feedback_stop (beside the end it stops on, under any) so that the rule stops for its activity window after either; or bound the rule by what it waits for: a clock, an edge (since_own_run), the reading its run changes, a reserve or a run-count bound (daily_limit, window_iteration_limit); then check and place the bundle again."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",
