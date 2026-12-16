@@ -327,14 +327,14 @@ the generation it composed, check-config and `actingd suspended`; and `standard-
 and the check of the root each installs (fix round 1: `resource verify` carries the file into its
 zip, as the build does, for a switched root only, and its `interfaces.json` then declares the
 file's revision too), `package bundle --schedule` (the file beside the `schedule.json` it names),
-`actingctl packs` and `ac_packs`. For any other root the rest of this section holds as it was:
+the Lab's `packs` and `ac_packs`. For any other root the rest of this section holds as it was:
 
 None of the Runtime's components: its root reader, its startup and run preparation, the policy
 crate, the scheduler workbench and check-config never open it, so the file never changes a run,
 and a directory that holds only `pack-catalog.json` is no game root for them (for the readers below
 it is `bundle_missing`).
 
-- **`actingctl packs` and `ac_packs`** (offline, [runtime-interface.md](runtime-interface.md),
+- **The Lab's `packs` and `ac_packs`** (offline, [runtime-interface.md](runtime-interface.md),
   `packs`): each sound game root of `standard_packs` carries the display part as a client reads it
   (`ui`, `{groups, packs}`: the groups and the package displays that keep their rules, as written),
   its `display`, and the `index`; each composed installation row carries its package's display

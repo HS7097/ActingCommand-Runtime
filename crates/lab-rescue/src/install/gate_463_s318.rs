@@ -40,8 +40,9 @@
 // - `s318_the_undo_of_another_kind_answers_as_before` (test 8): the undo of an `adopt` operation
 //   answers `kept`, `operation_id` and `outcome` alone, the outcome's values `operation`,
 //   `install_operation_id` and `installation_changed` alone and no link, and its record has no
-//   `schedule_changes`; `undo --plan` of it is refused `unusable` (`--plan`) and `actingctl install
-//   undo --plan` `unknown`, each with nothing written.
+//   `schedule_changes`; `undo --plan` of it is refused `unusable` (`--plan`) and the installer's
+//   own face's `undo --plan` (`actingctl install undo`'s until LAB-7) `unknown`, each with nothing
+//   written.
 // Fix round 1 (coordinator work order `rd-1116/brief-01269-s318-fix1.md`, the review of pull
 // request #1795), each with a Runtime and without:
 // - `s318_fix1_an_undo_run_again_answers_what_its_record_holds_hot_and_cold`: a placement that
@@ -849,7 +850,7 @@ fn s318_an_undone_root_that_cannot_be_read_warns_unknown_and_is_undone_hot_and_c
 
 // Test 8: the undo of another kind of operation (the root's `adopt`) answers as it did: its
 // members and its outcome's values, no link, no record of scheduling; `--plan` of it is refused,
-// and `actingctl install undo` takes no `--plan`, each with nothing written.
+// and the installer's own face's `undo` takes no `--plan`, each with nothing written.
 #[test]
 fn s318_the_undo_of_another_kind_answers_as_before() {
     let scene = staged(Way::Stopped, &kept(), &kept());
@@ -904,7 +905,7 @@ fn s318_the_undo_of_another_kind_answers_as_before() {
     );
     assert!(
         scene.files() == files,
-        "actingctl install undo --plan changed the root"
+        "the installer's own face's undo --plan changed the root"
     );
 
     let (undone, exit) = scene.undo(operation_id, false);

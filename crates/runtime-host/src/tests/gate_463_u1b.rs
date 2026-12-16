@@ -884,8 +884,8 @@ fn u1b_t6_a_restart_keeps_the_count_and_the_first_time() {
 }
 
 // A direct run after the break-in: on a device instance whose pair is past its break-in (two
-// settled runs, two hours), the package run as `actingctl task-run` runs it on the same screen ends
-// Failed with the dedicated code, its terminal and receipt naming the frame of its `Failure` pin.
+// settled runs, two hours), the package run as the Lab's `run start` runs it on the same screen
+// ends Failed with the dedicated code, its terminal and receipt naming the frame of its `Failure` pin.
 #[test]
 fn u1b_t7_a_direct_run_after_the_break_in_keeps_the_dedicated_code() {
     let bench = Bench::new();

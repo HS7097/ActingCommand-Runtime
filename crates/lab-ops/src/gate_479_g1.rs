@@ -247,7 +247,7 @@ fn nothing_private(exit: &Exit) {
     let developer = exit
         .developer
         .as_ref()
-        .map(|developer| developer.line("actingctl"))
+        .map(|developer| developer.line("actinglab"))
         .unwrap_or_default();
     let printed = format!("{line}\n{developer}");
     for value in [SERIAL, IDENTIFIER, SECRET] {

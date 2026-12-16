@@ -101,7 +101,7 @@ root's accepted `goals.json` takes, which the Runtime's scheduler workbench read
   run read the defaults, and so does a direct run whose request gives none; since S3-8, S3-9 only a
   direct run's request (`run start --variable`, `standard-pack trial --variable`, their MCP tools)
   and the offline scan replay take values. actingctl's first-generation MCP server
-  (`ac_run_pack`) gives none. No run's answer lists the values it was given; since Workflow #463
+  (`ac_run_pack`), until Workflow #434 LAB-7 deleted it, gave none. No run's answer lists the values it was given; since Workflow #463
   CH-1 (0.12.71) its admission record does ("The run's admission record").
 - **A recording writes a variable for every select a person chooses with.** Since #463 S2-6 (0.12.68, register §1.442;
   fix round 1, the coordinator's ruling R1; [lab-recording.md](lab-recording.md), "Selecting in a

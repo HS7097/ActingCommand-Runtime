@@ -165,7 +165,7 @@ const SYSTEM_MEMBER: &str = "system";
 /// Workflow #479 F-2: the connections `acib devices` names a phone's row by, the iOS rows'
 /// `transport`.
 const ACIB_CONNECTIONS: [&str; 3] = ["usb", "network", "unknown"];
-const USAGE: &str = "usage: actingctl devices list [--state-root <dir> | --config <file>] [--root <install root>] [--key-salt <text> | --key-salt-env <NAME>]\n       actingctl devices bind <alias> (<handle> | --device-key <key> [--key-salt <text> | --key-salt-env <NAME>]) (--state-root <dir> | --config <file>) [--root <install root>] [--bound-via ui]\n       actingctl devices unbind <alias> --state-root <dir>";
+const USAGE: &str = "usage: actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> | --key-salt-env <NAME>]\n       actinglab devices bind <instance> (<handle> | --device-key <key> [--key-salt <text> | --key-salt-env <NAME>]) [--config <file>] [--root <install root>] [--bound-via ui]\n       actinglab devices unbind <instance>";
 
 /// One run of `adb devices -l`: what it printed, or why it printed nothing.
 pub enum AdbRun {
@@ -885,7 +885,7 @@ fn tools_of(install_root: &Path) -> Tools {
     }
 }
 
-/// The selected configuration of the install root and its tools, found as `actingctl packs` finds
+/// The selected configuration of the install root and its tools, found as the Lab's `packs` finds
 /// them (command table D5): this process's install selection, else `root`'s, else the install
 /// root this executable runs from. Its adb is `<install root>\tools\platform-tools\adb.exe`, its
 /// acib `<install root>\tools\acib.exe`.

@@ -33,8 +33,8 @@
 //!   `discover` and `vision` before they do anything;
 //! - [`clear_all_own_inheritance`], its stdin, stdout and stderr (#398 DB-3): actinglab (right
 //!   after the completion scripts' callback, which starts nothing and writes nothing on stderr),
-//!   actinglab-mcp, actingctl, actingcommand-mcp-entry and actingcommand-mcp-entry-g2 at the top
-//!   of `main`, and actingwatch at the start of the task's tick and of a subcommand (after it
+//!   actinglab-mcp and actingcommand-mcp-entry-g2 (and actingctl and actingcommand-mcp-entry until
+//!   Workflow #434 LAB-7 deleted them) at the top of `main`, and actingwatch at the start of the task's tick and of a subcommand (after it
 //!   attached to its parent's console, whose handles are then its own).
 //!
 //! actingledger, acib, vision-provider-check, selection-eval and outcome-guard start no child and
