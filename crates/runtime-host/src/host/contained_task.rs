@@ -3453,7 +3453,8 @@ impl RuntimeContainedTask<'_> {
     ///
     /// - an instance that declares a device model (`instance.<id>.display_safe_area.model`, read
     ///   at every frame) takes the insets its declaration file gives the frame's display size and
-    ///   rotation, from the directory as last read (`display_safe_area.check_interval_ms`); a
+    ///   rotation (Workflow #522 S5b: from a source that records no rotation, the file's one form
+    ///   of that size), from the directory as last read (`display_safe_area.check_interval_ms`); a
     ///   broken directory, a model in two files or in none, or no form for the frame ends the run
     ///   before any input, `display_map_unresolved` with its `display_problem`;
     /// - an emulator that declares none needs no file: its insets are 0;

@@ -34,22 +34,22 @@ use actingcommand_contract::{
 use serde_json::{Value, json};
 
 /// The device's frames and display, at `r0`.
-const SIZE: (u32, u32) = (1560, 720);
+pub(super) const SIZE: (u32, u32) = (1560, 720);
 /// The device model the instances declare.
-const MODEL: &str = "neutral-model-a";
+pub(super) const MODEL: &str = "neutral-model-a";
 /// The run hosts' one instance, which Workflow #392 DA-3's `run` runs on.
 const RUN_ALIAS: &str = "neutral.instance";
 /// The colours of `home` (before any input) and `terminal` (after one), as the package reads them.
 const HOME: [u8; 3] = [255, 0, 0];
 const TERMINAL: [u8; 3] = [0, 255, 0];
 /// The seed a declared operation is given.
-const SEED: u64 = 23;
+pub(super) const SEED: u64 = 23;
 /// The handset's neutral fake serial, distinct from the other test modules'.
 const SERIAL: &str = "TESTSERIAL0522";
 
 /// The instance's rule as its `instances[]` entry writes it: by height on the screen, the anchors on
 /// the safe area.
-fn anchors_on_the_safe_area() -> Value {
+pub(super) fn anchors_on_the_safe_area() -> Value {
     json!({"scale": {"by": "height", "area": "screen"}, "anchor_area": "safe_area"})
 }
 
@@ -97,7 +97,7 @@ fn paint(state: &FakeState, row: usize, icon: Option<(usize, usize)>) {
 /// A Lab host (Workflow #392 DA-2b-C1's, an emulator) whose instance's frames and display are
 /// `size`, painted by [`paint`] with the icon at `icon`; its entry writes the rule and declares the
 /// model of `declared` when given.
-fn lab_host(
+pub(super) fn lab_host(
     temp: &TempDir,
     size: (u32, u32),
     declared: (Option<Value>, Option<&str>),
@@ -139,7 +139,7 @@ fn handset_lab_host(
 /// A run's host (Workflow #392 DA-2b-B's emulator endpoint, alias [`RUN_ALIAS`]) whose frames are
 /// the Lab hosts': [`SIZE`], painted by [`paint`] with the icon at `icon`; its entry writes the rule
 /// and declares the model of `declared` when given.
-fn run_host(
+pub(super) fn run_host(
     temp: &TempDir,
     (rule, model): (Option<Value>, Option<&str>),
     icon: Option<(usize, usize)>,
@@ -173,7 +173,7 @@ fn run_host(
 
 /// Every geometry record of `run`, and there is one, carries the insets `[left, top, right,
 /// bottom]` on its frame (its producer's geometry, where a run's frame takes its declared insets).
-fn assert_run_insets(run: &da3::InputRun, [left, top, right, bottom]: [u32; 4]) {
+pub(super) fn assert_run_insets(run: &da3::InputRun, [left, top, right, bottom]: [u32; 4]) {
     assert!(!run.geometry.is_empty(), "a geometry record");
     for record in &run.geometry {
         let taken = match record.frame.as_ref().map(|frame| &frame.producer) {
@@ -194,7 +194,7 @@ fn assert_run_insets(run: &da3::InputRun, [left, top, right, bottom]: [u32; 4]) 
 }
 
 /// The inputs the device received.
-fn sent(state: &FakeState) -> Vec<InputAction> {
+pub(super) fn sent(state: &FakeState) -> Vec<InputAction> {
     state
         .input_actions
         .lock()

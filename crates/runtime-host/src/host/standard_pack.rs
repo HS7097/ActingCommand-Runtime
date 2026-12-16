@@ -226,7 +226,8 @@ enum FrameSafeInsets {
     /// `safe_area_unavailable`, as a run's check does).
     Taken(Option<actingcommand_contract::CaptureInsets>),
     /// The instance declares a device model, whose declaration gives insets by the display's
-    /// rotation, and no known rotation was given.
+    /// rotation, and no known rotation was given (Workflow #522 S5b: nor does its declaration have
+    /// exactly one form of the frame's size).
     RotationUnknown,
     /// The declaration refuses the frame, as it refuses a run's frame: `display_map_unresolved`
     /// with its `safe_area_*` word at stage `display_map_build` and the frame's size.
@@ -877,10 +878,11 @@ impl HostShared {
     /// device model under a rule on the safe area takes the insets its declaration gives a frame of
     /// that size at `rotation` ([`Self::frame_safe_insets`], the function and the arguments a run's
     /// frame takes them by), or that declaration's refusal; without a known rotation (none, or
-    /// `not_provided_by_source`) it is answered `rotation_unknown`. The frame's map is the frame
-    /// gate's own (`lab_display_map_under`), of a frame that shows itself; the answer is the map's
-    /// kind, or (item 18) the gate's refusal itself, the outcome it gives. It touches no device,
-    /// reads no package and records nothing. An alias no instance has is Denied
+    /// `not_provided_by_source`) it is answered `rotation_unknown` (Workflow #522 S5b: unless the
+    /// declaration has exactly one form of that size, whose insets it takes). The frame's map is
+    /// the frame gate's own (`lab_display_map_under`), of a frame that shows itself; the answer is
+    /// the map's kind, or (item 18) the gate's refusal itself, the outcome it gives. It touches no
+    /// device, reads no package and records nothing. An alias no instance has is Denied
     /// `instance_unknown`; a game root's `display-layout.json` that cannot be read or is not one,
     /// the root's code, as a Lab request is refused.
     pub(super) fn display_rule_view(
@@ -1065,8 +1067,9 @@ impl HostShared {
     /// (`geometry`), read through the host's declared safe areas as a run's frame reads them. The
     /// outer error is the host's own (a lock, the configuration, the clock); the inner one is the
     /// declaration's refusal of the frame, the run's (`display_map_unresolved` with its
-    /// `safe_area_*` word at `display_map_build` and the frame's size; a source that records no
-    /// rotation matches no form). A frame whose producer recorded no geometry, or whose size is not
+    /// `safe_area_*` word at `display_map_build` and the frame's size; Workflow #522 S5b: a source
+    /// that records no rotation takes the model's one form of its display size, never one of two or
+    /// more). A frame whose producer recorded no geometry, or whose size is not
     /// its logical display's (a cropped or a turned frame, which a frame read back from its picture
     /// cannot show as its display), takes none, and the frame gate refuses it
     /// `safe_area_unavailable` as before. A rule that measures nothing on the safe area takes none;
@@ -1141,9 +1144,12 @@ impl HostShared {
     /// frame size (a frame that shows itself: its display is its own size) and rotation, read
     /// through the host's declared safe areas as a run's frame reads them, or that declaration's
     /// refusal as a run's frame is refused (`display_map_unresolved` with its `safe_area_*` word at
-    /// `display_map_build` and the frame's size). Without `at`, or with no rotation in it, such an
-    /// instance's frame cannot be given insets: [`FrameSafeInsets::RotationUnknown`]. Nothing is
-    /// recorded and no device is asked.
+    /// `display_map_build` and the frame's size). Without `at` such an instance's frame cannot be
+    /// given insets: [`FrameSafeInsets::RotationUnknown`]. Workflow #522 S5b: with no rotation in
+    /// `at` it takes what a run's frame from a source that records no rotation takes, the model's
+    /// one form of that display size; where the declaration gives none so (two or more forms of the
+    /// size, none, or its refusal of the model), [`FrameSafeInsets::RotationUnknown`] as before.
+    /// Nothing is recorded and no device is asked.
     fn frame_safe_insets(
         &self,
         instance_alias: &str,
@@ -1178,11 +1184,14 @@ impl HostShared {
                 (!handset).then_some(crate::display_safe_area::EMULATOR_INSETS),
             ));
         };
-        let Some(((width, height), Some(rotation))) = at else {
+        let Some(((width, height), rotation)) = at else {
             return Ok(FrameSafeInsets::RotationUnknown);
         };
         let Some(display) = actingcommand_contract::CaptureExtent::new(width, height) else {
-            return Ok(FrameSafeInsets::Taken(None));
+            return Ok(match rotation {
+                Some(_) => FrameSafeInsets::Taken(None),
+                None => FrameSafeInsets::RotationUnknown,
+            });
         };
         let now_ms = self.monotonic_ms()?;
         let insets = lock(&self.display_safe_area, HostLocation::ObserveTaskGeometry)?.insets(
@@ -1191,10 +1200,13 @@ impl HostShared {
             settings.check_interval_ms,
             model,
             display,
-            Some(rotation),
+            rotation,
         );
         Ok(match insets {
             Ok(insets) => FrameSafeInsets::Taken(Some(insets)),
+            // Workflow #522 S5b: without a rotation the declaration gives only its one form of
+            // the frame's size; any other answer of it is `rotation_unknown`, as before.
+            Err(_) if rotation.is_none() => FrameSafeInsets::RotationUnknown,
             Err(refusal) => FrameSafeInsets::Refused(
                 super::contained_task::safe_area_refusal(
                     refusal,

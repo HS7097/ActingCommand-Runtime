@@ -26,6 +26,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and the client forms' question alike; a source that records its rotation as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -268,7 +269,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   base for a game of which the task package registry holds no admitted package, or admitted
   packages of more than one coordinate space (section 11, "The rule in effect"); and (item 19)
   `rotation_unknown`, which no map gives either: a `DisplayRuleView` that states no known rotation
-  of the display for an instance that declares a device model under a rule on the safe area; it
+  of the display for an instance that declares a device model under a rule on the safe area (from
+  Workflow #522 S5b, 0.12.170: whose declaration has not exactly one form of the frame's size); it
   does not say a run would be refused.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
@@ -625,13 +627,23 @@ frame and:
 
 | Instance | Insets |
 |---|---|
-| declares a model | the insets of the form whose `display` is the frame's logical display and whose `rotation` its recorded rotation, in the file that declares the model |
+| declares a model | the insets of the form whose `display` is the frame's logical display and whose `rotation` its recorded rotation, in the file that declares the model; for a frame whose source records no rotation, of the one form whose `display` is the frame's logical display, when the file has exactly one (Workflow #522 S5b) |
 | declares none, an emulator (no handset bound) | 0 on every side: an emulator needs no file |
 | declares none, a handset | none: `contained_task_geometry_unavailable` (`safe_area_unavailable`), section 8 |
 
 Workflow #522 S5 (0.12.170): the Lab's requests the Runtime serves under such a rule take the
 same insets, frame by frame: each frame the Runtime captures for one takes what this table gives
 it, by the logical display and the rotation its capture recorded (section 11).
+
+Workflow #522 S5b (0.12.170): a source that records no rotation (`not_provided_by_source`, an
+emulator's screenshot source) is matched by the display alone. When the model's file has exactly
+one form whose `display` is the frame's logical display, whatever that form's `rotation`, the frame
+takes its insets; when it has two or more (of other rotations, where a cutout lies on other sides)
+the Runtime never chooses between them, and with none the frame is refused as before (9.4). A
+source that records its rotation is matched by the display and the rotation as before, even where
+the file has one form of that display. One function decides this for a run's frame, a Lab request's
+frame and the question the client forms ask (section 11, "The rule in effect"), so they never
+disagree.
 
 Workflow #479 IOS-RUN (0.12.116): an iOS handset is a handset here. Its frames record their
 geometry (source `acib_screenshot`), the display the picture itself and the rotation its shape says
@@ -672,7 +684,7 @@ A frame whose declared insets cannot be given ends its run before any input,
 | the directory or a file cannot be read, or a file breaks 9.1 | `safe_area_declaration_invalid` | `path` (the file, or the directory), `json_pointer` |
 | one model in two files | `safe_area_model_repeated` | `path` (the later file in name order), `other_path` (the earlier) |
 | no file declares the instance's model (a directory that does not exist declares none) | `safe_area_model_undeclared` | `config_key` (the setting the model was read from), `path` (the directory) |
-| the model's file covers no display size and rotation the frame shows (a source that records no rotation matches no form) | `safe_area_form_undeclared` | `path` (the file) |
+| the model's file covers no display size and rotation the frame shows (a source that records no rotation: until Workflow #522 S5b no form matched it; from 0.12.170 the file has not exactly one form of the frame's display size, 9.3) | `safe_area_form_undeclared` | `path` (the file) |
 
 A broken directory refuses every model until it is mended: a file that does not parse may declare
 any model. Workflow #522 S5 (0.12.170): a frame the Runtime captures for a Lab request of such an
@@ -989,7 +1001,8 @@ translation", below).
   same way until Workflow #522 S5, since its declaration gives insets by the display's size and
   rotation and a frame read back from its picture records neither. From 0.12.170 each frame the
   Runtime captures for such a request keeps the geometry its capture recorded, and takes the
-  insets the model's declaration gives that frame's logical display at its rotation, by the
+  insets the model's declaration gives that frame's logical display at its rotation (Workflow
+  #522 S5b: from a source that records no rotation, the one form of that display), by the
   function and the model in effect a run's frame takes them by (section 9.3), so a frame of the
   Lab and a frame of a run take the same insets: an observation's frame, an operation's before
   and after frames and each arrival sample, and each frame of a declared operation (the kernel's
@@ -1172,7 +1185,11 @@ translation", below).
   Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
   9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
   `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
-  does not say a run would be refused. `observe --capture`, refused `safe_area_unavailable` there
+  does not say a run would be refused. Workflow #522 S5b (0.12.170): unstated, the Runtime takes
+  what a frame from a source that records no rotation takes (section 9.3), the model's one form
+  whose `display` is the frame's size when its file has exactly one, and answers as the gate judges
+  the frame under its insets; with two or more forms of that size, with none, or where the
+  declaration refuses the model, the answer is `rotation_unknown` as before. `observe --capture`, refused `safe_area_unavailable` there
   until Workflow #522 S5, takes from 0.12.170 the insets of the frame the Runtime captures for it,
   as a run's frame does ("The one implementation", above). Workflow #392 (0.12.139; the
   coordinator's rulings of 12-05, items 5 and 6, and of 12-06): the three client forms (`do
@@ -1184,7 +1201,10 @@ translation", below).
   Lab's side as before; a translation is refused `display_map_unresolved`
   (`translation_unsupported`) at `display_map_build` with both sizes; a refusal is refused with the
   answer's outcome itself, its code and values unchanged (so an instance that declares a device
-  model under a rule on the safe area is refused `rotation_unknown`); nothing is decided or sent on
+  model under a rule on the safe area is refused `rotation_unknown`; from Workflow #522 S5b, 0.12.170,
+  only where its declaration has not exactly one form of the frame's size, and a model with one
+  such form is judged under that form's insets, as the Runtime's own requests take them on a source
+  that records no rotation); nothing is decided or sent on
   a refused set. A game root's own layout thus decides for them as for the forms the Runtime
   evaluates. The manifest is the Runtime manifest of the installation actinglab runs from
   (`runtime\BUILD-MANIFEST.json` of its root, of the selected slot's program root when the root has
