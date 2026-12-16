@@ -21,9 +21,12 @@
 //! ([`failed_pause`]). The end of the recording resumes only the pause that shows its reason,
 //! found by that reason as the rescue module's `release_own` finds its own
 //! ([`release_recording_hold`]), and each `--record` press or application operation reads whether
-//! the instance is held ([`instance_scheduling_paused`]).
+//! the instance is held ([`instance_scheduling_paused`]). PAUSE-EXPIRY fix round 1: `record start`
+//! reads the shown pause whole ([`instance_pause_shown`]) and borrows it only when it has no
+//! deadline; one with a deadline ends the start ([`held_until_deadline`]), nothing held.
 
 use crate::codes::ActingctlCode;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     EventId, FactObservation, FactRecord, FactScope, InstancePauseStage, InstancePauseState,
@@ -157,6 +160,31 @@ pub fn instance_pause_reason(
 ) -> Result<Option<SchedulingPauseReason>, RuntimeClientError> {
     let status = client.status()?;
     Ok(instance_pause(&status, alias).map(|pause| pause.pause_reason.clone()))
+}
+
+/// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"):
+/// `record start`'s status read on `client`: the pause the instance `alias` shows, or none; a
+/// status the Runtime refuses, or does not answer, is the error. Its deadline
+/// (`expires_at_unix_ms`) tells a pause the recording may borrow (none) from one it may not
+/// ([`held_until_deadline`]).
+pub fn instance_pause_shown(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<Option<InstancePauseState>, RuntimeClientError> {
+    let status = client.status()?;
+    Ok(instance_pause(&status, alias).cloned())
+}
+
+/// PAUSE-EXPIRY fix round 1 (the coordinator's ruling: no tool borrows a pause that ends by
+/// itself, which would end in the middle of its work): the failure of a tool's hold that finds the
+/// instance it would hold or borrow paused with a deadline, `deadline` that pause's and `reason`
+/// its reason: `scheduling_pause_held_until_deadline`, the code the Runtime denies a tool's pause
+/// of that instance with, its values `pause_reason` and `due_at_unix_ms`. The hold ends its step
+/// with it before it pauses anything.
+pub fn held_until_deadline(reason: &SchedulingPauseReason, deadline: u64) -> Outcome {
+    Outcome::new(SharedCode::SchedulingPauseHeldUntilDeadline)
+        .pause_reason(reason.as_str())
+        .due_at_unix_ms(deadline)
 }
 
 /// #463 S1-7: `record start`'s pause of the instance `alias` on `client` for the recording's own

@@ -58,7 +58,12 @@ expected = { "owner_epoch": "<epoch>", "revision": <u64 >= 1> }
   a deadline one minute to one day ahead of its clock as the request is taken, both bounds included
   (`MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS` `60_000`, `MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`
   `86_400_000`, declarations of the contract crate, no configuration key); any other is
-  `invalid_scheduling_pause_expiry`, denied before anything is recorded. Absent, the request
+  `invalid_scheduling_pause_expiry`, denied before anything is recorded, its values the deadline
+  given (`due_at_unix_ms`) and the earliest and latest deadline taken then
+  (`window_start_unix_ms`, `window_end_unix_ms`), so the side it passed shows. The lower bound is
+  counted from the moment the Runtime takes the request, not from the moment the client computed
+  the deadline: a client leaves a margin for the way there (a deadline of exactly a minute ahead
+  of a status read is refused once the request takes a millisecond to arrive). Absent, the request
   serializes byte for byte as revision 27's. A Runtime of revision 27 or lower cannot decode a
   request that carries it: it ends the connection without a receipt and pauses nothing, which
   `RuntimeClient::pause_scheduling_expiring_as`, the one call that writes it, reports as
@@ -336,11 +341,12 @@ request set ("Status" below).
   for stays as before for both modes: the instance's own queued autostart claim refuses nothing
   (`AutostartEndsAtGrant`), and outside the multi-Nemu gate the close lease passes the entries the
   pause holds back (PG-2b). PAUSE-EXPIRY: only such a hold of one instance may carry a deadline,
-  which ends it by itself, and a pause request without a deadline may displace it ("Persistence and
-  expiry"); a hold its deadline lifted or another pause displaced while its stages ran answers
+  which ends it by itself, and only a person's pause may displace it ("Persistence and expiry"); a
+  hold its deadline lifted or a person's pause displaced while its stages ran answers
   **Completed** with `scheduling_pause_expired` or `scheduling_pause_displaced` as its cause and
-  lifts nothing. Since then its stages watch whether their pause is still held at its revision, as
-  a `stand` pause's do.
+  lifts nothing. Since then its stages, its wait for the instance's admission guard included,
+  watch whether their pause is still held at its revision, as a `stand` pause's do; a hold without
+  a deadline is never ended so before `released`, so for it nothing changed.
 
 **An automatic start past its last question** (#480 PG-2c, PG-1's leftover). The pause takes no
 admission guard (that would keep its gate open until a Start ends, the Start holding the guard
@@ -844,7 +850,8 @@ stage changes `draining` to `paused` to `released` do not.
 
 | Situation | Receipt | Host code |
 |---|---|---|
-| Pause while the same scope is already paused (either stage), but for an instance pause without a deadline over one that has a deadline, which displaces it (PAUSE-EXPIRY, "Persistence and expiry"); a pause with a deadline meets every held pause so | `Denied`, `InvalidRequest` | `scheduling_already_paused` |
+| Pause while the same scope is already paused (either stage), but for an instance whose pause has a deadline (PAUSE-EXPIRY, "Persistence and expiry": a person's pause displaces it, a tool's is the next row) | `Denied`, `InvalidRequest` | `scheduling_already_paused` |
+| PAUSE-EXPIRY fix round 1: a tool's pause (`quiet_or_lift`, with a deadline or without one) of an instance whose pause has a deadline; `pause_reason` and `due_at_unix_ms` the holding pause's, on a connection not bound to the console only | `Denied`, `InvalidRequest` | `scheduling_pause_held_until_deadline` |
 | Pause with a deadline on the global scope (PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry_scope` |
 | Pause with a deadline of a person's pause (`stand`, or the mode absent; PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry_mode` |
 | Pause whose deadline lies less than a minute or more than a day ahead of the Runtime's clock (PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry` |
@@ -875,8 +882,8 @@ try:
 | Workflow #479 F-2 ([device-binding.md](device-binding.md), "An iOS handset"): an instance whose device system has no backend in this build (an iOS handset, bound or not) is resumed, a person's resume or a tool's, its pause in stage `released` (a restored one and a start's hold included) or, fenced, in any stage or none, and no reconnect is attempted (a pause held again with `instance.added` writes none) | `scheduling_resume_without_backend` (info, no member): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else (no request set the pause, or none holds) the instance's own under fresh system links |
 | RESUME-DEFER (since 0.12.164; "Resume", "A member whose device another member holds"): a member of a device group of several is resumed, a person's resume or a tool's, while another member's lease keeps its reconnect claim past its wait, and its reconnect is queued on a claim of the Runtime's own (a pause held again with `instance.added` writes none) | `scheduling_resume_reconnect_deferred` (info, `holder_kind`, `timeout_ms`, `request_id` the resume's request): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links |
 | a shutdown kept a `stand` pause before `released` | `scheduling_pause_kept_at_shutdown` (info, `pause_stage`): the cause its request answers, or would have answered | the request within its caller's time (as it writes the standing record: under the persist gate, only while the pause still holds), else the continuation (since #480 PG-2e the same way) |
-| PAUSE-EXPIRY ("Persistence and expiry"): the Runtime lifted a tool's hold at the deadline its request gave it, in any stage (a start that did not restore a persisted hold whose deadline had come included) | `scheduling_pause_expired` (info): `pause_reason` the hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached (`released` at a start; `alias` on the start's line); the cause the hold's request answers when its stages still ran | the lease sweep or its claim, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links; a start after its restore's fact record |
-| PAUSE-EXPIRY: a pause request without a deadline displaced a tool's hold that had one | `scheduling_pause_displaced` (info): `pause_reason` the displaced hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached; the displacing request's cause (linked to its stages' own when they gave one, which stays first) and the displaced hold's request's when its stages still ran | the displacing request, after its rows are recorded, under the persist gate; under the displaced hold's request's links, else the instance's own under fresh system links |
+| PAUSE-EXPIRY (since 0.12.169; "Persistence and expiry"): the Runtime lifted a tool's hold at the deadline its request gave it, in any stage (a start that did not restore a persisted hold whose deadline had come included) | `scheduling_pause_expired` (info): `pause_reason` the hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached (`released` at a start; `alias` on the start's line); the cause the hold's request answers when its stages still ran | the lease sweep or its claim, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links; a start after its restore's fact record |
+| PAUSE-EXPIRY (since 0.12.169): a person's pause displaced a tool's hold that had a deadline | `scheduling_pause_displaced` (info): `pause_reason` the displaced hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached; the cause the displaced hold's request answers when its stages still ran, and never the displacing request's (fix round 1) | the displacing request, after its rows are recorded, under the persist gate; under the displaced hold's request's links, else the instance's own under fresh system links |
 | a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace with runs still in flight, which since HOLD-WAIT it asked nothing and which go on, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
 
 Nothing else of a pause writes one: a pause quiet within its caller's time (its receipt and its stage
@@ -1016,7 +1023,11 @@ answered on no connection bound to `ui`, nor on one that came `via` the UI** (th
 never in the project interface's status; every other connection (the Lab's, the installer's, a
 connection bound to no channel) gets it. The console reads every status as before, so `min` stays
 18. The Lab's `status` row carries it in an instance row's `pause` as the status answers it. A
-schedule explanation is unchanged: a candidate on a paused instance is `Deferred`
+known limit: a reader of revision 27 or lower on a connection not bound to the console (an older
+Lab, an older rescue module or installer program kept beside the new build) cannot decode a status
+that carries a deadline at all, so before a build is installed, and before a kept older tool is
+used against a Runtime of this build, check that no pause with a deadline stands. A schedule
+explanation is unchanged: a candidate on a paused instance is `Deferred`
 (`dispatch_paused_instance`) with no next wake time, deadline or not, so the idle plan wakes nothing
 for a deadline; the first tick of the lease sweep after it lifts the pause, and the policy's next
 cycle runs on its ordinary trigger.
@@ -1050,7 +1061,7 @@ an instance pause that has a deadline, on no other row, so every other row is as
 list means nothing is paused; a ledger without the fact (any ledger older than this rule) starts
 unpaused, as before.
 
-**A pause that ends by itself** (PAUSE-EXPIRY; the owner's rule that an automatic hold must be able
+**A pause that ends by itself** (PAUSE-EXPIRY, since 0.12.169; the owner's rule that an automatic hold must be able
 to end by time or by a condition: a tool or an agent that holds an instance and never hands it back,
 or is gone, must not keep it from the scheduler). Only a tool's hold (`quiet_or_lift`) of one
 instance takes a deadline (`expires_at_unix_ms`, "Operations and origin gate"); a person's pause,
@@ -1099,29 +1110,62 @@ themselves, so a pause without a deadline stands until a resume, as before.
   again, while every other pause's goes on; the pause holds as before meanwhile. Only a failure of
   the whole (a poisoned lock, a latched condition, a write the ledger gave up on) is returned. The
   claim's run on the worker keeps the same rule, its key released.
-- **Displaced by a pause without a deadline.** A pause request without a deadline (a person's or a
-  tool's) for an instance its hold with a deadline holds is not refused: it takes the hold's place.
-  Under the persist gate the hold is forgotten and the new pause set at the scope's next revision
-  with the new request's reason and mode and no deadline (its rows recorded first), so nothing lifts
-  it by itself; one record `scheduling_pause_displaced` (`pause_reason` and `due_at_unix_ms` the
-  hold's, `pause_stage` the stage it had reached) is written under the hold's request's links, and
-  the request answers it as its success code's cause (linked to its own stages' cause when they
-  gave one, which stays first). A request with a deadline meets any held pause as before
-  (`scheduling_already_paused`). There is no renewal: a hold's deadline is set once. **The stages
-  when the hold had not reached `released`**: the displacing pause starts in stage `draining` and
-  runs its own stages by its own mode and caller's time, as a pause on a free instance runs them:
-  a person's pause (`stand`) asks the runs still in flight to stop at its drain deadline, answers
-  `scheduling_pause_standing` at the end of its caller's time and carries its stages on, and a
-  resume lifts it in every stage; a tool's hold (`quiet_or_lift`) waits for its runs to end on their
-  own and fails and is lifted at its grace with anything still in the way, as every tool's hold. The
-  displaced hold's request ends at its next check without lifting anything (its failure, if one
-  came first, lifts nothing either) and answers **Completed**, `scheduling_pause_displaced` its
-  cause. A hold already `released` leaves the displacing pause `released` at once: its request runs
-  no stage and answers at once, `drained` zero.
+- **Displaced by a person's pause, and only by one** (fix round 1, the coordinator's ruling). A
+  person's pause (`stand`, which never carries a deadline) for an instance a hold with a deadline
+  holds is not refused: it takes the hold's place. Under the persist gate the hold is forgotten and
+  the person's pause set at the scope's next revision with its own reason and mode and no deadline
+  (its rows recorded first), so nothing lifts it by itself; one record `scheduling_pause_displaced`
+  (`pause_reason` and `due_at_unix_ms` the hold's, `pause_stage` the stage it had reached) is
+  written under the hold's request's links: that record is where the displacement is said. A
+  tool's pause (`quiet_or_lift`, with a deadline or without one) of such an instance is refused,
+  nothing changed: `scheduling_pause_held_until_deadline` (`Denied`), a code of its own, so that no
+  tool takes it for a pause it may borrow, which would end by itself in the middle of its work; its
+  values `pause_reason` and `due_at_unix_ms` are the holding pause's, on a connection not bound to
+  the console only. A pause without a deadline is met as before by every request
+  (`scheduling_already_paused`). There is no renewal: a hold's deadline is set once.
+- **The person's pause** answers as a person's pause on a free instance answers, on every
+  connection: no cause of the displacement, nothing more in its answer than without one (fix
+  round 1, the review's F2). It starts in stage `draining` and runs its own stages by its own
+  caller's time, whatever stage the hold had reached (the review's F3): a hold that had handed its
+  device back leaves nothing to drain or close, but whatever uses the device now (an agent's lease
+  on the instance, say) is waited for as a person's pause waits for it; it asks the runs still in
+  flight to stop at its drain deadline, answers `scheduling_pause_standing` at the end of its
+  caller's time and carries its stages on, and a resume lifts it in every stage. A session close
+  the hold's hand-back had begun stays marked with the instance until the person's pause ends (the
+  review's F4), so a person's resume of it made meanwhile takes the reconnect path ("Resume") and
+  the instance never stays without its session and without a reconnect.
+- **The displaced hold's request** ends at its next check, its wait for the instance's admission
+  guard included, without lifting anything (its failure, if one came first, lifts nothing either)
+  and answers **Completed**, `scheduling_pause_displaced` its cause. Its client that later releases
+  its own hold names the pause it was answered (`expected`: its revision and the owner epoch) or
+  checks the reason the status shows first, as the Lab's holds do; a resume without either lifts
+  the person's pause that took the hold's place.
+- **How a hold's end reaches its request** (fix round 1, the review's F1). The displacement and a
+  lift at a deadline each note, with the change and under the persist gate, how the pause of that
+  instance at that revision ended, only for a pause not yet `released`; the stages of that pause's
+  request take the note when they find their pause gone. A note lives only while those stages run
+  (taken by them, dropped by a failure's lift that finds the pause gone, dropped when a lift that
+  noted it fails, dropped with the instance's removal), so there are never more of them than holds
+  whose stages run, and one end never hides another's. Stages that find their pause gone with no
+  note (no path of today ends a hold so) fail their own request `scheduling_pause_state_lost`
+  (`Failed`, `pause_stage`), lift nothing, and the Runtime goes on.
 
 Two outcomes a tool's client reads: a hold answered **Completed** with a cause did not get its
 instance quiet as its own (`scheduling_pause_expired`, `scheduling_pause_displaced`), as a
-`stand` pause's cause says (`hold_not_quiet` in the Lab reads every cause so).
+`stand` pause's cause says (`hold_not_quiet` in the Lab reads every cause so); a hold refused
+`scheduling_pause_held_until_deadline` held nothing. **The Lab's holds and a pause with a
+deadline** (fix round 1): a recording's start, the rescue module's pause step (of a deploy, a
+rollback, a `down`, a placement) and the pause of an added application each borrow another party's
+pause only when it has no deadline; one whose status shows a pause with a deadline on an
+application it would hold or borrow ends that step with `scheduling_pause_held_until_deadline` (in
+the rescue module, the cause of the step's refusal) before it pauses anything, holding nothing: the
+operation is not done then, and is asked again later.
+
+Known limits, left as they are: the lift at a deadline and its claim read only whether a blackout
+covers the instance now, so a lift (and its reconnect) may start just before a blackout begins and
+run into it; while a due pause waits for its device, each tick reads the blackouts, the occupancy
+and the device group again (a few reads every `50` ms); and a member of a device group of several
+whose other members keep the device busy without a free tick between them waits for one.
 
 - **Write before change.** A pause records the rows it leads to before it closes the gate; a
   resume records the rows without its scope before it lifts the gate. Pause, resume and the

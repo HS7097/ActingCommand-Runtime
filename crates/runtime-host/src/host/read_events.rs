@@ -436,10 +436,7 @@ impl HostShared {
         // deadline is answered on no connection bound to `ui` (nor one that came `via` the UI),
         // whose reader of revision 27 or lower refuses a status that carries it, as Workflow #511
         // HOSTDESK-1 kept `emulator_host` from them.
-        let console = channel.as_ref().is_some_and(|binding| {
-            binding.channel == actingcommand_contract::RuntimeChannel::Ui
-                || binding.via == Some(actingcommand_contract::ChannelVia::Ui)
-        });
+        let console = bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
                 status: self.control_plane_status_projection(!console)?,
@@ -826,6 +823,17 @@ fn lagged_subscription_failure(
             .resume_after_sequence(resume_after_sequence)
     });
     RequestFailure::request(lagged, RuntimeReceiptState::Failed, None)
+}
+
+/// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): whether a request
+/// came on a connection bound to `ui`, or on one that came `via` the UI (the console's), which is
+/// answered no pause's deadline: not in a status, nor (fix round 1) in the values of the refusal
+/// `scheduling_pause_held_until_deadline`.
+pub(super) fn bound_to_console(channel: Option<&actingcommand_contract::ChannelBinding>) -> bool {
+    channel.is_some_and(|binding| {
+        binding.channel == actingcommand_contract::RuntimeChannel::Ui
+            || binding.via == Some(actingcommand_contract::ChannelVia::Ui)
+    })
 }
 
 #[cfg(test)]

@@ -1691,6 +1691,8 @@ actingcommand_contract::outcome_codes! {
         SchedulingPauseRevisionMismatch => "scheduling_pause_revision_mismatch": error / none,
         SchedulingPauseRevisionOverflow => "scheduling_pause_revision_overflow": error / none,
         SchedulingPauseStateInvalid => "scheduling_pause_state_invalid": error / none,
+        // PAUSE-EXPIRY fix round 1: also a tool's hold whose stages find their pause gone with no
+        // note of how it ended (key `pause_stage`), an error of that request alone.
         SchedulingPauseStateLost => "scheduling_pause_state_lost": error / none,
         StartupPackageAdbNotReady => "startup_package_adb_not_ready": error / environment_fault,
         StartupPackageAdmissionFailed => "startup_package_admission_failed": error / declaration_error,
@@ -2175,7 +2177,7 @@ actingcommand_contract::outcome_codes! {
         SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
         // ---- RESUME-DEFER: end
         // ---- PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): begin
-        /// Info (since 0.12.168). The Runtime lifted a tool's instance hold at the deadline its
+        /// Info (since 0.12.169). The Runtime lifted a tool's instance hold at the deadline its
         /// request gave it (keys `pause_reason` the hold's reason, `due_at_unix_ms` its deadline,
         /// `pause_stage` the stage it had reached; `alias` on a start's line): one
         /// `device_state_observed` record under the pause's links (else the instance's fresh system
@@ -2183,11 +2185,12 @@ actingcommand_contract::outcome_codes! {
         /// line for a persisted pause whose deadline had come, which it does not restore. A pause
         /// lifted in stage `released` is reconnected as a resume reconnects it.
         SchedulingPauseExpired => "scheduling_pause_expired": info / none,
-        /// Info (since 0.12.168). A pause request without a deadline displaced the tool's instance
-        /// hold that had one (keys `pause_reason` the displaced hold's reason, `due_at_unix_ms` its
-        /// deadline, `pause_stage` the stage it had reached): the displacing request's cause, one
-        /// `device_state_observed` record under the displaced hold's links, and the cause the
-        /// displaced hold's request answers when it still ran its stages.
+        /// Info (since 0.12.169). A person's pause displaced the tool's instance hold that had a
+        /// deadline (keys `pause_reason` the displaced hold's reason, `due_at_unix_ms` its
+        /// deadline, `pause_stage` the stage it had reached): one `device_state_observed` record
+        /// under the displaced hold's links, and the cause the displaced hold's request answers
+        /// when it still ran its stages. Fix round 1: never the displacing request's cause, which
+        /// answers as a person's pause on a free instance does.
         SchedulingPauseDisplaced => "scheduling_pause_displaced": info / none,
         // ---- PAUSE-EXPIRY: end
         // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin

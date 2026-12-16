@@ -195,6 +195,10 @@ mod gate_480_pg2c;
 // by hand (PG-2c's leftover test).
 #[cfg(test)]
 mod gate_480_pg2d;
+// Test-only: PAUSE-EXPIRY fix round 1, the hold's pause step, the hold of `down` and the pause of
+// an added instance never borrow a pause with a deadline.
+#[cfg(test)]
+mod gate_pause_expiry;
 // Test-only: #480 PG-2e, `runtime-client` `min` 12 ([12, 13] with revision 13): the update from
 // 0.12.74 and the way back to 0.12.74 and 0.12.73 pass, a build whose tools end at 11 is refused
 // (register §1.485). FGBG-1: `min` 18 ([18, 25]), the update from the build before and the way

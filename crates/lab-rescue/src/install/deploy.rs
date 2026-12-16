@@ -1914,6 +1914,26 @@ pub(crate) fn hold_start(
     } else {
         hold.clone()
     };
+    // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"): the
+    // hold borrows another party's pause of an instance it takes only when that pause has no
+    // deadline; one with a deadline ends by itself, in the middle of the operation, so the
+    // operation is refused here, `scheduling_pause_held_until_deadline` its cause, before anything
+    // is recorded or paused. Only the instances the hold takes count (`only`).
+    if let Some(refusal) = hold::held_until_deadline(
+        &seen,
+        seen.instances
+            .iter()
+            .filter(|instance| {
+                hold.only
+                    .as_ref()
+                    .is_none_or(|only| only.contains(&instance.alias))
+            })
+            .map(|instance| instance.alias.as_str()),
+        &hold.reason,
+        operation,
+    ) {
+        return Err(refusal);
+    }
     let mut held = hold::held_instances(&seen, &hold.reason);
     if let Some(only) = &hold.only {
         held.retain(|alias| only.contains(alias));

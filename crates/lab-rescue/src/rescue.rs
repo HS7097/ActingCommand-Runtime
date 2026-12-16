@@ -2573,6 +2573,23 @@ fn pause_own(
     };
     let mut from_hold = false;
     if let Some(pause) = &instance.pause {
+        // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"):
+        // another party's pause with a deadline ends by itself and is not taken as the instance's
+        // pause: the step ends `scheduling_pause_held_until_deadline` with nothing paused, and the
+        // pause by hand it names (a person's pause) takes that pause's place.
+        if let Some(deadline) = pause
+            .expires_at_unix_ms
+            .filter(|_| held_by != Some(&pause.reason))
+        {
+            let result = PauseAddedResult::unset(alias, Some(&pause.reason));
+            return failed(
+                Some(actingcommand_lab_ops::scheduling::held_until_deadline(
+                    &pause.reason,
+                    deadline,
+                )),
+                result.value(),
+            );
+        }
         // Workflow #479 INST-H: the hold's own pause of an instance registered before is handed
         // over; any other pause is left as it is.
         let hold_owned = adding.registered && held_by == Some(&pause.reason);

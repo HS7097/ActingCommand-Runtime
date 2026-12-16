@@ -243,8 +243,9 @@ impl HostShared {
     /// A failed instance pause stage: the persisted pauses without the instance, then the gate
     /// lifted; both are attempted and the first failure is returned. PAUSE-EXPIRY: only while the
     /// pause the failed request set is still held at its `revision`, read under the persist gate
-    /// (`true`); one a pause without a deadline displaced or its deadline lifted meanwhile is no
-    /// longer that request's, and nothing is lifted or recorded (`false`).
+    /// (`true`); one a person's pause displaced or its deadline lifted meanwhile is no longer that
+    /// request's, and nothing is lifted or recorded (`false`). Fix round 1 (the review's F1): the
+    /// note of how that pause ended is dropped then, its request answering its own failure.
     pub(super) fn lift_failed_instance_pause(
         &self,
         instance_alias: &str,
@@ -254,14 +255,17 @@ impl HostShared {
             &self.scheduling_pause_persist_gate,
             HostLocation::PersistFailedInstancePause,
         )?;
-        let mut prospective = lock(
-            &self.scheduling_pause,
-            HostLocation::LiftFailedInstancePause,
-        )?
-        .clone();
-        if !prospective.holds_instance_at(instance_alias, revision) {
-            return Ok(false);
-        }
+        let mut prospective = {
+            let mut table = lock(
+                &self.scheduling_pause,
+                HostLocation::LiftFailedInstancePause,
+            )?;
+            if !table.holds_instance_at(instance_alias, revision) {
+                table.take_end(instance_alias, revision);
+                return Ok(false);
+            }
+            table.clone()
+        };
         prospective.lift_instance(instance_alias)?;
         let recorded = self.record_scheduling_pauses(&prospective);
         lock(

@@ -442,6 +442,33 @@ impl ReleaseEvidence<'_> {
     }
 }
 
+/// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"; the
+/// coordinator's ruling: no tool borrows a pause that ends by itself): the refusal of a hold of
+/// `operation` with the reason `own` when `seen` shows one of `aliases`, the instances it would
+/// pause or borrow, paused by another party with a deadline: `runtime_stop_failed` for the first
+/// such instance (`alias`), caused by `scheduling_pause_held_until_deadline` with that pause's
+/// reason and deadline, before anything is paused; `None` when none is. A pause without a deadline
+/// is met as before.
+pub(crate) fn held_until_deadline<'a>(
+    seen: &RuntimeSeen,
+    aliases: impl IntoIterator<Item = &'a str>,
+    own: &SchedulingPauseReason,
+    operation: InstallLocation,
+) -> Option<Outcome> {
+    aliases.into_iter().find_map(|alias| {
+        let pause = seen.instance(alias)?.pause.as_ref()?;
+        let deadline = pause.expires_at_unix_ms.filter(|_| &pause.reason != own)?;
+        Some(
+            super::refusal(operation, InstallRefusal::RuntimeStopFailed)
+                .alias(alias.to_owned())
+                .joined(
+                    CauseRelation::CausedBy,
+                    actingcommand_lab_ops::scheduling::held_until_deadline(&pause.reason, deadline),
+                ),
+        )
+    })
+}
+
 /// `runtime_stop_failed` of `operation`, the step's own failure as its cause.
 pub(crate) fn stop_failed(operation: InstallLocation, cause: Outcome) -> Outcome {
     super::refusal(operation, InstallRefusal::RuntimeStopFailed)
@@ -547,6 +574,17 @@ fn pause_all(
     else {
         return Ok(None);
     };
+    // PAUSE-EXPIRY fix round 1: an instance of the intent another party paused with a deadline
+    // since S0 is not paused (the Runtime would deny it `scheduling_pause_held_until_deadline`)
+    // and not borrowed: the step ends with that code before any pause is sent.
+    if let Some(refusal) = held_until_deadline(
+        &seen,
+        intent.instances.iter().map(String::as_str),
+        &intent.reason,
+        operation,
+    ) {
+        return Err(refusal);
+    }
     let pending = intent
         .instances
         .iter()

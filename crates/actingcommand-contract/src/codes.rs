@@ -608,6 +608,14 @@ crate::outcome_codes! {
         // `state`). A run adds `pack_operation_id`, the step.
         ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
         ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
+        // PAUSE-EXPIRY fix round 1 (`runtime-client` 28; contracts/scheduling-pause.md,
+        // "Persistence and expiry"): a tool's pause of an instance whose pause has a deadline was
+        // not made, since only a person's pause takes such a pause's place and no tool borrows one
+        // that ends by itself. The runtime host denies the pause with it (keys `pause_reason` and
+        // `due_at_unix_ms`, the holding pause's, on a connection not bound to the console), and the
+        // Lab's recording and the rescue module's holds end their step with it when the status
+        // shows such a pause where they would hold or borrow one.
+        SchedulingPauseHeldUntilDeadline => "scheduling_pause_held_until_deadline": error / none,
     }
 }
 

@@ -6,10 +6,16 @@
 //!
 //! The fixture: instances A and B are one device group of several (`device.one`), C and D are each
 //! alone on a device and capture through the Nemu IPC, so both are outside the multi-Nemu gate (a
-//! hand-back closes their session); a manual Runtime clock that moves only when a test moves it;
-//! stuck recovery off; the fake's opens report a passed native open, so a preparation's self-check
-//! passes; the resident monitor loop held; a failed lift rests a minute of the clock. The lease
-//! sweep runs on its own beside the ticks a test runs (`pause_expiry_tick_for_test`).
+//! hand-back closes their session); every instance on a bound device endpoint of its own, as a
+//! configured instance is (fix round 1: so a preparation writes its `device.self_check` records,
+//! which an instance without one never gets); a manual Runtime clock that moves only when a test
+//! moves it (and a preparation's kernel waits); stuck recovery off; the fake's opens report a passed
+//! native open, so a preparation's self-check passes; the resident monitor loop held; a failed lift
+//! rests an hour of the clock (fix round 1: far past whatever a preparation's kernel waits move
+//! it). A person's lease held while a test moves the clock is renewed as its holder renews it, in
+//! steps shorter than the test configuration's lease time to live (fix round 1: unrenewed, it
+//! lapsed). The lease sweep runs on its own beside the ticks a test runs
+//! (`pause_expiry_tick_for_test`).
 //!
 //! - T1: C outside the gate: held released with a deadline (the status carries it on a connection
 //!   that is not the console's, and not on the console's), nothing one millisecond before it; at it
@@ -25,15 +31,27 @@
 //! - T6: a blackout that covers the instances holds the lift until its first tick after it.
 //! - T7: one injected failure of a lift stops neither the sweep nor the Runtime: the other hold is
 //!   lifted, the failed one is held until its rest has passed and then lifted by the sweep.
-//! - T8: refusals: a deadline on the global scope, on a person's pause, out of its bounds, on an
-//!   instance held already (with or without a deadline); both bounds are taken.
-//! - T9: a person's pause without a deadline displaces C's released hold: the new reason, mode and
-//!   revision, no deadline, `scheduling_pause_displaced` its cause and record, nothing lifted at the
-//!   old deadline.
-//! - T10, T11: a pause without a deadline displaces C's hold still handing its device back, a
-//!   person's (`stand`) and a tool's (`quiet_or_lift`): the hold's request answers Completed with
-//!   `scheduling_pause_displaced` (`pause_stage` paused), the new pause runs its own stages to
-//!   `released` once the device is free, and nothing lifts it at the old deadline.
+//! - T8: refusals: a deadline on the global scope, on a person's pause, out of its bounds (fix
+//!   round 1: the deadline given and both bounds in its values), on an instance a person's pause
+//!   holds; both bounds are taken.
+//! - T9 (fix round 1): a person's pause displaces C's released hold while a person's lease uses C:
+//!   it runs its own stages and waits for the lease (`paused`, not `released` at once), one
+//!   `scheduling_pause_displaced` record, then answers Completed with no cause; the new reason,
+//!   mode and revision, no deadline, nothing lifted at the old deadline.
+//! - T10: a person's pause displaces C's hold still handing its device back: the hold's request
+//!   answers Completed with `scheduling_pause_displaced` (`pause_stage` paused), the person's pause
+//!   runs its own stages to `released` once the device is free and answers with no cause, and
+//!   nothing lifts it at the old deadline.
+//! - T11 (fix round 1): a tool's pause, with a deadline or without one, of C held with a deadline:
+//!   Denied `scheduling_pause_held_until_deadline`, the hold's reason and deadline its values on a
+//!   connection not bound to the console and none on the console's; the hold unchanged.
+//! - T12 (fix round 1, the review's F1): C's first hold waits in its hand-back; its deadline lifts
+//!   it, a second hold takes C and a person's pause displaces that one; then the first hold's
+//!   request goes on: it answers `scheduling_pause_expired`, the second `scheduling_pause_displaced`,
+//!   the person's pause no cause; the Runtime keeps running and D is held as usual.
+//! - T13 (fix round 1, the review's F4): a person's pause displaces C's hold while that hold's
+//!   hand-back closes C's session; a person's resume of it then takes the reconnect path (its claim
+//!   waits behind the close) and reconnects C.
 
 use super::gate_386_sr4a3::{once, silence_manifest};
 use super::gate_511_hostdesk1::{bound, status_of};
@@ -57,11 +75,19 @@ const D: &str = "fixture-instance-d";
 const GROUP: &str = "device.one";
 const MINUTE_MS: u64 = 60_000;
 const DAY_MS: u64 = 86_400_000;
-/// A failed lift's rest in these tests (`SCHEDULING_PAUSE_RETRY_INTERVAL`'s test seam), longer
-/// than any kernel wait of a preparation moves the clock.
-const REST_MS: u64 = 60_000;
+/// A failed lift's rest in these tests (`SCHEDULING_PAUSE_RETRY_INTERVAL`'s test seam). Fix round
+/// 1: an hour, so that whatever a preparation's kernel waits move the clock while T7's ticks within
+/// the rest run, the rest has not passed (a minute could pass).
+const REST_MS: u64 = 3_600_000;
 /// The reason of every hold with a deadline here.
 const HOLD: &str = "agent.hold";
+/// Fix round 1: the reason of T12's second hold.
+const SECOND: &str = "agent.second";
+/// Fix round 1: how far the clock moves at most between two renewals of a person's lease, below the
+/// 5 s lease time to live of the test configuration (`support::startup::config`).
+const LEASE_STEP_MS: u64 = 2_000;
+/// Fix round 1: the longest a hook holds a thread, and a test waits for a hook to be reached.
+const HOOK_WAIT: Duration = Duration::from_secs(60);
 
 // ---- The fixture.
 
@@ -162,8 +188,13 @@ impl Expiring {
             .iter()
             .map(|(alias, state)| ((*alias).to_owned(), ids[alias], Arc::clone(state)))
             .collect::<Vec<_>>();
-        let host = RuntimeHost::start(config, Arc::new(FakeProvider::from_entries(entries)))
-            .expect("start the host");
+        // Fix round 1: each on a bound device endpoint, as a configured instance is, so its
+        // preparations write `device.self_check` and its availability follows them.
+        let host = RuntimeHost::start(
+            config,
+            Arc::new(FakeProvider::from_entries(entries).with_device_endpoints()),
+        )
+        .expect("start the host");
         host.hold_monitor_loop_for_test()
             .expect("hold the resident monitor loop");
         host
@@ -336,6 +367,35 @@ impl Expiring {
         );
     }
 
+    /// Fix round 1: the renewal of `lease` on its own connection, as its holder renews it; the
+    /// renewed token takes the old one's place.
+    fn renew(&self, lease: &mut PersonLease) {
+        let renewed = self
+            .host
+            .process_request_for_test(
+                &self.request(RuntimeOperation::RenewLease {
+                    token: lease.token.clone(),
+                }),
+                lease.connection,
+            )
+            .expect("the renewal's receipt");
+        let Some(RuntimeResult::LeaseRenewed { token }) = renewed.result() else {
+            panic!("a renewed lease: {renewed:?}");
+        };
+        lease.token = token.clone();
+    }
+
+    /// Fix round 1 (the CI run of 3017098f, T2: a person's lease held while the clock moved a
+    /// minute lapsed, its release refused `lease_expired`): the clock moved on to `at_unix_ms` while
+    /// a person holds `lease`, as in production its holder keeps it: in steps of at most
+    /// [`LEASE_STEP_MS`], below the lease's time to live, the lease renewed after each.
+    fn advance_holding(&self, lease: &mut PersonLease, at_unix_ms: u64) {
+        while self.now() < at_unix_ms {
+            self.advance_to(at_unix_ms.min(self.now() + LEASE_STEP_MS));
+            self.renew(lease);
+        }
+    }
+
     fn claims(&self, alias: &str) -> (Option<ClaimKind>, Vec<ClaimKind>) {
         self.host
             .instance_claims_for_test(alias)
@@ -441,18 +501,18 @@ impl Expiring {
                 .all(|(request, passed)| *passed && request.is_some()),
             "the reconnect passed on its claim's request: {reconnects:?}"
         );
-        assert!(
+        // Fix round 1: written by the reconnect's opens, for an instance on a device endpoint.
+        wait_until(&format!("a passed self-check of {alias}"), || {
             self.self_checks_after(alias, *at)
-                .contains(&DeviceSelfCheckStatus::Passed),
-            "a passed self-check of {alias}"
-        );
-        assert_eq!(
+                .contains(&DeviceSelfCheckStatus::Passed)
+        });
+        // The availability that self-check gates follows it.
+        wait_until(&format!("{alias} back with the scheduler"), || {
             self.host
                 .routine_gate_for_test(alias)
-                .expect("the routine gate"),
-            ClaimGate::Open,
-            "{alias} is back with the scheduler"
-        );
+                .expect("the routine gate")
+                == ClaimGate::Open
+        });
     }
 
     fn assert_runs(&self) {
@@ -517,6 +577,27 @@ fn assert_quiet(receipt: &RuntimeReceipt) {
 fn assert_denied(receipt: &RuntimeReceipt, code: &str) {
     assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
     assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
+}
+
+/// Fix round 1 (the review's F7): the refusal of a deadline out of its bounds says the deadline
+/// given (`due_at_unix_ms`) and the earliest and latest deadline taken at `now_unix_ms`, the
+/// Runtime's clock when the request was taken.
+#[track_caller]
+fn assert_window(receipt: &RuntimeReceipt, given: u64, now_unix_ms: u64) {
+    let outcome = receipt.outcome();
+    assert_eq!(
+        (
+            outcome.value("due_at_unix_ms"),
+            outcome.value("window_start_unix_ms"),
+            outcome.value("window_end_unix_ms"),
+        ),
+        (
+            Some(&json!(given)),
+            Some(&json!(now_unix_ms + MINUTE_MS)),
+            Some(&json!(now_unix_ms + DAY_MS)),
+        ),
+        "{receipt:?}"
+    );
 }
 
 /// The one cause of `receipt`'s success code, `code`.
@@ -606,8 +687,9 @@ fn pause_expiry_t2_a_device_group_member_is_lifted_and_reconnected_once_its_devi
     let held = Expiring::start();
     let deadline = held.now() + MINUTE_MS;
     assert_quiet(&held.hold(B, deadline));
-    let lease = held.person_lease(A);
-    held.advance_to(deadline);
+    let mut lease = held.person_lease(A);
+    // Fix round 1: the person keeps A's lease renewed while the clock moves on.
+    held.advance_holding(&mut lease, deadline);
     held.tick();
     held.tick();
     assert!(
@@ -833,11 +915,19 @@ fn pause_expiry_t8_a_deadline_is_refused_where_it_is_not_taken() {
         })),
         "invalid_scheduling_pause_expiry_mode",
     );
-    // One millisecond inside either bound, each read off the clock just before its request.
-    let below = held.now() + MINUTE_MS - 1;
-    assert_denied(&held.hold(C, below), "invalid_scheduling_pause_expiry");
-    let above = held.now() + DAY_MS + 1;
-    assert_denied(&held.hold(C, above), "invalid_scheduling_pause_expiry");
+    // One millisecond inside either bound, each read off the clock just before its request. Fix
+    // round 1: the refusal's values say the deadline given and both bounds, so the side it passed
+    // shows.
+    let now = held.now();
+    let below = now + MINUTE_MS - 1;
+    let refused = held.hold(C, below);
+    assert_denied(&refused, "invalid_scheduling_pause_expiry");
+    assert_window(&refused, below, now);
+    let now = held.now();
+    let above = now + DAY_MS + 1;
+    let refused = held.hold(C, above);
+    assert_denied(&refused, "invalid_scheduling_pause_expiry");
+    assert_window(&refused, above, now);
     let (global, instances) = held.host.scheduling_pauses_for_test().expect("pauses");
     assert!(
         global.is_none() && instances.is_empty(),
@@ -848,11 +938,8 @@ fn pause_expiry_t8_a_deadline_is_refused_where_it_is_not_taken() {
     assert_quiet(&held.hold(C, earliest));
     let latest = held.now() + DAY_MS;
     assert_quiet(&held.hold(D, latest));
-    // A held instance meets a hold with a deadline as before, whatever holds it.
-    assert_denied(
-        &held.hold(C, held.now() + 2 * MINUTE_MS),
-        "scheduling_already_paused",
-    );
+    // An instance a pause without a deadline holds meets a hold with a deadline as before (fix
+    // round 1: one a hold with a deadline holds is T11's).
     assert_quiet(&held.send(pause(A, "person.stop", SchedulingPauseMode::Stand, None)));
     assert_denied(
         &held.hold(A, held.now() + 2 * MINUTE_MS),
@@ -866,15 +953,34 @@ fn pause_expiry_t8_a_deadline_is_refused_where_it_is_not_taken() {
 }
 
 #[test]
-fn pause_expiry_t9_a_pause_without_a_deadline_displaces_a_released_hold() {
+fn pause_expiry_t9_a_persons_pause_displaces_a_released_hold_and_runs_its_own_stages() {
     let held = Expiring::start();
     let deadline = held.now() + MINUTE_MS;
     assert_quiet(&held.hold(C, deadline));
     let (revision, ..) = held.pause_of(C).expect("C is held");
+    // A person's lease of C, which the hold lets pass (an operator's), uses the device.
+    let lease = held.person_lease(C);
     let before = held.head();
-    let displacing = held.send(pause(C, "person.stop", SchedulingPauseMode::Stand, None));
-    let cause = one_cause(&displacing, HostCode::SchedulingPauseDisplaced);
-    assert_expired(&cause, deadline, "released");
+    let displacing = held.send_aside(pause(C, "person.stop", SchedulingPauseMode::Stand, None));
+    // Fix round 1 (the review's F3): the person's pause runs its own stages and waits for the
+    // lease; it is not `released` at once because the hold it displaced was.
+    wait_until("the person's pause waits for the lease", || {
+        held.pause_of(C)
+            == Some((
+                revision + 1,
+                InstancePauseStage::Paused,
+                "person.stop".to_owned(),
+            ))
+    });
+    let records = held.moments_after(C, HostCode::SchedulingPauseDisplaced, before);
+    let [(_, record)] = records.as_slice() else {
+        panic!("one record of the displacement: {records:?}");
+    };
+    assert_expired(record, deadline, "released");
+    held.end_person_lease(lease);
+    let displacing = displacing.join().expect("the person's pause's thread");
+    // Fix round 1 (the review's F2): its answer is a person's pause's on a free instance.
+    assert_quiet(&displacing);
     let Some(RuntimeResult::SchedulingPaused {
         revision: answered,
         drained,
@@ -904,11 +1010,6 @@ fn pause_expiry_t9_a_pause_without_a_deadline_displaces_a_released_hold() {
         (status.pause_mode, status.expires_at_unix_ms),
         (Some(SchedulingPauseMode::Stand), None)
     );
-    let records = held.moments_after(C, HostCode::SchedulingPauseDisplaced, before);
-    let [(_, record)] = records.as_slice() else {
-        panic!("one record of the displacement: {records:?}");
-    };
-    assert_expired(record, deadline, "released");
     held.advance_to(deadline + MINUTE_MS);
     held.tick();
     assert_eq!(
@@ -923,9 +1024,11 @@ fn pause_expiry_t9_a_pause_without_a_deadline_displaces_a_released_hold() {
     held.close();
 }
 
-/// T10, T11: a pause of `mode` without a deadline displaces C's hold while it still hands its
-/// device back (a person's lease of C holds the device).
-fn displace_a_hold_handing_back(mode: SchedulingPauseMode) {
+/// T10: a person's pause displaces C's hold while it still hands its device back (a person's lease
+/// of C holds the device). Fix round 1: only a person's pause displaces one (T11 is a tool's).
+#[test]
+fn pause_expiry_t10_a_persons_pause_displaces_a_hold_still_handing_its_device_back() {
+    let mode = SchedulingPauseMode::Stand;
     let held = Expiring::start();
     let lease = held.person_lease(C);
     let deadline = held.now() + 2 * MINUTE_MS;
@@ -951,8 +1054,8 @@ fn displace_a_hold_handing_back(mode: SchedulingPauseMode) {
     });
     held.end_person_lease(lease);
     let answered = displacing.join().expect("the displacing pause's thread");
-    let cause = one_cause(&answered, HostCode::SchedulingPauseDisplaced);
-    assert_expired(&cause, deadline, "paused");
+    // Fix round 1 (the review's F2): no cause of the displacement on the person's answer.
+    assert_quiet(&answered);
     assert_eq!(
         held.pause_of(C),
         Some((
@@ -980,13 +1083,241 @@ fn displace_a_hold_handing_back(mode: SchedulingPauseMode) {
     held.close();
 }
 
-#[test]
-fn pause_expiry_t10_a_persons_pause_displaces_a_hold_still_handing_its_device_back() {
-    displace_a_hold_handing_back(SchedulingPauseMode::Stand);
+/// T11's refusal: Denied `scheduling_pause_held_until_deadline`, with the holding pause's reason
+/// and deadline as its values (`Some`), or with neither of them (`None`).
+#[track_caller]
+fn assert_held_until(receipt: &RuntimeReceipt, values: Option<u64>) {
+    assert_denied(receipt, "scheduling_pause_held_until_deadline");
+    let outcome = receipt.outcome();
+    let answered = (
+        outcome.value("pause_reason"),
+        outcome.value("due_at_unix_ms"),
+    );
+    match values {
+        Some(deadline) => assert_eq!(
+            answered,
+            (Some(&json!(HOLD)), Some(&json!(deadline))),
+            "{receipt:?}"
+        ),
+        None => assert_eq!(answered, (None, None), "{receipt:?}"),
+    }
 }
 
 #[test]
-fn pause_expiry_t11_a_tools_hold_without_a_deadline_displaces_a_hold_still_handing_its_device_back()
+fn pause_expiry_t11_a_tools_pause_of_a_held_instance_is_refused_and_changes_nothing() {
+    let held = Expiring::start();
+    let deadline = held.now() + MINUTE_MS;
+    assert_quiet(&held.hold(C, deadline));
+    let shown = held.pause_of(C).expect("C is held");
+    // A tool's pause without a deadline, and one with a deadline, on connections not bound to the
+    // console: refused with the holding pause's reason and deadline.
+    assert_held_until(
+        &held.send(pause(
+            C,
+            "tool.hold",
+            SchedulingPauseMode::QuietOrLift,
+            None,
+        )),
+        Some(deadline),
+    );
+    assert_held_until(&held.hold(C, held.now() + 2 * MINUTE_MS), Some(deadline));
+    // The console's connection is refused the same way, and answered no deadline.
+    let mut ui = bound(&held.host, RuntimeChannel::Ui);
+    let request = ui.request(pause(
+        C,
+        "tool.hold",
+        SchedulingPauseMode::QuietOrLift,
+        None,
+    ));
+    let refused = ui.send(&request);
+    assert_held_until(&refused, None);
+    drop(ui);
+    // Nothing changed: the same pause, revision and deadline.
+    assert_eq!(held.pause_of(C), Some(shown));
+    assert_eq!(
+        held.status_pause(C)
+            .and_then(|pause| pause.expires_at_unix_ms),
+        Some(deadline)
+    );
+    held.close();
+}
+
+#[test]
+fn pause_expiry_t12_a_hold_whose_pause_two_other_ends_followed_ends_its_request_and_stops_nothing()
 {
-    displace_a_hold_handing_back(SchedulingPauseMode::QuietOrLift);
+    let held = Expiring::start();
+    // A person's lease of C keeps the first hold's hand-back waiting; the hook holds that hold's
+    // request there, after its check, until the test lets it go on.
+    let mut lease = held.person_lease(C);
+    let (met_tx, met_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    held.host
+        .run_when_pause_release_meets_a_lease_for_test(Box::new(move || {
+            let _ = met_tx.send(());
+            let _ = go_rx.recv_timeout(HOOK_WAIT);
+        }))
+        .expect("the hand-back's hook");
+    let first_deadline = held.now() + MINUTE_MS;
+    let first = held.send_aside(pause(
+        C,
+        HOLD,
+        SchedulingPauseMode::QuietOrLift,
+        Some(first_deadline),
+    ));
+    met_rx
+        .recv_timeout(HOOK_WAIT)
+        .expect("the first hold's hand-back meets the lease");
+    let (first_revision, stage, _) = held.pause_of(C).expect("C is held");
+    assert_eq!(stage, InstancePauseStage::Paused);
+    // 1. The first hold's deadline lifts it midway.
+    held.advance_holding(&mut lease, first_deadline);
+    wait_until("the first hold is lifted at its deadline", || {
+        held.pause_of(C).is_none()
+    });
+    // 2. A second hold takes C.
+    let second_deadline = held.now() + MINUTE_MS;
+    let second = held.send_aside(pause(
+        C,
+        SECOND,
+        SchedulingPauseMode::QuietOrLift,
+        Some(second_deadline),
+    ));
+    wait_until("the second hold holds C", || {
+        held.pause_of(C)
+            .is_some_and(|(_, _, reason)| reason == SECOND)
+    });
+    let (second_revision, ..) = held.pause_of(C).expect("C is held again");
+    assert_eq!(second_revision, first_revision + 2);
+    // 3. A person's pause displaces the second hold.
+    let person = held.send_aside(pause(C, "person.stop", SchedulingPauseMode::Stand, None));
+    wait_until("the person's pause holds C", || {
+        held.pause_of(C).is_some_and(|(revision, _, reason)| {
+            revision == second_revision + 1 && reason == "person.stop"
+        })
+    });
+    // 4. The first hold's request goes on, finds its pause gone, and answers how it ended.
+    go_tx.send(()).expect("the first hold goes on");
+    let first = first.join().expect("the first hold's thread");
+    let cause = one_cause(&first, HostCode::SchedulingPauseExpired);
+    assert_expired(&cause, first_deadline, "paused");
+    held.assert_runs();
+    let second = second.join().expect("the second hold's thread");
+    let cause = one_cause(&second, HostCode::SchedulingPauseDisplaced);
+    assert_eq!(
+        (cause.value("pause_reason"), cause.value("due_at_unix_ms")),
+        (Some(&json!(SECOND)), Some(&json!(second_deadline))),
+        "{second:?}"
+    );
+    held.end_person_lease(lease);
+    assert_quiet(&person.join().expect("the person's pause's thread"));
+    assert_eq!(
+        held.pause_of(C),
+        Some((
+            second_revision + 1,
+            InstancePauseStage::Released,
+            "person.stop".to_owned()
+        ))
+    );
+    // Another instance is held as usual.
+    assert_quiet(&held.hold(D, held.now() + MINUTE_MS));
+    held.close();
+}
+
+#[test]
+fn pause_expiry_t13_a_close_the_displaced_hold_began_makes_a_persons_resume_reconnect() {
+    let held = Expiring::start();
+    // As `gate_480_pg2c`'s Nemu host: an observation leaves C's session open, which the hold's
+    // hand-back closes (C is outside the multi-Nemu gate).
+    let state = &held.states[C];
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state
+        .transition_capture_after_input
+        .store(true, Ordering::Release);
+    let observed = held.send(RuntimeOperation::ObserveReadonly {
+        instance_alias: C.to_owned(),
+    });
+    assert_eq!(
+        observed.state(),
+        RuntimeReceiptState::Completed,
+        "{observed:?}"
+    );
+    assert!(
+        held.host
+            .holds_device_session_for_test(C)
+            .expect("C's session"),
+        "the observation left C's session open"
+    );
+    let (closing_tx, closing_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    held.host
+        .run_before_next_resource_close_for_test(Box::new(move || {
+            let _ = closing_tx.send(());
+            let _ = go_rx.recv_timeout(HOOK_WAIT);
+        }))
+        .expect("the close's hook");
+    let deadline = held.now() + MINUTE_MS;
+    let hold = held.send_aside(pause(
+        C,
+        HOLD,
+        SchedulingPauseMode::QuietOrLift,
+        Some(deadline),
+    ));
+    closing_rx
+        .recv_timeout(HOOK_WAIT)
+        .expect("the hold's hand-back closes C's session");
+    let (revision, stage, _) = held.pause_of(C).expect("C is held");
+    assert_eq!(stage, InstancePauseStage::Paused);
+    // A person's pause displaces the hold while its close runs.
+    let person = held.send_aside(pause(C, "person.stop", SchedulingPauseMode::Stand, None));
+    wait_until("the person's pause holds C", || {
+        held.pause_of(C).is_some_and(|(held_revision, _, reason)| {
+            held_revision == revision + 1 && reason == "person.stop"
+        })
+    });
+    // A person resumes C before that pause is `released`: the close the hold began is still
+    // marked, so the resume takes the reconnect path, its claim waiting behind the close.
+    let resume = held.send_aside(RuntimeOperation::ResumeScheduling {
+        scope: instance_scope(C),
+        expected: None,
+        person_dealt_with: false,
+    });
+    wait_until(
+        "the resume's reconnect claim waits behind the close",
+        || held.claims(C).1.contains(&ClaimKind::ResumeReconnect),
+    );
+    go_tx.send(()).expect("the close goes on");
+    let resumed = resume.join().expect("the resume's thread");
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    assert!(
+        resumed.outcome().causes().is_empty(),
+        "no resume without a reconnect: {resumed:?}"
+    );
+    let Some(RuntimeResult::SchedulingResumed {
+        selfcheck: Some(selfcheck),
+        ..
+    }) = resumed.result()
+    else {
+        panic!("a resume that reconnected: {resumed:?}");
+    };
+    assert!(
+        selfcheck.capture.ok && selfcheck.touch.ok,
+        "its self-check passed: {resumed:?}"
+    );
+    let displaced = hold.join().expect("the hold's thread");
+    let cause = one_cause(&displaced, HostCode::SchedulingPauseDisplaced);
+    assert_expired(&cause, deadline, "paused");
+    let person = person.join().expect("the person's pause's thread");
+    assert_eq!(person.state(), RuntimeReceiptState::Completed, "{person:?}");
+    assert!(held.pause_of(C).is_none(), "the resume lifted C's pause");
+    assert!(
+        held.host
+            .holds_device_session_for_test(C)
+            .expect("C's session"),
+        "the reconnect opened C's session again"
+    );
+    held.close();
 }

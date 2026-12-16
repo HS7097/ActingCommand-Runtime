@@ -1179,7 +1179,7 @@ hand. The [summary](README.md) says what each column means. 1264 codes.
 | `scheduling_already_paused` | error | none | 0.12.0 | active | pending | written | A pause request (PauseScheduling: actinglab pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is… |
 | `scheduling_not_paused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling not paused. |
 | `scheduling_pause_carry_on_spawn_failed` | error | none | 0.12.73 | active | pending | written | The thread that carries the rest of a standing instance pause's stages on after its request answered (#480 PG-2c, contracts/scheduling-pause.md "Two modes")… |
-| `scheduling_pause_displaced` | info | none | 0.12.168 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: a pause request without a deadline (a person's or a tool's) took the place… |
+| `scheduling_pause_displaced` | info | none | 0.12.169 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: a person's pause (pause_mode stand, which carries no deadline) took the… |
 | `scheduling_pause_drain_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain count overflow. |
 | `scheduling_pause_drain_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain deadline overflow. |
 | `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) failed because runs of the instance were still in… |
@@ -1187,7 +1187,7 @@ hand. The [summary](README.md) says what each column means. 1264 codes.
 | `scheduling_pause_draining` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause draining. |
 | `scheduling_pause_dropped` | info | none | 0.12.0 | active | settled | written | The start dropped an instance's scheduling pause because the instance (alias) is not registered in the new configuration. |
 | `scheduling_pause_epoch_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause epoch encode failed. |
-| `scheduling_pause_expired` | info | none | 0.12.168 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason)… |
+| `scheduling_pause_expired` | info | none | 0.12.169 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason)… |
 | `scheduling_pause_fact_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact clock overflow. |
 | `scheduling_pause_fact_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
 | `scheduling_pause_kept_at_shutdown` | info | none | 0.12.72 | active | pending | written | A person's instance pause (PauseScheduling of one instance, pause_mode stand) had not reached stage released when the Runtime was asked to stop within its… |
@@ -1205,7 +1205,7 @@ hand. The [summary](README.md) says what each column means. 1264 codes.
 | `scheduling_pause_settled` | info | none | 0.12.74 | active | pending | written | A person's instance pause (pause_mode stand) whose request had answered scheduling_pause_standing reached stage released by itself, the host having carried its… |
 | `scheduling_pause_standing` | info | none | 0.12.73 | active | pending | written | A person's instance pause (PauseScheduling of one instance, pause_mode stand) answered at the end of its caller's time, its drain timeout and the checkpoint… |
 | `scheduling_pause_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause state invalid. |
-| `scheduling_pause_state_lost` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause state lost. |
+| `scheduling_pause_state_lost` | error | none | 0.12.0 | active | pending | written | The Runtime host reports scheduling pause state lost: an instance pause's stage move found the pause held at its request's revision in another stage than its… |
 | `scheduling_resume_reconnect_deferred` | info | none | 0.12.164 | active | pending | written | RESUME-DEFER (contracts/scheduling-pause.md, "Resume"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in… |
 | `scheduling_resume_without_backend` | info | none | 0.12.74 | active | pending | written | A resume of an instance whose device system has no backend in this build (an iOS handset, bound or not) lifted its pause and attempted no reconnect: there is… |
 | `scheduling_resume_without_reconnect` | info | none | 0.12.73 | active | pending | written | A person's resume of an instance pause (pause_mode stand) still in stage draining or paused, on an instance that is not fenced, lifted the gate and ran no… |

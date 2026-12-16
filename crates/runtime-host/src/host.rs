@@ -5059,7 +5059,8 @@ impl RuntimeHost {
     }
 
     /// #480 PG-2c fix round 2 (item 4), test builds: runs `hook` once, on the request's thread,
-    /// when a `stand` pause's request first finds its instance's admission guard taken.
+    /// when a `stand` pause's request first finds its instance's admission guard taken
+    /// (PAUSE-EXPIRY fix round 1: or a `quiet_or_lift` one's, whose wait watches its pause too).
     #[cfg(test)]
     pub(crate) fn run_when_pause_request_meets_a_taken_guard_for_test(
         &self,

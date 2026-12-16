@@ -10,7 +10,10 @@
 //!
 //! - `record start` ([`take`]; fix round 2: the header knows the hold before the Runtime is asked
 //!   to pause): a connection and one status read, with nothing to undo so far. An instance the
-//!   status shows paused is held by that pause and nothing is sent. Otherwise the session header is
+//!   status shows paused is held by that pause and nothing is sent; PAUSE-EXPIRY fix round 1: but
+//!   a pause with a deadline, which ends by itself, is not borrowed: the start fails
+//!   `scheduling_pause_held_until_deadline` with nothing written or sent
+//!   ([`held_until_deadline_error`]). Otherwise the session header is
 //!   written first, naming the recording's own hold `lab-record-<ms>`, and only then is the pause
 //!   of the `pause` row sent: a pause the Runtime refuses (denied) puts the header back as it was
 //!   (none when there was none) and fails the start; #480 PG-2a: so does a pause that failed in a
@@ -298,6 +301,34 @@ pub(crate) fn answered_unquiet_error(
     )
 }
 
+/// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"): the
+/// failure of a `record start` whose status read shows `instance` paused with a deadline
+/// (`deadline`, the pause's reason `reason`), which a recording never borrows: that pause ends by
+/// itself, in the middle of the recording. `scheduling_pause_held_until_deadline`, the code the
+/// Runtime denies a tool's pause of that instance with, its details that code's values
+/// (`pause_reason`, `due_at_unix_ms`) and the instance; nothing was written or paused.
+pub(crate) fn held_until_deadline_error(
+    instance: &str,
+    reason: &SchedulingPauseReason,
+    deadline: u64,
+) -> CliError {
+    let failure = scheduling::held_until_deadline(reason, deadline);
+    let mut details = failure.values().clone();
+    details.insert("instance".to_owned(), json!(instance));
+    CliError::new(
+        crate::ErrorKind::DeviceInstance,
+        failure.code().as_str(),
+        format!(
+            "the instance is paused by {} until {deadline} (unix ms), a pause that ends by itself, \
+             which a recording does not borrow; start the recording after it ends or is handed \
+             back",
+            reason.as_str()
+        ),
+        &[],
+    )
+    .with_details(Value::Object(details))
+}
+
 /// #480 PG-2a fix round 1: the member of the details of a start that failed once the pause was
 /// sent and keeps its session header ([`pause_unsettled`]): what the start knows of the instance's
 /// pause, one word of two.
@@ -446,7 +477,7 @@ pub(super) fn take(
         }),
         None => Value::Null,
     };
-    let shown = scheduling::instance_pause_reason(&client, &instance).map_err(|error| {
+    let shown = scheduling::instance_pause_shown(&client, &instance).map_err(|error| {
         started_nothing(
             &instance,
             &reason,
@@ -454,8 +485,17 @@ pub(super) fn take(
         )
     })?;
     if let Some(shown) = shown {
+        // PAUSE-EXPIRY fix round 1: a pause with a deadline ends by itself, in the middle of the
+        // recording: it is not borrowed, and the start ends with nothing written or held.
+        if let Some(deadline) = shown.expires_at_unix_ms {
+            return Err(started_nothing(
+                &instance,
+                &reason,
+                held_until_deadline_error(&instance, &shown.pause_reason, deadline),
+            ));
+        }
         record.hold = RecordingHold::at_start(
-            &RecordingHoldFound::Shown(shown.as_str().to_owned()),
+            &RecordingHoldFound::Shown(shown.pause_reason.as_str().to_owned()),
             replaced,
         );
         write_header(path, record)?;

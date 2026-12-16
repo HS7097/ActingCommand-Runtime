@@ -19469,8 +19469,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A pause request (PauseScheduling: actinglab pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is already paused: the global pause while it holds, or an instance whose own pause holds, in any stage; the global pause does not count as an instance's own (contracts/scheduling-pause.md \"Revisions and refusals\"). The host denies it before anything is recorded (operation pause_scheduling, receipt Denied, runtime_code invalid_request): the standing pause, its revision, reason, mode and stage stay as they are, and no second pause is made. Not fatal.",
-      "common_causes": "A second pause of a scope that a person, an agent or a tool's hold already paused; a pause restored at a start (a pause has no expiry and survives a restart) or held at a first start (pause_reason instance.added); the same caller asking again after its own wait for the first pause's receipt ended while that pause stood and went on.",
+      "description": "A pause request (PauseScheduling: actinglab pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is already paused: the global pause while it holds, or an instance whose own pause holds, in any stage; the global pause does not count as an instance's own (contracts/scheduling-pause.md \"Revisions and refusals\"). The host denies it before anything is recorded (operation pause_scheduling, receipt Denied, runtime_code invalid_request): the standing pause, its revision, reason, mode and stage stay as they are, and no second pause is made. Not fatal. PAUSE-EXPIRY: an instance whose pause has a deadline (a tool's hold) answers otherwise: a person's pause takes its place (scheduling_pause_displaced) and a tool's pause is denied scheduling_pause_held_until_deadline.",
+      "common_causes": "A second pause of a scope that a person, an agent or a tool's hold already paused; a pause restored at a start (a pause without a deadline has no expiry and survives a restart) or held at a first start (pause_reason instance.added); the same caller asking again after its own wait for the first pause's receipt ended while that pause stood and went on.",
       "handling": "Nothing to repair: the scope is paused. actinglab status (ac_status) shows the standing pause: its pause_reason and since_unix_ms and, for an instance, its stage and pause_mode. Work that only needs the scope quiet can run under that pause, as a recording does; to replace the pause with another, resume the scope (actinglab resume, ac_resume) and pause it again."
     },
     "scheduling_not_paused": {
@@ -19841,6 +19841,7 @@
       "layer": "host",
       "uncertain": false,
       "values": {
+        "pause_stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -19850,9 +19851,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause state lost.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime host reports scheduling pause state lost: an instance pause's stage move found the pause held at its request's revision in another stage than its own move left it in, which stops the Runtime. PAUSE-EXPIRY fix round 1 (contracts/scheduling-pause.md, \"Persistence and expiry\"): also a tool's hold (quiet_or_lift) whose stages found their pause no longer held at its revision with no note of how it ended (pause_stage the stage they had reached): the pause was ended by another path; that request alone fails (receipt Failed), lifts nothing and writes nothing, and the Runtime goes on. No path of today ends a hold so: a person's displacement and a lift at a deadline each note the end their request answers.",
+      "common_causes": "A defect of the Runtime's pause table.",
+      "handling": "Read the status: the application's pause, if any, is another party's. Report the record with its request."
     },
     "startup_package_adb_not_ready": {
       "category": "error",
@@ -26136,7 +26137,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
+      "since": "0.12.169",
       "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason) by itself, because the Runtime's clock reached the deadline its request gave it (due_at_unix_ms), in the stage it had reached (pause_stage); the operation: the lease sweep's lift at the deadline. A pause in stage released was lifted on a claim of the Runtime's own and the application reconnected as a resume reconnects it (the reconnect's own records follow); one still draining or handing its device back was lifted without a reconnect, and its request answered this as its cause. One device_state_observed record under the pause request's links (else the application's fresh system links). Also the daemon line, with alias, of a start that did not restore a persisted pause whose deadline had come, and that start's record of it. Nothing failed.",
       "common_causes": "A tool or an agent held the application with a deadline and did not hand it back before it: it ended, hung, lost its connection, or took longer than it said.",
       "handling": "None for the application: it is back with the scheduler. A tool that still needs the application holds it again; the pause request's links name the hold this record ends."
@@ -26154,10 +26155,10 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
-      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a pause request without a deadline (a person's or a tool's) took the place of the tool's hold of the application that had one (pause_reason that hold's reason, due_at_unix_ms its deadline, pause_stage the stage it had reached): the new pause holds the application with its own reason and mode, no deadline and the next revision, and nothing lifts it by itself; the operation: that pause request. The cause of the displacing request's success code (linked to its stages' own cause when they gave one, which stays first), one device_state_observed record under the displaced hold's links, and the cause the displaced hold's request answers when its stages still ran. Nothing failed.",
-      "common_causes": "A person paused an application an agent or a tool held with a deadline, or a tool held it again without one.",
-      "handling": "None. The application stays paused until a resume; the tool whose hold was displaced reads the status and finds another party's pause."
+      "since": "0.12.169",
+      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a person's pause (pause_mode stand, which carries no deadline) took the place of the tool's hold of the application that had a deadline (pause_reason that hold's reason, due_at_unix_ms its deadline, pause_stage the stage it had reached): the new pause holds the application with its own reason, no deadline and the next revision, runs its own stages from draining as a person's pause does, and nothing lifts it by itself; the operation: that pause request. One device_state_observed record under the displaced hold's links, and the cause the displaced hold's request answers when its stages still ran (Completed, nothing lifted by it). Fix round 1: never the displacing request's cause, which answers as a person's pause on a free instance answers, on every connection; a tool's pause never displaces (scheduling_pause_held_until_deadline). Nothing failed.",
+      "common_causes": "A person paused an application an agent or a tool held with a deadline.",
+      "handling": "None. The application stays paused until a resume; the tool whose hold was displaced reads the status and finds another party's pause. A tool that lifts its own hold later names the pause it was answered (expected: its revision and owner epoch) or checks the reason first, so it never lifts the person's pause."
     },
     "external_run_tree_unconfirmed": {
       "category": "error",
@@ -33668,7 +33669,7 @@
       "layer": "host",
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
+      "since": "0.12.169",
       "description": "A Runtime host operation (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"): the lease sweep's step that lifts the instance pauses whose deadline the Runtime's clock has reached: the read of the due ones and of their attempts, the lift under the persist gate of one not yet released (without a reconnect), the queueing of a claim of the Runtime's own for a released one, the rest of a lift that failed, and an instance pause's cancellation of such a claim that still waits."
     },
     "run_scheduling_pause_expiry": {
@@ -33676,7 +33677,7 @@
       "layer": "host",
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
+      "since": "0.12.169",
       "description": "A Runtime host operation (PAUSE-EXPIRY): the claim of a released pause's lift at its deadline on the device's worker: the lift under the persist gate, and the reconnect of the instance on the claim's key, as a resume's reconnect."
     }
   }

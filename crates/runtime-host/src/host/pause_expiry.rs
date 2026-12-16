@@ -290,7 +290,9 @@ impl HostShared {
                 .pause_reason(held.pause_reason.as_str())
                 .due_at_unix_ms(pause.expires_at_unix_ms)
                 .pause_stage(held.stage);
-            table.note_end(&pause.alias, pause.revision, cause.clone());
+            // Fix round 1 (the review's F1): noted by alias and revision, and only for a pause not
+            // yet `released`, whose request's stages still run.
+            table.note_end(&pause.alias, pause.revision, held.stage, cause.clone());
             let links = table.pause_links_of(&pause.alias);
             (table.clone(), links, cause, marked)
         };
@@ -312,11 +314,14 @@ impl HostShared {
                 self.record_pause_moment(self.pause_record_links(links, instance_id), cause);
                 Ok(lift)
             }
+            // The pause still holds: the mark and the note of its end go (fix round 1, F1).
             Err(failure) => {
+                let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
                 if marked {
-                    lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?
-                        .end_resume_lift(&pause.alias);
+                    table.end_resume_lift(&pause.alias);
                 }
+                table.take_end(&pause.alias, pause.revision);
+                drop(table);
                 Err(sweep_error(failure))
             }
         }

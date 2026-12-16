@@ -213,6 +213,9 @@ mod gate_463_s17;
 // a recording's hold sends `quiet_or_lift`.
 #[path = "gate_480_pg2c.rs"]
 mod gate_480_pg2c;
+// PAUSE-EXPIRY fix round 1: `record start` never borrows a pause with a deadline.
+#[path = "gate_pause_expiry.rs"]
+mod gate_pause_expiry;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
