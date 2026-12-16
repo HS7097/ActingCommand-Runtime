@@ -6615,3 +6615,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_preflight::preflight_c2_eleven_instances_with_an_instruction_each_pass_check_config",
 ]
 incident = ["#515 CONFIG-PREFLIGHT"]
+
+# Workflow #515 CONFIG-PREFLIGHT fix round 1 (the review of #2220, its first point that may stay, the light form; contracts/actingd-check-config.md, "Invocation"), check-config and a start: the list of records check-config's preflight checks is written apart from the start's, and held to it. Two fixture instances; a first run takes an instruction on each one's own blackout list (a key whose default is none that the file does not write); a start of the same file restores them, and the keys of the configuration records it holds (host.config_overrides and every config. record but config.start and config.catalog*) are the keys of the records check-config's preflight checks of the same file over the same rows, a key only one side has named (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_preflight::preflight_c3_check_config_checks_the_records_a_start_of_the_file_and_instructions_writes",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]

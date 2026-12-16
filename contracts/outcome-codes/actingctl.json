@@ -728,7 +728,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd check-config could not run or printed no JSON report.",
+      "description": "actingd check-config could not run or printed no JSON report. Workflow #515 CONFIG-PREFLIGHT fix round 1: also the cause of the Lab's rollback gate's failed part config toward a build whose runtime-client ends below 29 when that build's check-config passed with a report that holds no config_manifest, so the rows of its one fact config.parameters.instance could not be counted (path that build's actingd; the gate row's instance_rows count and file null). Operation: run that build's check-config of the configuration and read its report.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

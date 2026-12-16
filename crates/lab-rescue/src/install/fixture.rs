@@ -675,6 +675,26 @@ impl Host for FakeHost {
                     }),
                 )
             }
+            // Workflow #515 CONFIG-PREFLIGHT fix round 1: a `--config` that names no file is
+            // refused as the real one refuses it where it reads the configuration, before it reads
+            // anything else (`config_unavailable`, stage `config_load`).
+            ("actingcommand-actingd.exe", Some("check-config"))
+                if words
+                    .iter()
+                    .position(|word| word == "--config")
+                    .and_then(|at| words.get(at + 1))
+                    .is_some_and(|file| fs::metadata(file).is_err()) =>
+            {
+                ran(
+                    1,
+                    json!({
+                        "schema_version": "actingcommand.actingd.check-config.v2",
+                        "outcome": {"schema_version": "actingcommand.outcome.v1",
+                            "code": "config_unavailable", "category": "error",
+                            "values": {"stage": "config_load"}},
+                    }),
+                )
+            }
             // Workflow #515 CONFIG-PREFLIGHT: the refusal the test set for a check-config given
             // `--instructions <file>`, the file noted as read.
             ("actingcommand-actingd.exe", Some("check-config"))

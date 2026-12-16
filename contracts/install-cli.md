@@ -1765,7 +1765,12 @@ The rescue face:
   <prev>` does the same with a kept `.prev-<ms>`. Workflow #515 CONFIG-PREFLIGHT: in the hold,
   after its pause and before the close, both hand the running Runtime's `host.config_overrides`
   rows, when it holds any, to the live build's check-config with the file (`--instructions`, as
-  "What device drives an instance" says for `instance device`): a file whose configuration in
+  "What device drives an instance" says for `instance device`). Fix round 1: the file handed over
+  is the one the command checked before the operation opened (`--config` names it, not its part,
+  which the stage step copies only after the close), and only once it still holds the SHA-256 the
+  command read it with (the stage step's `sha256`), checked right before; a file another hand
+  changed since ends the command `build_invalid` naming it, before check-config is asked, the hold
+  handed back, nothing closed and the live file unchanged. A file whose configuration in
   effect over them a start could not record ends the command `config_refused_by_target` with
   check-config's refusal as its cause (`runtime_fact_record_list_too_large` with `fact_key`,
   `count` and `limit_count` for a record list past its bound), the hold handed back, nothing
@@ -2732,10 +2737,13 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
    part, its cause `runtime_fact_record_list_too_large` (`fact_key` `config.parameters.instance`,
    `count` the rows together, `limit_count` 256). The row's member `instance_rows` is
    `{count, limit_count, file, restored}` (`restored` `null` when no Runtime answered the read,
-   then the file's rows alone are counted; `file` `null`, and the part failed, when the report
-   holds no manifest), and `null` toward a target of 29 or later, whose start records each
-   instance's rows apart. To roll back past such a configuration, take instances out of it or
-   clear the instructions on keys the file does not write first.
+   then the file's rows alone are counted, so a configuration that passes 256 only once the
+   instructions a stopped Runtime holds are restored passes this part; `file` and `count` `null`,
+   and the part failed, when the report holds no manifest, its cause then `check_config_failed`
+   with `path` the target's `actingcommand-actingd.exe` and not the record's bound: fix round 1),
+   and `null` toward a target of 29 or later, whose start records each instance's rows apart. To
+   roll back past such a configuration, take instances out of it or clear the instructions on keys
+   the file does not write first.
 
 A failed gate leaves a forward fix only.
 

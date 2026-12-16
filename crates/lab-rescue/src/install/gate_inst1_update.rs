@@ -54,6 +54,9 @@
 // - preflight_515_g1: toward a target that records every instance's configuration rows as one
 //   fact, the part `config` counts them with the rows the running Runtime's instructions add at the
 //   target's restore, and fails past the record's bound naming it.
+// - preflight_515_g2 (fix round 1): toward such a target whose check-config report holds no
+//   manifest, the part fails with its rows unknown, its cause naming the target's check-config
+//   (`check_config_failed`), never the record's bound.
 // The codes are the family's folded codes (ruling 54): `install_command_done`,
 // `install_caveat_noted` and `install_command_refused` with the command as `operation`, and
 // `install_operation_interrupted`. The machine is the fake host of `fixture.rs`; every root is a
@@ -2149,5 +2152,54 @@ fn preflight_515_g1_the_config_part_counts_the_running_instructions_toward_a_mer
         gate_row(&planned, "config")["instance_rows"],
         Value::Null,
         "{planned:?}"
+    );
+}
+
+// Workflow #515 CONFIG-PREFLIGHT fix round 1 (the review of #2220, its third point that may stay):
+// toward a target whose `runtime-client` ends below 29 and whose check-config passes with a report
+// that holds no `config_manifest`, the part `config` fails with its rows unknown (`count` and
+// `file` null; nothing of the Runtime's instructions read) and its cause names the read that failed,
+// `check_config_failed` with `path` the target's actingd, and not the record's bound.
+#[test]
+fn preflight_515_g2_a_target_report_without_the_manifest_fails_the_config_part_naming_the_read() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, _) = updated(&temp, &host, "unrendered", &BuildSpec::new(C1));
+    own_start_log(&root, even_phases(1_000));
+    host.programs
+        .check_config_report_of
+        .borrow_mut()
+        .insert(C1.to_owned(), json!({"config_manifest": null}));
+    host.runtime.boot(&["neutral.a"]);
+
+    let refused = plan_rollback_preview(&host, &root);
+    assert_refused(&refused, "install_rollback_plan", "rollback_gate_failed");
+    assert_eq!(gate_parts(&refused), ["config"]);
+    assert_eq!(
+        gate_row(&refused, "config")["instance_rows"],
+        json!({"count": null, "limit_count": 256, "file": null, "restored": null}),
+        "{refused:?}"
+    );
+    let causes = refused
+        .outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .collect::<Vec<_>>();
+    let read = causes
+        .iter()
+        .find(|cause| cause.code().as_str() == "check_config_failed")
+        .unwrap_or_else(|| panic!("the failed read: {refused:?}"));
+    assert!(
+        read.value("path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| path.ends_with("actingcommand-actingd.exe")),
+        "{refused:?}"
+    );
+    assert!(
+        causes
+            .iter()
+            .all(|cause| cause.code().as_str() != "runtime_fact_record_list_too_large"),
+        "{refused:?}"
     );
 }

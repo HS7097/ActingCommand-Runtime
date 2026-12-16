@@ -358,7 +358,7 @@ fn preflight_p2_a_dry_run_whose_records_a_start_could_not_write_is_refused() {
         config(&root)
             .with_config_manifest(manifest_of(&ids, narrow()))
             .with_runtime_clock(Arc::new(ManualRuntimeClock::new(START_MS, 0)))
-            .with_instance_reassembler(Arc::clone(&reader)),
+            .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>),
         Arc::new(FakeProvider::from_entries(
             RUNNING
                 .into_iter()

@@ -31,7 +31,9 @@ use super::plan::{self, Action, Loaded, PlanInputs, PlanKind, Planned, Refused};
 use super::programs::{self, Deadline, PageRefused};
 use super::state::{self, KindLocation, LiveBuild, OperationKind, Paths};
 use super::{Answer, Face, Flags};
-use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal, RollbackGatePart};
+use crate::codes::{
+    ActingctlCode, InstallCaveat, InstallLocation, InstallRefusal, RollbackGatePart,
+};
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
 use serde::{Deserialize, Serialize};
@@ -540,7 +542,13 @@ pub(crate) fn gate(host: &dyn Host, paths: &Paths, planned: &Planned) -> Gate {
     if !passes {
         gate.config_refusal = Some(planned.target_check.received.clone());
     } else if !rows_fit {
-        gate.config_refusal = rows.as_ref().and_then(MergedRows::refusal);
+        // Fix round 1: the target's check-config as `plan` ran it, named when its report holds no
+        // manifest.
+        let program = paths
+            .build(target)
+            .join(Half::Runtime.dir())
+            .join(programs::DAEMON);
+        gate.config_refusal = rows.as_ref().map(|rows| rows.refusal(&program));
     }
     gate.part(
         RollbackGatePart::Config,
@@ -601,17 +609,20 @@ impl MergedRows {
         })
     }
 
-    /// The refusal a start of the target would meet, the gate's cause: the record's code with its
-    /// key and its rows against the bound, as the Runtime's own refusal of it names them; `None`
-    /// when the rows are unknown (the row's `file` is `null`).
-    fn refusal(&self) -> Option<Outcome> {
-        let count = self.count()?;
-        Some(
-            Outcome::new(SanitizationCode::RuntimeFactRecordListTooLarge)
+    /// The gate's cause when they do not fit: the refusal a start of the target would meet, the
+    /// record's code with its key and its rows against the bound, as the Runtime's own refusal of
+    /// it names them. Fix round 1: when the rows are unknown (the row's `file` is `null`: the
+    /// target's check-config report holds no manifest), `check_config_failed` naming that
+    /// check-config's program (`program`), as the installer names a check-config whose report it
+    /// cannot use, never the bound.
+    fn refusal(&self, program: &Path) -> Outcome {
+        match self.count() {
+            Some(count) => Outcome::new(SanitizationCode::RuntimeFactRecordListTooLarge)
                 .fact_key(MERGED_INSTANCE_FACT_KEY)
                 .count(count)
                 .limit_count(actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS),
-        )
+            None => Outcome::new(ActingctlCode::CheckConfigFailed).path(program),
+        }
     }
 }
 
