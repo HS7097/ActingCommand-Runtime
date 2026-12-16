@@ -3,6 +3,7 @@
 //! #402 RD-3 / #398 R1 RD-3i logic tests: a fake stream (protocol bytes in memory), a fake
 //! decoder, a scripted clock and a fake snapshot backend. No device, no adb, no real time.
 
+use super::control::RESET_VIDEO_TYPE;
 use super::*;
 use crate::{CaptureBackendChoice, DeviceKind, DeviceSerial};
 use actingcommand_contract::{
@@ -10,7 +11,8 @@ use actingcommand_contract::{
     TaskGeometryConclusion, TaskGeometryFrame, TaskGeometryObservation,
 };
 use std::cell::{Cell, RefCell};
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
+use std::sync::mpsc;
 
 /// A decoder that turns every media packet into a picture of `size` whose pixels repeat the
 /// packet's first byte; config packets (first byte 0) give none; a packet starting with 0xEE
@@ -334,6 +336,7 @@ fn detached_backend_on(target: DeviceTarget, fresh_wait: Duration) -> ScrcpyBack
         forward_port: None,
         child: None,
         stream: None,
+        control: None,
         close_result: None,
     }
 }
@@ -516,6 +519,9 @@ fn rd3i_t5_scrcpy_is_never_an_automatic_candidate_and_only_a_handset_may_select_
     }
 }
 
+/// Workflow #402 SCRCPY-STILL: the control channel is open (`control=true`, for the video reset
+/// alone) and the server deletes its pushed file (`cleanup=true`); every other switch is as
+/// before, so nothing the server's clean-up would restore is ever changed.
 #[test]
 fn server_arguments_change_no_device_setting_and_never_downsample() {
     let config = ScrcpyConfig::default();
@@ -530,7 +536,7 @@ fn server_arguments_change_no_device_setting_and_never_downsample() {
         "log_level=warn".to_owned(),
         "video=true".to_owned(),
         "audio=false".to_owned(),
-        "control=false".to_owned(),
+        "control=true".to_owned(),
         "tunnel_forward=true".to_owned(),
         "video_codec=h264".to_owned(),
         "video_bit_rate=8000000".to_owned(),
@@ -543,7 +549,7 @@ fn server_arguments_change_no_device_setting_and_never_downsample() {
         "power_off_on_close=false".to_owned(),
         "keep_active=false".to_owned(),
         "clipboard_autosync=false".to_owned(),
-        "cleanup=false".to_owned(),
+        "cleanup=true".to_owned(),
         "send_device_meta=true".to_owned(),
         "send_frame_meta=true".to_owned(),
         "send_dummy_byte=true".to_owned(),
@@ -551,9 +557,28 @@ fn server_arguments_change_no_device_setting_and_never_downsample() {
         "crop=1080:2336:0:2".to_owned(),
     ];
     assert_eq!(arguments, expected);
+    let switched_on = arguments
+        .iter()
+        .filter(|argument| argument.ends_with("=true"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        switched_on,
+        [
+            "video=true",
+            "control=true",
+            "tunnel_forward=true",
+            "cleanup=true",
+            "send_device_meta=true",
+            "send_frame_meta=true",
+            "send_dummy_byte=true",
+            "send_stream_meta=true",
+        ]
+    );
     for forbidden in [
         "screen_off_timeout",
         "display_ime_policy",
+        "display_id",
         "new_display",
         "turn_screen_off",
         "max_fps",
@@ -662,6 +687,7 @@ fn scrcpy_error_texts_name_a_serial_device_only_by_its_label() {
         StreamEnd::DecoderUnavailable,
         StreamEnd::DecodeFailed,
         StreamEnd::VideoSizeMismatch,
+        StreamEnd::ControlClosed,
     ] {
         errors.push(backend.fresh_failure(FreshWaitFailure::Ended(end)));
     }
@@ -681,4 +707,566 @@ fn scrcpy_error_texts_name_a_serial_device_only_by_its_label() {
             assert!(!text.to_ascii_lowercase().contains(&lowercase), "{text}");
         }
     }
+}
+
+// Workflow #402 SCRCPY-STILL: a still screen sends no frame; a capture with a floor asks the
+// server for a new capture session (the video reset) and still takes only a frame that meets
+// the floor.
+
+/// The video size of the still-screen streams.
+const STILL_VIDEO: (u32, u32) = (8, 16);
+/// The key frame flag of a media packet's header.
+const KEY_FRAME_FLAG: u64 = 1 << 61;
+/// The whole wait of a capture in these streams (the default `fresh_wait`).
+const FRESH_WAIT: Duration = Duration::from_secs(2);
+
+fn ms(value: u64) -> Duration {
+    Duration::from_millis(value)
+}
+
+/// The device presentation time of a frame encoded at host time `encoded`: the still stream's
+/// first frame (presentation time 1 s) arrived 10 ms after the epoch with no latency, so the
+/// device clock reads 990 ms ahead of the time since the epoch.
+fn pts_at(epoch: Instant, encoded: Instant) -> u64 {
+    u64::try_from(encoded.duration_since(epoch).as_micros()).expect("a short test") + 990_000
+}
+
+/// A stream that sent its first session (`STILL_VIDEO`), its codec configuration and one key
+/// frame (sequence 1, arrived 10 ms after the epoch), then went still. Returns the slot and the
+/// pump that read it.
+fn still_stream(epoch: Instant) -> (FrameSlot, StreamPump) {
+    let slot = FrameSlot::new(epoch, Duration::from_secs(10));
+    let mut pump = StreamPump::new(ExpectedVideo::of(None, STILL_VIDEO));
+    let mut decoder = FakeDecoder { size: STILL_VIDEO };
+    let arrival = epoch + ms(10);
+    for packet in [
+        session_packet(STILL_VIDEO.0, STILL_VIDEO.1),
+        media_packet(0, true, &[0, 0, 0, 1, 0x67]),
+        media_packet(1_000_000 | KEY_FRAME_FLAG, false, &[1]),
+    ] {
+        pump.pump_one(&mut Cursor::new(packet), &mut decoder, &slot, &|| arrival)
+            .expect("the first session");
+    }
+    (slot, pump)
+}
+
+/// The server's answer to one reset: the size its decoder gives and the packets it sends, each
+/// with the host time it arrives.
+struct Answer {
+    decoded: (u32, u32),
+    packets: Vec<(Instant, Vec<u8>)>,
+}
+
+/// The usual answer: a new session of `size`, its codec configuration and a key frame of the
+/// screen as it is (pixels `value`), encoded 30 ms after the reset and arrived 10 ms later.
+fn new_session(epoch: Instant, size: (u32, u32), value: u8) -> impl FnMut(Instant) -> Answer {
+    move |reset_at| {
+        let encoded = reset_at + ms(30);
+        let arrived = encoded + ms(10);
+        Answer {
+            decoded: size,
+            packets: vec![
+                (arrived, session_packet(size.0, size.1)),
+                (arrived, media_packet(0, true, &[0, 0, 0, 1, 0x67])),
+                (
+                    arrived,
+                    media_packet(pts_at(epoch, encoded) | KEY_FRAME_FLAG, false, &[value]),
+                ),
+            ],
+        }
+    }
+}
+
+/// The server behind a scripted stream. A reset goes through the backend's own control sender
+/// (so what it writes is the real message); then the server's answer is read by the stream's
+/// own pump into the slot, as the reader thread would read it, and a stream end it meets is
+/// recorded in the slot as the reader thread records it.
+struct ScriptedServer<'a> {
+    control: ResetOnlyControl<Vec<u8>>,
+    pump: StreamPump,
+    decoder: FakeDecoder,
+    slot: &'a FrameSlot,
+    clock: &'a ScriptedClock,
+    answer: Box<dyn FnMut(Instant) -> Answer + 'a>,
+    resets: Vec<Instant>,
+}
+
+impl<'a> ScriptedServer<'a> {
+    fn new(
+        slot: &'a FrameSlot,
+        pump: StreamPump,
+        clock: &'a ScriptedClock,
+        answer: impl FnMut(Instant) -> Answer + 'a,
+    ) -> Self {
+        Self {
+            control: ResetOnlyControl::new(Vec::new()),
+            pump,
+            decoder: FakeDecoder { size: STILL_VIDEO },
+            slot,
+            clock,
+            answer: Box::new(answer),
+            resets: Vec::new(),
+        }
+    }
+
+    /// When each reset was sent, and every byte the control sender wrote.
+    fn into_sent(self) -> (Vec<Instant>, Vec<u8>) {
+        (self.resets, self.control.into_inner())
+    }
+}
+
+impl ResetVideo for ScriptedServer<'_> {
+    fn reset_video(&mut self) -> io::Result<()> {
+        self.control.reset_video()?;
+        let at = self.clock.now();
+        self.resets.push(at);
+        let answer = (self.answer)(at);
+        self.decoder.size = answer.decoded;
+        for (arrival, packet) in answer.packets {
+            let pumped = self.pump.pump_one(
+                &mut Cursor::new(packet),
+                &mut self.decoder,
+                self.slot,
+                &|| arrival,
+            );
+            if let Err(end) = pumped {
+                self.slot.update(|state| state.end(end));
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A clock at `now` with no scripted arrival: the screen stays still.
+fn still_clock(now: Instant) -> ScriptedClock {
+    ScriptedClock {
+        now: Cell::new(now),
+        arrivals: RefCell::new(VecDeque::new()),
+    }
+}
+
+/// The floor of the first capture after an input that completed at `input_completed`, the
+/// stream having delivered frame 1.
+fn after_input(input_completed: Instant) -> CaptureFloor {
+    CaptureFloor {
+        after: Some(input_completed),
+        after_sequence: Some(1),
+    }
+}
+
+/// A still screen: after the first frame no frame comes. A capture with a floor waits the quiet
+/// wait, sends exactly one reset (the one-byte message), and takes the key frame of the session
+/// the reset started, which passes both checks on its own: it arrived after the input completed
+/// and its estimated encode time is not earlier.
+#[test]
+fn still_a_still_screen_gets_exactly_one_reset_and_the_new_session_frame_passes_both_checks() {
+    let epoch = Instant::now();
+    let (slot, pump) = still_stream(epoch);
+    let input_completed = epoch + ms(100);
+    let clock = still_clock(input_completed);
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, STILL_VIDEO, 2));
+    let mut gate = ResetGate::default();
+    let delivered = slot
+        .wait_fresh_or_reset(
+            after_input(input_completed),
+            FRESH_WAIT,
+            MARGIN,
+            &mut gate,
+            &mut server,
+            &clock,
+        )
+        .expect("the key frame of the new session");
+    let reset_at = input_completed + RESET_QUIET_WAIT;
+    assert_eq!(delivered.stamp().sequence, 2);
+    assert_eq!(delivered.stamp().received_at, reset_at + ms(40));
+    assert_eq!(
+        delivered.stamp().device_pts_us,
+        pts_at(epoch, reset_at + ms(30))
+    );
+    assert_eq!(delivered.picture.dimensions(), STILL_VIDEO);
+    {
+        let state = slot.state.lock().expect("slot state");
+        assert_eq!(state.sessions, 2);
+        assert!(delivered.stamp().received_at > input_completed);
+        let by_time_only = CaptureFloor {
+            after: Some(input_completed),
+            after_sequence: None,
+        };
+        assert!(state.meets(&delivered, &by_time_only, MARGIN));
+    }
+    let (resets, sent) = server.into_sent();
+    assert_eq!(resets, [reset_at]);
+    assert_eq!(sent, [RESET_VIDEO_TYPE]);
+}
+
+/// The frames a reset brings are judged as any other: the answer here is old on purpose. A
+/// frame that arrived before the input completed, or one that arrived after it but was encoded
+/// before it, is not delivered; the capture waits its whole wait, sends no second reset and
+/// fails `capture_frame_stale`.
+#[test]
+fn still_frames_after_a_reset_pass_the_same_two_checks_and_old_ones_end_stale() {
+    let epoch = Instant::now();
+    let input_completed = epoch + ms(100);
+    let cases = [
+        (
+            "arrived before the input completed",
+            epoch + ms(80),
+            epoch + ms(90),
+        ),
+        (
+            "arrived after the input completed, encoded before it",
+            epoch + ms(60),
+            epoch + ms(400),
+        ),
+    ];
+    for (case, encoded, arrived) in cases {
+        let (slot, pump) = still_stream(epoch);
+        let clock = still_clock(input_completed);
+        let answer = move |_reset_at: Instant| Answer {
+            decoded: STILL_VIDEO,
+            packets: vec![
+                (arrived, session_packet(STILL_VIDEO.0, STILL_VIDEO.1)),
+                (
+                    arrived,
+                    media_packet(pts_at(epoch, encoded) | KEY_FRAME_FLAG, false, &[2]),
+                ),
+            ],
+        };
+        let mut server = ScriptedServer::new(&slot, pump, &clock, answer);
+        let failure = slot
+            .wait_fresh_or_reset(
+                after_input(input_completed),
+                FRESH_WAIT,
+                MARGIN,
+                &mut ResetGate::default(),
+                &mut server,
+                &clock,
+            )
+            .expect_err(case);
+        assert_eq!(
+            failure,
+            FreshWaitFailure::Stale {
+                latest_sequence: Some(2)
+            },
+            "{case}"
+        );
+        assert_eq!(clock.now(), input_completed + FRESH_WAIT, "{case}");
+        {
+            let state = slot.state.lock().expect("slot state");
+            let frame = state.latest.as_ref().expect("the reset's frame");
+            assert_eq!(frame.stamp().received_at, arrived, "{case}");
+            let by_time_only = CaptureFloor {
+                after: Some(input_completed),
+                after_sequence: None,
+            };
+            assert!(!state.meets(frame, &by_time_only, MARGIN), "{case}");
+        }
+        let error = detached_backend(FRESH_WAIT).fresh_failure(failure);
+        assert!(
+            error
+                .message()
+                .starts_with(StreamCaptureCode::CaptureFrameStale.as_str()),
+            "{case}: {}",
+            error.message()
+        );
+        let (resets, sent) = server.into_sent();
+        assert_eq!(resets, [input_completed + RESET_QUIET_WAIT], "{case}");
+        assert_eq!(sent, [RESET_VIDEO_TYPE], "{case}");
+    }
+}
+
+/// A screen that is moving sends a frame within the quiet wait: the capture takes it and sends
+/// no reset.
+#[test]
+fn still_a_moving_screen_gets_its_frame_without_a_reset() {
+    let epoch = Instant::now();
+    let (slot, pump) = still_stream(epoch);
+    let input_completed = epoch + ms(100);
+    let clock = ScriptedClock {
+        now: Cell::new(input_completed),
+        arrivals: RefCell::new(VecDeque::from([(
+            epoch + ms(150),
+            pts_at(epoch, epoch + ms(140)),
+            2,
+        )])),
+    };
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, STILL_VIDEO, 3));
+    let delivered = slot
+        .wait_fresh_or_reset(
+            after_input(input_completed),
+            FRESH_WAIT,
+            MARGIN,
+            &mut ResetGate::default(),
+            &mut server,
+            &clock,
+        )
+        .expect("the frame of the moving screen");
+    assert_eq!(delivered.stamp().sequence, 2);
+    assert_eq!(delivered.stamp().received_at, epoch + ms(150));
+    assert!(clock.now() < input_completed + RESET_QUIET_WAIT);
+    let (resets, sent) = server.into_sent();
+    assert!(resets.is_empty());
+    assert!(sent.is_empty());
+}
+
+/// Captures in a row on a still screen: each needs a reset, and the resets are never closer
+/// than the minimum interval, so each capture after the first waits for the moment it may send
+/// one. A capture whose whole wait ends before that moment sends none and fails stale. A reset
+/// stays in flight (no session started since it) until a whole fresh wait passed.
+#[test]
+fn still_captures_in_a_row_reset_no_more_often_than_the_minimum_interval() {
+    let epoch = Instant::now();
+    let (slot, pump) = still_stream(epoch);
+    let clock = still_clock(epoch + ms(100));
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, STILL_VIDEO, 2));
+    let mut gate = ResetGate::default();
+    let mut last = 1;
+    for capture in 0..5 {
+        let began = clock.now();
+        let floor = CaptureFloor {
+            after: None,
+            after_sequence: Some(last),
+        };
+        let delivered = slot
+            .wait_fresh_or_reset(floor, FRESH_WAIT, MARGIN, &mut gate, &mut server, &clock)
+            .expect("each capture gets the frame its reset brings");
+        assert!(delivered.stamp().sequence > last, "capture {capture}");
+        last = delivered.stamp().sequence;
+        assert!(clock.now() - began <= FRESH_WAIT, "capture {capture}");
+    }
+    let began = clock.now();
+    let short = slot
+        .wait_fresh_or_reset(
+            CaptureFloor {
+                after: None,
+                after_sequence: Some(last),
+            },
+            ms(500),
+            MARGIN,
+            &mut gate,
+            &mut server,
+            &clock,
+        )
+        .expect_err("no reset may be sent within 500 ms of the last one");
+    assert_eq!(
+        short,
+        FreshWaitFailure::Stale {
+            latest_sequence: Some(last)
+        }
+    );
+    assert_eq!(clock.now(), began + ms(500));
+    let (resets, sent) = server.into_sent();
+    assert_eq!(resets.len(), 5);
+    assert_eq!(resets[0], epoch + ms(100) + RESET_QUIET_WAIT);
+    for pair in resets.windows(2) {
+        assert_eq!(pair[1] - pair[0], RESET_MIN_INTERVAL);
+    }
+    assert_eq!(sent, [RESET_VIDEO_TYPE; 5]);
+
+    let sent_at = epoch;
+    let mut gate = ResetGate::default();
+    assert_eq!(gate.earliest(1, FRESH_WAIT, sent_at), sent_at);
+    gate.sent(sent_at, 1);
+    // A session started since: the minimum interval alone holds the next reset back.
+    assert_eq!(
+        gate.earliest(2, FRESH_WAIT, sent_at + ms(10)),
+        sent_at + RESET_MIN_INTERVAL
+    );
+    // None started since: the reset is in flight until a whole fresh wait passed.
+    assert_eq!(
+        gate.earliest(1, FRESH_WAIT, sent_at + ms(1500)),
+        sent_at + FRESH_WAIT
+    );
+    assert_eq!(
+        gate.earliest(1, FRESH_WAIT, sent_at + ms(3000)),
+        sent_at + ms(3000)
+    );
+}
+
+/// The session a reset starts is judged by the size rule of every session: the same size or its
+/// quarter turn goes on (the frame has the turned size), any other size ends the stream with
+/// `scrcpy_video_size_mismatch`, at once and for every capture after it.
+#[test]
+fn still_a_new_session_after_a_reset_is_judged_by_the_size_rule() {
+    let epoch = Instant::now();
+    let input_completed = epoch + ms(100);
+    let turned = (STILL_VIDEO.1, STILL_VIDEO.0);
+    {
+        let (slot, pump) = still_stream(epoch);
+        let clock = still_clock(input_completed);
+        let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, turned, 2));
+        let delivered = slot
+            .wait_fresh_or_reset(
+                after_input(input_completed),
+                FRESH_WAIT,
+                MARGIN,
+                &mut ResetGate::default(),
+                &mut server,
+                &clock,
+            )
+            .expect("a quarter turn goes on");
+        assert_eq!(delivered.picture.dimensions(), turned);
+        assert_eq!(slot.video(), Some(turned));
+    }
+    let (slot, pump) = still_stream(epoch);
+    let clock = still_clock(input_completed);
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, (8, 8), 2));
+    let failure = slot
+        .wait_fresh_or_reset(
+            after_input(input_completed),
+            FRESH_WAIT,
+            MARGIN,
+            &mut ResetGate::default(),
+            &mut server,
+            &clock,
+        )
+        .expect_err("another size ends the stream");
+    assert_eq!(
+        failure,
+        FreshWaitFailure::Ended(StreamEnd::VideoSizeMismatch)
+    );
+    assert_eq!(clock.now(), input_completed + RESET_QUIET_WAIT);
+    let error = detached_backend(FRESH_WAIT).fresh_failure(failure);
+    assert!(
+        error
+            .message()
+            .starts_with(StreamCaptureCode::ScrcpyVideoSizeMismatch.as_str()),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        slot.wait_fresh(None, Duration::ZERO, MARGIN, &clock)
+            .expect_err("the stream ended"),
+        FreshWaitFailure::Ended(StreamEnd::VideoSizeMismatch)
+    );
+}
+
+/// What the device sends on the control channel, read in chunks as they come.
+struct DeviceChannel {
+    chunks: mpsc::Receiver<Vec<u8>>,
+    pending: Cursor<Vec<u8>>,
+}
+
+impl Read for DeviceChannel {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.pending.read(buffer)?;
+            if read > 0 || buffer.is_empty() {
+                return Ok(read);
+            }
+            match self.chunks.recv() {
+                Ok(chunk) => self.pending = Cursor::new(chunk),
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
+/// A control channel whose reads fail.
+struct BrokenChannel;
+
+impl Read for BrokenChannel {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::from(ErrorKind::ConnectionReset))
+    }
+}
+
+/// What the device sends on the control channel (its clipboard, an acknowledgement) is read
+/// and dropped on its own thread, which keeps nothing of it but a count: while that thread
+/// still waits for more, a capture on a still screen takes its frame. A channel that fails ends
+/// the drain.
+#[test]
+fn still_device_messages_on_the_control_channel_are_dropped_and_never_hold_up_a_capture() {
+    let (device, chunks) = mpsc::channel::<Vec<u8>>();
+    let drain = thread::spawn(move || {
+        let mut channel = DeviceChannel {
+            chunks,
+            pending: Cursor::new(Vec::new()),
+        };
+        drain_device_messages(&mut channel)
+    });
+    let mut clipboard = vec![0u8];
+    clipboard.extend_from_slice(&6u32.to_be_bytes());
+    clipboard.extend_from_slice(b"secret");
+    let mut acknowledgement = vec![1u8];
+    acknowledgement.extend_from_slice(&7u64.to_be_bytes());
+    device.send(clipboard.clone()).expect("the clipboard");
+    device
+        .send(acknowledgement.clone())
+        .expect("the acknowledgement");
+
+    let epoch = Instant::now();
+    let (slot, pump) = still_stream(epoch);
+    let input_completed = epoch + ms(100);
+    let clock = still_clock(input_completed);
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, STILL_VIDEO, 2));
+    let delivered = slot
+        .wait_fresh_or_reset(
+            after_input(input_completed),
+            FRESH_WAIT,
+            MARGIN,
+            &mut ResetGate::default(),
+            &mut server,
+            &clock,
+        )
+        .expect("the capture does not wait for the control channel");
+    assert_eq!(delivered.stamp().sequence, 2);
+    assert!(!drain.is_finished());
+
+    drop(device);
+    let dropped = drain.join().expect("the drain thread");
+    assert_eq!(dropped, (clipboard.len() + acknowledgement.len()) as u64);
+    assert_eq!(drain_device_messages(&mut BrokenChannel), 0);
+}
+
+/// The control sender sends nothing but the video reset: each call writes the one byte of
+/// `RESET_VIDEO` (type 17 of the pinned server's protocol, no payload) and nothing else, and it
+/// has no other way to write. A reset the control socket refuses ends the stream at once with
+/// `scrcpy_stream_ended`.
+#[test]
+fn still_the_control_channel_sends_nothing_but_the_video_reset() {
+    assert_eq!(RESET_VIDEO_TYPE, 17);
+    let mut control = ResetOnlyControl::new(Vec::<u8>::new());
+    for _ in 0..3 {
+        control.reset_video().expect("a reset into memory");
+    }
+    assert_eq!(control.into_inner(), [17u8, 17, 17]);
+
+    struct RefusingSocket;
+    impl Write for RefusingSocket {
+        fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(ErrorKind::ConnectionReset))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let epoch = Instant::now();
+    let (slot, _pump) = still_stream(epoch);
+    let input_completed = epoch + ms(100);
+    let clock = still_clock(input_completed);
+    let mut refused = ResetOnlyControl::new(RefusingSocket);
+    let failure = slot
+        .wait_fresh_or_reset(
+            after_input(input_completed),
+            FRESH_WAIT,
+            MARGIN,
+            &mut ResetGate::default(),
+            &mut refused,
+            &clock,
+        )
+        .expect_err("the refused reset ends the stream");
+    assert_eq!(failure, FreshWaitFailure::Ended(StreamEnd::ControlClosed));
+    assert_eq!(clock.now(), input_completed + RESET_QUIET_WAIT);
+    let error = detached_backend(FRESH_WAIT).fresh_failure(failure);
+    assert!(
+        error
+            .message()
+            .starts_with(StreamCaptureCode::ScrcpyStreamEnded.as_str()),
+        "{}",
+        error.message()
+    );
+    assert_eq!(error.severity(), DeviceErrorSeverity::Transient);
 }

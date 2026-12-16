@@ -12,10 +12,17 @@
 //! instance's own input backend.
 //!
 //! The server runs with every option that would change a device setting or the power state
-//! turned off, and with the audio and control channels off ([`server_arguments`]). The video is
-//! never downsampled: a display whose sides are not multiples of the size alignment is cropped
-//! to a centred aligned region, the server refuses to retry at a smaller size, and a stream of
-//! any other size is refused (`scrcpy_video_size_mismatch`). The geometry records the crop.
+//! turned off and with the audio channel off ([`server_arguments`]); it deletes the file pushed
+//! to the device itself (`cleanup=true`). The video is never downsampled: a display whose sides
+//! are not multiples of the size alignment is cropped to a centred aligned region, the server
+//! refuses to retry at a smaller size, and a stream of any other size is refused
+//! (`scrcpy_video_size_mismatch`). The geometry records the crop.
+//!
+//! Workflow #402 SCRCPY-STILL: the server sends a frame only when the screen changes. A capture
+//! with a floor that sees no frame meeting it within [`RESET_QUIET_WAIT`] asks the server for a
+//! new capture session over the control channel, whose only message is that reset
+//! ([`control`]), and waits for a frame that meets the floor within the rest of its wait. The
+//! frames of the new session pass the same checks as any other.
 
 use super::{
     CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFloor, CaptureFrameTransform,
@@ -44,9 +51,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+mod control;
 mod h264;
 #[cfg(test)]
 mod tests;
+
+use control::{ResetOnlyControl, ResetVideo, drain_device_messages};
 
 /// The pinned scrcpy server version (`build.rs`, from the pin in
 /// `scripts/windows-tools/windows-tool-sources.v1.json`). The server refuses a client of any
@@ -70,6 +80,19 @@ const PTS_MASK: u64 = (1 << 61) - 1;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const SERVER_STOP_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Workflow #402 SCRCPY-STILL: how long a capture with a floor waits for a frame that meets it
+/// before it asks the server for a new capture session. A screen that changes sends its frames
+/// within a frame interval and the transport's latency, and the server's encoder repeats the
+/// last frame once 100 ms after the last change (`REPEAT_FRAME_DELAY_US` of the pinned
+/// server's `SurfaceEncoder`); 200 ms holds both, so only a still screen reaches it.
+pub(crate) const RESET_QUIET_WAIT: Duration = Duration::from_millis(200);
+
+/// Workflow #402 SCRCPY-STILL: the least time between two resets of one stream. Each reset
+/// rebuilds the server's capture surface and encoder and sends a key frame, so captures that
+/// follow each other on a still screen get about one new frame a second, not an encoder restart
+/// at every capture.
+pub(crate) const RESET_MIN_INTERVAL: Duration = Duration::from_secs(1);
+
 static SCID_COUNTER: AtomicU32 = AtomicU32::new(0);
 static LOCAL_COPY_COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -86,7 +109,8 @@ pub struct ScrcpyConfig {
     /// Bound for connecting to the started server and receiving its first frame.
     pub start_timeout: Duration,
     /// How long a capture with a floor waits for a frame that meets it before
-    /// `capture_frame_stale`.
+    /// `capture_frame_stale`, all in all: the wait before a reset and the one after it
+    /// (Workflow #402 SCRCPY-STILL) are both within it.
     pub fresh_wait: Duration,
     /// The latency allowance subtracted from a frame's estimated encode time before it is
     /// compared with a floor: the conservative side of the estimated clock offset.
@@ -191,9 +215,14 @@ pub(crate) fn stream_frame_transform(
 }
 
 /// #402 RD-3 / #398 R1 §5.5: the server's command line after `adb shell`. Video only, H.264
-/// only, no control channel (touch stays on the instance's input backend), no audio; no option
-/// that changes a device setting or the power state; no size limit, a fixed alignment and no
-/// retry at a smaller size, so the video is never downsampled.
+/// only, no audio; no option that changes a device setting or the power state; no size limit, a
+/// fixed alignment and no retry at a smaller size, so the video is never downsampled.
+///
+/// Workflow #402 SCRCPY-STILL: the control channel is open (`control=true`) for the video reset
+/// alone ([`control`]); touch stays on the instance's input backend. `cleanup=true` makes the
+/// server delete the file pushed to the device as soon as it starts. Its clean-up restores only
+/// what the server changed itself (`show_touches`, `stay_awake`, `screen_off_timeout`, a display's
+/// IME policy, the display's power after a power message), and every one of those stays off.
 pub(crate) fn server_arguments(
     config: &ScrcpyConfig,
     scid: u32,
@@ -209,7 +238,7 @@ pub(crate) fn server_arguments(
         "log_level=warn".to_owned(),
         "video=true".to_owned(),
         "audio=false".to_owned(),
-        "control=false".to_owned(),
+        "control=true".to_owned(),
         "tunnel_forward=true".to_owned(),
         "video_codec=h264".to_owned(),
         format!("video_bit_rate={}", config.video_bit_rate),
@@ -222,7 +251,7 @@ pub(crate) fn server_arguments(
         "power_off_on_close=false".to_owned(),
         "keep_active=false".to_owned(),
         "clipboard_autosync=false".to_owned(),
-        "cleanup=false".to_owned(),
+        "cleanup=true".to_owned(),
         "send_device_meta=true".to_owned(),
         "send_frame_meta=true".to_owned(),
         "send_dummy_byte=true".to_owned(),
@@ -251,6 +280,9 @@ pub(crate) enum StreamEnd {
     DecoderUnavailable,
     DecodeFailed,
     VideoSizeMismatch,
+    /// Workflow #402 SCRCPY-STILL: the control socket refused the video reset. The server ends
+    /// when its control channel ends, so the stream ends with it.
+    ControlClosed,
 }
 
 impl StreamEnd {
@@ -291,6 +323,12 @@ impl StreamEnd {
                 DeviceErrorCategory::Protocol,
                 crate::codes::DeviceStage::CaptureScrcpyStreamVideoSize.location(),
                 "the stream's video size is not the unscaled size requested",
+            ),
+            Self::ControlClosed => (
+                StreamCaptureCode::ScrcpyStreamEnded,
+                DeviceErrorCategory::Response,
+                crate::codes::DeviceStage::CaptureScrcpySocket.location(),
+                "the scrcpy control socket refused the video reset",
             ),
         };
         coded_error(code, DeviceErrorSeverity::Transient, detail).with_diagnostic(category, step)
@@ -396,7 +434,14 @@ impl SlotFrame {
 }
 
 /// What the reader thread shares with captures: the latest frame, the arrivals the clock
-/// offset is estimated from, the current video size and whether the stream ended.
+/// offset is estimated from, the current video size, how many capture sessions the stream
+/// started and whether the stream ended.
+///
+/// Workflow #402 SCRCPY-STILL: a new session (after a reset or a rotation) keeps the sequence
+/// counting and keeps the offset window. The server sends the encoder's presentation times as
+/// they are, on the device's clock, with no origin of their own per session; and the estimate
+/// takes the smallest arrival-minus-presentation difference, so a sample of an earlier session
+/// can only move a frame's estimated encode time earlier (the stricter side), never later.
 pub(crate) struct SlotState {
     epoch: Instant,
     offset_window: Duration,
@@ -404,6 +449,7 @@ pub(crate) struct SlotState {
     next_sequence: u64,
     offsets: VecDeque<(Instant, i128)>,
     video: Option<(u32, u32)>,
+    sessions: u64,
     ended: Option<StreamEnd>,
 }
 
@@ -416,12 +462,14 @@ impl SlotState {
             next_sequence: 1,
             offsets: VecDeque::new(),
             video: None,
+            sessions: 0,
             ended: None,
         }
     }
 
     fn session(&mut self, width: u32, height: u32) {
         self.video = Some((width, height));
+        self.sessions = self.sessions.saturating_add(1);
     }
 
     /// Keeps `picture` as the latest frame and returns its sequence.
@@ -556,6 +604,13 @@ impl FrameSlot {
         self.state.lock().ok().and_then(|state| state.video)
     }
 
+    fn sessions(&self) -> Result<u64, FreshWaitFailure> {
+        self.state
+            .lock()
+            .map(|state| state.sessions)
+            .map_err(|_| FreshWaitFailure::Poisoned)
+    }
+
     /// #398 R1 §5.2 (RD-3i): the latest frame once it meets `floor` (any frame without one),
     /// waiting at most `wait`. A stream that ended fails at once.
     pub(crate) fn wait_fresh(
@@ -565,7 +620,62 @@ impl FrameSlot {
         margin: Duration,
         clock: &dyn SlotClock,
     ) -> Result<SlotFrame, FreshWaitFailure> {
-        let deadline = clock.now() + wait;
+        self.wait_fresh_until(floor, clock.now() + wait, margin, clock)
+    }
+
+    /// Workflow #402 SCRCPY-STILL: a capture with a floor. It waits up to [`RESET_QUIET_WAIT`]
+    /// for a frame that meets the floor; when none comes, it sends the server one video reset
+    /// through `control` as soon as `gate` allows one (never before it may, and at most one
+    /// for this capture), then waits for a frame that meets the floor until `fresh_wait` has
+    /// passed since the capture started. Every frame, a frame of the session the reset started
+    /// too, is delivered only when it meets the floor by the same checks ([`SlotState::meets`]).
+    /// A reset `control` refuses ends the stream (`StreamEnd::ControlClosed`).
+    pub(crate) fn wait_fresh_or_reset(
+        &self,
+        floor: CaptureFloor,
+        fresh_wait: Duration,
+        margin: Duration,
+        gate: &mut ResetGate,
+        control: &mut dyn ResetVideo,
+        clock: &dyn SlotClock,
+    ) -> Result<SlotFrame, FreshWaitFailure> {
+        let started = clock.now();
+        let deadline = started + fresh_wait;
+        let quiet_until = started + fresh_wait.min(RESET_QUIET_WAIT);
+        match self.wait_fresh_until(Some(floor), quiet_until, margin, clock) {
+            Err(FreshWaitFailure::Stale { .. }) => {}
+            delivered_or_ended => return delivered_or_ended,
+        }
+        loop {
+            let now = clock.now();
+            if now >= deadline {
+                break;
+            }
+            let sessions = self.sessions()?;
+            let allowed = gate.earliest(sessions, fresh_wait, now);
+            if allowed <= now {
+                gate.sent(now, sessions);
+                if control.reset_video().is_err() {
+                    self.update(|state| state.end(StreamEnd::ControlClosed));
+                }
+                break;
+            }
+            match self.wait_fresh_until(Some(floor), allowed.min(deadline), margin, clock) {
+                Err(FreshWaitFailure::Stale { .. }) => {}
+                delivered_or_ended => return delivered_or_ended,
+            }
+        }
+        self.wait_fresh_until(Some(floor), deadline, margin, clock)
+    }
+
+    /// [`Self::wait_fresh`] up to the instant `deadline` of `clock`.
+    fn wait_fresh_until(
+        &self,
+        floor: Option<CaptureFloor>,
+        deadline: Instant,
+        margin: Duration,
+        clock: &dyn SlotClock,
+    ) -> Result<SlotFrame, FreshWaitFailure> {
         let mut state = self.state.lock().map_err(|_| FreshWaitFailure::Poisoned)?;
         loop {
             if let Some(end) = state.ended {
@@ -585,6 +695,44 @@ impl FrameSlot {
             }
             state = clock.wait(&self.ready, state, deadline)?;
         }
+    }
+}
+
+/// Workflow #402 SCRCPY-STILL: when a stream's next video reset may be sent. Never while the
+/// last one is in flight: sent, with no capture session started since, and less than the
+/// capture's whole wait (`fresh_wait`) since it was sent (by then no capture waits for it any
+/// more, so it counts as lost). Never within [`RESET_MIN_INTERVAL`] of the last one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ResetGate {
+    last: Option<SentReset>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SentReset {
+    at: Instant,
+    /// The sessions the stream had started when the reset was sent.
+    sessions: u64,
+}
+
+impl ResetGate {
+    /// The earliest instant a reset may be sent, `now` when one may be sent at once; `sessions`
+    /// is how many capture sessions the stream has started so far.
+    pub(crate) fn earliest(&self, sessions: u64, fresh_wait: Duration, now: Instant) -> Instant {
+        let Some(last) = self.last else {
+            return now;
+        };
+        let spaced = last.at + RESET_MIN_INTERVAL;
+        let landed = if sessions > last.sessions {
+            last.at
+        } else {
+            last.at + fresh_wait
+        };
+        spaced.max(landed).max(now)
+    }
+
+    /// Records a reset sent at `at`, when the stream had started `sessions` sessions.
+    pub(crate) fn sent(&mut self, at: Instant, sessions: u64) {
+        self.last = Some(SentReset { at, sessions });
     }
 }
 
@@ -711,6 +859,48 @@ struct StreamHandle {
     reader: JoinHandle<()>,
 }
 
+/// Workflow #402 SCRCPY-STILL: the control channel of one stream. `sender` sends the video
+/// reset and nothing else; `socket` is kept only to shut the channel down; `drain` reads and
+/// drops what the device sends.
+struct ControlHandle {
+    sender: ResetOnlyControl<TcpStream>,
+    socket: TcpStream,
+    drain: JoinHandle<()>,
+    gate: ResetGate,
+}
+
+impl ControlHandle {
+    fn open(socket: TcpStream) -> DeviceResult<Self> {
+        let duplicate = |socket: &TcpStream| {
+            socket.try_clone().map_err(|error| {
+                start_failure(
+                    crate::codes::DeviceStage::CaptureScrcpySocket.location(),
+                    error,
+                )
+            })
+        };
+        let mut device_messages = duplicate(&socket)?;
+        let shutdown = duplicate(&socket)?;
+        let drain = thread::Builder::new()
+            .name("scrcpy-control".to_owned())
+            .spawn(move || {
+                drain_device_messages(&mut device_messages);
+            })
+            .map_err(|error| {
+                start_failure(
+                    crate::codes::DeviceStage::CaptureScrcpyStreamSpawn.location(),
+                    error,
+                )
+            })?;
+        Ok(Self {
+            sender: ResetOnlyControl::new(socket),
+            socket: shutdown,
+            drain,
+            gate: ResetGate::default(),
+        })
+    }
+}
+
 /// #402 RD-3: the scrcpy stream capture backend. Explicit selection only, on a real device only
 /// (`CaptureBackendChoice::allowed_on`).
 pub struct ScrcpyBackend {
@@ -723,12 +913,14 @@ pub struct ScrcpyBackend {
     forward_port: Option<u16>,
     child: Option<Child>,
     stream: Option<StreamHandle>,
+    control: Option<ControlHandle>,
     close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
 }
 
 impl ScrcpyBackend {
-    /// Pushes the verified server, forwards its socket, starts it and waits for its first
-    /// frame. A failure after the forward closes what was opened.
+    /// Pushes the verified server, forwards its socket, starts it, connects its video and
+    /// control sockets and waits for its first frame. A failure after the forward closes what
+    /// was opened.
     pub fn open(
         adb_config: AdbConfig,
         target: DeviceTarget,
@@ -766,6 +958,7 @@ impl ScrcpyBackend {
             forward_port: Some(port),
             child: None,
             stream: None,
+            control: None,
             close_result: None,
         };
         match backend.start(&adb, scid, port, (natural.width, natural.height)) {
@@ -790,8 +983,12 @@ impl ScrcpyBackend {
             })?;
         self.child = Some(child);
         let deadline = Instant::now() + self.config.start_timeout;
+        // The server accepts the video socket, sends its connection byte on it, then accepts the
+        // control socket, and only then sends the stream header on the video socket.
         let mut socket = self.connect(port, deadline)?;
+        let control = connect_control(port, deadline, self.config.fresh_wait)?;
         read_stream_header(&mut socket, deadline)?;
+        self.control = Some(ControlHandle::open(control)?);
         socket.set_read_timeout(None).map_err(|error| {
             start_failure(
                 crate::codes::DeviceStage::CaptureScrcpySocket.location(),
@@ -908,6 +1105,7 @@ impl ScrcpyBackend {
         let mut outcome = DeviceResourceCloseOutcome::confirmed(0);
         let mut failure: Option<DeviceError> = None;
         let stream = self.stream.take();
+        let control = self.control.take();
         // Closing the socket ends the server's encoder and the reader's blocking read.
         if let Some(stream) = &stream
             && let Err(error) = stream.socket.shutdown(Shutdown::Both)
@@ -916,6 +1114,18 @@ impl ScrcpyBackend {
             fold_failure(
                 &mut failure,
                 DeviceError::fatal(format!("failed to close the scrcpy video socket: {error}")),
+            );
+        }
+        // Closing the control socket ends the server's controller and the drain's blocking read.
+        if let Some(control) = &control
+            && let Err(error) = control.socket.shutdown(Shutdown::Both)
+            && error.kind() != ErrorKind::NotConnected
+        {
+            fold_failure(
+                &mut failure,
+                DeviceError::fatal(format!(
+                    "failed to close the scrcpy control socket: {error}"
+                )),
             );
         }
         if let Some(child) = self.child.as_mut() {
@@ -951,6 +1161,16 @@ impl ScrcpyBackend {
                 Err(_) => fold_failure(
                     &mut failure,
                     DeviceError::fatal("the scrcpy stream reader panicked")
+                        .with_resource_summary(DeviceResourceQuiescence::Confirmed, 1),
+                ),
+            }
+        }
+        if let Some(control) = control {
+            match control.drain.join() {
+                Ok(()) => outcome = outcome.combine(DeviceResourceCloseOutcome::confirmed(1)),
+                Err(_) => fold_failure(
+                    &mut failure,
+                    DeviceError::fatal("the scrcpy control reader panicked")
                         .with_resource_summary(DeviceResourceQuiescence::Confirmed, 1),
                 ),
             }
@@ -1006,12 +1226,22 @@ impl CaptureBackend for ScrcpyBackend {
             ));
         };
         let started = Instant::now();
-        let picked = slot.wait_fresh(
-            floor,
-            self.config.fresh_wait,
-            self.config.fresh_margin,
-            &SystemSlotClock,
-        );
+        let picked = match (floor, self.control.as_mut()) {
+            (Some(floor), Some(control)) => slot.wait_fresh_or_reset(
+                floor,
+                self.config.fresh_wait,
+                self.config.fresh_margin,
+                &mut control.gate,
+                &mut control.sender,
+                &SystemSlotClock,
+            ),
+            (floor, _) => slot.wait_fresh(
+                floor,
+                self.config.fresh_wait,
+                self.config.fresh_margin,
+                &SystemSlotClock,
+            ),
+        };
         let picked = match picked {
             Ok(picked) => picked,
             Err(failure) => return Err(self.fresh_failure(failure)),
@@ -1049,6 +1279,39 @@ impl Drop for ScrcpyBackend {
             }
         }
     }
+}
+
+/// Workflow #402 SCRCPY-STILL: connects the control socket, once, after the video socket has
+/// its connection byte (the server is listening then and sends no such byte on a second socket).
+/// A write that cannot finish within `write_bound` (one capture's whole wait) fails.
+fn connect_control(port: u16, deadline: Instant, write_bound: Duration) -> DeviceResult<TcpStream> {
+    let socket_failure = |error: std::io::Error| {
+        start_failure(
+            crate::codes::DeviceStage::CaptureScrcpySocket.location(),
+            error,
+        )
+    };
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| {
+            start_failure(
+                crate::codes::DeviceStage::CaptureScrcpyConnect.location(),
+                "the scrcpy server did not accept the control connection within the start timeout",
+            )
+        })?;
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let socket = TcpStream::connect_timeout(&address, remaining).map_err(|error| {
+        start_failure(
+            crate::codes::DeviceStage::CaptureScrcpyConnect.location(),
+            error,
+        )
+    })?;
+    socket.set_nodelay(true).map_err(socket_failure)?;
+    socket
+        .set_write_timeout(Some(write_bound))
+        .map_err(socket_failure)?;
+    Ok(socket)
 }
 
 fn read_stream_header(socket: &mut TcpStream, deadline: Instant) -> DeviceResult<()> {
