@@ -1,16 +1,16 @@
-# Command-line installation (`actingctl install`)
+# Command-line installation (the Lab's rescue module)
 
 Workflow #421 (Alice, #405, 2026-10-24: 「你这边直接开始使用/新增命令行安装的方式就行」). The
-frozen model is INST-M v1.0 (`rd-1024\install-design\model.md`). `actingctl install` installs,
-updates and rolls back a **single-location root** from the command line: verified release
+frozen model is INST-M v1.0 (`rd-1024\install-design\model.md`). The Lab's rescue module
+(`actinglab <row>`, "The Lab's rescue module" below) installs, updates and rolls back a **single-location root** from the command line: verified release
 builds kept under the root, an in-place update with a journal, a gated rollback, the
 configuration candidate, the instances, the standard packs and a fresh root. It is the
 installer of a single-location root ([runtime-watchdog.md](runtime-watchdog.md), "Layout").
+Until Workflow #434 LAB-7 (0.12.64) `actingctl install` ran the same commands; LAB-7 deleted it.
 
-The family exists in the CLI only, like `start` and `restart`: configuration file edits and
-daemon restarts belong to the person, so no MCP tool drives it. A UI drives these commands as
-child processes and reads their one result line, as acsetup drives `actingctl` today. The
-commands are game-neutral: every alias, game, package and value comes from the configuration
+A UI drives these commands as child processes (`actinglab <row>`) and reads their one result
+line; which rows the Lab's MCP server serves, and how, is [lab-two-entries.md](lab-two-entries.md)
+§5's. The commands are game-neutral: every alias, game, package and value comes from the configuration
 or a bundle; nothing in Tools names one, nor a path of a machine.
 
 Slices (model §12): INST-0 this document and the codes; **INST-1** release verify and stage,
@@ -72,12 +72,18 @@ inventory.
 
 ## Common rules
 
-- **Form.** `actingctl install <group> <verb> --root <root> …` (`install adopt`, `install undo`,
-  `install resume`, `install status` and `install leftovers` have no verb). Like `watchdog` and
-  `start`, the family runs before `--state-root` parsing; the state root comes from the root's
-  configuration.
-- **Output.** Exactly one JSON line on stdout, `{…result, "outcome": …}`, through actingctl's
-  result line (#378 A5). A refusal's line carries the members that say why (for example the
+- **Form.** This document names the installer's commands `install <group> <verb>`, as their
+  journals and codes name them (`operation` `install_release_verify`, `install_adopt`, …;
+  `install adopt`, `install undo`, `install resume`, `install status` and `install leftovers` have
+  no verb), with the inputs the installer takes (`--root <root>`, `--plan <id>`, `--preview`,
+  `--accept-ledger-one-way`, `--stop --hold <reason> --start`, `--known-pause`, `--ack-guard`,
+  `--with-config`). A person runs each as the Lab's rescue row that "The Lab's rescue module" maps
+  it to (`actinglab <row>`): the row acts on the root of the `actinglab.exe` that runs it, takes
+  none of those inputs and sets them as that section says (one call plans and applies, a one-way
+  ledger edge is journalled, every pause is known, a failed guard is noted). The state root comes
+  from the root's configuration.
+- **Output.** Exactly one JSON line on stdout, `{…result, "outcome": …}`, through the Lab's
+  result line (`crates/lab-ops`' `cli_line`, #378 A5). A refusal's line carries the members that say why (for example the
   failed `edges` of a plan) beside its outcome. A warning, error or fatal top adds its developer
   line on stderr. The exit code is the top outcome's category: 0 success, info or warning; 1
   error (usage included); 2 fatal. `ACTINGCOMMAND_DETAIL` is honoured. No English prose on the
@@ -107,19 +113,19 @@ inventory.
   not_evaluated, values}]`. A `fail` or `not_evaluated` refuses `guard_failed`
   (`install_guards`) unless the person names it with `--ack-guard <id>`; acknowledgments are
   journalled.
-- **Which actingctl runs it.** Any build that carries the family: the root's
-  `runtime\actingctl.exe`, or a kept build's `install\builds\<c>\runtime\actingctl.exe`. The
-  running program is the installer **I** of the interface checks; its ranges are its own
-  declaration (`component-interfaces.json`, the same file its manifest carries). Every root, a
-  scratch copy for a rehearsal included, is just `--root`.
+- **Which program runs it.** The root's `tools\actinglab.exe`, or a kept build's
+  `install\builds\<c>\tools\actinglab.exe` ("A deploy since LAB-7" below). The running program
+  is the installer **I** of the interface checks; its ranges are its own declaration
+  (`component-interfaces.json`, the same file its manifest carries). A scratch copy of a root for
+  a rehearsal is a root of its own, run by its own `tools\actinglab.exe`.
 - **Progress.** The journal is rewritten after every step; `install status --operation <id>`
   answers it.
 
 ## Release verify and stage (INST-1)
 
 ```text
-actingctl install release verify --dir <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>]
-actingctl install release stage  --root <root> --dir <dir> [--facts …] [--expect-tag …] [--expect-commit …] [--local-build]
+actinglab release verify <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>]
+actinglab release stage  <dir> [--facts …] [--expect-tag …] [--expect-commit …] [--local-build]
 ```
 
 `--dir` holds `actingcommand-runtime-<c>.zip`, `actingcommand-tools-<c>.zip` and `SHA256SUMS`
@@ -219,7 +225,7 @@ that holds the other kind of release when a stage resumes ends it interrupted wi
 ## Adopt (INST-1)
 
 ```text
-actingctl install adopt --root <root>
+actinglab adopt
 ```
 
 The first command on a root that scripts installed. It verifies `runtime\` and `tools\` against
@@ -236,14 +242,14 @@ operation (`kind` `adopt`: `copy_build`, `place_build`, `record_state`).
 ## Update and rollback (INST-1)
 
 ```text
-actingctl install update   plan  --root <root> --build <commit> [--preview] [--accept-ledger-one-way]
-actingctl install update   apply --root <root> --build <commit> --plan <id> [--accept-ledger-one-way]
-actingctl install rollback plan  --root <root> --to <commit> [--accept-ledger-one-way]
-actingctl install rollback apply --root <root> --to <commit> --plan <id> [--accept-ledger-one-way]
-actingctl install undo      --root <root> --operation <id>
-actingctl install resume    --root <root> --operation <id>
-actingctl install status    --root <root> [--operation <id>] [--check-rollback]
-actingctl install leftovers --root <root>
+actinglab deploy <commit> --plan                 # install update plan --build <commit> --preview
+actinglab deploy <commit> [--dir <dir>]          # install update apply, with stop, hold and start (below)
+actinglab rollback [--to <commit>] --plan        # install rollback plan
+actinglab rollback [--to <commit>]               # install rollback apply, with stop, hold and start
+actinglab undo <id>                              # install undo --operation <id>
+actinglab op resume <id>                         # install resume --operation <id>
+actinglab op status [<id>] [--check-rollback]    # install status [--operation <id>] [--check-rollback]
+actinglab leftovers                              # install leftovers
 ```
 
 `<commit>` is the full 40-hex commit of a kept build. INST-2 adds `--stop --hold <reason>
@@ -357,12 +363,12 @@ stopped, and until INST-3 it leaves the configuration alone.
 - **Running state.** An `actingcommand-actingd.exe` under the root (`runtime_running`) or a held
   owner lock (`owner_lock_held`) refuses unless `--preview`; a running state that cannot be read
   (the process probe, the state root's owner journal) refuses `processes_unreadable`. Images under the root that would be
-  replaced while running: `actingctl.exe` and, since 0.12.57 (Workflow #434 LAB-5G6), the Lab's
-  MCP server `actinglab-mcp.exe`, in `tools\` or `runtime\`, are renamed aside and keep running
+  replaced while running: the Lab's MCP server `actinglab-mcp.exe` (since 0.12.57, Workflow #434
+  LAB-5G6; since LAB-7, 0.12.64, it alone: `actingctl.exe` is deleted), in `tools\` or `runtime\`, is renamed aside and keeps running
   (listed as `running_renamed`); `adb.exe` is never moved and any other image waits
   (`running_image_blocks`, `path`, `pid`). INSTALL-BUSY: but a short-lived helper, the iOS bridge
-  `acib.exe` (the Runtime and the Lab start one per command), is renamed aside as `actingctl.exe`
-  is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
+  `acib.exe` (the Runtime and the Lab start one per command), is renamed aside as
+  `actinglab-mcp.exe` is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
   `running.renamed_helpers` (absent when none runs), never in `running.renamed`, so it asks no MCP
   client to reconnect. It rests on one premise, read from the helper's own source: each of its
   commands ends by its own deadline (`--timeout-ms`, which every caller gives). A `.part` of
@@ -523,11 +529,11 @@ check-config above).
 ## Formal stop, start and the hold (INST-2)
 
 ```text
-actingctl install stop  --root <root> --hold <reason> [--known-pause ALIAS=REASON]... [--ack-guard <id>]...
-actingctl install start --root <root> [--ack-guard <id>]...
-actingctl install release-hold --root <root> --reason <reason>
-actingctl install guards --root <root> --for stop|start [--hold <reason>] [--known-pause ALIAS=REASON]...
-actingctl install update apply --root <root> --build <commit> --plan <id> --stop --hold <reason> [--known-pause ALIAS=REASON]... [--start] [--ack-guard <id>]... [--detach]
+actinglab down [--reason <reason>]         # install stop --hold <reason> (the module's lab-<operation>-<ms> unless named)
+actinglab up                               # install start
+actinglab release-hold <reason>            # install release-hold --reason <reason>
+actinglab guards --for stop|start          # install guards --for stop|start
+actinglab deploy <commit> [--dir <dir>] [--detach]   # install update apply --stop --hold lab-deploy-<ms> --start
 ```
 
 Workflow #421 INST-2 (Runtime v0.12.19; #421 deploy design §4, §8 S2; fix round 1 after review
@@ -540,9 +546,7 @@ step resumable with `install resume`; nothing is killed, and nothing is deleted 
 `prune` that ends an update that succeeded (#503 INST-KEEP, "What an update keeps"). Each operation
 journals the
 configuration file's SHA-256 when it began (`inputs.config_sha256`), which the check `config`
-judges against. Run `install` from the newest kept build (`install\builds\<commit>\runtime\`):
-after an automatic rollback to a build before INST-2, the root's own `runtime\actingctl.exe`
-does not read the journals of kind `stop` or `start` or with `rollback` (review S2 L9).
+judges against.
 
 - **The hold** (`stop`, and the composite's first steps). Read from the running Runtime before
   anything changes: S0 (the owner epoch; every pause `{global, instances: [{alias, reason,
@@ -834,27 +838,33 @@ when `state.json` records them (it does not yet) and its register is the adopt's
 ## Configuration, instances, packs and a fresh root (INST-3 to INST-6)
 
 ```text
-actingctl install config show|diff     --root <root>
-actingctl install config set           --root <root> KEY=JSON...
-actingctl install config bind          --root <root> --instance <alias> (--maintenance | --startup <id> | --recognition <id> | --resource-package <id>) [--replace]
-actingctl install config policy        --root <root> --section <file> [--catalog-dir <dir> --catalog-name <name>] [--transition replace]
-actingctl install config lab-options   --root <root> [--authoring true|false] [--debugging true|false]
-actingctl install config commit plan|apply --root <root> [--plan <id>] [--while-running]
-actingctl install config discard       --root <root>
-actingctl install config restore       --root <root> --prev <actingd.config.json.prev-<ms>>
+install config show|diff     --root <root>
+install config set           --root <root> KEY=JSON...
+install config bind          --root <root> --instance <alias> (--maintenance | --startup <id> | --recognition <id> | --resource-package <id>) [--replace]
+install config policy        --root <root> --section <file> [--catalog-dir <dir> --catalog-name <name>] [--transition replace]
+install config lab-options   --root <root> [--authoring true|false] [--debugging true|false]
+install config commit plan|apply --root <root> [--plan <id>] [--while-running]
+install config discard       --root <root>
+install config restore       --root <root> --prev <actingd.config.json.prev-<ms>>
 actinglab instance add <alias> --game <g> --server <s> (--mumu-index <n> --touch-backend <b> --capture-backend <b> | --handset ios|android …) [--like <alias>] [--application-id <id>]
 actinglab instance remove <alias>
-actingctl install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--facts <file>] [--hot]
-actingctl install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
-actingctl install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
-actingctl install pack restore --root <root> --operation <id>
+install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--facts <file>] [--hot]
+install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
+install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
+install pack restore --root <root> --operation <id>
 actinglab new <new_root> --build <kept build dir or verified release dir> [--new-state-root <dir>] [--mumu-root <dir>] [--lab-authoring true|false] [--watchdog]
 ```
 
-(The last line is the Lab's rescue row, Workflow #453 S4: `actingctl install` has no `new`. So
-are the two `instance` lines: `actingctl install` has no `instance`; INST-5's planned
-`actingctl install instance add|remove --root <root> --alias <a> … [--commit-plan]` is not built,
-and the Lab's rescue module composes and commits each change in one call, below.)
+These are the installer's commands as the model names them; the last line is the Lab's rescue
+row `new` (Workflow #453 S4), and the two `instance` lines are the Lab's rescue rows, which
+compose and commit each change in one call, below (INST-5's planned `install instance
+add|remove --root <root> --alias <a> … [--commit-plan]` is not built). Of the others `install
+config restore` and `install pack plan|place` are not built, and the Lab's own rows `config
+restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one) and
+`place <bundle> [--sums <file>] [--facts <file>] [--plan]` do that work in their own forms ("The
+Lab's rescue module"); the rest are designed and not built, and hold the planned rescue rows
+`config file show|diff|set|bind|policy|lab-options|commit|discard`, `pack remove` and `pack
+restore` ([lab-operations.json](lab-operations.json)).
 
 - **Configuration** (INST-3). Every write goes to the candidate; the first write copies the live
   file and records its SHA-256 in `base.json` (refused `config_base_changed` once the live file
@@ -876,8 +886,8 @@ and the Lab's rescue module composes and commits each change in one call, below.
   coordinator's work order of 11-11). Only the Lab's rescue module serves it, as `instance add
   <alias> --game <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b>
   [--application-id <id>]`, every parameter but the application id required and none with a
-  default; it adds one emulator instance, bound by its index. Not in this slice: `actingctl
-  install instance add` and `instance remove`, INST-3's candidate commands, a handset, and INST-R
+  default; it adds one emulator instance, bound by its index. Not in this slice: the model's
+  `install instance add` and `instance remove`, INST-3's candidate commands, a handset, and INST-R
   (the instance written in one place). It does not wait for INST-3 and INST-R: it composes and
   commits the candidate itself, in one call.
   - **The application id** (Workflow #452, since 0.12.59; register §1.300, "Fix #452"). The
@@ -968,14 +978,13 @@ and the Lab's rescue module composes and commits each change in one call, below.
     `instance.added`, a pause reason name ([scheduling-pause.md](scheduling-pause.md):
     `[a-z0-9_.-]`, 1 to 64 bytes), drained as every pause is; the release hands back only the
     hold's own pauses, so it stays paused until a person lifts it (the console's resume,
-    `actingctl resume --state-root <s> --instance <alias>`, or since LAB-6S1b the Lab's
-    `resume <alias>`) when the account is ready. Not
+    or the Lab's `resume <alias>`) when the account is ready. Not
     registered by the started Runtime: from 0.12.59 (Workflow #454) the post-start check
     `bindings`, which judges the new file, fails (`post_check_failed`, `failed_checks`
     `bindings`, the row's `missing` the alias), the hold kept, and the pause is tried as after
     every stop after the swap (below); its pause refused: `post_check_failed` (`alias`, `count`
-    1), the hold kept, and `next` names `pause_added`, the core pause as actingctl runs it
-    (`actingctl pause --state-root <s> --instance <alias> --reason instance.added`). An
+    1), the hold kept, and `next` names `pause_added`, the Lab's core pause (`pause <alias>
+    --reason instance.added`; until LAB-7 the core pause as actingctl ran it). An
     operation that stops after the swap pauses it the same way while a Runtime answers. A stopped
     Runtime takes no pause of an alias it did not register, so the instance's own pause comes only
     after the new Runtime's readiness; the global pause below holds it until then.
@@ -997,8 +1006,8 @@ and the Lab's rescue module composes and commits each change in one call, below.
     (`runtime_not_running`; `runtime_stop_failed`, the Runtime's failure as the cause) before
     anything changed on disk, the hold's own pauses handed back. Every failure after it keeps it as
     the hold is kept: when the new instance's pause fails, the command ends `post_check_failed`
-    with both kept and `next` names `pause_added` and `actingctl_resume_global` (the core global
-    resume, "Ways out of a kept hold") beside `release-hold <its reason>`, which hands back the
+    with both kept and `next` names `pause_added` and `resume_global` (the core global resume,
+    "Ways out of a kept hold"; `actingctl_resume_global` until LAB-7) beside `release-hold <its reason>`, which hands back the
     global pause and the hold's instance pauses and nothing else. `config replace`, `config
     restore` and every other composite set no global pause.
   - **Its answer**: `install_command_done` (`install_instance_add`, `install_operation_id`,
@@ -1367,7 +1376,7 @@ and the Lab's rescue module composes and commits each change in one call, below.
   coordinator's rulings on board #453, not the owner's words). Only the Lab's rescue module serves
   it, as the row `new <new_root> --build <dir> [--new-state-root <dir>] [--mumu-root <dir>]
   [--lab-authoring true|false] [--watchdog]`, so that the Lab's command line and its MCP server both
-  have it; `actingctl install` gains nothing (no `install new`). The positional is `new_root` and
+  have it. The positional is `new_root` and
   the state root's option is `--new-state-root` (parameter `new_state_root`), never `--state-root`:
   the module refuses a parameter named `root` or `state_root` on every row (the coordinator
   accepted the name after the review); the row declares every parameter. It is the one rescue
@@ -1407,10 +1416,18 @@ and the Lab's rescue module composes and commits each change in one call, below.
     `record_state` (`state.json` v1: the live build
     installed by this operation, the kept build with `origin` `release` or `local_build` and its
     tag, `packs: []`, the configuration's `config_sha256`). After the first write a failed step
-    ends `install_operation_interrupted`, the journal and `current.json` kept, `next` naming
-    `actingctl install resume|undo --root <new_root> --operation <id>` (until LAB-7; any build of
-    this release or later runs them, and once the configuration is in place the new root's own
-    module answers `op resume` and `undo`). `resume` continues each step by its postcondition;
+    ends `install_operation_interrupted`, the journal and `current.json` kept. Since LAB-7
+    (0.12.64): once the configuration is in place, `next` names `resume` and `undo`, the new root's
+    own `<new_root>\tools\actinglab.exe op resume <id>` and `… undo <id>`; before it no row of the
+    Lab finds the root (every row but `new` locates it from its configuration) and a second `new`
+    into the folder is refused `root_not_empty`, so the answer names no command and carries
+    `move_aside` in place of `next`: `folder` (the new root) and `note`, which says that the state
+    root is created only after the configuration is written, that everything written so far into
+    the new root is inside that folder (a release's work folder, which the answer names as
+    `work_dir`, is apart from it), and to move it aside and run `new` again (the coordinator's decision: no
+    Lab row is built for it, since nothing of an installation exists yet). A `root_not_empty`
+    refusal of a root that holds such an unfinished operation answers the same way. `resume`
+    continues each step by its postcondition;
     `undo` (the unfinished operation, or the last finished one, under the writer lock and the
     stopped rule: `owner_lock_held`, `runtime_running`, `processes_unreadable`) sets each written
     item aside from the last, `state.json.rolledback-<ms2>`, the vision root's folder as
@@ -1436,7 +1453,8 @@ and the Lab's rescue module composes and commits each change in one call, below.
     is checked as it is, its salt kept), runs the new live build's check-config with
     `--install-root <new_root>` and renames it `actingd.config.json`; a refusal ends the operation
     refused, `config_refused_by_target` (`path` the part, check-config's outcome as the cause),
-    the part kept, `next` naming its undo; a check-config that does not answer is
+    the part kept, and (since LAB-7, the configuration not being written) `move_aside` in place
+    of `next`, as above; a check-config that does not answer is
     `install_operation_interrupted` with `check_config_unanswered`.
   - **Not this command's** (Workflow #453 S11, [state-root-installation.md](state-root-installation.md)):
     `new` mints no installation identity (`install\identity.json`) and writes no state-root record
@@ -1488,14 +1506,33 @@ and the Lab's rescue module composes and commits each change in one call, below.
 
 [lab-two-entries.md](lab-two-entries.md) §5 to §7; the rows of module `rescue` in
 [lab-operations.json](lab-operations.json); register §1.287, "Slice LAB-3". The installer's code
-moved from `apps/actingctl` to `crates/lab-rescue` and runs with one of two faces. **`actingctl
-install` keeps the face this document describes, every option, output, code and
-exit, until LAB-7 deletes it**; a journal it writes is byte for byte what it wrote before. The
-Lab's rescue module (`actinglab <row>`, `actinglab serve --stdio`) runs the same commands with
-the rescue face:
+moved from `apps/actingctl` to `crates/lab-rescue` (LAB-3). Since LAB-7 (0.12.64) deleted
+`actingctl install`, which kept the face of the command forms above, the Lab's
+rescue module (`actinglab <row>`, `actinglab serve --stdio`) is the one program that runs them,
+with the rescue face. The rows that run the installer's commands:
 
-- **No root word.** It acts on the root of the `actinglab.exe` that runs it (`<root>\tools\` until
-  LAB-7 moves it to `runtime\`); `--root` and `--state-root` are refused as unknown arguments.
+| The installer's command | The rescue row |
+|---|---|
+| `install release verify` | `release verify <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>]` |
+| `install release stage` | `release stage <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>] [--local-build]` |
+| `install adopt` | `adopt` |
+| `install update plan --preview` | `deploy <tag\|commit> --plan` |
+| `install update apply --stop --hold --start` (with `release stage` of `--dir`) | `deploy <tag\|commit> [--dir <dir>] [--detach]`, the hold `lab-deploy-<ms>` |
+| `install rollback plan`, `install rollback apply` | `rollback [--to <tag\|commit>] [--plan] [--detach]` |
+| `install undo --operation <id>` | `undo <id>` |
+| `install resume --operation <id>` | `op resume <id>` |
+| `install status [--operation <id>] [--check-rollback]` | `op status [<id>] [--check-rollback] [--state-root-installation]` |
+| `install leftovers` | `leftovers` |
+| `install stop --hold <reason>` | `down [--reason <reason>]` |
+| `install start` | `up` |
+| `install release-hold --reason <reason>` | `release-hold <reason>` |
+| `install guards --for stop\|start` | `guards --for stop\|start` |
+| the composites of the module | `config replace <file> [--sha <sha256>]`, `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one; the installer's `install config restore` is not built), `instance add <alias> …`, `instance device <alias> …`, `instance remove <alias>`, `place <bundle> [--sums <file>] [--facts <file>] [--plan]` (the installer's `install pack plan\|place` is not built), `new <new_root> --build <dir> …` |
+
+The rescue face:
+
+- **No root word.** It acts on the root of the `actinglab.exe` that runs it (`<root>\tools\`;
+  LAB-7 keeps it there); `--root` and `--state-root` are refused as unknown arguments.
 - **The initiator.** Every journal an operation of the module writes has `initiator` (§4.3 of the
   contract's words) from before its first step; an `undo` records its own initiator in the undo
   record; a resumed operation keeps the face its journal began with. `unlock` passes the initiator
@@ -1531,7 +1568,7 @@ the rescue face:
   the root or its operations folder cannot be read) is left out of `next` all the same, and the
   answer says so (fix 3): the note `install_caveat_noted` of `install_release_hold` with
   `install_caveat` `hold_ownership_unconfirmed`, `hold_reason` when the reason parses, the read
-  failure as its cause. `actingctl install release-hold` and `install stop` are unchanged.
+  failure as its cause.
   Workflow #421 INST-5b: a global pause is the module's own only when the pause step of such a
   journal recorded it (`own_pauses.global`, only `instance add`'s does) and it shows the hold's
   reason now; in the owner epoch the step recorded, only at the revision it recorded, in a later
@@ -1562,12 +1599,12 @@ the rescue face:
   replace` and `config restore` end so before anything changed, the run goes on, and the operation
   runs again once it has ended (or after a person's `pause` of the instance, which the hold then
   keeps as a known pause). A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
-  a change on disk the hold stays as for `actingctl install` (a failed start or post-check,
+  a change on disk the hold stays (a failed start or post-check,
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
   applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
   INSTALL-BUSY: a release of the module's own hold (`release-hold`, the hand-back after a refusal)
-  asks the hold's global pause and every instance as `actingctl install`'s does and refuses by
+  asks the hold's global pause and every instance as the installer's `release-hold` does and refuses by
   the same rule ("Formal stop, start and the hold", `release-hold`): `runtime_not_running` only
   when no Runtime answered, `instances_not_idle` for a busy device, `hold_release_refused` for
   another refusal of an answering Runtime, `kept: true` with `release` naming `resumed` and
@@ -1611,31 +1648,24 @@ the rescue face:
   reason `instance.added` and the revision the Runtime answered: it stays paused as a newly added
   instance and waits for a person's resume. `held_again` is absent when no instance was held
   again, so every other release records and answers as before. No vocabulary word is added.
-  `actingctl install release-hold` (its face, whose answer is the step's evidence) is
-  unchanged and still lists such an instance as resumed, while the instance really stays paused
-  with `instance.added`: the safe side.
-- **Ways out of a kept hold** (fix 2). Every answer of the module whose own pauses stay says `hold`
-  `kept: true` and gives in `next` only ways out that work today, none naming another party's
-  hold: `release_hold`, the module's own `release-hold <reason>`; until LAB-7 deletes actingctl,
-  `actingctl_release_hold`, `actingctl install release-hold --root <root> --reason <reason>` (it
-  resumes the instances paused with exactly that reason, the module's own), and `actingctl_resume`,
-  one `actingctl resume --state-root <state root> --instance <alias>` per instance the pause step
-  paused that the running Runtime shows paused with the reason now (none when no status can be
-  read), and (Workflow #421 INST-5b) `actingctl_resume_global`, `actingctl resume --state-root
-  <state root>`, the core global resume, when the running Runtime shows the hold's own global
-  pause (`actingctl install release-hold` leaves a global pause). The core `resume` is named as
-  actingctl runs it until then. Since LAB-6S1b (0.12.58) the Lab's own `resume <instance>` (and
-  `resume` for the global pause), which binds the Lab channel, is a way out too: the Runtime no
-  longer refuses a resume from the Lab's envelope (lab-two-entries.md §2.4); `next` does not name
-  it. **After LAB-7** deletes actingctl, what stays is the
-  module's own `release-hold <reason>` and the Lab's core `resume <instance>` (on the Lab channel);
-  LAB-7 drops the `actingctl_*` forms.
+- **Ways out of a kept hold** (fix 2; since LAB-7, 0.12.64). Every answer of the module whose own
+  pauses stay says `hold` `kept: true` and gives in `next` only ways out that work today, none
+  naming another party's hold: `release_hold`, the module's own `release-hold <reason>`;
+  `resume`, one Lab `resume <alias>` per instance the pause step paused that the running Runtime
+  shows paused with the reason now (none when no status can be read); and (Workflow #421 INST-5b)
+  `resume_global`, the Lab's `resume`, the core global resume, when the running Runtime shows the
+  hold's own global pause. The Lab's core rows bind the Lab channel, and since LAB-6S1b (0.12.58)
+  the Runtime no longer refuses a resume from the Lab's envelope (lab-two-entries.md §2.4).
+  `instance add`'s `pause_added` (and `instance device`'s `pause_changed`) is the Lab's
+  `pause <alias> --reason <reason>` with the operation's own pause reason. Before
+  LAB-7, `next` named actingctl's forms instead (`actingctl_release_hold`, `actingctl_resume`,
+  `actingctl_resume_global`).
 - **Its own running image.** The module runs from `<root>\tools\actinglab.exe`, which an update
   replaces: the image of the process that plans (matched by its process id) is renamed aside as
-  `actingctl.exe` is and runs on (`running.renamed_own` in the plan); any other running
+  `actinglab-mcp.exe` is and runs on (`running.renamed_own` in the plan); any other running
   `actinglab.exe` under the root still refuses `running_image_blocks` (an MCP server or another
   CLI run of it: close it first).
-- **Guards report.** Every row of "Guards" below is evaluated as for `actingctl install` and none
+- **Guards report.** Every row of "Guards" below is evaluated and none
   refuses: a row that fails or is not evaluated is noted with the warning `install_caveat_noted`,
   `install_caveat` `guard_failed` and the rows as `install_guards`, and the journal keeps the rows.
   A start waits for memory up to `install.start.memory_wait_ms` as before, then goes on and
@@ -2144,8 +2174,8 @@ the rescue face:
   - **Before: `--plan`.** The rescue module's `undo <op> --plan` (the row's switch `plan`), for a
     `pack_place` operation only (another kind is refused `actingctl_usage_invalid`, `unusable`,
     `--plan`, once its journal is loaded and before anything else of its undo is judged;
-    `actingctl install undo` does not take the flag and refuses it as unknown, its face
-    unchanged), judges what the undo judges before its
+    the installer's own face, `actingctl install undo`'s until LAB-7, does not take the flag and
+    refuses it as unknown), judges what the undo judges before its
     first write, the same refusals in the same order (for a placement begun while no Runtime ran,
     its stopped rule), but takes no writer lock and writes nothing, as no plan form does; then
     answers `install_command_done` of `install_undo` (`install_operation_id`,
@@ -2207,7 +2237,7 @@ the rescue face:
 - **`vision manifest --provider cpu|directml` and `vision check`** (Workflow #453 S7, since
   0.12.60; register §1.355; [vision-model-folders.md](vision-model-folders.md), "The manifest";
   the coordinator's rulings on board #453, not the owner's words). Two read-only rows, `runtime`
-  `offline`, `writes` false; no `actingctl install` command. `vision manifest` runs the live
+  `offline`, `writes` false. `vision manifest` runs the live
   build's `actingd vision manifest --provider <p>` and answers its manifest as `report`
   (`install_command_done`, operation `install_vision_manifest`). `vision check` reads the root's
   configuration as every row does; then (fix 1, in this order), for each game root below the
@@ -2262,7 +2292,7 @@ the rescue face:
 - **`vision place --from <dir>`** (Workflow #453 S9, since 0.12.60; register §1.367;
   [vision-model-folders.md](vision-model-folders.md), "Placing a vision root from a folder"; the
   coordinator's rulings on board #453, not the owner's words). A row of this module only
-  (`writes` true, `runtime` `offline`); `actingctl install` has no such command. It fetches
+  (`writes` true, `runtime` `offline`). It fetches
   nothing and names no address.
   - **Which files, and where.** The live build's `actingd vision check --config <the root's
     configuration> --install-root <root>` (as `vision check` runs it, without `--model`, within its
@@ -2331,7 +2361,7 @@ the rescue face:
 - **`state-root claim [--new-identity]`** (Workflow #453 S12, since 0.12.60; register §1.368;
   [state-root-installation.md](state-root-installation.md), "Handing a state root over"; the
   coordinator's rulings on board #453, not the owner's words). `writes`, `irreversible`, `runtime`
-  `offline`; no `actingctl install` command. It reads the root's configuration as every row does,
+  `offline`. It reads the root's configuration as every row does,
   applies the update path's stopped rule (`owner_lock_held`, `runtime_running` with the image's
   `pid`, `processes_unreadable`), then runs the live build's `actingd claim-state-root --config
   <the root's configuration> --actor <initiator>` (and `--new-identity` when given) within
@@ -2368,8 +2398,7 @@ the rescue face:
   (the stopped rule, the plan's running images), and a background operation's answer tells its
   caller to follow it with `op status`, so a check-config started then could make the operation's
   stop answer `runtime_running` or its plan count one Runtime too many; the answer's own
-  `unfinished` says why the member is not there. Read only; `actingctl install status` is
-  unchanged.
+  `unfinished` says why the member is not there. Read only.
 - **Until LAB-6** a request the module sends to a running Runtime goes on the CLI channel with the
   CLI envelope, as `actingctl install`'s do.
 - **Journals across versions** (the coordinator's ruling of 2026-11-10, LAB-3 fix 1; no
@@ -2378,19 +2407,32 @@ the rescue face:
   kinds `config_replace` and `pack_place`; since 0.12.60, Workflow #453 S9, the kind
   `vision_place` and its step `vision_file`, which a build before 0.12.60 does not read either):
   the testing phase keeps no old-version compatibility
-  (Alice, 2026-10-11). `actingctl install` writes its journals byte for byte as before, and this
-  build reads the older ones. **Operational rule until LAB-7** (lifted in 0.12.62): until 0.12.62
-  production deployed through `actingctl install` (the coordinator's deploy kit) and kept the
-  module's `deploy`, `rollback`, `place`, `config replace`, (Workflow #453 S9) `vision place` and
+  (the owner, 2026-10-11). This build reads the journals `actingctl install` wrote.
+  **Operational rule until LAB-7** (a record; lifted in 0.12.62): until 0.12.62 production
+  deployed through `actingctl install` (the coordinator's deploy kit) and kept the module's
+  `deploy`, `rollback`, `place`, `config replace`, (Workflow #453 S9) `vision place` and
   (Workflow #453 S12) `state-root claim` off the production root, so that no journal an older
   installer cannot read appeared there. The owner's ruling of 2026-11-15 keeps nothing compatible
-  with earlier builds, so that reason is gone: only the build a deploy replaces must read the
-  module's journals, and that build (v0.12.61 for 0.12.62) reads every kind above, its
-  `actingctl install` being the module's own code (`crates/lab-rescue`). Since 0.12.62 production
-  deploys through the module (`release stage`, `deploy`, `op status`, run from the live build's
-  kept `actinglab`), with `actingctl install` of the build it replaced as the way back
-  (`install resume`, `install undo`, `install release-hold`); the rule keeps no row of the module
-  off the production root any more.
+  with earlier builds, so that reason went: only the build a deploy replaces must read the
+  module's journals, and that build (v0.12.61 for 0.12.62) read every kind above, its
+  `actingctl install` being the module's own code (`crates/lab-rescue`). From 0.12.62 until
+  LAB-7 production deployed through the module (`release stage`, `deploy`, `op status`, run from
+  the live build's kept `actinglab`), with `actingctl install` of the build it replaced as the
+  way back; the rule kept no row of the module off the production root any more.
+- **A deploy since LAB-7** (Workflow #434 LAB-7, since 0.12.64; register §1.287, "Slice LAB-7";
+  the owner's ruling of 11-15 that nothing is kept compatible with earlier builds). `actingctl`
+  is deleted, and production deploys through the Lab's own rows, run from the root's
+  `tools\actinglab.exe` (or a kept build's `install\builds\<commit>\tools\actinglab.exe`):
+  `release stage <dir>`, then `deploy <commit> [--dir <dir>]` (one call: stage, plan, stop with
+  its hold, apply, start, alive, release), `op status` to follow it, `release-hold <reason>` for a
+  hold it kept, and `guards --for stop|start` beforehand. A Runtime half without `actingctl.exe`
+  plans as any other: a live file the target lacks is listed under `extra` and left in place
+  (`runtime\actingctl.exe` and `tools\actingcommand-mcp-entry.exe` of the build before stay on
+  disk until a person removes them; no deploy deletes them). An interrupted `new` whose
+  configuration is not written yet is the one case no row of the module reaches (every row but
+  `new` locates its root from its configuration, and a second `new` into the folder is refused
+  `root_not_empty`): its answer names no command, only `move_aside` (the new root's folder and
+  why), since nothing of an installation exists yet (see "Fresh root").
 
 ## Interface checks
 
@@ -2443,7 +2485,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
-| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actingctl.exe`, `actinglab-mcp.exe` and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
+| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image) and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
 | with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
@@ -2457,16 +2499,17 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 - `install\writer.lock` is held exclusively from before the first change to after the last one;
   in a composite update from before the hold until after readiness. While it is held the
-  launcher runs nothing, a tick answers `watchdog_installer_busy` (row 7a), and `actingctl start`
-  and `restart` refuse. A free lock is held shared by a tick until the tick ends; the installer
+  launcher runs nothing, a tick answers `watchdog_installer_busy` (row 7a), and the Lab's
+  `restart` (the watchdog's manual start, as `up` is on an A/B root) refuses. A free lock is held shared by a tick until the tick ends; the installer
   waits `install.lock_wait_ms` for it.
-- `<root>\watchdog\run.lock` is held by the installer's start, as by `actingctl start`.
+- `<root>\watchdog\run.lock` is held by the installer's start, as by the watchdog's manual start
+  (the Lab's `restart`).
 - A `request-shutdown` close is a formal close (row 6); the installer's start is a formal start
   for the watchdog.
 - **Row 7a″.** While `install\current.json` names an unfinished update or rollback (or the undo
   of one, which keeps its kind), a tick that would consider a start answers
   `watchdog_installer_unfinished` (warning, `install_operation_id`) and starts nothing, and
-  `actingctl start` and `restart` refuse the same way
+  the Lab's `restart` refuses the same way
   ([runtime-watchdog.md](runtime-watchdog.md), "Decision"). The OS releases the writer lock when
   an installer dies, so without the row the watchdog would start a half-swapped root. An
   unfinished `release stage` or `adopt` changes only `install\` and does not hold a start back
@@ -2489,30 +2532,30 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 ### Running images
 
-`actingctl.exe` images (MCP servers, reads) are renamed aside while running and keep running;
+The Lab's MCP server's images are renamed aside while running and keep running (since LAB-7,
+0.12.64, no longer `actingctl.exe` images, which no build carries);
 `adb.exe` is never moved and `adb kill-server` is never used; any other running image under the
 root that would change refuses (`running_image_blocks`); unchanged files are never
 touched; MCP servers left on renamed images are listed so the person reconnects them (an MCP
 entry switches its own child; #411 P49). The Lab's MCP server (Workflow #434 LAB-5G6, 0.12.57;
 the coordinator's ruling 5 on board #434): an `actinglab-mcp.exe` image, in `tools\` or
-`runtime\`, is renamed aside as an `actingctl.exe` image is, by the same rule (the file name), and
-listed with them (`running.renamed` in the plan, `running_renamed` and the caveat
+`runtime\`, is renamed aside by the file name, and
+listed (`running.renamed` in the plan, `running_renamed` and the caveat
 `mcp_clients_on_previous_build` after apply). It serves MCP by its image name, whatever its
 command line: the process probe's one predicate marks `mcp_serve` for an `mcp-serve` command line
 and for an image named `actinglab-mcp.exe`, also once renamed aside (`actinglab-mcp.exe.old-<ms>`),
 so `install status` lists it among `mcp_servers_on_old_images` and the notice's
-`mcp_clients_reconnect` counts it as an `actingctl.exe mcp-serve`; and the second MCP entry,
+`mcp_clients_reconnect` counts it as an MCP server; and the second MCP entry,
 `actingcommand-mcp-entry-g2.exe`, is an entry as the first is, so a server it started asks no
 client to reconnect (the coordinator's ruling of 2026-11-12). The rows keep their members (`pid`,
 `path`, `mcp_serve`): `path` names the program. The Lab's rescue module (LAB-3 fix 1): the image
 of the
 process that plans, matched by its process id (`<root>\tools\actinglab.exe` running the module),
 is renamed aside the same way and listed as `running.renamed_own`; another running
-`actinglab.exe` still refuses. `actingctl install`'s planning is unchanged: its own image is
-`actingctl.exe`. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in `tools\` or
-`runtime\`, by its file name and whoever started it (the Runtime starts one per screenshot, touch
-and application command of an iOS handset, the Lab one per listing), is renamed aside as an
-`actingctl.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
+`actinglab.exe` still refuses. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
+`tools\` or `runtime\`, by its file name and whoever started it (the Runtime starts one per
+screenshot, touch and application command of an iOS handset, the Lab one per listing), is renamed
+aside as an `actinglab-mcp.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
 caveat, no `mcp_clients_reconnect`. The premise, read from its own source: every command it takes
 ends by its own deadline (`--timeout-ms`, which every caller gives; the Runtime's are seconds, a
 gesture's at most its length and a margin), so the old image ends by itself. Only its name puts it
@@ -2619,13 +2662,13 @@ looks at the state disk first.
   Runtime and starts it again. Not an apply without `--stop`, a swap or an `instance add` while no
   Runtime answers, an `instance add` a running Runtime applies without a restart (Workflow #513
   B1-2), `stop`, `start`, `place`, `vision place`, `undo`, `resume` (the operation began already),
-  a composite's automatic rollback, nor `actingctl restart` (the start family's, not the
+  a composite's automatic rollback, nor the Lab's `restart` (the start family's, not the
   installer's).
 - **Where.** Before anything is paused, closed, swapped or journalled. An apply: under the writer
   lock, once the plan is recomputed (after `plan_changed` and the `unchanged` answer), before the
   rollback gate, the hold's reads and guards and the journal. The rescue module's swaps: after the
-  candidate's check-config and the writer lock, before the hold. `--detach` (actingctl's, which
-  needs `--stop`; the rescue module's `deploy` and `rollback` while a Runtime answers) judges it
+  candidate's check-config and the writer lock, before the hold. `--detach` (the rescue module's
+  `deploy` and `rollback` while a Runtime answers; actingctl's, which needed `--stop`, until LAB-7) judges it
   before it detaches, without the plan; the detached run judges it again.
 - **The plan.** `update plan --preview` and `rollback plan --preview`, the plan of an apply with
   `--stop` (the rescue module's `deploy` and `rollback` plan so while a Runtime answers, `--plan`
@@ -2651,7 +2694,7 @@ looks at the state disk first.
   rescue module's answer the steps so far (`stage` for `deploy`, `check_config` for a swap).
   Nothing is paused, closed, swapped or journalled; a staged candidate's part stays, as after any
   refusal before the operation opens. Not a guard: no `--ack-guard` passes it, and the rescue
-  module refuses as `actingctl install` does.
+  module, whose guards only report, refuses with it all the same.
 - **Where it may differ from the Runtime's admission.** The installer reads the state root's
   volume alone; the Runtime also samples its installation folder and its Artifact folders, which
   may lie on other volumes. It reads as the installer's account, the Runtime as its own (a
@@ -2681,8 +2724,8 @@ configuration keys; no interface revision changes.
   the renamed files it keeps whatever the clock (below) leave the rollback to the build replaced and
   the undo of the update possible after any of these.
 - **Stopped while it runs.** A process ended while the step runs, or a journal that cannot be
-  written, leaves the update unfinished: `current.json` names it, the watchdog and `actingctl
-  start` do not start the Runtime, and every other installer command refuses
+  written, leaves the update unfinished: `current.json` names it, the watchdog and a manual start
+  (the Lab's `restart`) do not start the Runtime, and every other installer command refuses
   `operation_unfinished`, until `install resume` runs the step again from the disk and ends the
   update (or `install undo` undoes it). The step keeps that window short: a build's folder is set
   aside by one rename before it is removed.
@@ -2798,7 +2841,7 @@ any other schema (`state_invalid`).
 ```
 
 The Lab's rescue module (LAB-3) adds two members after `installer`, which `actingctl install`
-never writes: `"initiator": "<word>"` (lab-two-entries.md §4.1) and `"one_way": true` (a one-way
+(deleted by LAB-7) never wrote: `"initiator": "<word>"` (lab-two-entries.md §4.1) and `"one_way": true` (a one-way
 ledger edge it applied; absent otherwise); its undo record carries `"initiator"` too, and
 (Workflow #463 S3-18, since 0.12.69) the undo record of a `pack_place` operation
 `"schedule_changes": {"enters": [...] | null, "leaves": [...] | null}` ("The packages the undo of
@@ -2822,8 +2865,8 @@ Lab's rescue module").
 
 Workflow #454 (0.12.59; register §1.348; fix 1): the evidence of a `close` step that is not an
 automatic rollback's carries `first_epoch` and, when they apply, `first_epoch_unread` and
-`first_epoch_guard` ("The post-start checks (INST-2)"), written by the close of `actingctl
-install` and of the rescue module alike; a `start` journal's `inputs` may carry `"first_epoch":
+`first_epoch_guard` ("The post-start checks (INST-2)"), written by the close of the rescue
+module (and of `actingctl install` before LAB-7); a `start` journal's `inputs` may carry `"first_epoch":
 true`, carried from the close of the operation that stopped the Runtime. Both are free-form
 values every version reads: `s0` and every other member keep the shape they have before 0.12.59,
 so an older reader reads such a journal (its `undo`, `resume`, `status` and the S0 a standalone
@@ -2886,8 +2929,8 @@ The section `install` of `actingd.config.json` ([runtime-config.md](runtime-conf
 `install` section"; `actingd-config` revision 17, Runtime v0.12.18; revision 18, Runtime
 v0.12.19, adds INST-2's `start` and `stop` keys and retires `install.guard.blocked_windows`).
 actingd parses and validates it and otherwise
-ignores it; `actingctl` reads it from the root's configuration file through
-`actingcommand-runtime-config`. The deadlines of the installer's children are its `child` keys
+ignores it; the Lab's rescue module (`crates/lab-rescue`) reads it from the root's configuration
+file through `actingcommand-runtime-config`. The deadlines of the installer's children are its `child` keys
 (INST-1b-F fix round 1, "Children and their deadlines" above). Fixed by this contract, not
 tunable: the readiness probe period (500 ms, also the period of the start's memory reads and of
 the hold's busy-instance reads), the 2 s clock slack, the layouts, schema names and
@@ -2897,39 +2940,49 @@ check-config takes `--install-root` (17). The MCP entry's tunables are its `mcp_
 
 ## The MCP entry (Workflow #421 MCP-ENTRY, Runtime v0.12.18)
 
-Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry instead of
-`actingctl mcp-serve`; the first generation's form is:
+Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry instead of the MCP
+server itself. Since Workflow #434 LAB-7 (0.12.64) the first generation (`g1`,
+`actingcommand-mcp-entry.exe`, whose child was `actingctl mcp-serve`) is deleted with `actingctl`:
+no build carries it, no row plans for it or prints its registration, and a client still
+registered with it stops working (register §1.287, "Slice LAB-7", "At deploy"); a client
+registers the second generation ("The second generation and its rows" below). The first
+generation keeps its description under its own title, since the second is described by how it
+differs.
+
+### The first generation (`g1`), deleted by Workflow #434 LAB-7
+
+A record of a program no build carries since LAB-7: nothing in this subsection can be run. Its
+form was:
 
 `<root>\mcp-entry\g1\actingcommand-mcp-entry.exe --root <root> --client <name> -- mcp-serve --tier …`
 
-- **What it is.** A small program shipped in the Tools half (listed in its `BUILD-MANIFEST.json`).
+- **What it was.** A small program the Tools half shipped until LAB-7 (listed in its `BUILD-MANIFEST.json`).
   `g1` is the entry's own generation (`--generation` prints it); it changes only when the contract
   between the entry and its children changes (`entry_protocol`, 1 for `g1`). Each generation is a
   program of its own with its own file name, in its own `g<N>` directory: `g1\` only ever holds
-  the first program, `actingcommand-mcp-entry.exe`, and `tools\actingcommand-mcp-entry.exe` is
-  that first generation in every build; `g2\` only ever holds the second (below). Nothing
-  overwrites a running entry. Placing an entry is a deploy step today (`g1\`: copy
-  `tools\actingcommand-mcp-entry.exe`); placement by `install update` is a follow-up, and that
-  step, when built, creates under `g2\` only and never writes `g1\`. The bullets below, up to
-  and including "Registration", describe the first generation; the second differs from it as its
-  own bullet, the last, says.
-- **What it does.** It pipes JSON-RPC between the client and one current child,
+  the first program, `actingcommand-mcp-entry.exe`, and `tools\actingcommand-mcp-entry.exe` was
+  that first generation in every build up to LAB-7; `g2\` only ever holds the second (below). Nothing
+  overwrites a running entry. Placing an entry was a deploy step (`g1\`: a person copied
+  `tools\actingcommand-mcp-entry.exe`); placement by `install update` was a follow-up, and that
+  step, if it is built, creates under `g2\` only and never writes `g1\`. The second generation
+  differs from it as "The second generation and its rows" says.
+- **What it did.** It piped JSON-RPC between the client and one current child,
   `<root>\runtime\actingctl.exe` with the words after `--` unchanged (so `--tier` and the client's
-  permission scope stay as they are), and keeps the client's handshake to replay it. It watches
+  permission scope stayed as they were), and kept the client's handshake to replay it. It watched
   the size and time of `runtime\BUILD-MANIFEST.json` and `runtime\actingctl.exe`; a change that
-  stays put for `install.mcp_entry.settle_ms` makes it run
+  stayed put for `install.mcp_entry.settle_ms` made it run
   `actingctl mcp-entry plan --root <root> --entry-protocol 1 --current-build <commit> -- <words>`
-  of the current install, never while `install\writer.lock` is held. Whether an unfinished
+  of the current install, never while `install\writer.lock` was held. Whether an unfinished
   operation blocks it is the plan's decision (`operation_unfinished`). The first plan after a
   child started names that child's build only if the install has not changed since the child
   started; otherwise its build is a planned switch. A planned switch whose install changes again
   before its candidate starts is dropped, and the change is planned again once it stays put for
   `settle_ms`, so a candidate never runs a newer file under an older plan's build (#411 P49,
   v0.12.25).
-- **The plan** (`actingctl mcp-entry plan`, operation `install_mcp_entry_plan`) prints
+- **The plan** (`actingctl mcp-entry plan`, operation `install_mcp_entry_plan`) printed
   `{switch, reason (build_changed, same_build, no_current_build), build {commit, manifest_sha256},
   child [exe, words…], tunables {poll_ms, settle_ms, verify_timeout_ms, drain_max_ms,
-  refused_retry_max_ms}, entry_protocol, outcome}`. It refuses with `install_command_refused`:
+  refused_retry_max_ms}, entry_protocol, outcome}`. It refused with `install_command_refused`:
   `writer_lock_failed`, `operation_unfinished`, `live_build_invalid` / `live_build_modified` (the
   installed files checked against their manifests, as `install adopt` checks them),
   `config_unreadable`, `install_section_invalid`. It reads the configuration before it checks the
@@ -2951,8 +3004,10 @@ Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry inst
   `_meta`, then `tools/list`; a different protocol version, an error or no answer within
   `install.mcp_entry.verify_timeout_ms` refuses it, and the current child keeps serving; the
   same install is tried once more after `settle_ms`, then not again until it changes. A
-  request in flight when its child ends is answered `mcp_entry_outcome_unknown` (inspect with
-  `ac_get_run` or `ac_overview`) and never sent again; the next request goes to a fresh child.
+  request in flight when its child ends is answered `mcp_entry_outcome_unknown` (since Workflow
+  #434 LAB-7, 0.12.64, the first entry is deleted and that code retired; the second generation's
+  is `mcp_entry_g2_outcome_unknown`, which a client inspects with `ac_run_show` or `ac_status`)
+  and never sent again; the next request goes to a fresh child.
   When the first plan after a fresh child names a build other than its predecessor's, the client
   gets the change notice below.
 - **The notice.** Legacy clients get `notifications/tools/list_changed` (the entry answers their
@@ -2968,7 +3023,8 @@ Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry inst
   notice and whether `tools/list` followed, and the client's refresh entry (`tools_list_changed`
   for Claude Code, `codex_reload`, `antigravity_refresh`, `dsh_plugin_reload`, else
   `client_restart`). `actingctl mcp-entry list --root <root> [--all]` (operation
-  `install_mcp_entry_list`) prints them with `stale` when the entry is gone: no process runs with
+  `install_mcp_entry_list`) printed them, as the rescue row `mcp entries [--all]` lists them now
+  (below), with `stale` when the entry is gone: no process runs with
   its pid, or the one that does is another, since Windows reuses pids. That process's creation
   time differs from `process_created_at_unix_ms`, or, in a file without it (an entry before
   v0.12.25), is later than `started_at_unix_ms`, which the entry read after it was created. Only
@@ -2979,7 +3035,10 @@ Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry inst
   `process_probe_failed` caused by each of those rows' failures (#411 P49 fix round 1, review
   M1). Nothing deletes a status file.
 - **Registration.** `actingctl mcp-config --client claude|codex|antigravity|dsh --entry --root
-  <root> [--tier …]` prints the snippet; it writes no client file.
+  <root> [--tier …]` printed the snippet; it wrote no client file.
+
+### The second generation and its rows
+
 - **The second generation** (Workflow #434 LAB-5G5a, 0.12.57; the coordinator's ruling of
   2026-11-12 on board #434, which replaces ruling 6 of 6775192250). A second program,
   `actingcommand-mcp-entry-g2.exe`, the first generation's code with these differences only:
@@ -3004,16 +3063,16 @@ Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry inst
     of `g1`'s three codes, owned by the second program.
   - Its status file is the same file with the same members, `<root>\mcp-entry\state\entry-<pid>.json`
     (`actingcommand.mcp-entry-status.v1`), with `entry_generation` and `entry_protocol` 2, so
-    `mcp-entry list` lists both generations' entries side by side.
+    `mcp entries` lists both generations' entries side by side.
   - No release or Tools archive carries it before the packaging slice (LAB-5G6), and placing it in
     `g2\` is a manual step until an installer step exists. `actingctl mcp-serve` and
-    `actingctl mcp-entry plan --entry-protocol 1` stay until the slice that removes actingctl,
-    which comes after the owner's registrations have moved to `g2\`.
+    `actingctl mcp-entry plan --entry-protocol 1` went with actingctl (LAB-7, 0.12.64), after the
+    owner's registrations moved to `g2\`.
 - **The rescue module's rows** (Workflow #434 LAB-5G5b, 0.12.57; register §1.287, "Slice
   LAB-5G5b"). Three rows of the operation table, read only, which `actinglab <row>` and `actinglab
   serve --stdio` serve on the root of the `actinglab.exe` that runs them (no `--root`, "The Lab's
-  rescue module"). The first generation's `actingctl mcp-entry plan|list` and `mcp-config` answer
-  as before.
+  rescue module"). The first generation has no row: its plan, list and registration were
+  actingctl's (`mcp-entry plan|list`, `mcp-config --entry`) and went with it (LAB-7).
   - **`mcp plan --entry-protocol 2 [--current-build <commit>]`** is the second generation's plan
     (operation `install_mcp_entry_plan`), and answers exactly what that entry reads: `{switch,
     build {commit, manifest_sha256}, child [server], tunables {poll_ms, settle_ms,
@@ -3031,21 +3090,20 @@ Every client (Claude Code, Codex, Antigravity, DSH) starts one stable entry inst
     `actinglab-mcp.exe` (every build before the packaging slice) refuses
     `install_command_refused` with `install_refusal` `mcp_server_not_in_build` (`commit_sha` the
     build, `path` the last place looked), with `tunables`: never a path that does not exist,
-    never `actingctl.exe`. Another `--entry-protocol` is refused `actingctl_usage_invalid`
-    (`--entry-protocol`, `not_recognised`), as `actingctl mcp-entry plan` refuses one other than
-    its own 1.
+    never `actingctl.exe`. Another `--entry-protocol`, the first generation's 1 included, is refused
+    `actingctl_usage_invalid` (`--entry-protocol`, `not_recognised`).
   - **The sample.** `crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json` is one
     answer of `mcp plan`, for a made-up root `C:\ActingCommand` whose build carries the server in
     its Tools member and a current build of another commit. The row's test produces it from such
     a root and compares; the second generation's test reads the same file with the entry's own
     reader and accepts it. The file is the contract between the two programs: a change to what
     the row answers or to what the entry reads changes it, and both tests.
-  - **`mcp entries [--all]`** (operation `install_mcp_entry_list`) lists the entries' status files
-    as `actingctl mcp-entry list` lists them, both generations side by side (the same file, the
+  - **`mcp entries [--all]`** (operation `install_mcp_entry_list`) lists the entries' status files,
+    both generations side by side (the same file, the
     same members), each row with `generation` when its file states one (`entry_generation`).
   - **`mcp config --client claude|codex|antigravity|dsh [--list <module>[,<module>...]]`**
     (operation `install_mcp_config`) prints the second generation's registration snippet, in
-    the shapes `actingctl mcp-config --entry` prints for the first:
+    the shape the first generation's registration had:
     `<root>\mcp-entry\g2\actingcommand-mcp-entry-g2.exe --root <root> --client <client> --`, no
     `--tier` (the server has no tiers), and `--list <modules>` after `--` when `list` is given.
     `list` takes the

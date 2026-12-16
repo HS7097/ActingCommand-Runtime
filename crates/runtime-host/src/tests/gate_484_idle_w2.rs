@@ -1369,7 +1369,7 @@ impl OwnHost {
         );
     }
 
-    /// A person's instance pause, as `actingctl pause` sends it.
+    /// A person's instance pause, as the Lab's `pause` sends it.
     fn pause(&self) {
         self.scheduling(RuntimeOperation::PauseScheduling {
             scope: actingcommand_contract::SchedulingPauseScope::Instance {

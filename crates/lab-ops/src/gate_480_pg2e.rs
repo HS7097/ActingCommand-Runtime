@@ -2,8 +2,8 @@
 
 //! #480 PG-2e (0.12.75; register §1.485; `contracts/scheduling-pause.md`, "Status"): the instance
 //! row of the overview, one function (`overview::instance_row`) for `actinglab status` and the
-//! Lab's `ac_status`, `actingctl overview` and its MCP's `ac_overview`, passes the instance pause's
-//! `pause_mode` and `in_the_way` through as the status answers them and leaves each out when the
+//! Lab's `ac_status` (and until Workflow #434 LAB-7 `actingctl overview` and its MCP's
+//! `ac_overview`), passes the instance pause's `pause_mode` and `in_the_way` through as the status answers them and leaves each out when the
 //! status does; the operation table's `status` and `pause` rows keep their parameters. No Runtime,
 //! no clock.
 //!

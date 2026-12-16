@@ -229,8 +229,8 @@ before, and a restored pause (stage `released`, where the mode changes nothing) 
 0.12.75 (#480 PG-2e) the status answers the mode of every instance pause, `stand` for a pause no
 request set ("Status" below).
 
-- **`stand`** (a person's or an agent's pause: the console, `actingctl pause` and its MCP, the
-  Lab's `pause` row and `ac_pause`; the absent member). The gate closes at once and the stages run
+- **`stand`** (a person's or an agent's pause: the console, the Lab's `pause` row and `ac_pause`,
+  and until Workflow #434 LAB-7 `actingctl pause` and its MCP; the absent member). The gate closes at once and the stages run
   as below. Nothing in the way fails it, and nothing lifts it but a person's resume, accepted in
   every stage ("Resume"):
   - another party's run, lease or queued entry, an owed reset, the Runtime's own automatic emulator
@@ -578,7 +578,7 @@ kept `stand` pause one `scheduling_pause_kept_at_shutdown` ("A pause's life in t
 unconfirmed close stays fatal as on every close path. The
 client's receipt wait is the drain timeout plus that grace plus its IO timeout. Since 0.12.72 the
 hand-back can last longer than that wait (it waits for an automatic emulator start, and since
-0.12.73 for the Runtime's own ladder, with no bound of its own), and no client timeout changed: a caller (`actingctl`, MCP, the Lab, the console) whose
+0.12.73 for the Runtime's own ladder, with no bound of its own), and no client timeout changed: a caller (MCP, the Lab, the console) whose
 wait ends first reports its own timeout, while the pause stands and goes on. A second pause
 request for the instance then answers `scheduling_already_paused`, and `Status` shows the pause
 and its stage (`paused` while the hand-back waits, `released` once it is done). A pause that
@@ -741,7 +741,7 @@ lease_queue_cancelled`, warning, as a `stop` does), then releases the key, so no
 follows on an instance that failed its preparation; the failure stays in the receipt's
 self-check and in `instance_preparation_finished` (Workflow #369 S6c review low (b)). A
 self-check's failed preparation does the same.
-`actingctl selfcheck <alias>` (`SelfCheckInstance`) runs the same phase without a pause, on its
+The Lab's `emu selfcheck <alias>` (`SelfCheckInstance`) runs the same phase without a pause, on its
 own `SelfCheck` claim, which waits as the reconnect claim does (at most
 `CONNECTION_PREPARATION_CLAIM_WAIT_MS`, without the admission guard; not granted in time, it is
 refused `lease_queue_expired` and no preparation runs), and answers
@@ -1013,7 +1013,7 @@ one restored with it), absent for every other pause. `InstancePauseState` denies
 and a reader of revision 27 or lower refuses a status that carries it, and the Runtime cannot tell
 a client's revision, so, as Workflow #511 HOSTDESK-1 kept `emulator_host` from them, **it is
 answered on no connection bound to `ui`, nor on one that came `via` the UI** (the console's), and
-never in the project interface's status; every other connection (the Lab's, `actingctl`'s, a
+never in the project interface's status; every other connection (the Lab's, the installer's, a
 connection bound to no channel) gets it. The console reads every status as before, so `min` stays
 18. The Lab's `status` row carries it in an instance row's `pause` as the status answers it. A
 schedule explanation is unchanged: a candidate on a paused instance is `Deferred`
@@ -1262,13 +1262,13 @@ it on an instance it adds while the Runtime is stopped (Workflow #453 S3, 0.12.6
   records the instance in its release's `held_again` (`{alias, reason, revision}`, the reason
   `instance.added`, the revision answered), not among the instances `resumed`, in its journal and
   its answer ([install-cli.md](install-cli.md), "A hand-back the Runtime answers by holding the
-  instance again"); `actingctl install release-hold`, whose face does not change, still lists it
-  as resumed while it stays paused: the safe side.
-- **Who lifts it, and how.** A person, by a resume of the instance: the console's resume,
-  `actingctl resume --state-root <s> --instance <alias>` (below) or the Lab's `resume <alias>`.
+  instance again").
+- **Who lifts it, and how.** A person, by a resume of the instance: the console's resume
+  or the Lab's `resume <alias>` (below).
   Once lifted, the applied row keeps it from coming back.
-- **What the installer's stop needs to know.** `actingctl install stop` (and every form that
-  stops) treats it as another party's pause: the stop refuses `guard_failed` unless
+- **What the installer's stop needs to know.** The installer's `install stop` (and every form
+  that stops; the rescue module takes every pause as known, [install-cli.md](install-cli.md))
+  treats it as another party's pause: the stop refuses `guard_failed` unless
   `--known-pause <alias>=instance.added` names it, as for the installer's own `instance.added`
   pause today ([install-cli.md](install-cli.md), "Formal stop, start and the hold (INST-2)");
   the start restores it as every pause. An `install start` whose Runtime holds the pause for the
@@ -1284,16 +1284,18 @@ it on an instance it adds while the Runtime is stopped (Workflow #453 S3, 0.12.6
 ## CLI
 
 ```bash
-actingctl pause  --state-root <state-root> [--instance <alias>] [--reason <code>] [--drain-timeout-ms <n>]
-actingctl resume --state-root <state-root> [--instance <alias>]
-actingctl status --state-root <state-root>
+actinglab pause  [<alias>] [--reason <code>] [--drain <duration>]
+actinglab resume [<alias>]
+actinglab status
 ```
 
-Origin `(Cli, Cli)`. Without `--instance` the scope is global. `--reason` defaults to
-`operator` and `--drain-timeout-ms` to `60000`; both are checked against the bounds above
+The Lab's core rows, on the Lab channel (until Workflow #434 LAB-7 `actingctl pause`, `resume`
+and `status`, origin `(Cli, Cli)`). Without an instance the scope is global. `--reason` defaults
+to `operator` and the drain to 60 s; both are checked against the bounds above
 before any request is sent. `pause` / `resume` print the result; `status` prints the global
 and per-instance pause states within the status. #480 PG-2c: `actingctl pause` and its MCP's
-`ac_pause` send a person's pause (`stand`, `RuntimeClient::pause_scheduling`); the Lab's `pause` row
+`ac_pause` sent a person's pause (`stand`, `RuntimeClient::pause_scheduling`) until Workflow #434
+LAB-7 deleted them; the Lab's `pause` row
 (`actinglab pause`, the Lab's `ac_pause`) sends `stand` too and answers the receipt's cause
 (`RuntimeClient::pause_scheduling_as`). #480 PG-2d: the Lab's `resume` row (`actinglab resume`,
 the Lab's `ac_resume`), its parameters unchanged, answers the receipt's cause the same way
@@ -1302,4 +1304,5 @@ a person's pause that was not quiet yet answers `runtime_scheduling_resumed` cau
 outcome, whose cause is `scheduling_resume_without_reconnect`, exit 0, and a resume of an iOS
 handset answers the same way with `scheduling_resume_without_backend` (no backend to reconnect:
 [device-binding.md](device-binding.md), "An iOS handset"); an ordinary resume answers no cause.
-`actingctl resume` and its MCP's `ac_resume` answer the result as before.
+`actingctl resume` and its MCP's `ac_resume` answered the result as before until Workflow #434
+LAB-7 deleted them.

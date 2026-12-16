@@ -262,7 +262,7 @@ fn relieve(host: &RuntimeHost, plans: &BTreeMap<String, IdlePlan>) {
         .expect("relief at a sample");
 }
 
-/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it; completed.
+/// One `ConfigureSettings` of `key` to `value`, as the Lab's `config set` sends it; completed.
 fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
     let receipt = send(
         host,
@@ -672,7 +672,7 @@ fn memr_5_a_relief_line_above_the_reserve_acts_at_the_reserve() {
     assert_stop_told(&host, A, a, RESERVE - 1, RESERVE, "idle");
 }
 
-// Both keys set through the path a person uses (`ConfigureSettings`, as `actingctl config set`
+// Both keys set through the path a person uses (`ConfigureSettings`, as the Lab's `config set`
 // and the Lab's `config set` send it) take effect at the next sample: with the line at 2 GiB the
 // commit at 4 GiB stops nothing for a confirm time; with the line at 8 GiB and the confirm time 0
 // the next sample stops the emulator, told with 8 GiB.

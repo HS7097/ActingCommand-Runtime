@@ -2148,7 +2148,7 @@ impl Fixture {
         (request, answered)
     }
 
-    /// The switch of `alias`'s backends to `SWITCH_TO`, as `actingctl config set` sends it: the
+    /// The switch of `alias`'s backends to `SWITCH_TO`, as the Lab's `config set` sends it: the
     /// request and what the host answered.
     fn switch_backends(&self, alias: &str) -> (RuntimeRequest, RuntimeHostResult<RuntimeReceipt>) {
         let id = id_text(self.ids[alias]);

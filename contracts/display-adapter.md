@@ -1099,8 +1099,8 @@ translation", below).
   --capture --dry-run` sends nothing (fix round 1 described a client form's `device.action` and
   `device.base_action`; that form was never reached, and the train's fix round 1 removed it). The
   MCP front's `ac_lab_observe` and `ac_do` answer the command line's line, and the first-generation
-  server's `ac_lab_observe` and `ac_lab_do` (actingctl) say the same in their descriptions (fix
-  round 1). The train: `FrameCoordinates` (the kernel's) builds both forms, for these answers and
+  server's `ac_lab_observe` and `ac_lab_do` (actingctl, until Workflow #434 LAB-7 deleted it) said
+  the same in their descriptions (fix round 1). The train: `FrameCoordinates` (the kernel's) builds both forms, for these answers and
   for the answers about a stored scene (section 12), which name the same base form when the scene
   was reduced. Workflow #392 DA-2b-C1b (0.12.126): on a translation the projection's frame is the
   scale frame, and `frame_coordinates` is a third form, `{space: "scale_frame",

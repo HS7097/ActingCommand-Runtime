@@ -33,15 +33,17 @@ pub(crate) const PLAN_SCHEMA: &str = "actingcommand.install-plan.v1";
 pub(crate) const STATE_ROOT_MEMBER: &str = "state_root";
 const DEFAULTS_FILE: &str = "actingd.defaults.json";
 /// The images that may be renamed aside while they run, by file name, in `tools\` and `runtime\`
-/// alike: `actingctl.exe` and, Workflow #434 LAB-5G6 (the coordinator's ruling 5 on board #434),
-/// the Lab's MCP server `actinglab-mcp.exe`, which its client keeps running as it keeps
-/// `actingctl.exe mcp-serve`. `actinglab.exe` is not one of them.
-const RENAMABLE_IMAGES: [&str; 2] = ["actingctl.exe", "actinglab-mcp.exe"];
+/// alike: Workflow #434 LAB-5G6 (the coordinator's ruling 5 on board #434), the Lab's MCP server
+/// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` is not one of them.
+/// Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept running, left the list
+/// with the program; no build after it carries one to replace.
+const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// INSTALL-BUSY (the coordinator's IH1 of 12-14): the short-lived helpers the Runtime and the Lab
 /// start, one process per command, by file name, in `tools\` and `runtime\` alike: the iOS bridge
 /// `acib.exe`, every command of which ends by its own deadline (`--timeout-ms`, which each of its
-/// callers gives). One running is renamed aside as `actingctl.exe` is and runs on to its end on the
-/// old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of them.
+/// callers gives). One running is renamed aside as `actinglab-mcp.exe` is and runs on to its end
+/// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
+/// them.
 const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
 /// #411 P49 (MCP-ENTRY review L9): the MCP entries' images (`<root>\mcp-entry\g<N>\`), one
 /// program per generation: `actingcommand-mcp-entry.exe` (`g1`) and, Workflow #434 LAB-5G6 (the
@@ -140,7 +142,7 @@ pub(crate) struct Running {
     /// `actingcommand-actingd.exe` under the root.
     pub(crate) runtime: Vec<RunningImage>,
     pub(crate) owner_lock_held: bool,
-    /// Running `actingctl.exe` and `actinglab-mcp.exe` images (`RENAMABLE_IMAGES`) that are
+    /// Running `actinglab-mcp.exe` images (`RENAMABLE_IMAGES`) that are
     /// renamed aside and keep running.
     pub(crate) renamed: Vec<RunningImage>,
     /// Workflow #434 LAB-3 fix 1: the image of the process that plans, when it would change and
@@ -150,7 +152,7 @@ pub(crate) struct Running {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_own: Vec<RunningImage>,
     /// INSTALL-BUSY (IH1): running short-lived helpers (`HELPER_IMAGES`) that would change: renamed
-    /// aside as `actingctl.exe` is, each running on to its own end on the old file; not in
+    /// aside as `actinglab-mcp.exe` is, each running on to its own end on the old file; not in
     /// `renamed`, which names the MCP servers whose clients reconnect. Absent when none runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_helpers: Vec<RunningImage>,
@@ -1003,7 +1005,8 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             // INSTALL-BUSY (IH1): a short-lived helper, renamed aside by the swap's own rename.
             running.renamed_helpers.push(image);
         } else if Some(image.pid) == own_pid {
-            // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside like actingctl.exe.
+            // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside as actinglab-mcp.exe
+            // is (actingctl.exe was, until LAB-7).
             running.renamed_own.push(image);
         } else {
             running.blocked.push(image);

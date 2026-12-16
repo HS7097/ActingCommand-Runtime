@@ -393,8 +393,8 @@ impl Sleepy {
             .expect("the gate withdraws the availability");
     }
 
-    /// At `unix_ms`, a person's self-check of the instance (`actingctl selfcheck`): it passes and
-    /// makes the instance available again, as the woken instance's preparation does.
+    /// At `unix_ms`, a person's self-check of the instance (the Lab's `emu selfcheck`): it passes
+    /// and makes the instance available again, as the woken instance's preparation does.
     fn self_check(&self, unix_ms: u64) {
         self.set_time(unix_ms);
         let ids = IdentifierIssuer::new().expect("identifier issuer");
@@ -431,7 +431,7 @@ impl Sleepy {
         );
     }
 
-    /// A person's instance pause, as `actingctl pause` sends it.
+    /// A person's instance pause, as the Lab's `pause` sends it.
     fn pause(&self) {
         self.scheduling(RuntimeOperation::PauseScheduling {
             scope: actingcommand_contract::SchedulingPauseScope::Instance {
@@ -3916,7 +3916,7 @@ fn timed_replay(suspended: bool) -> Replay {
     }
 }
 
-/// #486 ASLEEP-4: a person's self-check of the replay instance (`actingctl selfcheck`; a
+/// #486 ASLEEP-4: a person's self-check of the replay instance (the Lab's `emu selfcheck`; a
 /// placement's runs the same request) at `unix_ms`, the Runtime clock moved there first (as
 /// [`Sleepy::self_check`]): its `failure_code`. Fix round 1: a check that withdraws the instance's
 /// availability publishes `session.instance.available` at the clock's time, which must be later than

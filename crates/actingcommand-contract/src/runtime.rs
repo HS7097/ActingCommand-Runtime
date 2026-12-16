@@ -2459,7 +2459,7 @@ impl crate::outcome::VocabularyToken for InstancePauseStage {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SchedulingPauseMode {
-    /// A person's or an agent's pause (the console, `actingctl`, the Lab's `pause` and MCP).
+    /// A person's or an agent's pause (the console, the Lab's `pause` and MCP).
     #[default]
     Stand,
     /// A tool's hold: the rescue module's holds and the recording's hold.

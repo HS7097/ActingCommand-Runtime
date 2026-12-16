@@ -182,7 +182,7 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
   `duplicate_serial`, as before) and compares the handsets of one device by the group rules
   (`undeclared_shared_device` outside one group, `device_mismatch` within one); the Lab's `devices
   bind` checks the group in the configuration it binds against ("Choosing a device").
-- Writers: `actingctl devices bind|unbind` (RD-1c; the UI calls the same command) and a person.
+- Writers: the Lab's `devices bind` and `devices unbind` (RD-1c; the UI calls the same rows) and a person.
   The Runtime never writes it. Workflow #479 INST-H (since 0.12.117): and the Lab's `instance add
   --handset ios` and `instance device`, through the same module and the same rules: the file
   they would write is staged beside it as a part, checked with their candidate configuration by
@@ -311,29 +311,28 @@ the emulators.
   baseline").
 - Emulator control refuses a handset as it refuses every instance bound without discovery
   (`emulator_control_unavailable`, [emulator-control.md](emulator-control.md)).
-- `actingctl status` gives no ADB port for an instance addressed by a serial, as before; check-config
+- The Lab's `status` gives no ADB port for an instance addressed by a serial, as before; check-config
   prints `adb_host` and `adb_port` `null` for a handset.
 
 ## Choosing a device (RD-1c)
 
 Workflow #398 RD-1c (model-398 v1.1 §3.3). A person or an agent picks a handset's device from
-what adb discovers; the UI's device page will call the same command. Three subcommands of
-`actingctl`, and the MCP tools that answer the same (observer tools before U-3, as the
-configuration tools of #387 D1b):
+what adb discovers; the UI's device page will call the same command. Three core rows of
+the Lab (subcommands of `actingctl` until Workflow #434 LAB-7), on the command line and through
+the Lab's MCP server:
 
 | CLI | MCP | Answer |
 |---|---|---|
-| `actingctl devices list [--state-root <dir> \| --config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
-| `actingctl devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) (--state-root <dir> \| --config <file>) [--root <install root>]` | `ac_device_bind {alias, handle}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
-| `actingctl devices unbind <alias> --state-root <dir>` | `ac_device_unbind {alias}` | `{alias, unbound, restart_required}` |
+| `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
+| `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
+| `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required}` |
 
 - They never run the Runtime and record nothing in the ledger; the next start records a binding
   by fingerprint in `runtime.instance_bound`, so a change takes effect at the next start
-  (`restart_required`). The MCP tools take the server's install root and state root for
-  `--root` and `--state-root`. A success line carries `device_list_reported` or
+  (`restart_required`). Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
-  the install root found as `actingctl packs` finds it (this process's install selection, else
+  the install root found as the Lab's `packs` finds it (this process's install selection, else
   `--root`, else the install root the executable runs from; `install_root_unresolved` without
   one; against a candidate configuration, and for a listing without a state root, without the
   selection, below). It runs `adb devices -l` once per `list` and once per `bind`.
@@ -368,7 +367,8 @@ configuration tools of #387 D1b):
   (`device_binding_missing`, above), and `bind` looked its alias up in the selected configuration,
   which a new installation does not have yet: neither could come first. `devices bind <alias>
   <handle> --config <file>` (the Lab's row `devices bind` with `config`; `actingctl devices bind`
-  takes it too, the command being one) binds against the candidate `file` instead:
+  took it too until Workflow #434 LAB-7, the command being one) binds against the candidate `file`
+  instead:
   - the alias is checked in `file` by the same rules and codes (`instance_unknown`,
     `device_kind_unsupported`); a file that cannot be read is `config_read_failed`, one that does
     not decode `config_decode_failed`, each with its `path`;
@@ -412,8 +412,8 @@ configuration tools of #387 D1b):
   which is `actinglab`'s global option) writes `bound_via` `ui`, the installer's; another word is
   `actingctl_usage_invalid` `not_recognised` (the table types it `enum:ui`, so a front refuses it
   first). Without it a binding records `cli` on the Lab's command line, through `serve --stdio`
-  and through the Lab's MCP server (which serves the row with the command line's code), and `mcp`
-  through `actingctl mcp-serve`'s `ac_device_bind`, as before. The Lab's MCP tool
+  and through the Lab's MCP server (which serves the row with the command line's code), as `mcp`
+  did through `actingctl mcp-serve`'s `ac_device_bind` until Workflow #434 LAB-7. The Lab's MCP tool
   `ac_devices_bind` does not offer it (its schema has `instance`, `handle` and `config`), and one
   sent there is refused `arguments_invalid` `unknown`. The next start records `ui` as
   `runtime.instance_bound`'s `device.bound_via`; nothing decides by it.
@@ -447,8 +447,8 @@ configuration tools of #387 D1b):
   `device_key` and the answer says so, `device_keys_unmade` `{why, cause}`, `why`
   `config_unreadable`, `cause` the reader's refusal (`config_read_failed` or
   `config_decode_failed`, with its `path`) as an outcome envelope; the older `actingctl devices
-  list --state-root` and `ac_devices` of `actingctl mcp-serve` reach the same code and answer
-  the same. A configuration without the secret, or with one outside its bounds, is no such
+  list --state-root` and `ac_devices` of `actingctl mcp-serve` reached the same code and answered
+  the same until Workflow #434 LAB-7. A configuration without the secret, or with one outside its bounds, is no such
   failure: no key and no member, as before. Under the installation's
   secret the key is the fingerprint the ledger records for the device. A command line is visible
   to the other processes of the same user (process listings, and the system's log where it records
@@ -494,9 +494,9 @@ configuration tools of #387 D1b):
   `device_key` as the table gives them, and neither `key_salt` nor `key_salt_env` (a tool call's
   arguments stay in the client's transcript, and a variable of the server's process is no
   caller's to name): there a device key is made with the installation's own secret alone.
-  `ac_devices_bind` takes no `root` (fix round 1). `actingctl mcp-serve`'s `ac_devices` carries
+  `ac_devices_bind` takes no `root` (fix round 1). `actingctl mcp-serve`'s `ac_devices` carried
   the keys of the installation's secret too, and `device_keys_unmade` where its configuration
-  cannot be read; its tools take no new argument.
+  could not be read, until Workflow #434 LAB-7; its tools took no new argument.
 - **`unbind`** removes the alias's binding; an alias without one answers `unbound: false` and
   writes nothing. A start then registers the handset unbound (above).
 - A private file that breaks its rules is refused before anything is listed or written

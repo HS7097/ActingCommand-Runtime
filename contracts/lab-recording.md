@@ -2287,8 +2287,8 @@ package, and `ocr_alone_unchecked` is `record stop`'s alone:
 **Where the frame comes from.** A run that met a screen its package never recorded ends with
 `contained_task_linear_unrecorded_screen` ([linear-steps.md](linear-steps.md), "A screen the
 package never recorded"); its `artifact_id` names the frame of the run's `Failure` pin, the closing
-decision's last frame. That id is no material ref: `run evidence <request_id>` (actinglab and
-actingctl, MCP `ac_run_evidence`) lists the run's frames as material refs
+decision's last frame. That id is no material ref: `run evidence <request_id>` (actinglab,
+MCP `ac_run_evidence`) lists the run's frames as material refs
 `<seq>:<event_id>:<artifact_id>`, the run's last one as `final.frame_ref`, and the ref whose last
 part is the failure's `artifact_id` is the frame; `material <ref> --out <dir>` (actinglab) writes
 it whole as `<dir>/<sha256>.png`, the file `--frame` takes (MCP `ac_material` with `mode: export`
@@ -3000,12 +3000,7 @@ takes the row's parameters (`mark_request`, `mark_request_json`, `next_frame_aft
   not taken can both be `device_error`: the second's details have `record` (its `step_closed`
   true) and `next_frame.taken` false, the first's have neither. actinglab's own line keeps the
   details whole whatever `ACTINGCOMMAND_DETAIL` says, and so does the Lab's MCP server's refusal
-  (`{outcome, message?, details?}`). Today's MCP server (`actingctl mcp-serve`) carries them as the
-  `raw_text` of `lab_tool_failed`'s `foreign_other_error` link: with `--detail full` (the default)
-  its first 4096 bytes, where `record` and `next_frame` lead; `--detail codes` withholds every
-  foreign text, so there the two read alike (`lab_tool_failed` caused by `device_error`), and the
-  step's state is read with `ac_record_status` (the open step, its click's execution) before
-  anything is pressed again.
+  (`{outcome, message?, details?}`).
 - **Answer.** `do --capture --record`'s answer, whose `record` gains `mark` (the `record mark`
   output) with a mark request and which, with a next frame, gains `next_frame`: `capture
   --record`'s members (`width`, `height`, `capture_backend_used`, `adb_source`, `adb_warning`,
@@ -3103,7 +3098,8 @@ long-tap <x> <y> <ms> --record [<after>]
 All with the global `--json --instance <i>`. Through the Lab's MCP server (`actinglab-mcp`) they are
 `ac_tap`, `ac_swipe` and `ac_long_tap` with `record`, `after_ms`, `interval_ms`, `still_ms` and
 `still_max_ms` ([lab-operations.json](lab-operations.json), the rows `tap`, `swipe` and
-`long-tap`); today's server (`actingctl mcp-serve`) has no such tool. A whole business is `record
+`long-tap`); the first MCP server (`actingctl mcp-serve`, deleted by Workflow #434 LAB-7) had no
+such tool. A whole business is `record
 start`, its presses each with `--record`, and `record archive` ("Archiving"), which needs no
 device: the last press's screen after it is the business's final screen. `record start` holds the
 instance (its scheduling paused with the recording's own reason) and `record archive` releases it;
@@ -3563,13 +3559,13 @@ guard fails on it); the rescue module records that report and goes on without to
 it); and the restarted Runtime restores the pause at its start (in its new owner epoch, at revision
 1, stage `released`). The recording's end then releases it by its reason in the new owner epoch.
 
-**Today's MCP server** (`actingctl mcp-serve`) runs `record start`, `record stop` and `record
-archive` as actinglab children (`apps/actingctl/src/mcp/lab.rs`, `Program::call`): its
-`ac_record_start`, `ac_record_stop` and `ac_record_archive` hold and release as the command line
-does, and (fix round 2, texts only) their descriptions say so: the installed Lab they run holds
-the instance at the start and releases it at the stop or the archive. An author-tier session
-holding and releasing its own recording's instance is intended (the coordinator's ruling); no
-behaviour of that server changes.
+**The first MCP server** (`actingctl mcp-serve`, until Workflow #434 LAB-7 deleted it) ran
+`record start`, `record stop` and `record archive` as actinglab children: its `ac_record_start`,
+`ac_record_stop` and `ac_record_archive` held and released as the command line does, and (fix
+round 2, texts only) their descriptions said so: the installed Lab they ran holds the instance at
+the start and releases it at the stop or the archive. An author-tier session holding and
+releasing its own recording's instance is intended (the coordinator's ruling); no behaviour of
+that server changed.
 
 ## A recording's destination
 
@@ -3958,7 +3954,8 @@ replacing the coordinator's ruling of 2026-11-11 (L5C-7) that kept it off the co
 of `session app` is an exception to its rows. The Lab's MCP server writes the actinglab command line
 from the rows' parameters itself; `lab_ops::apps::App::recorded` (which puts `--record`,
 `--after-ms` and `--still-max-ms` on its actinglab child's line) has no caller in the product.
-Today's server (`actingctl mcp-serve`) is unchanged. The launch of a game is the application launch
+The first MCP server (`actingctl mcp-serve`) stayed unchanged until Workflow #434 LAB-7 deleted
+it. The launch of a game is the application launch
 only: nothing here presses a launcher icon or reads the home screen but for the frame.
 
 - **The screen before** (round 2 of S1-3, after fix round 2 of S1-1). When the recording has an
@@ -4287,7 +4284,7 @@ frames carry no box; the rules here are the coordinator's). Through the Lab's MC
 (`actinglab-mcp`) it is `ac_record_review` (`record_id`, `step`, `no_preview`, `ruler`, `game`,
 `server`, `locale`, `template_margin_bound`, `state_dir`; [lab-operations.json](lab-operations.json),
 the row `record review`);
-today's server (`actingctl mcp-serve`) has no such tool.
+the first MCP server (`actingctl mcp-serve`, deleted by Workflow #434 LAB-7) had no such tool.
 
 - **Which recording, which steps.** The recording `record ready` reads, found by the same function
   (the instance's, or the active, archived or stopped one `--record-id` names; the same refusals),
@@ -4990,8 +4987,8 @@ fix round after the train's review, as the refusal of `--all-frames` below says)
 - Once the manifest is written and the session archived, `recording.json`, the manifest and (#463
   S1-5) the frame files the manifest's `material` names are copied under the same relative names;
   with `--all-frames` (the Lab's MCP server, `actinglab-mcp`: `all_frames`; the first-generation
-  server's `ac_record_archive`, `actingctl mcp-serve`, has no such parameter and copies the
-  material) every frame file the manifest lists, superseded ones included. The copy's manifest is
+  server's `ac_record_archive`, `actingctl mcp-serve` until Workflow #434 LAB-7, had no such
+  parameter and copied the material) every frame file the manifest lists, superseded ones included. The copy's manifest is
   the recording's saying which, `copy: {frames: "material" | "all"}`. The step table and the
   frames are copied first and each hashed against the manifest; the copy's manifest is written
   last, once they hold their sha256, and hashed against itself as written (#463 S1-5 fix round
@@ -5144,8 +5141,8 @@ coordinator's). `record stop` refuses at the first pre-check a recording fails (
 agent would learn what a recording lacks one refusal at a time; `record ready` lists all of it at
 once. Through the Lab's MCP server (`actinglab-mcp`) it is `ac_record_ready` (`record_id`, `game`,
 `server`, `locale`, `template_margin_bound`, `state_dir`;
-[lab-operations.json](lab-operations.json), the row `record ready`); today's server
-(`actingctl mcp-serve`) has no such tool. #463 stage two, train: its answer
+[lab-operations.json](lab-operations.json), the row `record ready`); the first MCP server
+(`actingctl mcp-serve`, deleted by Workflow #434 LAB-7) had no such tool. #463 stage two, train: its answer
 is one function's (`recording_api::ready_of`), which `record review` calls too and of which it
 gives each step the items that name it ("Reviewing a recording step by step: `record review`");
 neither command has a judgement of its own. #463 S3-17 (0.12.71): `standard-pack adopt --record-id`
