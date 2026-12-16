@@ -98,50 +98,126 @@ pub(super) const HANDSETS: [[&str; 3]; 6] = [
     ],
 ];
 
-/// The hello of a session (a tap's).
+// Workflow #515 ACIPB-T1A: the session's lines of the module's protocol version 2, as the phones
+// printed them with their identifiers replaced (the coordinator's neutral copy of the samples): the
+// touch device's name and descriptor, every package (neutral.application). A session answer's id
+// is the placeholder @ID@, which the scripted session sets to its request's; the handshake's own
+// id, __v2_init__, is the module's and stays. Each line ends with CRLF, as the phones' session
+// lines do through adb (S1a's samples). The ping's and the capabilities' answers are the read-only
+// channel's samples (no writer session's was sampled); the session reads neither's other members.
+
+/// The hello of a writer session: the module's first line, version 2 among its versions.
 pub(super) const HELLO: &str = concat!(
-    r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"1000000000000","max_pointers":10,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@0@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["status","capabilities","bind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","type":"hello"}"#,
+    r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"435083594364","max_pointers":10,"uapi_max_slots_cap":16,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@79@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["hello","ping","status","capabilities","bind","unbind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","type":"hello","ok":true,"supported_protocol_versions":[2],"endpoint":"rw"}"#,
     "\r\n"
 );
 
-/// A bind's answer on the portrait phone: 1080 x 2460, rotation 0.
+/// The module's handshake refused: another writer holds the seat (its second line, then exit 2).
+pub(super) const BUSY: &str = concat!(
+    r#"{"protocol_version":2,"id":"__v2_init__","ok":false,"code":"BUSY","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"RETIRED","connection_state":"CLOSING","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"BUSY: Single writer slot is already owned by another active connection","error":"Single writer slot is already owned by another active connection"}"#,
+    "\r\n"
+);
+
+/// A ping's answer (the read-only channel's sample).
+pub(super) const PONG: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"READONLY","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"pong":true,"now_ns":"435200123456"}"#,
+    "\r\n"
+);
+
+/// A capabilities' answer (the read-only channel's sample): 2412 x 1080, rotation 1, ten contacts.
+pub(super) const CAPABILITIES: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"READONLY","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"435083594364","max_pointers":10,"uapi_max_slots_cap":16,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@50@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["hello","ping","status","capabilities","bind","unbind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","device_id":6,"device_generation":50,"descriptor":"0000000000000000000000000000000000000000","device_name":"neutral_touch","display_id":0,"rotation":1,"width":2412,"height":1080,"raw_min_x":0,"raw_max_x":1080,"raw_min_y":0,"raw_max_y":2412,"device_max_slots":10,"capability_outcome":"EXACT_MATCH","x_precision":1.000925898551941,"y_precision":1.0004146099090576,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision","release_at_ns"]}"#,
+    "\r\n"
+);
+
+/// A bind's answer: binding generation 1, 2400 x 1080, rotation 1, uid 10288 (user 0).
 pub(super) const BOUND: &str = concat!(
-    r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"1000000000000","max_pointers":10,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@0@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["status","capabilities","bind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","device_id":6,"device_generation":71,"descriptor":"neutral-descriptor","device_name":"neutral-touchscreen","display_id":0,"rotation":0,"width":1080,"height":2460,"x_precision":10.00092601776123,"y_precision":10.000406265258789,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision"],"bound_package":"com.example.app","bound_uid":10000,"id":"@ID@","ok":true}"#,
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"device_id":6,"device_generation":50,"descriptor":"0000000000000000000000000000000000000000","device_name":"neutral_touch","display_id":0,"rotation":1,"width":2400,"height":1080,"raw_min_x":0,"raw_max_x":143999,"raw_min_y":0,"raw_max_y":319999,"device_max_slots":10,"uapi_max_slots_cap":16,"capability_outcome":"EXACT_MATCH","x_precision":59.999584,"y_precision":296.29538,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision","release_at_ns"],"bound_package":"neutral.application","bound_uid":10288}"#,
     "\r\n"
 );
 
 /// A down's answer: dispatched, one contact down.
 pub(super) const DOWN_DONE: &str = concat!(
-    r#"{"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"1000000000000","down_time_ns":"1000000000000","kernel_dispatch_submitted_ns":"1000000000000","kernel_dispatch_completed_ns":"1000000000000","release_at_ns":null,"action":0,"active_pointer_count":1,"device_id":6,"target_uid":10000,"x_precision":10.00092601776123,"y_precision":10.000406265258789,"id":"@ID@","ok":true}"#,
-    "\r\n"
-);
-
-/// An up's answer: dispatched, no contact down.
-pub(super) const UP_DONE: &str = concat!(
-    r#"{"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"1000000000000","down_time_ns":"1000000000000","kernel_dispatch_submitted_ns":"1000000000000","kernel_dispatch_completed_ns":"1000000000000","release_at_ns":null,"action":1,"active_pointer_count":0,"device_id":6,"target_uid":10000,"x_precision":10.00092601776123,"y_precision":10.000406265258789,"id":"@ID@","ok":true}"#,
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":true,"active_pointer_count":1,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435120000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435120110000","kernel_dispatch_completed_ns":"435120290000","release_at_ns":null,"action":0,"device_id":6,"target_uid":10288,"x_precision":59.999584,"y_precision":296.29538}"#,
     "\r\n"
 );
 
 /// A move's answer: dispatched, one contact down.
 pub(super) const MOVE_DONE: &str = concat!(
-    r#"{"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"1000000000000","down_time_ns":"1000000000000","kernel_dispatch_submitted_ns":"1000000000000","kernel_dispatch_completed_ns":"1000000000000","release_at_ns":null,"action":2,"active_pointer_count":1,"device_id":6,"target_uid":10000,"x_precision":10.00092601776123,"y_precision":10.000406265258789,"id":"@ID@","ok":true}"#,
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":true,"active_pointer_count":1,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435136000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435136090000","kernel_dispatch_completed_ns":"435136240000","release_at_ns":null,"action":2,"device_id":6,"target_uid":10288,"x_precision":59.999584,"y_precision":296.29538}"#,
     "\r\n"
 );
 
-/// A bind of a package not in front: REQUEST_FAILED, its error a Java exception's text.
-pub(super) const BIND_REQUEST_FAILED: &str = concat!(
-    r#"{"ok":false,"level":"ERROR","code":"REQUEST_FAILED","error":"java.lang.IllegalStateException: Target package does not own the focused window","id":"@ID@"}"#,
+/// An up's answer: dispatched, no contact down.
+pub(super) const UP_DONE: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435160000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435160080000","kernel_dispatch_completed_ns":"435160250000","release_at_ns":null,"action":1,"device_id":6,"target_uid":10288,"x_precision":59.999584,"y_precision":296.29538}"#,
     "\r\n"
 );
 
-/// A down at x equal to the width: REJECTED_L3.
-pub(super) const DOWN_REJECTED: &str = concat!(
-    r#"{"ok":false,"level":"ERROR","code":"REJECTED_L3","error":"L3_REJECTED: com.example.app.NeutralService$AdmissionFailure: x is outside the supported range","id":"@ID@"}"#,
+/// An unbind's answer.
+pub(super) const UNBOUND: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"UNBOUND","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":1,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null}"#,
     "\r\n"
 );
 
-/// A move whose application lost its focus: CANCELLED, L1_CANCELLED: FOCUS_CHANGED.
-pub(super) const MOVE_CANCELLED: &str = concat!(
-    r#"{"ok":false,"level":"ERROR","code":"CANCELLED","error":"L1_CANCELLED: FOCUS_CHANGED","id":"@ID@"}"#,
+/// A bind of a package that does not own the focused window: FOCUS_UNAVAILABLE, kept alive.
+pub(super) const BIND_FOCUS_UNAVAILABLE: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"FOCUS_UNAVAILABLE","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"UNBOUND","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":1,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"Target package does not own the focused window","error":"Target package does not own the focused window"}"#,
     "\r\n"
 );
+
+/// A down after the focused window changed: FOCUS_CHANGED, not executed, the binding retired.
+pub(super) const DOWN_FOCUS_CHANGED: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"FOCUS_CHANGED","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"UNBOUND","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":1,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"Focused window changed; binding 1 permanently retired","error":"Focused window changed; binding 1 permanently retired"}"#,
+    "\r\n"
+);
+
+/// A frame after the focus was taken during the gesture: FOCUS_CHANGED, cancelled and cleaned.
+pub(super) const MOVE_FOCUS_CHANGED: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"FOCUS_CHANGED","request_disposition":"CANCELLED_CLEANED","session_state":"UNBOUND","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":1,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":true,"cleanup_ok":true,"first_error":"FOCUS_CHANGED","error":"FOCUS_CHANGED"}"#,
+    "\r\n"
+);
+
+/// A frame the module's client refused without sending, an earlier frame of its gesture failed.
+pub(super) const LOCAL_PRIOR_GESTURE_ABORTED: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"LOCAL_PRIOR_GESTURE_ABORTED","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"UNBOUND","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"LOCAL_PRIOR_GESTURE_ABORTED","error":"Prior frame of gesture_id=g1 was rejected or cancelled; aborted locally without sending","gesture_id":"g1"}"#,
+    "\r\n"
+);
+
+/// A first frame outside the screen: REJECTED_L3, not executed, the binding alive.
+pub(super) const DOWN_REJECTED_L3: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"REJECTED_L3","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"java.lang.IllegalArgumentException: Value out of range: x","error":"java.lang.IllegalArgumentException: Value out of range: x"}"#,
+    "\r\n"
+);
+
+/// A frame whose expected binding generation is not the binding's: STALE_BINDING_GENERATION.
+pub(super) const STALE_BINDING: &str = concat!(
+    r#"{"protocol_version":2,"id":"@ID@","ok":false,"code":"STALE_BINDING_GENERATION","request_disposition":"REJECTED_NOT_EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":"expected_binding_generation=999999 does not match active binding_generation=1","error":"expected_binding_generation=999999 does not match active binding_generation=1"}"#,
+    "\r\n"
+);
+
+/// A frame outside the screen during the gesture: REJECTED_L3, cancelled and cleaned (the
+/// samples' first frame refused, its disposition the one the samples give a later frame).
+pub(super) fn move_rejected_l3() -> String {
+    DOWN_REJECTED_L3.replace(
+        r#""request_disposition":"REJECTED_NOT_EXECUTED""#,
+        r#""request_disposition":"CANCELLED_CLEANED""#,
+    )
+}
+
+/// An answer whose connection is closing with the word `code`: the samples' BUSY line under the
+/// request's id, its code replaced (no such line of the other words was sampled), and for
+/// TRANSPORT_UNKNOWN_OUTCOME its disposition UNKNOWN, as the samples give it.
+pub(super) fn closing(code: &str) -> String {
+    let line = BUSY
+        .replace(r#""id":"__v2_init__""#, r#""id":"@ID@""#)
+        .replace(r#""code":"BUSY""#, &format!(r#""code":"{code}""#));
+    if code == "TRANSPORT_UNKNOWN_OUTCOME" {
+        line.replace(
+            r#""request_disposition":"REJECTED_NOT_EXECUTED""#,
+            r#""request_disposition":"UNKNOWN""#,
+        )
+    } else {
+        line
+    }
+}

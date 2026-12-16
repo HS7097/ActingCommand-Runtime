@@ -6,16 +6,19 @@
 // gives none, add to its `elapsed`), so no clock is read and nothing sleeps. The answers are the
 // module's usage guide's own examples where it gives one, as they stand; where it names members
 // and gives no example, the answer is made of those members. No identifier of a phone exists
-// here: the serial is a neutral fake.
+// here: the serial is a neutral fake. Workflow #515 ACIPB-T1A: the session's hello, requests and
+// answers are those of the module's protocol version 2, as the samples of the phones print them
+// (their identifiers replaced).
 
 use super::answer::{
-    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeDisplayState,
-    InputBridgeDisplayStatus, InputBridgeHello, InputBridgePoint, InputBridgePoints,
-    InputBridgePolicyState, InputBridgePolicyStatus, InputBridgeReply, InputBridgeRequest,
-    InputBridgeRequestId, InputBridgeSlot, InputBridgeTouchState, InputBridgeTouchStatus,
-    InputBridgeUnreadable, read_inputbridge_adb_root_status, read_inputbridge_display_status,
-    read_inputbridge_hello, read_inputbridge_policy_status, read_inputbridge_reply,
-    read_inputbridge_touch_status, split_inputbridge_exit,
+    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeBound,
+    InputBridgeDispatch, InputBridgeDisplayState, InputBridgeDisplayStatus, InputBridgeGestureId,
+    InputBridgeHello, InputBridgePoint, InputBridgePoints, InputBridgePolicyState,
+    InputBridgePolicyStatus, InputBridgeRequest, InputBridgeRequestId, InputBridgeSlot,
+    InputBridgeTouch, InputBridgeTouchState, InputBridgeTouchStatus, InputBridgeUnreadable,
+    read_inputbridge_adb_root_status, read_inputbridge_bind_answer,
+    read_inputbridge_display_status, read_inputbridge_hello, read_inputbridge_policy_status,
+    read_inputbridge_touch_answer, read_inputbridge_touch_status, split_inputbridge_exit,
 };
 use super::class::{InputBridgeExit, InputBridgeTouchClass, InputBridgeTouchWord};
 use super::command::{InputBridgeCommand, InputBridgeWay};
@@ -42,7 +45,7 @@ const SERIAL: &str = "TESTSERIAL4370";
 const ALIAS: &str = "neutral.inputbridge";
 const ADB: &str = "neutral-adb";
 const STDERR: &[u8] = b"NEUTRAL-STDERR-437";
-const PACKAGE: &str = "com.example.app";
+const PACKAGE: &str = "neutral.application";
 /// Every wait of a scripted child: four looks.
 const WAIT: Duration = Duration::from_millis(100);
 /// The picture cap of the frame tests.
@@ -50,8 +53,8 @@ const LIMIT: usize = 64;
 
 // ---- the guide's answers ----
 
-/// The hello, its members as the guide lists them (section 4.1, rule 1).
-const HELLO: &str = r#"{"type":"hello","protocol":"inputbridge/1","input_available":true,"max_pointers":10,"idle_timeout_ms":10000}"#;
+/// The hello of protocol version 2, as the samples print it (Workflow #515 ACIPB-T1A).
+const HELLO: &str = r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"435083594364","max_pointers":10,"uapi_max_slots_cap":16,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@79@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["hello","ping","status","capabilities","bind","unbind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","type":"hello","ok":true,"supported_protocol_versions":[2],"endpoint":"rw"}"#;
 /// The four status answers of the read-only self-checks (section 2), as the guide prints them.
 const POLICY_ACTIVE: &str = r#"{"state":"ACTIVE"}"#;
 const ADB_ROOT_OFF: &str =
@@ -64,18 +67,26 @@ fn status_output(answer: &str) -> String {
     format!("{answer}\nac_inputbridge_rc=0\n")
 }
 
-/// The guide's answer to a touch dispatched (section 4.1), under `id`, `active` contacts still
-/// down; the two times are its placeholders, which nothing reads.
+/// The samples' answer to a down dispatched, under `id`, `active` contacts still down (Workflow
+/// #515 ACIPB-T1A).
 fn dispatched(id: &str, active: u32) -> String {
     format!(
-        r#"{{"id":"{id}","ok":true, "status":"NATIVE_DISPATCH_FINISHED", "active_pointer_count":{active}, "kernel_dispatch_submitted_ns":"...", "kernel_dispatch_completed_ns":"..."}}"#
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":true,"active_pointer_count":{active},"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435120000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435120110000","kernel_dispatch_completed_ns":"435120290000","release_at_ns":null,"action":0,"device_id":6,"target_uid":10288,"x_precision":59.999584,"y_precision":296.29538}}"#
     )
 }
 
-/// A bind's answer under `id`: the members the guide names for it (section 4.1).
+/// The samples' answer to a bind under `id`, `package` bound (ACIPB-T1A): binding generation 1,
+/// 2400 x 1080, rotation 1, uid 10288.
 fn bound(id: &str, package: &str) -> String {
     format!(
-        r#"{{"id":"{id}","ok":true,"bound_package":"{package}","bound_uid":10123,"width":1080,"height":2400}}"#
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"device_id":6,"device_generation":50,"descriptor":"0000000000000000000000000000000000000000","device_name":"neutral_touch","display_id":0,"rotation":1,"width":2400,"height":1080,"raw_min_x":0,"raw_max_x":143999,"raw_min_y":0,"raw_max_y":319999,"device_max_slots":10,"uapi_max_slots_cap":16,"capability_outcome":"EXACT_MATCH","x_precision":59.999584,"y_precision":296.29538,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision","release_at_ns"],"bound_package":"{package}","bound_uid":10288}}"#
+    )
+}
+
+/// The samples' answer to a ping under `id` (the read-only channel's; ACIPB-T1A).
+fn pong(id: &str) -> String {
+    format!(
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"READONLY","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"pong":true,"now_ns":"435200123456"}}"#
     )
 }
 
@@ -817,36 +828,26 @@ fn ib_s0_5_a_one_shot_commands_output_and_errors_are_kept_apart_and_read() {
     assert!(cut.errors_cut);
 }
 
-/// The coordinator's rulings of 12-06, 4: the session's hello is read first, nothing asked before
-/// it; then one request line and one answer line at a time, each request under an `id` of its
-/// own, the guide's tap answered as the guide answers; closing its input ends it and its exit
-/// marker gives its exit. A hello of another protocol, a hello whose input is not available and a
-/// child that says nothing end the child with nothing asked; output beside the exit marker after
-/// the close is unreadable.
+/// The coordinator's rulings of 12-06, 4, and Workflow #515 ACIPB-T1A: the session's hello is read
+/// first, nothing asked before it and no hello sent; then the handshake's ping, its own answer the
+/// handshake done; then one request line and one answer line at a time, each request under an `id`
+/// of its own, the samples' tap (a bind, then a down and an up of one gesture on the binding's
+/// generation) answered as the samples answer it; closing its input ends it and its exit marker
+/// gives its exit. A hello of another protocol, a hello whose input is not available, a hello that
+/// does not list version 2 and a child that says nothing end the child with nothing asked; output
+/// beside the exit marker after the close is unreadable, and any exit is read as it stands.
 #[test]
-fn ib_s0_6_a_session_reads_its_hello_first_then_one_answer_per_request_and_its_exit() {
-    let tap = [
-        InputBridgeRequest::Bind {
-            package: PACKAGE.to_owned(),
-        },
-        InputBridgeRequest::Down {
-            pointer: slot(0),
-            points: points(&[pressed(0, 540, 1200)]),
-        },
-        InputBridgeRequest::Up {
-            pointer: slot(0),
-            points: points(&[lifted(0, 540, 1200)]),
-        },
-    ];
+fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_request_and_its_exit() {
     let launcher = ScriptedLauncher::with(vec![
         Ok(Script::session(&[
             HELLO,
-            &bound("r1", PACKAGE),
-            &dispatched("r2", 1),
-            &dispatched("r3", 0),
+            &pong("r1"),
+            &bound("r2", PACKAGE),
+            &dispatched("r3", 1),
+            &dispatched("r4", 0),
         ])),
         Ok(Script::session(&[
-            &HELLO.replace("inputbridge/1", "inputbridge/2")
+            &HELLO.replace(r"inputbridge\/1", r"inputbridge\/2")
         ])),
         Ok(Script::session(&[&HELLO.replace(
             "\"input_available\":true",
@@ -858,54 +859,82 @@ fn ib_s0_6_a_session_reads_its_hello_first_then_one_answer_per_request_and_its_e
         }),
         Ok(Script {
             after_close: vec!["done".to_owned(), "ac_inputbridge_rc=0".to_owned()],
-            ..Script::session(&[HELLO])
+            ..Script::session(&[HELLO, &pong("r1")])
         }),
         Ok(Script {
-            after_close: vec!["ac_inputbridge_rc=76".to_owned()],
-            ..Script::session(&[HELLO])
+            after_close: vec!["ac_inputbridge_rc=3".to_owned()],
+            ..Script::session(&[HELLO, &pong("r1")])
         }),
+        Ok(Script::session(&[&HELLO.replace(
+            "\"supported_protocol_versions\":[2]",
+            "\"supported_protocol_versions\":[1]",
+        )])),
     ]);
     let source = source(&launcher);
 
-    let (mut session, hello) = source.open_session().expect("a hello");
+    let (session, hello) = source.open_session().expect("a hello");
     assert_eq!(
         hello,
         InputBridgeHello {
             input_available: true,
             max_pointers: 10,
             idle_timeout_ms: 10_000,
+            supports_v2: true,
         }
     );
     assert_eq!(launcher.written(0), "", "nothing is asked before the hello");
-    let mut replies = Vec::new();
-    for request in &tap {
-        let (next, reply) = session.ask(request).expect("an answer");
+    let mut session = session.handshake().expect("the handshake");
+    assert_eq!(launcher.written(0), "{\"id\":\"r1\",\"cmd\":\"ping\"}\n");
+    let (next, binding) = session.bind(PACKAGE).expect("an answer");
+    session = next;
+    assert_eq!(
+        binding,
+        InputBridgeAnswer::Done(InputBridgeBound {
+            binding_generation: 1,
+            width: 2400,
+            height: 1080,
+            rotation: 1,
+            bound_uid: 10_288,
+            package_matches: true,
+        })
+    );
+    let gesture = session.next_gesture();
+    let mut dispatches = Vec::new();
+    for touch in [
+        InputBridgeTouch::Down {
+            pointer: slot(0),
+            points: points(&[pressed(0, 1200, 540)]),
+        },
+        InputBridgeTouch::Up {
+            pointer: slot(0),
+            points: points(&[lifted(0, 1200, 540)]),
+        },
+    ] {
+        let (next, dispatch) = session.touch(1, &gesture, &touch).expect("an answer");
         session = next;
-        replies.push(reply);
+        dispatches.push(dispatch);
     }
     assert_eq!(
-        replies,
+        dispatches,
         [
-            InputBridgeReply::Bound {
-                width: 1080,
-                height: 2400
-            },
-            InputBridgeReply::Dispatched {
+            InputBridgeAnswer::Done(InputBridgeDispatch {
                 active_pointer_count: 1
-            },
-            InputBridgeReply::Dispatched {
+            }),
+            InputBridgeAnswer::Done(InputBridgeDispatch {
                 active_pointer_count: 0
-            },
+            }),
         ]
     );
     assert_eq!(
         launcher.written(0),
         concat!(
-            r#"{"id":"r1","cmd":"bind","package":"com.example.app"}"#,
+            r#"{"id":"r1","cmd":"ping"}"#,
             "\n",
-            r#"{"id":"r2","cmd":"down","pointer":0,"points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#,
+            r#"{"id":"r2","cmd":"bind","package":"neutral.application"}"#,
             "\n",
-            r#"{"id":"r3","cmd":"up","pointer":0,"points":[{"id":0,"x":540,"y":1200,"pressure":0}]}"#,
+            r#"{"id":"r3","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#,
+            "\n",
+            r#"{"id":"r4","cmd":"up","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":0}]}"#,
             "\n",
         )
     );
@@ -940,48 +969,60 @@ fn ib_s0_6_a_session_reads_its_hello_first_then_one_answer_per_request_and_its_e
     }
 
     let (session, _) = source.open_session().expect("a hello");
-    let refused = session.close().expect_err("more than the marker");
+    let refused = session
+        .handshake()
+        .expect("the handshake")
+        .close()
+        .expect_err("more than the marker");
     assert_eq!(
         refused.problem,
         InputBridgeProblem::Unreadable(InputBridgeUnreadable::OutputUnexpected)
     );
     let (session, _) = source.open_session().expect("a hello");
-    assert_eq!(session.close().expect("its exit").exit, 76);
+    let session = session.handshake().expect("the handshake");
+    assert_eq!(session.close().expect("its exit").exit, 3);
     assert_eq!(launcher.ends(), 3);
+
+    let refused = source.open_session().expect_err("no version 2");
+    assert_eq!(refused.problem, InputBridgeProblem::VersionUnsupported);
+    assert_eq!(launcher.written(6), "");
+    assert_eq!(launcher.ends(), 4);
 }
 
 /// An answer whose `id` is not its request's is unreadable, and ends the session and its child;
-/// so is an answer without an `id`.
+/// so is an answer without an `id`. Workflow #515 ACIPB-T1A: the handshake's ping is the session's
+/// first request, so the next is the second.
 #[test]
 fn ib_s0_7_an_answer_whose_id_is_not_its_requests_is_unreadable() {
     let launcher = ScriptedLauncher::with(vec![Ok(Script::session(&[
         HELLO,
-        r#"{"id":"r2","ok":true,"input_available":true}"#,
+        &pong("r1"),
+        &pong("r3"),
     ]))]);
     let (session, _) = source(&launcher).open_session().expect("a hello");
     let refused = session
-        .ask(&InputBridgeRequest::Status)
+        .handshake()
+        .expect("the handshake")
+        .capabilities()
         .expect_err("another id");
     assert_eq!(
         refused.problem,
         InputBridgeProblem::Unreadable(InputBridgeUnreadable::IdMismatch)
     );
-    assert_eq!(launcher.written(0), "{\"id\":\"r1\",\"cmd\":\"status\"}\n");
+    assert_eq!(
+        launcher.written(0),
+        "{\"id\":\"r1\",\"cmd\":\"ping\"}\n{\"id\":\"r2\",\"cmd\":\"capabilities\"}\n"
+    );
     assert_eq!(launcher.ends(), 1);
 
-    let down = InputBridgeRequest::Down {
-        pointer: slot(0),
-        points: points(&[pressed(0, 540, 1200)]),
-    };
     assert_eq!(
-        read_inputbridge_reply(dispatched("d0", 1).as_bytes(), &id("d1"), &down),
+        read_inputbridge_touch_answer(dispatched("d0", 1).as_bytes(), &id("d1")),
         Err(InputBridgeUnreadable::IdMismatch)
     );
     assert_eq!(
-        read_inputbridge_reply(
-            br#"{"ok":true,"status":"NATIVE_DISPATCH_FINISHED","active_pointer_count":1}"#,
-            &id("d1"),
-            &down
+        read_inputbridge_touch_answer(
+            dispatched("d1", 1).replace("\"id\":\"d1\",", "").as_bytes(),
+            &id("d1")
         ),
         Err(InputBridgeUnreadable::MemberMissing { member: "id" })
     );
@@ -1105,160 +1146,124 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
     }
 }
 
-/// The coordinator's rulings of 12-06, 19: the guide's request examples are encoded as it prints
-/// them, line for line (its pinch and its tap, the tap's package the pinch's neutral one), and its
-/// answers read as it describes them; a request's members stay within the ranges it gives.
+/// The coordinator's rulings of 12-06, 19, and Workflow #515 ACIPB-T1A: the samples' requests of
+/// protocol version 2 are encoded as they print them, line for line, each with the keys the module
+/// takes for its `cmd` and no other: the ping, the bind, the down, the move and the up of one
+/// gesture (its binding generation and its gesture id on every frame) and the unbind; a second
+/// contact's down, a cancel and the capabilities with the same keys; the next gesture's id is
+/// another. The hello and the answers read as the samples show them; a request's members stay
+/// within the ranges the guide gives.
 #[test]
-fn ib_s0_9_the_guides_examples_are_encoded_and_read_as_they_stand() {
+fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
     let line = |text: &str, request: InputBridgeRequest| request.line(&id(text));
+    let frame = |touch: InputBridgeTouch| InputBridgeRequest::Touch {
+        expected_binding_generation: 1,
+        gesture_id: InputBridgeGestureId::numbered(1),
+        touch,
+    };
+    assert_eq!(
+        line("r1", InputBridgeRequest::Ping),
+        r#"{"id":"r1","cmd":"ping"}"#
+    );
     assert_eq!(
         line(
-            "b1",
+            "r1",
             InputBridgeRequest::Bind {
                 package: PACKAGE.to_owned()
             }
         ),
-        r#"{"id":"b1","cmd":"bind","package":"com.example.app"}"#
+        r#"{"id":"r1","cmd":"bind","package":"neutral.application"}"#
     );
     assert_eq!(
         line(
-            "d0",
-            InputBridgeRequest::Down {
+            "r2",
+            frame(InputBridgeTouch::Down {
                 pointer: slot(0),
-                points: points(&[pressed(0, 400, 1200)])
+                points: points(&[pressed(0, 1200, 540)])
+            })
+        ),
+        r#"{"id":"r2","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#
+    );
+    assert_eq!(
+        line(
+            "r3",
+            frame(InputBridgeTouch::Move {
+                points: points(&[pressed(0, 1260, 540)])
+            })
+        ),
+        r#"{"id":"r3","cmd":"move","expected_binding_generation":1,"gesture_id":"g1","points":[{"id":0,"x":1260,"y":540,"pressure":1}]}"#
+    );
+    assert_eq!(
+        line(
+            "r4",
+            frame(InputBridgeTouch::Up {
+                pointer: slot(0),
+                points: points(&[lifted(0, 1260, 540)])
+            })
+        ),
+        r#"{"id":"r4","cmd":"up","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1260,"y":540,"pressure":0}]}"#
+    );
+    assert_eq!(
+        line(
+            "r10",
+            InputBridgeRequest::Unbind {
+                expected_binding_generation: 1
             }
         ),
-        r#"{"id":"d0","cmd":"down","pointer":0,"points":[{"id":0,"x":400,"y":1200,"pressure":1}]}"#
+        r#"{"id":"r10","cmd":"unbind","expected_binding_generation":1}"#
     );
+    // A second contact's down: its pointer and both contacts.
     assert_eq!(
         line(
             "d1",
-            InputBridgeRequest::Down {
+            frame(InputBridgeTouch::Down {
                 pointer: slot(1),
                 points: points(&[pressed(0, 400, 1200), pressed(1, 700, 1200)])
-            }
+            })
         ),
-        r#"{"id":"d1","cmd":"down","pointer":1,"points":[{"id":0,"x":400,"y":1200,"pressure":1},{"id":1,"x":700,"y":1200,"pressure":1}]}"#
+        r#"{"id":"d1","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":1,"points":[{"id":0,"x":400,"y":1200,"pressure":1},{"id":1,"x":700,"y":1200,"pressure":1}]}"#
     );
     assert_eq!(
         line(
-            "m1",
-            InputBridgeRequest::Move {
-                points: points(&[pressed(0, 300, 1200), pressed(1, 800, 1200)])
-            }
-        ),
-        r#"{"id":"m1","cmd":"move","points":[{"id":0,"x":300,"y":1200,"pressure":1},{"id":1,"x":800,"y":1200,"pressure":1}]}"#
-    );
-    assert_eq!(
-        line(
-            "u1",
-            InputBridgeRequest::Up {
-                pointer: slot(1),
-                points: points(&[pressed(0, 300, 1200), lifted(1, 800, 1200)])
-            }
-        ),
-        r#"{"id":"u1","cmd":"up","pointer":1,"points":[{"id":0,"x":300,"y":1200,"pressure":1},{"id":1,"x":800,"y":1200,"pressure":0}]}"#
-    );
-    assert_eq!(
-        line(
-            "u0",
-            InputBridgeRequest::Up {
-                pointer: slot(0),
-                points: points(&[lifted(0, 300, 1200)])
-            }
-        ),
-        r#"{"id":"u0","cmd":"up","pointer":0,"points":[{"id":0,"x":300,"y":1200,"pressure":0}]}"#
-    );
-    assert_eq!(
-        line(
-            "d1",
-            InputBridgeRequest::Down {
-                pointer: slot(0),
+            "x1",
+            frame(InputBridgeTouch::Cancel {
                 points: points(&[pressed(0, 540, 1200)])
-            }
+            })
         ),
-        r#"{"id":"d1","cmd":"down","pointer":0,"points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#
-    );
-    assert_eq!(
-        line(
-            "u1",
-            InputBridgeRequest::Up {
-                pointer: slot(0),
-                points: points(&[lifted(0, 540, 1200)])
-            }
-        ),
-        r#"{"id":"u1","cmd":"up","pointer":0,"points":[{"id":0,"x":540,"y":1200,"pressure":0}]}"#
-    );
-    // The requests the guide gives no example of: their `cmd` and the members it names.
-    assert_eq!(
-        line("s1", InputBridgeRequest::Status),
-        r#"{"id":"s1","cmd":"status"}"#
+        r#"{"id":"x1","cmd":"cancel","expected_binding_generation":1,"gesture_id":"g1","points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#
     );
     assert_eq!(
         line("c1", InputBridgeRequest::Capabilities),
         r#"{"id":"c1","cmd":"capabilities"}"#
     );
-    let cancel = InputBridgeRequest::Cancel {
-        points: points(&[pressed(0, 540, 1200)]),
-    };
-    assert_eq!(
-        line("x1", cancel.clone()),
-        r#"{"id":"x1","cmd":"cancel","points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#
-    );
+    assert_eq!(InputBridgeGestureId::numbered(2).as_str(), "g2");
 
-    // The guide's answers.
+    // The samples' hello and answers.
     assert_eq!(
         read_inputbridge_hello(HELLO.as_bytes()),
         Ok(InputBridgeHello {
             input_available: true,
             max_pointers: 10,
             idle_timeout_ms: 10_000,
-        })
-    );
-    let moved = InputBridgeRequest::Move {
-        points: points(&[pressed(0, 300, 1200)]),
-    };
-    for request in [&moved, &cancel] {
-        assert_eq!(
-            read_inputbridge_reply(dispatched("m1", 1).as_bytes(), &id("m1"), request),
-            Ok(InputBridgeReply::Dispatched {
-                active_pointer_count: 1
-            })
-        );
-    }
-    assert_eq!(
-        read_inputbridge_reply(
-            bound("b1", PACKAGE).as_bytes(),
-            &id("b1"),
-            &InputBridgeRequest::Bind {
-                package: PACKAGE.to_owned()
-            }
-        ),
-        Ok(InputBridgeReply::Bound {
-            width: 1080,
-            height: 2400
+            supports_v2: true,
         })
     );
     assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"s1","ok":true,"now_ns":"5000","input_available":true,"first_dispatch_failure":null}"#,
-            &id("s1"),
-            &InputBridgeRequest::Status
-        ),
-        Ok(InputBridgeReply::Status {
-            input_available: true
-        })
+        read_inputbridge_touch_answer(dispatched("r3", 1).as_bytes(), &id("r3")),
+        Ok(InputBridgeAnswer::Done(InputBridgeDispatch {
+            active_pointer_count: 1
+        }))
     );
     assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"c1","ok":true,"width":1080,"height":2400,"rotation":0,"x_precision":1,"y_precision":1}"#,
-            &id("c1"),
-            &InputBridgeRequest::Capabilities
-        ),
-        Ok(InputBridgeReply::Capabilities {
-            width: 1080,
-            height: 2400
-        })
+        read_inputbridge_bind_answer(bound("r1", PACKAGE).as_bytes(), &id("r1"), PACKAGE),
+        Ok(InputBridgeAnswer::Done(InputBridgeBound {
+            binding_generation: 1,
+            width: 2400,
+            height: 1080,
+            rotation: 1,
+            bound_uid: 10_288,
+            package_matches: true,
+        }))
     );
 
     // The ranges the guide gives a request's members.
@@ -1338,10 +1343,11 @@ fn ib_s0_10_the_guides_exit_statuses_and_words_fall_into_the_three_classes() {
 }
 
 /// The coordinator's rulings of 12-06, 10 and 19: a word the guide does not name, a member read
-/// that is missing or of another form, a hello that is not one, and an answer that says it failed
-/// are unreadable, never guessed; members the guide does not name are left unread.
+/// that is missing or of another form, and a hello that is not one are unreadable, never guessed;
+/// members the guide does not name are left unread. (Workflow #515 ACIPB-T1A: a failing answer is
+/// read by its words, no longer unreadable: the gate of ACIPB-T1A.)
 #[test]
-fn ib_s0_11_an_unknown_word_a_missing_member_or_a_failing_answer_is_unreadable() {
+fn ib_s0_11_an_unknown_word_or_a_missing_member_is_unreadable() {
     let policy = |answer: &str| read_inputbridge_policy_status(status_output(answer).as_bytes());
     assert_eq!(
         policy(r#"{"state":"OFF"}"#),
@@ -1437,9 +1443,7 @@ fn ib_s0_11_an_unknown_word_a_missing_member_or_a_failing_answer_is_unreadable()
     );
 
     assert_eq!(
-        read_inputbridge_hello(
-            br#"{"type":"hello","protocol":"inputbridge/1","input_available":true,"max_pointers":10}"#
-        ),
+        read_inputbridge_hello(HELLO.replace("\"idle_timeout_ms\":10000,", "").as_bytes()),
         Err(InputBridgeUnreadable::MemberMissing {
             member: "idle_timeout_ms"
         })
@@ -1457,52 +1461,25 @@ fn ib_s0_11_an_unknown_word_a_missing_member_or_a_failing_answer_is_unreadable()
         Err(InputBridgeUnreadable::NotHello)
     );
 
-    let down = InputBridgeRequest::Down {
-        pointer: slot(0),
-        points: points(&[pressed(0, 1080, 1200)]),
-    };
-    // A failing answer, even of words the guide names: its shape is not described.
+    // A touch done without its contacts' count, and a bind of a width 0.
     assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"d1","ok":false,"status":"REJECTED_L3","error":"ERANGE_COORD"}"#,
-            &id("d1"),
-            &down
-        ),
-        Err(InputBridgeUnreadable::FailureShapeUnknown)
-    );
-    assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"d1","ok":true,"status":"DISPATCHED","active_pointer_count":1}"#,
-            &id("d1"),
-            &down
-        ),
-        Err(InputBridgeUnreadable::WordUnknown { member: "status" })
-    );
-    assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"d1","ok":true,"status":"NATIVE_DISPATCH_FINISHED"}"#,
-            &id("d1"),
-            &down
+        read_inputbridge_touch_answer(
+            dispatched("d1", 1)
+                .replace(",\"active_pointer_count\":1", "")
+                .as_bytes(),
+            &id("d1")
         ),
         Err(InputBridgeUnreadable::MemberMissing {
             member: "active_pointer_count"
         })
     );
     assert_eq!(
-        read_inputbridge_reply(
-            bound("b1", "com.example.other").as_bytes(),
+        read_inputbridge_bind_answer(
+            bound("b1", PACKAGE)
+                .replace("\"width\":2400", "\"width\":0")
+                .as_bytes(),
             &id("b1"),
-            &InputBridgeRequest::Bind {
-                package: PACKAGE.to_owned()
-            }
-        ),
-        Err(InputBridgeUnreadable::PackageMismatch)
-    );
-    assert_eq!(
-        read_inputbridge_reply(
-            br#"{"id":"c1","ok":true,"width":0,"height":2400}"#,
-            &id("c1"),
-            &InputBridgeRequest::Capabilities
+            PACKAGE
         ),
         Err(InputBridgeUnreadable::MemberInvalid { member: "width" })
     );

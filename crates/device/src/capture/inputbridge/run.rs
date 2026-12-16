@@ -14,17 +14,33 @@
 //! ([`InputBridgeChildProblem::AnswerIncomplete`]), its end read as a close reads one. A gesture's
 //! bind and touches ([`InputBridgeSession::bind`],
 //! [`InputBridgeSession::touch`]) read a failing answer as an answer: the session is handed back
-//! running, and its close reads the end the module gives it after a failure (the exit marker 1,
-//! then the child's end) as part of that one answer, never as a child that died. Its waits between
-//! two requests are on the child's own clock ([`InputBridgeSession::hold_until`]), and every way
-//! it is given up says how long its child ran ([`InputBridgeRefused::elapsed`]).
+//! running, and its close reads the end the module gives it, never as a child that died. Its waits
+//! between two requests are on the child's own clock ([`InputBridgeSession::hold_until`]), and
+//! every way it is given up says how long its child ran ([`InputBridgeRefused::elapsed`]).
+//!
+//! Workflow #515 ACIPB-T1A (protocol version 2): the session's hello must list version 2
+//! ([`InputBridgeProblem::VersionUnsupported`] else, nothing sent), and the Runtime sends no hello
+//! of its own: the module's client makes the writer's handshake. The handshake
+//! ([`InputBridgeSession::handshake`]) is a `ping` under the session's first `id`: its own answer
+//! done is the handshake done; a refused handshake comes as the module's line under `__v2_init__`
+//! (`BUSY` when another writer holds the seat), read as that refusal and never as an answer of
+//! another `id` ([`InputBridgeProblem::HandshakeRefused`]), the session's end read after it. Every
+//! request has an `id` of its own within its session; each gesture a `gesture_id` of its own
+//! ([`InputBridgeSession::next_gesture`]). A refusal whose connection stays alive leaves the session
+//! usable; one whose connection is closing ends it ([`InputBridgeSession::closing`]). The exit its
+//! close reads is the one its answers call for ([`InputBridgeSession::expected_exit`]): 0 when
+//! every request was done, 2 after a refusal that kept the connection alive, and after a closing
+//! answer 2 for `BUSY`, 4 for an outcome its transport lost and 3 for any other word.
 
 use super::answer::{
-    InputBridgeAnswer, InputBridgeBound, InputBridgeDispatch, InputBridgeHello, InputBridgeReply,
-    InputBridgeRequest, InputBridgeRequestId, InputBridgeUnreadable, read_inputbridge_bind_answer,
-    read_inputbridge_hello, read_inputbridge_reply, read_inputbridge_touch_answer,
-    split_inputbridge_exit,
+    InputBridgeAnswer, InputBridgeBound, InputBridgeCapabilities, InputBridgeConnection,
+    InputBridgeDispatch, InputBridgeFailure, InputBridgeGestureId, InputBridgeHello,
+    InputBridgeRequest, InputBridgeRequestId, InputBridgeTouch, InputBridgeUnreadable,
+    read_inputbridge_bind_answer, read_inputbridge_capabilities_answer,
+    read_inputbridge_handshake_answer, read_inputbridge_hello, read_inputbridge_plain_answer,
+    read_inputbridge_touch_answer, split_inputbridge_exit,
 };
+use super::class::InputBridgeSessionExit;
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
 use super::{
@@ -75,6 +91,12 @@ pub enum InputBridgeProblem {
     /// Workflow #437 InputBridge S1a: the session's child ended by itself before any hello, its
     /// exit marker its first line, with this exit status (the coordinator's rulings of 12-06, 30).
     EndedWithoutHello { exit: i32 },
+    /// Workflow #515 ACIPB-T1A: the session's hello does not list protocol version 2: no handshake
+    /// was tried, nothing was sent.
+    VersionUnsupported,
+    /// ACIPB-T1A: the handshake was refused, its words beside: the module's own line under
+    /// `__v2_init__` (`BUSY` among them), or a failing answer to the handshake's `ping`.
+    HandshakeRefused { failure: InputBridgeFailure },
 }
 
 /// A command of the set that gave nothing the Runtime reads: its one cause, and the end of the
@@ -369,6 +391,9 @@ impl InputBridgeSource {
     /// was asked of it. Workflow #437 InputBridge S1a: a first line that is the exit marker alone
     /// is a child that ended by itself before any hello; its end is read as a close reads one
     /// ([`InputBridgeProblem::EndedWithoutHello`] with its exit status, or what that read met).
+    /// Workflow #515 ACIPB-T1A: a hello that does not list protocol version 2 ends the child too
+    /// ([`InputBridgeProblem::VersionUnsupported`]). Nothing is written: the handshake is
+    /// [`InputBridgeSession::handshake`]'s.
     pub fn open_session(
         &self,
     ) -> Result<(InputBridgeSession, InputBridgeHello), InputBridgeRefused> {
@@ -408,6 +433,9 @@ impl InputBridgeSource {
             readers,
             bounds: self.bounds,
             asked: 0,
+            gestures: 0,
+            refused: false,
+            ending: None,
         };
         let line = match session.line_within(self.bounds.hello_wait) {
             Ok(line) => line,
@@ -430,6 +458,9 @@ impl InputBridgeSource {
                 return Err(session.refuse(InputBridgeProblem::Unreadable(unreadable)));
             }
         };
+        if !hello.supports_v2 {
+            return Err(session.refuse(InputBridgeProblem::VersionUnsupported));
+        }
         if !hello.input_available {
             return Err(session.refuse(InputBridgeProblem::InputUnavailable));
         }
@@ -524,16 +555,23 @@ fn run_one_shot(
 }
 
 /// A JSONL session of the module (the coordinator's rulings of 12-06, 4): its hello read, then one
-/// request line and one answer line at a time ([`Self::ask`]), each request under an `id` of its
-/// own; [`Self::close`] closes its input and reads its exit. A request whose answer is not the
-/// success the guide describes ends the session and its child, so a session is used again only
-/// after an answer it read.
+/// request line and one answer line at a time, each request under an `id` of its own;
+/// [`Self::close`] closes its input and reads its exit. A request whose answer cannot be read ends
+/// the session and its child, so a session is used again only after an answer it read.
+/// Workflow #515 ACIPB-T1A: its handshake first ([`Self::handshake`]); then a bind, the
+/// session's `capabilities`, the frames of each gesture and an unbind, each a step of its own.
 pub struct InputBridgeSession {
     process: Box<dyn InputBridgeProcess>,
     input: Option<Box<dyn Write + Send>>,
     readers: Readers,
     bounds: InputBridgeBounds,
     asked: u64,
+    /// ACIPB-T1A: the gestures begun ([`Self::next_gesture`]).
+    gestures: u64,
+    /// ACIPB-T1A: whether a refusal that kept the connection alive was answered.
+    refused: bool,
+    /// ACIPB-T1A: the exit an answer whose connection is closing calls for, once one came.
+    ending: Option<InputBridgeSessionExit>,
 }
 
 impl fmt::Debug for InputBridgeSession {
@@ -541,28 +579,57 @@ impl fmt::Debug for InputBridgeSession {
         formatter
             .debug_struct("InputBridgeSession")
             .field("asked", &self.asked)
+            .field("gestures", &self.gestures)
+            .field("refused", &self.refused)
+            .field("ending", &self.ending)
             .field("bounds", &self.bounds)
             .finish_non_exhaustive()
     }
 }
 
 impl InputBridgeSession {
-    /// Sends `request` as one line under the session's next `id` and reads its one answer line
-    /// within the bounds' answer wait, as the success the guide describes for that request. Any
-    /// other end ends the child, its cause given.
-    pub fn ask(
-        self,
-        request: &InputBridgeRequest,
-    ) -> Result<(Self, InputBridgeReply), InputBridgeRefused> {
-        self.exchange(request, |answer, id| {
-            read_inputbridge_reply(answer, id, request)
-        })
+    /// Workflow #515 ACIPB-T1A: the handshake, after the hello: a `ping` under the session's first
+    /// `id`, its answer read within the bounds' answer wait; the ping's own answer done is the
+    /// handshake done. A line under `__v2_init__` is the module's own handshake refused (`BUSY`
+    /// when another writer holds the seat), never an answer of another `id`; so is a failing
+    /// answer to the ping. A refused handshake closes the session's input and reads its end:
+    /// [`InputBridgeProblem::HandshakeRefused`], with what of the end could not be confirmed. A
+    /// ping that could not be written still reads the line the module left before it ended (a
+    /// refused handshake ends the child before it reads its input); any other end ends the child,
+    /// its cause given.
+    pub fn handshake(mut self) -> Result<Self, InputBridgeRefused> {
+        let (id, written) = self.send(&InputBridgeRequest::Ping);
+        let not_written = InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten);
+        let answer = match self.line_within(self.bounds.answer_wait) {
+            Ok(answer) => answer,
+            Err(_) if !written => return Err(self.refuse(not_written)),
+            Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
+        };
+        if is_exit_marker(&answer) {
+            return Err(self.ended_before(answer));
+        }
+        let read = read_inputbridge_handshake_answer(&answer, &id);
+        if !written && !matches!(read, Ok(InputBridgeAnswer::Failed(_))) {
+            return Err(self.refuse(not_written));
+        }
+        match read {
+            Ok(InputBridgeAnswer::Done(())) => Ok(self),
+            Ok(InputBridgeAnswer::Failed(failure)) => {
+                let problem = InputBridgeProblem::HandshakeRefused { failure };
+                Err(match self.tail(Vec::new()) {
+                    Ok((_, elapsed)) => InputBridgeRefused::of(problem).after(elapsed),
+                    Err(closed) => InputBridgeRefused { problem, ..closed },
+                })
+            }
+            Err(unreadable) => Err(self.refuse(InputBridgeProblem::Unreadable(unreadable))),
+        }
     }
 
     /// Workflow #437 InputBridge S1a: binds the application `package` (the coordinator's rulings
-    /// of 12-06, 4 and 27): its answer read as the bound screen's size and rotation, or as the
-    /// failure it names. A failing answer hands the session back running, for its close to read
-    /// the end the module gives it; any other end ends the child, its cause given.
+    /// of 12-06, 4 and 27): its answer read as the binding (Workflow #515 ACIPB-T1A: its
+    /// generation, the bound screen's size and rotation, the bound uid and whether the package is
+    /// `package`), or as the failure it names. A failing answer hands the session back running;
+    /// any other end ends the child, its cause given.
     pub fn bind(
         self,
         package: &str,
@@ -575,23 +642,74 @@ impl InputBridgeSession {
         })
     }
 
-    /// S1a: sends a gesture's `down`, `move` or `up`: its answer read as the dispatch, or as the
-    /// failure it names, as [`Self::bind`] reads its own.
-    pub fn touch(
+    /// ACIPB-T1A: asks the session's `capabilities`: the screen's size and rotation and the most
+    /// contacts, or the failure it names, as [`Self::bind`] reads its own.
+    pub fn capabilities(
         self,
-        request: &InputBridgeRequest,
-    ) -> Result<(Self, InputBridgeAnswer<InputBridgeDispatch>), InputBridgeRefused> {
-        self.exchange(request, read_inputbridge_touch_answer)
+    ) -> Result<(Self, InputBridgeAnswer<InputBridgeCapabilities>), InputBridgeRefused> {
+        self.exchange(
+            &InputBridgeRequest::Capabilities,
+            read_inputbridge_capabilities_answer,
+        )
     }
 
-    /// Sends `request` as one line under the session's next `id` and reads its one answer line
-    /// within the bounds' answer wait with `read`. A request not written, an answer that does not
-    /// come and one `read` refuses end the child, its cause given.
-    fn exchange<T>(
-        mut self,
-        request: &InputBridgeRequest,
-        read: impl FnOnce(&[u8], &InputBridgeRequestId) -> Result<T, InputBridgeUnreadable>,
-    ) -> Result<(Self, T), InputBridgeRefused> {
+    /// ACIPB-T1A: the `gesture_id` of the session's next gesture, which every frame of that
+    /// gesture carries.
+    pub fn next_gesture(&mut self) -> InputBridgeGestureId {
+        self.gestures += 1;
+        InputBridgeGestureId::numbered(self.gestures)
+    }
+
+    /// S1a: sends a frame of a gesture: its answer read as the dispatch, or as the failure it
+    /// names, as [`Self::bind`] reads its own. ACIPB-T1A: the frame carries the gesture's
+    /// `gesture_id` and the generation of the binding it presses on.
+    pub fn touch(
+        self,
+        expected_binding_generation: u64,
+        gesture_id: &InputBridgeGestureId,
+        touch: &InputBridgeTouch,
+    ) -> Result<(Self, InputBridgeAnswer<InputBridgeDispatch>), InputBridgeRefused> {
+        let request = InputBridgeRequest::Touch {
+            expected_binding_generation,
+            gesture_id: gesture_id.clone(),
+            touch: touch.clone(),
+        };
+        self.exchange(&request, read_inputbridge_touch_answer)
+    }
+
+    /// ACIPB-T1A: unbinds the binding of the generation `expected_binding_generation`, as
+    /// [`Self::bind`] reads its own answer.
+    pub fn unbind(
+        self,
+        expected_binding_generation: u64,
+    ) -> Result<(Self, InputBridgeAnswer<()>), InputBridgeRefused> {
+        self.exchange(
+            &InputBridgeRequest::Unbind {
+                expected_binding_generation,
+            },
+            read_inputbridge_plain_answer,
+        )
+    }
+
+    /// ACIPB-T1A: whether an answer said the session's connection is closing: the module ends it,
+    /// and it takes no request more.
+    pub const fn closing(&self) -> bool {
+        self.ending.is_some()
+    }
+
+    /// ACIPB-T1A: the exit the session's answers call for: the one a closing answer called for,
+    /// else 2 after a refusal that kept the connection alive, else 0.
+    pub const fn expected_exit(&self) -> InputBridgeSessionExit {
+        match self.ending {
+            Some(exit) => exit,
+            None if self.refused => InputBridgeSessionExit::Refused,
+            None => InputBridgeSessionExit::Done,
+        }
+    }
+
+    /// Writes `request` as one line under the session's next `id`: the `id`, and whether the line
+    /// was written.
+    fn send(&mut self, request: &InputBridgeRequest) -> (InputBridgeRequestId, bool) {
         self.asked += 1;
         let id = InputBridgeRequestId::numbered(self.asked);
         let mut line = request.line(&id).into_bytes();
@@ -600,6 +718,22 @@ impl InputBridgeSession {
             .input
             .as_mut()
             .is_some_and(|input| input.write_all(&line).and_then(|()| input.flush()).is_ok());
+        (id, written)
+    }
+
+    /// Sends `request` as one line under the session's next `id` and reads its one answer line
+    /// within the bounds' answer wait with `read`. A request not written, an answer that does not
+    /// come and one `read` refuses end the child, its cause given. ACIPB-T1A: a failing answer
+    /// read is noted for the exit the session's close calls for.
+    fn exchange<T>(
+        mut self,
+        request: &InputBridgeRequest,
+        read: impl FnOnce(
+            &[u8],
+            &InputBridgeRequestId,
+        ) -> Result<InputBridgeAnswer<T>, InputBridgeUnreadable>,
+    ) -> Result<(Self, InputBridgeAnswer<T>), InputBridgeRefused> {
+        let (id, written) = self.send(request);
         if !written {
             return Err(self.refuse(InputBridgeProblem::Child(
                 InputBridgeChildProblem::RequestNotWritten,
@@ -610,21 +744,40 @@ impl InputBridgeSession {
             Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
         };
         if is_exit_marker(&answer) {
-            // S1a: the child ended before its answer, its exit marker in the answer's place: its
-            // end is read as a close reads one.
-            let mut rest = answer;
-            rest.push(b'\n');
-            return Err(match self.tail(rest) {
-                Ok((_, elapsed)) => {
-                    InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete)
-                        .after(elapsed)
-                }
-                Err(refused) => refused,
-            });
+            return Err(self.ended_before(answer));
         }
         match read(&answer, &id) {
-            Ok(read) => Ok((self, read)),
+            Ok(read) => {
+                if let InputBridgeAnswer::Failed(failure) = &read {
+                    self.note(*failure);
+                }
+                Ok((self, read))
+            }
             Err(unreadable) => Err(self.refuse(InputBridgeProblem::Unreadable(unreadable))),
+        }
+    }
+
+    /// ACIPB-T1A: notes a failing answer: a refusal whose connection stays alive, or the exit the
+    /// end of a connection that is closing calls for.
+    fn note(&mut self, failure: InputBridgeFailure) {
+        match failure.connection {
+            InputBridgeConnection::KeepAlive => self.refused = true,
+            InputBridgeConnection::Closing => {
+                self.ending = Some(InputBridgeSessionExit::closed_by(failure));
+            }
+        }
+    }
+
+    /// S1a: the child ended before an answer, its exit `marker` in the answer's place: its end is
+    /// read as a close reads one; the answer is incomplete.
+    fn ended_before(self, marker: Vec<u8>) -> InputBridgeRefused {
+        let mut rest = marker;
+        rest.push(b'\n');
+        match self.tail(rest) {
+            Ok((_, elapsed)) => {
+                InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete).after(elapsed)
+            }
+            Err(refused) => refused,
         }
     }
 
@@ -666,9 +819,9 @@ impl InputBridgeSession {
         self.close_timed().map(|(end, _)| end)
     }
 
-    /// S1a: [`Self::close`], with the child's own time at its end. After a failing answer the
-    /// module ends the session by itself: its exit marker and its end are read here as they are
-    /// after any close.
+    /// S1a: [`Self::close`], with the child's own time at its end. Workflow #515 ACIPB-T1A: after
+    /// an answer whose connection is closing the module ends the session by itself: its exit
+    /// marker and its end are read here as they are after any close.
     pub fn close_timed(self) -> Result<(InputBridgeSessionEnd, Duration), InputBridgeRefused> {
         self.tail(Vec::new())
     }
