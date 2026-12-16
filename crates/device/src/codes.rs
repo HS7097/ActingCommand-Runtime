@@ -534,6 +534,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// one lift, or a gap between two of its frames not under the session's idle time less one
         /// second.
         PlanUnusable => "plan_unusable",
+        /// Fix round 1: a key other than the back key, which this touch does not send.
+        KeyUnsupported => "key_unsupported",
+        /// Fix round 1: a text, which this touch does not send.
+        TextUnsupported => "text_unsupported",
         /// A frame of the gesture was refused, not executed.
         TouchRejected => "touch_rejected",
         /// The gesture was cancelled and the phone lifted its contact.
@@ -569,6 +573,13 @@ pub enum AcipbLanding {
     NotInFront,
     /// `capture_frame_stale`: the frame the input rests on is no longer the screen.
     FrameStale,
+    /// Fix round 1: `input_acipb_frame_required`: a coordinate input that rests on no frame the
+    /// Runtime committed; nothing is sent. No ladder class.
+    FrameRequired,
+    /// Fix round 1: `input_acipb_unsupported`: an input this touch does not perform (a point
+    /// outside its frame, a plan the session does not take, another key, a text); nothing is
+    /// sent. No ladder class.
+    Unsupported,
     /// The code the operation fails with as before (`input_backend_open_failed`,
     /// `input_backend_operation_failed`, a capture's own).
     Kept,
@@ -584,6 +595,11 @@ impl AcipbProblem {
                 AcipbLanding::NotInFront
             }
             Self::FrameStale | Self::LayoutChanged => AcipbLanding::FrameStale,
+            Self::FrameMissing => AcipbLanding::FrameRequired,
+            Self::PointOutside
+            | Self::PlanUnusable
+            | Self::KeyUnsupported
+            | Self::TextUnsupported => AcipbLanding::Unsupported,
             Self::PolicyQuarantined
             | Self::KernelQuarantined
             | Self::BrokerQuarantined
@@ -596,9 +612,6 @@ impl AcipbProblem {
             | Self::HandshakeRefused
             | Self::CapabilitiesUnanswered
             | Self::BindRefused
-            | Self::FrameMissing
-            | Self::PointOutside
-            | Self::PlanUnusable
             | Self::TouchRejected
             | Self::GestureCancelled
             | Self::OutcomeUnknown

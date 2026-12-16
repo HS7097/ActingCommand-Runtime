@@ -121,6 +121,9 @@ pub(super) struct FakeState {
     // Workflow #369 (verify-666 L6): opens report a passed native open, so a preparation's
     // self-check passes (`fake_opened_backend`).
     observed_open: AtomicBool,
+    // Workflow #515 ACIPB-WIRE fix round 1: the idle time, in milliseconds, the hello of the
+    // instance's last ACIPB touch open gave, as the provider keeps it; none while 0.
+    acipb_idle_ms: AtomicU64,
     // #411 A48: with `refuse_pending_opens`, an emulator-controlled fake whose binding is pending
     // (its emulator stopped as far as the Runtime knows) refuses every input and capture open
     // before any attempt, as the device registry does (`require_bound`: no adb runs against a
@@ -1839,6 +1842,17 @@ impl ExecutionBackendProvider for FakeProvider {
     fn resolved_nemu_app_index(&self, instance_alias: &str) -> Option<u32> {
         let entry = self.entries.get(instance_alias)?;
         paired_device(&entry.state)?.resolved_index(instance_alias)
+    }
+
+    // Workflow #515 ACIPB-WIRE fix round 1: the idle time set for the instance's ACIPB touch.
+    fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        let millis = self
+            .entries
+            .get(instance_alias)?
+            .state
+            .acipb_idle_ms
+            .load(Ordering::Acquire);
+        (millis > 0).then_some(std::time::Duration::from_millis(millis))
     }
 
     fn vision_provider(&self) -> Option<Arc<dyn VisionProvider>> {

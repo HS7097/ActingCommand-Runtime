@@ -15,6 +15,13 @@
 //   neither its start gate nor a sample reads its power or its keyguard or sends it anything; a
 //   sample records both facts `by_convention`, and its thermal and battery are read as for any
 //   handset.
+// - Fix round 1: an input an instance whose touch is ACIPB does not perform is denied at its
+//   admission, before its intent, nothing sent, on a code of no ladder class: a coordinate input
+//   with no frame `input_acipb_frame_required`; a point outside its frame, a long tap held past the
+//   idle time of the touch's open less a second, a text and another key `input_acipb_unsupported`,
+//   each its cause `acipb_problem`. One the session refuses after the admission lands on the same
+//   code, denied, its record saying its effect not performed. A busy seat or a sleeping phone at a
+//   self-check's open makes the instance unavailable with `device_in_use` or `device_asleep`.
 //
 // The serial is a neutral fake, distinct from the other test modules', and no record names it.
 
@@ -22,9 +29,12 @@ use super::gate_398_rd1b::bound;
 use super::gate_398_rd2::{fact, instance_facts};
 use super::*;
 use crate::codes::{DeviceStateHostCode, HostCode};
-use actingcommand_contract::RuntimeConfigManifest;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
-use actingcommand_contract::outcome::{Code, Outcome};
+use actingcommand_contract::outcome::{Code, CodeStr, LadderClass, Outcome};
+use actingcommand_contract::{
+    BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
+    InputFrameReference, InstanceStuckRecovery, RuntimeConfigManifest, SchedulingResumeSelfCheck,
+};
 use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_device::{
     AcipbFailure, AcipbProblem, AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceError,
@@ -32,7 +42,7 @@ use actingcommand_device::{
     TouchBackendChoice, TouchBackendConfig, handset_label,
 };
 use actingcommand_runtime_config::{
-    DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
+    DefaultsFile, annotate_settable, ladder_class_of, mechanism_rows, render_parameters,
 };
 use serde_json::json;
 
@@ -300,4 +310,272 @@ fn acipb_wire_a_handset_whose_touch_is_acipb_is_awake_and_unlocked_by_convention
     }
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
+}
+
+/// The fake device of an instance whose touch and capture are `acipb`, its touch's last open
+/// having read an idle time of 10 s.
+fn acipb_state() -> Arc<FakeState> {
+    let state = Arc::new(FakeState::default());
+    *state.backends.lock().expect("fake backends") = Some(("acipb".to_owned(), "acipb".to_owned()));
+    state.acipb_idle_ms.store(10_000, Ordering::Release);
+    state
+}
+
+/// Whether `code` is of no ladder class: no trigger item of the recovery ladder counts it.
+fn climbs_no_ladder(code: Code) -> bool {
+    ladder_class_of(code.as_str()) == Some(LadderClass::NotApplicable)
+}
+
+/// Fix round 1 (the review's first must, the coordinator's item 4): on an instance whose touch is
+/// ACIPB, a tap with no frame, a tap outside its frame, a long tap held 9.5 s (past the 10 s idle
+/// time less a second), a text and another key are each denied at the input's admission, its code
+/// of no ladder class and its cause `acipb_problem`: no input record is written (no intent, so no
+/// stability window counts it), nothing reaches the device, and the lease is kept.
+#[test]
+fn acipb_wire_fix1_an_input_its_touch_does_not_perform_is_denied_before_its_intent() {
+    const ALIAS: &str = "node.acipb.admission";
+    let root = TempDir::new().expect("tempdir");
+    let state = acipb_state();
+    let host = host_with_state(&root, ALIAS, Arc::clone(&state));
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let frame = InputFrameReference {
+        frame_id: *ids.mint_frame_id().expect("frame id").transport(),
+        width: 2400,
+        height: 1080,
+    };
+    let mut client = TestClient::connect(&host);
+    let (_, token) = client.acquire(ALIAS);
+    let frame_required = HostCode::InputAcipbFrameRequired.code();
+    let unsupported = HostCode::InputAcipbUnsupported.code();
+    let cases = [
+        (
+            None,
+            InputAction::Tap { x: 100, y: 100 },
+            frame_required,
+            AcipbProblem::FrameMissing,
+        ),
+        (
+            Some(frame),
+            InputAction::Tap { x: 2400, y: 540 },
+            unsupported,
+            AcipbProblem::PointOutside,
+        ),
+        (
+            Some(frame),
+            InputAction::LongTap {
+                x: 1200,
+                y: 540,
+                duration_ms: 9_500,
+            },
+            unsupported,
+            AcipbProblem::PlanUnusable,
+        ),
+        (
+            None,
+            InputAction::Text {
+                text: "neutral".to_owned(),
+            },
+            unsupported,
+            AcipbProblem::TextUnsupported,
+        ),
+        (
+            None,
+            InputAction::Key {
+                key: "home".to_owned(),
+            },
+            unsupported,
+            AcipbProblem::KeyUnsupported,
+        ),
+    ];
+    for (frame, action, code, problem) in cases {
+        let request = client.request(RuntimeOperation::Input {
+            frame,
+            token: token.clone(),
+            action,
+        });
+        let receipt = client.send(&request);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{problem}: {receipt:?}"
+        );
+        let outcome: Outcome = receipt.outcome().clone();
+        assert!(outcome.is(code), "{problem}: {outcome:?}");
+        assert_eq!(
+            outcome_str(&outcome, "acipb_problem"),
+            Some(problem.as_str()),
+            "{problem}"
+        );
+        assert!(climbs_no_ladder(code), "{problem}");
+    }
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger");
+    assert!(
+        !events.iter().any(|event| matches!(
+            event.event_type(),
+            EventType::InputIntent | EventType::InputFailed | EventType::InputCommitted
+        )),
+        "no input record"
+    );
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "nothing sent");
+    let release = client.request(RuntimeOperation::ReleaseLease { token });
+    assert_eq!(
+        client.send(&release).state(),
+        RuntimeReceiptState::Completed,
+        "the lease was kept"
+    );
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// Fix round 1: what the session refuses after the admission, before anything is pressed (no
+/// frame, a point outside it, a plan it does not take), lands on the admission's code: the input is
+/// denied, its one input record says its effect not performed (never unknown), nothing is
+/// committed, and its code is of no ladder class.
+#[test]
+fn acipb_wire_fix1_a_refusal_the_session_meets_is_recorded_not_performed() {
+    const ALIAS: &str = "node.acipb.session";
+    for (problem, code) in [
+        (
+            AcipbProblem::FrameMissing,
+            HostCode::InputAcipbFrameRequired.code(),
+        ),
+        (
+            AcipbProblem::PointOutside,
+            HostCode::InputAcipbUnsupported.code(),
+        ),
+        (
+            AcipbProblem::PlanUnusable,
+            HostCode::InputAcipbUnsupported.code(),
+        ),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let state = Arc::new(FakeState::default());
+        *state.input_error.lock().expect("input error") = Some(acipb_failure(problem, ALIAS));
+        let host = host_with_state(&root, ALIAS, Arc::clone(&state));
+        let mut client = TestClient::connect(&host);
+        let (_, token) = client.acquire(ALIAS);
+        let input = client.request(RuntimeOperation::Input {
+            frame: None,
+            token,
+            action: InputAction::Reset,
+        });
+        let receipt = client.send(&input);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{problem}: {receipt:?}"
+        );
+        let outcome: Outcome = receipt.outcome().clone();
+        assert!(outcome.is(code), "{problem}: {outcome:?}");
+        assert_eq!(
+            outcome_str(&outcome, "acipb_problem"),
+            Some(problem.as_str()),
+            "{problem}"
+        );
+        assert!(climbs_no_ladder(code), "{problem}");
+        let events = host
+            .query_persisted_events_for_test(EventQuery::default())
+            .expect("the ledger");
+        let effects = events
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Input(InputPayload::Failed(failed)) => {
+                    Some(failed.effect_disposition())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(effects, [EffectDisposition::NotPerformed], "{problem}");
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type() == EventType::InputCommitted),
+            "{problem}: nothing committed"
+        );
+        drop(client);
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close host");
+    }
+}
+
+/// The failure of an ACIPB touch open with `problem` on the handset `alias`, its failed report
+/// attached as the open records it.
+fn acipb_open_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
+    let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
+    report.source = BackendOpenSource::Native;
+    report.requested = "acipb".to_owned();
+    report.serial_configured = Some(true);
+    report.connection = BackendObservationStatus::Failed;
+    actingcommand_device::observe_open_failure(report, acipb_failure(problem, alias))
+}
+
+/// Fix round 1 (the review's second must, the coordinator's item 5): a person's self-check whose
+/// input open meets another writer's seat, or a sleeping phone, fails with `device_in_use`, or
+/// `device_asleep`, and the instance is unavailable by its self-check with that code, never
+/// `input_backend_open_failed`.
+#[test]
+fn acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_its_landing() {
+    for (problem, landed) in [
+        (AcipbProblem::WriterBusy, DeviceStateHostCode::InUse.code()),
+        (
+            AcipbProblem::InputUnavailable,
+            DeviceStateCode::DeviceAsleep.code(),
+        ),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let state = Arc::new(FakeState::default());
+        let host = RuntimeHost::start(
+            config(&root)
+                .with_config_manifest(quiet_manifest())
+                .with_stuck_recovery(BTreeMap::from([(
+                    POLICY_INSTANCE_ALIAS.to_owned(),
+                    InstanceStuckRecovery {
+                        enabled: false,
+                        cooldown_secs: 600,
+                    },
+                )])),
+            Arc::new(
+                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                    .with_device_endpoints(),
+            ),
+        )
+        .expect("runtime host");
+        state.observed_open.store(true, Ordering::Release);
+        *state.input_open_error.lock().expect("input open error") =
+            Some(acipb_open_failure(problem, POLICY_INSTANCE_ALIAS));
+        let ids = IdentifierIssuer::new().expect("identifier issuer");
+        let receipt = host
+            .process_request_for_test(
+                &runtime_request(
+                    &ids,
+                    RuntimeOperation::SelfCheckInstance {
+                        instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+                    },
+                ),
+                ConnectionId::new(5_153).expect("connection"),
+            )
+            .expect("self-check receipt");
+        let Some(RuntimeResult::InstanceSelfChecked {
+            selfcheck: SchedulingResumeSelfCheck { failure_code, .. },
+            ..
+        }) = receipt.result()
+        else {
+            panic!("{problem}: a self-check result: {receipt:?}");
+        };
+        assert_eq!(failure_code.as_deref(), Some(landed.as_str()), "{problem}");
+        let unavailable = host
+            .unavailable_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the probes' state")
+            .expect("unavailable by its self-check");
+        assert_eq!(
+            unavailable.cause.as_ref().map(CodeStr::as_str),
+            Some(landed.as_str()),
+            "{problem}"
+        );
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close host");
+    }
 }

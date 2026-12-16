@@ -918,8 +918,10 @@ impl RuntimeHostError {
         // Android handset's touch open, input or frame through ACIPB lands on the existing code its
         // cause names, before any value is attached: another writer's seat `device_in_use` (never
         // a code that climbs the ladder), a sleeping phone `device_asleep`, another application in
-        // front `application_not_foreground`, a frame no longer the screen `capture_frame_stale`;
-        // any other cause keeps the operation's own code. Its cause is its value `acipb_problem`.
+        // front `application_not_foreground`, a frame no longer the screen `capture_frame_stale`,
+        // fix round 1: an input this touch refuses before anything is sent its own code of no
+        // ladder class (`acipb_landing_code`); any other cause keeps the operation's own code. Its
+        // cause is its value `acipb_problem`.
         let acipb = error.failure_context().acipb_failure().cloned();
         let runtime_error = match &acipb {
             Some(failure) => runtime_error.landed_on(failure),
@@ -1415,8 +1417,10 @@ fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -
 /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the existing
 /// code an ACIPB failure lands on by its cause: another writer's seat `device_in_use` (never a code
 /// that climbs the ladder), a sleeping phone `device_asleep`, another application in front
-/// `application_not_foreground`, a frame no longer the screen `capture_frame_stale`; `None` for a
-/// cause that keeps the operation's own code.
+/// `application_not_foreground`, a frame no longer the screen `capture_frame_stale`; fix round 1:
+/// an input that rests on no committed frame `input_acipb_frame_required` and one this touch does
+/// not perform `input_acipb_unsupported`, neither of a ladder class; `None` for a cause that keeps
+/// the operation's own code.
 pub(crate) fn acipb_landing_code(failure: &actingcommand_device::AcipbFailure) -> Option<Code> {
     use actingcommand_device::AcipbLanding;
     match failure.problem.landing() {
@@ -1428,6 +1432,8 @@ pub(crate) fn acipb_landing_code(failure: &actingcommand_device::AcipbFailure) -
         AcipbLanding::FrameStale => {
             Some(actingcommand_device::StreamCaptureCode::CaptureFrameStale.code())
         }
+        AcipbLanding::FrameRequired => Some(HostCode::InputAcipbFrameRequired.code()),
+        AcipbLanding::Unsupported => Some(HostCode::InputAcipbUnsupported.code()),
         AcipbLanding::Kept => None,
     }
 }
@@ -1448,7 +1454,11 @@ fn acipb_values(
         AcipbLanding::InUse | AcipbLanding::Asleep => {
             outcome.device_label(failure.device_label.as_str())
         }
-        AcipbLanding::NotInFront | AcipbLanding::FrameStale | AcipbLanding::Kept => outcome,
+        AcipbLanding::NotInFront
+        | AcipbLanding::FrameStale
+        | AcipbLanding::FrameRequired
+        | AcipbLanding::Unsupported
+        | AcipbLanding::Kept => outcome,
     };
     match failure.sizes.filter(|_| sizes) {
         Some(sizes) => outcome

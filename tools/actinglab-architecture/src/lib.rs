@@ -1596,6 +1596,9 @@ pub const INPUT_BACKEND_READ_ONLY: &[&str] = &[
     "take_adb_recovery",
     "selection_context",
     "supports_segmented_swipe",
+    // Workflow #515 ACIPB-WIRE: sends nothing to the device; it only keeps the shape of the frame
+    // the next input rests on, which that input clears (each input is handed its own, or none).
+    "rest_on",
 ];
 
 /// Public `Adb` methods outside the write table: the constructor and read-only commands.

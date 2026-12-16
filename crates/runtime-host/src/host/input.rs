@@ -47,6 +47,40 @@ fn input_key_refusal() -> RuntimeHostError {
     )
 }
 
+/// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"):
+/// whether a handset's ACIPB touch refuses an input for `problem` before anything is sent, as an
+/// input it does not perform (`input_acipb_frame_required`, `input_acipb_unsupported`).
+fn acipb_refuses_unsent(problem: actingcommand_device::AcipbProblem) -> bool {
+    matches!(
+        problem.landing(),
+        actingcommand_device::AcipbLanding::FrameRequired
+            | actingcommand_device::AcipbLanding::Unsupported
+    )
+}
+
+/// Workflow #515 ACIPB-WIRE fix round 1: the refusal of an input of the instance `instance_id`,
+/// whose touch is ACIPB, for `problem`, nothing sent: `input_acipb_frame_required` for a coordinate
+/// input that rests on no committed frame, `input_acipb_unsupported` for every other input it does
+/// not perform, each with its cause `acipb_problem` and of no ladder class. The same at the
+/// input's admission and when the session refuses it after the admission.
+fn acipb_input_refusal(
+    problem: actingcommand_device::AcipbProblem,
+    instance_id: InstanceId,
+) -> RuntimeHostError {
+    let code = match problem.landing() {
+        actingcommand_device::AcipbLanding::FrameRequired => HostCode::InputAcipbFrameRequired,
+        _ => HostCode::InputAcipbUnsupported,
+    };
+    let mut refused = RuntimeHostError::request(
+        code,
+        HostLocation::ExecuteInput,
+        RuntimeErrorCode::InvalidRequest,
+    )
+    .with_outcome_values(|outcome| outcome.acipb_problem(problem));
+    refused.lifecycle.instance_id = Some(instance_id);
+    refused
+}
+
 /// Workflow #437 MAPP-2a: whose application an application command drives.
 #[derive(Clone, Copy)]
 enum ApplicationOf<'a> {
@@ -146,6 +180,21 @@ impl HostShared {
             refused.lifecycle.instance_id = Some(resolved.instance_id());
             return Err(RequestFailure::request(
                 refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
+        // Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB
+        // backends"): a handset whose touch is ACIPB presses only on the screen of a frame the
+        // Runtime committed, and only what its session takes. An input it does not perform is
+        // denied here, before its foreground gate and its intent, nothing sent, on a code of no
+        // ladder class (`acipb_admission`).
+        if self.touch_is_acipb(&resolved.instance_alias)?
+            && let Some(problem) =
+                self.acipb_admission(&resolved.instance_alias, action, input_frame)?
+        {
+            return Err(RequestFailure::request(
+                acipb_input_refusal(problem, resolved.instance_id()),
                 RuntimeReceiptState::Denied,
                 None,
             ));
@@ -460,13 +509,35 @@ impl HostShared {
                                     // resources not left unconfirmed and nothing merged into it,
                                     // is the input capability's refusal, as the host's own before
                                     // an intent: denied, its effect not performed, the lease kept.
-                                    if error.failure_context().input_unsupported()
-                                        && error.resource_quiescence()
-                                            != Some(ResourceQuiescence::Unconfirmed)
+                                    // Workflow #515 ACIPB-WIRE fix round 1: an input a handset's
+                                    // ACIPB touch refused before it pressed anything because it
+                                    // does not perform it (no committed frame, a point outside
+                                    // it, a plan its session does not take, another key, a text)
+                                    // is refused so too, on the code its admission refuses it
+                                    // with, its record saying its effect not performed.
+                                    let refused_unsent = error.resource_quiescence()
+                                        != Some(ResourceQuiescence::Unconfirmed)
                                         && error.secondary_code().is_none()
                                         && error.lifecycle_causes().is_empty()
-                                        && error.cleanup_cause().is_none()
-                                    {
+                                        && error.cleanup_cause().is_none();
+                                    let refusal = match error.failure_context().acipb_failure() {
+                                        Some(failure)
+                                            if refused_unsent
+                                                && acipb_refuses_unsent(failure.problem) =>
+                                        {
+                                            Some(acipb_input_refusal(
+                                                failure.problem,
+                                                token.instance_id(),
+                                            ))
+                                        }
+                                        _ if refused_unsent
+                                            && error.failure_context().input_unsupported() =>
+                                        {
+                                            Some(input_capability_refusal())
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(refusal) = refusal {
                                         capability_refused = true;
                                         return CriticalActionReport::Failed {
                                             error: ActionFailure {
@@ -474,7 +545,7 @@ impl HostShared {
                                                 effect: EffectDisposition::NotPerformed,
                                                 release_after: false,
                                                 destructive_started: false,
-                                                ..ActionFailure::backend(input_capability_refusal())
+                                                ..ActionFailure::backend(refusal)
                                             },
                                             effect: EffectDisposition::NotPerformed,
                                         };
@@ -682,6 +753,81 @@ impl HostShared {
                 actingcommand_device::TouchBackendChoice::parse(&configuration.input_backend).ok()
             })
             .is_some_and(actingcommand_device::DeviceKey::sent_alone_by))
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1: whether the touch backend the instance `alias` is
+    /// configured with is ACIPB; `false` for an instance whose configuration names none, and for
+    /// one the registry no longer resolves, whose input then fails at its execution with that
+    /// failure's own code (this check reads memory only and refuses nothing of its own).
+    fn touch_is_acipb(&self, alias: &str) -> Result<bool, RequestFailure> {
+        let Ok(resolved) = self.execution()?.resolve(alias) else {
+            return Ok(false);
+        };
+        Ok(resolved.configuration().and_then(|configuration| {
+            actingcommand_device::TouchBackendChoice::parse(&configuration.input_backend).ok()
+        }) == Some(actingcommand_device::TouchBackendChoice::Acipb))
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"):
+    /// the cause an instance whose touch is ACIPB refuses `action` for at its admission, before
+    /// anything is written or sent: a coordinate input that names no frame (`frame_missing`); one
+    /// whose point lies outside its frame (`point_outside`) or whose plan's longest gap between two
+    /// frames is not under the idle time of the touch's last open less one second
+    /// (`plan_unusable`; with no open yet, the session's own check refuses it the same way); a key
+    /// other than the back key (`key_unsupported`); a text (`text_unsupported`). `None` lets the
+    /// input go on. A plan that cannot be prepared is left to the preparation's own failure.
+    fn acipb_admission(
+        &self,
+        alias: &str,
+        action: &InputAction,
+        frame: Option<actingcommand_contract::InputFrameReference>,
+    ) -> Result<Option<actingcommand_device::AcipbProblem>, RequestFailure> {
+        use actingcommand_device::{AcipbProblem, InputBridgeGesture};
+        if let InputAction::Text { .. } = action {
+            return Ok(Some(AcipbProblem::TextUnsupported));
+        }
+        if let InputAction::Key { key } = action {
+            return Ok(actingcommand_device::DeviceKey::named(key)
+                .is_none()
+                .then_some(AcipbProblem::KeyUnsupported));
+        }
+        if !super::foreground_gate::coordinate_input(action) {
+            return Ok(None);
+        }
+        let Some(frame) = frame else {
+            return Ok(Some(AcipbProblem::FrameMissing));
+        };
+        let gesture = match PreparedInputAction::try_from(action.clone()) {
+            Ok(PreparedInputAction::Direct(InputAction::Tap { x, y })) => {
+                InputBridgeGesture::Tap { at: (x, y) }
+            }
+            Ok(PreparedInputAction::Direct(InputAction::LongTap { x, y, duration_ms })) => {
+                InputBridgeGesture::LongTap {
+                    at: (x, y),
+                    hold_ms: duration_ms,
+                }
+            }
+            Ok(PreparedInputAction::Direct(InputAction::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms,
+            })) => InputBridgeGesture::Swipe {
+                from: (x1, y1),
+                to: (x2, y2),
+                duration_ms,
+            },
+            Ok(PreparedInputAction::SegmentedSwipe(plan)) => InputBridgeGesture::Drag(plan),
+            Ok(PreparedInputAction::Direct(_)) | Err(_) => return Ok(None),
+        };
+        let idle_timeout = self.execution()?.acipb_idle_timeout(alias);
+        Ok(actingcommand_device::acipb_gesture_refusal(
+            &gesture,
+            frame.width,
+            frame.height,
+            idle_timeout,
+        ))
     }
 
     /// Drives the assigned application under an existing lease. `run_links` carries the task

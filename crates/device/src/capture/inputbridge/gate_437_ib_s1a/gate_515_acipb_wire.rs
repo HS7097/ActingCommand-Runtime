@@ -6,9 +6,13 @@
 // with their identifiers replaced (`super::samples`). No device is reached; the serial is a neutral
 // fake and no phone is named.
 
-use super::super::acipb::{AcipbApplication, acipb_capture_backend, open_acipb_touch};
+use super::super::acipb::{
+    AcipbApplication, AcipbTouchOpened, acipb_capture_backend, acipb_gesture_refusal,
+    open_acipb_touch,
+};
 use super::super::command::InputBridgeCommand;
 use super::super::frame::INPUTBRIDGE_FRAME_MAGIC;
+use super::super::gesture::InputBridgeGesture;
 use super::{
     ALIAS, HELLO_AT, PACKAGE, Reply, SERIAL, Script, ScriptedLauncher, Start, bind_line,
     busy_session, down_line, gesture_session, marker, ping_line, samples, serial, source, up_line,
@@ -17,8 +21,8 @@ use crate::{
     AcipbLanding, AcipbProblem, AdbConfig, CaptureBackend, CaptureBackendName, CaptureExtent,
     CaptureFrameTransform, CaptureGeometryObservation, CaptureGeometrySource, CaptureRotation,
     CaptureRotationObservation, CaptureRotationSource, DeviceError, DeviceErrorCategory, DeviceKey,
-    DeviceResult, Frame, InputBackend, InputFrameShape, OpenedBackend, PixelFormat,
-    SegmentedSwipeEvent, TouchBackendChoice, handset_label,
+    DeviceResult, Frame, InputBackend, InputFrameShape, PixelFormat, SegmentedSwipeEvent,
+    TouchBackendChoice, handset_label,
 };
 use actingcommand_contract::{
     BackendInputGeometryObservation, BackendObservationStatus, FencedWrite,
@@ -53,8 +57,8 @@ fn application() -> AcipbApplication {
     }
 }
 
-/// The touch of `launcher`'s phone opened by its handshake.
-fn open(launcher: &Arc<ScriptedLauncher>) -> DeviceResult<OpenedBackend<Box<dyn InputBackend>>> {
+/// The touch of `launcher`'s phone opened by its handshake, with its hello's idle time.
+fn open(launcher: &Arc<ScriptedLauncher>) -> DeviceResult<AcipbTouchOpened> {
     open_acipb_touch(source(launcher), AdbConfig::default(), application())
 }
 
@@ -63,10 +67,10 @@ fn opened(then: Vec<Script>) -> (Arc<ScriptedLauncher>, Box<dyn InputBackend>) {
     let mut scripts = opening();
     scripts.extend(then);
     let launcher = ScriptedLauncher::with(scripts);
-    let Ok(opened) = open(&launcher) else {
+    let Ok(touch) = open(&launcher) else {
         panic!("the handshake passes");
     };
-    (launcher, opened.backend)
+    (launcher, touch.opened.backend)
 }
 
 /// The open's failure, which a handshake not done is.
@@ -78,6 +82,8 @@ fn open_failure(scripts: Vec<Script>) -> (Arc<ScriptedLauncher>, DeviceError) {
     (launcher, error)
 }
 
+/// A scheduler-shaped step witness, test-only like the device crate's other gates' own.
+#[cfg(test)]
 fn witness() -> FencedWrite {
     let issuer = actingcommand_contract::IdentifierIssuer::new().expect("ids");
     actingcommand_contract::issue_fenced_write(
@@ -113,16 +119,20 @@ fn cause(error: &DeviceError) -> Option<(AcipbProblem, String)> {
 
 /// The open's handshake (the self-check, then one session's hello, ping and capabilities) opens the
 /// touch: its report names `acipb`, its input check passed, the screen its capabilities answered
-/// (natural 1080 x 2412, turned 90 degrees) and the protocol it spoke, and nothing of the phone's
-/// own text or its serial. The children are the three status commands, then the session, whose
-/// only requests are the ping and the capabilities; nothing reads a property of the phone.
+/// (natural 1080 x 2412, turned 90 degrees), and nothing of the phone's own text or its serial.
+/// Fix round 1: a self-check that noted nothing leaves the report without a warning (the protocol
+/// it spoke is none), and the open hands back its hello's idle time (10 s), which the admission of
+/// each gesture compares its plan with. The children are the three status commands, then the
+/// session, whose only requests are the ping and the capabilities; nothing reads a property of
+/// the phone.
 #[test]
 fn acipb_wire_1_the_touchs_open_is_its_handshake_and_records_its_screen() {
     let launcher = ScriptedLauncher::with(opening());
-    let Ok(opened) = open(&launcher) else {
+    let Ok(touch) = open(&launcher) else {
         panic!("the handshake passes");
     };
-    let report = &opened.observation.report;
+    assert_eq!(touch.idle_timeout, std::time::Duration::from_millis(10_000));
+    let report = &touch.opened.observation.report;
     assert_eq!(report.requested, "acipb");
     assert_eq!(report.selected.as_deref(), Some("acipb"));
     assert_eq!(report.status, BackendObservationStatus::Passed);
@@ -137,12 +147,8 @@ fn acipb_wire_1_the_touchs_open_is_its_handshake_and_records_its_screen() {
             rotation_degrees: 90,
         })
     );
-    let warnings = report
-        .warnings
-        .iter()
-        .map(|warning| warning.text().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(warnings, ["inputbridge protocol 2"]);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(report.dropped_warnings, 0);
     let shown = format!("{report:?}");
     for text in [SERIAL, "neutral_touch", "system_server", "CLOCK_MONOTONIC"] {
         assert!(!shown.contains(text), "the report holds {text}");
@@ -395,6 +401,11 @@ fn acipb_wire_4_another_package_user_size_or_rotation_presses_nothing() {
         Some(AcipbProblem::FrameMissing)
     );
     assert_eq!(launcher.launches(), 4, "no session without a frame");
+    // Fix round 1: an input with no frame lands on the frame's own refusal, of no ladder class.
+    assert_eq!(
+        AcipbProblem::FrameMissing.landing(),
+        AcipbLanding::FrameRequired
+    );
 }
 
 /// A down whose outcome the module's client does not know (`TRANSPORT_UNKNOWN_OUTCOME`, its
@@ -426,6 +437,8 @@ fn acipb_wire_5_an_outcome_not_known_is_never_asked_again() {
 
 /// The back key is the one key sent (the host refuses every other before anything is sent, and the
 /// backend does too); a text is refused; the reset sends nothing. None of them starts a child.
+/// Fix round 1: the key and the text refused carry their causes (`key_unsupported`,
+/// `text_unsupported`), which land on the code of an input this touch does not perform.
 #[test]
 fn acipb_wire_6_the_back_key_alone_no_text_and_a_reset_that_sends_nothing() {
     assert!(DeviceKey::sent_alone_by(TouchBackendChoice::Acipb));
@@ -435,15 +448,53 @@ fn acipb_wire_6_the_back_key_alone_no_text_and_a_reset_that_sends_nothing() {
     assert!(key.input_unsupported());
     let text = backend.text(&witness(), "neutral").expect_err("a text");
     assert!(text.input_unsupported());
+    for (error, problem) in [
+        (&key, AcipbProblem::KeyUnsupported),
+        (&text, AcipbProblem::TextUnsupported),
+    ] {
+        assert_eq!(
+            cause(error),
+            Some((problem, handset_label(ALIAS))),
+            "{problem}"
+        );
+        assert_eq!(problem.landing(), AcipbLanding::Unsupported, "{problem}");
+    }
     backend.reset(&witness()).expect("the reset");
     assert_eq!(launcher.launches(), 4, "nothing reached the phone");
 }
 
 /// A plan whose longest gap between two frames is not under the hello's idle time less one second
 /// (10 s less 1 s: a long tap held 9.5 s) presses nothing, its session closed after the bind
-/// (`plan_unusable`); one held 8 s presses.
+/// (`plan_unusable`); one held 8 s presses. Fix round 1: the admission's judgement, before any
+/// session, on the idle time the open handed back, refuses the same plan (`plan_unusable`) and a
+/// point outside the frame (`point_outside`), each of the code of an input this touch does not
+/// perform; without an idle time it leaves the gap to the session.
 #[test]
 fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
+    let idle = Some(std::time::Duration::from_millis(10_000));
+    let held = |hold_ms| InputBridgeGesture::LongTap {
+        at: (1200, 540),
+        hold_ms,
+    };
+    assert_eq!(
+        acipb_gesture_refusal(&held(9_500), 2400, 1080, idle),
+        Some(AcipbProblem::PlanUnusable)
+    );
+    assert_eq!(acipb_gesture_refusal(&held(8_000), 2400, 1080, idle), None);
+    assert_eq!(acipb_gesture_refusal(&held(9_500), 2400, 1080, None), None);
+    assert_eq!(
+        acipb_gesture_refusal(
+            &InputBridgeGesture::Tap { at: (2400, 540) },
+            2400,
+            1080,
+            idle
+        ),
+        Some(AcipbProblem::PointOutside)
+    );
+    for problem in [AcipbProblem::PlanUnusable, AcipbProblem::PointOutside] {
+        assert_eq!(problem.landing(), AcipbLanding::Unsupported, "{problem}");
+    }
+
     let (launcher, mut backend) = opened(vec![
         Script::session(vec![Reply::done(samples::BOUND)]),
         gesture_session(0),

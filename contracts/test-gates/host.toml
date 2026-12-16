@@ -6599,5 +6599,8 @@ coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_a_failure_lands_on_the_code_its_cause_names_and_a_busy_seat_never_on_a_ladder_code",
     "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_a_handset_whose_touch_is_acipb_is_awake_and_unlocked_by_convention",
+    "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_fix1_an_input_its_touch_does_not_perform_is_denied_before_its_intent",
+    "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_fix1_a_refusal_the_session_meets_is_recorded_not_performed",
+    "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_its_landing",
 ]
 incident = ["#515 ACIPB-WIRE"]

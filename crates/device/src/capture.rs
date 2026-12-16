@@ -61,9 +61,12 @@ pub use acib::{
 };
 pub use inputbridge::InputBridgeSource;
 pub use inputbridge::acipb::{
-    AcipbApplication, AcipbCaptureBackend, AcipbInputBackend, acipb_capture_backend,
-    acipb_frame_geometry, open_acipb_touch,
+    AcipbApplication, AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened,
+    acipb_capture_backend, acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
 };
+// Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
+// `acipb_gesture_refusal`.
+pub use inputbridge::gesture::InputBridgeGesture;
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,
     NemuApplicationTarget, NemuFrameGeometry, NemuInputConfig, NemuInputSupport, NemuIpcSession,

@@ -677,6 +677,12 @@ impl ExecutionKernel {
         self.provider.assigned_android_user(instance_alias)
     }
 
+    /// Workflow #515 ACIPB-WIRE fix round 1: the idle time the hello of the instance's last ACIPB
+    /// touch open gave; read on the provider directly, from memory.
+    pub fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        self.provider.acipb_idle_timeout(instance_alias)
+    }
+
     pub fn observe_monitor(
         &self,
         instance_alias: &str,

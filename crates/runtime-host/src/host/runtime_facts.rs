@@ -349,12 +349,15 @@ impl HostShared {
     /// device self-checked instance, the open's `device.self_check` status hint follows the four
     /// facts (Workflow #317 sc3, under the open's `links`). The instance's policy availability
     /// then follows the recorded self-check (sc2, strict since sc3), all under one
-    /// `backend_selfcheck_availability_gate` hold.
+    /// `backend_selfcheck_availability_gate` hold. Workflow #515 ACIPB-WIRE fix round 1: a failed
+    /// input open whose ACIPB cause landed on another code (`landed`: `device_in_use`,
+    /// `device_asleep`) makes the instance unavailable with that code.
     pub(super) fn record_backend_selfcheck_facts(
         &self,
         instance_id: InstanceId,
         links: &EventLinksDraft,
         report: &BackendOpenReport,
+        landed: Option<Code>,
     ) -> RuntimeHostResult<()> {
         lock(
             &self.recovery_ladders,
@@ -440,9 +443,12 @@ impl HostShared {
             // provider has no device connection to hint at).
             if self_checked {
                 let check = device_self_check(instance_alias, report, status);
-                failed = check
-                    .failure_code
-                    .map(|failure| CodeStr::from(failure.code()));
+                failed = check.failure_code.map(|failure| {
+                    match landed.filter(|_| report.entry == BackendOpenEntry::Input) {
+                        Some(code) => CodeStr::from(code),
+                        None => CodeStr::from(failure.code()),
+                    }
+                });
                 unknown = check.status == DeviceSelfCheckStatus::Unknown;
                 self.append_event_under_fact_gate(
                     if check.status == DeviceSelfCheckStatus::Failed {

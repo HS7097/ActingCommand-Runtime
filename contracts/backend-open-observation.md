@@ -337,13 +337,14 @@ An Android handset's touch and capture `acipb`
   `capabilities` answered: its natural (unturned) width and height
   (`natural_max_x`, `natural_max_y`, the width and height swapped for a
   rotation of 1 or 3) and its rotation in degrees. No `handshake`, pressure or
-  frame size. `warnings` holds the protocol the handshake spoke first
-  (`inputbridge protocol 2`), then what the self-check noted, one closed word
+  frame size. `warnings` holds what the self-check noted, one closed word
   each (`self_check policy_not_active`, `self_check root_not_off`,
   `self_check display_not_calibrated`, `self_check not_ok <command>`,
   `self_check not_clean <command>`, `self_check schema_other <command>`,
   `self_check unanswered <command>`), at most 8 (`dropped_warnings` counts the
-  rest). Failed, its status is failed, `connection` failed when the handshake
+  rest); the protocol is none of them (fix round 1: an open that passed spoke
+  version 2), so an open whose self-check noted nothing is an info record.
+  Failed, its status is failed, `connection` failed when the handshake
   was not done (left unknown when the self-check held the phone back),
   `input_check` unknown and nothing selected; the failure's cause is its
   `acipb_problem`. The record's check takes `acipb` with no `handshake`,

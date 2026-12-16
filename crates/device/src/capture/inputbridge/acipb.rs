@@ -41,8 +41,8 @@ use super::class::{InputBridgeTouchFailure, InputBridgeTouchProblem};
 use super::command::InputBridgeCommand;
 use super::frame::{InputBridgeFrameProblem, read_inputbridge_frame};
 use super::gesture::{
-    InputBridgeFrameSize, InputBridgeGesture, inputbridge_close, inputbridge_gesture_within,
-    inputbridge_open,
+    INPUTBRIDGE_IDLE_MARGIN_MS, InputBridgeFrameSize, InputBridgeGesture, InputBridgePlan,
+    inputbridge_close, inputbridge_gesture_within, inputbridge_open,
 };
 use super::run::{InputBridgeChildProblem, InputBridgeProblem};
 use crate::{
@@ -196,11 +196,12 @@ fn note_into(report: &mut BackendOpenReport, words: String) {
 }
 
 /// The open's handshake on `source`: one session, its hello and its handshake's `ping`
-/// ([`inputbridge_open`]), the session's `capabilities` and its close. The screen it read, or the
-/// cause it did not, with what of a child could not be confirmed.
+/// ([`inputbridge_open`]), the session's `capabilities` and its close. The screen it read and the
+/// idle time its hello gave (`idle_timeout_ms`), or the cause it did not, with what of a child
+/// could not be confirmed.
 fn handshake(
     source: &InputBridgeSource,
-) -> Result<Screen, (AcipbProblem, Option<Box<DeviceError>>)> {
+) -> Result<(Screen, Duration), (AcipbProblem, Option<Box<DeviceError>>)> {
     let session = match inputbridge_open(source) {
         Ok(session) => session,
         Err(failed) => {
@@ -212,6 +213,7 @@ fn handshake(
             return Err((problem, end.unconfirmed));
         }
     };
+    let idle_timeout = session.idle_timeout();
     let (session, answer) = session.capabilities().map_err(|refused| {
         let problem = match (refused.problem, &refused.unconfirmed) {
             (_, Some(_)) | (InputBridgeProblem::Child(InputBridgeChildProblem::NotEnded), _) => {
@@ -233,7 +235,7 @@ fn handshake(
     match (screen, end.unconfirmed) {
         (_, Some(unconfirmed)) => Err((AcipbProblem::NotEnded, Some(unconfirmed))),
         (None, None) => Err((AcipbProblem::CapabilitiesUnanswered, None)),
-        (Some(screen), None) => Ok(screen),
+        (Some(screen), None) => Ok((screen, idle_timeout)),
     }
 }
 
@@ -252,18 +254,28 @@ fn input_geometry(screen: Screen) -> BackendInputGeometryObservation {
     }
 }
 
+/// Workflow #515 ACIPB-WIRE fix round 1: an ACIPB touch opened by its handshake
+/// ([`open_acipb_touch`]), and the idle time its hello gave (`idle_timeout_ms`), which the Runtime
+/// keeps to refuse, before an input's intent, a gesture whose plan the session would not take
+/// ([`acipb_gesture_refusal`]).
+pub struct AcipbTouchOpened {
+    pub opened: crate::OpenedBackend<Box<dyn InputBackend>>,
+    pub idle_timeout: Duration,
+}
+
 /// Workflow #515 ACIPB-WIRE: the touch of the Android handset `source` reaches, binding
 /// `application`, opened by its handshake: the self-check, then one session's hello, `ping` and
 /// `capabilities`. Its report names `acipb`, its input check passed, the handshake's screen
-/// (`input_geometry`), the protocol it spoke and what the self-check noted (`warnings`, closed
-/// words). A self-check that holds the phone back or a handshake not done is the open's failure,
-/// its report failed and its cause on the error ([`AcipbFailure`]). `adb` is the installation's
-/// adb, through which the back key goes.
+/// (`input_geometry`) and what the self-check noted (`warnings`, closed words; fix round 1: the
+/// protocol it spoke is no warning, since an open that passed spoke version 2). A self-check that
+/// holds the phone back or a handshake not done is the open's failure, its report failed and its
+/// cause on the error ([`AcipbFailure`]). `adb` is the installation's adb, through which the back
+/// key goes.
 pub fn open_acipb_touch(
     source: InputBridgeSource,
     adb: AdbConfig,
     application: AcipbApplication,
-) -> DeviceResult<crate::OpenedBackend<Box<dyn InputBackend>>> {
+) -> DeviceResult<AcipbTouchOpened> {
     let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
     report.source = BackendOpenSource::Native;
     report.requested = ACIPB_BACKEND.into();
@@ -285,8 +297,8 @@ pub fn open_acipb_touch(
     for note in &notes {
         note_into(&mut report, note_words(note));
     }
-    let screen = match handshake(&source) {
-        Ok(screen) => screen,
+    let (screen, idle_timeout) = match handshake(&source) {
+        Ok(shaken) => shaken,
         Err((problem, unconfirmed)) => {
             // The handshake is the connection's check. The input check stays unknown: a failed
             // open selected no backend, and the record's check reads it of the one selected.
@@ -303,31 +315,47 @@ pub fn open_acipb_touch(
     report.connection = BackendObservationStatus::Passed;
     report.input_check = BackendObservationStatus::Passed;
     report.input_geometry = Some(input_geometry(screen));
-    // The protocol the handshake spoke goes first, ahead of the self-check's notes.
-    report.warnings.insert(
-        0,
-        LifecycleNativeDetail::new(
-            format!(
-                "inputbridge protocol {}",
-                super::answer::INPUTBRIDGE_PROTOCOL_VERSION
-            ),
-            false,
+    Ok(AcipbTouchOpened {
+        opened: crate::OpenedBackend::new(
+            Box::new(AcipbInputBackend {
+                source,
+                adb,
+                application,
+                label,
+                frame: None,
+            }) as Box<dyn InputBackend>,
+            report,
         ),
-    );
-    if report.warnings.len() > REPORT_WARNINGS {
-        report.warnings.truncate(REPORT_WARNINGS);
-        report.dropped_warnings = report.dropped_warnings.saturating_add(1);
-    }
-    Ok(crate::OpenedBackend::new(
-        Box::new(AcipbInputBackend {
-            source,
-            adb,
-            application,
-            label,
-            frame: None,
-        }) as Box<dyn InputBackend>,
-        report,
-    ))
+        idle_timeout,
+    })
+}
+
+/// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"): the
+/// cause an ACIPB touch refuses `gesture` for at the input's admission, before its intent is
+/// written or anything is sent, on the frame of `width` x `height` it rests on: a point outside
+/// that frame (`point_outside`), or a plan the session does not take, its longest gap between two
+/// frames not under `idle_timeout` (the idle time the hello of the touch's last open gave) less
+/// [`INPUTBRIDGE_IDLE_MARGIN_MS`] (`plan_unusable`); `None` when the gesture may go on. Without an
+/// idle time (no open yet) the gap is left to the session's own check, which refuses it the same
+/// way before anything is pressed.
+pub fn acipb_gesture_refusal(
+    gesture: &InputBridgeGesture,
+    width: u32,
+    height: u32,
+    idle_timeout: Option<Duration>,
+) -> Option<AcipbProblem> {
+    let frame = InputBridgeFrameSize {
+        width,
+        height,
+        rotation: None,
+    };
+    let plan = match InputBridgePlan::of(gesture, frame) {
+        Ok(plan) => plan,
+        Err(InputBridgeTouchProblem::PointOutside) => return Some(AcipbProblem::PointOutside),
+        Err(_) => return Some(AcipbProblem::PlanUnusable),
+    };
+    let limit = idle_timeout?.saturating_sub(Duration::from_millis(INPUTBRIDGE_IDLE_MARGIN_MS));
+    (plan.longest_gap() >= limit).then_some(AcipbProblem::PlanUnusable)
 }
 
 /// The input's own time limit for a gesture on `source`: the longest one ask of it takes by its
@@ -403,10 +431,16 @@ impl AcipbInputBackend {
         ))
     }
 
-    /// A key or a text this backend does not send: refused before anything is sent.
-    fn unsupported(what: &str) -> DeviceError {
-        DeviceError::transient(format!("acipb sends no {what}: refused, nothing sent"))
-            .with_input_unsupported()
+    /// A key or a text this backend does not send (`problem`, `key_unsupported` or
+    /// `text_unsupported`): refused before anything is sent. Fix round 1: its cause lands on the
+    /// code of an input this touch does not perform, as at the input's admission.
+    fn unsupported(&self, problem: AcipbProblem) -> DeviceError {
+        acipb_error(
+            "input",
+            AcipbFailure::of(problem, self.label.as_str()),
+            None,
+        )
+        .with_input_unsupported()
     }
 }
 
@@ -465,7 +499,7 @@ impl InputBackend for AcipbInputBackend {
     fn key(&mut self, witness: &FencedWrite, key: &str) -> DeviceResult<()> {
         self.frame = None;
         let Some(key) = DeviceKey::named(key) else {
-            return Err(Self::unsupported("key but the back key"));
+            return Err(self.unsupported(AcipbProblem::KeyUnsupported));
         };
         Adb::new(self.adb.clone())
             .shell_input_keyevent(witness, self.source.serial.adb_arg(), key.android_name())
@@ -474,7 +508,7 @@ impl InputBackend for AcipbInputBackend {
 
     fn text(&mut self, _witness: &FencedWrite, _text: &str) -> DeviceResult<()> {
         self.frame = None;
-        Err(Self::unsupported("text"))
+        Err(self.unsupported(AcipbProblem::TextUnsupported))
     }
 
     /// The reset sends nothing: no session is kept between two inputs, so no contact is left

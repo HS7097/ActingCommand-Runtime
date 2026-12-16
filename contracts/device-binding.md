@@ -224,12 +224,16 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   noted goes into the open's report as closed words (`self_check <word>`). Then one session: its
   hello (it must list protocol version 2), the handshake's `ping`, the session's `capabilities` and
   its close. Done, the open passes and its report ([backend-open-observation.md](backend-open-observation.md),
-  "ACIPB") records the protocol (`inputbridge protocol 2`) and the screen the capabilities answered.
-  Another writer holding the phone's one writer seat is `device_in_use` (`acipb_problem`
-  `writer_busy`, with `device_label`): refused, not waited for, not taken, not asked again, and
-  never a code that climbs the ladder (the preparation's self-check fails with that code too). A
-  hello that says input is not available is `device_asleep` (`input_unavailable`): nothing is sent
-  and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
+  "ACIPB") records the screen the capabilities answered; the protocol is no warning (an open that
+  passed spoke version 2), so an open whose self-check noted nothing is an info record. The Runtime
+  keeps the hello's `idle_timeout_ms` for the admission of the inputs that follow. Another writer
+  holding the phone's one writer seat is `device_in_use` (`acipb_problem` `writer_busy`, with
+  `device_label`): refused, not waited for, not taken, not asked again, and never a code that climbs
+  the ladder (the preparation's self-check fails with that code too, and the instance is unavailable
+  by its self-check with it, after a run's open as after a preparation's; the `device.self_check`
+  record's own `failure_code` stays `input_backend_open_failed`, its list having no other). A hello
+  that says input is not available is `device_asleep` (`input_unavailable`), likewise: nothing is
+  sent and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
   hello, no version 2, a session that ended before its hello, a handshake refused) is
   `input_backend_open_failed` with its one closed cause.
 - **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session that
@@ -238,19 +242,26 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   `application_not_foreground` with `bound_other_package` or `bound_other_user`, or with
   `not_in_front` when the application does not own the focus), that the bound screen's width and
   height are the frame's the input rests on and, when that frame's producer read one (an ACIPB
-  frame's header), its rotation too (`capture_frame_stale` with `frame_stale`), and that the
-  longest gap between two frames of its plan is under the hello's `idle_timeout_ms` less one second
-  (`input_backend_operation_failed` with `plan_unusable`; no ping keeps a session alive). An input
-  that rests on no frame the Runtime committed presses nothing (`frame_missing`). The device layer
+  frame's header), its rotation too (`capture_frame_stale` with `frame_stale`). The device layer
   asks again only within the input's own time limit; a binding lost at the press is
   `capture_frame_stale` (`layout_changed`) or `application_not_foreground` (`not_in_front`), and the
-  layer above takes a new frame. An outcome not known (`outcome_unknown`, `still_pressed`, an answer
-  that did not come or could not be read) is `input_backend_operation_failed` and is never asked
-  again.
+  run ends there (a scheduled rerun starts over on a new frame). An outcome not known
+  (`outcome_unknown`, `still_pressed`, an answer that did not come or could not be read) is
+  `input_backend_operation_failed` and is never asked again.
+- **The admission** (fix round 1). An input this touch does not perform is denied before its intent,
+  nothing sent and no input record written, on a code of no ladder class: a coordinate input that
+  rests on no frame the Runtime committed is `input_acipb_frame_required` (`frame_missing`); a point
+  outside that frame (`point_outside`), a plan whose longest gap between two frames is not under the
+  `idle_timeout_ms` of the touch's last open less one second (`plan_unusable`; no ping keeps a
+  session alive, so a press held 9 s or longer against the usual 10 s ends every run with it),
+  another key (`key_unsupported`) and a text (`text_unsupported`) are `input_acipb_unsupported`. The
+  session keeps its own checks as a second line: one it meets after the admission (the touch not
+  opened yet when the input was admitted) is refused before anything is pressed, on the same code,
+  denied, its record saying its effect not performed.
 - **Keys and text.** The back key alone, as the system's `input keyevent KEYCODE_BACK` through
   adb's shell (the `adb_shell_input` way), not yet verified on a phone whose touch is ACIPB; every
-  other key and every text are refused before anything is sent. The reset (`touch-probe`) sends
-  nothing: no session is kept between two inputs.
+  other key and every text are refused before anything is sent (`input_acipb_unsupported`, above).
+  The reset (`touch-probe`) sends nothing: no session is kept between two inputs.
 - **A frame** is one single-frame command (`exec-out`): its 40-byte header and its PNG picture,
   decoded. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
   source `frame_header`, untransformed); the display's geometry is the last frame's, and no command
@@ -264,8 +275,10 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   keyguard and send it nothing (no wake, no dismissal), and a sample records `device.screen` and
   `device.keyguard` as `by_convention`. Its thermal, battery and in-use checks are as for any
   handset.
-- **Privacy.** A failure carries its cause and the handset's label, never a text the phone
-  answered or its serial; the open's report names neither.
+- **Privacy.** The module's session, self-check and frames keep no text the phone answered and
+  never its serial: a failure of theirs carries its cause and the handset's label, and the open's
+  report names neither. The back key goes adb's way, and its failure carries adb's answer as the
+  `adb_shell_input` key's does.
 
 ## The private binding file
 

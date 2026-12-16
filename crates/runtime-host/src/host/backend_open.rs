@@ -6,6 +6,10 @@ use actingcommand_contract::BackendObservationStatus;
 use actingcommand_device::BackendOpenObservation;
 
 impl HostShared {
+    /// The opens `error` carries, recorded as every open is. Workflow #515 ACIPB-WIRE fix round 1:
+    /// an ACIPB touch open whose cause lands on another code (another writer's seat
+    /// `device_in_use`, a sleeping phone `device_asleep`) makes its instance unavailable with that
+    /// code, in the preparation and in a run's open alike.
     pub(super) fn append_backend_open_failure_observations(
         &self,
         error: &ExecutionKernelError,
@@ -13,11 +17,17 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
     ) -> RuntimeHostResult<()> {
-        self.append_backend_open_observations(
+        let landed = error
+            .failure_context()
+            .acipb_failure()
+            .and_then(crate::error::acipb_landing_code);
+        self.append_backend_open_records(
             error.failure_context().backend_open_observations(),
             links,
             source,
             module,
+            true,
+            landed,
         )
         .map_err(|writer| {
             writer.with_complete_failure(
@@ -51,6 +61,7 @@ impl HostShared {
             source,
             module,
             false,
+            None,
         )
         .map_err(|writer| {
             writer.with_complete_failure(
@@ -67,11 +78,13 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
     ) -> RuntimeHostResult<()> {
-        self.append_backend_open_records(observations, links, source, module, true)
+        self.append_backend_open_records(observations, links, source, module, true, None)
     }
 
     /// The records of `observations`; with `self_check`, each recorded open then becomes its
-    /// instance's self-check facts as well.
+    /// instance's self-check facts as well. Workflow #515 ACIPB-WIRE fix round 1: `landed`, the
+    /// code a failed ACIPB touch open's cause landed on, is the code its instance is unavailable
+    /// with.
     fn append_backend_open_records(
         &self,
         observations: &[BackendOpenObservation],
@@ -79,6 +92,7 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
         self_check: bool,
+        landed: Option<Code>,
     ) -> RuntimeHostResult<()> {
         if observations.is_empty() {
             return Ok(());
@@ -145,7 +159,7 @@ impl HostShared {
             )
         })?;
         for report in recorded {
-            self.record_backend_selfcheck_facts(instance_id, &links, report)?;
+            self.record_backend_selfcheck_facts(instance_id, &links, report, landed)?;
         }
         Ok(())
     }
