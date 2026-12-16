@@ -3517,3 +3517,270 @@ pub(crate) fn ending_checks(
     }
     Ok(checks)
 }
+
+/// LINEAR-AGAIN: the reason of `record_step_self_mismatch` where the block's page does not match a
+/// frame given with the again (`--again-frame`).
+pub(crate) const AGAIN_PAGE_MISMATCH: &str = "again_page_mismatch";
+/// LINEAR-AGAIN: the reason of `record_step_self_mismatch` where the block's page passes on a frame
+/// recorded after a press of the block.
+pub(crate) const AGAIN_PAGE_AFTER_PRESS: &str = "again_page_passes_after_press";
+/// LINEAR-AGAIN: the warning that a judgement of the again could not be evaluated on some frames: a
+/// mark the block's page names reads OCR and the Lab has no OCR model.
+pub(crate) const AGAIN_NOT_EVALUATED: &str = "again_not_evaluated";
+
+const AGAIN_NOT_EVALUATED_MESSAGE: &str = "Not evaluated: a mark of the again block's page reads \
+    OCR and the Lab has no OCR model, so whether the page passes on these frames is unknown. Check \
+    again with record stop --dry-run where the Lab has its OCR model, or give the page a mark that \
+    is not OCR.";
+
+/// LINEAR-AGAIN: what the cross-check of the recording's again leaves when it refuses nothing: its
+/// result (`cross_check.again`, `None` without an again), its warnings, and whether a judgement was
+/// not evaluated.
+#[derive(Default)]
+pub(crate) struct AgainChecks {
+    pub(crate) again: Option<Value>,
+    pub(crate) warnings: Vec<Value>,
+    pub(crate) partial: bool,
+}
+
+impl AgainChecks {
+    /// Joins the result to the cross-check `checks`: its warnings after the cross-check's, its
+    /// result as `cross_check.again`, and `partially_evaluated` where a judgement was not evaluated.
+    pub(crate) fn attach(self, checks: &mut CrossCheck) {
+        checks.warnings.extend(self.warnings);
+        if let (Some(again), Some(cross)) = (self.again, checks.cross_check.as_object_mut()) {
+            cross.insert("again".to_string(), again);
+            if self.partial {
+                cross.insert("status".to_string(), json!("partially_evaluated"));
+            }
+        }
+    }
+}
+
+/// LINEAR-AGAIN: the block's page does not match `frame`, a frame given with the again:
+/// `record_step_self_mismatch` with `again_page_mismatch`, on the block's first step.
+fn again_page_mismatch(
+    first: &PlanStep,
+    page: &str,
+    frame: &RecordedFrame,
+    result: &PageResult,
+) -> LabError {
+    let mut why = Vec::new();
+    if !result.failed.is_empty() {
+        why.push(format!("{} fail on it", result.failed.join(", ")));
+    }
+    if !result.forbidden_passed.is_empty() {
+        why.push(format!(
+            "{} it forbids pass on it",
+            result.forbidden_passed.join(", ")
+        ));
+    }
+    with_details(
+        blocked(
+            SELF_MISMATCH,
+            format!(
+                "page {page} of the again block's first step {} does not match frame {}, given as \
+                 the screen a round that did not take comes back to: {}, so a run would not see \
+                 that such a round came back. Give the page a mark the screen keeps there (one a \
+                 notice over it does not cover), or declare the again again with other frames, \
+                 and check with record stop --dry-run",
+                first.step.index,
+                frame.frame_id,
+                why.join(" and ")
+            ),
+        ),
+        json!({
+            "step": first.number,
+            "record_index": first.step.index,
+            "frame_id": frame.frame_id,
+            "reason": AGAIN_PAGE_MISMATCH,
+            "page": page,
+            "failed": result.failed,
+            "forbidden_passed": result.forbidden_passed
+        }),
+    )
+}
+
+/// LINEAR-AGAIN: the block's page passes on `frames`, recorded after the press of the block's step
+/// `pressed` (the frames of `owner`, or of `pressed`'s own page transition when `transition`):
+/// `record_step_self_mismatch` with `again_page_passes_after_press`.
+fn again_page_after_press(
+    page: &str,
+    pressed: &PlanStep,
+    owner: &PlanStep,
+    transition: bool,
+    frames: &[String],
+) -> LabError {
+    with_details(
+        blocked(
+            SELF_MISMATCH,
+            format!(
+                "page {page}, the again block's page, passes on frames {} of step {}{}, recorded \
+                 after the press of step {} of the block: a run would take that screen for a round \
+                 that did not take and go through the block again. Give the block's page a mark \
+                 that does not hold there, and check with record stop --dry-run",
+                frames.join(", "),
+                owner.step.index,
+                if transition { "'s page transition" } else { "" },
+                pressed.step.index
+            ),
+        ),
+        json!({
+            "step": pressed.number,
+            "record_index": pressed.step.index,
+            "frame_step": owner.number,
+            "frame_record_index": owner.step.index,
+            "frame_transition": transition,
+            "frames": frames,
+            "reason": AGAIN_PAGE_AFTER_PRESS,
+            "page": page
+        }),
+    )
+}
+
+/// LINEAR-AGAIN (`contracts/lab-recording.md`, "Going again after stop"; part of self-check item 4,
+/// after the rest of the cross-check): on live frames with the evaluator of item 4, the block's page
+/// P (its first step's, a press step's being the page it presses on) matches every frame given with
+/// the again (`record_step_self_mismatch`, `again_page_mismatch`, otherwise: P would not pass where
+/// a round that did not take comes back), and passes on no frame recorded after a press of the
+/// block, the press of a step of the block followed by its page transition's frames or by the next
+/// step's own frames where that step is not on P (`record_step_self_mismatch`,
+/// `again_page_passes_after_press`, otherwise: the run would take that screen for a round that did
+/// not take). An undetermined evaluation (OCR without a model) is the warning `again_not_evaluated`
+/// and makes the cross-check `partially_evaluated`. #463 S2-1c: each frame given and each screen
+/// after a press is one judgement; one that fails is a failure `failures` meets, and under `record
+/// ready` the next is judged. Without an again it judges nothing.
+pub(crate) fn again_checks(
+    plan: &Plan,
+    evaluator: &RecognitionEvaluator,
+    cache: &FrameCache,
+    ocr: &LabOcr,
+    failures: &mut Failures,
+) -> LabResult<AgainChecks> {
+    let mut checks = AgainChecks::default();
+    let Some(again) = &plan.again else {
+        return Ok(checks);
+    };
+    let evaluation = Evaluation {
+        plan,
+        evaluator,
+        ocr_available: ocr.ocr_provider().is_some(),
+    };
+    let step_at = |position: usize| {
+        plan.steps.get(position).ok_or_else(|| {
+            invalid(
+                "validation_failed",
+                format!("the again names step {position} of the package, which has none"),
+            )
+        })
+    };
+    let first = step_at(again.places.first)?;
+    let page = first.page_id()?;
+    let mut given = Vec::new();
+    let mut undetermined = Vec::new();
+    for frame in again
+        .declared
+        .frames
+        .iter()
+        .filter(|frame| !frame.superseded)
+    {
+        let result = evaluation.page(
+            &cached(cache, frame)?.scene,
+            &first.required,
+            &first.forbidden,
+        )?;
+        match result.verdict {
+            PageVerdict::NoMatch => {
+                failures.fail(
+                    Locus::on_step(first).with_frame(frame).with_page(page),
+                    again_page_mismatch(first, page, frame, &result),
+                )?;
+                continue;
+            }
+            PageVerdict::Undetermined => undetermined.push(frame.frame_id.clone()),
+            PageVerdict::Match => {}
+        }
+        given.push(json!({"frame_id": frame.frame_id, "result": result.verdict.as_str()}));
+    }
+    if !undetermined.is_empty() {
+        checks.partial = true;
+        checks.warnings.push(json!({
+            "code": AGAIN_NOT_EVALUATED,
+            "check": AGAIN_PAGE_MISMATCH,
+            "step": first.number,
+            "page": page,
+            "frames": undetermined,
+            "message": AGAIN_NOT_EVALUATED_MESSAGE
+        }));
+    }
+    let on_page = |position: usize| {
+        plan.steps
+            .get(position)
+            .is_some_and(|step| step.page.as_deref() == Some(page))
+    };
+    let mut after_press = Vec::new();
+    for position in again.places.first..=again.places.last {
+        let pressed = step_at(position)?;
+        let mut screens = Vec::new();
+        if pressed.transition_page.is_some() {
+            screens.push((pressed, true, pressed.transition_live_frames()));
+        }
+        if !on_page(position + 1) {
+            let next = step_at(position + 1)?;
+            screens.push((next, false, next.live_frames()));
+        }
+        for (owner, transition, frames) in screens {
+            if frames.is_empty() {
+                continue;
+            }
+            let OnFrames {
+                matched,
+                undetermined,
+                ..
+            } = page_on_frames(
+                &evaluation,
+                cache,
+                &first.required,
+                &first.forbidden,
+                &frames,
+            )?;
+            if !matched.is_empty() {
+                failures.fail(
+                    Locus::on_step(owner).with_frames(&matched).with_page(page),
+                    again_page_after_press(page, pressed, owner, transition, &matched),
+                )?;
+                continue;
+            }
+            let result = if undetermined.is_empty() {
+                "distinct"
+            } else {
+                checks.partial = true;
+                checks.warnings.push(json!({
+                    "code": AGAIN_NOT_EVALUATED,
+                    "check": AGAIN_PAGE_AFTER_PRESS,
+                    "step": pressed.number,
+                    "frame_step": owner.number,
+                    "frame_transition": transition,
+                    "page": page,
+                    "frames": undetermined,
+                    "message": AGAIN_NOT_EVALUATED_MESSAGE
+                }));
+                "not_evaluated"
+            };
+            after_press.push(json!({
+                "step": pressed.number,
+                "frame_step": owner.number,
+                "frame_transition": transition,
+                "result": result
+            }));
+        }
+    }
+    checks.again = Some(json!({
+        "page": page,
+        "first": first.number,
+        "last": step_at(again.places.last)?.number,
+        "frames": given,
+        "after_press": after_press
+    }));
+    Ok(checks)
+}

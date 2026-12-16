@@ -90,6 +90,10 @@ mod gate_482_r1;
 // #482 R2: a recorded loop names the readings each round reads (`reads`, `--loop-reads`).
 #[cfg(test)]
 mod gate_482_r2;
+// LINEAR-AGAIN: a stopped recording declares a block of its path gone through again when a round
+// of it did not take, and record stop generates the entry task's `again` and judges its page.
+#[cfg(test)]
+mod gate_482_again;
 // #463 S1-1: a press is recorded by the command that makes it (`tap`, `swipe`, `long-tap
 // --record`), with the screen before it and the screen after it.
 #[cfg(test)]

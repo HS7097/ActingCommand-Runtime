@@ -3154,6 +3154,10 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--continue <id>",
                 "--loop-reads <id>,...",
                 "--remove-loop",
+                "--again-first <a> --again-last <b> --again-at-most <2..10> --again-settle-ms \
+                 <0..60000>",
+                "--again-frame <png>",
+                "--remove-again",
                 "--remove-inserted <n>",
                 "--box <recognize|press>=x1,y1:x2,y2",
                 "--fold-scan <b> --fold-first <a>",
