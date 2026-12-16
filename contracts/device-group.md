@@ -118,7 +118,7 @@ the private binding file binds it to.
 | Every entry that names `device_group` names it by a name of 1 to 64 bytes under the alias rules: not empty, at most 64 bytes, no control character. It applies to a group of one too, and `aliases` is the entry: its alias is right, its member is not | `device_group` | `name_invalid` |
 | Every member names the same device by the same key with the same value: all the same `instance_index`, all the same `instance_name`, or all the same `host` and `port` (and the same `serial` when one is named). check-config never runs discovery ([actingd-check-config.md](actingd-check-config.md), "Discovery-bound instances"), so it cannot prove that an index and a name reach one emulator. Workflow #479 G1 (0.12.115): a handset member (`device.kind` `handset`) names its device by the private binding file's row ([device-binding.md](device-binding.md), "The private binding file"): all the members are bound to one device (one serial, or one iOS device key), or none is bound. Members bound to different devices, some bound and some not, and a handset beside an entry of another kind are refused on `device` | the key that differs; `device` for a handset | `device_mismatch` |
 | No member is a fixture entry | `fixture_backend` | `fixture_member` |
-| Every member has its own `application_id`. The kill and the foreground gate tell members apart by package name ("Identity on the device") | `application_id` | `application_shared` |
+| Every member has its own `application_id` under its own Android user: Workflow #515 T3, two members of one `application_id` are refused only when their `android_user_id` (`0` when an entry names none) is the same too. The kill and the foreground gate tell members apart by package name and, on an Android handset, by its Android user ("Identity on the device") | `application_id` | `application_shared` |
 | Every member declares a `startup_package`. The switch reaches the member's home only through it ("The switch before a run") | `startup_package` | `startup_package_missing` |
 | No member turns on a device-level action that slice 1 does not make group-aware ("Device-level actions"): `start_emulator` `true`; an `idle.action` in effect other than `none` (the defaults file's `close_app` included, so a member names `none`); a ladder profile in effect whose rungs hold `emulator_restart`. The profile in effect is the member's `recovery_ladder_profile`, else its kind's profile, else the section's `rungs` ([emulator-control.md](emulator-control.md), "Ladder profiles"). An emulator names no profile by default and climbs the section's `rungs`, which hold that rung, so a member names a profile without it: the neutrally named profile MAPP-1 adds to the defaults file's `recovery_ladder.profiles` (a value of that existing key, with no `emulator_restart`; its name is MAPP-1's), or the defaults file's `handset` (`return_home`, `application_restart`). Under the default `rules.start_beyond_profile` `exhaust`, a trigger that starts beyond it (`navigation_exhausted`, start rung 3) ends `exhausted`, as on a handset | `start_emulator`, `idle.action`, `recovery_ladder_profile` | `device_action_unsupported` |
 
@@ -1193,6 +1193,13 @@ today ([device-binding.md](device-binding.md), "Backends").
 - **So a same-package clone cannot be a member in slice 1.** A clone with the same package name
   under another Android user is refused (two members with one `application_id`:
   `application_shared`). What would have to change for it is a later slice ("Later slices").
+- **Workflow #515 T3: on an Android handset, by package and Android user.** An Android handset's
+  member is its `application_id` under its `android_user_id` (`0` when the entry names none): its
+  start, its kill and its foreground carry that user ([device-binding.md](device-binding.md), "The
+  application commands of an Android handset"), so a clone of one package under another user is a
+  member of its own, and two members are `application_shared` only under one user. The member in
+  front is the one whose package and user the device reports. An emulator's member stays its
+  package alone, as above.
 - **The emulator manager's mutable application commands stay unused**
   ([emulator-control.md](emulator-control.md)).
 
@@ -1783,5 +1790,8 @@ default `1800000`, settable ("The member in front"). ORD-1c adds no code, value 
   emulator at once; slice 1 never opens two.
 - Whether an emulator's ADB port stays the same across its restart.
 - How an application clone is addressed on an emulator or on a phone (another package, or the same
-  package under another Android user), and which one `monkey` starts when both exist.
+  package under another Android user), and which one `monkey` starts when both exist. Workflow #515
+  T3 addresses a phone's clone as the same package under its Android user; that the launcher's
+  intent started with `am start --user` brings a running application to the front without starting
+  it again is the intent's documented behaviour, not yet seen on a phone.
 - Whether the readers of check-config's report (the installer, the Lab) deny unknown members.

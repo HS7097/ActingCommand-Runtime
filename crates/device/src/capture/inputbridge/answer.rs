@@ -18,13 +18,20 @@
 //! `CANCELLED`, any other word unreadable; a cancellation keeps the word after `L1_CANCELLED: ` in
 //! its `error` when it is one the samples or the guide name. Neither the `error` text nor the
 //! `level` is kept anywhere. A bind's answer reads its `rotation` too ([`InputBridgeBound`]). The
-//! open's self-check reads the policy's, the controlled root's and the touch channel's answers with
-//! their `schema` pinned ([`read_inputbridge_policy_check`], [`read_inputbridge_adb_root_check`],
-//! [`read_inputbridge_touch_check`]): the controlled root's and the touch channel's to the one name
-//! each phone answered, the policy's to the ending of its name and its version (its prefix is the
-//! device module's own and is not read); another name is unreadable, so that a module upgraded on a
-//! phone keeps the open shut until these readers follow it. S0's readers ([`read_inputbridge_reply`] and the status readers without a pinned `schema`)
-//! read as they did; S1a's gesture and self-check read through the readers of S1a.
+//! open's self-check reads the policy's, the controlled root's and the touch channel's answers
+//! ([`read_inputbridge_policy_check`], [`read_inputbridge_adb_root_check`],
+//! [`read_inputbridge_touch_check`]). S0's readers ([`read_inputbridge_reply`] and the status
+//! readers that read no `schema`) read as they did; S1a's gesture and self-check read through the
+//! readers of S1a.
+//!
+//! Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's
+//! alone): the self-check's readers read an answer whatever its `schema`, and say whether it is the
+//! one they were written for (the controlled root's and the touch channel's the one name each phone
+//! answered, the policy's the ending of its name and its version, its prefix the device module's
+//! own); they read its `ok` and its `clean` when it has them as booleans, and the quarantine it says
+//! in so many words apart from its other members, so that an answer whose other members cannot be
+//! read still says it ([`InputBridgeStatusRead`]). The policy's state `FAILED_QUARANTINED` is a word
+//! of S0's reader too. Members not read, records of past errors among them, change nothing.
 
 use super::command::INPUTBRIDGE_EXIT_MARKER;
 use serde_json::{Map, Value, json};
@@ -35,12 +42,14 @@ pub const INPUTBRIDGE_PROTOCOL: &str = "inputbridge/1";
 const DISPATCH_FINISHED: &str = "NATIVE_DISPATCH_FINISHED";
 /// Workflow #437 InputBridge S1a: how the `schema` of `inputbridge-policy status` ends (the
 /// coordinator's rulings of 12-06, 29, and his ruling on PR 2094). What comes before it is the
-/// device module's own prefix, which the Runtime neither reads nor pins; another ending (another
-/// name, another version) is unreadable.
+/// device module's own prefix, which the Runtime does not read. Workflow #515 ACIPB-T4: another
+/// ending (another name, another version) is read all the same, and said to be another.
 pub const INPUTBRIDGE_POLICY_SCHEMA_ENDING: &str = "ordinary-policy-status/2";
-/// S1a: the `schema` of `inputbridge-ctl adb-root status`.
+/// S1a: the `schema` of `inputbridge-ctl adb-root status`. ACIPB-T4: another is read all the same,
+/// and said to be another.
 pub const INPUTBRIDGE_ADB_ROOT_SCHEMA: &str = "inputbridge-adb-root-status/1";
-/// S1a: the `schema` of `inputbridge-ctl touch status`.
+/// S1a: the `schema` of `inputbridge-ctl touch status`. ACIPB-T4: another is read all the same, and
+/// said to be another.
 pub const INPUTBRIDGE_TOUCH_SCHEMA: &str = "inputbridge-touch-status/2";
 /// S1a: what a cancelled answer's `error` holds before the word of its cancellation.
 const CANCELLED_PREFIX: &str = "L1_CANCELLED: ";
@@ -74,9 +83,6 @@ pub enum InputBridgeUnreadable {
     PackageMismatch,
     /// Output beside the answer that the guide does not describe.
     OutputUnexpected,
-    /// Workflow #437 InputBridge S1a: a status answer whose `schema` is not the one name these
-    /// readers read (the coordinator's rulings of 12-06, 29).
-    SchemaUnknown,
 }
 
 /// The output of a shell command of the set before its exit marker, and the device command's own
@@ -188,6 +194,8 @@ pub enum InputBridgePolicyState {
     Active,
     /// `OFF`: the state a policy disabled or recovered returns to.
     Off,
+    /// Workflow #515 ACIPB-T4: `FAILED_QUARANTINED`: the policy says it is quarantined.
+    FailedQuarantined,
 }
 
 /// `inputbridge-policy status`: its `state`.
@@ -203,25 +211,76 @@ pub fn read_inputbridge_policy_status(
     policy_of(&status_object(output)?)
 }
 
-/// Workflow #437 InputBridge S1a: the policy status `output` answered, its `schema` ending with
-/// [`INPUTBRIDGE_POLICY_SCHEMA_ENDING`] (the open's self-check).
-pub fn read_inputbridge_policy_check(
-    output: &[u8],
-) -> Result<InputBridgePolicyStatus, InputBridgeUnreadable> {
-    let object = status_object(output)?;
-    if !text(&object, "schema")?.ends_with(INPUTBRIDGE_POLICY_SCHEMA_ENDING) {
-        return Err(InputBridgeUnreadable::SchemaUnknown);
-    }
-    policy_of(&object)
+/// Workflow #515 ACIPB-T4: a quarantine a status answer of the open's self-check says in so many
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBridgeQuarantine {
+    /// The policy's `state` is `FAILED_QUARANTINED`.
+    Policy,
+    /// The touch channel's `l4_quarantined` is true: the kernel's injector.
+    Kernel,
+    /// The touch channel's `broker_quarantined` is true.
+    Broker,
 }
 
-/// S1a: whether `object`'s `schema` is `schema`: a missing or another name is unreadable.
-fn pinned(object: &Map<String, Value>, schema: &str) -> Result<(), InputBridgeUnreadable> {
-    if text(object, "schema")? == schema {
-        Ok(())
-    } else {
-        Err(InputBridgeUnreadable::SchemaUnknown)
+/// ACIPB-T4: a status answer as the open's self-check reads it, once its exit marker, its exit
+/// status 0 and its one JSON object were read: the members it is judged by, or why they cannot be
+/// read; the quarantine it says in so many words, read apart from them; whether its `schema` is the
+/// one these readers were written for (it is read all the same); and its `ok` and its `clean` when
+/// it has them as booleans (`None` otherwise). Every other member is left unread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBridgeStatusRead<T> {
+    pub reading: Result<T, InputBridgeUnreadable>,
+    pub quarantined: Option<InputBridgeQuarantine>,
+    pub schema_known: bool,
+    pub ok: Option<bool>,
+    pub clean: Option<bool>,
+}
+
+/// ACIPB-T4: `object` as the self-check reads it, its members read as `reading`.
+fn status_read<T>(
+    object: &Map<String, Value>,
+    reading: Result<T, InputBridgeUnreadable>,
+    quarantined: Option<InputBridgeQuarantine>,
+    schema_known: bool,
+) -> InputBridgeStatusRead<T> {
+    InputBridgeStatusRead {
+        reading,
+        quarantined,
+        schema_known,
+        ok: object.get("ok").and_then(Value::as_bool),
+        clean: object.get("clean").and_then(Value::as_bool),
     }
+}
+
+/// ACIPB-T4: `object`'s `schema`, when it is text.
+fn schema_of(object: &Map<String, Value>) -> Option<&str> {
+    object.get("schema").and_then(Value::as_str)
+}
+
+/// ACIPB-T4: whether `object`'s `member` is the boolean true.
+fn said_true(object: &Map<String, Value>, member: &str) -> bool {
+    matches!(object.get(member), Some(Value::Bool(true)))
+}
+
+/// Workflow #437 InputBridge S1a: the policy status `output` answered, as the open's self-check
+/// reads it. ACIPB-T4: its `schema` is known when it ends with
+/// [`INPUTBRIDGE_POLICY_SCHEMA_ENDING`]; `FAILED_QUARANTINED` is its quarantine.
+pub fn read_inputbridge_policy_check(
+    output: &[u8],
+) -> Result<InputBridgeStatusRead<InputBridgePolicyStatus>, InputBridgeUnreadable> {
+    let object = status_object(output)?;
+    let reading = policy_of(&object);
+    let quarantined = matches!(
+        reading,
+        Ok(InputBridgePolicyStatus {
+            state: InputBridgePolicyState::FailedQuarantined
+        })
+    )
+    .then_some(InputBridgeQuarantine::Policy);
+    let schema_known =
+        schema_of(&object).is_some_and(|schema| schema.ends_with(INPUTBRIDGE_POLICY_SCHEMA_ENDING));
+    Ok(status_read(&object, reading, quarantined, schema_known))
 }
 
 fn policy_of(
@@ -234,6 +293,10 @@ fn policy_of(
             &[
                 ("ACTIVE", InputBridgePolicyState::Active),
                 ("OFF", InputBridgePolicyState::Off),
+                (
+                    "FAILED_QUARANTINED",
+                    InputBridgePolicyState::FailedQuarantined,
+                ),
             ],
         )?,
     })
@@ -263,14 +326,20 @@ pub fn read_inputbridge_adb_root_status(
     adb_root_of(&status_object(output)?)
 }
 
-/// Workflow #437 InputBridge S1a: the adb-root status `output` answered, its `schema`
-/// [`INPUTBRIDGE_ADB_ROOT_SCHEMA`] (the open's self-check).
+/// Workflow #437 InputBridge S1a: the adb-root status `output` answered, as the open's self-check
+/// reads it. ACIPB-T4: its `schema` is known when it is [`INPUTBRIDGE_ADB_ROOT_SCHEMA`]; it says no
+/// quarantine.
 pub fn read_inputbridge_adb_root_check(
     output: &[u8],
-) -> Result<InputBridgeAdbRootStatus, InputBridgeUnreadable> {
+) -> Result<InputBridgeStatusRead<InputBridgeAdbRootStatus>, InputBridgeUnreadable> {
     let object = status_object(output)?;
-    pinned(&object, INPUTBRIDGE_ADB_ROOT_SCHEMA)?;
-    adb_root_of(&object)
+    let schema_known = schema_of(&object) == Some(INPUTBRIDGE_ADB_ROOT_SCHEMA);
+    Ok(status_read(
+        &object,
+        adb_root_of(&object),
+        None,
+        schema_known,
+    ))
 }
 
 fn adb_root_of(
@@ -322,26 +391,47 @@ fn touch_of(object: &Map<String, Value>) -> Result<InputBridgeTouchStatus, Input
 
 /// Workflow #437 InputBridge S1a: `inputbridge-ctl touch status` as the open's self-check reads it
 /// (the coordinator's rulings of 12-06, 29): S0's members, and `broker_quarantined`, `bound` and
-/// `suspended`.
+/// `suspended`. Workflow #515 ACIPB-T4: `bound` and `suspended`, which nothing judges, when they
+/// are booleans (`None` otherwise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeTouchCheck {
     pub status: InputBridgeTouchStatus,
     pub broker_quarantined: bool,
-    pub bound: bool,
-    pub suspended: bool,
+    pub bound: Option<bool>,
+    pub suspended: Option<bool>,
 }
 
-/// S1a: the touch status `output` answered, its `schema` [`INPUTBRIDGE_TOUCH_SCHEMA`].
+/// S1a: the touch status `output` answered, as the open's self-check reads it. ACIPB-T4: its
+/// `schema` is known when it is [`INPUTBRIDGE_TOUCH_SCHEMA`]; `l4_quarantined` true, else
+/// `broker_quarantined` true, is its quarantine, whatever its other members.
 pub fn read_inputbridge_touch_check(
     output: &[u8],
-) -> Result<InputBridgeTouchCheck, InputBridgeUnreadable> {
+) -> Result<InputBridgeStatusRead<InputBridgeTouchCheck>, InputBridgeUnreadable> {
     let object = status_object(output)?;
-    pinned(&object, INPUTBRIDGE_TOUCH_SCHEMA)?;
+    let quarantined = if said_true(&object, "l4_quarantined") {
+        Some(InputBridgeQuarantine::Kernel)
+    } else if said_true(&object, "broker_quarantined") {
+        Some(InputBridgeQuarantine::Broker)
+    } else {
+        None
+    };
+    let schema_known = schema_of(&object) == Some(INPUTBRIDGE_TOUCH_SCHEMA);
+    Ok(status_read(
+        &object,
+        touch_check_of(&object),
+        quarantined,
+        schema_known,
+    ))
+}
+
+fn touch_check_of(
+    object: &Map<String, Value>,
+) -> Result<InputBridgeTouchCheck, InputBridgeUnreadable> {
     Ok(InputBridgeTouchCheck {
-        status: touch_of(&object)?,
-        broker_quarantined: flag(&object, "broker_quarantined")?,
-        bound: flag(&object, "bound")?,
-        suspended: flag(&object, "suspended")?,
+        status: touch_of(object)?,
+        broker_quarantined: flag(object, "broker_quarantined")?,
+        bound: object.get("bound").and_then(Value::as_bool),
+        suspended: object.get("suspended").and_then(Value::as_bool),
     })
 }
 

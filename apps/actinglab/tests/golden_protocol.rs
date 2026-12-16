@@ -1508,7 +1508,9 @@ impl ExecutionBackendProvider for GoldenRuntimeProvider {
         Ok(
             actingcommand_runtime_host::ForegroundApplicationObservation {
                 foreground: Some("neutral.application".to_owned()),
+                foreground_user: None,
                 assigned: "neutral.application".to_owned(),
+                assigned_user: None,
             },
         )
     }

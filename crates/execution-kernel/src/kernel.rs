@@ -671,6 +671,12 @@ impl ExecutionKernel {
         self.provider.assigned_application_id(instance_alias)
     }
 
+    /// Workflow #515 T3: the Android user of the application the provider's registration assigns
+    /// the instance, when it is an Android handset; read on the provider directly, from memory.
+    pub fn assigned_android_user(&self, instance_alias: &str) -> Option<u32> {
+        self.provider.assigned_android_user(instance_alias)
+    }
+
     pub fn observe_monitor(
         &self,
         instance_alias: &str,

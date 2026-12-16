@@ -38,13 +38,54 @@ An instance entry of the actingd configuration takes an optional member `device`
   only, `android` (also what an absent `system` means) or `ios` ("An iOS handset", below); an iOS
   handset names no touch or capture backend and no member only a device reached through adb has
   (`adb_path`, `command_timeout_ms`, a touch tool's member).
+- Workflow #515 T3 (`actingd-config` revision 54): `android_user_id` and `launch_component` are an
+  Android handset's members only ("The application commands of an Android handset", below); an
+  emulator and an iOS handset name neither.
 
 A declaration that breaks one of these rules is refused at stage `assemble`, by check-config and
 by a start alike, with `device_config_invalid` and the value `device_config_problem`
 (`kind_unknown`, `transport_unsupported`, `endpoint_with_handset`, `serial_in_config`,
 `discovery_key_with_handset`, `backend_kind_unsupported`, `alias_too_long`; since 0.12.74
-`system_unsupported`, `adb_member_with_ios`). check-config prints `{alias,
-device_config_problem}` as `error.detail`.
+`system_unsupported`, `adb_member_with_ios`; since Workflow #515 T3 `android_handset_member`).
+check-config prints `{alias, device_config_problem}` as `error.detail`.
+
+## The application commands of an Android handset (Workflow #515 T3)
+
+One package may be installed on one phone under several Android users (the owner's `0`, a clone's,
+for example `999`); each installation is an application of its own. An Android handset's entry
+names which with two optional members: `android_user_id` (an integer, the user the package is
+installed for; absent, `0`) and `launch_component` (`<package>/<activity>`, the package the entry's
+`application_id`, every character of both a letter, a digit, `.` or `_`; any other form is
+`instance_config_invalid`, a `$` too, since the phone's shell would expand it, so a nested class
+such as `.Outer$Inner` cannot be named). Neither is a key of the key table
+or a manifest row; both are read once at assembly.
+
+- **Launch.** The launcher activity is `launch_component` when the entry names one; otherwise one
+  read-only `cmd package resolve-activity --brief --user <user> -a android.intent.action.MAIN -c
+  android.intent.category.LAUNCHER <package>`, whose last line must be `<package>/<activity>` of the
+  package in the same form (`No activity found`, a chooser, another package's activity or an
+  activity with a `$`: the launch fails with
+  `application_backend_operation_failed`, device stage `adb_launch_activity_resolve`, and nothing is
+  started). Then one `am start --user <user> -a android.intent.action.MAIN -c
+  android.intent.category.LAUNCHER -f 0x10200000 -n <component>`: the launcher's own intent (action,
+  category, `FLAG_ACTIVITY_NEW_TASK` and `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`), so an application
+  already running is brought to the front with its task and not started again. `am start` reports
+  some failures with exit status 0, so an `Error:` line on its output fails the launch too (device
+  stage `adb_launch_activity_start`); the `Warning:` of a task brought to the front is a success.
+- **Stop.** `am force-stop --user <user> <package>`: the package under that user only (without
+  `--user` Android stops it under every user).
+- **Foreground.** The user of the resumed activity (the `u<user>` of its record) is read with its
+  package, and the instance's application is in front only when both are its own: the same package
+  under another user is not, for the foreground gate, an external step's gate and the switch before
+  a run alike.
+- **An emulator** keeps its commands byte for byte (`monkey -p <package> -c
+  android.intent.category.LAUNCHER 1`, `am force-stop <package>`) and compares the package alone.
+- **Not carried by the user.** The device-state check's "another application in front" (`in_use`,
+  [runtime-config.md](runtime-config.md), "The `device_state` section") compares packages only, so the
+  instance's own package under a user no instance has counts as no other application there (the
+  foreground gate still refuses an input then); an external runner is handed the adb and the
+  device's address only, and starts what it starts by its own means; the input bridge's `bind` names
+  a package and no user.
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an
