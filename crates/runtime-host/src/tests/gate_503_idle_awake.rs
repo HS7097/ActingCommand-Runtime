@@ -431,7 +431,7 @@ fn startups_scheduled(host: &RuntimeHost, x: InstanceId, after: u64) -> usize {
 }
 
 // X's idle action stops its emulator, its next task four hours away. Half an hour later a person
-// starts the emulator through the Runtime (as `actingctl emulator start` or the MCP's start does):
+// starts the emulator through the Runtime (as the Lab's `emu start` or its MCP tool does):
 // the next idle check ends X's sleep with one instance_idle_action (check_idle_instances,
 // stop_emulator, emulator_running, the dropped wake) and keeps no row in host.idle_state. At the
 // wake's time nothing is queued: no wake, no claim, no startup package, no second Start. A restart

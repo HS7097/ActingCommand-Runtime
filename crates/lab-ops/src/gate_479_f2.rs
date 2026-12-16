@@ -266,7 +266,7 @@ fn printed(exit: &Exit) -> String {
     let developer = exit
         .developer
         .as_ref()
-        .map(|developer| developer.line("actingctl"))
+        .map(|developer| developer.line("actinglab"))
         .unwrap_or_default();
     format!("{line}\n{developer}")
 }

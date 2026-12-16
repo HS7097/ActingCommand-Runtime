@@ -6313,11 +6313,7 @@
       }
     },
     "mcp_tier": {
-      "description": "An MCP server tier.",
-      "source": {
-        "file": "apps/actingctl/src/mcp/tools.rs",
-        "enum": "Tier"
-      },
+      "description": "An MCP server tier of the first MCP server (actingctl mcp-serve), which Workflow #434 LAB-7 deleted with its enum; the key that names a tier stays in the table.",
       "tokens": {
         "observer": {
           "description": "Observer."
@@ -6337,10 +6333,10 @@
           "description": "actingd check-config."
         },
         "emulator_discover": {
-          "description": "actingctl emulator discover."
+          "description": "actinglab discover."
         },
         "status": {
-          "description": "actingctl status."
+          "description": "actinglab status."
         },
         "install_transition": {
           "description": "actingctl install-transition."
@@ -7600,10 +7596,10 @@
       },
       "tokens": {
         "cli": {
-          "description": "actingctl, and the installer and scripts that run it."
+          "description": "The CLI channel: actingctl and what ran it until Workflow #434 LAB-7 (0.12.64); since then no program of this repository binds it."
         },
         "mcp": {
-          "description": "actingctl mcp-serve."
+          "description": "The MCP channel: actingctl mcp-serve until Workflow #434 LAB-7 (0.12.64); since then no program of this repository binds it."
         },
         "ui": {
           "description": "The console."
@@ -7647,7 +7643,7 @@
           "description": "A device."
         },
         "cli": {
-          "description": "actingctl, and every program that sends its envelope."
+          "description": "The CLI's envelope: actingctl until Workflow #434 LAB-7; since then the Lab's MCP server, the installer's own client and the watchdog's probe, on the Lab channel with their word."
         },
         "ui": {
           "description": "The console."
@@ -7681,7 +7677,7 @@
           "description": "The scheduler."
         },
         "cli": {
-          "description": "actingctl, and every program that sends its envelope."
+          "description": "The CLI's envelope: actingctl until Workflow #434 LAB-7; since then the Lab's MCP server, the installer's own client and the watchdog's probe, on the Lab channel with their word."
         },
         "ui": {
           "description": "The console."
@@ -9963,10 +9959,10 @@
           "description": "The root is no single-location root: runtime\\BUILD-MANIFEST.json is not a file."
         },
         "layout_ab_unsupported": {
-          "description": "The root holds install\\active.json (path): an A/B installation, which acsetup installs, not actingctl install."
+          "description": "The root holds install\\active.json (path): an A/B installation, which acsetup installs, not the installer of a single-location root."
         },
         "not_adopted": {
-          "description": "install\\state.json is missing: run actingctl install adopt first."
+          "description": "install\\state.json is missing: run the Lab's adopt first."
         },
         "state_invalid": {
           "description": "install\\state.json, install\\current.json or an operation journal is not what this build writes (path)."
@@ -10026,7 +10022,7 @@
           "description": "The running state could not be read: the processes under the root, or the owner journal of the configuration's state root."
         },
         "running_image_blocks": {
-          "description": "A running process's image under the root would change and may not be renamed aside (path, pid): any image but actingctl.exe, and adb.exe always. INSTALL-BUSY: not the short-lived helper acib.exe, which is renamed aside as actingctl.exe is (running.renamed_helpers of the plan)."
+          "description": "A running process's image under the root would change and may not be renamed aside (path, pid): any image but actinglab-mcp.exe and the planning program's own (Workflow #434 LAB-7: actingctl.exe, deleted, is no longer one), and adb.exe always. INSTALL-BUSY: not the short-lived helper acib.exe, which is renamed aside as actinglab-mcp.exe is (running.renamed_helpers of the plan)."
         },
         "interface_edge": {
           "description": "An interface edge failed; the result's edges list it."
@@ -10148,7 +10144,7 @@
           "description": "A release folder was checked without a release-facts file: the files match SHA256SUMS and their manifests, but the tag and the published asset digests were not checked."
         },
         "mcp_clients_on_previous_build": {
-          "description": "An update or rollback renamed running actingctl images aside (MCP servers, reads) that keep running on the previous build (count); their clients reconnect to use the new build."
+          "description": "An update or rollback renamed running images of the Lab's MCP server aside that keep running on the previous build (count); their clients reconnect to use the new build."
         },
         "pack_declaration_unknown": {
           "description": "A placed game root's package interface is not known (adopted roots keep no interfaces.json), so the package edge could not be checked for it (game)."
@@ -10187,7 +10183,7 @@
           "description": "The configuration names a retired key of the install section (config_key): it is accepted and has no effect (actingd-config revision 18; install.guard.blocked_windows, Alice's decision 75 of 10-27)."
         },
         "guard_failed": {
-          "description": "In the Lab's rescue module a guard failed or was not evaluated and the operation went on (contracts/lab-two-entries.md section 6: guards report, never refuse); install_guards names the guards, and the answer and the journal keep their rows. actingctl install refuses the same rows with install_refusal guard_failed instead. (Workflow #434 LAB-3, since 0.12.48)"
+          "description": "In the Lab's rescue module a guard failed or was not evaluated and the operation went on (contracts/lab-two-entries.md section 6: guards report, never refuse); install_guards names the guards, and the answer and the journal keep their rows. (Workflow #434 LAB-3, since 0.12.48)"
         },
         "hold_ownership_unconfirmed": {
           "description": "The Lab's rescue module could not read whether a hold is its own (contracts/lab-two-entries.md section 5): the reason does not parse, or the root or its operations folder cannot be read. The answer's next leaves that release-hold out, as for a hold the module does not own, and this note says why; operation is install_release_hold, hold_reason names the reason when it parses, and the read failure is the caused_by link. Nothing is paused or resumed. (Workflow #434 LAB-3 fix 3, since 0.12.48)"
@@ -10674,7 +10670,7 @@
           "description": "(User, Ui)."
         },
         "cli": {
-          "description": "(Cli, Cli): actingctl, and MCP on the channel mcp."
+          "description": "(Cli, Cli): actingctl, and MCP on the channel mcp, until Workflow #434 LAB-7 deleted both."
         },
         "lab": {
           "description": "(Lab, Lab)."
@@ -11991,7 +11987,7 @@
           "description": "The installation's actingd suspended gave no report: it could not be started, it failed or printed no report, it read another state root, or it was ended at its deadline; the outcome beside it is the one a diagnosis gives the same child."
         },
         "bindings_not_read": {
-          "description": "The report was read, but the composed bindings that name the package each catalog task runs could not be read (actingctl packs' reading of the installation's configuration); its refusal is the outcome beside it."
+          "description": "The report was read, but the composed bindings that name the package each catalog task runs could not be read (actinglab packs' reading of the installation's configuration); its refusal is the outcome beside it."
         },
         "no_task_bound": {
           "description": "Fix round 1 (0.12.69): the report and the composed bindings were read, and the bindings hold no task that runs this pack (a configuration that binds its procedures itself, whose rows name no task; a game the composition left out, its warnings in the answer's warnings; a pack no composed rule runs), so no row of the report can be the pack's. A pack's own word in its pairs, never the root's installation.pairs_unread."
@@ -13897,7 +13893,7 @@
       "actinglab-mcp"
     ],
     "mcp_entry_": [
-      "mcp-entry"
+      "mcp-entry-g2"
     ],
     "mcp_entry_g2_": [
       "mcp-entry-g2"
@@ -15400,7 +15396,6 @@
   "fragments": {
     "acib": "apps/acib",
     "actingctl": "crates/lab-ops",
-    "actingctl-app": "apps/actingctl",
     "actingd": "apps/actingd",
     "actinglab": "apps/actinglab",
     "actinglab-mcp": "apps/actinglab-mcp",
@@ -15434,7 +15429,6 @@
     "actinglab-architecture": "tools/actinglab-architecture",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
-    "mcp-entry": "apps/mcp-entry",
     "mcp-entry-g2": "apps/mcp-entry-g2",
     "watchdog": "crates/watchdog",
     "actingwatch": "apps/actingwatch",

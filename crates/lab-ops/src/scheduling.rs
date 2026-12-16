@@ -66,7 +66,7 @@ pub fn pause_scope(instance_alias: Option<String>) -> SchedulingPauseScope {
 
 /// `pause`: scheduling paused on `scope` for `reason`, an instance's runs drained within
 /// `drain_timeout_ms`; the Runtime's result. #480 PG-2c: a person's pause (`stand`), as
-/// `actingctl pause` and its MCP send it.
+/// the Lab's `pause` and its MCP tool send it.
 pub fn pause(
     client: &RuntimeClient,
     scope: SchedulingPauseScope,

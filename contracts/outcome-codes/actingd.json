@@ -1010,7 +1010,7 @@
       "since": "0.12.0",
       "description": "Provider startup found no discovered emulator instance for an instance's binding key: alias names the configured instance and instance_index or instance_name its declared key. The start fails.",
       "common_causes": "An instance index or name that does not exist in MuMu, or an instance renamed or deleted in MuMu.",
-      "handling": "Correct the instance's instance_index or instance_name to a discovered instance (actingctl emulator discover lists them). Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
+      "handling": "Correct the instance's instance_index or instance_name to a discovered instance (actinglab discover lists them). Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
     },
     "instance_discovery_ambiguous": {
       "category": "error",
