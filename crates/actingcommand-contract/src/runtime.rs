@@ -1400,7 +1400,8 @@ pub enum RuntimeCaptureBackend {
     AdbScreencapRawGzip,
     DroidcastRaw,
     NemuIpc,
-    /// #402 RD-3: the scrcpy continuous stream (real devices only).
+    /// #402 RD-3: the scrcpy continuous stream (a handset's or, since #402 SCRCPY-EMU, an
+    /// emulator's explicit choice).
     Scrcpy,
     /// Workflow #479 F-3a (`runtime-client` 13): an iOS handset's frame, one `acib screenshot`
     /// child per frame. Only a configured iOS handset's observation carries it; a reader whose

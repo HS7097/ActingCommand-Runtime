@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #411 Lab L4 (v0.12.x; register §1.120; exec gate key 98): the offline capability
-// listing names the backends the Runtime can use. `capabilities` lists `scrcpy` (a handset only),
-// keeps `auto` and `auto-fastest` as refused by actingd (`capture_backend_must_be_explicit`)
-// instead of declared support, and lists the four touch backends with the gestures each
-// performs, as declared support, unverified; `schema control` and `session instance registry`
-// name the same explicit choices (contracts/actinglab-capabilities.md). Requirement basis:
-// rd-1019/plan-lab-backends/plan.md §4 L4 R2 and §1.2.
+// listing names the backends the Runtime can use. `capabilities` lists `scrcpy` (a handset, and
+// since #402 SCRCPY-EMU an emulator), keeps `auto` and `auto-fastest` as refused by actingd
+// (`capture_backend_must_be_explicit`) instead of declared support, and lists the four touch
+// backends with the gestures each performs, as declared support, unverified; `schema control`
+// and `session instance registry` name the same explicit choices
+// (contracts/actinglab-capabilities.md). Requirement basis: rd-1019/plan-lab-backends/plan.md §4
+// L4 R2 and §1.2.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +79,13 @@ fn l4_capabilities_list_scrcpy_and_refuse_the_automatic_capture_choices() {
     for id in ["adb", "droidcast_raw", "nemu_ipc", "scrcpy"] {
         assert_declared_unverified(&capture[id]);
     }
-    assert_eq!(capture["scrcpy"]["device_kinds"], json!(["handset"]));
+    // #402 SCRCPY-EMU (adapted from `["handset"]`): the owner's direction is to try scrcpy on an
+    // emulator first, so both kinds may select it; it stays unverified (asserted above), having
+    // run on no device yet.
+    assert_eq!(
+        capture["scrcpy"]["device_kinds"],
+        json!(["emulator", "handset"])
+    );
     for id in ["auto", "auto-fastest"] {
         let entry = &capture[id];
         assert_eq!(entry["declared_support"], false, "{entry}");

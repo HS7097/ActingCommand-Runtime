@@ -498,14 +498,17 @@ fn rd3i_t4_a_cropped_stream_records_its_crop_and_an_unrecorded_one_is_judged_as_
     );
 }
 
+/// #402 SCRCPY-EMU (adapted and renamed from "only a handset may select it"): the owner's
+/// direction is to try scrcpy on an emulator first, so an emulator may select it too; it stays
+/// out of every automatic order, and every other capture backend stays an emulator's.
 #[test]
-fn rd3i_t5_scrcpy_is_never_an_automatic_candidate_and_only_a_handset_may_select_it() {
+fn rd3i_t5_scrcpy_is_never_an_automatic_candidate_and_either_device_kind_may_select_it() {
     assert!(!super::super::AUTO_CAPTURE_BACKEND_ORDER.contains(&CaptureBackendName::Scrcpy));
     assert_eq!(
         CaptureBackendChoice::parse("scrcpy").expect("scrcpy parses"),
         CaptureBackendChoice::Scrcpy
     );
-    assert!(!CaptureBackendChoice::Scrcpy.allowed_on(DeviceKind::Emulator));
+    assert!(CaptureBackendChoice::Scrcpy.allowed_on(DeviceKind::Emulator));
     assert!(CaptureBackendChoice::Scrcpy.allowed_on(DeviceKind::Handset));
     for choice in [
         CaptureBackendChoice::Adb,
