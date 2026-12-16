@@ -40,7 +40,9 @@ and artifact names bind the complete source SHA.
 
 ### 新的结果码
 
-这一版没有新的结果码。
+- **带期限的暂停：** `invalid_scheduling_pause_expiry_scope`、`invalid_scheduling_pause_expiry_mode`、`invalid_scheduling_pause_expiry`（被拒的暂停请求的回答）；`scheduling_pause_held_until_deadline`（被拒的暂停请求的回答；救援模块 `runtime_stop_failed` 里逐个应用的原因；录制开始失败的码）；`scheduling_pause_expired`（账本记录；到期结束的暂停请求的回答原因；启动时标准输出的一行）；`scheduling_pause_displaced`（账本记录；被顶替的暂停请求的回答原因）；`scheduling_pause_ended_unnoted`（暂停请求失败的回答）。
+- **扫描的时间门：** 没有新码；按实测被拒的照旧是 `candidate_sample_budget_insufficient`，结果里多一个成员 `required_measured`。
+- **外部程序的代理形态：** `external_proxy_backend_unsupported`（运行在任何一层开始以前就结束的原因）；`external_proxy_input_frame_stale`（这一步结束、运行失败的原因）。
 
 ## v0.12.168
 
