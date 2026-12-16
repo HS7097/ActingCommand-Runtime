@@ -66,7 +66,7 @@ No source code of another automation project is in this repository. Where the Ru
 - Verification: the Windows exact-SHA build downloads the asset and fails unless it has the pinned size (733930 bytes) and the official SHA-256 (`764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536`, published as `PREBUILT_SERVER_SHA256` in the release's `install_release.sh` and reported by GitHub for the asset). `crates/device/build.rs` checks the same pin again and embeds the file; the device crate checks the embedded bytes against the pin before every push to a device. The pin is `components."scrcpy-server-5.0.1"` in `scripts/windows-tools/windows-tool-sources.v1.json`. Nothing of it is committed to this repository.
 - License: Apache-2.0 (https://github.com/Genymobile/scrcpy/blob/v5.0.1/LICENSE). The Runtime artifact's `RELEASE-NOTES.md` carries the notice.
 - Redistribution: bundled with the Runtime by the owner's decision (#402 ruling, 2026-10-13). This records the owner's decision; it is not a legal opinion.
-- Purpose: the `scrcpy` capture backend for real devices (#402 RD-3). The Runtime pushes it to the device's `/data/local/tmp` and starts it with its control and audio channels off and no option that changes a device setting; it never runs on this machine.
+- Purpose: the `scrcpy` capture backend, selected explicitly on a handset or an emulator (#402 RD-3). The Runtime pushes it to the device's `/data/local/tmp` and starts it with its audio channel off, its control channel open for one message only (the video reset sent when capture meets a still screen; it sends no input), and no option that changes a device setting; the server deletes the pushed file itself; it never runs on this machine.
 
 ### OpenH264 (compiled from source)
 
