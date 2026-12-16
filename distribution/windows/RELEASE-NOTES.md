@@ -9,6 +9,53 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.170
+
+预发布。`actingd-config` 升到修订 54，`runtime-client` 升到修订 29，`package` 升到修订 49，别的接口不变。从 v0.12.168 直接升到这一版时，v0.12.169 的改动也在里面，先读那一版的「装之前要知道的」。
+
+### 装之前要知道的
+
+- **应用多了以后 Runtime 起不来的问题修了。** 以前所有应用的配置行合记在一条运行态事实里，这一条最多 256 行；应用加到十个上下，这一条超了行数，Runtime 在启动的配置阶段被拒（`runtime_fact_record_list_too_large`），起不来。这一版改成每个应用各记一条（见「改动」）。运行中给某个应用设一个以前没写过的配置键，也不会再把那一条撑破。
+- **应用加到旧版装不下的数目以后，不能直接回退到这一版以前。** 更早的 Runtime 仍把所有应用的配置行合记成一条：配置文件里的行加上启动时还原的指令合计超过 256 行，它就起不来。回退以前先把应用减回去，或者清掉落在没有缺省值的键上的指令。配置文件本身就超线时回退的闸门会拒；只因为还原的指令才超线时，闸门现在看不出来。
+- **读配置事实的工具要跟上 `runtime-client` 29。** 只认到 28 的读者按整键读 `config.parameters.instance` 会读到空表（键还在、没有行）；按 `config.parameters.` 前缀读、从每一行的 `key` 认应用的读者，读到的行和以前一样，只多一条空记录。装完以后把还开着的旧版 Lab 进程换成这一版的，再用它们读应用的模板宽限、后端和设备分组。
+- **换配置起不来，Runtime 现在会自己退回原来的配置**（见「新增」第一条）。命令照旧以拒绝结束，码是新的 `config_rolled_back`；脚本里把它和成功、和 `runtime_start_failed` 分开处理。
+- **手机屏幕没亮时默认不再唤醒。** 新键 `device_state.screen_asleep` 缺省是 `wait`：绑定的手机屏幕没亮时这一趟不开始（`device_asleep`），等人把屏幕点亮；要回到以前「发一次唤醒键」的做法，把它设成 `wake`。
+- **回到 0.12.170 以前的版本之前先改配置和包。** 更早的 Runtime 不认这一版的新写法，配置文件里写了就拒绝启动：要先删掉 `device_state.screen_asleep`，删掉安卓手机条目的 `android_user_id` 和 `launch_component`，把模拟器条目里写成 `scrcpy` 的 `capture_backend` 改成别的取帧后端。写了 `display_anchor` 的包（`package` 49）更早的版本装不进去。
+
+### 新增
+
+- **换配置起不来时自己退回原来的配置。** 范围是救援模块带着暂停做的几种：`config replace`、`config restore`，和走重启那条路的 `instance add`、`instance device`。新配置下 Runtime 没到就绪就结束了（启动超时、进程还留着的不算）时，操作自己退一次：还有 Runtime 在答就先关，把换进去的文件照换进去的先后倒着放回，用原来的配置起，做启动后的检查（`config` 一项对原来那份文件判），检查过了就交还暂停。
+  - **每一步都跑完：** 以 `config_rolled_back` 拒绝，原因是新配置那次启动的 `runtime_start_failed`（`path` 是它的日志）。结果里的 `rollback` 写明退回到哪份文件（`to`）、新配置那次启动（`candidate`）、`config_restored`、`runtime_running`、退回那次的 `start` 和 `post_check`、`released`。退回以后的检查没过时暂停留着，`next` 给 `release_hold`。
+  - **退回那次启动也失败：** 答那次启动的 `runtime_start_failed`；原来的文件在位，没有 Runtime，暂停留着。只退一次，不会再退。
+  - **有文件放不回，或者退回的关那一步被拒**（还有 Runtime 进程、读不到进程表、所有者锁被占）：`install_operation_interrupted`，操作留着没做完，什么都不起，暂停留着。结果带 `rollback`（含停在哪一步的 `stopped_at`）和 `next`；`next` 只给 `op resume`——排除原因以后续跑，不要 `undo`。
+- **接管一个应用所在的设备，到期自己交还**（Lab 的 `takeover` 和 `handback`，只在 `lab` 入口）。`takeover <应用> --minutes <2 到 240，缺省 30>` 把这台设备上的每个应用都从调度里拿出来，挂到同一个期限，期限到了 Runtime 自己结束这些暂停；回答里的接管号（`lab-takeover-<期限>`）交给 `handback <应用> --takeover <接管号>` 可以提前交还，只放这一次接管自己挂的暂停。不能续期：要更久，就交还以后再接管一次。给智能体手动操作一台设备以前用。
+- **安卓手机的应用按 Android 用户拉起**（`actingd-config` 54）。安卓手机的配置条目多了两个可选成员：`android_user_id`（整数，应用装在哪个用户下，不写是 `0`）和 `launch_component`（`<包名>/<活动名>`）。这样的条目，应用的拉起、停止和前台判断都落在那个用户下。模拟器和 iOS 手机的条目不写这两个成员，它们的拉起和停止和以前一样。
+- **手机屏幕没亮时等人**（`actingd-config` 53）。键 `device_state.screen_asleep`（`wait` 或 `wake`，缺省 `wait`，运行中可设）。`wait` 下屏幕没亮的手机什么都不收：一趟开始以前读到没亮，这一趟不开始（`device_asleep`），这台手机挂起（`device_state:asleep`）到下一次采样读到屏幕亮了为止；一趟中途发输入以前，按 Runtime 留着的最近一次屏幕读数判，读到没亮就在输入以前以 `device_asleep` 结束。`wake` 是以前的做法：屏幕暗着时发一次唤醒键。
+- **模拟器可以显式选 scrcpy 取帧**（`actingd-config` 52）。模拟器条目的 `capture_backend` 可以写 `scrcpy`（只能显式选），以前写了会被拒（`device_config_invalid`，`backend_kind_unsupported`）；不写的模拟器照旧用原来的取帧。
+- **宽屏：包可以给识别用的框声明锚**（`package` 49）。识别目标自己的框和它的矩形取色可以写 `display_anchor`（九个词之一）；不写的和以前逐字节一样。声明了锚的框整框跟着锚摆放；在这块屏幕上放不下时只是这个目标读不出，认页只在这一页的判定取决于它时才定不了这一页（以 `display_map_unresolved` 结束）。只有写了 `display_anchor` 的包才要求 `package` 49。
+
+### 改动
+
+- **每个应用的配置行各记一条运行态事实**（`runtime-client` 29）。每应用的键 `instance.<实例号>.<成员>` 的行，记在 `config.parameters.instance.<实例号>` 里，一个应用一条；每一行仍是 `{key, value, source, settable}`，`key` 是整键；别的 `config.parameters.<分区>` 不变。改一个应用的键只重记这个应用的那一条；改一个落到每个应用头上的分区缺省值，重记这个分区和每个应用的那一条。这一版第一次启动时把旧的 `config.parameters.instance` 记成空表。`runtime_fact_record_list_too_large` 的拒绝里多了三个值：`fact_key`、`count`、`limit_count`。Lab 的几处读者（总览里应用的模板宽限、接管时的设备成员、实例设置和后端）都改读每个应用自己的那一条；接管时被点名的应用缺自己那一条，或者它写了设备分组而别的应用缺自己那一条，都会以 `config_facts_missing` 被拒。`ledger` 不变。
+- **撤销以后暂停交得还。** `undo` 现在保住操作暂停那一步的记录，所以撤销以后 `release-hold <原因>` 能把这次操作挂的全局暂停和各应用的暂停交还（以前答 `hold_not_owned`，只能逐个手动恢复）。`undo` 多了一道拒绝：某一步换下来的那份文件已经不在、而现有文件还是这次换进去的那份时，以 `swap_not_reversed` 拒绝，什么都不动（以前会把现有文件挪走，原位置变空）。`op resume` 把停住的退回接着跑、又停住时，回答同样带 `rollback` 和 `next`。
+- **声明了机型的应用，Lab 的请求也按安全区取边距。** 规则写了安全区、应用又声明了机型时，Runtime 为 Lab 的请求取的每一帧都照机型的声明取边距，和一趟运行的帧一样（以前这类请求答 `safe_area_unavailable`）。画面不带转角的来源，机型的声明里只有一种形态对得上这个尺寸时取那一种。
+
+### 修正
+
+- **scrcpy 取帧在静止画面上拿不到新帧。** 画面不动时现在会重置取帧会话、取到一张新帧（以前第二次取帧等满时限后以 `capture_frame_stale` 失败）；会话结束时不在设备上留下服务端文件。
+- **插着线的手机被认成网络设备。** 设备列表里没有 `usb:` 字样的行，现在按序列号的形状判断是走线还是走网，插线的手机可以绑定。
+- **手机触控模块的会话和自检**（还没有接成后端，现有的应用不受影响）：会话改说模块的 JSONL 协议第 2 版；自检只在模块明说隔离时拦住手机；单帧取图的命令丢掉手机一侧的错误输出。
+
+### 接口
+
+`actingd-config` [5, 54]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 29]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+- **换配置起不来自己退回：** `config_rolled_back`（安装类操作拒绝原因 `install_refusal` 里的新词，只有救援模块答：`config replace`、`config restore` 和走重启那条路的 `instance add`、`instance device` 被拒的回答）。
+- **手机屏幕没亮时等人：** `device_asleep`（警告；一趟没开始、或在输入以前结束的码）；挂起的词表 `device_hold` 多了 `asleep`（可用性记录和 `device_hold_lifted` 里）。
+- **安卓手机的用户号：** 配置被拒的原因 `device_config_problem` 多了 `android_handset_member`（`device_config_invalid` 的值）；设备阶段多了 `adb_launch_activity_resolve`、`adb_launch_activity_start`（拉起失败的 `application_backend_operation_failed` 里的阶段）。
+
 ## v0.12.169
 
 预发布。`actingd-config` 升到修订 51，`runtime-client` 升到修订 28，别的接口不变。
