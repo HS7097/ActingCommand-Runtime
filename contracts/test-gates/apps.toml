@@ -3512,3 +3512,12 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t12_a_handback_without_its_takeover_id_is_refused_before_the_runtime",
 ]
 incident = ["517-TAKEOVER"]
+
+# Workflow #515 DEVICE-ROW (contracts/device-binding.md, "Choosing a device", A row's transport): a row of adb devices -l is usb when it has a usb: word, else tcp when its serial is <host>:<port> (an IPv4 address, a host name, an IPv6 address in brackets with its zone or without), holds adb's wireless-debugging service (._adb-tls-connect._tcp, ._adb-tls-pairing._tcp, the older discovery's ._adb._tcp) or is an emulator's console (emulator-<digits>), and usb for any other serial, the near misses (no port, an empty host or port, a port that is no number or past 65535, an IPv6 address without brackets, a host name ending with a hyphen, emulator- without its number) usb (1); on a listing without any usb: word (a system that prints no USB path) the phone's row is usb with the handle usb:<id> and binds to the handset that declares usb and to the one that declares no transport, the rows of a network address, a wireless service, an emulator's console and a loopback address are tcp and refused device_row_unbindable transport_mismatch for both, the loopback row with its endpoint as before, no refusal writing the private file and no answer naming a serial (2). RD-1c's and DB-2's tests are unchanged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::devices::tests::device_row_515_t1_a_row_is_tcp_by_a_network_or_emulator_serial_and_usb_otherwise",
+    "actingcommand-lab-ops::lib::devices::tests::device_row_515_t2_a_row_without_a_usb_word_or_an_address_binds_to_a_usb_handset",
+]
+incident = ["#515 DEVICE-ROW"]
