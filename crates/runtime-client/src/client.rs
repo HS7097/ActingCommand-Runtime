@@ -2278,6 +2278,7 @@ impl RuntimeClient {
                 pause_reason,
                 drain_timeout_ms,
                 pause_mode,
+                expires_at_unix_ms: None,
             },
             Some(response_timeout),
         )?;
@@ -2291,6 +2292,57 @@ impl RuntimeClient {
                 })
             }
             _ => Err(self.unexpected_result(ContractLocation::PauseScheduling.location())),
+        }
+    }
+
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and
+    /// expiry"): [`Self::pause_scheduling_as`] of a tool's hold of the instance `instance_alias`
+    /// (`quiet_or_lift`, the only mode a deadline is taken with) that the Runtime lifts by itself at
+    /// `expires_at_unix_ms`, a moment of the Runtime's clock one minute to one day ahead; only this
+    /// call writes the member, with the same receipt wait. A Runtime of revision 27 or lower cannot
+    /// decode the request and ends the connection without a receipt, pausing nothing: only when
+    /// this call wrote its own frame and that connection then ended before the receipt header does
+    /// the client reconnect and, in the same owner epoch, report `runtime_operation_unsupported`, as
+    /// `status_with_pending_move` reports it. Every other failure is returned unchanged.
+    pub fn pause_scheduling_expiring_as(
+        &self,
+        instance_alias: &str,
+        pause_reason: SchedulingPauseReason,
+        drain_timeout_ms: u64,
+        expires_at_unix_ms: u64,
+    ) -> RuntimeClientResult<SchedulingPauseAnswer> {
+        const OPERATION: Location = ContractLocation::PauseScheduling.location();
+        let io_timeout = self.connection(OPERATION)?.io_timeout;
+        let response_timeout = pause_scheduling_response_timeout(drain_timeout_ms, io_timeout)?;
+        let scope = SchedulingPauseScope::Instance {
+            instance_alias: instance_alias.to_owned(),
+        };
+        let receipt = match self.send_or_dropped_receipt_within(
+            OPERATION,
+            RuntimeOperation::PauseScheduling {
+                scope: scope.clone(),
+                pause_reason,
+                drain_timeout_ms,
+                pause_mode: SchedulingPauseMode::QuietOrLift,
+                expires_at_unix_ms: Some(expires_at_unix_ms),
+            },
+            Some(response_timeout),
+        )? {
+            SentReceipt::Answered(receipt) => receipt,
+            SentReceipt::Dropped(error) => {
+                return Err(self.unsupported_after_drop(OPERATION, error));
+            }
+        };
+        match receipt.result() {
+            Some(result @ RuntimeResult::SchedulingPaused { scope: paused, .. })
+                if *paused == scope =>
+            {
+                Ok(SchedulingPauseAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
+            }
+            _ => Err(self.unexpected_result(OPERATION)),
         }
     }
 
@@ -2541,6 +2593,17 @@ impl RuntimeClient {
         operation_name: Location,
         operation: RuntimeOperation,
     ) -> RuntimeClientResult<SentReceipt> {
+        self.send_or_dropped_receipt_within(operation_name, operation, None)
+    }
+
+    /// [`Self::send_or_dropped_receipt`] whose receipt wait is `response_timeout` when given (the
+    /// operation's own otherwise). PAUSE-EXPIRY: a pause with a deadline waits its drain and grace.
+    fn send_or_dropped_receipt_within(
+        &self,
+        operation_name: Location,
+        operation: RuntimeOperation,
+        response_timeout: Option<Duration>,
+    ) -> RuntimeClientResult<SentReceipt> {
         let mut connection = self.connection(operation_name)?;
         let request = connection.request(operation_name, operation.clone(), self.correlation)?;
         let request_id = request.request_id();
@@ -2549,7 +2612,7 @@ impl RuntimeClient {
             operation_name,
             operation,
             request,
-            None,
+            response_timeout,
         ) {
             Ok(receipt) => receipt,
             Err(error) if dropped_before_receipt(&error, request_id) => {

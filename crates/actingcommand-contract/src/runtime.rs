@@ -170,7 +170,12 @@ pub use pool_view::*;
 // byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26]. Revision 27
 // (FACT-PREFIX): the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
 // `records_total`, which only a read by key prefixes sends and gets (a read without it is byte for
-// byte that of 26, its answer too); `min` stays 18, declared [18, 27].
+// byte that of 26, its answer too); `min` stays 18, declared [18, 27]. Revision 28 (PAUSE-EXPIRY):
+// the request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with
+// a deadline sends (a request without it is byte for byte that of 27), and the status member
+// `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui` (nor one that
+// came `via` the UI), so the console gets every answer as before; `min` stays 18, declared
+// [18, 28].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -208,6 +213,12 @@ pub const MAX_GOVERNANCE_CLIENT_VERSION_BYTES: usize = 32;
 /// configured with is one the Runtime takes.
 pub const MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 1_000;
 pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 3_600_000;
+/// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and expiry"):
+/// the closed bounds of how far ahead of the Runtime's clock, when the request is taken, an
+/// instance pause's deadline `PauseScheduling.expires_at_unix_ms` may lie: at least a minute, at
+/// most a day. A declaration, as the drain's bounds are; no configuration key moves them.
+pub const MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS: u64 = 60_000;
+pub const MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS: u64 = 86_400_000;
 /// Bound of a scheduling pause reason `pause_reason` (`[a-z0-9_.-]`).
 pub const MAX_SCHEDULING_PAUSE_REASON_BYTES: usize = 64;
 /// How long an instance pause's request waits past its drain timeout: a person's pause for the
@@ -2574,6 +2585,12 @@ pub struct InstancePauseState {
     /// always in stage `released`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub in_the_way: Vec<PauseObstacle>,
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): when the
+    /// Runtime lifts the pause by itself, the deadline its request set; absent for a pause without
+    /// one. Answered on no connection bound to `ui` (nor one that came `via` the UI), whose reader
+    /// of revision 27 or lower refuses a status that carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_unix_ms: Option<u64>,
 }
 
 impl InstancePauseState {
@@ -4470,12 +4487,22 @@ pub enum RuntimeOperation {
     /// does when something is still in the way at the end of its caller's time
     /// ([`SchedulingPauseMode`]); absent, it is `stand`. A Runtime of revision 11 or lower cannot
     /// decode a request that carries it (the operation denies unknown members).
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and
+    /// expiry"): `expires_at_unix_ms`, the moment (the Runtime's clock) at which the Runtime lifts
+    /// the pause by itself; only an instance pause of a tool's hold (`quiet_or_lift`) may carry it
+    /// (`invalid_scheduling_pause_expiry_scope`, `invalid_scheduling_pause_expiry_mode`), within
+    /// [`MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`] and [`MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`] of
+    /// the Runtime's clock (`invalid_scheduling_pause_expiry`, judged by the Runtime). Absent, the
+    /// request serializes byte for byte as revision 27's; a Runtime of revision 27 or lower cannot
+    /// decode a request that carries it.
     PauseScheduling {
         scope: SchedulingPauseScope,
         pause_reason: SchedulingPauseReason,
         drain_timeout_ms: u64,
         #[serde(default)]
         pause_mode: SchedulingPauseMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at_unix_ms: Option<u64>,
     },
     /// Lifts the matching scheduling pause; any client envelope may send it, as
     /// `PauseScheduling` (Workflow #434 LAB-6S1b deleted their origin gate). With
@@ -5118,7 +5145,8 @@ impl RuntimeOperation {
                 scope,
                 pause_reason,
                 drain_timeout_ms,
-                ..
+                pause_mode,
+                expires_at_unix_ms,
             } => {
                 scope.validate()?;
                 validate_scheduling_pause_reason(pause_reason.as_str())?;
@@ -5128,6 +5156,20 @@ impl RuntimeOperation {
                     return Err(RuntimeContractError::new(
                         RuntimeContractCode::InvalidSchedulingPauseDrainTimeout,
                     ));
+                }
+                // PAUSE-EXPIRY: a deadline only on an instance pause of a tool's hold; its bounds
+                // are the Runtime's clock's, judged by the Runtime.
+                if expires_at_unix_ms.is_some() {
+                    if scope.instance_alias().is_none() {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidSchedulingPauseExpiryScope,
+                        ));
+                    }
+                    if *pause_mode != SchedulingPauseMode::QuietOrLift {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidSchedulingPauseExpiryMode,
+                        ));
+                    }
                 }
                 Ok(())
             }
@@ -7635,3 +7677,8 @@ mod gate_pool_view;
 // `records_total` (`runtime-client` 27).
 #[cfg(test)]
 mod gate_fact_prefix;
+
+// PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
+// `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).
+#[cfg(test)]
+mod gate_pause_expiry;

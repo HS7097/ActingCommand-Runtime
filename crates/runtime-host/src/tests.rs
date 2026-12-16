@@ -467,6 +467,10 @@ mod gate_437_g1;
 // the device is free, before its startup package and any other lease of it; a fenced member and an
 // instance alone on its device are refused as before.
 mod gate_resume_defer;
+// PAUSE-EXPIRY: a tool's instance hold with a deadline is lifted by the lease sweep at it and its
+// instance reconnected; a start drops one whose deadline came; a pause without a deadline displaces
+// it; one instance's failed lift stops nothing.
+mod gate_pause_expiry;
 // Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05): the members of one device group
 // bound to one Android device share one device-state read and its holds, one reconnect per link
 // drop, and see each other's application in front as their own.

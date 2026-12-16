@@ -930,6 +930,7 @@ fn scheduling_pauses_survive_a_restart_until_resumed() {
                 .expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         });
         let receipt = client.send(&request);
         assert_eq!(

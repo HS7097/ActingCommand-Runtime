@@ -271,6 +271,7 @@ pub(super) fn instance(alias: &str, pause: Option<(&str, u64)>) -> RuntimeInstan
             stage: InstancePauseStage::Released,
             pause_mode: None,
             in_the_way: Vec::new(),
+            expires_at_unix_ms: None,
         }))
         .expect("a paused instance's status")
 }

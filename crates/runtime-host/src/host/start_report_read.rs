@@ -112,7 +112,9 @@ impl HostShared {
                 {
                     facts.pauses_dropped.push(alias.to_owned());
                 }
-            } else {
+            } else if outcome.is(HostCode::SchedulingPauseRestored) {
+                // PAUSE-EXPIRY: a pause the start did not restore because its deadline had come
+                // (`scheduling_pause_expired`) is no restored one.
                 facts.pauses_restored += 1;
             }
         }

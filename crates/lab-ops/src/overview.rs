@@ -1119,6 +1119,11 @@ pub(crate) fn instance_row(
         if !pause.in_the_way.is_empty() {
             members.insert("in_the_way".to_owned(), json!(pause.in_the_way));
         }
+        // PAUSE-EXPIRY (`runtime-client` 28): when the Runtime lifts the pause by itself, as it
+        // answers it to a connection not bound to the console (absent for a pause without one).
+        if let Some(expires_at_unix_ms) = pause.expires_at_unix_ms {
+            members.insert("expires_at_unix_ms".to_owned(), json!(expires_at_unix_ms));
+        }
         row.insert("pause".to_owned(), Value::Object(members));
     }
     // Workflow #403: an instance an unconfirmed close fenced, and whether it waits for a person;

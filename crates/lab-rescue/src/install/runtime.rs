@@ -149,7 +149,7 @@ pub(crate) struct ConfigSeen {
 }
 
 /// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
-/// "Persistence, no expiry"; scope Runtime, a record list, one row per held pause, an instance's
+/// "Persistence and expiry"; scope Runtime, a record list, one row per held pause, an instance's
 /// row naming it by `instance_alias`), as the runtime host writes it.
 pub(crate) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
 /// The members of a pause row that say its scope (`instance` or `global`) and name its instance

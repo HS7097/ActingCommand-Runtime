@@ -688,9 +688,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
 - `host.scheduling_pause` (Workflow #361 B1) — runtime scope, `record_list`,
   no lifetime: the operator's held scheduling pauses, one row per pause
   (`scope`, `instance_alias`, `pause_reason`, `since_unix_ms`,
-  `set_in_owner_epoch`, `restored_from_owner_epoch`), recorded before every
-  pause or resume changes the gate and again by the start that restores them
-  (`contracts/scheduling-pause.md`, "Persistence, no expiry").
+  `set_in_owner_epoch`, `restored_from_owner_epoch`; PAUSE-EXPIRY: and
+  `expires_at_unix_ms` on the row of an instance pause that has a deadline),
+  recorded before every pause or resume changes the gate and again by the start
+  that restores them (`contracts/scheduling-pause.md`, "Persistence and expiry").
 - `host.contained_settlement` (#411 A65, 0.12.12) — runtime scope, `integer`,
   no lifetime: the ledger sequence of the start event (`runtime.started` or
   `runtime.takeover`) of the last start that completed the settlement of

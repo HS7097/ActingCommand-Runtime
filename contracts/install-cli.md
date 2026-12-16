@@ -986,7 +986,7 @@ and the Lab's rescue module composes and commits each change in one call, below.
     its own revision, so one reason names the whole hold), unless a global pause is in effect
     (anyone's: it sets none and leaves that one alone, reason and revision, since it holds every
     instance as well). The Runtime persists it and restores it at its start before any physical
-    instance is prepared ([scheduling-pause.md](scheduling-pause.md), "Persistence, no expiry"),
+    instance is prepared ([scheduling-pause.md](scheduling-pause.md), "Persistence and expiry"),
     so every instance, the new one too, is held from the new Runtime's readiness to the new
     instance's own pause. The step's intent asks for it (`global: true`), and its evidence records
     it as the operation's own (`own_pauses.global`, its revision, in `own_pauses.owner_epoch`); the

@@ -696,6 +696,12 @@ crate::outcome_codes! {
         InvalidCatalogProposal => "invalid_catalog_proposal": error / none,
         InvalidRuntimeMonitorPolicy => "invalid_runtime_monitor_policy": error / none,
         InvalidSchedulingPauseDrainTimeout => "invalid_scheduling_pause_drain_timeout": error / none,
+        // PAUSE-EXPIRY (`runtime-client` 28; contracts/scheduling-pause.md, "Persistence and
+        // expiry"): a pause's deadline outside its bounds of the Runtime's clock, on the global
+        // scope, or on a person's pause (`stand`).
+        InvalidSchedulingPauseExpiry => "invalid_scheduling_pause_expiry": error / none,
+        InvalidSchedulingPauseExpiryScope => "invalid_scheduling_pause_expiry_scope": error / none,
+        InvalidSchedulingPauseExpiryMode => "invalid_scheduling_pause_expiry_mode": error / none,
         UnsupportedRequestSchema => "unsupported_request_schema": error / none,
         InvalidRequestTimestamp => "invalid_request_timestamp": error / none,
         InvalidClientOrigin => "invalid_client_origin": error / none,

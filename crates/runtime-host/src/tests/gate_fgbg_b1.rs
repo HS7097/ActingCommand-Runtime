@@ -101,6 +101,7 @@ fn pause(
             pause_reason: SchedulingPauseReason::new("fgbg_b1_hold").expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode,
+            expires_at_unix_ms: None,
         },
         connection,
     )

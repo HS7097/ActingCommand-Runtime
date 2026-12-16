@@ -26122,6 +26122,43 @@
       "common_causes": "Another application of the same device held it when the resume came: its scheduled run, its own resume's reconnect (a console resuming several applications of one device at once), or a tool's release of its holds one application after another.",
       "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway. While the reconnect waits, the application's status shows nothing of it (its lease and queue counts are the device's): this record, found by the resume's request_id, and the resume's answer say it."
     },
+    "scheduling_pause_expired": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required",
+        "alias": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason) by itself, because the Runtime's clock reached the deadline its request gave it (due_at_unix_ms), in the stage it had reached (pause_stage); the operation: the lease sweep's lift at the deadline. A pause in stage released was lifted on a claim of the Runtime's own and the application reconnected as a resume reconnects it (the reconnect's own records follow); one still draining or handing its device back was lifted without a reconnect, and its request answered this as its cause. One device_state_observed record under the pause request's links (else the application's fresh system links). Also the daemon line, with alias, of a start that did not restore a persisted pause whose deadline had come, and that start's record of it. Nothing failed.",
+      "common_causes": "A tool or an agent held the application with a deadline and did not hand it back before it: it ended, hung, lost its connection, or took longer than it said.",
+      "handling": "None for the application: it is back with the scheduler. A tool that still needs the application holds it again; the pause request's links name the hold this record ends."
+    },
+    "scheduling_pause_displaced": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a pause request without a deadline (a person's or a tool's) took the place of the tool's hold of the application that had one (pause_reason that hold's reason, due_at_unix_ms its deadline, pause_stage the stage it had reached): the new pause holds the application with its own reason and mode, no deadline and the next revision, and nothing lifts it by itself; the operation: that pause request. The cause of the displacing request's success code (linked to its stages' own cause when they gave one, which stays first), one device_state_observed record under the displaced hold's links, and the cause the displaced hold's request answers when its stages still ran. Nothing failed.",
+      "common_causes": "A person paused an application an agent or a tool held with a deadline, or a tool held it again without one.",
+      "handling": "None. The application stays paused until a resume; the tool whose hold was displaced reads the status and finds another party's pause."
+    },
     "external_run_tree_unconfirmed": {
       "category": "error",
       "ladder_class": "environment_fault",
@@ -33625,6 +33662,22 @@
       "status": "active",
       "since": "0.12.164",
       "description": "A Runtime host operation (RESUME-DEFER): the routine gate's read of whether a deferred reconnect of the member's resume still waits for its claim's grant, while which the member's routine entries stay held, and an instance pause's read of the member's waiting deferred reconnects, which it cancels."
+    },
+    "expire_scheduling_pauses": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "A Runtime host operation (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"): the lease sweep's step that lifts the instance pauses whose deadline the Runtime's clock has reached: the read of the due ones and of their attempts, the lift under the persist gate of one not yet released (without a reconnect), the queueing of a claim of the Runtime's own for a released one, the rest of a lift that failed, and an instance pause's cancellation of such a claim that still waits."
+    },
+    "run_scheduling_pause_expiry": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "A Runtime host operation (PAUSE-EXPIRY): the claim of a released pause's lift at its deadline on the device's worker: the lift under the persist gate, and the reconnect of the instance on the claim's key, as a resume's reconnect."
     }
   }
 }

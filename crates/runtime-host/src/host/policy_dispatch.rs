@@ -751,11 +751,13 @@ impl TrustedPolicyDispatchStore {
     }
 }
 
-/// Workflow #191 ps1: the operator's scheduling pauses. They have no expiry. The global pause
-/// and every instance pause hold their own revision; setting or lifting a gate bumps the
-/// revision of its scope. Since Workflow #361 B1 the held pauses are also the runtime fact
-/// `host.scheduling_pause` (`scheduling_pause.rs`), recorded before the gate changes, and a
-/// restart restores them.
+/// Workflow #191 ps1: the operator's scheduling pauses. The global pause and every instance pause
+/// hold their own revision; setting or lifting a gate bumps the revision of its scope. Since
+/// Workflow #361 B1 the held pauses are also the runtime fact `host.scheduling_pause`
+/// (`scheduling_pause.rs`), recorded before the gate changes, and a restart restores them.
+/// PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): only a tool's instance
+/// hold that its request gave a deadline ends by itself (`expiries`, `pause_expiry.rs`); every other
+/// pause has no expiry.
 #[derive(Clone, Default)]
 pub(super) struct SchedulingPauseTable {
     global_revision: u64,
@@ -792,6 +794,18 @@ pub(super) struct SchedulingPauseTable {
     /// pause's life written by another request (a person's resume) carries them. A restored pause
     /// and a pause a start holds have none. Ends with the pause (`lift_instance`).
     pause_links: BTreeMap<String, EventLinksDraft>,
+    /// PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): per instance
+    /// alias, the deadline of its pause, the moment of the Runtime's clock at which the Runtime
+    /// lifts it by itself: only a tool's hold whose request gave one, or a pause restored from a
+    /// row that carried one. Recorded with the pause's row (`persisted_rows`). Ends with the pause
+    /// (`lift_instance`), and a pause that displaces it has none.
+    expiries: BTreeMap<String, u64>,
+    /// PAUSE-EXPIRY: per instance alias, how its latest pause that ended without its own request
+    /// ended (displaced by a pause without a deadline, `scheduling_pause_displaced`, or lifted at its
+    /// deadline, `scheduling_pause_expired`), with the revision it had, so that the stages its
+    /// request may still run end answering it (`ended_without_request`). Noted before the change it
+    /// says, under the persist gate; the next such end of the alias replaces it.
+    ends: BTreeMap<String, (u64, Outcome)>,
 }
 
 /// #480 PG-2c fix round 1 (`contracts/scheduling-pause.md`, "Resume"): where the hand-back's close
@@ -864,6 +878,7 @@ impl SchedulingPauseTable {
                 None,
                 &pause.pause_reason,
                 pause.since_unix_ms,
+                None,
                 origin(None)?,
             ));
         }
@@ -872,10 +887,61 @@ impl SchedulingPauseTable {
                 Some(alias),
                 &pause.pause_reason,
                 pause.since_unix_ms,
+                self.expiry_of(alias),
                 origin(Some(alias.clone()))?,
             ));
         }
         Ok(rows)
+    }
+
+    /// PAUSE-EXPIRY: the deadline of the pause of `instance_alias`, when it has one.
+    pub(super) fn expiry_of(&self, instance_alias: &str) -> Option<u64> {
+        self.expiries.get(instance_alias).copied()
+    }
+
+    /// PAUSE-EXPIRY: the pause of `instance_alias` ends by itself at `expires_at_unix_ms` (its
+    /// request's deadline, or its row's at a restore).
+    pub(super) fn set_expiry(&mut self, instance_alias: &str, expires_at_unix_ms: u64) {
+        self.expiries
+            .insert(instance_alias.to_owned(), expires_at_unix_ms);
+    }
+
+    /// PAUSE-EXPIRY: every instance pause that has a deadline, by alias.
+    pub(super) fn expiring(&self) -> Vec<super::pause_expiry::ExpiringPause> {
+        self.expiries
+            .iter()
+            .filter_map(|(alias, expires_at_unix_ms)| {
+                self.instances
+                    .get(alias)
+                    .map(|state| super::pause_expiry::ExpiringPause {
+                        alias: alias.clone(),
+                        revision: state.revision,
+                        stage: state.stage,
+                        expires_at_unix_ms: *expires_at_unix_ms,
+                    })
+            })
+            .collect()
+    }
+
+    /// PAUSE-EXPIRY: the links of the request that set the pause of `instance_alias`, kept with it.
+    pub(super) fn pause_links_of(&self, instance_alias: &str) -> Option<EventLinksDraft> {
+        self.pause_links.get(instance_alias).cloned()
+    }
+
+    /// PAUSE-EXPIRY: notes that the pause of `instance_alias` at `revision` ends without its
+    /// request, for the reason `outcome` says (`ends`); noted before the change itself.
+    pub(super) fn note_end(&mut self, instance_alias: &str, revision: u64, outcome: Outcome) {
+        self.ends
+            .insert(instance_alias.to_owned(), (revision, outcome));
+    }
+
+    /// PAUSE-EXPIRY: how the pause of `instance_alias` at `revision` ended without its request
+    /// (`ends`), when it did.
+    fn ended_without_request(&self, instance_alias: &str, revision: u64) -> Option<Outcome> {
+        self.ends
+            .get(instance_alias)
+            .filter(|(ended, _)| *ended == revision)
+            .map(|(_, outcome)| outcome.clone())
     }
 
     pub(super) const fn holds_global(&self) -> bool {
@@ -955,6 +1021,7 @@ impl SchedulingPauseTable {
             stage: InstancePauseStage::Released,
             pause_mode: None,
             in_the_way: Vec::new(),
+            expires_at_unix_ms: None,
         };
         state.validate().map_err(|_| start_hold_invalid())?;
         self.set_instance(instance_alias, state, origin);
@@ -1006,6 +1073,8 @@ impl SchedulingPauseTable {
         self.hand_backs.remove(instance_alias);
         self.stage_checks.remove(instance_alias);
         self.pause_links.remove(instance_alias);
+        self.expiries.remove(instance_alias);
+        self.ends.remove(instance_alias);
     }
 
     pub(super) fn install_cleanup_pending(&self) -> bool {
@@ -1074,17 +1143,25 @@ impl SchedulingPauseTable {
     }
 
     pub(super) fn lift_instance(&mut self, instance_alias: &str) -> RuntimeHostResult<u64> {
+        self.forget_held_instance(instance_alias);
+        next_scheduling_pause_revision(
+            self.instance_revisions
+                .entry(instance_alias.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// The pause of `instance_alias` and everything kept with it (its origin, mode, marks, links
+    /// and deadline), the scope's revision left as it is: the lift's first half, and PAUSE-EXPIRY's
+    /// displacement before the displacing pause is set at the scope's next revision.
+    fn forget_held_instance(&mut self, instance_alias: &str) {
         self.instances.remove(instance_alias);
         self.origins.remove(&Some(instance_alias.to_owned()));
         self.modes.remove(instance_alias);
         self.hand_backs.remove(instance_alias);
         self.stage_checks.remove(instance_alias);
         self.pause_links.remove(instance_alias);
-        next_scheduling_pause_revision(
-            self.instance_revisions
-                .entry(instance_alias.to_owned())
-                .or_default(),
-        )
+        self.expiries.remove(instance_alias);
     }
 
     /// #480 PG-2c: the mode of the instance pause of `instance_alias` its own request set; `stand`
@@ -1130,8 +1207,9 @@ impl SchedulingPauseTable {
     /// #480 PG-2c fix round 1 (b): a person's resume of the `stand` pause of `instance_alias`
     /// still `draining` or `paused`, under the persist gate: `false` when the hand-back's close has
     /// begun or the stage reached `released` meanwhile (the resume takes the reconnect path);
-    /// otherwise the mark that it lifts the pause without a reconnect, and `true`.
-    fn begin_resume_lift(&mut self, instance_alias: &str) -> bool {
+    /// otherwise the mark that it lifts the pause without a reconnect, and `true`. PAUSE-EXPIRY:
+    /// the lift at a deadline of a pause not yet `released` takes the same mark.
+    pub(super) fn begin_resume_lift(&mut self, instance_alias: &str) -> bool {
         let quiet = self
             .instances
             .get(instance_alias)
@@ -1146,7 +1224,7 @@ impl SchedulingPauseTable {
 
     /// #480 PG-2c fix round 1: a resume that marked its lift failed before the lift: the mark
     /// ends, and the hand-back goes on.
-    fn end_resume_lift(&mut self, instance_alias: &str) {
+    pub(super) fn end_resume_lift(&mut self, instance_alias: &str) {
         if self.hand_backs.get(instance_alias) == Some(&HandBack::Lifting) {
             self.hand_backs.remove(instance_alias);
         }
@@ -1180,10 +1258,12 @@ impl SchedulingPauseTable {
     /// ([`Self::mode_of`]: a restored pause, one a start holds, one held again at a release); and,
     /// before stage `released`, what the pause's own latest check noted in its way
     /// ([`Self::noted_in_the_way`]), absent when it noted nothing or no check ran yet. `None` for
-    /// an instance its own pause does not hold.
+    /// an instance its own pause does not hold. PAUSE-EXPIRY (`runtime-client` 28): with
+    /// `with_expiry` (a connection not bound to the console), its deadline when it has one.
     pub(super) fn answered_instance_state(
         &self,
         instance_alias: &str,
+        with_expiry: bool,
     ) -> Option<InstancePauseState> {
         let mut state = self.instances.get(instance_alias)?.clone();
         state.pause_mode = Some(self.mode_of(instance_alias));
@@ -1191,6 +1271,11 @@ impl SchedulingPauseTable {
             Vec::new()
         } else {
             self.noted_in_the_way(instance_alias)
+        };
+        state.expires_at_unix_ms = if with_expiry {
+            self.expiry_of(instance_alias)
+        } else {
+            None
         };
         Some(state)
     }
@@ -1283,6 +1368,36 @@ fn scheduling_pause_denied(
         RuntimeReceiptState::Denied,
         None,
     )
+}
+
+/// PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): a pause's deadline
+/// lies one minute to one day ahead of `now_unix_ms`, the Runtime's clock as the request is taken
+/// (`MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`, `MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`, both bounds
+/// taken); otherwise `invalid_scheduling_pause_expiry`, denied before anything is recorded.
+fn check_pause_expiry(expires_at_unix_ms: u64, now_unix_ms: u64) -> Result<(), RequestFailure> {
+    let earliest =
+        now_unix_ms.checked_add(actingcommand_contract::MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS);
+    let latest =
+        now_unix_ms.checked_add(actingcommand_contract::MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS);
+    match (earliest, latest) {
+        (Some(earliest), Some(latest)) if (earliest..=latest).contains(&expires_at_unix_ms) => {
+            Ok(())
+        }
+        _ => Err(scheduling_pause_denied(
+            actingcommand_contract::codes::RuntimeContractCode::InvalidSchedulingPauseExpiry,
+            ContractLocation::PauseScheduling,
+        )),
+    }
+}
+
+/// PAUSE-EXPIRY: the pause with a deadline that a request without one displaced: its revision,
+/// the stage it had reached, its own request's links (none for a restored pause) and the cause both
+/// requests answer and its record carries (`scheduling_pause_displaced`).
+struct DisplacedPause {
+    revision: u64,
+    stage: InstancePauseStage,
+    links: Option<EventLinksDraft>,
+    cause: Outcome,
 }
 
 /// #479 PERSON fix round 1 (`contracts/scheduling-pause.md`, "Resume"): the refusal of a resume
@@ -1430,7 +1545,8 @@ impl StagesBound {
 }
 
 /// #480 PG-2c: how the stages of an instance pause ended, short of a failure (which lifts a
-/// `quiet_or_lift` pause and never a `stand` one). Every end but `Released` is a `stand` pause's.
+/// `quiet_or_lift` pause and never a `stand` one). Every end but `Released` and `Ended` is a
+/// `stand` pause's; `Ended` is a `quiet_or_lift` pause's (PAUSE-EXPIRY).
 enum StagesEnd {
     /// Nothing uses the instance's device any more: the stage is `released`.
     Released(SchedulingDrainSummary),
@@ -1457,6 +1573,14 @@ enum StagesEnd {
     Resumed {
         stage: InstancePauseStage,
         drained: SchedulingDrainSummary,
+    },
+    /// PAUSE-EXPIRY: a tool's hold with a deadline ended without its request while its stages ran,
+    /// displaced by a pause without a deadline or lifted at its deadline: `cause` says which
+    /// (`scheduling_pause_displaced`, `scheduling_pause_expired`); nothing more is done, and nothing
+    /// of the pause is this request's to lift.
+    Ended {
+        drained: SchedulingDrainSummary,
+        cause: Outcome,
     },
 }
 
@@ -1586,6 +1710,7 @@ fn stages_cause(end: &StagesEnd) -> Option<Outcome> {
         StagesEnd::Resumed { stage, .. } => {
             Some(Outcome::new(HostCode::SchedulingPauseLiftedByResume).pause_stage(*stage))
         }
+        StagesEnd::Ended { cause, .. } => Some(cause.clone()),
     }
 }
 
@@ -4225,15 +4350,22 @@ impl HostShared {
         pause_reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
         pause_mode: SchedulingPauseMode,
+        expires_at_unix_ms: Option<u64>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let since_unix_ms = self
             .runtime_clock_sample()
             .map_err(RequestFailure::poison_without_terminal)?
             .unix_ms;
+        // PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): a deadline one
+        // minute to one day ahead of the Runtime's clock, checked before anything is recorded (the
+        // request's check took its scope and mode: an instance pause of a tool's hold).
+        if let Some(expires_at_unix_ms) = expires_at_unix_ms {
+            check_pause_expiry(expires_at_unix_ms, since_unix_ms)?;
+        }
         // Workflow #361 B1: the persist gate orders the record of the pauses a change leads to
         // before the change itself; a failed record leaves the gate as it was.
         let origin = PauseOrigin::set_in(self.owner_epoch)?;
-        let (instance_alias, instance_id, revision, deadlines, links) = match scope {
+        let (instance_alias, instance_id, revision, deadlines, links, displaced) = match scope {
             SchedulingPauseScope::Global => {
                 let _persist = lock(
                     &self.scheduling_pause_persist_gate,
@@ -4288,11 +4420,32 @@ impl HostShared {
                     HostLocation::PauseInstanceScheduling,
                 )?
                 .clone();
-                if prospective.instances.contains_key(instance_alias) {
-                    return Err(scheduling_pause_denied(
-                        HostCode::SchedulingAlreadyPaused,
-                        ContractLocation::PauseScheduling,
-                    ));
+                // PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): a
+                // request without a deadline displaces a pause that has one; every other request
+                // meets a held pause as before.
+                let displaced = match prospective.instances.get(instance_alias) {
+                    None => None,
+                    Some(held) => match (expires_at_unix_ms, prospective.expiry_of(instance_alias))
+                    {
+                        (None, Some(deadline)) => Some(DisplacedPause {
+                            revision: held.revision,
+                            stage: held.stage,
+                            links: prospective.pause_links_of(instance_alias),
+                            cause: Outcome::new(HostCode::SchedulingPauseDisplaced)
+                                .pause_reason(held.pause_reason.as_str())
+                                .due_at_unix_ms(deadline)
+                                .pause_stage(held.stage),
+                        }),
+                        _ => {
+                            return Err(scheduling_pause_denied(
+                                HostCode::SchedulingAlreadyPaused,
+                                ContractLocation::PauseScheduling,
+                            ));
+                        }
+                    },
+                };
+                if displaced.is_some() {
+                    prospective.forget_held_instance(instance_alias);
                 }
                 let revision = next_scheduling_pause_revision(
                     prospective
@@ -4300,15 +4453,28 @@ impl HostShared {
                         .entry(instance_alias.clone())
                         .or_default(),
                 )?;
+                // A displaced pause that had handed its device back leaves the displacing one
+                // `released` at once; one still draining or handing back leaves it to run its own
+                // stages from `draining`, by its own mode.
+                let stage = match &displaced {
+                    Some(old) if old.stage == InstancePauseStage::Released => {
+                        InstancePauseStage::Released
+                    }
+                    _ => InstancePauseStage::Draining,
+                };
                 let state = InstancePauseState {
                     revision,
                     pause_reason: pause_reason.clone(),
                     since_unix_ms,
-                    stage: InstancePauseStage::Draining,
+                    stage,
                     pause_mode: None,
                     in_the_way: Vec::new(),
+                    expires_at_unix_ms: None,
                 };
                 prospective.set_instance(instance_alias, state.clone(), origin.clone());
+                if let Some(deadline) = expires_at_unix_ms {
+                    prospective.set_expiry(instance_alias, deadline);
+                }
                 self.persist_scheduling_pauses(&prospective)?;
                 let links = self
                     .events
@@ -4317,7 +4483,16 @@ impl HostShared {
                     &self.scheduling_pause,
                     HostLocation::PauseInstanceScheduling,
                 )?;
+                // PAUSE-EXPIRY: why the displaced pause ended, noted before it ends, so that the
+                // stages its request may still run end answering it (`stages_lifted`).
+                if let Some(old) = &displaced {
+                    table.note_end(instance_alias, old.revision, old.cause.clone());
+                    table.forget_held_instance(instance_alias);
+                }
                 table.set_instance(instance_alias, state, origin);
+                if let Some(deadline) = expires_at_unix_ms {
+                    table.set_expiry(instance_alias, deadline);
+                }
                 // #480 PG-2c: the mode lives in memory only; a restored pause is `released`.
                 table.modes.insert(instance_alias.clone(), pause_mode);
                 // #480 PG-2d: and so do this request's links, which every record of the pause's
@@ -4326,9 +4501,46 @@ impl HostShared {
                     .pause_links
                     .insert(instance_alias.clone(), links.clone());
                 drop(table);
-                (instance_alias, instance_id, revision, deadlines, links)
+                // PAUSE-EXPIRY: the displaced pause's life ends with one record of it, under its
+                // own request's links, written under the persist gate with the change.
+                if let Some(old) = &displaced {
+                    self.record_pause_moment(
+                        self.pause_record_links(old.links.clone(), instance_id),
+                        old.cause.clone(),
+                    );
+                }
+                (
+                    instance_alias,
+                    instance_id,
+                    revision,
+                    deadlines,
+                    links,
+                    displaced.map(|old| (old.stage, old.cause)),
+                )
             }
         };
+        // PAUSE-EXPIRY: a pause that displaced one which had handed its device back is `released`
+        // at once and runs no stage; its answer says what it displaced. Before it answers, the
+        // member's deferred reconnects and a queued claim of the displaced pause's lift at its
+        // deadline are cancelled, as below.
+        if let Some((InstancePauseStage::Released, cause)) = &displaced {
+            self.cancel_deferred_resume_reconnects(instance_id)
+                .and_then(|()| self.cancel_pause_expiry_claims(instance_id))
+                .map_err(RequestFailure::poison_without_terminal)?;
+            return Ok(OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::SchedulingPaused {
+                    scope: scope.clone(),
+                    revision,
+                    drained: Some(SchedulingDrainSummary {
+                        finished: 0,
+                        cancelled: 0,
+                    }),
+                },
+                failure_outcome: Some(cause.clone()),
+            });
+        }
         // RESUME-DEFER fix round 1 (`contracts/scheduling-pause.md`, "A member whose device another
         // member holds"): a pause of either mode first cancels the member's deferred reconnects
         // that still wait in the device's queue (`scheduler.denied lease.queue_cancelled`, their
@@ -4337,9 +4549,12 @@ impl HostShared {
         // in that hand-back's way until the device's holder let go. Taken here with no lock held
         // (the persist gate was let go with the row's record); no resume can queue another one for
         // the member before the stages below reach its hand-back's close. A failure here is the
-        // Runtime's own and fails the request as a failed stage does.
+        // Runtime's own and fails the request as a failed stage does. PAUSE-EXPIRY: so does a claim
+        // of the lift of a displaced pause at its deadline that still waits (an operator's entry
+        // too), whose worker would find that pause gone and do nothing.
         let staged = self
             .cancel_deferred_resume_reconnects(instance_id)
+            .and_then(|()| self.cancel_pause_expiry_claims(instance_id))
             .map_err(RequestFailure::poison_without_terminal)
             .and_then(|()| {
                 self.run_instance_pause_stages(
@@ -4368,14 +4583,19 @@ impl HostShared {
             // request's thread alone (no continuation carries a hold on), each place that marks it
             // returns its failure at once, the mark is read here once, and the lift ends it with
             // the pause's state (`lift_instance`).
+            // PAUSE-EXPIRY: only the pause this request set is lifted (`lift_failed_instance_pause`
+            // asks under the persist gate that it is still held at its revision); one a pause
+            // without a deadline displaced or its deadline lifted meanwhile is no longer this
+            // request's: nothing is lifted and the failure is answered as it is.
             (Err(failure), SchedulingPauseMode::QuietOrLift) => {
                 let not_quiet = lock(
                     &self.scheduling_pause,
                     HostLocation::LiftFailedInstancePause,
                 )
                 .map(|table| table.not_quiet_in_the_way(instance_alias));
-                return match self.lift_failed_instance_pause(instance_alias) {
-                    Ok(()) => {
+                return match self.lift_failed_instance_pause(instance_alias, revision) {
+                    Ok(false) => Err(failure),
+                    Ok(true) => {
                         if let Ok(Some(in_the_way)) = not_quiet {
                             self.record_pause_moment(
                                 Ok(links),
@@ -4431,9 +4651,19 @@ impl HostShared {
             StagesEnd::Released(drained)
             | StagesEnd::KeptAtShutdown { drained, .. }
             | StagesEnd::Standing { drained, .. }
-            | StagesEnd::Resumed { drained, .. } => *drained,
+            | StagesEnd::Resumed { drained, .. }
+            | StagesEnd::Ended { drained, .. } => *drained,
         };
         let cause = stages_cause(&end);
+        // PAUSE-EXPIRY: what this request displaced is its answer's cause too: the only one when
+        // its stages gave none, else linked to theirs, which stays first.
+        let answered = match (&cause, displaced.map(|(_, displaced)| displaced)) {
+            (_, None) => cause.clone(),
+            (None, Some(displaced)) => Some(displaced),
+            (Some(cause), Some(displaced)) => {
+                Some(cause.clone().link(CauseRelation::Related, displaced))
+            }
+        };
         // #480 PG-2d (`contracts/scheduling-pause.md`, "A pause's life in the ledger"): the caller's
         // time ended with something in the way (`scheduling_pause_standing`), or a shutdown kept the
         // pause (`scheduling_pause_kept_at_shutdown`): one record of the receipt's own cause, written
@@ -4477,7 +4707,7 @@ impl HostShared {
                 revision,
                 drained: Some(drained),
             },
-            failure_outcome: cause,
+            failure_outcome: answered,
         })
     }
 
@@ -4489,7 +4719,11 @@ impl HostShared {
     /// (`FatalState::report_skipped`, the line a skipped background step gets), the record it could
     /// not write linked to it; a write the ledger gave up on stops the Runtime by its own path, as
     /// for every append.
-    fn record_pause_moment(&self, links: RuntimeHostResult<EventLinksDraft>, outcome: Outcome) {
+    pub(super) fn record_pause_moment(
+        &self,
+        links: RuntimeHostResult<EventLinksDraft>,
+        outcome: Outcome,
+    ) {
         let appended = links.and_then(|links| {
             self.append_event_raw(
                 EventSeverity::Info,
@@ -4556,7 +4790,7 @@ impl HostShared {
     /// than the pause's: the pause request's, kept with the pause (`kept`); else (no pause a
     /// resume lifts before it is quiet lacks them) the instance under fresh system links, as the
     /// emulator watch links its records.
-    fn pause_record_links(
+    pub(super) fn pause_record_links(
         &self,
         kept: Option<EventLinksDraft>,
         instance_id: InstanceId,
@@ -4583,8 +4817,9 @@ impl HostShared {
         bound: StagesBound,
     ) -> Result<StagesEnd, RequestFailure> {
         let stand = paused.mode == SchedulingPauseMode::Stand;
-        // A stand pause's stages watch whether a person's resume lifted it.
-        let watched = stand.then_some((paused.alias, paused.revision));
+        // A stand pause's stages watch whether a person's resume lifted it. PAUSE-EXPIRY: a tool's
+        // hold's too, which a pause without a deadline may displace and its deadline may lift.
+        let watched = Some((paused.alias, paused.revision));
         let mut drained = SchedulingDrainSummary {
             finished: 0,
             cancelled: 0,
@@ -4604,20 +4839,14 @@ impl HostShared {
                     InstancePauseStage::Paused,
                 )?
             {
-                return Ok(StagesEnd::Resumed {
-                    stage: InstancePauseStage::Draining,
-                    drained,
-                });
+                return self.stages_lifted(paused, InstancePauseStage::Draining, drained);
             }
             if !self.advance_instance_pause(
                 paused,
                 InstancePauseStage::Paused,
                 InstancePauseStage::Released,
             )? {
-                return Ok(StagesEnd::Resumed {
-                    stage: InstancePauseStage::Paused,
-                    drained,
-                });
+                return self.stages_lifted(paused, InstancePauseStage::Paused, drained);
             }
             return Ok(StagesEnd::Released(drained));
         }
@@ -4657,10 +4886,7 @@ impl HostShared {
                     return Err(pause_drain_incomplete(runs_in_flight));
                 }
                 PauseDrainEnd::Lifted(summary) => {
-                    return Ok(StagesEnd::Resumed {
-                        stage: InstancePauseStage::Draining,
-                        drained: summary,
-                    });
+                    return self.stages_lifted(paused, InstancePauseStage::Draining, summary);
                 }
             }
             if !self.advance_instance_pause(
@@ -4668,10 +4894,7 @@ impl HostShared {
                 InstancePauseStage::Draining,
                 InstancePauseStage::Paused,
             )? {
-                return Ok(StagesEnd::Resumed {
-                    stage: InstancePauseStage::Draining,
-                    drained,
-                });
+                return self.stages_lifted(paused, InstancePauseStage::Draining, drained);
             }
         }
         match self.release_paused_instance(paused, links, bound, &mut drained)? {
@@ -4681,10 +4904,7 @@ impl HostShared {
                     InstancePauseStage::Paused,
                     InstancePauseStage::Released,
                 )? {
-                    return Ok(StagesEnd::Resumed {
-                        stage: InstancePauseStage::Paused,
-                        drained,
-                    });
+                    return self.stages_lifted(paused, InstancePauseStage::Paused, drained);
                 }
                 Ok(StagesEnd::Released(drained))
             }
@@ -4703,17 +4923,42 @@ impl HostShared {
                 failure,
                 drained,
             }),
-            ReleaseEnd::Lifted => Ok(StagesEnd::Resumed {
-                stage: InstancePauseStage::Paused,
-                drained,
-            }),
+            ReleaseEnd::Lifted => self.stages_lifted(paused, InstancePauseStage::Paused, drained),
         }
     }
 
-    /// Moves the pause `paused` from stage `from` to `to`. A `quiet_or_lift` pause that is no
-    /// longer there in `from` was lost (fatal, as before: it cannot be resumed before
-    /// `released`); a `stand` pause may have been lifted by a person's resume meanwhile (#480
-    /// PG-2c): `false`, nothing moved.
+    /// The stages of `paused` found its pause no longer held at its revision, in `stage`. A `stand`
+    /// pause was lifted by a person's resume (`Resumed`). PAUSE-EXPIRY: a `quiet_or_lift` pause was
+    /// displaced by a pause without a deadline or lifted at its deadline (`Ended`, with the cause
+    /// noted with that change, `SchedulingPauseTable::note_end`); one that ended any other way was
+    /// lost (fatal, as before: it cannot be resumed before `released`).
+    fn stages_lifted(
+        &self,
+        paused: PausedInstance<'_>,
+        stage: InstancePauseStage,
+        drained: SchedulingDrainSummary,
+    ) -> Result<StagesEnd, RequestFailure> {
+        if paused.mode == SchedulingPauseMode::Stand {
+            return Ok(StagesEnd::Resumed { stage, drained });
+        }
+        let ended = lock(&self.scheduling_pause, HostLocation::ReleasePausedInstance)?
+            .ended_without_request(paused.alias, paused.revision);
+        match ended {
+            Some(cause) => Ok(StagesEnd::Ended { drained, cause }),
+            None => Err(RequestFailure::poison_without_terminal(
+                RuntimeHostError::fatal(
+                    HostCode::SchedulingPauseStateLost,
+                    ContractLocation::PauseScheduling,
+                    RuntimeErrorCode::RuntimeHalted,
+                ),
+            )),
+        }
+    }
+
+    /// Moves the pause `paused` from stage `from` to `to`. A pause no longer held at its revision
+    /// moves nothing (`false`): a `stand` pause a person's resume lifted (#480 PG-2c), a
+    /// `quiet_or_lift` pause displaced or lifted at its deadline (PAUSE-EXPIRY), which the caller
+    /// tells apart from one that was lost (`stages_lifted`).
     fn advance_instance_pause(
         &self,
         paused: PausedInstance<'_>,
@@ -4726,9 +4971,7 @@ impl HostShared {
             HostLocation::FinishInstancePauseRelease
         };
         let mut table = lock(&self.scheduling_pause, location)?;
-        if paused.mode == SchedulingPauseMode::Stand
-            && !table.holds_instance_at(paused.alias, paused.revision)
-        {
+        if !table.holds_instance_at(paused.alias, paused.revision) {
             return Ok(false);
         }
         table.advance_instance(paused.alias, paused.revision, from, to)?;
@@ -4821,7 +5064,9 @@ impl HostShared {
                 let moment = match &end {
                     StagesEnd::Released(_) => Some(Outcome::new(HostCode::SchedulingPauseSettled)),
                     StagesEnd::KeptAtShutdown { .. } => stages_cause(&end),
-                    StagesEnd::Standing { .. } | StagesEnd::Resumed { .. } => None,
+                    StagesEnd::Standing { .. }
+                    | StagesEnd::Resumed { .. }
+                    | StagesEnd::Ended { .. } => None,
                 };
                 // #480 PG-2e (PG-2d's leftover, the review of #1834): written as the request writes
                 // its own, decided under the persist gate and only while the pause still holds at
@@ -4934,7 +5179,7 @@ impl HostShared {
     /// #480 PG-2c fix round 1: how long a `stand` pause waits before it tries a refused session
     /// close or a failed check again (`SCHEDULING_PAUSE_RETRY_INTERVAL`); test builds: the
     /// interval a test set (`scheduling_pause_retry_for_test`).
-    fn scheduling_pause_retry_interval(&self) -> Duration {
+    pub(super) fn scheduling_pause_retry_interval(&self) -> Duration {
         #[cfg(test)]
         if let Some(interval) = self.scheduling_pause_retry_for_test {
             return interval;
@@ -5127,10 +5372,11 @@ impl HostShared {
             {
                 return Err(RequestFailure::poison_without_terminal(error));
             }
-            if stand
-                && !self
-                    .instance_pause_held(paused.alias, paused.revision)
-                    .map_err(RequestFailure::poison_without_terminal)?
+            // A person's resume lifted a `stand` pause; PAUSE-EXPIRY: a pause without a deadline
+            // displaced a tool's hold, or its deadline lifted it (`stages_lifted` tells them apart).
+            if !self
+                .instance_pause_held(paused.alias, paused.revision)
+                .map_err(RequestFailure::poison_without_terminal)?
             {
                 return Ok(ReleaseEnd::Lifted);
             }
@@ -5256,6 +5502,8 @@ impl HostShared {
             StagesBound::Unbounded => Instant::now(),
         };
         // Fix round 2 (item 4): a `stand` pause's wait for the guard watches its pause too.
+        // PAUSE-EXPIRY: a tool's hold's wait stays bounded by its grace alone; once the guard is
+        // let go its check below and the loop's top find it displaced or lifted at its deadline.
         let watched = stand.then_some((paused.alias, paused.revision));
         let Some(admission) = self.admission_within(&instance_guard, until, watched)? else {
             // The loop's top check keeps or lifts the pause as its mode says.
@@ -5264,8 +5512,9 @@ impl HostShared {
             }
             // Fix round 2 (item 4): a person's resume lifted the pause (its revision) while the
             // request waited for the guard: the request answers `scheduling_pause_lifted_by_resume`,
-            // writes nothing into the pause's state and starts no continuation.
-            if stand && !self.instance_pause_held(paused.alias, paused.revision)? {
+            // writes nothing into the pause's state and starts no continuation. PAUSE-EXPIRY: a
+            // tool's hold displaced or lifted at its deadline meanwhile ends the same way.
+            if !self.instance_pause_held(paused.alias, paused.revision)? {
                 return Ok(HandBackCheck::End(ReleaseEnd::Lifted));
             }
             return match bound {
@@ -5322,15 +5571,18 @@ impl HostShared {
             if self.keeps_device_session(instance_id)? {
                 return Ok(HandBackCheck::End(ReleaseEnd::Released));
             }
+            // Tests (fix round 2, item 5): after the loop's top check, before the question.
+            #[cfg(test)]
             if stand {
-                // Tests (fix round 2, item 5): after the loop's top check, before the question.
-                #[cfg(test)]
                 self.before_hand_back_close_question_for_test()?;
-                match self.begin_hand_back_close(paused)? {
-                    CloseStep::Begun => {}
-                    CloseStep::Lifted => return Ok(HandBackCheck::End(ReleaseEnd::Lifted)),
-                    CloseStep::ResumeLifting => return Ok(HandBackCheck::Wait),
-                }
+            }
+            // PAUSE-EXPIRY: a tool's hold asks the question too, since the lift at its deadline of
+            // a pause not yet `released` decides with its close under the pause table's lock, as a
+            // person's resume of a `stand` pause does (`SchedulingPauseTable::begin_resume_lift`).
+            match self.begin_hand_back_close(paused)? {
+                CloseStep::Begun => {}
+                CloseStep::Lifted => return Ok(HandBackCheck::End(ReleaseEnd::Lifted)),
+                CloseStep::ResumeLifting => return Ok(HandBackCheck::Wait),
             }
             // #480 PG-2b fix round 1: this close is the pause's hand-back, and says so
             // (`hand_back`), so its close lease passes what this pause holds back.
@@ -5394,7 +5646,8 @@ impl HostShared {
             self.pause_release_meets_lease_for_test()?;
         }
         if obstacles.run_in_flight {
-            let watched = stand.then_some((paused.alias, paused.revision));
+            // PAUSE-EXPIRY: watched in both modes, as at the loop's top.
+            let watched = Some((paused.alias, paused.revision));
             // #480 PG-2e: this check noted what it read, the run among it; the drain notes nothing.
             // HOLD-WAIT: only a person's pause asks its runs to stop (`stop_runs_at`).
             let again = match self.drain_contained_runs_for_pause(
@@ -6001,7 +6254,10 @@ impl HostShared {
     /// Workflow #479 F-2 fix round 2, the coordinator's follow-up: whether `instance_id` is a
     /// registered instance whose device system has no backend in this build (an iOS handset,
     /// bound or not), which is inert.
-    fn without_device_backend(&self, instance_id: InstanceId) -> Result<bool, RequestFailure> {
+    pub(super) fn without_device_backend(
+        &self,
+        instance_id: InstanceId,
+    ) -> Result<bool, RequestFailure> {
         Ok(lock(
             &self.registered_instances,
             HostLocation::ReadInstanceRegistry,

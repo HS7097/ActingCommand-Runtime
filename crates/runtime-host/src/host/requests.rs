@@ -568,6 +568,7 @@ impl HostShared {
                 pause_reason,
                 drain_timeout_ms,
                 pause_mode,
+                expires_at_unix_ms,
             } => {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
@@ -578,6 +579,7 @@ impl HostShared {
                     pause_reason,
                     *drain_timeout_ms,
                     *pause_mode,
+                    *expires_at_unix_ms,
                 )
             }
             RuntimeOperation::ResumeScheduling {

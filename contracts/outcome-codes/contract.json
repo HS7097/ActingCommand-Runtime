@@ -5589,6 +5589,66 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_scheduling_pause_expiry": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the request was taken (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused or recorded.",
+      "common_causes": "A caller that computed the deadline from a clock of its own that runs apart from the Runtime's, a duration of under a minute or over a day, or a request sent again long after its deadline was computed.",
+      "handling": "Compute the deadline again from the Runtime's clock (a status read's time) within one minute to one day ahead, and send the pause again."
+    },
+    "invalid_scheduling_pause_expiry_scope": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent its deadline with the global scope.",
+      "handling": "Pause each instance with its own deadline, or pause globally without one."
+    },
+    "invalid_scheduling_pause_expiry_mode": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold (quiet_or_lift) may end by itself, and a person's pause stands until a person lifts it (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent a deadline with the absent or stand mode.",
+      "handling": "Send the deadline with pause_mode quiet_or_lift, or send a person's pause without a deadline."
+    },
     "unsupported_request_schema": {
       "category": "error",
       "ladder_class": "none",

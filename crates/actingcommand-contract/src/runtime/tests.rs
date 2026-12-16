@@ -3301,6 +3301,7 @@ fn pg2c_status_pause_members_round_trip_and_are_strict() {
         stage,
         pause_mode: (!in_the_way.is_empty()).then_some(SchedulingPauseMode::Stand),
         in_the_way,
+        expires_at_unix_ms: None,
     };
     let instance = |alias: &str, held: InstancePauseState| {
         RuntimeInstanceStatus::new(
