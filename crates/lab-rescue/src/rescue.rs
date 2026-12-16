@@ -279,6 +279,7 @@ pub(crate) fn answer_with(
             "up" => up(context, handed, params),
             "down" => down(context, handed, params),
             "op status" => op_status(context, handed, params),
+            "op resume" => op_resume(context, handed, params),
             _ => installer(context, handed, params),
         });
     }
@@ -426,6 +427,32 @@ fn op_status(context: &Context<'_>, handed: &'static Handed, params: &Map<String
             STATE_ROOT_MEMBER.to_owned(),
             state_root_installation(context),
         );
+    }
+    line(context, answer)
+}
+
+/// `op resume`: the installer's `install resume` with the module's face. Workflow #515
+/// START-ROLLBACK fix round 2: of a `config_replace` operation whose return to the file it replaced
+/// stops again (`install_operation_interrupted`, the operation still unfinished), the answer says
+/// where the return stands as the command's own answer did ([`deploy::config_rollback_stopped`]):
+/// `operation_id`, `rollback` with `stopped_at`, the hold kept and `next` naming `op resume`. Any
+/// other answer is the installer's, as before.
+fn op_resume(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
+    let words = installer_line(handed, params, &context.root_word());
+    let mut answer = context.install(&words);
+    if answer
+        .outcome
+        .is(ActingctlCode::InstallOperationInterrupted)
+        && let Some(operation_id) = text(rescue_reads::handing(handed, params), "op")
+        && let Ok(paths) = context.paths(InstallLocation::Resume)
+        && let Some(members) = deploy::config_rollback_stopped(
+            context.host,
+            &paths,
+            &context.location.state_root,
+            operation_id,
+        )
+    {
+        answer.members.extend(members);
     }
     line(context, answer)
 }
@@ -1824,7 +1851,24 @@ fn commit(
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
     let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
-    let mut swapped = crate::install::update::run(operation, loaded)?;
+    let mut swapped = match crate::install::update::run(operation, loaded) {
+        Ok(swapped) => swapped,
+        // Workflow #515 START-ROLLBACK: the new file did not start and the return to the file it
+        // replaced stopped before its end (a swap not put back, a Runtime found running; fix round
+        // 2: its close refused): the operation stays unfinished, nothing is started, and the answer
+        // says where the return stopped, the hold kept and `next` naming `op resume` of it alone.
+        Err(failure) => {
+            let Some(members) = deploy::config_rollback_stopped(
+                context.host,
+                paths,
+                &loaded.state_root,
+                &operation_id,
+            ) else {
+                return Err(failure);
+            };
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
     if stops(&swapped) {
         // INST-5: a stop after the swap may leave a Runtime running the added instance (Workflow
         // #453 S3: only on the path with a Runtime; the swap alone starts none).

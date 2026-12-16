@@ -293,6 +293,11 @@ mod gate_install_busy;
 // root's Runtime declares `runtime-client` 27, so that a stop passes a store over one frame.
 #[cfg(test)]
 mod gate_fact_prefix;
+// Test-only: Workflow #515 START-ROLLBACK, a `config_replace` with a hold whose new file does not
+// start returns to the file it replaced by itself, and `release-hold` after an undo hands back the
+// hold's global pause and each instance pause.
+#[cfg(test)]
+mod gate_515_start_rollback;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.
