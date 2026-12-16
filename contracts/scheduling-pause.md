@@ -1183,7 +1183,7 @@ that has a deadline on an application it would hold depends on its operation:
 | a placement (only the applications bound to the bundle's game count) | refused |
 | `instance remove` (only the application removed counts) | refused |
 | a recording's start (`record start`) | refused |
-| an agent's takeover (`takeover`, #517 TAKEOVER, since 0.12.170; [lab-two-entries.md](lab-two-entries.md) §9.3, "Taking an application over") | refused, but a pause with the takeover's own reason `lab-takeover`, which it keeps as it is (no renewal) |
+| an agent's takeover (`takeover`, #517 TAKEOVER, since 0.12.170; [lab-two-entries.md](lab-two-entries.md) §9.3, "Taking an application over") | refused, another takeover's pause and the same agent's own earlier one among them (fix round 1: every takeover has its own reason, `lab-takeover-` and its deadline; no takeover renews another) |
 
 A borrowed pause is safe because the Runtime stops anyway: a deadline not yet come is restored with
 its pause at the next start and still ends it, one come is not restored. A refused operation ends

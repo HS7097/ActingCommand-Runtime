@@ -197,9 +197,10 @@ pub static READ_HERE: [Reads; 38] = [
     reads("goals clear", &["instance", "name", "expected_version"]),
     // POOL-VIEW: one application's pools read now.
     reads("pools", &["instance"]),
-    // #517 TAKEOVER: an application taken over until a deadline, and handed back.
+    // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover
+    // id (fix round 1).
     reads("takeover", &["instance", "minutes"]),
-    reads("handback", &["instance"]),
+    reads("handback", &["instance", "takeover"]),
     // Workflow #467 RPT-1: the problem report of the errors view.
     reads(
         "report export",

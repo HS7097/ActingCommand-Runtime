@@ -25,7 +25,8 @@
 //! reads the shown pause whole ([`instance_pause_shown`]) and borrows it only when it has no
 //! deadline; one with a deadline ends the start ([`held_until_deadline`]), nothing held. #517
 //! TAKEOVER: an agent's takeover (`crate::takeover`) takes and releases its holds through the same
-//! two functions, its pause with a deadline ([`pause_tool_hold`]).
+//! two functions, its pause with a deadline ([`pause_tool_hold`]); fix round 1: released only
+//! where both its reason and its deadline are its own ([`release_hold_where`]).
 
 use crate::codes::ActingctlCode;
 use actingcommand_contract::codes::SharedCode;
@@ -318,12 +319,28 @@ pub fn release_recording_hold(
     alias: &str,
     hold: &SchedulingPauseReason,
 ) -> Result<RecordingHoldReleased, RuntimeClientError> {
+    release_hold_where(client, alias, |pause| pause.pause_reason == *hold)
+}
+
+/// #517 TAKEOVER fix round 1: [`release_recording_hold`] of a hold that `own` tells from every
+/// other pause (a takeover's: its own reason and its own deadline): one status read; only the
+/// instance's pause that `own` takes for the caller's is resumed, by the pause it shows now; any
+/// other pause, or none, is left as it is, its reason answered. A status or resume the Runtime
+/// refuses, or does not answer, is the error: the hold stays.
+pub fn release_hold_where(
+    client: &RuntimeClient,
+    alias: &str,
+    own: impl Fn(&InstancePauseState) -> bool,
+) -> Result<RecordingHoldReleased, RuntimeClientError> {
     let status = client.status()?;
     let shown = instance_pause(&status, alias);
-    let Some(pause) = shown.filter(|pause| pause.pause_reason == *hold) else {
-        return Ok(RecordingHoldReleased::Gone(
-            shown.map(|pause| pause.pause_reason.clone()),
-        ));
+    let pause = match shown {
+        Some(pause) if own(pause) => pause,
+        _ => {
+            return Ok(RecordingHoldReleased::Gone(
+                shown.map(|pause| pause.pause_reason.clone()),
+            ));
+        }
     };
     let expected = SchedulingPauseExpectation {
         owner_epoch: status.owner_epoch(),

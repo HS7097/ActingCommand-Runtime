@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The core operations of the CLI module (Workflow #434 LAB-2), and the four debugging operations
-//! whose source is no actinglab command (`run start`, `run stop`, `reset`, `drill`). Every core
-//! row is served by `crates/lab-ops` (`served::SERVED`):
+//! The core operations of the CLI module (Workflow #434 LAB-2), and the debugging operations whose
+//! source is no actinglab command (`run start`, `run stop`, `reset`, `drill` and, since #517
+//! TAKEOVER, `takeover`, `handback`). Every core row is served by `crates/lab-ops`
+//! (`served::SERVED`):
 //! - the commands LAB-1 moved there with their own parsing (`dispatch`) are given actingctl's
 //!   words for the operation's parameters and answer the line actingctl prints for them, on the
 //!   Lab channel (`lab_ops::front`);
@@ -131,10 +132,13 @@ pub struct Caller<'a> {
 }
 
 /// The operations of this module: the core rows (but those actinglab's own command serves) and
-/// `run start`, `run stop`, `reset`, `drill`.
+/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`.
 pub fn serves(operation: &Operation) -> bool {
     let name = operation.name.as_str();
-    if matches!(name, "run start" | "run stop" | "reset" | "drill") {
+    if matches!(
+        name,
+        "run start" | "run stop" | "reset" | "drill" | "takeover" | "handback"
+    ) {
         return true;
     }
     // `app launch|restart|stop` are actinglab's own `session app` (the engine), and (Workflow #434
@@ -216,8 +220,9 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
             Ok(exit) | Err(exit) => exit,
         };
     }
-    // #517 TAKEOVER: `takeover` refuses its minutes before it connects; both rows read the
-    // members of the device as the Runtime of the install root allows its facts to be read.
+    // #517 TAKEOVER: `takeover` refuses its minutes, and `handback` its takeover id, before it
+    // connects; both rows read the members of the device as the Runtime of the install root allows
+    // its facts to be read.
     if name == takeover::TAKEOVER || name == takeover::HANDBACK {
         return match takeover_line(name, params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
@@ -339,11 +344,12 @@ fn report_line(
 }
 
 /// #517 TAKEOVER (`contracts/lab-two-entries.md` §9.3, "Taking an application over"):
-/// `takeover <inst> [--minutes <n>]` and `handback <inst>` (`name`). `minutes` (takeover only) is
-/// refused out of [`takeover::MIN_MINUTES`] to [`takeover::MAX_MINUTES`], or no whole number,
-/// before the Runtime is reached; then the row's steps on one connection (`takeover::take`,
-/// `takeover::hand_back`). Its answer beside `lab_operation_completed`; a refusal with what the
-/// call did beside its outcome.
+/// `takeover <inst> [--minutes <n>]` and `handback <inst> --takeover <id>` (`name`). `minutes`
+/// (takeover only) is refused out of [`takeover::MIN_MINUTES`] to [`takeover::MAX_MINUTES`], or no
+/// whole number, and (fix round 1) the takeover id (handback only) when it is absent (`required`)
+/// or no takeover id (`not_recognised`, [`takeover::TakeoverId::parse`]), before the Runtime is
+/// reached; then the row's steps on one connection (`takeover::take`, `takeover::hand_back`). Its
+/// answer beside `lab_operation_completed`; a refusal with what the call did beside its outcome.
 fn takeover_line(
     name: &str,
     params: Params<'_>,
@@ -351,22 +357,32 @@ fn takeover_line(
     state_root: &Path,
     connection: Connection<'_>,
 ) -> Result<Exit, Exit> {
-    let minutes = if name == takeover::TAKEOVER {
-        Some(within(
+    // The row's own parameter, read before the Runtime is reached.
+    enum Given {
+        Take { minutes: u64 },
+        HandBack { id: takeover::TakeoverId },
+    }
+    let given = if name == takeover::HANDBACK {
+        let id = text(params, "takeover")
+            .ok_or_else(|| usage("--takeover", ArgumentProblem::Required))?;
+        let id = takeover::TakeoverId::parse(id)
+            .ok_or_else(|| usage("--takeover", ArgumentProblem::NotRecognised))?;
+        Given::HandBack { id }
+    } else {
+        let minutes = within(
             params,
             "minutes",
             (takeover::MIN_MINUTES, takeover::MAX_MINUTES),
             takeover::DEFAULT_MINUTES,
-        )?)
-    } else {
-        None
+        )?;
+        Given::Take { minutes }
     };
     let selector = required_text(params, "instance")?;
     let client = connect(state_root, connection)?;
     let root = place.root.as_deref();
-    let answered = match minutes {
-        Some(minutes) => takeover::take(&client, selector, minutes, root),
-        None => takeover::hand_back(&client, selector, root),
+    let answered = match &given {
+        Given::Take { minutes } => takeover::take(&client, selector, *minutes, root),
+        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root),
     };
     Ok(match answered {
         Ok(answer) => {

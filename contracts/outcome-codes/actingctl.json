@@ -124,7 +124,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record.",
+      "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. The Lab's takeover and handback (#517 TAKEOVER, since 0.12.170): the snapshot of config.parameters.instance they read to learn the members of the application's device holds no such record; nothing was sent.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

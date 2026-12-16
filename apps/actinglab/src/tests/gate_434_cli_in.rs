@@ -94,7 +94,8 @@ fn word_of(param: &Param) -> String {
 }
 
 /// The row's words and its required positionals in their order, the instance `instance` in its
-/// place (left out when `None`).
+/// place (left out when `None`). #517 TAKEOVER fix round 1, adapted: then each required option with
+/// a word (`handback`'s `--takeover`, the first such row that takes a positional instance).
 fn positional_words(operation: &Operation, instance: Option<&str>) -> Vec<String> {
     let mut line = operation
         .name
@@ -111,6 +112,14 @@ fn positional_words(operation: &Operation, instance: Option<&str>) -> Vec<String
         } else if param.required {
             line.push(word_of(param));
         }
+    }
+    for param in operation
+        .params
+        .iter()
+        .filter(|param| param.form == ParamForm::Option && param.required)
+    {
+        line.push(format!("--{}", param.name.replace('_', "-")));
+        line.push(word_of(param));
     }
     line
 }
