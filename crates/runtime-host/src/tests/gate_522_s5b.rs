@@ -311,20 +311,22 @@ fn stated(rotation: CaptureRotation) -> Option<CaptureRotationObservation> {
 }
 
 /// `DisplayRuleView` asked once for each of `asks` (a frame's size, a rotation or none) on a Lab
-/// host whose instance declares [`s5::MODEL`] with `forms` under [`s5::anchors_on_the_safe_area`],
-/// for the game `neutral` and the package's base 1280x720, as the client forms ask it.
+/// host whose instance (an emulator, or a bound handset when `handset`) declares [`s5::MODEL`] with
+/// `forms` under [`s5::anchors_on_the_safe_area`], for the game `neutral` and the package's base
+/// 1280x720, as the client forms ask it.
 fn ask(
+    handset: bool,
     forms: &[Form],
     asks: &[((u32, u32), Option<CaptureRotationObservation>)],
 ) -> Vec<DisplayRuleView> {
     let temp = TempDir::new().expect("tempdir");
     declare_forms(&temp, forms);
-    let (host, _) = s5::lab_host(
-        &temp,
-        c1::BASE,
-        (Some(s5::anchors_on_the_safe_area()), Some(s5::MODEL)),
-        None,
-    );
+    let declared = (Some(s5::anchors_on_the_safe_area()), Some(s5::MODEL));
+    let (host, _) = if handset {
+        s5::handset_lab_host(&temp, declared, None)
+    } else {
+        s5::lab_host(&temp, c1::BASE, declared, None)
+    };
     let client = lab::lab_client(&temp);
     let views = asks
         .iter()
@@ -370,10 +372,16 @@ fn answers_refusal(view: &DisplayRuleView, problem: &str, (width, height): (u32,
 ///   `rotation_unknown`.
 /// - The file has two forms of 1280x720, at `r90` and at `r270` (the sides swapped): asked without
 ///   a rotation, `rotation_unknown` as before; stating `r270`, `translate`.
+/// - The coordinator's ruling: only an emulator instance takes the one form. On a bound handset
+///   whose file has one form of 1560x720, at `r90` (60 left, 20 right; the anchor area (60, 0, 1480,
+///   720), a translation), asked without a rotation or with `not_provided_by_source` the answer is
+///   `rotation_unknown` as before, since the handset turned the other way shows the same size with
+///   the sides swapped; stating `r90`, `translate`.
 #[test]
 fn s5b_the_client_forms_question_takes_the_one_form_of_the_size_and_not_one_of_two() {
     let unknown = Some(CaptureRotationObservation::NotProvidedBySource);
     let views = ask(
+        false,
         &[(c1::BASE, "r90", SIDES)],
         &[
             (c1::BASE, None),
@@ -411,6 +419,7 @@ fn s5b_the_client_forms_question_takes_the_one_form_of_the_size_and_not_one_of_t
     );
 
     let views = ask(
+        false,
         &[(c1::BASE, "r90", SIDES), (c1::BASE, "r270", SWAPPED)],
         &[(c1::BASE, None), (c1::BASE, stated(CaptureRotation::R270))],
     );
@@ -426,5 +435,32 @@ fn s5b_the_client_forms_question_takes_the_one_form_of_the_size_and_not_one_of_t
         at_r270.map_kind,
         Some(DisplayMapKind::Translate),
         "{at_r270:?}"
+    );
+
+    let views = ask(
+        true,
+        &[(s5::SIZE, "r90", SIDES)],
+        &[
+            (s5::SIZE, None),
+            (s5::SIZE, unknown),
+            (s5::SIZE, stated(CaptureRotation::R90)),
+        ],
+    );
+    let [absent, not_provided, at_r90] = views.as_slice() else {
+        panic!("three answers: {views:?}");
+    };
+    assert_eq!(absent.rule_source, DisplayRuleSource::Instance);
+    assert!(
+        answers_refusal(absent, "rotation_unknown", s5::SIZE),
+        "a handset takes no one form: {absent:?}"
+    );
+    assert_eq!(
+        not_provided, absent,
+        "an unknown rotation is answered as none"
+    );
+    assert_eq!(
+        at_r90.map_kind,
+        Some(DisplayMapKind::Translate),
+        "{at_r90:?}"
     );
 }

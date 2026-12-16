@@ -26,7 +26,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
-| #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and the client forms' question alike; a source that records its rotation as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -270,7 +270,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   packages of more than one coordinate space (section 11, "The rule in effect"); and (item 19)
   `rotation_unknown`, which no map gives either: a `DisplayRuleView` that states no known rotation
   of the display for an instance that declares a device model under a rule on the safe area (from
-  Workflow #522 S5b, 0.12.170: whose declaration has not exactly one form of the frame's size); it
+  Workflow #522 S5b, 0.12.170: a handset, or an emulator instance whose declaration has not
+  exactly one form of the frame's size); it
   does not say a run would be refused.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
@@ -641,9 +642,12 @@ one form whose `display` is the frame's logical display, whatever that form's `r
 takes its insets; when it has two or more (of other rotations, where a cutout lies on other sides)
 the Runtime never chooses between them, and with none the frame is refused as before (9.4). A
 source that records its rotation is matched by the display and the rotation as before, even where
-the file has one form of that display. One function decides this for a run's frame, a Lab request's
-frame and the question the client forms ask (section 11, "The rule in effect"), so they never
-disagree.
+the file has one form of that display. Every handset's source records its rotation (or gives no
+frame), so only an emulator's frames are matched by the display alone. One function decides this
+for a run's frame, a Lab request's frame and the question the client forms ask on an emulator
+instance (section 11, "The rule in effect"), so they never disagree; asked without a rotation on a
+handset (the coordinator's ruling), whose display turned the other way shows the same size with
+its insets on other sides, the question is answered `rotation_unknown` as before.
 
 Workflow #479 IOS-RUN (0.12.116): an iOS handset is a handset here. Its frames record their
 geometry (source `acib_screenshot`), the display the picture itself and the rotation its shape says
@@ -1185,11 +1189,13 @@ translation", below).
   Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
   9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
   `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
-  does not say a run would be refused. Workflow #522 S5b (0.12.170): unstated, the Runtime takes
-  what a frame from a source that records no rotation takes (section 9.3), the model's one form
-  whose `display` is the frame's size when its file has exactly one, and answers as the gate judges
-  the frame under its insets; with two or more forms of that size, with none, or where the
-  declaration refuses the model, the answer is `rotation_unknown` as before. `observe --capture`, refused `safe_area_unavailable` there
+  does not say a run would be refused. Workflow #522 S5b (0.12.170): unstated, on an emulator
+  instance (one bound to no handset) the Runtime takes what a frame from a source that records no
+  rotation takes (section 9.3), the model's one form whose `display` is the frame's size when its
+  file has exactly one, and answers as the gate judges the frame under its insets; with two or
+  more forms of that size, with none, where the declaration refuses the model, and on a handset
+  (the coordinator's ruling: its display turns both ways), the answer is `rotation_unknown` as
+  before. `observe --capture`, refused `safe_area_unavailable` there
   until Workflow #522 S5, takes from 0.12.170 the insets of the frame the Runtime captures for it,
   as a run's frame does ("The one implementation", above). Workflow #392 (0.12.139; the
   coordinator's rulings of 12-05, items 5 and 6, and of 12-06): the three client forms (`do
@@ -1202,9 +1208,10 @@ translation", below).
   (`translation_unsupported`) at `display_map_build` with both sizes; a refusal is refused with the
   answer's outcome itself, its code and values unchanged (so an instance that declares a device
   model under a rule on the safe area is refused `rotation_unknown`; from Workflow #522 S5b, 0.12.170,
-  only where its declaration has not exactly one form of the frame's size, and a model with one
-  such form is judged under that form's insets, as the Runtime's own requests take them on a source
-  that records no rotation); nothing is decided or sent on
+  on a handset, or on an emulator instance whose declaration has not exactly one form of the
+  frame's size, and an emulator instance whose model has one such form is judged under that form's
+  insets, as the Runtime's own requests take them on a source that records no rotation); nothing is
+  decided or sent on
   a refused set. A game root's own layout thus decides for them as for the forms the Runtime
   evaluates. The manifest is the Runtime manifest of the installation actinglab runs from
   (`runtime\BUILD-MANIFEST.json` of its root, of the selected slot's program root when the root has

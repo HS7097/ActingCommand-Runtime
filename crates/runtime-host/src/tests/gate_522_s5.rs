@@ -109,7 +109,7 @@ pub(super) fn lab_host(
 }
 
 /// [`lab_host`] on [`SIZE`] whose one instance is a bound handset.
-fn handset_lab_host(
+pub(super) fn handset_lab_host(
     temp: &TempDir,
     (rule, model): (Option<Value>, Option<&str>),
     icon: Option<(usize, usize)>,

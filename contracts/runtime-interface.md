@@ -1348,11 +1348,13 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
     `safe_area_model_repeated`, `safe_area_model_undeclared` or `safe_area_form_undeclared` with its
     path, other path or setting, as a run's frame is refused).
   - absent, or `{"state": "not_provided_by_source"}`: the rotation is unknown, which is no refusal
-    of the request. Workflow #522 S5b (0.12.170): where the model's declaration file has exactly
-    one form whose display is the frame's size, the Runtime takes that form's insets, as a run's
-    frame from a source that records no rotation takes them, and answers as the gate judges the
-    frame under them. Otherwise (two or more forms of that size, of other rotations, which it never
-    chooses between; none; or a declaration that refuses the model) the answer is `unresolved`
+    of the request. Workflow #522 S5b (0.12.170): on an emulator instance (one bound to no
+    handset), where the model's declaration file has exactly one form whose display is the frame's
+    size, the Runtime takes that form's insets, as a run's frame from a source that records no
+    rotation takes them, and answers as the gate judges the frame under them. Otherwise (two or
+    more forms of that size, of other rotations, which it never chooses between; none; a
+    declaration that refuses the model; or a handset, whose display turns both ways, the
+    coordinator's ruling) the answer is `unresolved`
     `display_map_unresolved` with `display_problem` `rotation_unknown` at `display_map_build` with
     the frame's size, as before. **`rotation_unknown` does not say a run would be refused**: a
     run's frame that records its rotation takes the insets of that rotation; it says only that the
