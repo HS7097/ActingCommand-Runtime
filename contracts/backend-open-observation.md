@@ -336,9 +336,10 @@ backend) forward it.
 A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
 `capture_timed`, the primed frame is returned exactly as before, and its frames
-carry no stream stamp. Nothing changes for emulators.
+carry no stream stamp. Nothing changes for an instance on a snapshot backend.
 
-A stream backend (`scrcpy`, real devices only, explicit selection only) keeps the
+A stream backend (`scrcpy`, explicit selection only; on a handset, and on an
+emulator since 0.12.170, #402 SCRCPY-EMU) keeps the
 latest decoded frame with a `FrameStreamStamp { sequence, device_pts_us,
 received_at }` (sequence 1, 2, … per open). It delivers a frame only when the
 frame is newer than `after_sequence` and, for `after`, arrived after it and was
