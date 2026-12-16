@@ -169,7 +169,7 @@ use actingcommand_contract::{
     StandardPackRegistry, StandardPackRoot, StandardPackRootIssue, StandardPackSchedule,
     canonical_json_bytes, package_id_names_one_path_segment, parse_standard_pack_interrupts,
     parse_standard_pack_navigation, parse_standard_pack_pages, parse_standard_pack_schedule,
-    reserved_package_id, standard_pack_maintenance_packages,
+    reserved_package_id, scheduling_outcome_normal_end, standard_pack_maintenance_packages,
 };
 use actingcommand_execution_kernel::{PreparedContainedTask, TaskPackageDescriptor};
 use actingcommand_pack_containment::Containment;
@@ -2650,7 +2650,9 @@ impl Package {
 /// with a `remedy` (the business result was not the expected one) and, Workflow #482 K1-S2, an
 /// uncertain one's (`"uncertain": true`: a select step passed over names out of its dictionary and
 /// found none it wants, so whether a wanted one was there is not known), each once, in declaration
-/// order. A `feedback_stop` derived from them never stops a rule on an uncertain end.
+/// order. A `feedback_stop` derived from them never stops a rule on an uncertain end. STOP-LINT:
+/// the three marks are read by the contract crate's one reading of a normal end
+/// (`scheduling_outcome_normal_end`), which the Runtime's metadata reader shares.
 fn normal_end_keys(mappings: &[&Value]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
@@ -2659,9 +2661,7 @@ fn normal_end_keys(mappings: &[&Value]) -> Vec<String> {
         let remedy = mapping.get("remedy").is_some();
         let uncertain = mapping.get("uncertain").and_then(Value::as_bool) == Some(true);
         if let Some(key) = mapping.get("outcome_key").and_then(Value::as_str)
-            && !busy
-            && !remedy
-            && !uncertain
+            && scheduling_outcome_normal_end(busy, remedy, uncertain)
             && seen.insert(key)
         {
             keys.push(key.to_owned());

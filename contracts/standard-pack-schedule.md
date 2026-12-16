@@ -434,6 +434,41 @@ package presses the maximum and that does not opt in can never run under the sch
   bounds what it may spend (`spend_bounded` true or `run_cap` carried); the files do not settle
   that, so nothing warns of it.
 
+### A rule that runs again after nothing was done
+
+STOP-LINT (since 0.12.168). A rule whose package can end a run on an end where nothing was done,
+and that neither stops on that end nor waits for anything of its own, stays due after such a run:
+its `feedback_stop` is false, its trigger is still true, and only its `cooldown_ms` stands between
+two dispatches. The Runtime's scheduling does not change; the files tell it before the rule runs.
+
+- **An end on which a run did nothing**: a mapping of the package's entry task that is a normal end
+  (not `busy`, no `remedy`, not `uncertain`: the ends `standard-pack adopt` derives a stop from,
+  one reading of the contract crate, `scheduling_outcome_normal_end`) and, of a page-graph package,
+  of the effect `no_designated_effect`; of a `linear_steps` package, which declares no designated
+  effect, one none of whose `terminal_pages` is the task's `target_page` (an ending page or the
+  page of a select step's `on_empty`). The Runtime's metadata reader reads them
+  (`no_effect_end_keys`).
+- **A rule bounded by something of its own** is not judged: its `trigger` reaches, from its root
+  through `all` alone, a `clock`, a `dependency_completed` with `since_own_run: true`, a
+  `fact_time_reached`, a `fact` or `record_deadline` on a `resource.` or `inventory.` key (a probe
+  included) or a `resource_projection` (an `any` when each of its members does; nothing under
+  `not`); or it declares `reserves`; or its `loop_budget` writes `daily_limit` or
+  `window_iteration_limit`; or its `feedback_stop` reads such a key or a pool, or stops, at its
+  root or through `any`, on its own `dependency_completed` that takes `succeeded`.
+- **The comparison** is one function of the policy crate (`standard_pack_ends_not_stopped`): every
+  rule of the file, **held or not**, in file order; each end above of its package that its
+  `trigger` or `feedback_stop` does not name of its own outcome (through `all`, `any` and `not`
+  alike) is one finding. A package whose declaration cannot be read is not judged here.
+- **`actinglab standard-pack check`** lists one `standard_pack_rule_end_not_stopped` per rule and
+  end among its warnings, after the maximum press's, with `game`, `path` the file, `json_pointer`
+  the rule's `feedback_stop` (`/rules/<i>/feedback_stop`), `task_id` the rule, `package_id` its
+  package and `outcome_key` the end; **`package bundle --schedule`** lists the same after its
+  comparisons of the stops; **the Runtime's scheduler workbench** records it once per rule and end
+  while it stays so, beside the maximum press's records. Each is a warning: the root is checked,
+  the bundle written and the generation activated as without it. A rule meant to try again after a
+  while after such an end is told alike: it waits on what changes (a clock, an edge, a reading) or
+  a run-count bound.
+
 ### A run's consumption read from a fact
 
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54; the coordinator's work order of 11-11 and the

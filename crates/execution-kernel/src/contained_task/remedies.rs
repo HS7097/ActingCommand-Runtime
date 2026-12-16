@@ -23,7 +23,7 @@
 use super::*;
 use actingcommand_contract::{
     DeclaredCapabilities, PackageVariable, ProvidedCapability, ProvidesProblem, RemedyDeclaration,
-    parse_package_variables, validate_provides,
+    SchedulingEffectCondition, parse_package_variables, validate_provides,
 };
 // Workflow #411 B15 R5: a run's read-only parameters.
 use actingcommand_contract::{FactContent, FactRecord, FactScope, FactValue, InstanceFactSnapshot};
@@ -199,6 +199,12 @@ pub struct RemedyDeclarations {
     /// keys among them of a mapping that declares `"uncertain": true`, in mapping order; empty
     /// without one. `standard-pack check` refuses a rule whose `feedback_stop` names one.
     pub uncertain_outcome_keys: Vec<String>,
+    /// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing
+    /// was done"): the keys among them of a normal end on which a run did nothing, in mapping
+    /// order (of a `linear_steps` package by its pages); empty without the member. `standard-pack
+    /// check`, `package bundle --schedule` and the scheduler workbench warn of a rule bounded by
+    /// nothing of its own that does not stop on one.
+    pub no_effect_end_keys: Vec<String>,
     /// Workflow #506 S4 (register §1.572): the id of the first operation of its entry task whose
     /// press step presses the dialog's maximum (`"presses": {"maximum": true}`); `None` without
     /// one. `standard-pack check` and the scheduler workbench warn of a rule of such a package
@@ -293,6 +299,48 @@ fn press_fact_keys(
     Ok((keys, maximum))
 }
 
+/// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+/// done"): the keys of `declaration`'s mappings, of the entry task document `task` of a package of
+/// `control`, of a normal end (`SchedulingOutcomeMapping::normal_end`, the one reading
+/// `standard-pack adopt` derives a stop from) on which a run did nothing, in mapping order:
+/// - of a page-graph package, each mapping of the effect `no_designated_effect`;
+/// - of a `linear_steps` package, which declares no designated effect and so maps every end
+///   `no_designated_effect`, by its pages instead: each mapping none of whose terminal pages is
+///   the task's one `target_page` (an ending page, or the page of a select step's `on_empty`),
+///   pages compared by their canonical anchors as admission compares them; none of a linear task
+///   whose `target_page` is not one page, which admission refuses.
+fn no_effect_end_keys(
+    control: &TaskControl,
+    task: &serde_json::Value,
+    declaration: &SchedulingOutcomeDeclaration,
+) -> Vec<String> {
+    let game = control.game.as_str();
+    let linear = control.execution_mode == super::linear::LINEAR_STEPS;
+    let target = match task.get("target_page") {
+        Some(serde_json::Value::String(page)) => Some(page.as_str()),
+        Some(serde_json::Value::Array(pages)) => match pages.as_slice() {
+            [serde_json::Value::String(page)] => Some(page.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+    .map(|page| crate::canonical_page_anchor(game, page));
+    declaration
+        .mappings()
+        .iter()
+        .filter(|mapping| mapping.normal_end())
+        .filter(|mapping| match (linear, &target) {
+            (false, _) => mapping.effect() == SchedulingEffectCondition::NoDesignatedEffect,
+            (true, None) => false,
+            (true, Some(target)) => !mapping
+                .terminal_pages()
+                .iter()
+                .any(|page| crate::canonical_page_anchor(game, page) == *target),
+        })
+        .map(|mapping| mapping.outcome_key().to_owned())
+        .collect()
+}
+
 impl PreparedContainedTask {
     /// The [`RemedyDeclarations`] of the package `locator` names, admitted by its path through
     /// the metadata-only containment as [`Self::read_reading_marks`] admits it, but without
@@ -350,6 +398,11 @@ impl PreparedContainedTask {
             .filter(|mapping| mapping.uncertain())
             .map(|mapping| mapping.outcome_key().to_owned())
             .collect();
+        // STOP-LINT: and those of a normal end on which a run did nothing.
+        let no_effect_end_keys = scheduling
+            .iter()
+            .flat_map(|declaration| no_effect_end_keys(&control, bundle.operation(), declaration))
+            .collect();
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -367,6 +420,7 @@ impl PreparedContainedTask {
             cap_fact_keys,
             outcome_keys,
             uncertain_outcome_keys,
+            no_effect_end_keys,
             maximum_press,
             prerequisite_package_id: control.prerequisite_package_id,
         })

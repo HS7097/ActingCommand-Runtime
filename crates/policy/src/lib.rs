@@ -292,6 +292,10 @@ mod tests {
     // beside the comparison with its declared keys.
     mod gate_482_k1c;
 
+    // STOP-LINT (0.12.168): the comparison of a rule bounded by nothing of its own with the ends
+    // of its package on which a run did nothing.
+    mod gate_end_not_stopped;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

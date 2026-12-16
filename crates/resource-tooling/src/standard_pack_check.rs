@@ -63,7 +63,9 @@
 //! rule, held or not, that the rule's package does not declare refuses the root,
 //! `standard_pack_rule_outcome_undeclared`. Workflow #482 K1-C: then a rule's `feedback_stop` that
 //! names a key its package's mapping declares `uncertain` refuses the root,
-//! `standard_pack_rule_stop_uncertain`.
+//! `standard_pack_rule_stop_uncertain`. STOP-LINT: then each end on which a run did nothing of a
+//! rule's package that the rule, bounded by nothing of its own, does not stop on is one
+//! `standard_pack_rule_end_not_stopped` warning (`rule_ends_not_stopped`); nothing is refused.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -163,12 +165,13 @@ use actingcommand_execution_kernel::{
 };
 use actingcommand_policy::{
     CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUncertainStop,
-    StandardPackUndeclaredOutcome, standard_pack_fact_probes, standard_pack_maximum_not_opted_in,
-    standard_pack_uncertain_stops, standard_pack_undeclared_outcomes,
-    standard_pack_unread_held_predicate,
+    StandardPackUndeclaredOutcome, standard_pack_ends_not_stopped, standard_pack_fact_probes,
+    standard_pack_maximum_not_opted_in, standard_pack_uncertain_stops,
+    standard_pack_undeclared_outcomes, standard_pack_unread_held_predicate,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -586,6 +589,15 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         // dialog's maximum and that does not opt in to its dispatch's values never runs under the
         // scheduler; one warning per rule, the package may be meant for direct runs.
         warnings.extend(maximum_rules_not_opted_in(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+            &|directory: &str| root.join(directory),
+        )?);
+        // STOP-LINT: and a rule, held or not, that nothing of its own bounds and that does not
+        // stop on an end of its package on which a run did nothing; one warning per rule and end.
+        warnings.extend(rule_ends_not_stopped(
             &game,
             &checked,
             schedule,
@@ -1475,6 +1487,54 @@ pub(crate) fn maximum_rules_not_opted_in(
                 .task_id(rule.task_id.as_str())
                 .package_id(rule.package_id.as_str())
                 .pack_operation_id(rule.pack_operation_id.as_str())
+        })
+        .collect())
+}
+
+/// STOP-LINT (contracts/standard-pack-schedule.md, "A rule that runs again after nothing was
+/// done"): one `standard_pack_rule_end_not_stopped` warning per rule of `schedule` (the bytes of
+/// `schedule.json` at `path`, already composed by `report_schedule`), held or not, in file order,
+/// and per end of its package on which a run did nothing that the rule, bounded by nothing of its
+/// own, neither stops on nor names in its trigger, by the policy crate's one comparison
+/// (`standard_pack_ends_not_stopped`), each package's ends read by the Runtime's metadata reader
+/// (`read_remedy_declarations`, its `no_effect_end_keys`), once, and only for a rule the
+/// comparison judges: `game`, `path`, `json_pointer` the rule's `feedback_stop`, `task_id`,
+/// `package_id` and `outcome_key`. A warning: nothing is refused, and the rules of a package the
+/// reader cannot read are not judged here.
+pub(crate) fn rule_ends_not_stopped(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+    pack_directory: &dyn Fn(&str) -> PathBuf,
+) -> LabResult<Vec<Outcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    let found = standard_pack_ends_not_stopped(&schedule, |package_id| {
+        // A rule of a package the registry does not list is the composer's to refuse.
+        let Some(entry) = root.registry.get(package_id) else {
+            return Ok::<_, Infallible>(None);
+        };
+        let package = pack_directory(&entry.directory);
+        Ok(PreparedContainedTask::read_remedy_declarations(
+            CHECK_LABEL,
+            &package,
+            Instant::now() + PACK_DEADLINE,
+        )
+        .ok()
+        .map(|read| read.no_effect_end_keys))
+    })
+    .unwrap_or_else(|never| match never {});
+    Ok(found
+        .iter()
+        .map(|end| {
+            Outcome::new(SharedCode::StandardPackRuleEndNotStopped)
+                .game(game)
+                .path(path)
+                .json_pointer(end.file_pointer())
+                .task_id(end.task_id.as_str())
+                .package_id(end.package_id.as_str())
+                .outcome_key(end.outcome_key.as_str())
         })
         .collect())
 }
