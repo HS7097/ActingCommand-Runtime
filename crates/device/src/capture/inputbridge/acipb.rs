@@ -78,6 +78,14 @@ struct Screen {
     rotation: u8,
 }
 
+/// What the open's handshake read: the screen and the idle time its hello gave
+/// (`idle_timeout_ms`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HandshakeRead {
+    screen: Screen,
+    idle_timeout: Duration,
+}
+
 /// The error of an ACIPB operation `what` that failed with `problem` on the handset `label`: a
 /// fixed text naming the cause, never a text of the phone; what of a child could not be confirmed
 /// merged in.
@@ -201,7 +209,7 @@ fn note_into(report: &mut BackendOpenReport, words: String) {
 /// could not be confirmed.
 fn handshake(
     source: &InputBridgeSource,
-) -> Result<(Screen, Duration), (AcipbProblem, Option<Box<DeviceError>>)> {
+) -> Result<HandshakeRead, (AcipbProblem, Option<Box<DeviceError>>)> {
     let session = match inputbridge_open(source) {
         Ok(session) => session,
         Err(failed) => {
@@ -235,7 +243,10 @@ fn handshake(
     match (screen, end.unconfirmed) {
         (_, Some(unconfirmed)) => Err((AcipbProblem::NotEnded, Some(unconfirmed))),
         (None, None) => Err((AcipbProblem::CapabilitiesUnanswered, None)),
-        (Some(screen), None) => Ok((screen, idle_timeout)),
+        (Some(screen), None) => Ok(HandshakeRead {
+            screen,
+            idle_timeout,
+        }),
     }
 }
 
@@ -297,8 +308,11 @@ pub fn open_acipb_touch(
     for note in &notes {
         note_into(&mut report, note_words(note));
     }
-    let (screen, idle_timeout) = match handshake(&source) {
-        Ok(shaken) => shaken,
+    let HandshakeRead {
+        screen,
+        idle_timeout,
+    } = match handshake(&source) {
+        Ok(read) => read,
         Err((problem, unconfirmed)) => {
             // The handshake is the connection's check. The input check stays unknown: a failed
             // open selected no backend, and the record's check reads it of the one selected.
