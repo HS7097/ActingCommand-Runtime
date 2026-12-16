@@ -3878,3 +3878,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "PAUSE-EXPIRY (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 28: the request member expires_at_unix_ms of PauseScheduling and the status member expires_at_unix_ms of an instance's pause, declared [18, 28])"
 reason = "Renamed: the name gave the range [18, 27] and the row of revision 27, while the test asserts the declaration [18, 28] and the rows of revision 25 (its floor 18) and 28 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_28_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 28], the row of revision 25 says min is 18 and the row of revision 28 declares [18, 28]."
+
+# apps.toml, the row of Workflow #501 S2 (Workflow #501 P2, actingd-config 51).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_other_than_lent_is_device_access_unknown"
+ruling = "Workflow #501 P2 (the coordinator's work order of 12-16, item 1; contracts/component-interfaces.md, the actingd-config row of revision 51: a runner's device_access takes lent and proxy)"
+reason = "Renamed: the name said every word but lent is refused, while since actingd-config 51 proxy is taken; the test now refuses words neither revision takes (shared, LENT, PROXY)."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_outside_its_words_is_device_access_unknown, in the apps.toml row of Workflow #501 S2, and the taking of proxy by actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_and_nothing_outside."

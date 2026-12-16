@@ -5990,10 +5990,164 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     }
 }
 
+/// Workflow #501 P2 (`contracts/linear-steps.md`, "External steps", "The host"; the coordinator's
+/// rulings 4 to 7 and 11): the run serving one external step's proxy program. Every request takes
+/// the run's own exit, never the device layer: first the gates the run's own requests meet (its
+/// stop, its deadline and a pause, `ensure_active`; a fence of its instance; its key, still its
+/// own), then the run's capture, input or application effect, which read them again and write
+/// the intents and outcomes; each of their records names the step (`source_step_action_id`).
+struct ProxyRun<'r, 'a> {
+    run: &'r mut RuntimeContainedTask<'a>,
+    /// The step's `action_id`, which its records name.
+    step: Option<ActionId>,
+    /// The frame the run took last for the program, which its inputs are decided on.
+    last_reference: Option<actingcommand_contract::InputFrameReference>,
+}
+
+impl ProxyRun<'_, '_> {
+    /// The gates a request meets before it is asked of the run's exit (which reads its stop and
+    /// its key again). Once the run's stop, its deadline, a pause or a key no longer its own came,
+    /// or its instance is fenced, nothing more is asked: no capture, no input.
+    fn gates(&self) -> Result<(), RequestFailure> {
+        self.run.ensure_active()?;
+        let instance_id = self.run.control.instance_id;
+        if self
+            .run
+            .host
+            .resource_fenced(instance_id)
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
+            return Err(RequestFailure::fence_without_terminal(
+                super::resource_fence::resource_fence_error(
+                    instance_id,
+                    RuntimeErrorCode::BackendOperationFailed,
+                ),
+            ));
+        }
+        match self.run.host.external_key_lost(self.run.token) {
+            Some(lost) => Err(lost),
+            None => Ok(()),
+        }
+    }
+}
+
+impl super::external_step::ProxyService for ProxyRun<'_, '_> {
+    type Failure = RequestFailure;
+
+    /// The run's capture of the device, then its completion as the kernel records it after each
+    /// of its own (`capture.completed`, the evidence index, the frame committed for inputs). The
+    /// frame handed on is the device's own: its pixels as the device layer holds them.
+    fn capture(
+        &mut self,
+    ) -> Result<super::external_step::ProxyFrame, super::external_step::ProxyDenied<RequestFailure>>
+    {
+        use super::external_step::{ProxyDenied, ProxyFrame};
+        use actingcommand_contract::external_proxy::PixelFormat;
+        self.gates().map_err(ProxyDenied::Refused)?;
+        let mut observed = self
+            .run
+            .capture_frame_for(self.step)
+            .map_err(ProxyDenied::Refused)?;
+        let (width, height) = (observed.frame.width, observed.frame.height);
+        self.run
+            .record_trace(ContainedTaskTrace::CaptureCompleted { width, height })
+            .map_err(ProxyDenied::Refused)?;
+        self.last_reference = observed.input_reference;
+        Ok(ProxyFrame {
+            width,
+            height,
+            pixel_format: match observed.frame.pixel_format {
+                actingcommand_device::PixelFormat::Rgb8 => PixelFormat::Rgb8,
+                actingcommand_device::PixelFormat::Rgba8 => PixelFormat::Rgba8,
+            },
+            pixels: std::mem::take(&mut observed.frame.pixels),
+            run_frame_id: self
+                .run
+                .last_frame_id
+                .map(|frame_id| crate::failure_identity::identifier_text(frame_id.transport())),
+        })
+    }
+
+    /// The run's input, in the device's pixels (no display map), decided on the frame the run took
+    /// last. A key its instance's input does not send, and an input its backend refuses as its
+    /// capability's refusal before sending anything, are `unsupported`: nothing was sent.
+    fn input(
+        &mut self,
+        action: InputAction,
+    ) -> Result<(), super::external_step::ProxyDenied<RequestFailure>> {
+        use super::external_step::ProxyDenied;
+        use actingcommand_execution_kernel::{KeyInputSupport, StepKey};
+        self.gates().map_err(ProxyDenied::Refused)?;
+        if let Some(key) = StepKey::of_action(&action)
+            && self.run.key_support(key).map_err(ProxyDenied::Refused)?
+                == KeyInputSupport::Unsupported
+        {
+            return Err(ProxyDenied::Unsupported);
+        }
+        let frame = match self.last_reference {
+            Some(reference) => self
+                .run
+                .resolve_input_frame(reference)
+                .map_err(ProxyDenied::Refused)?,
+            None => None,
+        };
+        self.run.input_step_action_id = self.step;
+        match self.run.send_input_mapped(action, frame, false) {
+            Ok(()) => Ok(()),
+            Err(failure)
+                if matches!(failure.state, RuntimeReceiptState::Denied)
+                    && spelled(
+                        failure.error.code(),
+                        &[
+                            HostCode::NemuInputCapabilityUnsupported.code(),
+                            HostCode::InputKeyUnsupported.code(),
+                        ],
+                    ) =>
+            {
+                Err(ProxyDenied::Unsupported)
+            }
+            Err(failure) => Err(ProxyDenied::Refused(failure)),
+        }
+    }
+
+    /// The run's application effect on its instance's assigned application.
+    fn application(
+        &mut self,
+        action: ApplicationLifecycleAction,
+    ) -> Result<(), super::external_step::ProxyDenied<RequestFailure>> {
+        use super::external_step::ProxyDenied;
+        use actingcommand_execution_kernel::ApplicationEffectSupport;
+        self.gates().map_err(ProxyDenied::Refused)?;
+        match self
+            .run
+            .application_effect_for(action, self.step)
+            .map_err(ProxyDenied::Refused)?
+        {
+            ApplicationEffectSupport::Performed => {
+                // Fix round 1 (the review's fourth finding): no input is decided on a frame taken
+                // before the action; the program's next input follows a new capture.
+                self.last_reference = None;
+                Ok(())
+            }
+            ApplicationEffectSupport::Unsupported => Err(ProxyDenied::Unsupported),
+        }
+    }
+}
+
 // RUN-SCOPE (0.12.149): the bodies of the run's requests above, each reached only through its
 // request (`RuntimeContainedTask::within_run`).
 impl RuntimeContainedTask<'_> {
     fn capture_frame(&mut self) -> Result<ObservedFrame, RequestFailure> {
+        self.capture_frame_for(None)
+    }
+
+    /// The run's capture; Workflow #501 P2: `source_step` the step of an external step's proxy
+    /// program that asked for it, which its `capture.requested` names (ledger revision 14,
+    /// `source_step_action_id`); `None` for every other capture, whose records keep their bytes.
+    fn capture_frame_for(
+        &mut self,
+        source_step: Option<ActionId>,
+    ) -> Result<ObservedFrame, RequestFailure> {
         use actingcommand_contract::TaskTimingBoundary as Boundary;
         self.kernel_clock_read()?;
         let capture_started = self
@@ -6061,10 +6215,20 @@ impl RuntimeContainedTask<'_> {
                 ))
                 .with_frame_id(frame_id);
             let (source, module) = self.capture_origin();
+            let requested_payload = match source_step {
+                Some(step) => CapturePayloadDraft::requested_for_step(
+                    EventAction::CaptureObserve,
+                    AuditInput::new(),
+                    step,
+                ),
+                None => {
+                    CapturePayloadDraft::requested(EventAction::CaptureObserve, AuditInput::new())
+                }
+            };
             let requested = self.append_run_record(
                 (EventSeverity::Info, source, module),
                 links.clone(),
-                CapturePayloadDraft::requested(EventAction::CaptureObserve, AuditInput::new()),
+                requested_payload,
                 HostLocation::RecordContainedTaskCapture,
                 None,
             )?;
@@ -6672,6 +6836,18 @@ impl RuntimeContainedTask<'_> {
         action: InputAction,
         frame: Option<InputFrameContext>,
     ) -> Result<(), RequestFailure> {
+        self.send_input_mapped(action, frame, true)
+    }
+
+    /// The run's input. Workflow #501 P2: `map_input` `false` for an input an external step's proxy
+    /// program asked for in the device's own pixels, on a frame the run took: the run's input
+    /// prerequisite holds as for any input, and no display map is applied to it.
+    fn send_input_mapped(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameContext>,
+        map_input: bool,
+    ) -> Result<(), RequestFailure> {
         // STORE-FG-2: what this input expects in front, taken first so that every later input
         // expects the assigned application again, whatever this one's result.
         let foreground = std::mem::take(&mut self.next_input_foreground);
@@ -6687,12 +6863,12 @@ impl RuntimeContainedTask<'_> {
             // plain identity the input leaves as the kernel made it; under any other map it is
             // mapped to the device frame, or refused before anything is sent.
             let action = match self.require_task_geometry_for_input()? {
-                None => action,
-                Some(map) => self.device_input(
+                Some(map) if map_input => self.device_input(
                     &map,
                     &action,
                     frame.as_ref().map(InputFrameContext::reference),
                 )?,
+                _ => action,
             };
             // Workflow #398 RD-5b (model-398 v1.1 §7.2): on a handset, an input long after the
             // last one is preceded by the screen check.
@@ -6753,6 +6929,18 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         action: ApplicationLifecycleAction,
     ) -> Result<actingcommand_execution_kernel::ApplicationEffectSupport, RequestFailure> {
+        self.application_effect_for(action, None)
+    }
+
+    /// The run's application effect; Workflow #501 P2: `source_step` the step of an external
+    /// step's proxy program that asked for it, which its `application.intent` names (ledger
+    /// revision 14, `source_step_action_id`); `None` for every other, whose records keep their
+    /// bytes.
+    fn application_effect_for(
+        &mut self,
+        action: ApplicationLifecycleAction,
+        source_step: Option<ActionId>,
+    ) -> Result<actingcommand_execution_kernel::ApplicationEffectSupport, RequestFailure> {
         use actingcommand_execution_kernel::ApplicationEffectSupport;
         self.ensure_active()?;
         if !self.supports_application_effect() {
@@ -6763,13 +6951,14 @@ impl RuntimeContainedTask<'_> {
         if self.frames_retained == 0 {
             self.effect_before_first_frame = true;
         }
-        let controlled = self.host.application_control(
+        let controlled = self.host.application_control_for_step(
             self.request,
             self.token,
             action,
             self.connection_id,
             Some(RuntimeRunLinks::new(self.task_id, self.run_id)),
             super::input::ApplicationKey::Own,
+            source_step,
         );
         // Workflow #437 ORD-1c fix round 2 (`contracts/device-group.md`, "Who forgets it"): what
         // the step's own effect leaves in front of the member's device, noted before a failure is
@@ -6836,6 +7025,8 @@ impl RuntimeContainedTask<'_> {
     /// configuration's recheck now (missing, unreadable, another digest) answers that file's place
     /// and state, so the run is refused before its first frame with
     /// `external_runner_hash_mismatch` (S2 fix round 2: the start only set such a runner aside).
+    /// Workflow #501 P2 fix round 1: a `proxy` runner on an instance whose entry declares a
+    /// handset answers that its form is not served there (`external_proxy_backend_unsupported`).
     fn external_runner_known(
         &mut self,
         runner: &str,
@@ -6846,13 +7037,30 @@ impl RuntimeContainedTask<'_> {
         if runners.get(runner).is_none() {
             return Ok(ExternalRunnerSupport::Unknown);
         }
-        Ok(match runners.recheck(runner) {
-            Ok(_) => ExternalRunnerSupport::Configured,
-            Err(refusal) => match (refusal.file_index(), refusal.file_state()) {
-                (Some(file), Some(state)) => ExternalRunnerSupport::HashMismatch { file, state },
-                _ => ExternalRunnerSupport::Unknown,
-            },
-        })
+        let verified = match runners.recheck(runner) {
+            Ok(verified) => verified,
+            Err(refusal) => {
+                return Ok(match (refusal.file_index(), refusal.file_state()) {
+                    (Some(file), Some(state)) => {
+                        ExternalRunnerSupport::HashMismatch { file, state }
+                    }
+                    _ => ExternalRunnerSupport::Unknown,
+                });
+            }
+        };
+        // Workflow #501 P2 fix round 1 (the review's second finding): a `proxy` runner on an
+        // instance whose entry declares a handset (`device.kind`, bound or not) is refused here
+        // too, before the run's first frame and any layer of it (`external_proxy_backend_unsupported`);
+        // the step's own recheck stays behind it.
+        if verified.device_access() == actingcommand_runtime_config::DeviceAccess::Proxy
+            && self
+                .host
+                .instance_declares_handset(self.control.instance_id)
+                .map_err(RequestFailure::poison_without_terminal)?
+        {
+            return Ok(ExternalRunnerSupport::ProxyBackendUnsupported);
+        }
+        Ok(ExternalRunnerSupport::Configured)
     }
 
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
@@ -6881,6 +7089,10 @@ impl RuntimeContainedTask<'_> {
                 device_access: match configured.device_access {
                     actingcommand_runtime_config::DeviceAccess::Lent => {
                         actingcommand_contract::ExternalDeviceAccess::Lent
+                    }
+                    // Workflow #501 P2: the ledger's word of revision 14.
+                    actingcommand_runtime_config::DeviceAccess::Proxy => {
+                        actingcommand_contract::ExternalDeviceAccess::Proxy
                     }
                 },
             }))
@@ -6934,6 +7146,24 @@ impl RuntimeContainedTask<'_> {
                 });
             }
         };
+        // Workflow #501 P2 (the coordinator's second item): the form the runner's configuration
+        // names. A `proxy` runner is served on an emulator alone; on a handset it is refused here,
+        // at the step's recheck, before anything starts (`external_proxy_backend_unsupported`).
+        // Fix round 1 (the review's second finding): the run's question before any of its layers
+        // refuses it first, by the instance's declared device kind
+        // (`external_runner_known`); this check stays behind it.
+        let device_access = verified.device_access();
+        let proxy_form = device_access == actingcommand_runtime_config::DeviceAccess::Proxy;
+        if proxy_form {
+            let handset = host
+                .resolve_instance(self.instance_alias)?
+                .bound_adb_endpoint()
+                .and_then(ResolvedAdbEndpoint::handset)
+                .is_some();
+            if let Some(answer) = external::proxy_backend_refusal(device_access, handset) {
+                return Ok(answer);
+            }
+        }
         let instance_id = self.control.instance_id;
         let links = self.links();
         // E5: the gate a tap passes. Its read is the Runtime's own command, run before the program
@@ -6963,6 +7193,18 @@ impl RuntimeContainedTask<'_> {
         let mut arguments = verified.args().to_vec();
         let variable = |name: &str| self.run_parameters.variable(name).cloned();
         for (index, argument) in request.arguments.iter().enumerate() {
+            // Workflow #501 P2: a proxy program reaches no device of its own; the run's opaque
+            // device id is the only device identity it gets, so no argument of it is the
+            // device's adb or address.
+            if proxy_form
+                && matches!(
+                    argument,
+                    actingcommand_execution_kernel::ExternalArgument::AdbPath
+                        | actingcommand_execution_kernel::ExternalArgument::DeviceAddress
+                )
+            {
+                return Ok(Answer::ArgumentRefused { index });
+            }
             match external::fill_argument(argument, device.as_ref(), &work_dir, &variable) {
                 external::Filled::Value(value) => arguments.push(value),
                 external::Filled::BackendUnsupported => return Ok(Answer::BackendUnsupported),
@@ -6978,12 +7220,29 @@ impl RuntimeContainedTask<'_> {
                 None,
             ));
         };
+        // Workflow #501 P2: a proxy greeting names the device by an id made for this run alone,
+        // of the system's random generator as the nonce is.
+        let proxy_device = if proxy_form {
+            let Some(device_id) = external::greeting_nonce() else {
+                return Ok(spawn_failed(
+                    actingcommand_execution_kernel::ExternalRunStage::Nonce,
+                    None,
+                ));
+            };
+            Some(device_id)
+        } else {
+            None
+        };
         let Ok((server, greeting)) = ServerState::open(Hello {
             protocol: proxy::PROTOCOL,
             nonce,
-            device_access: proxy::DeviceAccess::Lent,
+            device_access: if proxy_form {
+                proxy::DeviceAccess::Proxy
+            } else {
+                proxy::DeviceAccess::Lent
+            },
             probe: level,
-            device: None,
+            device: proxy_device,
         }) else {
             return Ok(spawn_failed(
                 actingcommand_execution_kernel::ExternalRunStage::Greeting,
@@ -7057,12 +7316,6 @@ impl RuntimeContainedTask<'_> {
             self.last_frame_id
                 .map(|frame_id| crate::failure_identity::identifier_text(frame_id.transport())),
         );
-        let mut lend = external::HostLend {
-            host,
-            token: self.token,
-            connection_id: self.connection_id,
-            links: links.clone(),
-        };
         let control = Arc::clone(&self.control);
         let run_key = self.token.clone();
         let stop = move || {
@@ -7075,55 +7328,44 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        // E6: the device is lent from the program's start to the end of its tree; fix round 1:
-        // the run's lease is marked lent with it, so that a pre-emption waits for that end.
-        let lent_mark = match host.lend_instance(self.token) {
-            Ok(lent_mark) => lent_mark,
-            // A lock of the admission guard, the scheduler or the lent table that failed: shared
-            // by every instance, the Runtime's.
-            Err(error) if error.is_fatal() => {
-                return Err(RequestFailure::poison_without_terminal(error));
-            }
-            // The scheduler refused the run's key (handed on or gone): the run ends with it.
-            Err(error) => return Err(external::run_failure(error)),
-        };
-        let run = external::run_lent_step(
-            &actingcommand_device::SystemProcessTree,
-            external::LentStep {
-                program: &program,
-                arguments: &arguments,
-                directory: &work_dir,
-                limit,
-                handshake,
-                server,
-                greeting,
-            },
-            &stop,
-            &mut lend,
-            &mut keeper,
-            verified,
-        );
-        // Fix round 1 (the review's second finding): a tree confirmed empty gives the device back
-        // at its end; one that is not fences its instance first, and the instance stays marked
-        // lent until that fence is lifted, since what the program started may still drive it.
-        let tree_fence = if run.tree_confirmed {
-            drop(lent_mark);
-            None
-        } else {
-            let fence = self.fence_external_tree(request, &run, links.clone());
-            lent_mark.hold_until_unfenced();
-            Some(fence)
-        };
-        // E5: the device comes back.
-        if run.lent {
-            for key in [
-                actingcommand_contract::APPLICATION_FOREGROUND_FACT_KEY,
-                super::runtime_facts::TASK_PAGE_FACT_KEY,
-            ] {
-                match host.invalidate_present_fact(instance_id, key) {
+        let (run, tree_fence) = if proxy_form {
+            // Workflow #501 P2: nothing is lent and no session is closed; the run serves the
+            // program's requests itself, on this thread, each through its own capture and input
+            // exit (`ProxyRun`). The run's stop, its deadline and a key no longer its own end the
+            // tree as they end a lent one.
+            let mut service = ProxyRun {
+                step: step.map(|(_, action_id)| action_id),
+                last_reference: None,
+                run: &mut *self,
+            };
+            let run = external::run_proxy_step(
+                &actingcommand_device::SystemProcessTree,
+                external::ProxyStep {
+                    program: &program,
+                    arguments: &arguments,
+                    directory: &work_dir,
+                    limit,
+                    handshake,
+                    capture_interval: Duration::from_millis(verified.capture_interval_ms()),
+                    server,
+                    greeting,
+                },
+                &stop,
+                &mut service,
+                &mut keeper,
+                verified,
+            );
+            // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
+            let tree_fence = (!run.tree_confirmed)
+                .then(|| self.fence_external_tree(request, &run, links.clone()));
+            // Fix round 1 (the review's fifth finding): a program that had an input sent or an
+            // application's action done for it may have left the device on any page, so the page
+            // fact goes as when a lent device comes back; the foreground fact follows the run's
+            // own application effects already. A step of captures alone keeps it.
+            if run.device_moved {
+                match host.invalidate_present_fact(instance_id, TASK_PAGE_FACT_KEY) {
                     Ok(()) => {}
-                    // The fact store's own failure (its write gate, its record, its
-                    // synchronization), which it latched already: the Runtime's.
+                    // The fact store's own failure, which it latched already: the Runtime's.
                     Err(error) if error.is_fatal() => {
                         return Err(RequestFailure::poison_without_terminal(error));
                     }
@@ -7131,9 +7373,76 @@ impl RuntimeContainedTask<'_> {
                     Err(error) => return Err(external::run_failure(error)),
                 }
             }
-            self.last_frame_sequence = None;
-            self.pending_input_floor = Some(Instant::now());
-        }
+            (run, tree_fence)
+        } else {
+            let mut lend = external::HostLend {
+                host,
+                token: self.token,
+                connection_id: self.connection_id,
+                links: links.clone(),
+            };
+            // E6: the device is lent from the program's start to the end of its tree; fix round
+            // 1: the run's lease is marked lent with it, so that a pre-emption waits for that end.
+            let lent_mark = match host.lend_instance(self.token) {
+                Ok(lent_mark) => lent_mark,
+                // A lock of the admission guard, the scheduler or the lent table that failed:
+                // shared by every instance, the Runtime's.
+                Err(error) if error.is_fatal() => {
+                    return Err(RequestFailure::poison_without_terminal(error));
+                }
+                // The scheduler refused the run's key (handed on or gone): the run ends with it.
+                Err(error) => return Err(external::run_failure(error)),
+            };
+            let run = external::run_lent_step(
+                &actingcommand_device::SystemProcessTree,
+                external::LentStep {
+                    program: &program,
+                    arguments: &arguments,
+                    directory: &work_dir,
+                    limit,
+                    handshake,
+                    server,
+                    greeting,
+                },
+                &stop,
+                &mut lend,
+                &mut keeper,
+                verified,
+            );
+            // Fix round 1 (the review's second finding): a tree confirmed empty gives the device
+            // back at its end; one that is not fences its instance first, and the instance stays
+            // marked lent until that fence is lifted, since what the program started may still
+            // drive it.
+            let tree_fence = if run.tree_confirmed {
+                drop(lent_mark);
+                None
+            } else {
+                let fence = self.fence_external_tree(request, &run, links.clone());
+                lent_mark.hold_until_unfenced();
+                Some(fence)
+            };
+            // E5: the device comes back.
+            if run.lent {
+                for key in [
+                    actingcommand_contract::APPLICATION_FOREGROUND_FACT_KEY,
+                    super::runtime_facts::TASK_PAGE_FACT_KEY,
+                ] {
+                    match host.invalidate_present_fact(instance_id, key) {
+                        Ok(()) => {}
+                        // The fact store's own failure (its write gate, its record, its
+                        // synchronization), which it latched already: the Runtime's.
+                        Err(error) if error.is_fatal() => {
+                            return Err(RequestFailure::poison_without_terminal(error));
+                        }
+                        // A refusal of this invalidation alone ends this run.
+                        Err(error) => return Err(external::run_failure(error)),
+                    }
+                }
+                self.last_frame_sequence = None;
+                self.pending_input_floor = Some(Instant::now());
+            }
+            (run, tree_fence)
+        };
         // E8, PR5: the attachments; a failed one ends the run with its failure once the step's
         // result is kept.
         let mut attachment_failure = None;
@@ -7200,6 +7509,19 @@ impl RuntimeContainedTask<'_> {
                 links.clone(),
             )?;
         }
+        // Workflow #501 P2: the requests of a proxy program the run did not do here, one warning
+        // a step with their count, once the tree ended (`external_proxy_request_unsupported`).
+        if run.unsupported > 0 {
+            host.warn_external_step(
+                Outcome::new(
+                    actingcommand_contract::codes::ExternalProxyCode::ExternalProxyRequestUnsupported,
+                )
+                .pack_operation_id(request.operation_label.as_str())
+                .external_runner(request.runner.as_str())
+                .count(run.unsupported),
+                links.clone(),
+            )?;
+        }
         let result = Box::new(external::step_result(
             &run,
             hash_check,
@@ -7232,6 +7554,15 @@ impl RuntimeContainedTask<'_> {
             StepDisposition::LendRefused => {
                 self.external_terminal_result = Some(result);
                 Err(match run.lend_failure {
+                    Some(failure) => failure,
+                    None => self.external_stop_failure(),
+                })
+            }
+            // Workflow #501 P2: a gate of the run refused one of the proxy program's requests:
+            // the run ends with that gate's own failure, as when the kernel's own input meets it.
+            StepDisposition::GateRefused => {
+                self.external_terminal_result = Some(result);
+                Err(match run.gate_failure {
                     Some(failure) => failure,
                     None => self.external_stop_failure(),
                 })

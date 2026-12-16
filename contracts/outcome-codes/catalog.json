@@ -3203,7 +3203,7 @@
     },
     "external_run_stage": {
       "type": "vocab:external_run_stage",
-      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait or the read on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait, the read or (Workflow #501 P2) the write of an answer to a proxy program on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
     },
     "required_measured": {
       "type": "boolean",
@@ -9164,7 +9164,7 @@
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
         },
         "device_access_unknown": {
-          "description": "An external runner's device_access that is not a word the section takes: lent, the only one so far (Workflow #501 S2)."
+          "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
         },
         "member_unknown": {
           "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
@@ -12382,7 +12382,7 @@
       }
     },
     "external_run_stage": {
-      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
+      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read; Workflow #501 P2: write, an answer to a proxy program), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
       "review": "pending",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
@@ -12436,6 +12436,9 @@
         },
         "read": {
           "description": "The read of what the started process wrote to its standard output failed while it ran."
+        },
+        "write": {
+          "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran, and the program still ran 2 s later (Workflow #501 P2, since 0.12.169)."
         }
       }
     }

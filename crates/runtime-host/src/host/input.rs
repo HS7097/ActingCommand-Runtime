@@ -697,6 +697,32 @@ impl HostShared {
         run_links: Option<RuntimeRunLinks>,
         key: ApplicationKey,
     ) -> Result<OperationSuccess, RequestFailure> {
+        self.application_control_for_step(
+            request,
+            token,
+            action,
+            connection_id,
+            run_links,
+            key,
+            None,
+        )
+    }
+
+    /// [`Self::application_control`]; Workflow #501 P2: `source_step` the step of an external
+    /// step's proxy program that asked for the action, which its `application.intent` names
+    /// (ledger revision 14, `source_step_action_id`); `None` for every other command, whose
+    /// records keep their bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn application_control_for_step(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: ApplicationLifecycleAction,
+        connection_id: ConnectionId,
+        run_links: Option<RuntimeRunLinks>,
+        key: ApplicationKey,
+        source_step: Option<ActionId>,
+    ) -> Result<OperationSuccess, RequestFailure> {
         self.control_application_of(
             request,
             token,
@@ -704,6 +730,7 @@ impl HostShared {
             connection_id,
             run_links,
             ApplicationOf::KeyHolder(key),
+            source_step,
         )
     }
 
@@ -741,9 +768,11 @@ impl HostShared {
             connection_id,
             None,
             ApplicationOf::Member(member),
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn control_application_of(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -752,6 +781,7 @@ impl HostShared {
         connection_id: ConnectionId,
         run_links: Option<RuntimeRunLinks>,
         of: ApplicationOf<'_>,
+        source_step: Option<ActionId>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let (member, key) = match of {
             ApplicationOf::KeyHolder(key) => (None, Some(key)),
@@ -819,6 +849,11 @@ impl HostShared {
             links = run_links.apply(links);
         }
         let event_action = action.event_action();
+        let audit = audit_endpoint(resolved.audit_endpoint());
+        let intent_payload = match source_step {
+            Some(step) => ApplicationPayloadDraft::intent_for_step(event_action, audit, step),
+            None => ApplicationPayloadDraft::intent(event_action, audit),
+        };
         let intent = self
             .events
             .draft(
@@ -827,10 +862,7 @@ impl HostShared {
                 OriginModule::DeviceProxy,
                 EventActor::Runtime,
                 links.clone(),
-                ApplicationPayloadDraft::intent(
-                    event_action,
-                    audit_endpoint(resolved.audit_endpoint()),
-                ),
+                intent_payload,
             )
             .and_then(|draft| self.events.sanitize(draft))
             .map_err(RequestFailure::poison_without_terminal)?;

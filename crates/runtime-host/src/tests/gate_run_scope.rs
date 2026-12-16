@@ -1917,29 +1917,31 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         &[Kept::SharedState],
     ),
     ("reading_join_timeout", "map", &[Kept::Configuration]),
+    // Workflow #501 P2: the run's capture's body is `capture_frame_for` (the step of a proxy
+    // program that asked for it named on its records), `capture_frame` its call for the run's own.
     (
-        "capture_frame",
+        "capture_frame_for",
         "runtime_identifier_error",
         &[Kept::Identifier],
     ),
     (
-        "capture_frame",
+        "capture_frame_for",
         "append_backend_open_observations",
         &[Kept::Ledger],
     ),
-    ("capture_frame", "unix_ms_now", &[Kept::Clock]),
+    ("capture_frame_for", "unix_ms_now", &[Kept::Clock]),
     (
-        "capture_frame",
+        "capture_frame_for",
         "append_run_capture_failure_observations",
         &[Kept::Ledger],
     ),
     (
-        "capture_frame",
+        "capture_frame_for",
         "finish_capture_failure_while_guarded",
         &[Kept::Unconfirmed],
     ),
-    ("capture_frame", "runtime_error", &[Kept::Unconfirmed]),
-    ("capture_frame", "fatal", &[Kept::Unconfirmed]),
+    ("capture_frame_for", "runtime_error", &[Kept::Unconfirmed]),
+    ("capture_frame_for", "fatal", &[Kept::Unconfirmed]),
     ("touch_keys", "touch_config", &[Kept::Configuration]),
     (
         "touch_candidate",
@@ -1947,8 +1949,9 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         &[Kept::SharedState],
     ),
     ("selection_snapshot", "error", &[Kept::FactStore]),
+    // Workflow #501 P2: the body of the run's application effect, `application_effect_for`.
     (
-        "application_effect",
+        "application_effect_for",
         "front_after_own_application_effect",
         &[Kept::SharedState],
     ),
@@ -2454,6 +2457,18 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     // - The configuration's lock (`external_runners_in_effect`'s fatal failure; its refusal of
     //   the section is not fatal and ends the run alone).
     ("external_runners", "error", &[Kept::SharedState]),
+    // - Workflow #501 P2 fix round 1: the configuration's lock read for the instance's declared
+    //   device kind, when the run asks for a `proxy` runner.
+    (
+        "external_runner_known",
+        "instance_declares_handset",
+        &[Kept::SharedState],
+    ),
+    // - Workflow #501 P2: the fence table's lock, read before a proxy program's request is served
+    //   (`resource_fenced` fails only when that lock, which every instance shares, is poisoned;
+    //   a fenced instance is an answer, which ends the run alone with the fence's failure), as
+    //   the lent form's `HostLend` reads it.
+    ("gates", "resource_fenced", &[Kept::SharedState]),
     // - The monotonic clock read for the run's time left, as at its end phase.
     ("external_step", "monotonic_ms", &[Kept::Clock]),
     // - The system clock read for an attachment's context, as for the run's configuration.
@@ -2461,11 +2476,13 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     // - The lend's locks (the admission guard, the scheduler, the lent table: `lend_instance`'s
     //   fatal failure; the scheduler's refusal of the key is not fatal and ends the run alone), and
     //   the fact store's own failure at the device's return, which `invalidate_runtime_fact`
-    //   latched already (an invalidation refused for itself is not fatal and ends the run alone).
+    //   latched already (an invalidation refused for itself is not fatal and ends the run alone);
+    //   Workflow #501 P2 fix round 1: the same failure of the fact store at the end of a proxy
+    //   step whose program moved the device.
     (
         "external_step",
         "error",
-        &[Kept::SharedState, Kept::FactStore],
+        &[Kept::SharedState, Kept::FactStore, Kept::FactStore],
     ),
     // - A fence of an unconfirmed tree that could not be written (its lock, its clock, its record):
     //   containment never fails silently (ISO-M R0.7), as `contain_failure` latches a fence that
