@@ -5856,7 +5856,7 @@ tests = [
 ]
 incident = []
 
-# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"): through a scripted adb, an Android handset's launch resolves the launcher activity with cmd package resolve-activity --brief --user <user> -a MAIN -c LAUNCHER <package> and starts it with am start --user <user> -a MAIN -c LAUNCHER -f 0x10200000 -n <component>, every argument pinned for user 0 and user 999; a configured launch component is started without a resolve; a resolve that answers no launcher activity of the package (No activity found, a chooser, nothing) fails at stage adb_launch_activity_resolve and starts nothing; an Error: line of am start fails at stage adb_launch_activity_start whatever its exit status, and the Warning: of a task brought to the front is a success; a handset's stop is am force-stop --user <user> <package> and its restart the stop, half a second, the launch; an emulator's launch, stop and restart send the monkey and am force-stop of before and nothing else; the foreground's Android user is the u<user> of the resumed activity's record (u0 and a clone's u999 of one package); a launch component is <package>/<activity> of the entry's package and nothing else
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"): through a scripted adb, an Android handset's launch resolves the launcher activity with cmd package resolve-activity --brief --user <user> -a MAIN -c LAUNCHER <package> and starts it with am start --user <user> -a MAIN -c LAUNCHER -f 0x10200000 -n <component>, every argument pinned for user 0 and user 999; a configured launch component is started without a resolve; a resolve that answers no launcher activity of the package (No activity found, a chooser, nothing, an activity with a $) fails at stage adb_launch_activity_resolve and starts nothing; an Error: line of am start fails at stage adb_launch_activity_start whatever its exit status, and the Warning: of a task brought to the front is a success; a handset's stop is am force-stop --user <user> <package> and its restart the stop, half a second, the launch; an emulator's launch, stop and restart send the monkey and am force-stop of before and nothing else; the foreground's Android user is the u<user> of the resumed activity's record (u0 and a clone's u999 of one package); a launch component is <package>/<activity> of the entry's package, letters, digits, . and _ only (no $ the phone's shell would expand), and nothing else
 [[gate]]
 coverage = "Y"
 tests = [
@@ -5868,3 +5868,18 @@ tests = [
     "actingcommand-device::lib::tests::gate_515_t3::t3_a_launch_component_names_its_package_and_an_activity_only",
 ]
 incident = ["#515"]
+
+# Workflow #402 SCRCPY-STILL (0.12.170; contracts/backend-open-observation.md, "Stream backends and frame freshness", a still screen; contracts/runtime-config.md, "Backends"): over scripted streams, with no device: on a still screen a capture with a floor waits the quiet wait, sends exactly one video reset (the one byte 17) and takes the new session's key frame, which arrived after the input and is estimated encoded no earlier (t1); an answer to the reset that is old on purpose (arrived before the input, or after it but encoded before it) is not delivered, no second reset is sent and the capture ends capture_frame_stale after its whole wait (t2); a moving screen's frame within the quiet wait is taken with no reset (t3); captures in a row reset exactly one minimum interval apart, a capture whose wait ends before the interval allows one sends none and ends stale, and a reset with no session since stays in flight for a whole fresh wait (t4); a new session of the quarter-turned size goes on and one of another size ends the stream with scrcpy_video_size_mismatch for every capture after it (t5); the device's control-channel messages are dropped on their own thread, counted and never kept, while a capture takes its frame, and a failing channel ends the drain (t6); the control sender writes nothing but the reset byte and a refused reset ends the stream with scrcpy_stream_ended (t7); the server is started with control=true and cleanup=true and every other switch as before (t8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_still_screen_gets_exactly_one_reset_and_the_new_session_frame_passes_both_checks",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_frames_after_a_reset_pass_the_same_two_checks_and_old_ones_end_stale",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_moving_screen_gets_its_frame_without_a_reset",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_captures_in_a_row_reset_no_more_often_than_the_minimum_interval",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_new_session_after_a_reset_is_judged_by_the_size_rule",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_device_messages_on_the_control_channel_are_dropped_and_never_hold_up_a_capture",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_the_control_channel_sends_nothing_but_the_video_reset",
+    "actingcommand-device::lib::capture::scrcpy::tests::server_arguments_change_no_device_setting_and_never_downsample",
+]
+incident = []

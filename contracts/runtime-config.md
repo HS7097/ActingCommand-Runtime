@@ -2192,6 +2192,15 @@ line, and the first one an instruction meets (#402 HS-2, since 0.12.39: both key
 Through an instruction a `backend_pair_required` refusal carries the registry's own code,
 `nemu_input_requires_paired_capture`, as its `caused_by`.
 
+The `scrcpy` capture backend's server (Workflow #402 SCRCPY-STILL, since 0.12.170) has its
+control channel open for one message only, the video reset of a capture on a still screen
+([backend-open-observation.md](backend-open-observation.md), "Stream backends and frame
+freshness"): it never sends a touch, key, text, clipboard, rotation or power message, so touch
+stays on the instance's `touch_backend`, and what the device sends on the channel is read and
+dropped. The server is started with `cleanup=true`: once it runs, it deletes the file pushed to
+the device, so no file stays there; every option its clean-up would restore stays off, so the
+clean-up changes nothing else on the device.
+
 ## Switching an instance's backends (#402 HS-2)
 
 #402 HS-2 ([v012-register.md](v012-register.md) §1.270; design HS-M §2.2, §3, §8; since 0.12.39).
