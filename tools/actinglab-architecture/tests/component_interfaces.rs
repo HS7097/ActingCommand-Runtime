@@ -133,9 +133,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `display_layout.scale.by`; revisions 5 to 48 are still read, so [5, 49]. The frame cleaner's
 ///   reclamation of the diagnostic JSON objects of ended runs (the release after 0.12.167) raises
 ///   it to 50: the top-level member `frame_retention_diagnostic_max_age_days`; revisions 5 to 49
-///   are still read, so [5, 50]. SCAN-MEASURED raises it to 51: the member `scan`
-///   (`measured_margin_milli`) of the `execution` section; revisions 5 to 50 are still read, so
-///   [5, 51].
+///   are still read, so [5, 50]. SCAN-MEASURED and Workflow #501 P2 raise it to 51, sharing the
+///   revision: the member `scan` (`measured_margin_milli`) of the `execution` section, and an
+///   external runner's `device_access` `proxy` and its member `capture_interval_ms`; revisions 5
+///   to 50 are still read, so [5, 51].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
