@@ -14,8 +14,9 @@
 // - `start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_nothing`: the
 //   configuration's kept copy gone, the binding file is put back and the configuration is not:
 //   `install_operation_interrupted` caused by `swap_not_reversed`, nothing started, the hold kept,
-//   the answer naming where it stopped and `op resume` and `undo`; with the copy back, `op resume`
-//   puts the configuration back, starts and hands the hold back (`config_rolled_back`);
+//   the answer naming where it stopped and `op resume` (fix round 2: never `undo`); with the copy
+//   back, `op resume` puts the configuration back, starts and hands the hold back
+//   (`config_rolled_back`);
 // - `start_rollback_515_t3_a_return_whose_start_ends_too_stops_with_the_hold_kept`: `instance add`
 //   whose new start and the return's start both exit: the file of before in place, no Runtime,
 //   the hold and its global pause kept, `next` naming `up` and `release-hold`; the return is tried
@@ -35,6 +36,14 @@
 //   whose new start exits: the configuration put back first, then the binding file (the
 //   `reverse_files` evidence names them in that order), both byte for byte the files of before, the
 //   Runtime started on them, the hold handed back, the answer `config_rolled_back`.
+// Fix round 2 (the coordinator's work order of 12-17 on the review of fix round 1):
+// - `start_rollback_515_t7_a_refused_close_of_the_return_stays_unfinished_and_starts_nothing`: the
+//   return's close refused (the process probe fails after it): the operation unfinished, both files
+//   the new ones, nothing started, the hold kept, the answer `stopped_at` the close and `next`
+//   `op resume` alone; the probe back, `op resume` makes the return (`config_rolled_back`);
+// - `start_rollback_515_t8_a_rollback_record_without_its_return_is_not_a_return`: a crash between
+//   the rollback record and the return's steps, then `op resume` whose start of the new files comes
+//   ready: the operation's own end (`install_command_done`), no `rollback`, nothing put back.
 // The machine is the fake host of `fixture.rs` with its fake Runtime, fake watchdog and fake
 // clock: no device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -47,6 +56,7 @@ use super::host::Host;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use tempfile::TempDir;
 
 const CONFIG: &str = "actingd.config.json";
@@ -407,7 +417,8 @@ fn start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_n
         json!(["op", "resume", id]),
         "{line}"
     );
-    assert_eq!(line["next"]["undo"], json!(["undo", id]), "{line}");
+    // Fix round 2: never `undo` from a stopped return.
+    assert!(line["next"].get("undo").is_none(), "{line}");
 
     // Nothing started; the Runtime stays stopped, the hold on its instances; the operation stays
     // unfinished.
@@ -837,4 +848,199 @@ fn start_rollback_515_t6_a_binding_taken_away_is_put_back_after_the_configuratio
         host.runtime.calls.borrow()
     );
     assert!(host.runtime.running.get());
+}
+
+// Fix round 2: the return's close refused. `instance device neutral.b` to a handset whose new file
+// does not start; once the new start is recorded and the return planned (step 7), every process
+// probe fails, as the real one does when its query does not answer, so the close (no Runtime
+// answering: `already_stopped`) cannot tell that no actingd runs under the root. The operation
+// stays unfinished: both files the new ones, nothing started, the hold kept; the answer names the
+// close and `op resume` alone. The probe back, `op resume` makes the return.
+#[test]
+fn start_rollback_515_t7_a_refused_close_of_the_return_stays_unfinished_and_starts_nothing() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = gate_479_inst_h::running(temp.path(), "close-refused", &host);
+    let old = config_bytes(&root);
+    exits(&host, 2);
+    let watched = root.clone();
+    let fails = Rc::clone(&host.probe_fails);
+    *host.on_step.borrow_mut() = Some(Box::new(move |n| {
+        if n != 7 {
+            return;
+        }
+        let (_, journal) = config_journal(&watched);
+        if steps_of(&journal)[n - 1]["kind"] == "start" {
+            fails.set(true);
+        }
+    }));
+
+    let (line, exit) = gate_479_inst_h::rescue_line(
+        &host,
+        &root,
+        "instance device",
+        gate_479_inst_h::to_handset(json!({})),
+    );
+    host.on_step.replace(None);
+    host.probe_fails.set(false);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    assert!(
+        has_refusal(&line["outcome"], "processes_unreadable"),
+        "{line}"
+    );
+    let id = line["operation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the operation: {line}"))
+        .to_owned();
+    assert_eq!(line["rollback"]["config_restored"], json!(false), "{line}");
+    assert_eq!(line["rollback"]["runtime_running"], json!(false), "{line}");
+    assert_eq!(line["rollback"]["stopped_at"]["kind"], "close", "{line}");
+    assert_eq!(line["hold"]["kept"], json!(true), "{line}");
+    let reason = line["hold"]["reason"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the hold's reason: {line}"))
+        .to_owned();
+    assert_eq!(
+        line["next"],
+        json!({"resume": ["op", "resume", id]}),
+        "{line}"
+    );
+
+    // Nothing started; both files are the new ones; the hold stays on its instances; the operation
+    // stays unfinished, its return's close started and nothing put back.
+    assert_eq!(spawns(&host), 2, "{:?}", host.runtime.calls.borrow());
+    assert!(!host.runtime.running.get());
+    for alias in ["neutral.a", "neutral.b"] {
+        assert_eq!(
+            host.runtime.pause_of(alias).as_deref(),
+            Some(reason.as_str()),
+            "{alias}"
+        );
+    }
+    assert!(root.join("install").join("current.json").is_file());
+    assert_ne!(config_bytes(&root), old);
+    assert_eq!(
+        binding_rows(&root).len(),
+        1,
+        "the binding file still the new one"
+    );
+    let journal = journal_named(&root, &id);
+    assert!(journal["finished_at_unix_ms"].is_null(), "{journal}");
+    for configuration in [false, true] {
+        assert_eq!(
+            swap_of(&journal, configuration)["state"],
+            "done",
+            "{journal}"
+        );
+    }
+    assert_eq!(
+        step_of(&journal, "close", true)["state"],
+        "started",
+        "{journal}"
+    );
+    assert_eq!(
+        step_of(&journal, "reverse_files", true)["state"],
+        "planned",
+        "{journal}"
+    );
+
+    // The cause gone, `op resume` closes, puts both files back, starts once on them and hands the
+    // hold back: every step of the return ran.
+    let (resumed, exit) =
+        gate_479_inst_h::rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_rolled_back(&resumed);
+    assert_eq!(
+        resumed["rollback"]["config_restored"],
+        json!(true),
+        "{resumed}"
+    );
+    assert_eq!(resumed["rollback"]["released"], json!(true), "{resumed}");
+    assert_eq!(config_bytes(&root), old);
+    assert!(binding_rows(&root).is_empty(), "the binding file put back");
+    assert_eq!(spawns(&host), 3);
+    assert!(host.runtime.running.get());
+    for alias in ["neutral.a", "neutral.b"] {
+        assert_eq!(host.runtime.pause_of(alias), None, "{alias}");
+    }
+}
+
+// Fix round 2: a rollback record whose return never ran. A crash between the write of the rollback
+// record and the write of the return's steps leaves the record, the new start's step started and
+// nothing planned after it; it is built here from a stop right after the second swap (step 6), the
+// record and the started step written into the journal as that crash leaves them. `op resume`
+// starts the new files again and they come ready: nothing returned, so the answer is the
+// operation's own end, never `config_rolled_back`, and says nothing of a return.
+#[test]
+fn start_rollback_515_t8_a_rollback_record_without_its_return_is_not_a_return() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = gate_479_inst_h::running(temp.path(), "recorded-only", &host);
+    let old = config_bytes(&root);
+    host.crash_after.set(Some(6));
+    let (line, exit) = gate_479_inst_h::rescue_line(
+        &host,
+        &root,
+        "instance device",
+        gate_479_inst_h::to_handset(json!({})),
+    );
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    let (id, mut journal) = config_journal(&root);
+    let start = step_of(&journal, "start", false);
+    assert_eq!(start["n"], json!(7), "{journal}");
+    assert_eq!(start["state"], "planned", "{journal}");
+    for configuration in [false, true] {
+        assert_eq!(
+            swap_of(&journal, configuration)["state"],
+            "done",
+            "{journal}"
+        );
+    }
+    assert!(journal["rollback"].is_null(), "{journal}");
+    assert_eq!(spawns(&host), 0);
+
+    // What the crash leaves: the record, the start step started, nothing planned after it.
+    let to = journal["inputs"]["replaced_sha256"].clone();
+    assert!(to.is_string(), "{journal}");
+    journal["rollback"] = json!({
+        "started_at_unix_ms": host.now_unix_ms(),
+        "to": to,
+        "failed": ["ready"],
+        "reversed_at_unix_ms": null,
+    });
+    journal["steps"][6]["state"] = json!("started");
+    write_json(
+        &root
+            .join("install")
+            .join("operations")
+            .join(format!("{id}.json")),
+        &journal,
+    );
+
+    let (resumed, _) = gate_479_inst_h::rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_eq!(top_code(&resumed), "install_command_done", "{resumed}");
+    assert!(
+        !has_refusal(&resumed["outcome"], "config_rolled_back"),
+        "{resumed}"
+    );
+    assert!(resumed.get("rollback").is_none(), "{resumed}");
+
+    // The new files run: one start, on the new configuration; nothing was put back.
+    assert_eq!(spawns(&host), 1, "{:?}", host.runtime.calls.borrow());
+    assert!(host.runtime.running.get());
+    assert_ne!(config_bytes(&root), old);
+    let journal = journal_named(&root, &id);
+    assert!(journal["finished_at_unix_ms"].is_u64(), "{journal}");
+    assert!(
+        journal["rollback"]["reversed_at_unix_ms"].is_null(),
+        "{journal}"
+    );
+    assert!(
+        steps_of(&journal)
+            .iter()
+            .all(|step| step["kind"] != "reverse_files"),
+        "{journal}"
+    );
 }

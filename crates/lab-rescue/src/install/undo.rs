@@ -35,7 +35,7 @@ use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal, RollbackGatePart};
 use crate::watchdog::decide::{Journal as OwnerJournal, OwnerLock};
 use crate::watchdog::observe;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -317,6 +317,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     } else {
         None
     };
+    // Workflow #515 START-ROLLBACK fix round 2: a swap whose kept copy is gone while its file is
+    // still the operation's version refuses before anything is moved or written.
+    refuse_kept_copy_gone(&operation)?;
     // Workflow #463 S3-18: what the undo of a placement changes of its game's scheduling, read
     // before its first step and recorded with its start; fix round 1: an undo run again after it
     // stopped answers what its record holds.
@@ -457,6 +460,39 @@ fn undone_record(step: &journal::Step, kept: &[String]) -> Value {
         .unwrap_or_else(|| json!({}));
     record["kept"] = json!(kept);
     record
+}
+
+/// Workflow #515 START-ROLLBACK fix round 2 (`contracts/install-cli.md`, "Undo and resume"): the
+/// undo refuses, before it moves or writes anything, while a swap step it would reverse replaced a
+/// file (`old` and `old_sha256` in its intent) whose kept copy (`old`) is gone and its file still
+/// holds the operation's version (`sha256`): reversed, that file would be set aside and its path
+/// left without one, the undo answering done. The refusal is `swap_not_reversed` of `install undo`
+/// with `files` ([`super::config_swap::swap_files`]: the file, the kept copy and the part, each as
+/// it is now), caused by `build_invalid` naming the kept copy, as a put-back that finds no copy is
+/// refused. A copy put back, the undo runs again as before.
+fn refuse_kept_copy_gone(operation: &Operation<'_>) -> Result<(), Outcome> {
+    let paths = operation.paths();
+    for step in reversed_steps(&operation.journal().steps) {
+        if step.kind != StepKind::SwapFile {
+            continue;
+        }
+        let intent: SwapIntent = operation.intent(step.n)?;
+        let (Some(old), Some(_)) = (&intent.old, &intent.old_sha256) else {
+            continue;
+        };
+        let old = paths.step(old);
+        let own = files::sha256_file(&paths.step(&intent.dst))
+            .is_ok_and(|(actual, _)| actual == intent.sha256);
+        if own && !old.exists() {
+            return Err(super::refusal(UNDO, InstallRefusal::SwapNotReversed)
+                .files(super::config_swap::swap_files(operation, step.n)?)
+                .joined(
+                    CauseRelation::CausedBy,
+                    super::refusal(UNDO, InstallRefusal::BuildInvalid).path(&old),
+                ));
+        }
+    }
+    Ok(())
 }
 
 /// Reverses one started or done step of `operation` (`install undo`'s table, and an automatic
