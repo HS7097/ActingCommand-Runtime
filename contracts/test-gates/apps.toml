@@ -3447,6 +3447,14 @@ tests = [
 ]
 incident = []
 
+# Workflow #522 S4b (contracts/component-interfaces.md, the package row 49; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts a box's display_anchor anywhere in a task file (a colour probe's, an OCR target's, a verify template's, a colour check's), whatever it holds, as package 49, in a pack of either mode, and a task file without it as 3; this build's range [3, 49] holds 49 and one that ends at 48 does not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4b::s4b_a_display_anchor_needs_revision_49_and_a_task_without_it_keeps_its_revision",
+]
+incident = ["#522 S4b"]
+
 # FACT-PREFIX (the coordinator's work order of 12-15; runtime-client 27; contracts/runtime-fact-store.md, "Read operation"): the installer's configuration read asks the keys config_seen reads (config.parameters., config.start, config.selection, host.config_overrides, host.scheduling_pause, device.link) of a Runtime whose root's live manifest declares runtime-client 27: with the fake Runtime's whole store past the frame, stop --hold reads by prefixes, pauses, closes and records the instruction in its S0; against a live build declaring 26 it reads whole and is refused runtime_stop_failed before anything is paused; config_seen of the records those prefixes keep is config_seen of every record. The Lab's overview asks its blocks' keys of a Runtime whose program root declares 27 and answers its catalog block with no warning; against one declaring 26 it reads whole and the refusal past the frame is its warning, as before; the manifest's reading keeps prefixes for 27 and 28 alone, not without a root or a manifest, for another schema, for 26 or for a manifest that is no JSON (the reading's failure). Fix round 1 (the independent review's B1, B2, B3 and B6): the constants config_seen compares a record's key with are the entries of its prefix table, no more and no fewer; from a root declaring 27 whose configuration file is not there (found by the program's place alone), the instance settings the live forms read (do, ensure, wait, session recover --capture) and the instance listing's backend column come from one read by the prefix config.parameters. each, past the frame; from a program outside any installed root, or a root whose manifest is no JSON, the whole read's refusal past the frame names why it was whole (install_root_unresolved, install_build_manifest_unreadable).
 [[gate]]
 coverage = "Y"

@@ -54,7 +54,7 @@
 
 use super::final_state::FinalState;
 use super::{
-    ContainedTaskError, ContainedTaskEvaluationTiming, ContainedTaskRunError, ContainedTaskRuntime,
+    ContainedTaskEvaluationTiming, ContainedTaskRunError, ContainedTaskRuntime,
     ContainedTaskTimingContext, PageObservation, PreparedContainedTask, Scene, StepPacing,
     TaskOperation, observe_instant_span,
 };
@@ -656,6 +656,8 @@ impl PreparedContainedTask {
             })
             .map_err(ContainedTaskRunError::Boundary)?;
         let failure_code = crate::page_batch_failure_code(&results);
+        // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+        let unresolved = super::page_batch_unresolved(&results);
         let evaluations = results
             .map_err(|error| PageDetectorError::fatal(error.to_string()))
             .and_then(require_all_page_evaluations);
@@ -669,7 +671,10 @@ impl PreparedContainedTask {
                 Ok(())
             }
             Err(error) if loading.decides() => {
-                Err(ContainedTaskError::with_detail(failure_code, error.to_string()).into())
+                Err(
+                    super::page_recognition_failure(unresolved, failure_code, error.to_string())
+                        .into(),
+                )
             }
             Err(_) => Ok(()),
         }

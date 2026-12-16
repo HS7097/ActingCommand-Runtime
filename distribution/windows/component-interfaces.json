@@ -6,7 +6,7 @@
     "install-control": [0, 0],
     "ledger": [3, 15],
     "runtime-client": [18, 28],
-    "package": [3, 48],
+    "package": [3, 49],
     "runtime-outcomes": [1, 1],
     "external-proxy": [1, 1]
   }
