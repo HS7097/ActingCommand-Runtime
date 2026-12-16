@@ -126,13 +126,20 @@ fn hs1_backend_rows_read_only_until_hs2() {
         assert_eq!(row.settable, Settable::Yes, "{key}");
         assert_eq!(row.since, "0.12.39", "{key}");
     }
+    // Workflow #515 ACIPB-WIRE: `acipb` in both lists.
     assert_eq!(
         TOUCH_BACKEND_TOKENS,
-        ["adb_shell_input", "maatouch", "minitouch", "nemu_ipc"]
+        [
+            "acipb",
+            "adb_shell_input",
+            "maatouch",
+            "minitouch",
+            "nemu_ipc"
+        ]
     );
     assert_eq!(
         CAPTURE_BACKEND_TOKENS,
-        ["adb", "droidcast_raw", "nemu_ipc", "scrcpy"]
+        ["acipb", "adb", "droidcast_raw", "nemu_ipc", "scrcpy"]
     );
 
     // The file layer reports both, explicit and (HS-2) settable.

@@ -2204,6 +2204,7 @@
       "uncertain": false,
       "values": {
         "ios_front_mismatch": "optional",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2213,7 +2214,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch.",
+      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -23147,6 +23148,7 @@
       "uncertain": false,
       "values": {
         "device_label": "required",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -23156,7 +23158,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front.",
+      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front. Workflow #515 ACIPB-WIRE: also the open or the input of a handset whose touch is ACIPB while another writer holds the phone's one writer seat (acipb_problem writer_busy): refused, not waited for, not taken and not asked again, and never a code that climbs the ladder; nothing was pressed.",
       "common_causes": "A person is using the handset.",
       "handling": "Leave the handset on the home screen or the instance's application."
     },

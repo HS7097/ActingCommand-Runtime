@@ -769,6 +769,44 @@ struct StoredDeviceEvidence {
     /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed a gesture whose
     /// press is not known to have ended failed, when it did.
     ios_input_release: Option<IosInputFailure>,
+    /// Workflow #515 ACIPB-WIRE: why an Android handset's touch open, input or frame through
+    /// ACIPB failed or was refused.
+    acipb: Option<AcipbFailure>,
+}
+
+/// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): why an Android
+/// handset's touch open, input or frame through ACIPB failed or was refused: the one cause
+/// (`acipb_problem`, which also says the code it lands on), the handset's label
+/// (`handset:<alias>`, never its serial; `device_label` of the code it lands on), and, for a frame
+/// whose PNG picture is not of the size its header names, the two sizes. Never a text the phone
+/// answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcipbFailure {
+    pub problem: crate::AcipbProblem,
+    pub device_label: String,
+    pub sizes: Option<AcipbFrameSizes>,
+}
+
+impl AcipbFailure {
+    /// The cause `problem` of the handset labelled `device_label` alone.
+    pub fn of(problem: crate::AcipbProblem, device_label: impl Into<String>) -> Self {
+        Self {
+            problem,
+            device_label: device_label.into(),
+            sizes: None,
+        }
+    }
+}
+
+/// Workflow #515 ACIPB-WIRE: the size an ACIPB frame's header names and the size of its PNG
+/// picture, when the two differ (`capture_frame_invalid`, values `frame_width`, `frame_height`,
+/// `picture_width`, `picture_height`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcipbFrameSizes {
+    pub header_width: u32,
+    pub header_height: u32,
+    pub picture_width: u32,
+    pub picture_height: u32,
 }
 
 /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): why an iOS
@@ -944,6 +982,21 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .and_then(|evidence| evidence.ios_input_release)
+    }
+
+    /// Workflow #515 ACIPB-WIRE: this error as an Android handset's touch open, input or frame
+    /// through ACIPB that failed or was refused, for `failure`.
+    pub fn with_acipb_failure(mut self, failure: AcipbFailure) -> Self {
+        self.evidence.get_or_insert_with(Default::default).acipb = Some(failure);
+        self
+    }
+
+    /// Workflow #515 ACIPB-WIRE: why the ACIPB touch open, input or frame this error ended failed,
+    /// when it was one ([`Self::with_acipb_failure`]).
+    pub fn acipb_failure(&self) -> Option<&AcipbFailure> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.acipb.as_ref())
     }
 
     /// Workflow #479 F-3a: this error as a picture its backend refused as no frame (`refusal`),

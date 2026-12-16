@@ -127,6 +127,9 @@ fn runtime_capture_backend(
         CaptureBackendName::Scrcpy => Ok(RuntimeCaptureBackend::Scrcpy),
         // Workflow #479 F-3a: an iOS handset's frame (`runtime-client` 13).
         CaptureBackendName::AcibScreenCapture => Ok(RuntimeCaptureBackend::AcibScreenCapture),
+        // Workflow #515 ACIPB-WIRE: an Android handset's frame through ACIPB (`runtime-client`
+        // 30).
+        CaptureBackendName::Acipb => Ok(RuntimeCaptureBackend::Acipb),
     }
 }
 

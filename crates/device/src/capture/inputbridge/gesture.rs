@@ -79,13 +79,19 @@
 //!   failure, its class unchanged ([`InputBridgeStepFailed::Over`]), never the session. After an
 //!   answer whose connection is closing nothing more is written to a session
 //!   ([`InputBridgeSession::closing`]).
-//! - **Not checked yet, as it stands** (the slice that wires it in): the bound screen's rotation
-//!   is read but not compared with the frame, which carries only its width and height, so a
-//!   screen turned by half a turn, its size the same, is pressed as the frame was; and the hello's
-//!   `idle_timeout_ms` is read and dropped, not compared with the plan's longest gap between two
-//!   frames, so a plan whose gap passes it (a long tap's hold, a drag's hold) is still pressed,
-//!   its later frame then not written or answered `TRANSPORT_UNKNOWN_OUTCOME`: not known, never
-//!   asked again.
+//!
+//! Workflow #515 ACIPB-WIRE (the touch backend `acipb` calls it; the two checks the fix left for
+//! this slice):
+//!
+//! - **The rotation**: the frame an input rests on carries the screen's rotation its producer read
+//!   (an ACIPB frame's header), and the bound screen's must be it (`FrameStale` else, nothing
+//!   sent), so a screen turned by half a turn, its size the same, is no longer pressed as the frame
+//!   was. A frame whose producer read no rotation is compared by its size alone.
+//! - **The idle time**: the session keeps the hello's `idle_timeout_ms`, and a plan whose longest
+//!   gap between two of its frames is not under it less [`INPUTBRIDGE_IDLE_MARGIN_MS`] presses
+//!   nothing (`PlanUnusable`, its session closed): no `ping` keeps a session alive in a gesture.
+//! - **The time it asks again within** is its caller's: the input's own time limit
+//!   ([`inputbridge_gesture_within`]); [`inputbridge_gesture`] keeps the bounds' own.
 
 use super::InputBridgeSource;
 use super::answer::{
@@ -110,6 +116,10 @@ pub const INPUTBRIDGE_TAP_HOLD_MS: u64 = 50;
 /// user's number times this, plus the application's own number: the user an application runs as
 /// is its uid divided by this. Android's own scheme, not a bound of the Runtime.
 pub const ANDROID_PER_USER_RANGE: u32 = 100_000;
+/// Workflow #515 ACIPB-WIRE: how far under the hello's `idle_timeout_ms` the longest gap between
+/// two frames of a plan must stay, so that the module's idle watchdog never ends a session in a
+/// gesture: one second, a constant of this build.
+pub const INPUTBRIDGE_IDLE_MARGIN_MS: u64 = 1_000;
 
 /// One gesture, in the frame's pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +162,38 @@ impl InputBridgeGesture {
             Self::Drag(plan) => plan.events().to_vec(),
         }
     }
+
+    /// Workflow #515 ACIPB-WIRE: how long the gesture's plan takes from its press to its lift,
+    /// and how many frames it sends: what its caller's own time limit is made of.
+    pub fn planned(&self) -> (Duration, usize) {
+        let events = self.events();
+        let length = events
+            .iter()
+            .fold(Duration::ZERO, |length, event| match event {
+                SegmentedSwipeEvent::Hold(hold_ms) => {
+                    length.saturating_add(Duration::from_millis(*hold_ms))
+                }
+                SegmentedSwipeEvent::Move {
+                    delay_before_ms, ..
+                } => length.saturating_add(Duration::from_millis(*delay_before_ms)),
+                SegmentedSwipeEvent::Down(_) | SegmentedSwipeEvent::Up => length,
+            });
+        let frames = events
+            .iter()
+            .filter(|event| !matches!(event, SegmentedSwipeEvent::Hold(_)))
+            .count();
+        (length, frames)
+    }
 }
 
 /// The frame an input rests on: its width and height in pixels, which the bound screen's must be.
+/// Workflow #515 ACIPB-WIRE: and the screen's rotation, 0 to 3, when the frame's producer read one
+/// (an ACIPB frame's header), which the bound screen's must be too; `None` compares no rotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeFrameSize {
     pub width: u32,
     pub height: u32,
+    pub rotation: Option<u8>,
 }
 
 impl InputBridgeFrameSize {
@@ -290,6 +325,19 @@ impl InputBridgePlan {
             },
             rest: planned,
         })
+    }
+
+    /// Workflow #515 ACIPB-WIRE: the longest time between two frames of the plan the session sends
+    /// one after the other (the press and the first after it among them): the longest the session
+    /// stays idle in the gesture.
+    pub fn longest_gap(&self) -> Duration {
+        let mut before = Duration::ZERO;
+        let mut longest = Duration::ZERO;
+        for planned in &self.rest {
+            longest = longest.max(planned.after.saturating_sub(before));
+            before = planned.after;
+        }
+        longest
     }
 }
 
@@ -544,6 +592,8 @@ pub fn inputbridge_open(
 /// the Android user `android_user`, the bound uid's user is it (`BoundOtherUser` else; none
 /// expected, none checked); the bound screen is `frame`'s size (`FrameStale` else). A failing
 /// answer is `BindRefused` (or an outcome not known); each hands the session back running.
+/// Workflow #515 ACIPB-WIRE: and when `frame` carries its screen's rotation, the bound screen's
+/// rotation is it (`FrameStale` else).
 pub fn inputbridge_bind(
     session: InputBridgeSession,
     package: &str,
@@ -567,7 +617,12 @@ pub fn inputbridge_bind(
         Some(InputBridgeTouchProblem::BoundOtherPackage)
     } else if android_user.is_some_and(|user| bound.bound_uid / ANDROID_PER_USER_RANGE != user) {
         Some(InputBridgeTouchProblem::BoundOtherUser)
-    } else if bound.width != frame.width || bound.height != frame.height {
+    } else if bound.width != frame.width
+        || bound.height != frame.height
+        || frame
+            .rotation
+            .is_some_and(|rotation| rotation != bound.rotation)
+    {
         Some(InputBridgeTouchProblem::FrameStale)
     } else {
         None
@@ -586,12 +641,28 @@ pub fn inputbridge_bind(
 /// binding's generation and that `gesture_id`. A frame that failed ends the gesture (nothing after
 /// it is sent): while nothing was pressed it hands the session back running; ACIPB-T1A's fix:
 /// once something may have been pressed it closes the session and hands back the ask's end
-/// (`frame_failed`). Done when the `up` is answered done with no contact down.
+/// (`frame_failed`). Done when the `up` is answered done with no contact down. Workflow #515
+/// ACIPB-WIRE: first, a plan whose longest gap between two frames is not under the session's idle
+/// time less [`INPUTBRIDGE_IDLE_MARGIN_MS`] sends nothing (`PlanUnusable`), the session handed back
+/// running.
 pub fn inputbridge_stroke(
     mut session: InputBridgeSession,
     bound: &InputBridgeBound,
     plan: &InputBridgePlan,
 ) -> Result<InputBridgeSession, InputBridgeStepFailed> {
+    let idle_limit = session
+        .idle_timeout()
+        .saturating_sub(Duration::from_millis(INPUTBRIDGE_IDLE_MARGIN_MS));
+    if plan.longest_gap() >= idle_limit {
+        return Err(InputBridgeStepFailed::running(
+            session,
+            InputBridgeTouchFailure::at(
+                InputBridgeStep::BeforeDown,
+                InputBridgeTouchProblem::PlanUnusable,
+                None,
+            ),
+        ));
+    }
     let generation = bound.binding_generation;
     let gesture = session.next_gesture();
     let (mut session, pressed) =
@@ -697,6 +768,21 @@ pub fn inputbridge_gesture(
     frame: InputBridgeFrameSize,
     gesture: &InputBridgeGesture,
 ) -> InputBridgeGestureEnd {
+    let within = source.bounds.ask_again_within;
+    inputbridge_gesture_within(source, package, android_user, frame, gesture, within)
+}
+
+/// Workflow #515 ACIPB-WIRE: [`inputbridge_gesture`], asking no more once the gesture has used
+/// more than `within`, its caller's own time limit for the input, in place of the bounds'
+/// `ask_again_within`.
+pub fn inputbridge_gesture_within(
+    source: &InputBridgeSource,
+    package: &str,
+    android_user: Option<u32>,
+    frame: InputBridgeFrameSize,
+    gesture: &InputBridgeGesture,
+    within: Duration,
+) -> InputBridgeGestureEnd {
     let plan = match InputBridgePlan::of(gesture, frame) {
         Ok(plan) => plan,
         Err(problem) => {
@@ -720,7 +806,7 @@ pub fn inputbridge_gesture(
     loop {
         let end = ask(source, package, android_user, frame, &plan);
         spent = spent.saturating_add(end.spent);
-        let again = end.asks_again() && spent <= bounds.ask_again_within;
+        let again = end.asks_again() && spent <= within;
         match (end.failure, waits.next()) {
             (Some(failure), Some(wait)) if again => {
                 asks += 1;

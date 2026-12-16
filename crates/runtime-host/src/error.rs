@@ -914,6 +914,17 @@ impl RuntimeHostError {
                 ..RuntimeHostFailureContext::default()
             }),
         };
+        // Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): an
+        // Android handset's touch open, input or frame through ACIPB lands on the existing code its
+        // cause names, before any value is attached: another writer's seat `device_in_use` (never
+        // a code that climbs the ladder), a sleeping phone `device_asleep`, another application in
+        // front `application_not_foreground`, a frame no longer the screen `capture_frame_stale`;
+        // any other cause keeps the operation's own code. Its cause is its value `acipb_problem`.
+        let acipb = error.failure_context().acipb_failure().cloned();
+        let runtime_error = match &acipb {
+            Some(failure) => runtime_error.landed_on(failure),
+            None => runtime_error,
+        };
         // #411 A50: a failed capture open says why (`capture_open_cause`), with the application
         // package and the emulator instance index when the device backend knows them.
         let runtime_error = if spelled(
@@ -988,11 +999,46 @@ impl RuntimeHostError {
             }
             None => runtime_error,
         };
+        // Its values go on a code that declares them: one it landed on, or the operation's own
+        // code of a touch open, an input, a capture open, a capture or a frame of no usable layout
+        // (the two sizes on that last one alone).
+        let runtime_error = match acipb {
+            Some(failure)
+                if acipb_landing_code(&failure).is_some()
+                    || spelled(
+                        kernel_code,
+                        &[
+                            DeviceSelfCheckFailure::InputBackendOpenFailed.code(),
+                            SharedCode::InputBackendOperationFailed.code(),
+                            DeviceSelfCheckFailure::CaptureBackendOpenFailed.code(),
+                            SharedCode::CaptureBackendOperationFailed.code(),
+                            SharedCode::CaptureFrameInvalid.code(),
+                        ],
+                    ) =>
+            {
+                let sizes = spelled(kernel_code, &[SharedCode::CaptureFrameInvalid.code()]);
+                runtime_error
+                    .with_more_outcome_values(|outcome| acipb_values(outcome, &failure, sizes))
+            }
+            _ => runtime_error,
+        };
         if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
             runtime_error.into_fatal()
         } else {
             runtime_error
         }
+    }
+
+    /// Workflow #515 ACIPB-WIRE: this error on the existing code `failure`'s cause lands on
+    /// (`AcipbProblem::landing`), not fatal; a cause that keeps the operation's own code leaves it
+    /// as it is.
+    fn landed_on(mut self, failure: &actingcommand_device::AcipbFailure) -> Self {
+        let Some(code) = acipb_landing_code(failure) else {
+            return self;
+        };
+        self.code = HostErrorCode::Registered(code);
+        self.projection.fatal = false;
+        self
     }
 
     pub(crate) fn readonly_capture(error: &ExecutionKernelError) -> Self {
@@ -1363,6 +1409,54 @@ fn ios_application_cause(failure: actingcommand_device::IosApplicationFailure) -
     match failure.acib_stage {
         Some(stage) => cause.acib_application_stage(stage),
         None => cause,
+    }
+}
+
+/// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the existing
+/// code an ACIPB failure lands on by its cause: another writer's seat `device_in_use` (never a code
+/// that climbs the ladder), a sleeping phone `device_asleep`, another application in front
+/// `application_not_foreground`, a frame no longer the screen `capture_frame_stale`; `None` for a
+/// cause that keeps the operation's own code.
+pub(crate) fn acipb_landing_code(failure: &actingcommand_device::AcipbFailure) -> Option<Code> {
+    use actingcommand_device::AcipbLanding;
+    match failure.problem.landing() {
+        AcipbLanding::InUse => Some(crate::codes::DeviceStateHostCode::InUse.code()),
+        AcipbLanding::Asleep => {
+            Some(actingcommand_device::codes::DeviceStateCode::DeviceAsleep.code())
+        }
+        AcipbLanding::NotInFront => Some(HostCode::ApplicationNotForeground.code()),
+        AcipbLanding::FrameStale => {
+            Some(actingcommand_device::StreamCaptureCode::CaptureFrameStale.code())
+        }
+        AcipbLanding::Kept => None,
+    }
+}
+
+/// Workflow #515 ACIPB-WIRE: the values of an ACIPB failure on the code it landed on: its cause
+/// (`acipb_problem`); the handset's label where that code requires it (`device_in_use`,
+/// `device_asleep`); and, with `sizes` (on `capture_frame_invalid`), for a PNG picture whose size
+/// is not its header's, the header's (`frame_width`, `frame_height`) and the picture's
+/// (`picture_width`, `picture_height`).
+fn acipb_values(
+    outcome: Outcome,
+    failure: &actingcommand_device::AcipbFailure,
+    sizes: bool,
+) -> Outcome {
+    use actingcommand_device::AcipbLanding;
+    let outcome = outcome.acipb_problem(failure.problem);
+    let outcome = match failure.problem.landing() {
+        AcipbLanding::InUse | AcipbLanding::Asleep => {
+            outcome.device_label(failure.device_label.as_str())
+        }
+        AcipbLanding::NotInFront | AcipbLanding::FrameStale | AcipbLanding::Kept => outcome,
+    };
+    match failure.sizes.filter(|_| sizes) {
+        Some(sizes) => outcome
+            .frame_width(sizes.header_width)
+            .frame_height(sizes.header_height)
+            .picture_width(sizes.picture_width)
+            .picture_height(sizes.picture_height),
+        None => outcome,
     }
 }
 

@@ -117,9 +117,10 @@ fn session_instance_registry_contract(
         "required_fields": ["serial", "game", "server"],
         "recommended_fields": ["package", "adb_path", "capture_backend", "touch_backend"],
         // Workflow #411 Lab L4: the choices an actingd instance may name; actingd refuses the
-        // automatic ones (`*_backend_must_be_explicit`).
-        "capture_backends": ["adb", "droidcast_raw", "nemu_ipc", "scrcpy"],
-        "touch_backends": ["nemu_ipc", "maatouch", "minitouch", "adb_shell_input"],
+        // automatic ones (`*_backend_must_be_explicit`). Workflow #515 ACIPB-WIRE: `acipb`, a
+        // handset's alone.
+        "capture_backends": ["adb", "droidcast_raw", "nemu_ipc", "scrcpy", "acipb"],
+        "touch_backends": ["nemu_ipc", "maatouch", "minitouch", "adb_shell_input", "acipb"],
         "instances": instances
     }))
 }

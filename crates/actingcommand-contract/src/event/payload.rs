@@ -4344,6 +4344,10 @@ impl TaskGeometryObservation {
                 // Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture is its display.
                 crate::CaptureGeometrySource::AcibScreenshot { .. },
                 CaptureBackendName::AcibScreenCapture
+            ) | (
+                // Workflow #515 ACIPB-WIRE (`ledger` 16): an ACIPB frame's header is its display.
+                crate::CaptureGeometrySource::AcipbFrameHeader,
+                CaptureBackendName::Acipb
             )
         );
         if geometry.backend != frame.backend
@@ -4472,6 +4476,12 @@ fn same_geometry_source_binding(
             crate::CaptureGeometrySource::AcibScreenshot { .. },
             crate::CaptureGeometrySource::AcibScreenshot { .. },
         ) => true,
+        // Workflow #515 ACIPB-WIRE: an Android handset's ACIPB frames, of one handset whatever
+        // their rotation.
+        (
+            crate::CaptureGeometrySource::AcipbFrameHeader,
+            crate::CaptureGeometrySource::AcipbFrameHeader,
+        ) => true,
         _ => false,
     }
 }
@@ -4493,7 +4503,25 @@ fn validate_geometry_source(
                 ..
             }
         );
+        // Workflow #515 ACIPB-WIRE (`ledger` 16): an ACIPB frame's header is its display, whole
+        // and untransformed, its rotation the header's; and only it records a rotation so.
+        let frame_header = matches!(
+            geometry.rotation,
+            crate::CaptureRotationObservation::Observed {
+                source: crate::CaptureRotationSource::FrameHeader,
+                ..
+            }
+        );
         let consistent = match geometry.source {
+            crate::CaptureGeometrySource::AcipbFrameHeader => {
+                geometry.backend == crate::CaptureBackendName::Acipb
+                    && frame_header
+                    && matches!(
+                        geometry.frame_transform,
+                        None | Some(crate::CaptureFrameTransform::Identity)
+                    )
+            }
+            _ if frame_header => false,
             crate::CaptureGeometrySource::AcibScreenshot { shape } => {
                 geometry.backend == crate::CaptureBackendName::AcibScreenCapture
                     && shape == crate::CaptureFrameShape::of(geometry.logical_display_extent)

@@ -25,11 +25,14 @@ An instance entry of the actingd configuration takes an optional member `device`
 - A handset names no `serial`, `host`, `port` or `connect` (its target is the bound serial, and
   USB has no `adb connect`), no discovery key (`instance_index`, `instance_name`) and no
   `nemu_app_index`.
-- A handset selects only the backends a handset has: input `adb_shell_input`, `maatouch` or
-  `minitouch`; capture `adb` or `scrcpy`. Nemu IPC does not exist on a phone, and DroidCast is a
-  third-party component no handset may select. `scrcpy` is an explicit choice only; an emulator
-  may select it too since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52), beside a touch backend
-  other than `nemu_ipc` (Nemu touch pairs only with Nemu capture).
+- A handset selects only the backends a handset has: input `adb_shell_input`, `maatouch`,
+  `minitouch` or `acipb`; capture `adb`, `scrcpy` or `acipb`. Nemu IPC does not exist on a phone,
+  and DroidCast is a third-party component no handset may select. `scrcpy` is an explicit choice
+  only; an emulator may select it too since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52),
+  beside a touch backend other than `nemu_ipc` (Nemu touch pairs only with Nemu capture).
+- Workflow #515 ACIPB-WIRE (`actingd-config` revision 55): `acipb` (touch and capture) is an
+  Android handset's alone, an explicit choice only, with no pairing rule between the two; an
+  emulator that names it for either is `backend_kind_unsupported` ("The ACIPB backends", below).
 - A handset's alias is at most 248 bytes, so its label `handset:<alias>` fits the 256 bytes of a
   `name` value (coordinator ruling 2026-10-13).
 - A fixture entry names no `device` (`fixture_device_fields_forbidden`).
@@ -98,8 +101,9 @@ device instance's backends as `instance.<instance id>.touch_backend` and
 `instance.<instance id>.capture_backend` (section `instance`, by the device layer's own names,
 settable since #402 HS-2: a change switches the device, [runtime-config.md](runtime-config.md),
 "Switching an instance's backends"); a fixture has neither. Which backends each kind has is the
-rule above (an emulator: every touch backend and every capture backend, `scrcpy` since 0.12.170; a handset: no
-`nemu_ipc`, no `droidcast_raw`), and Nemu touch works only beside Nemu capture. actingd applies it
+rule above (an emulator: every touch backend and every capture backend but `acipb`, `scrcpy` since
+0.12.170; a handset: no `nemu_ipc`, no `droidcast_raw`), and Nemu touch works only beside Nemu
+capture. actingd applies it
 to the file (`device_config_invalid` with `backend_kind_unsupported`;
 `nemu_input_requires_paired_capture`); the configuration's whole-instance check applies the same
 rule, which the host fills in from the device layer, to the values in effect, and so to an
@@ -199,6 +203,69 @@ application runs is not an open's condition.
 
 No record, key, code or word is added; the switch's refusal no longer names `display_missing` or
 `application_not_running`, and a switch to Nemu touch no longer needs the application running.
+
+## The ACIPB backends (Workflow #515 ACIPB-WIRE)
+
+`acipb` (display name "ACIPB") is an Android handset's touch and capture through its InputBridge
+module, in the simplest form that works: one session per gesture and one single-frame command per
+frame. Whether a phone runs it is its handshake's alone: nothing reads the phone's model, kernel or
+properties, and no list of phones is kept. A session kept for a lease, a kept stream of frames and
+keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
+
+- **Selection.** `touch_backend: "acipb"` and `capture_backend: "acipb"` (`actingd-config` 55), each
+  an explicit choice of a bound Android handset alone, either beside any other backend a handset
+  has. An emulator naming it is `device_config_invalid` `backend_kind_unsupported` (by check-config
+  and a start; an instruction `config_value_invalid` `backend_kind_unsupported`); an iOS handset
+  names no backend. The Lab's capability table lists each with `device_kinds: ["handset"]` and the
+  status `unverified`; `instance add --handset android` takes them.
+- **The touch's open is its handshake.** First the self-check: the policy's, the controlled root's
+  and the touch channel's status. It holds the phone back only for a quarantine it says in so many
+  words (`policy_quarantined`, `kernel_quarantined`, `broker_quarantined`); everything else it
+  noted goes into the open's report as closed words (`self_check <word>`). Then one session: its
+  hello (it must list protocol version 2), the handshake's `ping`, the session's `capabilities` and
+  its close. Done, the open passes and its report ([backend-open-observation.md](backend-open-observation.md),
+  "ACIPB") records the protocol (`inputbridge protocol 2`) and the screen the capabilities answered.
+  Another writer holding the phone's one writer seat is `device_in_use` (`acipb_problem`
+  `writer_busy`, with `device_label`): refused, not waited for, not taken, not asked again, and
+  never a code that climbs the ladder (the preparation's self-check fails with that code too). A
+  hello that says input is not available is `device_asleep` (`input_unavailable`): nothing is sent
+  and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
+  hello, no version 2, a session that ended before its hello, a handshake refused) is
+  `input_backend_open_failed` with its one closed cause.
+- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session that
+  binds the instance's `application_id` and checks, before anything is pressed, that the package
+  and the Android user bound are the instance's (`android_user_id`, `0` when absent;
+  `application_not_foreground` with `bound_other_package` or `bound_other_user`, or with
+  `not_in_front` when the application does not own the focus), that the bound screen's width and
+  height are the frame's the input rests on and, when that frame's producer read one (an ACIPB
+  frame's header), its rotation too (`capture_frame_stale` with `frame_stale`), and that the
+  longest gap between two frames of its plan is under the hello's `idle_timeout_ms` less one second
+  (`input_backend_operation_failed` with `plan_unusable`; no ping keeps a session alive). An input
+  that rests on no frame the Runtime committed presses nothing (`frame_missing`). The device layer
+  asks again only within the input's own time limit; a binding lost at the press is
+  `capture_frame_stale` (`layout_changed`) or `application_not_foreground` (`not_in_front`), and the
+  layer above takes a new frame. An outcome not known (`outcome_unknown`, `still_pressed`, an answer
+  that did not come or could not be read) is `input_backend_operation_failed` and is never asked
+  again.
+- **Keys and text.** The back key alone, as the system's `input keyevent KEYCODE_BACK` through
+  adb's shell (the `adb_shell_input` way), not yet verified on a phone whose touch is ACIPB; every
+  other key and every text are refused before anything is sent. The reset (`touch-probe`) sends
+  nothing: no session is kept between two inputs.
+- **A frame** is one single-frame command (`exec-out`): its 40-byte header and its PNG picture,
+  decoded. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
+  source `frame_header`, untransformed); the display's geometry is the last frame's, and no command
+  reads `wm size` or `dumpsys display`. A picture of another size than its header names is
+  `capture_frame_invalid` with both sizes (`picture_size_mismatch`; `frame_width`, `frame_height`
+  the header's, `picture_width`, `picture_height` the picture's); bytes that are no frame are
+  `frame_unreadable`. The open's first frame is the capture's handshake (`capture_check`). A
+  snapshot backend: taken after the call, a frame meets any lower bound.
+- **Device state.** A handset whose touch backend in effect is `acipb` is awake and unlocked by
+  convention: the start gate's and the in-run screen checks read neither its power nor its
+  keyguard and send it nothing (no wake, no dismissal), and a sample records `device.screen` and
+  `device.keyguard` as `by_convention`. Its thermal, battery and in-use checks are as for any
+  handset.
+- **Privacy.** A failure carries its cause and the handset's label, never a text the phone
+  answered or its serial; the open's report names neither.
 
 ## The private binding file
 

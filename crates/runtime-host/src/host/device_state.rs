@@ -46,6 +46,13 @@
 //!   56): it joins right after its registration, before its worker starts and before the
 //!   device-link watch takes it in, so a person's direct run on it meets the start gate from the
 //!   first.
+//! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
+//!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
+//!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check
+//!   before an input nor a sample reads them; it is never woken and its keyguard never dismissed;
+//!   a sample records both facts as `by_convention` and lifts a `locked` or `asleep` hold. The
+//!   thermal, battery and foreground checks are as for any handset. A device of several members
+//!   is read by its first member's backend.
 //! - **Handsets of one device** (Workflow #437 AG-1, the coordinator's rulings of 12-05, 2 to 4):
 //!   the members of a device group of several bound to one Android device keep their own entries
 //!   of the machine, records and availability, but the device is read once: a pass samples each
@@ -80,6 +87,9 @@ pub(super) const DEVICE_KEYGUARD_FACT_KEY: &str = "device.keyguard";
 pub(super) const DEVICE_BATTERY_FACT_KEY: &str = "device.battery";
 pub(super) const DEVICE_THERMAL_FACT_KEY: &str = "device.thermal";
 pub(super) const DEVICE_SCREEN_OFF_TIMEOUT_FACT_KEY: &str = "device.screen_off_timeout_ms";
+/// Workflow #515 ACIPB-WIRE: the value of `device.screen` and `device.keyguard` of a handset whose
+/// touch is ACIPB: taken as awake and unlocked by convention, never read.
+pub(super) const BY_CONVENTION: &str = "by_convention";
 
 /// How often the sampler looks whether a sample is due and whether the Runtime stops.
 const SAMPLER_POLL: Duration = Duration::from_millis(250);
@@ -932,9 +942,15 @@ fn battery_status_word(status: BatteryStatus) -> &'static str {
     }
 }
 
-/// The `device.*` facts of a sample, by key (§7.6). No value names a device.
-fn sample_facts(sample: &Sample) -> Vec<(&'static str, ContractFactValue)> {
+/// The `device.*` facts of a sample, by key (§7.6). No value names a device. Workflow #515
+/// ACIPB-WIRE: a handset taken as awake and unlocked `by_convention` has both facts so.
+fn sample_facts(sample: &Sample, by_convention: bool) -> Vec<(&'static str, ContractFactValue)> {
     let mut facts = Vec::new();
+    if by_convention {
+        for key in [DEVICE_SCREEN_FACT_KEY, DEVICE_KEYGUARD_FACT_KEY] {
+            facts.push((key, ContractFactValue::String(BY_CONVENTION.to_owned())));
+        }
+    }
     if let Some(screen) = sample.screen {
         facts.push((
             DEVICE_SCREEN_FACT_KEY,
@@ -1110,16 +1126,31 @@ impl HostShared {
             Vec::new()
         };
         let read_timeout = reads_screen_timeout(config);
+        // Workflow #515 ACIPB-WIRE: a handset whose touch is ACIPB has neither its power nor its
+        // keyguard read.
+        let by_convention = self.screen_by_convention(reader_alias)?;
         let mut read = None;
         let reached = self.handset_state(
             reader_alias,
             DeviceStateLocation::Sample,
-            DeviceStateProbe::Power,
+            if by_convention {
+                DeviceStateProbe::Battery
+            } else {
+                DeviceStateProbe::Power
+            },
             &mut |shell: &mut dyn DeviceStateShell, application_id: &str| {
                 let mut failure = None;
                 let sample = Sample {
-                    screen: kept(read_screen(shell), &mut failure),
-                    keyguard: kept(read_keyguard(shell), &mut failure),
+                    screen: if by_convention {
+                        None
+                    } else {
+                        kept(read_screen(shell), &mut failure)
+                    },
+                    keyguard: if by_convention {
+                        None
+                    } else {
+                        kept(read_keyguard(shell), &mut failure)
+                    },
                     battery: kept(read_battery(shell), &mut failure),
                     thermal: kept(read_thermal(shell), &mut failure),
                     // Workflow #515 NO-WAKE: read only under `wake`.
@@ -1144,6 +1175,17 @@ impl HostShared {
         let Some((sample, failure)) = read.filter(|_| reached) else {
             return Ok(());
         };
+        // Workflow #515 ACIPB-WIRE: the holds see a handset taken as awake and unlocked by
+        // convention as one read so, so that a `locked` or `asleep` it held before lifts.
+        let held_by = if by_convention {
+            Sample {
+                screen: Some(ScreenState::Awake),
+                keyguard: Some(KeyguardState::None),
+                ..sample.clone()
+            }
+        } else {
+            sample.clone()
+        };
         // Fix round 1 (the coordinator's ruling 14): every member's changes in one hold of the
         // machine's lock, so a start gate's changes never fall between two members' and the
         // members' holds never part.
@@ -1159,7 +1201,7 @@ impl HostShared {
                             *member,
                             now_ms,
                             config,
-                            &sample,
+                            &held_by,
                             failure.is_some(),
                         ),
                     )
@@ -1173,7 +1215,7 @@ impl HostShared {
                     member,
                     alias,
                     config,
-                    &sample,
+                    (&sample, by_convention),
                     failure.as_ref().filter(|_| newly_unreadable),
                     &changes,
                 ),
@@ -1182,19 +1224,34 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #515 ACIPB-WIRE (the owner's ruling: a phone that runs ACIPB is unlocked and on its
+    /// home screen at all times): whether the handset `instance_alias` is taken as awake and
+    /// unlocked by convention: its touch backend in effect is `acipb`. Nothing reaches the
+    /// handset.
+    fn screen_by_convention(&self, instance_alias: &str) -> RuntimeHostResult<bool> {
+        let resolved = self
+            .execution()?
+            .resolve(instance_alias)
+            .map_err(|error| RuntimeHostError::execution(DeviceStateLocation::Read, &error))?;
+        Ok(resolved.configuration().is_some_and(|configuration| {
+            configuration.input_backend == actingcommand_contract::ACIPB_BACKEND
+        }))
+    }
+
     /// One handset's part of a sample whose changes of its holds the machine made (`changes`): its
     /// facts, then the record of a read that failed for the first time since one passed
-    /// (`failure`), then its holds' records and its availability.
+    /// (`failure`), then its holds' records and its availability. Workflow #515 ACIPB-WIRE: the
+    /// sample beside whether its handset is taken as awake and unlocked by convention.
     fn apply_sample(
         &self,
         instance_id: InstanceId,
         alias: &str,
         config: &DeviceStateConfig,
-        sample: &Sample,
+        (sample, by_convention): (&Sample, bool),
         failure: Option<&Outcome>,
         changes: &[HoldChange],
     ) -> RuntimeHostResult<()> {
-        self.record_device_state_facts(instance_id, sample, config)?;
+        self.record_device_state_facts(instance_id, sample, by_convention, config)?;
         if let Some(failure) = failure {
             self.record_device_state_observed(
                 instance_id,
@@ -1210,10 +1267,11 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
         sample: &Sample,
+        by_convention: bool,
         config: &DeviceStateConfig,
     ) -> RuntimeHostResult<()> {
         let scope = RuntimeFactScope::Instance { instance_id };
-        for (key, value) in sample_facts(sample) {
+        for (key, value) in sample_facts(sample, by_convention) {
             let now = self.clock.sample()?.unix_ms;
             let stored_at = {
                 let store = lock(&self.runtime_facts, DeviceStateLocation::Apply)?;
@@ -1541,14 +1599,21 @@ impl HostShared {
         if let Some(entry) = blocking {
             return Err(hold_failure(entry, &label));
         }
-        self.checked_screen(
-            instance_id,
-            instance_alias,
-            token,
-            connection_id,
-            &config,
-            location,
-        )?;
+        // Workflow #515 ACIPB-WIRE: a handset whose touch is ACIPB is awake and unlocked by
+        // convention: no screen check reads, wakes or dismisses anything on it.
+        if !self
+            .screen_by_convention(instance_alias)
+            .map_err(run_failure)?
+        {
+            self.checked_screen(
+                instance_id,
+                instance_alias,
+                token,
+                connection_id,
+                &config,
+                location,
+            )?;
+        }
         let members = if config.in_use_gate {
             self.member_applications(others.iter().map(|(_, alias)| alias.as_str()))
                 .map_err(run_failure)?
@@ -1661,6 +1726,11 @@ impl HostShared {
         }
         let config = self.device_state_config().map_err(run_failure)?;
         let others = self.device_state_others(instance_id).map_err(run_failure)?;
+        // Workflow #515 ACIPB-WIRE: a handset whose touch is ACIPB is awake and unlocked by
+        // convention: no screen check before its inputs, and no reading of its screen read either.
+        let by_convention = self
+            .screen_by_convention(instance_alias)
+            .map_err(run_failure)?;
         let now_ms = self.monotonic_ms().map_err(run_failure)?;
         let (due, asleep) = {
             let mut states =
@@ -1678,6 +1748,7 @@ impl HostShared {
             (due, asleep)
         };
         match config.screen_asleep {
+            _ if by_convention => Ok(()),
             AsleepScreenAction::Wake if due => self.checked_screen(
                 instance_id,
                 instance_alias,

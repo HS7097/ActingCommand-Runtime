@@ -179,7 +179,9 @@ pub use pool_view::*;
 // runtime fact `config.parameters.instance.<instance id>` of their own (`runtime_fact.rs`), in
 // place of the one `config.parameters.instance`, which a reader of 28 or lower reads and finds
 // empty; the rows and every request and answer shape are as before; `min` stays 18, declared
-// [18, 29].
+// [18, 29]. Revision 30 (Workflow #515 ACIPB-WIRE): the value `acipb` of `RuntimeCaptureBackend`,
+// which only an observation of an instance whose capture is `acipb` carries and a reader of 29 or
+// lower refuses; no request changes; `min` stays 18, declared [18, 30].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -1411,6 +1413,11 @@ pub enum RuntimeCaptureBackend {
     /// child per frame. Only a configured iOS handset's observation carries it; a reader whose
     /// `runtime-client` revision is below 13 refuses a receipt or a status that carries it.
     AcibScreenCapture,
+    /// Workflow #515 ACIPB-WIRE (`runtime-client` 30): an Android handset's frame through ACIPB,
+    /// one single-frame command per frame. Only the observation of an instance whose capture is
+    /// `acipb` carries it; a reader whose `runtime-client` revision is below 30 refuses a receipt
+    /// or a status that carries it.
+    Acipb,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

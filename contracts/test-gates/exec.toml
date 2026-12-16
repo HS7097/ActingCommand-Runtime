@@ -5943,3 +5943,19 @@ tests = [
     "actingcommand-device::lib::capture::inputbridge::gate_515_acipb_t4::acipb_t4_5_the_one_frame_is_one_exec_out_string_whose_errors_the_phone_drops",
 ]
 incident = ["#515 ACIPB-T4"]
+
+# Workflow #515 ACIPB-WIRE (contracts/device-binding.md, "The ACIPB backends"; contracts/backend-open-observation.md, "ACIPB"; ledger 16): the touch and capture backends acipb over the IB-S1a gate's scripted adb, no device. The touch's open is its self-check, then one session's hello, ping and capabilities and its close: its report names acipb, its input check passed, its input_geometry the capabilities' screen (natural 1080 x 2412, 90 degrees) and its warnings the protocol it spoke, no serial in it; the children are the three status commands and the session, whose requests are the ping and the capabilities alone (1). Every handshake not done is the open's failure with one cause, the handset's label beside it, its report failed, asked once: another writer's seat (writer_busy, landing on device_in_use), a hello whose input is not available (input_unavailable, device_asleep), a hello without version 2, a first line that is no hello, no hello, a session that ended before its hello, and a policy quarantine the self-check read (no session started); nothing but the handshake's ping is written (2). A tap and a swipe are each one session: ping, the bind of the instance's package, the down, the swipe's moves and the up, on the frame the input rests on (3). Another package or Android user bound, a bound screen of another size or rotation than that frame's, and an input with no frame press nothing, no down written (no session at all without a frame), each its cause and landing (4). A down whose outcome is not known is never asked again (5). The back key alone is sent by acipb (DeviceKey::sent_alone_by), another key and a text are refused input_unsupported and the reset sends nothing, no child started (6). A plan whose longest gap is not under the hello's idle time less one second presses nothing (plan_unusable, the session closed after its bind); one under it presses (7). A capture is one single-frame command whose frame's geometry is its header's (acipb_frame_header, rotation frame_header, identity), the display's geometry that frame's, its arguments the one exec-out string and no wm size or dumpsys display (8). A PNG picture of another size than its header names fails as a frame of no usable layout with both sizes (9).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_1_the_touchs_open_is_its_handshake_and_records_its_screen",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_2_a_handshake_not_done_is_the_opens_failure_with_its_cause",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_4_another_package_user_size_or_rotation_presses_nothing",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_5_an_outcome_not_known_is_never_asked_again",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_6_the_back_key_alone_no_text_and_a_reset_that_sends_nothing",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_8_a_frame_is_one_command_its_geometry_the_headers",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_9_a_picture_of_another_size_than_its_header_carries_both_sizes",
+]
+incident = ["#515 ACIPB-WIRE"]

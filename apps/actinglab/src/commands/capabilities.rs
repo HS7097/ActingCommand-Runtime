@@ -448,13 +448,15 @@ pub(crate) fn schema_capabilities() -> Value {
 /// and, since #402 SCRCPY-EMU, on an emulator, still unverified on both
 /// (`contracts/device-binding.md`). Workflow #411 Lab L4: the automatic choices stay
 /// listed as refused, since actingd refuses an instance that names one
-/// (`capture_backend_must_be_explicit`).
+/// (`capture_backend_must_be_explicit`). Workflow #515 ACIPB-WIRE: `acipb` on a handset alone,
+/// unverified.
 fn capture_backend_capabilities() -> Value {
     let mut backends = json!([
         {"id": "adb", "backend": "adb_screencap", "external_tool": true, "required_assets": ["adb"]},
         {"id": "droidcast_raw", "backend": "droidcast_raw", "external_tool_env": "ACTINGCOMMAND_DROIDCAST_RAW_APK", "required_assets": ["adb", "droidcast_raw_apk"]},
         {"id": "nemu_ipc", "backend": "nemu_ipc", "external_tool_env": "ACTINGCOMMAND_NEMU_FOLDER or ACTINGCOMMAND_NEMU_IPC_DLL", "required_assets": ["nemu_ipc_library"]},
         {"id": "scrcpy", "backend": "scrcpy", "required_assets": ["adb"], "device_kinds": ["emulator", "handset"]},
+        {"id": "acipb", "backend": "acipb", "required_assets": ["adb"], "device_kinds": ["handset"]},
         {"id": "auto", "fallback_allowed": true, "diagnostics_required": true},
         {"id": "auto-fastest", "probe_all_backends": true, "diagnostics_required": true}
     ]);
@@ -481,13 +483,17 @@ fn capture_backend_capabilities() -> Value {
 /// path drag (`single_touch_path_drag_v1`, Workflow #406 T3), and `adb_shell_input` performs the
 /// segmented plans (both brake drags and the path drag) through `input motionevent` from the
 /// device's Android SDK level 23 (plan Q18 (a)). HS-4 (#402): `nemu_ipc` performs the long tap
-/// and the swipe too (still no `key` or `text`).
+/// and the swipe too (still no `key` or `text`). Workflow #515 ACIPB-WIRE: `acipb` on a handset
+/// alone, unverified: every coordinate gesture on a frame the Runtime captured; its back key alone
+/// is the capability table's `input.key` row, as `adb_shell_input`'s (`key` here names an input
+/// that sends every key); no `text`.
 fn touch_backend_capabilities() -> Value {
     let mut backends = json!([
         {"id": "nemu_ipc", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},
         {"id": "maatouch", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1", "key", "text"]},
         {"id": "minitouch", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},
-        {"id": "adb_shell_input", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]}
+        {"id": "adb_shell_input", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},
+        {"id": "acipb", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"], "device_kinds": ["handset"]}
     ]);
     for backend in backends.as_array_mut().expect("backend declaration array") {
         declare_runtime_backend(backend);

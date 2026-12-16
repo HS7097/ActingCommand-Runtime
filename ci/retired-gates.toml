@@ -4007,3 +4007,26 @@ test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a
 ruling = "Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's alone; the coordinator's work order of 12-16, item 2: another schema version no longer makes an answer unreadable)"
 reason = "Renamed: the test asserted that a schema other than the pinned one makes the answer unreadable; the policy's is still known by its ending alone and the others whole, but another is now said to be another and the answer read all the same."
 covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_a_schema_is_known_by_the_policys_ending_or_whole_and_another_is_read_all_the_same, in the same exec.toml row (Workflow #437 IB-S1a, test 14), and the SchemaOther notes of acipb_t4_1 in the exec.toml row of Workflow #515 ACIPB-T4."
+
+# Workflow #515 ACIPB-WIRE: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client
+# [18, 30]); host.toml, the row of #503 FACT-R (ledger [3, 16]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_29"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 30: the value acipb of RuntimeCaptureBackend, declared [18, 30])"
+reason = "Renamed: the name gave the range [18, 29] the build declared at INSTANCE-FACTS, while the test asserts [18, 30] since ACIPB-WIRE (runtime-client max 30), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_30, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 30]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_29_and_its_rows_say_so"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 30: the value acipb of RuntimeCaptureBackend, declared [18, 30])"
+reason = "Renamed: the name gave the range [18, 29] and the row of revision 29, while the test asserts the declaration [18, 30] and the rows of revision 25 (its floor 18) and 30 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_30_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 30], the row of revision 25 says min is 18 and the row of revision 30 declares [18, 30]."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_15"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the ledger row of revision 16: a backend open record of acipb and a geometry record of an ACIPB frame, declared [3, 16])"
+reason = "Renamed: the name gave the range [3, 15] the build declared since an OCR region between two templates, while the test asserts the declaration [3, 16] (ledger max 16), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_16, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 16], the rows of revisions 11 to 15 still say theirs and the row of revision 16 [3, 16]."

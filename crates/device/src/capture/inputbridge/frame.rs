@@ -72,8 +72,12 @@ pub enum InputBridgeFrameProblem {
     TrailingBytes,
     /// The payload does not begin as a PNG picture does.
     PictureUnreadable,
-    /// The PNG picture's size is not the header's.
-    PictureSizeMismatch,
+    /// The PNG picture's size is not the header's. Workflow #515 ACIPB-WIRE: with both sizes,
+    /// width then height, which the capture's failure carries.
+    PictureSizeMismatch {
+        header: (u32, u32),
+        picture: (u32, u32),
+    },
 }
 
 /// `N` bytes of `header` from `at`.
@@ -130,7 +134,10 @@ pub fn read_inputbridge_frame(
     let picture = crate::parse_png_dimensions(payload)
         .map_err(|_| InputBridgeFrameProblem::PictureUnreadable)?;
     if picture != (width, height) {
-        return Err(InputBridgeFrameProblem::PictureSizeMismatch);
+        return Err(InputBridgeFrameProblem::PictureSizeMismatch {
+            header: (width, height),
+            picture,
+        });
     }
     Ok(InputBridgeFrame {
         header: InputBridgeFrameHeader {

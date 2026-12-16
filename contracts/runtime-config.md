@@ -141,8 +141,9 @@ The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-le
 each pass start of the frame cleaner; "The `ledger_observer` section" below), reported in
 `config.parameters.top_level` only while a file names it or an instruction sets it.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
-`touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
-`capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
+`touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`; Workflow #515
+ACIPB-WIRE, `actingd-config` 55: also `acipb`) and `capture_backend` (string `adb`,
+`droidcast_raw`, `nemu_ipc` or `scrcpy`; Workflow #515 ACIPB-WIRE: also `acipb`), the `instances[]`
 entry's existing members by the device layer's own names (actingd reports an alias the device
 layer reads, such as touch `adb`, as `adb_shell_input`; `auto` and `auto-fastest` are no value of
 either, and a file that names one is refused as before, `touch_backend_must_be_explicit`,
@@ -2190,7 +2191,7 @@ over the file layer and after every instruction over the values in effect:
 
 | Rule | Refusal (`config_value_invalid`, `config_value_problem`) | Key named |
 |---|---|---|
-| each backend is one the instance's kind of device has: an emulator (an entry without `device`, or `device.kind` `emulator`) has every touch backend and every capture backend, `scrcpy` included since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52; an explicit choice only, as on a handset); a handset (`instance.<instance id>.device_kind` `handset`) has no `nemu_ipc` and no `droidcast_raw`; a fixture, the instance whose file layer names neither backend, has none | `backend_kind_unsupported` | the backend's key |
+| each backend is one the instance's kind of device has: an emulator (an entry without `device`, or `device.kind` `emulator`) has every touch backend and every capture backend but `acipb`, `scrcpy` included since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52; an explicit choice only, as on a handset); a handset (`instance.<instance id>.device_kind` `handset`) has no `nemu_ipc` and no `droidcast_raw`, and `acipb` touch and capture (Workflow #515 ACIPB-WIRE, `actingd-config` 55; an explicit choice only, with no pairing rule; [device-binding.md](device-binding.md), "The ACIPB backends"); a fixture, the instance whose file layer names neither backend, has none | `backend_kind_unsupported` | the backend's key |
 | touch `nemu_ipc` is only beside capture `nemu_ipc` (the other way round is free: Nemu capture beside any touch backend is today's production) | `backend_pair_required` | the touch key |
 
 The kinds' backends are the device layer's (`TouchBackendChoice::allowed_on`,
@@ -3151,8 +3152,8 @@ the one new code and the words above.
 
   | Key | Row | Values and their names | Tier | Settable | Takes effect |
   |---|---|---|---|---|---|
-  | `instance.<instance id>.touch_backend` | 触控后端 | `adb_shell_input` 「ADB 输入」, `maatouch` 「MaaTouch」, `minitouch` 「minitouch」, `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only) | advanced | yes | at once on a free instance, after a wait of at most 3 s; the instance reconnects and self-checks once (the receipt within `BACKEND_SWITCH_WAIT_MS`, 133 s, plus the IO margin; #402 HS-2b), shown as 切换中 (switching) |
-  | `instance.<instance id>.capture_backend` | 截图后端 | `adb` 「ADB 截图」, `droidcast_raw` 「DroidCast」 (an emulator only), `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `scrcpy` 「scrcpy」 (both kinds; an emulator since 0.12.170, #402 SCRCPY-EMU) | advanced | yes | as above |
+  | `instance.<instance id>.touch_backend` | 触控后端 | `adb_shell_input` 「ADB 输入」, `maatouch` 「MaaTouch」, `minitouch` 「minitouch」, `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `acipb` 「ACIPB」 (an Android handset only; Workflow #515 ACIPB-WIRE) | advanced | yes | at once on a free instance, after a wait of at most 3 s; the instance reconnects and self-checks once (the receipt within `BACKEND_SWITCH_WAIT_MS`, 133 s, plus the IO margin; #402 HS-2b), shown as 切换中 (switching) |
+  | `instance.<instance id>.capture_backend` | 截图后端 | `adb` 「ADB 截图」, `droidcast_raw` 「DroidCast」 (an emulator only), `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `scrcpy` 「scrcpy」 (both kinds; an emulator since 0.12.170, #402 SCRCPY-EMU), `acipb` 「ACIPB」 (an Android handset only; Workflow #515 ACIPB-WIRE) | advanced | yes | as above |
 
 - **The pair.** Touch `nemu_ipc` offers capture `nemu_ipc` only; choosing it with another capture
   sends both keys in one request. Changing the capture of a Nemu-touch instance first asks which

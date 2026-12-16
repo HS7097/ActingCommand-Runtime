@@ -158,6 +158,10 @@ mod gate_503_fixv;
 // refusal on every other kind, and one package under two Android users in one device group.
 #[cfg(test)]
 mod gate_515_t3;
+// Test-only: Workflow #515 ACIPB-WIRE, the values `acipb` of `touch_backend` and
+// `capture_backend`: an Android handset takes them, an emulator and an iOS handset do not.
+#[cfg(test)]
+mod gate_515_acipb_wire;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;

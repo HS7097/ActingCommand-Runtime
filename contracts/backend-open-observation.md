@@ -221,6 +221,10 @@ The producer records Passed only at the following existing success points:
   and cleanup propagation; missing installation/transport observations remain
   Unknown. The capture-triggered pair reports its checked input role as well.
 
+- ACIPB (Workflow #515 ACIPB-WIRE, `ledger` 16; see "ACIPB" below): the open's
+  handshake, its session's hello of protocol version 2, `ping` and
+  `capabilities`.
+
 The checked pressure comes from the producer's actual start result. Registry
 does not fill it from an assumed default. PID remains original handshake metadata;
 this check neither queries process liveness nor adds a touch protocol-version
@@ -322,6 +326,39 @@ already carry the closed capture-check enum and dimensions; no wire field or
 event type is added. This is a capture/layout observation, not a complete
 connection self-check or dispatch availability by itself.
 
+## ACIPB (Workflow #515 ACIPB-WIRE, `ledger` 16)
+
+An Android handset's touch and capture `acipb`
+([device-binding.md](device-binding.md), "The ACIPB backends").
+
+- **The touch's open** is its handshake. Passed, its Input report is native,
+  `requested` and `selected` `acipb`, its status, `connection` and
+  `input_check` passed, and `input_geometry` the screen the session's
+  `capabilities` answered: its natural (unturned) width and height
+  (`natural_max_x`, `natural_max_y`, the width and height swapped for a
+  rotation of 1 or 3) and its rotation in degrees. No `handshake`, pressure or
+  frame size. `warnings` holds the protocol the handshake spoke first
+  (`inputbridge protocol 2`), then what the self-check noted, one closed word
+  each (`self_check policy_not_active`, `self_check root_not_off`,
+  `self_check display_not_calibrated`, `self_check not_ok <command>`,
+  `self_check not_clean <command>`, `self_check schema_other <command>`,
+  `self_check unanswered <command>`), at most 8 (`dropped_warnings` counts the
+  rest). Failed, its status is failed, `connection` failed when the handshake
+  was not done (left unknown when the self-check held the phone back),
+  `input_check` unknown and nothing selected; the failure's cause is its
+  `acipb_problem`. The record's check takes `acipb` with no `handshake`,
+  pressure or frame size, and a passed one with its `input_geometry`.
+- **The capture's open** is its first frame (the explicit choice's prime,
+  `capture_check`), one single-frame command: `requested` and `selected`
+  `acipb`, the frame's size.
+- **A run's geometry record of an ACIPB frame** names the capture backend
+  `acipb`, the source `acipb_frame_header` and the rotation source
+  `frame_header` (the frame header's width, height and rotation, the picture
+  its display, `frame_transform` `identity`); a record of that source with
+  another backend, another rotation source or a transform is refused, and no
+  other source records `frame_header`.
+- Neither report nor record names the phone's serial or a text it answered.
+
 ## Stream backends and frame freshness (#398 R1 RD-3i, #402 RD-3)
 
 `CaptureBackend::capture_fresh(floor)` acquires a frame that meets a
@@ -333,7 +370,8 @@ otherwise the sequence of the frame it received last; the kernel hands the floor
 to the session's capture backend, and wrappers (the selected and the primed
 backend) forward it.
 
-A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures) acquires after
+A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures; Workflow #515
+ACIPB-WIRE: `acipb`, one single-frame command per frame) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
 `capture_timed`, the primed frame is returned exactly as before, and its frames
 carry no stream stamp. Nothing changes for an instance on a snapshot backend.

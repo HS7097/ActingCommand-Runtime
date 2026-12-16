@@ -1129,7 +1129,11 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
         ),
         (
             Header::of(&png, 3, 4).with(&png),
-            InputBridgeFrameProblem::PictureSizeMismatch,
+            // Workflow #515 ACIPB-WIRE: with the header's size and the picture's.
+            InputBridgeFrameProblem::PictureSizeMismatch {
+                header: (3, 4),
+                picture: (4, 3),
+            },
         ),
     ];
     for (bytes, problem) in cases {

@@ -179,9 +179,18 @@ pub struct ExecutionFailureContext {
     /// Workflow #479 IOS-RUN fix round 2: why the `acib release` that followed an iOS handset's
     /// gesture whose press is not known to have ended failed (the primary device failure's).
     ios_input_release: Option<actingcommand_device::IosInputFailure>,
+    /// Workflow #515 ACIPB-WIRE: why an Android handset's touch open, input or frame through
+    /// ACIPB failed or was refused (the primary device failure's).
+    acipb: Option<actingcommand_device::AcipbFailure>,
 }
 
 impl ExecutionFailureContext {
+    /// Workflow #515 ACIPB-WIRE: why the ACIPB touch open, input or frame this failure ended
+    /// failed, when it was one (`DeviceError::acipb_failure`).
+    pub const fn acipb_failure(&self) -> Option<&actingcommand_device::AcipbFailure> {
+        self.acipb.as_ref()
+    }
+
     /// Workflow #479 IOS-RUN: why the iOS handset's input this failure ended failed, when it was
     /// one (`DeviceError::ios_input_failure`).
     pub const fn ios_input_failure(&self) -> Option<actingcommand_device::IosInputFailure> {
@@ -601,6 +610,7 @@ impl ExecutionKernelError {
                 ios_application: error.ios_application_failure(),
                 ios_input: error.ios_input_failure(),
                 ios_input_release: error.ios_input_release_failure(),
+                acipb: error.acipb_failure().cloned(),
                 causes,
                 resources: error
                     .resource_contributions()
