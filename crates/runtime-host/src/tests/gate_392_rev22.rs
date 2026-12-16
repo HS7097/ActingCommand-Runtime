@@ -365,8 +365,10 @@ fn rev22_a_frame_the_gate_refuses_is_answered_with_its_code_and_word() {
 /// `not_provided_by_source`, the same answer). One that declares a model needs the display's
 /// rotation (its declaration's forms are named by it): asked without one, or with
 /// `not_provided_by_source`, the answer is `rotation_unknown`, the same both ways, at
-/// `display_map_build` with the frame's size; the observation, whose frame records no rotation,
-/// is refused `safe_area_unavailable`.
+/// `display_map_build` with the frame's size. Until Workflow #522 S5 the observation, whose frame
+/// read back from its picture records no rotation, was refused `safe_area_unavailable`; from it the
+/// frame the Runtime captures takes what the model's declaration gives its display and rotation,
+/// as a run's frame does, and no file declares the model here: `safe_area_model_undeclared`.
 #[test]
 fn rev22_a_rule_on_the_safe_area_is_answered_with_the_insets_a_lab_request_takes() {
     let unknown = Some(CaptureRotationObservation::NotProvidedBySource);
@@ -419,7 +421,7 @@ fn rev22_a_rule_on_the_safe_area_is_answered_with_the_insets_a_lab_request_takes
     );
     assert_eq!(
         judged,
-        Judgement::unresolved(DisplayProblem::SafeAreaUnavailable)
+        Judgement::unresolved(DisplayProblem::SafeAreaModelUndeclared)
     );
 }
 

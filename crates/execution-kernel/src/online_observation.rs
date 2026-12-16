@@ -539,6 +539,15 @@ impl PreparedPageObservation {
         self.safe_insets
     }
 
+    /// Workflow #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): the insets the
+    /// frames of the next evaluation take, in place of those [`Self::with_display_layout`] gave:
+    /// an instance that declares a device model under a rule on the safe area takes, for each
+    /// frame the Runtime captured for a request, the insets its declaration gives that frame's
+    /// display and rotation, as a run's frame takes them, known only once it is captured.
+    pub fn set_safe_insets(&mut self, safe_insets: Option<CaptureInsets>) {
+        self.safe_insets = safe_insets;
+    }
+
     /// Workflow #392 DA-2b-C1: the game the package's control names.
     pub fn game(&self) -> &str {
         &self.game

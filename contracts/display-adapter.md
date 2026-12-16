@@ -25,6 +25,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
+| #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -628,6 +629,10 @@ frame and:
 | declares none, an emulator (no handset bound) | 0 on every side: an emulator needs no file |
 | declares none, a handset | none: `contained_task_geometry_unavailable` (`safe_area_unavailable`), section 8 |
 
+Workflow #522 S5 (0.12.170): the Lab's requests the Runtime serves under such a rule take the
+same insets, frame by frame: each frame the Runtime captures for one takes what this table gives
+it, by the logical display and the rotation its capture recorded (section 11).
+
 Workflow #479 IOS-RUN (0.12.116): an iOS handset is a handset here. Its frames record their
 geometry (source `acib_screenshot`), the display the picture itself and the rotation its shape says
 (`r0` portrait, `r90` landscape, by `picture_shape`), so its model's forms name those: a phone
@@ -670,7 +675,9 @@ A frame whose declared insets cannot be given ends its run before any input,
 | the model's file covers no display size and rotation the frame shows (a source that records no rotation matches no form) | `safe_area_form_undeclared` | `path` (the file) |
 
 A broken directory refuses every model until it is mended: a file that does not parse may declare
-any model.
+any model. Workflow #522 S5 (0.12.170): a frame the Runtime captures for a Lab request of such an
+instance is refused the same way, with the same values, and ends that request before any input
+(section 11).
 
 ## 10 The input side (DA-3)
 
@@ -978,10 +985,26 @@ translation", below).
   the source a run's frames take theirs from (fix round 1; section 9.3): an instance that is not a
   handset and declares no device model takes 0, as a run's frames do; a handset that declares none
   takes none, as a run's frames do, and the request ends `display_map_unresolved`
-  (`safe_area_unavailable`) at `display_map_build`; an instance that declares a model ends the same
-  way, since its declaration gives insets by the display's size and rotation and a frame read back
-  from its picture records no rotation, so no form of it matches (section 9.4). An instance whose
-  game declares no layout and which declares no rule is answered as before, byte for byte.
+  (`safe_area_unavailable`) at `display_map_build`. An instance that declares a model ended the
+  same way until Workflow #522 S5, since its declaration gives insets by the display's size and
+  rotation and a frame read back from its picture records neither. From 0.12.170 each frame the
+  Runtime captures for such a request keeps the geometry its capture recorded, and takes the
+  insets the model's declaration gives that frame's logical display at its rotation, by the
+  function and the model in effect a run's frame takes them by (section 9.3), so a frame of the
+  Lab and a frame of a run take the same insets: an observation's frame, an operation's before
+  and after frames and each arrival sample, and each frame of a declared operation (the kernel's
+  frame gate reads it with them and its input leaves under them). An observation's transaction
+  (its earlier frames, and the frames of a candidate layout's series) is read with the insets of
+  the observation's own frame. Where the declarations refuse the frame (section 9.4) the request
+  ends with the run's refusal, `display_map_unresolved` with its `safe_area_*` word at
+  `display_map_build`, the frame's size and its path or setting, before any input: an observation,
+  and an element's or a coordinate operation's at the observation (`before_projection`,
+  `after_projection`), a declared operation's at the frame (`before_frame`, `after_frame`). A frame
+  whose producer recorded no geometry, or whose size is not its logical display's (a cropped or a
+  turned frame, which a frame read back from its picture cannot show as its display), takes none
+  and ends `safe_area_unavailable` as before. An instance whose game declares no layout and which
+  declares no rule is answered as before, byte for byte, and so is every instance that declares no
+  model or whose rule measures nothing on the safe area.
 - **On a translation** (Workflow #392 DA-2b-C1). Where the rule maps the frame by a translation,
   the Lab speaks the scale frame, `Wc × Hc`; under the identity and a pure scale it speaks as the
   rest of this section says. Evaluation is on the scale frame, every region of the recognition
@@ -1149,10 +1172,12 @@ translation", below).
   Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
   9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
   `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
-  does not say a run would be refused, while `observe --capture`, whose frame records no rotation,
-  is still refused `safe_area_unavailable`. Workflow #392 (0.12.139; the coordinator's rulings of
-  12-05, items 5 and 6, and of 12-06): the three client forms (`do --capture --dry-run`, `ensure
-  --capture`, `wait --capture`) ask it of a Runtime whose manifest declares `runtime-client` 22 or
+  does not say a run would be refused. `observe --capture`, refused `safe_area_unavailable` there
+  until Workflow #522 S5, takes from 0.12.170 the insets of the frame the Runtime captures for it,
+  as a run's frame does ("The one implementation", above). Workflow #392 (0.12.139; the
+  coordinator's rulings of 12-05, items 5 and 6, and of 12-06): the three client forms (`do
+  --capture --dry-run`, `ensure --capture`, `wait --capture`) ask it of a Runtime whose manifest
+  declares `runtime-client` 22 or
   later, for each frame set they capture, naming the instance, the game their package's control
   names, the frame's size and the package's base, and no rotation (the Runtime capture they read
   records none). They judge by the answer: under the identity and a pure scale they evaluate on the

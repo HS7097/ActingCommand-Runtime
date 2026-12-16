@@ -1353,8 +1353,11 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
     say a run would be refused**: a run's frame records its rotation, and the run takes the insets
     of that rotation; it says only that the Runtime cannot judge the frame without it.
 
-  `observe --capture`, whose frame is read back from its picture and records no rotation, is still
-  refused `safe_area_unavailable` on such an instance. The answer carries no insets.
+  `observe --capture`, whose frame is read back from its picture and records no rotation, was
+  refused `safe_area_unavailable` on such an instance until Workflow #522 S5; from 0.12.170 it
+  takes the insets of the frame the Runtime captures for it, by the display and the rotation that
+  frame's capture recorded, as a run's frame does ([display-adapter.md](display-adapter.md) section
+  11). The answer carries no insets.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that

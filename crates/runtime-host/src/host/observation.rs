@@ -77,6 +77,11 @@ pub(super) struct CompletedReadonlyObservation {
     /// B12; the whole frame), in memory only: the recovery ladder's settle probe compares
     /// consecutive frames by it.
     pub(super) change_digest: ColorDigest,
+    /// Workflow #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): the geometry the
+    /// frame's producer recorded with it (its logical display and rotation), in memory only: a Lab
+    /// request of an instance that declares a device model takes the insets of this frame by it,
+    /// as a run's frame takes them by its own.
+    pub(super) producer_geometry: actingcommand_contract::CaptureGeometryObservation,
 }
 
 /// #411 A35 (A35-S2): the frame-change digest of a captured frame (`frame_change_digest` of
@@ -634,6 +639,8 @@ impl HostShared {
             frame.backend_name,
             frame.capture_acquire_us(),
         );
+        // Workflow #522 S5: kept before the frame moves into the pipeline.
+        let producer_geometry = frame.geometry.clone();
         let reference = pipeline
             .with_frame_by_value(frame, |pipeline, frame| -> Result<_, RequestFailure> {
                 let captured = pipeline
@@ -751,6 +758,7 @@ impl HostShared {
             links,
             artifact_links,
             change_digest,
+            producer_geometry,
         })
     }
 
