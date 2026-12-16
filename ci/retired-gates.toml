@@ -3879,6 +3879,14 @@ ruling = "PAUSE-EXPIRY (the coordinator's work order of 12-16; contracts/compone
 reason = "Renamed: the name gave the range [18, 27] and the row of revision 27, while the test asserts the declaration [18, 28] and the rows of revision 25 (its floor 18) and 28 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_28_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 28], the row of revision 25 says min is 18 and the row of revision 28 declares [18, 28]."
 
+# Workflow #522 S5: host.toml, the row of Workflow #392 DA-2b-C1 (work order test 8).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da2b_c1::da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable"
+ruling = "Workflow #522 S5 (the coordinator's work order: on an instance that declares a device model, under a rule on the safe area, the Lab's requests the Runtime serves take the insets a run's frame takes, the frame the Runtime captures for them giving the display and the rotation the model's declaration is read by; contracts/display-adapter.md sections 9.3, 9.4 and 11)"
+reason = "Renamed: the name said such a request ends safe_area_unavailable, a refusal it no longer gives; the test now asserts that, no file declaring the model, the observation and the element operation end as a run's frame does, safe_area_model_undeclared."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da2b_c1::s5_a_model_no_file_declares_ends_a_lab_request_as_it_ends_a_run, in the same host.toml row (Workflow #392 DA-2b-C1, test 8): both requests end display_map_unresolved (safe_area_model_undeclared) at display_map_build with the frame's size, the instance's model setting and the declaration directory, nothing sent; and the host.toml row of Workflow #522 S5, where a model that is declared gives the Lab the run's insets."
+
 # apps.toml, the row of Workflow #501 S2 (Workflow #501 P2, actingd-config 51).
 [[retired]]
 fragment = "apps"
