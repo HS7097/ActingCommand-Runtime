@@ -1482,7 +1482,7 @@ hold at its deadline by itself ([scheduling-pause.md](scheduling-pause.md), "Per
 expiry").
 
 - **The members.** The application named and every other one the configuration in effect puts in
-  its device group, read from the Runtime's configuration facts (`config.parameters.instance`, the
+  its device group, read from the Runtime's configuration facts (each instance's own `config.parameters.instance.<instance id>`, the
   rows `instance.<instance id>.device_group`) beside one status read; no device is asked. One whose
   row names no group is alone on its device.
 - **The takeover id.** Every takeover has its own: `lab-takeover-` and its deadline in

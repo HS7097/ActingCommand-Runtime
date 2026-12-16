@@ -969,7 +969,7 @@ impl HostShared {
     /// an identical record appends nothing. The host is the only writer; the
     /// producers are emulator instance control (`device.connected`) and the
     /// configuration facts (`config.subsystems`, `config.selection`,
-    /// `config.parameters.<section>`, `host.config_overrides`; Workflow #387 D1b).
+    /// `config.parameters.<fact section>`, `host.config_overrides`; Workflow #387 D1b).
     pub(super) fn record_runtime_fact(
         &self,
         record: RuntimeFactRecord,
@@ -1900,16 +1900,26 @@ fn append_takeover_invalidations(
 
 /// Applies the store's acceptance rules without mutating it. `Some` carries
 /// the idempotent outcome for an identical record; `None` means the record
-/// would be inserted or would replace an older observation.
+/// would be inserted or would replace an older observation. Workflow #515
+/// INSTANCE-FACTS (Fail Loud): a record list over its bound is refused naming
+/// the record's key and the bound it passes (`RuntimeFactRecord::with_refusal_values`).
 fn precheck_runtime_fact(
     store: &RuntimeFactStore,
     record: &RuntimeFactRecord,
 ) -> RuntimeHostResult<Option<RuntimeFactChange>> {
     record.validate().map_err(|error| {
-        runtime_fact_rejection(
+        let rejection = runtime_fact_rejection(
             &RuntimeFactError::Invalid { code: error.code() },
             HostLocation::RecordRuntimeFact,
-        )
+        );
+        if error.code()
+            == actingcommand_contract::codes::SanitizationCode::RuntimeFactRecordListTooLarge.code()
+            && record.record_list_excess().is_some()
+        {
+            rejection.with_outcome_values(|outcome| record.with_refusal_values(outcome))
+        } else {
+            rejection
+        }
     })?;
     match store.get(&record.scope, &record.key) {
         Some(existing) if existing == record => Ok(Some(RuntimeFactChange::Unchanged)),

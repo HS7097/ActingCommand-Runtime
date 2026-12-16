@@ -10,9 +10,10 @@
 //!
 //! - **The members** ([`members`]): the application named and every other one the configuration in
 //!   effect puts in its device group, read from the Runtime's configuration facts
-//!   (`config.parameters.instance`, the rows `instance.<instance id>.device_group`) beside one
-//!   status read; no device is asked. An application whose entry names no group is alone on its
-//!   device.
+//!   (each instance's own `config.parameters.instance.<instance id>` since Workflow #515
+//!   INSTANCE-FACTS, read by their one prefix, the rows `instance.<instance id>.device_group`)
+//!   beside one status read; no device is asked. An application whose entry names no group is
+//!   alone on its device.
 //! - **The deadline**: the moment the Runtime sampled the status (its own clock) and `minutes`
 //!   later.
 //! - **The takeover id** ([`TakeoverId`], fix round 1): each takeover's own reason,
@@ -46,13 +47,13 @@ use crate::scheduling::{self, FailedPause, RecordingHoldReleased};
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    FactScalar, FactValue, InstancePauseState, MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS,
-    RuntimeControlPlaneStatus, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
-    RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, config_parameters_fact_key,
+    CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, InstancePauseState,
+    MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS, RuntimeControlPlaneStatus, RuntimeFactScope,
+    RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeReceiptState, RuntimeResult,
+    SchedulingPauseReason, config_instance_parameters_fact_key,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, SchedulingPauseAnswer};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -281,16 +282,40 @@ pub fn hand_back(
 
 /// The members of the device of the application `named`, `named` first and then the others in the
 /// status's order: every application of `status` whose configuration row
-/// `instance.<instance id>.device_group` in `facts` (the record `config.parameters.instance`)
-/// names the group `named`'s names; `named` alone when its row names none. A snapshot without the
-/// record is `config_facts_missing`; a record that is no row list, or a group row whose value is
-/// no text, is `invalid_fact_snapshot_record`.
+/// `instance.<instance id>.device_group` in `facts` (Workflow #515 INSTANCE-FACTS: the record
+/// `config.parameters.instance.<instance id>` of that application, each instance's rows a fact of
+/// their own) names the group `named`'s names; `named` alone when its row names none. A snapshot
+/// without the record of `named`, or, when `named` names a group, of another application of
+/// `status`, is `config_facts_missing` (no application is left out of the device because its
+/// record was not read); a record that is no row list, or a group row whose value is no text, is
+/// `invalid_fact_snapshot_record`.
 pub fn members<'s>(
     status: &'s RuntimeControlPlaneStatus,
     named: &'s RuntimeInstanceStatus,
     facts: &RuntimeFactSnapshot,
 ) -> Result<Vec<&'s RuntimeInstanceStatus>, Outcome> {
-    let section = config_parameters_fact_key(actingcommand_runtime_config::INSTANCE_SECTION);
+    let Some(group) = device_group(facts, named)? else {
+        return Ok(vec![named]);
+    };
+    let mut members = vec![named];
+    for instance in status.instances() {
+        if instance.instance_alias() != named.instance_alias()
+            && device_group(facts, instance)? == Some(group)
+        {
+            members.push(instance);
+        }
+    }
+    Ok(members)
+}
+
+/// The device group the configuration row of `instance` names in its own record among `facts`,
+/// `None` without a row. A snapshot without the record is `config_facts_missing`.
+fn device_group<'f>(
+    facts: &'f RuntimeFactSnapshot,
+    instance: &RuntimeInstanceStatus,
+) -> Result<Option<&'f str>, Outcome> {
+    let id = id_text(instance);
+    let section = config_instance_parameters_fact_key(&id);
     let record = facts
         .records
         .iter()
@@ -299,29 +324,8 @@ pub fn members<'s>(
     let FactValue::RecordList(rows) = &record.value else {
         return Err(Outcome::new(SanitizationCode::InvalidFactSnapshotRecord));
     };
-    let Some(group) = device_group(rows, named)? else {
-        return Ok(vec![named]);
-    };
-    let mut members = vec![named];
-    for instance in status.instances() {
-        if instance.instance_alias() != named.instance_alias()
-            && device_group(rows, instance)? == Some(group)
-        {
-            members.push(instance);
-        }
-    }
-    Ok(members)
-}
-
-/// The device group the configuration row of `instance` names among `rows`, `None` without a row.
-fn device_group<'f>(
-    rows: &'f [BTreeMap<String, FactScalar>],
-    instance: &RuntimeInstanceStatus,
-) -> Result<Option<&'f str>, Outcome> {
-    let key = actingcommand_runtime_config::instance_key(
-        &id_text(instance),
-        actingcommand_runtime_config::DEVICE_GROUP,
-    );
+    let key =
+        actingcommand_runtime_config::instance_key(&id, actingcommand_runtime_config::DEVICE_GROUP);
     let Some(row) = rows
         .iter()
         .find(|row| matches!(row.get("key"), Some(FactScalar::String(name)) if *name == key))
@@ -368,8 +372,9 @@ fn members_of<'s>(
     named: &'s RuntimeInstanceStatus,
     root: Option<&Path>,
 ) -> Result<Vec<&'s RuntimeInstanceStatus>, Refusal> {
-    let section = config_parameters_fact_key(actingcommand_runtime_config::INSTANCE_SECTION);
-    let read = runtime_facts::read(client, std::slice::from_ref(&section), root)
+    // Workflow #515 INSTANCE-FACTS: every instance's own record, by their one prefix.
+    let prefix = CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX.to_owned();
+    let read = runtime_facts::read(client, std::slice::from_ref(&prefix), root)
         .map_err(|error| Refusal::runtime(&error))?;
     members(status, named, &read.snapshot).map_err(|outcome| {
         Refusal::of(
@@ -518,3 +523,8 @@ fn gone_after_denial(
 fn outcome_value(outcome: &Outcome) -> Value {
     cli_line::outcome_value(outcome, cli_line::detail().unwrap_or(Detail::Full))
 }
+
+// Workflow #515 INSTANCE-FACTS: the members of a device are read from each application's own
+// configuration fact.
+#[cfg(test)]
+mod gate_515_instance_facts;

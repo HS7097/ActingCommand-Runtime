@@ -34,7 +34,7 @@ use actingcommand_contract::{
     FactValue, OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode, RuntimeErrorProjection,
     RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
     RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
-    config_parameters_fact_key,
+    config_instance_parameters_fact_key,
 };
 use actingcommand_lab_ops::overview::{self, OverviewRequest, Place, Sections, Warning};
 use actingcommand_lab_ops::runtime_facts;
@@ -50,11 +50,12 @@ use tempfile::TempDir;
 
 /// The refusal of a whole read past the frame, as the Runtime's receipt carries it.
 const TOO_LARGE: &str = "runtime_fact_snapshot_too_large_for_frame";
-/// The keys the overview's blocks read, among the prefixes it asks.
+/// The keys the overview's blocks read, among the prefixes it asks (Workflow #515 INSTANCE-FACTS:
+/// every instance's own `config.parameters.instance.<instance id>`, by their one prefix).
 const OVERVIEW_KEYS: [&str; 7] = [
     "config.selection",
     "config.catalog",
-    "config.parameters.instance",
+    "config.parameters.instance.",
     "application.foreground",
     "device.system",
     "device.bound",
@@ -287,7 +288,8 @@ fn id_text(registered: &RuntimeInstanceStatus) -> String {
     }
 }
 
-/// One row of `config.parameters.instance`: `key` explicit and settable at `value`.
+/// One row of an instance's `config.parameters.instance.<instance id>`: `key` explicit and
+/// settable at `value`.
 fn parameter_row(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
     BTreeMap::from([
         ("key".to_owned(), FactScalar::String(key.to_owned())),
@@ -301,9 +303,9 @@ fn parameter_row(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
 }
 
 /// The Runtime's answer to a read of its configuration for the instance whose registry id is
-/// `id`: to a read by prefixes, `config.parameters.instance` holding the instance's template
-/// allowance and touch backend, of a store of 5000 records, with the settings' version 4; to the
-/// whole read, the refusal past the frame.
+/// `id`: to a read by prefixes, the instance's own `config.parameters.instance.<instance id>`
+/// (Workflow #515 INSTANCE-FACTS) holding its template allowance and touch backend, of a store of
+/// 5000 records, with the settings' version 4; to the whole read, the refusal past the frame.
 fn configuration(request: &RuntimeRequest, id: &str) -> ScriptedAnswer {
     if !matches!(
         request.operation(),
@@ -335,7 +337,7 @@ fn configuration(request: &RuntimeRequest, id: &str) -> ScriptedAnswer {
                 parts: 1,
                 records: vec![RuntimeFactRecord {
                     scope: RuntimeFactScope::Runtime,
-                    key: config_parameters_fact_key("instance"),
+                    key: config_instance_parameters_fact_key(id),
                     value: FactValue::RecordList(rows),
                     observed_at_unix_ms: 1,
                     source: OriginModule::Runtime,

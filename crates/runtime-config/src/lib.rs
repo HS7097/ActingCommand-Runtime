@@ -299,6 +299,11 @@ mod gate_scan_measured;
 #[cfg(test)]
 mod gate_522_s1;
 
+// Workflow #515 INSTANCE-FACTS: each instance's rows are a fact of their own; an instruction
+// records again only the facts whose rows it changes.
+#[cfg(test)]
+mod gate_515_instance_facts;
+
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]
 mod gate_act2;

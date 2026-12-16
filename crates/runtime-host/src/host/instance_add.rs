@@ -43,10 +43,11 @@
 //!   pause `instance.added` at stage `released` (its `host.scheduling_pause` record, then its row
 //!   of `host.start_pause_applied`), its `runtime.instance_bound`, the configuration facts of the
 //!   file (`config.subsystems`, `config.selection`, the notes of its restored instruction values,
-//!   `host.config_overrides` when its rows changed, each `config.parameters.<section>` that
-//!   changed). The pause comes first, so a Runtime that ends after any of them holds the instance
-//!   at its next start; a start writes the same records in its own order (`runtime.instance_bound`
-//!   and the seeds before the pause). No record kind is new. From the first record on, a failure
+//!   `host.config_overrides` when its rows changed, each `config.parameters.<fact section>` that
+//!   changed, the added instance's own among them). The pause comes first, so a Runtime that ends
+//!   after any of them holds the instance at its next start; a start writes the same records in
+//!   its own order (`runtime.instance_bound` and the seeds before the pause). No record kind is
+//!   new. From the first record on, a failure
 //!   is the Runtime's own (fatal): it stops, and the next start of the applied file reaches the
 //!   state the apply would have left (the pause restored or held, the applied row recorded once).
 //! - **Memory** (`admit_added_instance`), by the start's own step for one instance of each phase.
@@ -307,12 +308,28 @@ impl HostShared {
             .persisted_rows()?
             .len();
         let applied = self.start_pause_applied_kept_rows()?;
-        if pauses.max(applied) >= actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS {
-            return invalid(SanitizationCode::RuntimeFactRecordListTooLarge.code());
+        // Workflow #515 INSTANCE-FACTS (Fail Loud): the cause names the record and its rows with
+        // the one more, against the bound.
+        let (fact_key, rows) = if pauses >= applied {
+            (super::scheduling_pause::SCHEDULING_PAUSE_FACT_KEY, pauses)
+        } else {
+            (super::start_pause::START_PAUSE_APPLIED_FACT_KEY, applied)
+        };
+        if rows >= actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS {
+            return refused(
+                InstanceChangeProblem::CandidateInvalid,
+                Outcome::new(SanitizationCode::RuntimeFactRecordListTooLarge)
+                    .fact_key(fact_key)
+                    .count(rows.saturating_add(1))
+                    .limit_count(actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS),
+            );
         }
         for record in facts.records() {
             if let Err(error) = record.validate() {
-                return invalid(error.code());
+                return refused(
+                    InstanceChangeProblem::CandidateInvalid,
+                    record.with_refusal_values(Outcome::new(error.code())),
+                );
             }
         }
         if let Err(error) = super::lifecycle::instance_binding_draft(&self.events, &plan.registered)

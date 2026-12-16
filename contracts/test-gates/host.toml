@@ -578,7 +578,6 @@ incident = ["#429 R-4"]
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest",
     "actingcommand-runtime-config::lib::gate_hs1::hs1_backend_rows_read_only_until_hs2",
     "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_handset_nemu_refused_kind",
     "actingcommand-runtime-config::lib::gate_hs1::hs1_nemu_touch_without_nemu_capture_refused_pair",
@@ -6570,3 +6569,26 @@ tests = [
     "actingcommand-runtime-config::lib::gate_diag_evict::diag_evict_the_age_has_no_default_is_settable_within_its_range_and_refused_outside_it",
 ]
 incident = ["DIAG-EVICT"]
+
+# Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-config.md, "Records"; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the configuration and the host: twelve instances rendered over the shipped defaults file pass their checks and their manifest's, their rows together past a record's bound, each instance's fact its own rows alone within it (c1); a key of one instance is checked with the instance section whole and records that instance's fact alone, exactly the fact whose rows changed (c2); a section key that is the default of every instance's key records the section's fact and every instance's, another key of the section the section's alone (c3); a start of eleven instances, each with two keys whose default is none in its entry and an instruction on a third, over a ledger holding the one config.parameters.instance of a build before the split, restores the instructions, ends its configuration stage, records each instance's own fact with its own rows (the instruction's among them) within the bound, their rows together past it, and records the old fact empty (h1); an instruction on one instance's key records that instance's fact alone between its command's receipt and validation, one on the section key that is every instance's default the section's and every instance's (h2); a record list past its bound, through the host's one writer, is refused runtime_fact_record_list_too_large with operation record_runtime_fact, fact_key, count 257 and limit_count 256, and nothing is recorded (h3). The HS-1 assembly test, renamed for the fact sections it asserts (each device instance's rows its own fact section instance.<instance id>, none the instance section whole; its retirement in ci/retired-gates.toml)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_515_instance_facts::instance_facts_c1_twelve_rendered_instances_are_twelve_facts_each_within_the_bound",
+    "actingcommand-runtime-config::lib::gate_515_instance_facts::instance_facts_c2_a_key_of_one_instance_records_that_instance_s_fact_alone",
+    "actingcommand-runtime-config::lib::gate_515_instance_facts::instance_facts_c3_a_section_default_of_every_instance_records_every_instance_s_fact",
+    "actingcommand-runtime-host::lib::tests::gate_515_instance_facts::instance_facts_h1_a_start_of_eleven_instances_records_each_its_own_fact_and_empties_the_old",
+    "actingcommand-runtime-host::lib::tests::gate_515_instance_facts::instance_facts_h2_an_instruction_records_only_the_facts_whose_rows_it_changes",
+    "actingcommand-runtime-host::lib::tests::gate_515_instance_facts::instance_facts_h3_a_record_list_past_its_bound_is_refused_naming_its_key_and_rows",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest_in_each_instance_own_fact",
+]
+incident = ["#515 INSTANCE-FACTS"]
+
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"): an Android handset's registration carries the Android user of its application (0 when its entry names none, 999 as named) and an emulator's none; an Android handset's foreground observation carries both users, so the owner's application is in front under u0 and not under a clone's u999 of the same package (and the clone's the other way round), another package is never the instance's, an emulator's compares the package alone as before, and no resumed activity is none in front
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::provider::gate_515_t3::t3_an_android_handset_carries_its_user_and_an_emulator_none",
+    "actingcommand-runtime-host::lib::provider::gate_515_t3::t3_a_clone_in_front_is_not_the_owners_application",
+]
+incident = ["#515"]

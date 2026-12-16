@@ -157,6 +157,85 @@ pub(crate) struct Asked {
     /// (`--like`), if any. Workflow #513 B0: or the emulator's entry of the same game and server
     /// whose four members an emulator takes.
     pub(crate) like: Option<String>,
+    /// Workflow #515 T3: an Android handset's application, as given (`--android-user-id`,
+    /// `--launch-component`); nothing for any other device.
+    pub(crate) android: AndroidApplicationAsked,
+}
+
+/// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+/// handset"): the Android user an Android handset's package is installed for and its launch
+/// component, each optional: the entry's `android_user_id` and `launch_component`, written only
+/// when given (absent, the user is `0` and the handset resolves the launcher activity), their
+/// values judged by check-config.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AndroidApplicationAsked {
+    pub(crate) android_user_id: Option<u32>,
+    pub(crate) launch_component: Option<String>,
+}
+
+/// Workflow #515 T3: the parameters only an Android handset takes, by name and as the command line
+/// writes them.
+const ANDROID_APPLICATION_PARAMETERS: [(&str, &str); 2] = [
+    (ANDROID_USER_ID, "--android-user-id"),
+    (LAUNCH_COMPONENT, "--launch-component"),
+];
+/// Workflow #515 T3: the entry's members, by the configuration's names.
+const ANDROID_USER_ID: &str = "android_user_id";
+const LAUNCH_COMPONENT: &str = "launch_component";
+
+impl AndroidApplicationAsked {
+    /// The two parameters of `instance add`: beside `--handset android` each optional (the user an
+    /// integer, `wrong_type` otherwise, above 4294967295 `out_of_range`; the component a text,
+    /// `unusable` when empty); beside any other device `conflicting`.
+    fn of(params: Params<'_>, device: &DeviceAsked) -> Result<Self, Outcome> {
+        let android = matches!(
+            device,
+            DeviceAsked::Handset(HandsetAsked {
+                system: HandsetSystem::Android(_),
+                ..
+            })
+        );
+        if !android {
+            for (name, shown) in ANDROID_APPLICATION_PARAMETERS {
+                if params.get(name).is_some() {
+                    return Err(cli_line::usage_invalid(
+                        Some(shown),
+                        ArgumentProblem::Conflicting,
+                    ));
+                }
+            }
+            return Ok(Self::default());
+        }
+        let android_user_id = match params.get(ANDROID_USER_ID) {
+            None => None,
+            Some(value) => {
+                let user = value.as_u64().ok_or_else(|| {
+                    cli_line::usage_invalid(Some("--android-user-id"), ArgumentProblem::WrongType)
+                })?;
+                Some(u32::try_from(user).map_err(|_| {
+                    cli_line::usage_invalid(Some("--android-user-id"), ArgumentProblem::OutOfRange)
+                        .range_min(0_u64)
+                        .range_max(u64::from(u32::MAX))
+                })?)
+            }
+        };
+        Ok(Self {
+            android_user_id,
+            launch_component: optional_text(params, LAUNCH_COMPONENT, "--launch-component")?,
+        })
+    }
+
+    /// The entry's members, in this order, those given.
+    fn members(&self) -> Vec<(String, Value)> {
+        let mut members = Vec::new();
+        if let Some(user) = self.android_user_id {
+            members.push((ANDROID_USER_ID.to_owned(), json!(user)));
+        }
+        if let Some(component) = &self.launch_component {
+            members.push((LAUNCH_COMPONENT.to_owned(), json!(component)));
+        }
+        members
+    }
 }
 
 /// Workflow #479 INST-H: what device the instance is driven by, as asked.
@@ -512,6 +591,8 @@ impl Asked {
         }
         // Workflow #479 INST-H: `--like` was a handset's only; Workflow #513 B0: an emulator's too.
         let device = DeviceAsked::of(params, &[])?;
+        // Workflow #515 T3: an Android handset's two optional members.
+        let android = AndroidApplicationAsked::of(params, &device)?;
         let application_id = application_id_of(params)?;
         let like = optional_text(params, "like", "--like")?;
         if let Some(like) = &like
@@ -526,6 +607,7 @@ impl Asked {
             device,
             application_id,
             like,
+            android,
         })
     }
 }
@@ -573,6 +655,12 @@ struct AddedRecord<'a> {
     device: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     device_group: Option<&'a str>,
+    /// Workflow #515 T3: an Android handset's, when given; absent otherwise, so every other record
+    /// is the one of before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    android_user_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_component: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     like: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -608,6 +696,8 @@ impl Added {
                 .or_else(|| backends.map(|backends| backends.capture_backend.as_str())),
             device: handset.map(handset_device),
             device_group: handset.and_then(|handset| handset.device_group.as_deref()),
+            android_user_id: self.asked.android.android_user_id,
+            launch_component: self.asked.android.launch_component.as_deref(),
             like: self.asked.like.as_deref(),
             copied: self.copied.as_deref(),
             capabilities_from: self.capabilities_from.as_deref(),
@@ -881,6 +971,8 @@ fn composed(
         DeviceAsked::Emulator(emulator) => emulator_members(emulator),
         DeviceAsked::Handset(handset) => handset_members(handset),
     });
+    // Workflow #515 T3: an Android handset's user and launch component, those given.
+    members.extend(asked.android.members());
     members.extend(copied);
     // Workflow #453 S3: the entry of a candidate committed while no Runtime answers starts paused;
     // the member comes last, after the six members of before.

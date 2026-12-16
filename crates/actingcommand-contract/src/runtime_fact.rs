@@ -39,12 +39,20 @@ pub const RUNTIME_FACT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 /// Key of the runtime fact that carries the manifest's subsystem rows.
 pub const CONFIG_SUBSYSTEMS_FACT_KEY: &str = "config.subsystems";
 /// Key prefix of the runtime facts that carry the manifest's parameter rows: one fact
-/// `config.parameters.<section>` per section, the section being a key's first segment
-/// (Workflow #387 D1b, model v1.2 §5.9; the one `config.parameters` fact would pass its row
-/// bound).
+/// `config.parameters.<fact section>` per fact section ([`config_parameter_fact_section`]): a
+/// key's first segment (Workflow #387 D1b, model v1.2 §5.9; the one `config.parameters` fact would
+/// pass its row bound), and for a per-instance key `instance.<instance id>` (Workflow #515
+/// INSTANCE-FACTS: the one `config.parameters.instance` fact grew with the instances and passed its
+/// row bound).
 pub const CONFIG_PARAMETERS_FACT_PREFIX: &str = "config.parameters.";
 /// The section of a parameter key without a dot.
 pub const CONFIG_TOP_LEVEL_SECTION: &str = "top_level";
+/// The first segment of every per-instance parameter key, `instance.<instance id>.<member>`.
+pub const CONFIG_INSTANCE_SECTION: &str = "instance";
+/// Workflow #515 INSTANCE-FACTS: the key prefix of the runtime facts that carry the per-instance
+/// parameter rows, one `config.parameters.instance.<instance id>` per instance, each holding only
+/// that instance's rows.
+pub const CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX: &str = "config.parameters.instance.";
 /// Key of the runtime fact that names the configuration layers a start read (Workflow #387 D1b,
 /// model v1.2 §5.7): one row with the configuration file's and the defaults file's SHA-256 and,
 /// for an installed Runtime, the configuration generation.
@@ -77,8 +85,8 @@ pub const CONFIG_START_FACT_KEY: &str = "config.start";
 pub const CONFIG_OVERRIDES_FACT_KEY: &str = "host.config_overrides";
 /// Upper bound on subsystems in one configuration manifest.
 pub const MAX_CONFIG_MANIFEST_SUBSYSTEMS: usize = 64;
-/// Upper bound on the parameters of one section of a configuration manifest: the rows of one
-/// `config.parameters.<section>` fact.
+/// Upper bound on the parameters of one fact section of a configuration manifest
+/// ([`config_parameter_fact_section`]): the rows of one `config.parameters.<fact section>` fact.
 pub const MAX_CONFIG_MANIFEST_PARAMETERS: usize = 256;
 /// Upper bound on a subsystem name or a parameter key, in bytes.
 pub const MAX_CONFIG_MANIFEST_NAME_BYTES: usize = 128;
@@ -309,6 +317,41 @@ impl RuntimeFactRecord {
         Ok(())
     }
 
+    /// Workflow #515 INSTANCE-FACTS (Fail Loud): which bound of a record list this record passes,
+    /// as `(count, limit_count)`: its rows against [`MAX_RUNTIME_FACT_RECORD_ROWS`], or, its rows
+    /// within that bound, the fields of its widest row against [`MAX_RUNTIME_FACT_RECORD_FIELDS`].
+    /// `None` for a record that is no record list or passes neither bound.
+    pub fn record_list_excess(&self) -> Option<(usize, usize)> {
+        let FactValue::RecordList(rows) = &self.value else {
+            return None;
+        };
+        if rows.len() > MAX_RUNTIME_FACT_RECORD_ROWS {
+            return Some((rows.len(), MAX_RUNTIME_FACT_RECORD_ROWS));
+        }
+        rows.iter()
+            .map(BTreeMap::len)
+            .max()
+            .filter(|fields| *fields > MAX_RUNTIME_FACT_RECORD_FIELDS)
+            .map(|fields| (fields, MAX_RUNTIME_FACT_RECORD_FIELDS))
+    }
+
+    /// Workflow #515 INSTANCE-FACTS (Fail Loud): `outcome`, a refusal of this record, with the
+    /// values of `runtime_fact_record_list_too_large` when that is its code: the record's key
+    /// (`fact_key`) and the bound it passes (`count` against `limit_count`,
+    /// [`Self::record_list_excess`]). Any other outcome is returned as it is.
+    pub fn with_refusal_values(&self, outcome: crate::outcome::Outcome) -> crate::outcome::Outcome {
+        if *outcome.code() != SanitizationCode::RuntimeFactRecordListTooLarge.code() {
+            return outcome;
+        }
+        match self.record_list_excess() {
+            Some((count, limit_count)) => outcome
+                .fact_key(self.key.clone())
+                .count(count)
+                .limit_count(limit_count),
+            None => outcome,
+        }
+    }
+
     /// Absolute expiry, when a lifetime was declared.
     pub fn expires_at_unix_ms(&self) -> Option<u64> {
         self.ttl_ms
@@ -329,18 +372,44 @@ pub fn config_parameter_section(key: &str) -> &str {
         .map_or(CONFIG_TOP_LEVEL_SECTION, |(section, _)| section)
 }
 
-/// The key of the runtime fact that carries one section's parameter rows.
+/// Workflow #515 INSTANCE-FACTS: which fact carries the row of the parameter `key`, as its fact
+/// section (the fact is `config.parameters.<fact section>`): `instance.<instance id>` for a
+/// per-instance key `instance.<instance id>.<member>`, so that each instance's rows are a fact of
+/// their own, whose rows do not grow with the number of instances; the key's section
+/// ([`config_parameter_section`]) for every other key. The row itself is the same whichever fact
+/// carries it: its `key` names the whole key.
+pub fn config_parameter_fact_section(key: &str) -> &str {
+    if let Some(rest) = key
+        .strip_prefix(CONFIG_INSTANCE_SECTION)
+        .and_then(|rest| rest.strip_prefix('.'))
+        && let Some((instance_id, _)) = rest.split_once('.')
+        && !instance_id.is_empty()
+    {
+        return &key[..CONFIG_INSTANCE_SECTION.len() + 1 + instance_id.len()];
+    }
+    config_parameter_section(key)
+}
+
+/// The key of the runtime fact that carries the parameter rows of one fact section (a section, or
+/// since Workflow #515 INSTANCE-FACTS one instance's `instance.<instance id>`).
 pub fn config_parameters_fact_key(section: &str) -> String {
     format!("{CONFIG_PARAMETERS_FACT_PREFIX}{section}")
+}
+
+/// Workflow #515 INSTANCE-FACTS: the key of the runtime fact that carries the parameter rows of the
+/// instance whose registry id is `instance_id`, `config.parameters.instance.<instance id>`.
+pub fn config_instance_parameters_fact_key(instance_id: &str) -> String {
+    format!("{CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX}{instance_id}")
 }
 
 /// The in-memory runtime configuration manifest: which subsystems the host
 /// runs and why, and the effective value of every parameter it applies, each
 /// marked with where the value came from and whether an instruction may change
 /// it while the Runtime runs. It is data only; the host records it as the
-/// `config.subsystems` fact and one `config.parameters.<section>` fact per
-/// section at startup, and records a section again when an instruction changes
-/// it (Workflow #387 D1b).
+/// `config.subsystems` fact and one `config.parameters.<fact section>` fact per
+/// fact section ([`config_parameter_fact_section`]) at startup, and records a
+/// fact again when an instruction changes it (Workflow #387 D1b; Workflow #515
+/// INSTANCE-FACTS: one fact per instance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeConfigManifest {
@@ -1073,9 +1142,10 @@ impl ConfigCatalogProvenance {
 }
 
 impl RuntimeConfigManifest {
-    /// Checks the subsystem bound, the per-section parameter bound and every
-    /// name and key: non-empty, control-free, within the byte bounds, and a
-    /// parameter key whose section fact key is a valid runtime fact key. A
+    /// Checks the subsystem bound, the parameter bound of each fact section
+    /// ([`config_parameter_fact_section`]; Workflow #515 INSTANCE-FACTS: one instance's rows,
+    /// whatever the number of instances) and every name and key: non-empty, control-free, within
+    /// the byte bounds, and a parameter key whose fact's key is a valid runtime fact key. A
     /// manifest that passes here always yields records that pass
     /// [`RuntimeFactRecord::validate`].
     pub fn validate(&self) -> Result<(), SanitizationError> {
@@ -1095,7 +1165,7 @@ impl RuntimeConfigManifest {
         }
         let mut per_section = BTreeMap::<&str, usize>::new();
         for parameter in &self.parameters {
-            let section = config_parameter_section(&parameter.key);
+            let section = config_parameter_fact_section(&parameter.key);
             if !manifest_text_ok(&parameter.key, MAX_CONFIG_MANIFEST_NAME_BYTES)
                 || validate_runtime_fact_key(&config_parameters_fact_key(section)).is_err()
             {
@@ -1116,17 +1186,18 @@ impl RuntimeConfigManifest {
         Ok(())
     }
 
-    /// The sections of the parameters, each once, in name order.
+    /// The fact sections of the parameters ([`config_parameter_fact_section`]: a section, or one
+    /// instance's `instance.<instance id>`), each once, in name order.
     pub fn parameter_sections(&self) -> Vec<&str> {
         self.parameters
             .iter()
-            .map(|parameter| config_parameter_section(&parameter.key))
+            .map(|parameter| config_parameter_fact_section(&parameter.key))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
     }
 
-    /// One `config.parameters.<section>` fact per section, in section name order, each with
+    /// One `config.parameters.<fact section>` fact per fact section, in name order, each with
     /// the rows of [`Self::parameter_section_fact_record`].
     pub fn parameter_fact_records(
         &self,
@@ -1139,9 +1210,11 @@ impl RuntimeConfigManifest {
             .collect()
     }
 
-    /// The `config.parameters.<section>` fact of one section, in scope `runtime` with no
-    /// lifetime: one row `{key, value, source, settable}` per parameter of the section, in
-    /// manifest order; no row for a section the manifest does not have. Pure.
+    /// The `config.parameters.<fact section>` fact of one fact section
+    /// ([`config_parameter_fact_section`]), in scope `runtime` with no lifetime: one row
+    /// `{key, value, source, settable}` per parameter of the fact section, in manifest order; no
+    /// row for a fact section the manifest does not have. A row is the same whichever fact carries
+    /// it (Workflow #515 INSTANCE-FACTS): `key` is the whole key. Pure.
     pub fn parameter_section_fact_record(
         &self,
         section: &str,
@@ -1151,7 +1224,7 @@ impl RuntimeConfigManifest {
         let rows = self
             .parameters
             .iter()
-            .filter(|parameter| config_parameter_section(&parameter.key) == section)
+            .filter(|parameter| config_parameter_fact_section(&parameter.key) == section)
             .map(|parameter| {
                 BTreeMap::from([
                     ("key".to_owned(), FactScalar::String(parameter.key.clone())),
@@ -1432,3 +1505,8 @@ pub fn newest_complete_runtime_fact_snapshot_set<E>(
     }
     Ok(search)
 }
+
+// Workflow #515 INSTANCE-FACTS: each instance's parameter rows are a fact of their own, and a
+// record list past its bound is refused naming the record and its rows.
+#[cfg(test)]
+mod gate_515_instance_facts;

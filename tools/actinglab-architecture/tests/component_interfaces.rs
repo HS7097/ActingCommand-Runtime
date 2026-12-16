@@ -139,7 +139,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   to 50 are still read, so [5, 51]. #402 SCRCPY-EMU (0.12.170) raises it to 52: an emulator
 ///   entry's `capture_backend` `scrcpy`, which an earlier Runtime refuses; revisions 5 to 51 are
 ///   still read, so [5, 52]. Workflow #515 NO-WAKE raises it to 53: the member `screen_asleep` of
-///   the `device_state` section; revisions 5 to 52 are still read, so [5, 53].
+///   the `device_state` section; revisions 5 to 52 are still read, so [5, 53]. Workflow #515 T3
+///   raises it to 54: an Android handset's entry members `android_user_id` and
+///   `launch_component`; revisions 5 to 53 are still read, so [5, 54].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -418,19 +420,23 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with a
 ///   deadline sends (a request without it is byte for byte that of 27), and the status member
 ///   `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui`, so [18, 28].
+///   Workflow #515 INSTANCE-FACTS raises `max` to 29: each instance's parameter rows are a runtime
+///   fact of their own, `config.parameters.instance.<instance id>`, in place of the one
+///   `config.parameters.instance` (recorded empty at the first start), the rows themselves as they
+///   were; no request or answer shape changes, so `min` stays: [18, 29].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 53]),
+    ("actingd-config", [5, 54]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 15]),
     ("package", [3, 49]),
-    ("runtime-client", [18, 28]),
+    ("runtime-client", [18, 29]),
     ("runtime-outcomes", [1, 1]),
 ];
 

@@ -9,9 +9,10 @@
 //! - **The rules of a group of several**, at assembly, in check-config and at start alike, each a
 //!   refusal `device_group_config_invalid` with its `device_group_problem`: no member is a fixture
 //!   (`fixture_member`); every member names the device by the same key with the same value
-//!   (`device_mismatch`); every member has its own `application_id` (`application_shared`) and a
-//!   `startup_package` (`startup_package_missing`); no member turns on a device-level action the
-//!   first slice refuses (`device_action_unsupported`).
+//!   (`device_mismatch`); every member has its own `application_id` (`application_shared`;
+//!   Workflow #515 T3: its own `application_id` and Android user together, so a clone of one package
+//!   under another user is a member of its own) and a `startup_package` (`startup_package_missing`);
+//!   no member turns on a device-level action the first slice refuses (`device_action_unsupported`).
 //! - **Undeclared sharing**: two entries outside one group that name the same `instance_index`,
 //!   `instance_name`, `serial`, or `host` and `port` (`undeclared_shared_device`). After the
 //!   start's discovery the provider startup checks the same of the endpoints it resolved
@@ -172,6 +173,9 @@ pub(super) struct GroupEntry {
     naming: DeviceNaming,
     fixture: bool,
     application_id: Option<String>,
+    /// Workflow #515 T3: the Android user the application is installed for (`android_user_id`,
+    /// `0` when the entry names none, which every entry but an Android handset's is).
+    android_user_id: u32,
     startup_package: bool,
 }
 
@@ -203,6 +207,7 @@ impl GroupEntry {
             naming,
             fixture,
             application_id: instance.application_id.clone(),
+            android_user_id: instance.android_user_id.unwrap_or_default(),
             startup_package: instance.startup_package.is_some(),
         }
     }
@@ -364,9 +369,13 @@ impl DeviceGroups {
                     DeviceGroupProblem::DeviceMismatch,
                 );
             }
+            // Workflow #515 T3: one application is its package under one Android user, so two
+            // members of one package under two users (a clone beside its original) are two.
             for (at, member) in members.iter().enumerate() {
                 if let Some(other) = members[at + 1..].iter().find(|other| {
-                    member.application_id.is_some() && other.application_id == member.application_id
+                    member.application_id.is_some()
+                        && other.application_id == member.application_id
+                        && other.android_user_id == member.android_user_id
                 }) {
                     return refused(
                         vec![member.alias.clone(), other.alias.clone()],
