@@ -725,6 +725,15 @@ impl EffectiveConfig {
         execution::smoothed_retry_enabled(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured"):
+    /// `execution.scan.measured_margin_milli` in effect, in thousandths: the margin by which a
+    /// select step's scan multiplies the longest projection it has measured to take the need of
+    /// its later viewports (the defaults file's 1500 unless the configuration sets another). The
+    /// host hands it to the kernel with each step's pacing.
+    pub fn scan_measured_margin_milli(&self) -> Result<u32, ConfigFailure> {
+        execution::scan_measured_margin_milli(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// STILL-1: `execution.capture.still_limit_ms` in effect for the instance whose registry id is
     /// `instance_id`, its own when the configuration carries one, otherwise the section's; 0 is
     /// off. The host hands it to the kernel with each step's pacing.
@@ -1246,6 +1255,8 @@ impl EffectiveConfig {
             )?;
             // Workflow #392 RM-1: the second comparison's switch is a boolean.
             self.smoothed_retry_enabled()?;
+            // SCAN-MEASURED: the scan margin is an integer within its range.
+            self.scan_measured_margin_milli()?;
         }
         if sections.contains(crate::artifact_store::SECTION) {
             self.stream_admit_chunk_bytes()?;

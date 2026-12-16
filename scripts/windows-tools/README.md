@@ -18,14 +18,14 @@ MuMu/Nemu, model, provider, or Runtime binaries.
   `actingd.config.example.json`, `actingd.defaults.json` (from Workflow
   #387 D1b on; the downloader accepts a Runtime artifact with or without it),
   `actingd.config.first.json` (from Workflow #453 S4 on, likewise), `INSTALL.md`, and
-  `RELEASE-NOTES.md` (`actingctl.exe` left it with Workflow #434 LAB-7, since 0.12.64);
+  `RELEASE-NOTES.md` (`actingctl.exe` left it with Workflow #434 LAB-7, since 0.12.168);
 - `actingcommand-tools-<40-character-commit-sha>`: `actinglab.exe`,
   `actingledger.exe`,
   `actingcommand-vision-provider-check.exe`,
   the watchdog launcher `actingwatch.exe` (Workflow #374), the Lab's MCP server
   `actinglab-mcp.exe` and the MCP entry's second generation `actingcommand-mcp-entry-g2.exe`
   (Workflow #434 LAB-5G6, since 0.12.57; the first entry `actingcommand-mcp-entry.exe` left the
-  list with LAB-7, since 0.12.64), the iOS device bridge `acib.exe` and its third-party
+  list with LAB-7, since 0.12.168), the iOS device bridge `acib.exe` and its third-party
   notices `acib-third-party-notices.md` (Workflow #479, since 0.12.111; the build writes the
   notices' table of packages with `cargo tree`), plus the official Android platform-tools 37.0.1 files under `platform-tools/`:
   `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `NOTICE.txt` and

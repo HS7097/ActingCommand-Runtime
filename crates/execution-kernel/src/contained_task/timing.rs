@@ -130,6 +130,9 @@ pub struct ContainedTaskTimingContext {
     deadline: Instant,
     origin: TaskTimingBudgetOrigin,
     pace: PaceClock,
+    /// SCAN-MEASURED: the margin, in thousandths, of the run's latest `step_pacing()` answer
+    /// ([`super::StepPacing::scan_margin_milli`]); `None` from a runtime without it.
+    scan_margin_milli: Option<u32>,
 }
 
 impl ContainedTaskTimingContext {
@@ -139,6 +142,7 @@ impl ContainedTaskTimingContext {
             deadline,
             origin,
             pace: PaceClock::UNPACED,
+            scan_margin_milli: None,
         }
     }
 
@@ -151,6 +155,22 @@ impl ContainedTaskTimingContext {
     /// #385 P-k: the run's budget clock this context's instants are read on.
     pub(super) fn pace(self) -> PaceClock {
         self.pace
+    }
+
+    /// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget): the
+    /// same context with the margin of the run's latest `step_pacing()` answer, which a select's
+    /// scan takes the need of its later viewports at; set where that answer sets the pace.
+    pub(super) fn with_scan_margin(self, scan_margin_milli: Option<u32>) -> Self {
+        Self {
+            scan_margin_milli,
+            ..self
+        }
+    }
+
+    /// SCAN-MEASURED: the margin a select's scan of this step takes, in thousandths; `None` takes
+    /// the declared worst need on every viewport, as before.
+    pub(super) fn scan_margin_milli(self) -> Option<u32> {
+        self.scan_margin_milli
     }
 
     /// The original absolute task deadline, including for bounded Host prerequisites.

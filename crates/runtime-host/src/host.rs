@@ -336,6 +336,8 @@ pub(crate) use unavailable_probe::UnavailableForTest;
 mod schedule_explanation_read;
 // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own start.
 mod scheduling_pause;
+// PAUSE-EXPIRY: a tool's instance hold with a deadline, lifted by the lease sweep once it comes.
+mod pause_expiry;
 // Workflow #453 S2: an entry that declares `start_paused` is held at the first start that sees it,
 // once (`host.start_pause_applied`).
 mod start_pause;
@@ -2423,6 +2425,7 @@ impl RuntimeHost {
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
             scheduling_pause_persist_gate: Mutex::new(()),
+            pause_expiry_attempts: Mutex::new(BTreeMap::new()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
             instance_reassembler: config.instance_reassembler.clone(),
             instance_registry: OnceLock::new(),
@@ -2475,6 +2478,12 @@ impl RuntimeHost {
             pause_check_failed_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             pause_check_failures_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            pause_expiry_failures_for_test: AtomicU64::new(0),
+            #[cfg(test)]
+            displacement_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            midway_expiry_lift_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             unquiet_resume_hook_for_test: Mutex::new(None),
             #[cfg(test)]
@@ -5054,7 +5063,8 @@ impl RuntimeHost {
     }
 
     /// #480 PG-2c fix round 2 (item 4), test builds: runs `hook` once, on the request's thread,
-    /// when a `stand` pause's request first finds its instance's admission guard taken.
+    /// when a `stand` pause's request first finds its instance's admission guard taken
+    /// (PAUSE-EXPIRY fix round 1: or a `quiet_or_lift` one's, whose wait watches its pause too).
     #[cfg(test)]
     pub(crate) fn run_when_pause_request_meets_a_taken_guard_for_test(
         &self,
@@ -8059,12 +8069,16 @@ struct HostShared {
     // Workflow #429 R-12 (register §1.264): the routine summary's health statistics of this
     // owner epoch (memory only; never read from or written to the ledger). A leaf lock.
     routine_summary: routine_summary::RoutineSummaryShared,
-    // Workflow #191 ps1: the operator's scheduling pauses (no expiry; since Workflow #361 B1
-    // persisted as `host.scheduling_pause`).
+    // Workflow #191 ps1: the operator's scheduling pauses (since Workflow #361 B1 persisted as
+    // `host.scheduling_pause`; PAUSE-EXPIRY: only a tool's instance hold given a deadline ends by
+    // itself).
     scheduling_pause: Mutex<SchedulingPauseTable>,
     /// Workflow #361 B1: orders each pause, resume and restore with the record of the pauses
     /// it leads to.
     scheduling_pause_persist_gate: Mutex<()>,
+    /// PAUSE-EXPIRY (`pause_expiry.rs`): the attempts of the lifts of the instance pauses whose
+    /// deadline has come, memory only. A leaf lock.
+    pause_expiry_attempts: Mutex<pause_expiry::PauseExpiryAttempts>,
     // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
     // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
     // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its
@@ -8179,6 +8193,18 @@ struct HostShared {
     /// as a failure that is not fatal does.
     #[cfg(test)]
     pause_check_failures_for_test: AtomicU64,
+    /// PAUSE-EXPIRY, test only: how many of the next lifts of due pauses at the sweep's ticks fail
+    /// as a failure that is not fatal does.
+    #[cfg(test)]
+    pause_expiry_failures_for_test: AtomicU64,
+    /// PAUSE-EXPIRY fix round 2, test only: the hook a person's pause that displaces a hold runs
+    /// once between its copy of the table and the lock that changes the table itself.
+    #[cfg(test)]
+    displacement_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// PAUSE-EXPIRY fix round 2, test only: the hook the lift at a deadline of a pause not yet
+    /// `released` runs once between its first look at the table and the lock that lifts it.
+    #[cfg(test)]
+    midway_expiry_lift_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// #480 PG-2c fix round 1, test only: the hook a person's resume of a pause not yet `released`
     /// runs once between its read of the stage and its persist gate.
     #[cfg(test)]
@@ -9187,6 +9213,14 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // SWITCH-ALERT (0.12.147): an instance whose switches before a run keep failing is brought
         // to a person's attention once its series lasted.
         if let Err(error) = shared.tell_failing_switches() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // PAUSE-EXPIRY (`pause_expiry.rs`): an instance pause whose deadline the Runtime's clock
+        // has reached is lifted (one not yet `released` here, a `released` one on a claim of the
+        // Runtime's own whose worker reconnects the instance). One instance's failure is contained
+        // in the step, said and tried again after a rest; only a failure of the whole comes here.
+        if let Err(error) = shared.expire_scheduling_pauses() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }

@@ -1252,3 +1252,13 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k3_a_runtime_below_27_is_read_whole_and_its_refusal_answered_as_it_is",
 ]
 incident = ["FACT-PREFIX"]
+
+# PAUSE-EXPIRY (the coordinator's work order of 12-16; runtime-client 28; contracts/scheduling-pause.md, "Operations and origin gate", "Persistence and expiry", "Status"; contracts/component-interfaces.md, the runtime-client row of revision 28): a PauseScheduling without expires_at_unix_ms encodes as revision 27's members alone, in both modes and both scopes, without the member's name, and decodes back to the same bytes (c1); a deadline on an instance pause of quiet_or_lift validates and round-trips under expires_at_unix_ms, on the global scope it is invalid_scheduling_pause_expiry_scope and on stand or the mode absent invalid_scheduling_pause_expiry_mode, and the declared bounds are 60 000 and 86 400 000 ms (c2); an instance's status pause without a deadline is revision 27's members alone and one with it carries expires_at_unix_ms and round-trips (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c1_a_pause_without_a_deadline_is_byte_for_byte_revision_27s",
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c2_only_a_tools_instance_hold_takes_a_deadline_and_it_round_trips",
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c3_a_status_pause_carries_its_deadline_only_when_it_has_one",
+]
+incident = ["PAUSE-EXPIRY"]

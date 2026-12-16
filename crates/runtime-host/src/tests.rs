@@ -353,6 +353,10 @@ mod gate_503_perf_gate;
 // #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
 // member names by a key its package does not declare once per rule, and activates as without it.
 mod gate_503_spc1;
+// STOP-LINT (0.12.168): the scheduler workbench records a rule bounded by nothing of its own that
+// does not stop on an end of its package on which a run did nothing once per rule and end, and
+// activates as without it.
+mod gate_end_not_stopped;
 // #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
@@ -467,6 +471,11 @@ mod gate_437_g1;
 // the device is free, before its startup package and any other lease of it; a fenced member and an
 // instance alone on its device are refused as before.
 mod gate_resume_defer;
+// PAUSE-EXPIRY: a tool's instance hold with a deadline is lifted by the lease sweep at it and its
+// instance reconnected; a start drops one whose deadline came; a person's pause displaces it and a
+// tool's is refused; one instance's failed lift stops nothing, nor does a hold whose pause two
+// other ends followed.
+mod gate_pause_expiry;
 // Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05): the members of one device group
 // bound to one Android device share one device-state read and its holds, one reconnect per link
 // drop, and see each other's application in front as their own.

@@ -5589,6 +5589,92 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_scheduling_pause_expiry": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "due_at_unix_ms": "required",
+        "window_start_unix_ms": "optional",
+        "window_end_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the request was taken (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused or recorded. due_at_unix_ms is the deadline the request gave, window_start_unix_ms and window_end_unix_ms the earliest and the latest deadline the Runtime took at that moment (each left out where it would pass the clock's range), so the side the deadline passed shows. The earliest is counted from the moment the request is taken, not from the moment it was sent.",
+      "common_causes": "A caller that computed the deadline from a clock of its own that runs apart from the Runtime's, a duration of under a minute or over a day, a deadline of exactly one minute that the way to the Runtime took a few milliseconds of, or a request sent again long after its deadline was computed.",
+      "handling": "Compute the deadline again from the Runtime's clock (a status read's time) within one minute to one day ahead, with a margin for the way to the Runtime, and send the pause again."
+    },
+    "invalid_scheduling_pause_expiry_scope": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent its deadline with the global scope.",
+      "handling": "Pause each instance with its own deadline, or pause globally without one."
+    },
+    "invalid_scheduling_pause_expiry_mode": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold (quiet_or_lift) may end by itself, and a person's pause stands until a person lifts it (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent a deadline with the absent or stand mode.",
+      "handling": "Send the deadline with pause_mode quiet_or_lift, or send a person's pause without a deadline."
+    },
+    "scheduling_pause_held_until_deadline": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "optional",
+        "due_at_unix_ms": "optional",
+        "alias": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "A code two owners emit with one meaning (contract-owned, PAUSE-EXPIRY fix round 1; contracts/scheduling-pause.md \"Persistence and expiry\"): the result: a tool's hold (pause_mode quiet_or_lift, with a deadline or without one) of an application whose own pause has a deadline (another tool's or an agent's hold that ends by itself) was not made: only a person's pause takes the place of such a pause, and no tool borrows a pause that ends by itself in the middle of its work. Nothing was paused, recorded or changed: the holding pause keeps its reason, revision, stage and deadline. The operation: the Runtime's pause request, denied before anything is recorded (receipt Denied, runtime_code invalid_request), pause_reason and due_at_unix_ms the holding pause's reason and deadline, answered on every connection but one bound to the console; and the Lab's holds that must not borrow such a pause (fix round 2: a recording's start, a placement's hold of its applications, an instance remove's hold of its application, and a deploy's or a rollback's hold when the build it installs declares runtime-client below 28, which would restore the pause without its deadline so that it never ends), which read the status first and, finding such a pause there, end that step with this code before they pause anything, one per application held so (alias, pause_reason, due_at_unix_ms; in the rescue module the causes of the step's refusal, which names every such application), so nothing of theirs is held. The holds that stop or restart the Runtime anyway (a down, a deploy or rollback to a build that declares runtime-client 28 or later, a configuration commit that restarts it, such as an instance add or a device change) borrow such a pause as another party's pause without a deadline and never release it: a deadline not yet come is restored at the next start and still ends the pause. A pause without a deadline is met as before (scheduling_already_paused, or borrowed where a hold borrows another party's pause).",
+      "common_causes": "An agent or a tool held the application with a deadline, and a recording, a placement, an instance remove, an install of an older build or another tool's hold came while it held it.",
+      "handling": "Nothing to repair: try again once the holder hands the application back or its deadline (due_at_unix_ms) has passed, which the status shows. A person who needs the application now pauses it (a person's pause takes the hold's place), does the operation and resumes it after. Before installing a build that declares runtime-client below 28, wait for the deadline or have a person pause that application first, so that no pause with a deadline is restored without it."
+    },
     "unsupported_request_schema": {
       "category": "error",
       "ladder_class": "none",
@@ -18496,6 +18582,32 @@
       "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer the rule), held or not, can never run under the scheduler: it does not opt in to the schedule values of its dispatch (its dispatch_parameters is not true), so the evaluation never tells its dispatch spend_bounded, and its package package_id presses a dialog's maximum (its entry task's step pack_operation_id, presses {\"maximum\": true}), which a run presses only where it was told spend_bounded false or has no dispatch; every scheduled run of the rule is refused before it touches the device with contained_task_spend_unbounded_refused (Workflow #506 S4, register section 1.572; contracts/standard-pack-schedule.md \"A maximum press and the opt-in\"). The operation: the comparison of each rule with its package's declaration, one finding per rule. A warning, not a refusal: actinglab standard-pack check lists it among its warnings and checks the root; the Runtime's scheduler workbench records it once per rule when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The package may be meant for direct runs, which press the maximum.",
       "common_causes": "A take-all purchase package placed under a rule that was written before the rule's opt-in, or a package whose quantity step was changed to the maximum while its rule stayed as it was.",
       "handling": "If the package is meant to run under the scheduler, write dispatch_parameters true in the rule (and keep anything that bounds the task's spending off it, or the run is refused for that reason); if it is meant for direct runs only, nothing is needed; if a bound applies, record the quantity as presses that read run_cap instead of the maximum."
+    },
+    "standard_pack_rule_end_not_stopped": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "outcome_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer its feedback_stop), held or not, is bounded by nothing of its own, and its package package_id declares the end outcome_key, on which a run did nothing, which the rule neither stops on nor names in its trigger: after such a run the rule's trigger stays true and only its cooldown keeps it from being dispatched again and again (contracts/standard-pack-schedule.md \"A rule that runs again after nothing was done\"). Bounded by nothing of its own: its trigger reaches, from its root through all alone, no clock, no dependency_completed with since_own_run true, no fact_time_reached, no fact or record_deadline on a resource. or inventory. key and no resource_projection (an any bounds it when each of its members does, nothing under not does); it declares no reserves; its loop_budget writes neither daily_limit nor window_iteration_limit; its feedback_stop reads no such key and no pool, and does not stop, at its root or through any, on its own dependency_completed that takes succeeded. An end on which a run did nothing: of a page-graph package, a mapping of the effect no_designated_effect; of a linear_steps package, a mapping none of whose terminal pages is the task's target page (an ending page, or the page of a select step's on_empty); in both, not busy, without a remedy and not uncertain, the normal ends standard-pack adopt derives a stop from. The operation: the policy crate's comparison of each rule with its package's declaration (standard_pack_ends_not_stopped), one finding per rule and end, the package read by the Runtime's metadata reader (its no_effect_end_keys); a package whose declaration cannot be read is not judged here. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records it once per rule and end when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The Runtime's scheduling does not change.",
+      "common_causes": "A rule written by hand, or a stop given in an adoption's overrides, that stops only on the end where the run did its work, so that the end where there was nothing to do leaves the rule due; or a package that gained such an end while its rule stayed as it was. A rule meant to try again after a while is written the same way and is told alike.",
+      "handling": "Name the end in the rule's feedback_stop (beside the end it stops on, under any) so that the rule stops for its activity window after either; or bound the rule by what it waits for: a clock, an edge (since_own_run), the reading its run changes, a reserve or a run-count bound (daily_limit, window_iteration_limit); then check and place the bundle again."
     },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",

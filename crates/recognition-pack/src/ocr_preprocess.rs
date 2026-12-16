@@ -697,12 +697,12 @@ impl<'a> SceneEvaluation<'a> {
     /// Fails with the existing `recognition sample budget insufficient` error when this context's
     /// sample deadline leaves less than `provider_ms` on its clock.
     pub(crate) fn recheck_sample_budget(&self, provider_ms: u64) -> RecognitionPackResult<()> {
-        if self.sample_deadline.is_some_and(|deadline| {
-            std::time::Duration::from_millis(provider_ms)
-                > deadline.saturating_duration_since((self.search_clock)())
+        if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+            SampleTimeRefusal::short_of(deadline, (self.search_clock)(), provider_ms)
         }) {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample budget insufficient before backend evaluation",
+                refusal,
             ));
         }
         Ok(())

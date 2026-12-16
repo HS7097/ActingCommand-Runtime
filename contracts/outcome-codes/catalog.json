@@ -3204,6 +3204,10 @@
     "external_run_stage": {
       "type": "vocab:external_run_stage",
       "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait, the read or (Workflow #501 P2) the write of an answer to a proxy program on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+    },
+    "required_measured": {
+      "type": "boolean",
+      "description": "Present (true) only when required_ms is the need a select step's scan took from what it measured: the longest candidate projection of its earlier viewports times execution.scan.measured_margin_milli, less than the layout's declared worst need; absent when required_ms is the declared need (SCAN-MEASURED, contracts/business-identity-consensus.md, the select step's budget, since 0.12.169)."
     }
   },
   "vocabularies": {
@@ -7596,10 +7600,10 @@
       },
       "tokens": {
         "cli": {
-          "description": "The CLI channel: actingctl and what ran it until Workflow #434 LAB-7 (0.12.64); since then no program of this repository binds it."
+          "description": "The CLI channel: actingctl and what ran it until Workflow #434 LAB-7 (0.12.168); since then no program of this repository binds it."
         },
         "mcp": {
-          "description": "The MCP channel: actingctl mcp-serve until Workflow #434 LAB-7 (0.12.64); since then no program of this repository binds it."
+          "description": "The MCP channel: actingctl mcp-serve until Workflow #434 LAB-7 (0.12.168); since then no program of this repository binds it."
         },
         "ui": {
           "description": "The console."
@@ -14702,6 +14706,7 @@
     ],
     "scheduling_": [
       "actingctl",
+      "contract",
       "execution-kernel",
       "lab",
       "runtime-host"

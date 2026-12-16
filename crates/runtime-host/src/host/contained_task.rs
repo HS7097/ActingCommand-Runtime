@@ -5400,6 +5400,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     ///
     /// LOAD-3 (Workflow #407, register §1.260): and the instance's `execution.loading.mode` in
     /// effect.
+    ///
+    /// SCAN-MEASURED: and `execution.scan.measured_margin_milli` in effect.
     fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
         self.breach_gate()?;
         let retries = self
@@ -5445,6 +5447,11 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             .host
             .loading_mode(self.instance_alias)
             .map_err(RequestFailure::poison_without_terminal)?;
+        // SCAN-MEASURED: the margin a select's scan takes its later viewports' need at.
+        let scan_margin_milli = self
+            .host
+            .scan_measured_margin_milli()
+            .map_err(RequestFailure::poison_without_terminal)?;
         Ok(crate::performance::apply_settled_path(
             effective
                 .step_pacing(retries, pre_input_wait_base_ms)
@@ -5452,7 +5459,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
             &action_gap,
             stage,
         )
-        .with_loading(loading))
+        .with_loading(loading)
+        .with_scan_margin_milli(scan_margin_milli))
     }
 
     /// ACT-2 (Workflow #407, register §1.250): the step's gap under the instance's keys in effect.

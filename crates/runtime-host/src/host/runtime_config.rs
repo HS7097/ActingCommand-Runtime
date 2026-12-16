@@ -1742,6 +1742,40 @@ impl HostShared {
             })
     }
 
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured"):
+    /// `execution.scan.measured_margin_milli` in effect, read at each step of a contained run and
+    /// handed to the kernel with the step's pacing.
+    pub(super) fn scan_measured_margin_milli(&self) -> RuntimeHostResult<u32> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .scan_measured_margin_milli()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When
+    /// it takes effect"): the pacing of each step of a Lab operation under the configuration in
+    /// effect, its scan margin read as a run's step reads it
+    /// ([`super::lab_operation::lab_step_pacing`]).
+    pub(super) fn lab_step_pacing(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_execution_kernel::StepPacing> {
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        super::lab_operation::lab_step_pacing(&config).map_err(|failure| {
+            RuntimeHostError::fatal(
+                failure.failure_code(),
+                ConfigHostLocation::ReadRuntimeConfig,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+            .with_outcome_values(|outcome| failure.with_values(outcome))
+        })
+    }
+
     /// Workflow #406 T12 (plan Q13): the `touch` section in effect, read at each step of a
     /// contained run (the kernel's `touch_sampling()`) and at each choice of a press's landing
     /// point.

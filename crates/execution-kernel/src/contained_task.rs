@@ -309,6 +309,10 @@ mod gate_428_diag_si;
 // reading's candidate provider need with the step's limit, by the run's own rule.
 #[cfg(test)]
 mod gate_448_sbud1;
+// SCAN-MEASURED: a select's scan checks its later viewports against the need it measured, and the
+// recognition pack's own time check before a recognition is reported by the sampling's codes.
+#[cfg(test)]
+mod gate_scan_measured;
 // Workflow #396 REC-6.
 #[cfg(test)]
 mod value_test_tests;
@@ -2850,6 +2854,13 @@ pub struct StepPacing {
     /// LOAD-3 (Workflow #407, register §1.260): `execution.loading.mode` in effect for the step's
     /// instance; [`LoadingMode::Off`] (the default) evaluates no loading page.
     pub loading: LoadingMode,
+    /// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget):
+    /// `execution.scan.measured_margin_milli` in effect, in thousandths. A select's scan checks
+    /// each viewport it reads after its first against the longest projection it has measured
+    /// times this margin, where that is less than the layout's declared worst need
+    /// ([`Self::with_scan_margin_milli`]). `None` (the default, a runtime without the
+    /// configuration) checks every viewport against the declared worst need, as before.
+    pub scan_margin_milli: Option<u32>,
 }
 
 impl Default for StepPacing {
@@ -2872,12 +2883,21 @@ impl StepPacing {
             capture_cadence: CaptureCadence::UNCONFIGURED,
             settled_path: None,
             loading: LoadingMode::Off,
+            scan_margin_milli: None,
         }
     }
 
     /// LOAD-3: the same pacing under the loading mode `loading`.
     pub const fn with_loading(self, loading: LoadingMode) -> Self {
         Self { loading, ..self }
+    }
+
+    /// SCAN-MEASURED: the same pacing with the scan margin `margin_milli`, in thousandths.
+    pub const fn with_scan_margin_milli(self, margin_milli: u32) -> Self {
+        Self {
+            scan_margin_milli: Some(margin_milli),
+            ..self
+        }
     }
 
     /// ACT-1: the same pacing with the settled path `settled_path`.
@@ -5899,8 +5919,9 @@ impl PreparedContainedTask {
         // PERF-B1 (R2): the run captures nothing of a package that declares a capture interval
         // above the ceiling in effect at its start.
         self.check_declared_intervals(pacing)?;
-        observation_timing =
-            observation_timing.with_pace(paced_step(runtime, observation_timing.pace(), pacing)?);
+        observation_timing = observation_timing
+            .with_pace(paced_step(runtime, observation_timing.pace(), pacing)?)
+            .with_scan_margin(pacing.scan_margin_milli);
         if self.control.execution_mode == linear::LINEAR_STEPS {
             // Workflow #336: the admitted step plan, resolved again from the admitted program.
             let plan = self
@@ -6241,12 +6262,10 @@ impl PreparedContainedTask {
                         .map_err(ContainedTaskRunError::operation::<R>)?;
                     // #385 P-k (performance model v1.4.2 §5.6 item 2): the step's factor holds
                     // from here until the next step's answer, whatever the runtime would answer
-                    // during this step.
-                    observation_timing = observation_timing.with_pace(paced_step(
-                        runtime,
-                        observation_timing.pace(),
-                        pacing,
-                    )?);
+                    // during this step. SCAN-MEASURED: and so does its scan margin.
+                    observation_timing = observation_timing
+                        .with_pace(paced_step(runtime, observation_timing.pace(), pacing)?)
+                        .with_scan_margin(pacing.scan_margin_milli);
                     let pace = observation_timing.pace();
                     let mut attempt = 1;
                     // ACT-2: the step's gap is asked and waited once, whatever is verified again.

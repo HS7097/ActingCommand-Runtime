@@ -213,6 +213,9 @@ mod gate_463_s17;
 // a recording's hold sends `quiet_or_lift`.
 #[path = "gate_480_pg2c.rs"]
 mod gate_480_pg2c;
+// PAUSE-EXPIRY fix round 1: `record start` never borrows a pause with a deadline.
+#[path = "gate_pause_expiry.rs"]
+mod gate_pause_expiry;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
@@ -396,6 +399,10 @@ mod gate_500_seek;
 // sent, the pins of a look that failed, the image's halving and the look folder's bound.
 #[path = "gate_517_look.rs"]
 mod gate_517_look;
+// #517 SHEET: `look` with `--frames` or `--every-ms`: its pace, its values, its layout, the times
+// written in its cells, its halving, its answer and a frame that failed.
+#[path = "gate_517_sheet.rs"]
+mod gate_517_sheet;
 // The drag within a sought page: the revision table counts a seek's `within_page` as `package` 42,
 // in a pack of either mode, and nothing else so.
 #[path = "gate_seek_within.rs"]

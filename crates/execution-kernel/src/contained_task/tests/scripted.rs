@@ -85,8 +85,10 @@ pub(crate) enum ScriptedEvent {
 // The scripted clock starts this far ahead of the wall clock. The recognition pack still compares
 // a sampled target's deadline with the wall clock (outside the seam; ledger "E-3 done": mixed
 // clocks in recognition-pack are out of E-3's scope). Starting an hour ahead keeps that comparison
-// from ever deciding a scripted run, so only the scripted clock does.
-const CLOCK_LEAD: Duration = Duration::from_secs(3_600);
+// from ever deciding a scripted run, so only the scripted clock does. SCAN-MEASURED: a gate that
+// tests the pack's own comparison takes a scripted runtime's start, less this lead, as the wall
+// clock's reading, so that no gate file reads the wall clock itself.
+pub(crate) const CLOCK_LEAD: Duration = Duration::from_secs(3_600);
 
 // One frame of a script: its RGB8 pixels and how long the device takes to deliver it.
 #[derive(Debug, Clone, PartialEq, Eq)]

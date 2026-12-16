@@ -29,7 +29,7 @@ use actingcommand_contract::{
     ValueTestProblem,
 };
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The largest constant and `add` magnitude: 2^53 - 1, exact in every JSON consumer.
 const VALUE_TEST_MAX_EXACT: u64 = (1 << 53) - 1;
@@ -407,13 +407,16 @@ impl RecognitionEvaluator {
         for (index, scene) in scenes.iter().enumerate() {
             let remaining_provider_ms =
                 frame_provider_ms.saturating_mul(u64::try_from(frames - index).unwrap_or(u64::MAX));
-            if context.sample_deadline.is_some_and(|deadline| {
-                Instant::now() >= deadline
-                    || Duration::from_millis(remaining_provider_ms)
-                        > deadline.saturating_duration_since(Instant::now())
+            if let Some(refusal) = context.sample_deadline.and_then(|deadline| {
+                SampleTimeRefusal::passed_or_short_of(
+                    deadline,
+                    Instant::now(),
+                    remaining_provider_ms,
+                )
             }) {
-                return Err(RecognitionPackError::fatal(
+                return Err(RecognitionPackError::refused_in_time(
                     "recognition sample budget insufficient before backend evaluation",
+                    refusal,
                 ));
             }
             let started = Instant::now();

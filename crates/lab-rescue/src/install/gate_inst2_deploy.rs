@@ -373,6 +373,7 @@ fn inst2_d_2_foreign_pauses_refuse_unnamed_and_are_kept_when_named() {
     *host.runtime.global_pause.borrow_mut() = Some(PauseSeen {
         reason: SchedulingPauseReason::new("operator").expect("a pause reason"),
         revision: 9,
+        expires_at_unix_ms: None,
     });
     let refused = run(
         &host,

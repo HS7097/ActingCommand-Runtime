@@ -3384,6 +3384,15 @@ Runtime is asked to pause):
 - **The instance is already paused** (another party's pause, which a pause would meet as
   `scheduling_already_paused`): nothing is sent. The recording runs under that pause, holds nothing
   of its own, remembers its reason as another party's, and never resumes it.
+- **The instance is paused with a deadline** (PAUSE-EXPIRY, `runtime-client` 28: another tool's or
+  an agent's hold that ends by itself, whose status shows `expires_at_unix_ms`;
+  [scheduling-pause.md](scheduling-pause.md), "The Lab's holds and a pause with a deadline"): such
+  a pause would end in the middle of the recording, so it is not borrowed and nothing is sent or
+  written: the start fails `scheduling_pause_held_until_deadline` (exit 1), its details the pause's
+  `pause_reason`, its `due_at_unix_ms` and the `instance`, its message saying it started nothing.
+  Start it again once the deadline has passed or the holder handed the instance back, or after a
+  person paused it (a person's pause takes the hold's place). A recording the console starts
+  through the Lab (`--via ui`) reads the deadline too (fix round 2), so it is refused the same way.
 - **The pause of the recording it replaces** (`record start --force` over an active recording, or
   a start after an end that kept its hold, below): when the status shows exactly the replaced
   session header's own reason, that pause is taken over, the new header's own (`taken_over`):

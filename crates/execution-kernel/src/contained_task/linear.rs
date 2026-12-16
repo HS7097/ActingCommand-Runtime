@@ -2528,9 +2528,11 @@ impl PreparedContainedTask {
         run.pacing = runtime
             .step_pacing()
             .map_err(ContainedTaskRunError::operation::<R>)?;
+        // SCAN-MEASURED: the step's scan margin holds with its factor.
         run.timing = run
             .timing
-            .with_pace(paced_step(runtime, run.timing.pace(), run.pacing)?);
+            .with_pace(paced_step(runtime, run.timing.pace(), run.pacing)?)
+            .with_scan_margin(run.pacing.scan_margin_milli);
         let run = *run;
         let pace = run.timing.pace();
         // Workflow #463 K1: a select over a scan observes within its `max_ms`, capped by the
@@ -3102,7 +3104,8 @@ impl PreparedContainedTask {
             .map_err(ContainedTaskRunError::operation::<R>)?;
         run.timing = run
             .timing
-            .with_pace(paced_step(runtime, run.timing.pace(), run.pacing)?);
+            .with_pace(paced_step(runtime, run.timing.pace(), run.pacing)?)
+            .with_scan_margin(run.pacing.scan_margin_milli);
         let run = *run;
         let pace = run.timing.pace();
         runtime.update_run_progress(step_index.saturating_add(1));

@@ -9,6 +9,36 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.168
+
+预发布。`actingd-config` 升到修订 50，别的接口不变。**这一版起发布包里没有 `actingctl.exe` 和第一代 MCP 入口**：还在用它们的脚本和客户端要先换，见下面第一条。
+
+### 装之前要知道的
+
+- **`actingctl` 和第一代 MCP 入口删掉了。** Runtime 半包里不再有 `actingctl.exe`，工具半包里不再有 `actingcommand-mcp-entry.exe`。它们做的事由 `actinglab.exe` 的操作和第二代入口 `actingcommand-mcp-entry-g2.exe` 做：看状态用 `actinglab status`，正式关闭用 `actinglab shutdown --wait <时长>`，看门狗用 `actinglab watchdog install`、`watchdog uninstall` 和 `alive`，部署用 `release stage`、`deploy`、`op status`、`release-hold`。还登记着第一代入口的 MCP 客户端，装完这一版以后就连不上了，要改登记成第二代入口（`actinglab mcp config --client <名字>` 打印登记用的那一段）。`actingd` 启动时的 `--install-held` 和 `actingd unlock-owner` 的 `--confirm-resources-released` 也没有了：带 `--install-held` 启动被拒（`usage_invalid`），`unlock-owner` 带 `--confirm-resources-released` 当作不认识的选项被拒（`unlock_owner_option_invalid`）。
+- **升级不删旧文件。** 上一版留在安装目录里的 `runtime\actingctl.exe` 和 `tools\actingcommand-mcp-entry.exe` 不在这一版的清单里；部署计划把它们列在 `extra` 下、原样留着，删不删由人决定。它们是旧版的程序，不要再用。
+- 诊断文件的回收默认关着：不设下面「新增」第一条的那个键，这一版和上一版一样，一件都不回收。
+
+### 新增
+
+- **已结束运行的诊断文件可以按天数回收**（`actingd-config` 50）。新键 `frame_retention_diagnostic_max_age_days`（1 到 3650；运行中可设，下一趟清理生效）：帧清理器每一趟顺带回收已结束运行留下的诊断 JSON，超过这个天数的删掉；回收诊断时出错不打断帧的那一趟。不设这个键就不回收。请求或关联里有 Lab 记录的运行留下的诊断、被发布物或摘要钉住点名的诊断、还没结束的运行的诊断都不回收。
+- **一步观察可以只要摘要。** `observe --capture --brief`（MCP：`ac_lab_observe` 带 `brief: true`）答一行不超过 2048 字节的摘要：认到的页面、可以点的目标和它们的矩形、读到的字。矩形是设备像素。这一步照旧不写任何东西；为取帧固定住的帧在答完以后放掉。
+- **连拍拼图。** `look --frames <n> --every-ms <ms>` 隔固定的时间拍几帧，拼成一张带时间标记的图：帧数 2 到 9（缺省 6），间隔 100 到 2000 毫秒（缺省 500），总跨度不超过 10 秒。看转场和动画时一张图就够，不用逐帧取。
+- **录制可以声明「没生效就再来一轮」的一段。** 在停下的录制上，`record mark --again-first <a> --again-last <b> --again-at-most <n> --again-settle-ms <ms>`（可再带 `--again-frame <png>`）声明路径上的一段：运行时这一段做完却回到了它开始的那一页（这一轮没生效），就等 `settle_ms` 以后再做一轮，最多 `at_most` 轮（2 到 10）。`record stop` 据此生成入口任务的 `again`，缺省的任务超时相应放大；每一轮都没生效时，运行以 `contained_task_again_rounds_exhausted` 失败。`record mark --remove-again` 撤掉这一项。写法和被拒的原因见合同 `lab-recording.md` 的「Going again after stop」。带这一项的录制，更早的版本读不了（`lab_recording_unreadable`）。
+- **规则和包对不上时多一条警告。** 一条规则除了 `feedback_stop` 以外没有别的东西会让它停下，而它的包里有「什么都没做成就正常结束」的结局键没写进这条规则的 `feedback_stop`：包校验（`standard-pack check`）、带排程的打包（`package bundle --schedule`）和工作台各报一条警告 `standard_pack_rule_end_not_stopped`，点出规则、包和键。只是警告，不拦放置；这样的规则在没东西可做的时候会一直被重新派出去。
+
+### 退役的结果码
+
+随 `actingctl` 和第一代 MCP 入口退役 11 个：`tier_not_enabled`、`runtime_status_reported`、`monitor_status_reported`、`instance_status_reported`、`runtime_performance_reported`、`runtime_fact_refresh_reported`、`mcp_config_program_unresolved`、`mcp_config_program_unsupported`、`mcp_entry_outcome_unknown`、`mcp_entry_child_unavailable`、`mcp_entry_usage_invalid`。
+
+### 接口
+
+`actingd-config` [5, 50]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 27]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+`standard_pack_rule_end_not_stopped`（包校验、带排程的打包和工作台的警告）。
+
 ## v0.12.167
 
 预发布。`ledger` 升到修订 15（单向），`runtime-client` 升到修订 27，`package` 升到修订 48。**运行态事实整份超过一帧的安装，要在 Runtime 停着的时候装这一版**，见下面第二条。
@@ -17,7 +47,7 @@ and artifact names bind the complete source SHA.
 
 - **账本修订 15，单向。** 这一版成为现役以后，退回 v0.12.166 会被拒。新形状的记录只在一种情况下写出来：包里用了「两个模板之间的认字框」。控制台换上声明 `ledger` 15 的版本以前，先不要放这种包。
 - **运行态事实整份超过一帧（1 MiB）的安装，从 v0.12.166 或更早的版本升级时要先停 Runtime。** 这些版本的安装器在停 Runtime 以前整份读一次运行态事实；整份超过一帧时 Runtime 拒掉这次读（`runtime_fact_snapshot_too_large_for_frame`），于是 Runtime 在跑时的放置、更新、回退、`down`、换配置文件、加减实例都被拒（`runtime_stop_failed`，什么都不动）。这样的安装请按这个顺序升级：`shutdown`（正式关闭）→ `deploy`（Runtime 停着时它直接装，不会自己把 Runtime 起起来）→ `up`。运行态事实没超过一帧的安装照常升级。
-- 升级以后，升级以前就在跑的 Lab 服务进程（比如 MCP 服务）还是旧代码，它做的放置、更新这类操作照旧整份读：重启那个进程，或者改用命令行。
+- 升级以后，经 MCP 入口程序连着的会话不用重启：入口发现服务程序换了，会在没有进行中的调用时起新版的服务进程、切过去。绕过入口直接起的 Lab 服务进程留在旧代码上（安装状态里的 `mcp_servers_on_old_images` 会数出来），它做的放置、更新这类操作照旧整份读：重启那个进程，或者改用命令行。
 
 ### 新增
 
