@@ -86,8 +86,9 @@ const HOUR_MS: u64 = 3_600_000;
 
 /// Writes a neutral bundle zip of [`GAME`] to `path`: `bundle.json` with the pack [`PACK`] and the
 /// table [`TABLE`], the pack's `control.json`, the table and `interfaces.json` declaring
-/// [`BUNDLE_PACKAGE`]; no `schedule.json`.
-fn write_bundle(path: &Path) {
+/// [`BUNDLE_PACKAGE`]; no `schedule.json`. (PAUSE-EXPIRY fix round 2: `gate_pause_expiry` places
+/// it too.)
+pub(super) fn write_bundle(path: &Path) {
     let bundle = serde_json::to_vec(&json!({
         "schema_version": "actingcommand.bundle.v4",
         "game": GAME,
@@ -143,7 +144,7 @@ fn write_bundle(path: &Path) {
 /// A root `<base>\<name>` whose configuration names the standard-pack root `<base>\<name>-packs`,
 /// adopted, with the empty game root of [`GAME`] in it; the installer declares
 /// [`INSTALLER_PACKAGE`]. The root and the game root.
-fn prepared(base: &Path, name: &str, host: &FakeHost) -> (PathBuf, PathBuf) {
+pub(super) fn prepared(base: &Path, name: &str, host: &FakeHost) -> (PathBuf, PathBuf) {
     let root = live_root(base, name, &BuildSpec::new(C1));
     let packs = base.join(format!("{name}-packs"));
     let game_root = packs.join(GAME);
@@ -160,7 +161,7 @@ fn prepared(base: &Path, name: &str, host: &FakeHost) -> (PathBuf, PathBuf) {
 }
 
 /// The fake Runtime booted with `aliases`, each registered, unpaused and bound to [`GAME`].
-fn boot(host: &FakeHost, aliases: &[&str]) {
+pub(super) fn boot(host: &FakeHost, aliases: &[&str]) {
     host.runtime.boot(aliases);
     for instance in host.runtime.instances.borrow_mut().iter_mut() {
         instance.game = Some(GAME.to_owned());
@@ -189,7 +190,7 @@ fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Valu
 }
 
 /// `place` of the bundle `zip` on `root`, with the authorization it names.
-fn place(host: &FakeHost, root: &Path, zip: &Path) -> (Value, u8) {
+pub(super) fn place(host: &FakeHost, root: &Path, zip: &Path) -> (Value, u8) {
     let params = super::fixture::authorized(host, root, zip, json!({"bundle": word(zip)}));
     rescue_line(host, root, "place", params)
 }

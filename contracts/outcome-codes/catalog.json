@@ -14699,6 +14699,7 @@
     ],
     "scheduling_": [
       "actingctl",
+      "contract",
       "execution-kernel",
       "lab",
       "runtime-host"

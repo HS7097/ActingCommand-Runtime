@@ -1527,6 +1527,16 @@ impl FakeRuntime {
             .map(|pause| pause.reason.as_str().to_owned())
     }
 
+    /// PAUSE-EXPIRY fix round 2: the deadline of the pause of `alias`, if it is paused with one.
+    pub(super) fn deadline_of(&self, alias: &str) -> Option<u64> {
+        self.instances
+            .borrow()
+            .iter()
+            .find(|instance| instance.alias == alias)
+            .and_then(|instance| instance.pause.as_ref())
+            .and_then(|pause| pause.expires_at_unix_ms)
+    }
+
     /// Whether `alias` has a queued request now, on the fake clock.
     fn queued(&self, alias: &str) -> bool {
         self.queued_until

@@ -97,7 +97,7 @@ use crate::codes::{
 };
 use crate::install::deploy::{self, HoldStart};
 use crate::install::files;
-use crate::install::hold::{self, HoldInputs, OwnedHold};
+use crate::install::hold::{self, DeadlinePauses, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
 use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
@@ -1779,6 +1779,9 @@ fn commit(
             only: None,
             global: commit.adding.is_some(),
         };
+        // PAUSE-EXPIRY fix round 2: the commit restarts the Runtime anyway, so another party's
+        // pause with a deadline is borrowed (`Borrow`), never released by the hold; a deadline not
+        // yet come is restored with it at the start.
         match deploy::hold_start(
             context.host,
             paths,
@@ -1788,6 +1791,7 @@ fn commit(
             true,
             &[],
             context.face(),
+            DeadlinePauses::Borrow,
         )? {
             Ok(begun) => Some(begun),
             Err(answer) => return Ok(stopped(context, steps, answer)),
@@ -2323,6 +2327,8 @@ fn remove_commit(
         only: Some(vec![removed.alias.clone()]),
         global: false,
     };
+    // PAUSE-EXPIRY fix round 2: a removal that would take an instance another party holds with a
+    // deadline is refused before anything is recorded or paused (`Refuse`).
     let begun = match deploy::hold_start(
         context.host,
         paths,
@@ -2332,6 +2338,7 @@ fn remove_commit(
         false,
         &[],
         context.face(),
+        DeadlinePauses::Refuse,
     )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(stopped(context, steps, answer)),
@@ -2573,25 +2580,10 @@ fn pause_own(
     };
     let mut from_hold = false;
     if let Some(pause) = &instance.pause {
-        // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"):
-        // another party's pause with a deadline ends by itself and is not taken as the instance's
-        // pause: the step ends `scheduling_pause_held_until_deadline` with nothing paused, and the
-        // pause by hand it names (a person's pause) takes that pause's place.
-        if let Some(deadline) = pause
-            .expires_at_unix_ms
-            .filter(|_| held_by != Some(&pause.reason))
-        {
-            let result = PauseAddedResult::unset(alias, Some(&pause.reason));
-            return failed(
-                Some(actingcommand_lab_ops::scheduling::held_until_deadline(
-                    &pause.reason,
-                    deadline,
-                )),
-                result.value(),
-            );
-        }
         // Workflow #479 INST-H: the hold's own pause of an instance registered before is handed
-        // over; any other pause is left as it is.
+        // over; any other pause is left as it is. PAUSE-EXPIRY fix round 2 (the coordinator's
+        // rule: a configuration commit that restarts the Runtime borrows a pause with a deadline):
+        // another party's pause with a deadline too, as one without a deadline is.
         let hold_owned = adding.registered && held_by == Some(&pause.reason);
         let lifted = hold_owned
             && match runtime.resume(&loaded.state_root, alias, &seen.owner_epoch, pause.revision) {
@@ -2790,6 +2782,9 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             only: Some(bound.clone()),
             global: false,
         };
+        // PAUSE-EXPIRY fix round 2: a placement whose instances another party holds with a
+        // deadline is refused before anything is recorded or paused (`Refuse`): the pause would
+        // end in the middle of the placement.
         let begun: HoldStart = match deploy::hold_start(
             context.host,
             &paths,
@@ -2799,6 +2794,7 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             false,
             &[],
             context.face(),
+            DeadlinePauses::Refuse,
         )? {
             Ok(begun) => begun,
             Err(answer) => return Ok(stopped(context, steps, answer)),

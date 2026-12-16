@@ -1691,8 +1691,6 @@ actingcommand_contract::outcome_codes! {
         SchedulingPauseRevisionMismatch => "scheduling_pause_revision_mismatch": error / none,
         SchedulingPauseRevisionOverflow => "scheduling_pause_revision_overflow": error / none,
         SchedulingPauseStateInvalid => "scheduling_pause_state_invalid": error / none,
-        // PAUSE-EXPIRY fix round 1: also a tool's hold whose stages find their pause gone with no
-        // note of how it ended (key `pause_stage`), an error of that request alone.
         SchedulingPauseStateLost => "scheduling_pause_state_lost": error / none,
         StartupPackageAdbNotReady => "startup_package_adb_not_ready": error / environment_fault,
         StartupPackageAdmissionFailed => "startup_package_admission_failed": error / declaration_error,
@@ -2192,6 +2190,11 @@ actingcommand_contract::outcome_codes! {
         /// when it still ran its stages. Fix round 1: never the displacing request's cause, which
         /// answers as a person's pause on a free instance does.
         SchedulingPauseDisplaced => "scheduling_pause_displaced": info / none,
+        /// Error (since 0.12.169, fix round 2). A tool's instance hold whose stages found their
+        /// pause no longer held at its revision, with no note of how it ended (key `pause_stage`
+        /// the stage they had reached): another path ended it. That request alone fails (receipt
+        /// `Failed`, `runtime_unavailable`) and lifts nothing; the Runtime goes on.
+        SchedulingPauseEndedUnnoted => "scheduling_pause_ended_unnoted": error / none,
         // ---- PAUSE-EXPIRY: end
         // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin
         /// Error. The process tree of an external step could not be confirmed empty once the

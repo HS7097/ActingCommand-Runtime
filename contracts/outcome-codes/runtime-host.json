@@ -19841,7 +19841,6 @@
       "layer": "host",
       "uncertain": false,
       "values": {
-        "pause_stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -19851,9 +19850,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause state lost: an instance pause's stage move found the pause held at its request's revision in another stage than its own move left it in, which stops the Runtime. PAUSE-EXPIRY fix round 1 (contracts/scheduling-pause.md, \"Persistence and expiry\"): also a tool's hold (quiet_or_lift) whose stages found their pause no longer held at its revision with no note of how it ended (pause_stage the stage they had reached): the pause was ended by another path; that request alone fails (receipt Failed), lifts nothing and writes nothing, and the Runtime goes on. No path of today ends a hold so: a person's displacement and a lift at a deadline each note the end their request answers.",
+      "description": "The Runtime host lost an instance pause's state, which stops the Runtime (runtime_code runtime_halted): an instance pause's stage move found the pause held at its request's revision in another stage than its own move left it in, or a release that held an application again with instance.added could not read the pause it had just set.",
       "common_causes": "A defect of the Runtime's pause table.",
-      "handling": "Read the status: the application's pause, if any, is another party's. Report the record with its request."
+      "handling": "The Runtime stopped: report its daemon log and the record with its request. A start restores the persisted pauses."
     },
     "startup_package_adb_not_ready": {
       "category": "error",
@@ -26159,6 +26158,27 @@
       "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a person's pause (pause_mode stand, which carries no deadline) took the place of the tool's hold of the application that had a deadline (pause_reason that hold's reason, due_at_unix_ms its deadline, pause_stage the stage it had reached): the new pause holds the application with its own reason, no deadline and the next revision, runs its own stages from draining as a person's pause does, and nothing lifts it by itself; the operation: that pause request. One device_state_observed record under the displaced hold's links, and the cause the displaced hold's request answers when its stages still ran (Completed, nothing lifted by it). Fix round 1: never the displacing request's cause, which answers as a person's pause on a free instance answers, on every connection; a tool's pause never displaces (scheduling_pause_held_until_deadline). Nothing failed.",
       "common_causes": "A person paused an application an agent or a tool held with a deadline.",
       "handling": "None. The application stays paused until a resume; the tool whose hold was displaced reads the status and finds another party's pause. A tool that lifts its own hold later names the pause it was answered (expected: its revision and owner epoch) or checks the reason first, so it never lifts the person's pause."
+    },
+    "scheduling_pause_ended_unnoted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_stage": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "PAUSE-EXPIRY fix round 2 (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a tool's hold of an application (pause_mode quiet_or_lift) whose stages found their pause no longer held at its revision, with no note of how it ended (pause_stage the stage they had reached), was ended by another path; that request alone fails (receipt Failed, runtime_code runtime_unavailable), lifts nothing and writes nothing, and the Runtime goes on. The operation: the pause request's stages. A person's displacement and a lift at a deadline each note the end their request answers instead (scheduling_pause_displaced, scheduling_pause_expired).",
+      "common_causes": "The application was removed while the hold's stages still ran after a person's pause had displaced the hold, or a defect of the Runtime's pause table.",
+      "handling": "Read the status: the application's pause, if any, is another party's, and this request holds nothing. Hold the application again if it is still needed."
     },
     "external_run_tree_unconfirmed": {
       "category": "error",

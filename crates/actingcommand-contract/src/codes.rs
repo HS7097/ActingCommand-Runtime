@@ -613,8 +613,10 @@ crate::outcome_codes! {
         // not made, since only a person's pause takes such a pause's place and no tool borrows one
         // that ends by itself. The runtime host denies the pause with it (keys `pause_reason` and
         // `due_at_unix_ms`, the holding pause's, on a connection not bound to the console), and the
-        // Lab's recording and the rescue module's holds end their step with it when the status
-        // shows such a pause where they would hold or borrow one.
+        // Lab's recording and the rescue module's holds that must not borrow such a pause (fix
+        // round 2: a placement, an instance remove, an install of a build below `runtime-client`
+        // 28) end their step with it when the status shows one where they would hold or borrow,
+        // one per instance (key `alias`).
         SchedulingPauseHeldUntilDeadline => "scheduling_pause_held_until_deadline": error / none,
     }
 }

@@ -306,6 +306,22 @@ impl HostShared {
         Ok(())
     }
 
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), test builds: runs, once, the hook a test set for
+    /// a person's pause that displaces a hold, after its copy of the table and its record of the
+    /// rows, before it takes the table itself (the persist gate held).
+    #[cfg(test)]
+    fn before_displacement_takes_the_table_for_test(&self) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.displacement_hook_for_test,
+            HostLocation::PauseInstanceScheduling,
+        )?
+        .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
+    }
+
     /// #480 PG-2c fix round 1, test builds: runs, once, the hook a test set for a continuation of
     /// a standing pause that finds its instance's admission guard taken.
     #[cfg(test)]
@@ -933,21 +949,37 @@ impl SchedulingPauseTable {
         self.pause_links.get(instance_alias).cloned()
     }
 
-    /// PAUSE-EXPIRY: notes that the pause of `instance_alias` at `revision`, in `stage`, ends
-    /// without its request, for the reason `outcome` says (`ends`); noted with the change itself.
-    /// Fix round 1 (F1): by alias and revision, and nothing for a pause already `released`, whose
-    /// request's stages are over.
+    /// PAUSE-EXPIRY: notes that the pause of `instance_alias` at `revision` ends without its
+    /// request, for the reason `end` says (`ends`), noted under the same lock as the change itself.
+    /// Fix round 1 (F1): by alias and revision. Fix round 2 (the review's G2): the stage is read
+    /// here, from this table, not from a copy taken before: only while the instance's pause is
+    /// still that revision and has not reached `released` (a request whose stages are over takes
+    /// no note) is the end noted. Returns `end` with the stage the pause had reached
+    /// (`pause_stage`), the record and the request's answer alike; `None` when the pause is no
+    /// longer held at `revision`, and nothing is noted.
     pub(super) fn note_end(
         &mut self,
         instance_alias: &str,
         revision: u64,
-        stage: InstancePauseStage,
-        outcome: Outcome,
-    ) {
+        end: Outcome,
+    ) -> Option<Outcome> {
+        let stage = self
+            .instances
+            .get(instance_alias)
+            .filter(|held| held.revision == revision)?
+            .stage;
+        let end = end.pause_stage(stage);
         if stage != InstancePauseStage::Released {
             self.ends
-                .insert((instance_alias.to_owned(), revision), outcome);
+                .insert((instance_alias.to_owned(), revision), end.clone());
         }
+        Some(end)
+    }
+
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), test builds: how many ends are noted.
+    #[cfg(test)]
+    pub(super) fn noted_ends_for_test(&self) -> usize {
+        self.ends.len()
     }
 
     /// PAUSE-EXPIRY fix round 1 (F1): how the pause of `instance_alias` at `revision` ended
@@ -1465,13 +1497,16 @@ fn held_until_deadline(held: &InstancePauseState, deadline: u64, console: bool) 
 }
 
 /// PAUSE-EXPIRY: the pause with a deadline that a person's pause displaced: its revision, the stage
-/// it had reached, its own request's links (none for a restored pause) and the cause its own
-/// request answers when its stages still run and its record carries (`scheduling_pause_displaced`).
+/// the copy of the table showed, its own request's links (none for a restored pause) and the
+/// cause its own request answers when its stages still run and its record carries
+/// (`scheduling_pause_displaced`), but its `pause_stage`. Fix round 2 (the review's G2): that
+/// stage is read from the table itself, under the lock that displaces the pause
+/// (`SchedulingPauseTable::note_end`); the copy's is kept only for a pause no longer held there.
 struct DisplacedPause {
     revision: u64,
     stage: InstancePauseStage,
     links: Option<EventLinksDraft>,
-    cause: Outcome,
+    end: Outcome,
 }
 
 /// #479 PERSON fix round 1 (`contracts/scheduling-pause.md`, "Resume"): the refusal of a resume
@@ -4513,10 +4548,9 @@ impl HostShared {
                                 revision: held.revision,
                                 stage: held.stage,
                                 links: prospective.pause_links_of(instance_alias),
-                                cause: Outcome::new(HostCode::SchedulingPauseDisplaced)
+                                end: Outcome::new(HostCode::SchedulingPauseDisplaced)
                                     .pause_reason(held.pause_reason.as_str())
-                                    .due_at_unix_ms(deadline)
-                                    .pause_stage(held.stage),
+                                    .due_at_unix_ms(deadline),
                             })
                         }
                         Some(deadline) => {
@@ -4559,17 +4593,29 @@ impl HostShared {
                 let links = self
                     .events
                     .request_links(request, Some(instance_id), None, None);
+                // Tests (fix round 2, the review's G2): a displacement between its copy of the
+                // table and the lock that changes the table itself.
+                #[cfg(test)]
+                if displaced.is_some() {
+                    self.before_displacement_takes_the_table_for_test()?;
+                }
                 let mut table = lock(
                     &self.scheduling_pause,
                     HostLocation::PauseInstanceScheduling,
                 )?;
                 // PAUSE-EXPIRY: why the displaced pause ended, noted with the change, so that the
                 // stages its request may still run end answering it (`stages_lifted`). Fix round 1
-                // (the review's F4): a close its hand-back began stays marked.
-                if let Some(old) = &displaced {
-                    table.note_end(instance_alias, old.revision, old.stage, old.cause.clone());
+                // (the review's F4): a close its hand-back began stays marked. Fix round 2 (the
+                // review's G2): the stage it had reached is read here, under this lock, so a hold
+                // whose own stages reached `released` since the copy gets no note, and the record
+                // says the stage it had reached.
+                let displaced_end = displaced.as_ref().map(|old| {
+                    let end = table
+                        .note_end(instance_alias, old.revision, old.end.clone())
+                        .unwrap_or_else(|| old.end.clone().pause_stage(old.stage));
                     table.forget_displaced_instance(instance_alias);
-                }
+                    end
+                });
                 table.set_instance(instance_alias, state, origin);
                 if let Some(deadline) = expires_at_unix_ms {
                     table.set_expiry(instance_alias, deadline);
@@ -4587,10 +4633,10 @@ impl HostShared {
                 // (the review's F2): that record is where the displacement is said; the displacing
                 // request answers as a person's pause answers on a free instance, on every
                 // connection.
-                if let Some(old) = &displaced {
+                if let (Some(old), Some(end)) = (&displaced, displaced_end) {
                     self.record_pause_moment(
                         self.pause_record_links(old.links.clone(), instance_id),
-                        old.cause.clone(),
+                        end,
                     );
                 }
                 (instance_alias, instance_id, revision, deadlines, links)
@@ -4977,9 +5023,11 @@ impl HostShared {
     /// pause was lifted by a person's resume (`Resumed`). PAUSE-EXPIRY: a `quiet_or_lift` pause was
     /// displaced by a person's pause or lifted at its deadline (`Ended`, with the cause noted with
     /// that change, `SchedulingPauseTable::note_end`, taken here). Fix round 1 (the review's F1):
-    /// one gone with no such note (no path of today ends it so) was ended by another path all the
-    /// same: its request fails `scheduling_pause_state_lost`, an error of this request alone, and
-    /// lifts nothing (the failure's lift finds the pause gone); the Runtime goes on.
+    /// one gone with no such note was ended by another path all the same (the instance removed
+    /// after a person's pause displaced it, say): fix round 2 (the review's G1, one code one
+    /// cause): its request fails `scheduling_pause_ended_unnoted`, an error of this request alone
+    /// and no caller's mistake (`runtime_unavailable`), and lifts nothing (the failure's lift finds
+    /// the pause gone); the Runtime goes on. `scheduling_pause_state_lost` stays the fatal one.
     fn stages_lifted(
         &self,
         paused: PausedInstance<'_>,
@@ -4995,9 +5043,9 @@ impl HostShared {
             Some(cause) => Ok(StagesEnd::Ended { drained, cause }),
             None => Err(RequestFailure::request(
                 RuntimeHostError::request(
-                    HostCode::SchedulingPauseStateLost,
+                    HostCode::SchedulingPauseEndedUnnoted,
                     HostLocation::ReleasePausedInstance,
-                    RuntimeErrorCode::InvalidRequest,
+                    RuntimeErrorCode::RuntimeUnavailable,
                 )
                 .with_outcome_values(|outcome| outcome.pause_stage(stage)),
                 RuntimeReceiptState::Failed,

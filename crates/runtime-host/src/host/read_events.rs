@@ -433,9 +433,9 @@ impl HostShared {
         with_pending_move: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         // PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): a pause's
-        // deadline is answered on no connection bound to `ui` (nor one that came `via` the UI),
-        // whose reader of revision 27 or lower refuses a status that carries it, as Workflow #511
-        // HOSTDESK-1 kept `emulator_host` from them.
+        // deadline is answered on no connection bound to `ui`, whose reader of revision 27 or lower
+        // refuses a status that carries it, as Workflow #511 HOSTDESK-1 kept `emulator_host` from
+        // them; fix round 2 (the review's G3): a Lab connection that came `via` the UI gets it.
         let console = bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
@@ -826,14 +826,14 @@ fn lagged_subscription_failure(
 }
 
 /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): whether a request
-/// came on a connection bound to `ui`, or on one that came `via` the UI (the console's), which is
-/// answered no pause's deadline: not in a status, nor (fix round 1) in the values of the refusal
-/// `scheduling_pause_held_until_deadline`.
+/// came on a connection bound to `ui` (the console's), which is answered no pause's deadline: not
+/// in a status, nor (fix round 1) in the values of the refusal `scheduling_pause_held_until_deadline`.
+/// Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI is the
+/// Lab's (`via` is taken on that channel alone), whose reader of the same build reads the member,
+/// so it is answered as every other Lab connection, and a recording the console starts through the
+/// Lab sees the deadline and refuses to borrow the pause.
 pub(super) fn bound_to_console(channel: Option<&actingcommand_contract::ChannelBinding>) -> bool {
-    channel.is_some_and(|binding| {
-        binding.channel == actingcommand_contract::RuntimeChannel::Ui
-            || binding.via == Some(actingcommand_contract::ChannelVia::Ui)
-    })
+    channel.is_some_and(|binding| binding.channel == actingcommand_contract::RuntimeChannel::Ui)
 }
 
 #[cfg(test)]

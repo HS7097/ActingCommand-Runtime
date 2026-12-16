@@ -195,8 +195,9 @@ mod gate_480_pg2c;
 // by hand (PG-2c's leftover test).
 #[cfg(test)]
 mod gate_480_pg2d;
-// Test-only: PAUSE-EXPIRY fix round 1, the hold's pause step, the hold of `down` and the pause of
-// an added instance never borrow a pause with a deadline.
+// Test-only: PAUSE-EXPIRY fix rounds 1 and 2, which of the holds borrows a pause with a deadline
+// (`down`, a deploy of a build that reads deadlines, an instance add) and which is refused by one
+// (the pause step, a deploy of an older build, a placement, an instance remove).
 #[cfg(test)]
 mod gate_pause_expiry;
 // Test-only: #480 PG-2e, `runtime-client` `min` 12 ([12, 13] with revision 13): the update from

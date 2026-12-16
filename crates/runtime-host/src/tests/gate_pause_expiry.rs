@@ -51,7 +51,18 @@
 //!   the person's pause no cause; the Runtime keeps running and D is held as usual.
 //! - T13 (fix round 1, the review's F4): a person's pause displaces C's hold while that hold's
 //!   hand-back closes C's session; a person's resume of it then takes the reconnect path (its claim
-//!   waits behind the close) and reconnects C.
+//!   waits behind the close) and reconnects C (fix round 2: the reconnect opened C's session again,
+//!   which its claim's lease end closes once more outside the multi-Nemu gate).
+//! - T14 (fix round 2, the review's G2 (a)), C keeping its session: a person's pause copies the
+//!   table while C's hold waits in its hand-back; before it takes the table itself the hold's
+//!   stages reach `released` and its request ends quiet: no end is noted, and the record of the
+//!   displacement says `released`.
+//! - T15 (fix round 2, the review's G2 (b)), C keeping its session: the lift at the deadline looks
+//!   at the table while C's hold waits in its hand-back; before it lifts the pause the hold's stages
+//!   reach `released` and its request ends quiet: no end is noted, and the record says `released`.
+//! - T16 (fix round 2, the review's G3): a Lab connection that came through the console reads C's
+//!   deadline, which a recording's start reads to refuse the pause, and the pause it would send is
+//!   refused with the holding pause's values; a connection bound to `ui` reads none.
 
 use super::gate_386_sr4a3::{once, silence_manifest};
 use super::gate_511_hostdesk1::{bound, status_of};
@@ -60,10 +71,10 @@ use super::*;
 use crate::codes::HostCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, DeviceSelfCheckStatus, InstancePauseStage, InstancePauseState,
-    InstanceStuckRecovery, RecoveryTriggerStage, RequestId, RuntimeChannel, RuntimeLifecyclePhase,
-    RuntimePayload, SchedulingDrainSummary, SchedulingPauseMode, SchedulingPauseReason,
-    SchedulingPauseScope,
+    ChannelVia, ConfigSettingChange, DeviceSelfCheckStatus, InstancePauseStage, InstancePauseState,
+    InstanceStuckRecovery, RecoveryTriggerStage, RequestId, RuntimeChannel,
+    RuntimeControlPlaneStatus, RuntimeLifecyclePhase, RuntimePayload, SchedulingDrainSummary,
+    SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_scheduler::{ClaimGate, ClaimKind};
 use serde_json::{Value, json};
@@ -86,8 +97,9 @@ const SECOND: &str = "agent.second";
 /// Fix round 1: how far the clock moves at most between two renewals of a person's lease, below the
 /// 5 s lease time to live of the test configuration (`support::startup::config`).
 const LEASE_STEP_MS: u64 = 2_000;
-/// Fix round 1: the longest a hook holds a thread, and a test waits for a hook to be reached.
-const HOOK_WAIT: Duration = Duration::from_secs(60);
+/// Test plan v2.2 §2.1 guard 3: the one bound of a cross-thread wait in this file, the longest a
+/// hook holds a thread and a test waits for a hook to be reached (fix round 2: the guard's name).
+const GATE_WAIT: Duration = Duration::from_secs(60);
 
 // ---- The fixture.
 
@@ -115,6 +127,19 @@ impl Expiring {
     /// With `blackouts`, the configuration actingd assembles from the shipped defaults, whose key
     /// table holds `scheduling.blackout.host`.
     fn start_with(blackouts: bool) -> Self {
+        Self::start_on(blackouts, true)
+    }
+
+    /// Fix round 2 (the review's G2): the fixture with no instance capturing through the Nemu IPC,
+    /// so that C and D, each alone on its device, keep their sessions (the multi-Nemu gate's other
+    /// side): a hold's hand-back with nothing in its way reaches `released` at once, without the
+    /// close a mark of a lift could hold back.
+    fn start_keeping_sessions() -> Self {
+        Self::start_on(false, false)
+    }
+
+    /// The fixture, C and D capturing through the Nemu IPC when `nemu`.
+    fn start_on(blackouts: bool, nemu: bool) -> Self {
         let root = TempDir::new().expect("tempdir");
         let ids = [A, B, C, D]
             .into_iter()
@@ -128,9 +153,11 @@ impl Expiring {
             state.observed_open.store(true, Ordering::Release);
         }
         // Two instances capture through the Nemu IPC: both are outside the multi-Nemu gate.
-        for alias in [C, D] {
-            *states[alias].backends.lock().expect("fake backends") =
-                Some(("adb_shell_input".to_owned(), "nemu_ipc".to_owned()));
+        if nemu {
+            for alias in [C, D] {
+                *states[alias].backends.lock().expect("fake backends") =
+                    Some(("adb_shell_input".to_owned(), "nemu_ipc".to_owned()));
+            }
         }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let host = Self::host(&root, &clock, &ids, &states, blackouts);
@@ -1154,7 +1181,7 @@ fn pause_expiry_t12_a_hold_whose_pause_two_other_ends_followed_ends_its_request_
     held.host
         .run_when_pause_release_meets_a_lease_for_test(Box::new(move || {
             let _ = met_tx.send(());
-            let _ = go_rx.recv_timeout(HOOK_WAIT);
+            let _ = go_rx.recv_timeout(GATE_WAIT);
         }))
         .expect("the hand-back's hook");
     let first_deadline = held.now() + MINUTE_MS;
@@ -1165,7 +1192,7 @@ fn pause_expiry_t12_a_hold_whose_pause_two_other_ends_followed_ends_its_request_
         Some(first_deadline),
     ));
     met_rx
-        .recv_timeout(HOOK_WAIT)
+        .recv_timeout(GATE_WAIT)
         .expect("the first hold's hand-back meets the lease");
     let (first_revision, stage, _) = held.pause_of(C).expect("C is held");
     assert_eq!(stage, InstancePauseStage::Paused);
@@ -1174,8 +1201,9 @@ fn pause_expiry_t12_a_hold_whose_pause_two_other_ends_followed_ends_its_request_
     wait_until("the first hold is lifted at its deadline", || {
         held.pause_of(C).is_none()
     });
-    // 2. A second hold takes C.
-    let second_deadline = held.now() + MINUTE_MS;
+    // 2. A second hold takes C. Fix round 2 (the review's G5): two minutes ahead, so a kernel wait
+    // of a preparation that moves the clock before the request is taken leaves it in its bounds.
+    let second_deadline = held.now() + 2 * MINUTE_MS;
     let second = held.send_aside(pause(
         C,
         SECOND,
@@ -1252,7 +1280,7 @@ fn pause_expiry_t13_a_close_the_displaced_hold_began_makes_a_persons_resume_reco
     held.host
         .run_before_next_resource_close_for_test(Box::new(move || {
             let _ = closing_tx.send(());
-            let _ = go_rx.recv_timeout(HOOK_WAIT);
+            let _ = go_rx.recv_timeout(GATE_WAIT);
         }))
         .expect("the close's hook");
     let deadline = held.now() + MINUTE_MS;
@@ -1263,7 +1291,7 @@ fn pause_expiry_t13_a_close_the_displaced_hold_began_makes_a_persons_resume_reco
         Some(deadline),
     ));
     closing_rx
-        .recv_timeout(HOOK_WAIT)
+        .recv_timeout(GATE_WAIT)
         .expect("the hold's hand-back closes C's session");
     let (revision, stage, _) = held.pause_of(C).expect("C is held");
     assert_eq!(stage, InstancePauseStage::Paused);
@@ -1285,6 +1313,10 @@ fn pause_expiry_t13_a_close_the_displaced_hold_began_makes_a_persons_resume_reco
         "the resume's reconnect claim waits behind the close",
         || held.claims(C).1.contains(&ClaimKind::ResumeReconnect),
     );
+    // Fix round 2 (the CI run of 11d512d1): C is outside the multi-Nemu gate, so the reconnect's
+    // claim closes C's session again when its lease ends, as every lease end there does: what shows
+    // the reconnect is the session it opened, as `gate_480_pg2c`'s resume behind a close shows it.
+    let opened_before = held.states[C].capture_open_count.load(Ordering::Acquire);
     go_tx.send(()).expect("the close goes on");
     let resumed = resume.join().expect("the resume's thread");
     assert_eq!(
@@ -1314,10 +1346,234 @@ fn pause_expiry_t13_a_close_the_displaced_hold_began_makes_a_persons_resume_reco
     assert_eq!(person.state(), RuntimeReceiptState::Completed, "{person:?}");
     assert!(held.pause_of(C).is_none(), "the resume lifted C's pause");
     assert!(
-        held.host
-            .holds_device_session_for_test(C)
-            .expect("C's session"),
+        held.states[C].capture_open_count.load(Ordering::Acquire) > opened_before,
         "the reconnect opened C's session again"
     );
+    held.close();
+}
+
+/// Fix round 2: a hook a test sets on the host.
+type Hook = Box<dyn FnOnce() + Send>;
+
+/// Fix round 2: a hook that, once reached, says so on the first channel and holds its thread until
+/// the test lets it go on the second (at most [`GATE_WAIT`]).
+fn hold_there() -> (Hook, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (reached_tx, reached_rx) = mpsc::channel::<()>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let hook: Hook = Box::new(move || {
+        let _ = reached_tx.send(());
+        let _ = go_rx.recv_timeout(GATE_WAIT);
+    });
+    (hook, reached_rx, go_tx)
+}
+
+/// Fix round 2: C's hold sent aside and held in its hand-back: its thread, the person's lease of C
+/// that keeps the hand-back waiting, the hook's way on, and the hold's revision.
+struct WaitingHold {
+    thread: thread::JoinHandle<RuntimeReceipt>,
+    lease: PersonLease,
+    go: mpsc::Sender<()>,
+    revision: u64,
+}
+
+/// Fix round 2: on the fixture that keeps C's session, C's hold with `deadline` sent aside, its
+/// hand-back held at its check by a person's lease of C and the hook, in stage `paused`.
+fn hold_waiting_in_its_hand_back(held: &Expiring, deadline: u64) -> WaitingHold {
+    let lease = held.person_lease(C);
+    let (hook, reached, go) = hold_there();
+    held.host
+        .run_when_pause_release_meets_a_lease_for_test(hook)
+        .expect("the hand-back's hook");
+    let thread = held.send_aside(pause(
+        C,
+        HOLD,
+        SchedulingPauseMode::QuietOrLift,
+        Some(deadline),
+    ));
+    reached
+        .recv_timeout(GATE_WAIT)
+        .expect("the hold's hand-back meets the lease");
+    let (revision, stage, _) = held.pause_of(C).expect("C is held");
+    assert_eq!(stage, InstancePauseStage::Paused);
+    WaitingHold {
+        thread,
+        lease,
+        go,
+        revision,
+    }
+}
+
+#[test]
+fn pause_expiry_t14_a_displacement_notes_no_end_for_a_hold_that_reached_released_meanwhile() {
+    let held = Expiring::start_keeping_sessions();
+    let deadline = held.now() + MINUTE_MS;
+    let WaitingHold {
+        thread: hold,
+        lease,
+        go: hold_go,
+        revision,
+    } = hold_waiting_in_its_hand_back(&held, deadline);
+    // 1. A person's pause copies the table (the hold `paused`) and records its rows; it is held
+    //    there, before it takes the table itself.
+    let (hook, copied, take) = hold_there();
+    held.host
+        .run_before_displacement_takes_the_table_for_test(hook)
+        .expect("the displacement's hook");
+    let before = held.head();
+    let person = held.send_aside(pause(C, "person.stop", SchedulingPauseMode::Stand, None));
+    copied
+        .recv_timeout(GATE_WAIT)
+        .expect("the person's pause copied the table");
+    // 2. Meanwhile the hold's own stages reach `released` (C keeps its session) and its request
+    //    ends quiet.
+    held.end_person_lease(lease);
+    hold_go.send(()).expect("the hold goes on");
+    assert_quiet(&hold.join().expect("the hold's thread"));
+    assert_eq!(
+        held.pause_of(C),
+        Some((revision, InstancePauseStage::Released, HOLD.to_owned()))
+    );
+    // 3. The person's pause takes the table: no end is noted for stages that are over, and the
+    //    record of the displacement says the stage the hold had reached.
+    take.send(()).expect("the person's pause goes on");
+    assert_quiet(&person.join().expect("the person's pause's thread"));
+    assert_eq!(
+        held.host
+            .noted_pause_ends_for_test()
+            .expect("the noted ends"),
+        0,
+        "no end is noted that no request takes"
+    );
+    let moments = held.moments_after(C, HostCode::SchedulingPauseDisplaced, before);
+    let [(_, moment)] = moments.as_slice() else {
+        panic!("one record of the displacement: {moments:?}");
+    };
+    assert_expired(moment, deadline, "released");
+    assert_eq!(
+        held.pause_of(C),
+        Some((
+            revision + 1,
+            InstancePauseStage::Released,
+            "person.stop".to_owned()
+        ))
+    );
+    held.close();
+}
+
+#[test]
+fn pause_expiry_t15_a_lift_at_a_deadline_notes_no_end_for_a_hold_that_reached_released_meanwhile() {
+    let held = Expiring::start_keeping_sessions();
+    let deadline = held.now() + MINUTE_MS;
+    let WaitingHold {
+        thread: hold,
+        mut lease,
+        go: hold_go,
+        revision,
+    } = hold_waiting_in_its_hand_back(&held, deadline);
+    // 1. The deadline comes: the lift looks at the table (the hold `paused`, its mark taken) and is
+    //    held there, before the lock that lifts the pause.
+    let (hook, looked, lift) = hold_there();
+    held.host
+        .run_in_midway_expiry_lift_for_test(hook)
+        .expect("the lift's hook");
+    let before = held.head();
+    held.advance_holding(&mut lease, deadline);
+    looked
+        .recv_timeout(GATE_WAIT)
+        .expect("the lift at the deadline looked at the table");
+    // 2. Meanwhile the hold's own stages reach `released` (C keeps its session, which the mark
+    //    does not stop) and its request ends quiet.
+    held.end_person_lease(lease);
+    hold_go.send(()).expect("the hold goes on");
+    assert_quiet(&hold.join().expect("the hold's thread"));
+    assert_eq!(
+        held.pause_of(C),
+        Some((revision, InstancePauseStage::Released, HOLD.to_owned()))
+    );
+    // 3. The lift goes on and lifts the pause: no end is noted for stages that are over, and its
+    //    record says the stage the hold had reached.
+    lift.send(()).expect("the lift goes on");
+    wait_until("the hold is lifted at its deadline", || {
+        held.pause_of(C).is_none()
+    });
+    assert_eq!(
+        held.host
+            .noted_pause_ends_for_test()
+            .expect("the noted ends"),
+        0,
+        "no end is noted that no request takes"
+    );
+    let moments = held.moments_after(C, HostCode::SchedulingPauseExpired, before);
+    let [(_, moment)] = moments.as_slice() else {
+        panic!("one record of the lift: {moments:?}");
+    };
+    assert_expired(moment, deadline, "released");
+    held.close();
+}
+
+/// Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI, as
+/// `actinglab --via ui` binds every connection of its process.
+fn through_the_console(host: &RuntimeHost) -> TestClient {
+    let mut client = TestClient::connect(host);
+    let bind = client.request(RuntimeOperation::BindChannel {
+        channel: RuntimeChannel::Lab,
+        via: Some(ChannelVia::Ui),
+        initiator: None,
+    });
+    let bound = client.send(&bind);
+    assert_eq!(bound.state(), RuntimeReceiptState::Completed, "{bound:?}");
+    client
+}
+
+/// `operation` on `client`'s connection with the Lab's envelope.
+fn lab_request(client: &TestClient, operation: RuntimeOperation) -> RuntimeRequest {
+    RuntimeRequest::new(
+        client.ids.mint_request_id().expect("request id"),
+        client.ids.mint_correlation_id().expect("correlation id"),
+        None,
+        EventActor::Lab,
+        EventSource::Lab,
+        1,
+        operation,
+    )
+    .expect("runtime request")
+}
+
+/// The pause of `alias` in `status`.
+fn pause_in(status: &RuntimeControlPlaneStatus, alias: &str) -> Option<InstancePauseState> {
+    status
+        .instances()
+        .iter()
+        .find(|instance| instance.instance_alias() == alias)
+        .and_then(|instance| instance.pause().cloned())
+}
+
+#[test]
+fn pause_expiry_t16_a_recording_started_through_the_console_reads_the_deadline_and_is_refused() {
+    let held = Expiring::start();
+    let deadline = held.now() + MINUTE_MS;
+    assert_quiet(&held.hold(C, deadline));
+    let shown = held.pause_of(C).expect("C is held");
+    // The Lab's connection that came through the console reads the deadline, which a recording's
+    // start reads to refuse the pause before it sends anything.
+    let mut lab = through_the_console(&held.host);
+    let status = status_of(&mut lab, EventActor::Lab, EventSource::Lab);
+    let answered = pause_in(&status, C).expect("C's pause on the Lab's connection");
+    assert_eq!(answered.expires_at_unix_ms, Some(deadline));
+    // The pause such a recording would send on it is refused, with the holding pause's values.
+    let request = lab_request(
+        &lab,
+        pause(C, "lab-record-1", SchedulingPauseMode::QuietOrLift, None),
+    );
+    assert_held_until(&lab.send(&request), Some(deadline));
+    drop(lab);
+    // A connection bound to `ui` still reads no deadline.
+    let mut ui = bound(&held.host, RuntimeChannel::Ui);
+    let console = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
+    let console_pause = pause_in(&console, C).expect("C's pause in the console's status");
+    assert_eq!(console_pause.expires_at_unix_ms, None);
+    drop(ui);
+    // Nothing changed.
+    assert_eq!(held.pause_of(C), Some(shown));
     held.close();
 }

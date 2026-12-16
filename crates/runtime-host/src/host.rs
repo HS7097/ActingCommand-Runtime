@@ -2481,6 +2481,10 @@ impl RuntimeHost {
             #[cfg(test)]
             pause_expiry_failures_for_test: AtomicU64::new(0),
             #[cfg(test)]
+            displacement_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            midway_expiry_lift_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
             unquiet_resume_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             hand_back_close_refusals_for_test: Mutex::new(VecDeque::new()),
@@ -8193,6 +8197,14 @@ struct HostShared {
     /// as a failure that is not fatal does.
     #[cfg(test)]
     pause_expiry_failures_for_test: AtomicU64,
+    /// PAUSE-EXPIRY fix round 2, test only: the hook a person's pause that displaces a hold runs
+    /// once between its copy of the table and the lock that changes the table itself.
+    #[cfg(test)]
+    displacement_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// PAUSE-EXPIRY fix round 2, test only: the hook the lift at a deadline of a pause not yet
+    /// `released` runs once between its first look at the table and the lock that lifts it.
+    #[cfg(test)]
+    midway_expiry_lift_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// #480 PG-2c fix round 1, test only: the hook a person's resume of a pause not yet `released`
     /// runs once between its read of the stage and its persist gate.
     #[cfg(test)]

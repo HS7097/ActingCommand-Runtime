@@ -1019,14 +1019,20 @@ PAUSE-EXPIRY (`runtime-client` 28; "Persistence and expiry" below): the instance
 one restored with it), absent for every other pause. `InstancePauseState` denies unknown members
 and a reader of revision 27 or lower refuses a status that carries it, and the Runtime cannot tell
 a client's revision, so, as Workflow #511 HOSTDESK-1 kept `emulator_host` from them, **it is
-answered on no connection bound to `ui`, nor on one that came `via` the UI** (the console's), and
-never in the project interface's status; every other connection (the Lab's, the installer's, a
-connection bound to no channel) gets it. The console reads every status as before, so `min` stays
-18. The Lab's `status` row carries it in an instance row's `pause` as the status answers it. A
-known limit: a reader of revision 27 or lower on a connection not bound to the console (an older
-Lab, an older rescue module or installer program kept beside the new build) cannot decode a status
-that carries a deadline at all, so before a build is installed, and before a kept older tool is
-used against a Runtime of this build, check that no pause with a deadline stands. A schedule
+answered on no connection bound to `ui`** (the console's), and never in the project interface's
+status; every other connection (the Lab's, the installer's, a connection bound to no channel)
+gets it. Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI
+(`actinglab --via ui`, a Lab process the console started) gets it too: its reader is the Lab of
+the same build, which reads the member, so a recording the console starts through the Lab sees
+the deadline and refuses to borrow the pause. The console reads every status as before, so `min`
+stays 18. The Lab's `status` row carries it in an instance row's `pause` as the status answers it,
+but in what a Lab process the console started prints (`--via ui`), whose reader may be a console of
+revision 27 or lower: there the row leaves it out. A known limit: a reader of revision 27 or lower
+on a connection not bound to the console (an older Lab, an older rescue module or installer
+program kept beside the new build) cannot decode a status that carries a deadline at all, so
+before a kept older tool is used against a Runtime of this build, check that no pause with a
+deadline stands; this build's installer refuses to install a build whose Runtime declares
+`runtime-client` below 28 while one stands ("The Lab's holds and a pause with a deadline"). A schedule
 explanation is unchanged: a candidate on a paused instance is `Deferred`
 (`dispatch_paused_instance`) with no next wake time, deadline or not, so the idle plan wakes nothing
 for a deadline; the first tick of the lease sweep after it lifts the pause, and the policy's next
@@ -1119,7 +1125,9 @@ themselves, so a pause without a deadline stands until a resume, as before.
   written under the hold's request's links: that record is where the displacement is said. A
   tool's pause (`quiet_or_lift`, with a deadline or without one) of such an instance is refused,
   nothing changed: `scheduling_pause_held_until_deadline` (`Denied`), a code of its own, so that no
-  tool takes it for a pause it may borrow, which would end by itself in the middle of its work; its
+  tool takes it for a pause it may borrow, which would end by itself in the middle of its work (fix
+  round 2: which of the Lab's holds borrow it, read from the status, is their operation's, "The
+  Lab's holds and a pause with a deadline" below); its
   values `pause_reason` and `due_at_unix_ms` are the holding pause's, on a connection not bound to
   the console only. A pause without a deadline is met as before by every request
   (`scheduling_already_paused`). There is no renewal: a hold's deadline is set once.
@@ -1141,25 +1149,52 @@ themselves, so a pause without a deadline stands until a resume, as before.
   checks the reason the status shows first, as the Lab's holds do; a resume without either lifts
   the person's pause that took the hold's place.
 - **How a hold's end reaches its request** (fix round 1, the review's F1). The displacement and a
-  lift at a deadline each note, with the change and under the persist gate, how the pause of that
-  instance at that revision ended, only for a pause not yet `released`; the stages of that pause's
-  request take the note when they find their pause gone. A note lives only while those stages run
-  (taken by them, dropped by a failure's lift that finds the pause gone, dropped when a lift that
-  noted it fails, dropped with the instance's removal), so there are never more of them than holds
-  whose stages run, and one end never hides another's. Stages that find their pause gone with no
-  note (no path of today ends a hold so) fail their own request `scheduling_pause_state_lost`
-  (`Failed`, `pause_stage`), lift nothing, and the Runtime goes on.
+  lift at a deadline each note how the pause of that instance at that revision ended, under the
+  persist gate and under the same lock of the pause table as the change itself; fix round 2 (the
+  review's G2): the stage is read there, from the table, not from a copy taken before, and the note
+  is taken only while the instance's pause is still that revision and has not reached `released`
+  (a hold whose own stages reached `released` meanwhile, which outside the multi-Nemu gate happens
+  without a close, has a request that is over), and the record of the end says that stage. The
+  stages of that pause's request take the note when they find their pause gone. A note lives only
+  while those stages run (taken by them, dropped by a failure's lift that finds the pause gone,
+  dropped with the instance's removal; a lift that fails before its change notes nothing), so there
+  are never more of them than holds whose stages run, and one end never hides another's. Stages
+  that find their pause gone with no note (the instance removed after a person's pause displaced
+  the hold, say) fail their own request `scheduling_pause_ended_unnoted` (`Failed`,
+  `runtime_unavailable`, `pause_stage`; fix round 2: a code of its own, the review's G1), lift
+  nothing, and the Runtime goes on; `scheduling_pause_state_lost` stays the code of a lost pause
+  state that stops the Runtime.
 
 Two outcomes a tool's client reads: a hold answered **Completed** with a cause did not get its
 instance quiet as its own (`scheduling_pause_expired`, `scheduling_pause_displaced`), as a
 `stand` pause's cause says (`hold_not_quiet` in the Lab reads every cause so); a hold refused
-`scheduling_pause_held_until_deadline` held nothing. **The Lab's holds and a pause with a
-deadline** (fix round 1): a recording's start, the rescue module's pause step (of a deploy, a
-rollback, a `down`, a placement) and the pause of an added application each borrow another party's
-pause only when it has no deadline; one whose status shows a pause with a deadline on an
-application it would hold or borrow ends that step with `scheduling_pause_held_until_deadline` (in
-the rescue module, the cause of the step's refusal) before it pauses anything, holding nothing: the
-operation is not done then, and is asked again later.
+`scheduling_pause_held_until_deadline` held nothing.
+
+**The Lab's holds and a pause with a deadline** (fix round 1; fix round 2, the coordinator's rule
+in place of fix round 1's "never borrowed"): what a hold of the Lab does with another party's pause
+that has a deadline on an application it would hold depends on its operation:
+
+| Operation | A pause with a deadline on an application it holds |
+|---|---|
+| `down` (the formal close) | borrowed, as another party's pause without a deadline is: the operation is done, the pause is never released by it, its deadline unchanged |
+| a deploy or a rollback to a build whose Runtime declares `runtime-client` up to 28 or later (only the target build's declaration counts) | borrowed, likewise |
+| a configuration commit that restarts the Runtime (`instance add`, a device change of an application) | borrowed, likewise; the added application's own pause step leaves such a pause as it leaves any other party's |
+| a deploy or a rollback to a build whose Runtime declares `runtime-client` below 28 | refused |
+| a placement (only the applications bound to the bundle's game count) | refused |
+| `instance remove` (only the application removed counts) | refused |
+| a recording's start (`record start`) | refused |
+
+A borrowed pause is safe because the Runtime stops anyway: a deadline not yet come is restored with
+its pause at the next start and still ends it, one come is not restored. A refused operation ends
+before it pauses or records anything, nothing changed: `runtime_stop_failed` in the rescue module,
+naming every application held so (`aliases`, `count`), with one cause
+`scheduling_pause_held_until_deadline` per application (`alias`, the pause's `pause_reason` and
+`due_at_unix_ms`); a recording's start fails with that code itself. A placement or a removal would
+be cut off in its middle when the pause ends; a build below 28 would restore the pause without its
+deadline, so that nothing ever ends it. The operation is asked again once the deadline has passed,
+or after a person paused that application (a person's pause takes the hold's place). The pause step
+of any operation that finds such a pause on an application of its intent since S0 ends the same
+way, before it sends a pause.
 
 Known limits, left as they are: the lift at a deadline and its claim read only whether a blackout
 covers the instance now, so a lift (and its reconnect) may start just before a blackout begins and

@@ -3455,14 +3455,18 @@ tests = [
 ]
 incident = ["FACT-PREFIX"]
 
-# PAUSE-EXPIRY fix round 1 (0.12.169; the coordinator's work order of 12-16, fix round 1; contracts/scheduling-pause.md, "Persistence and expiry"): no hold of the Lab borrows a pause that ends by itself. record start on a scripted Runtime whose status shows the instance paused by another party with a deadline fails scheduling_pause_held_until_deadline (exit 1, details pause_reason, due_at_unix_ms and the instance), reads the display and the status only, sends no pause, writes no session header and makes no recording directory. On the rescue module's fake Runtime: the pause step (hold::run_pause) whose intent names an instance another party paused with a deadline ends runtime_stop_failed for it, caused by scheduling_pause_held_until_deadline with that pause's reason and deadline, before any pause is sent, nothing drained; the rescue module's down meets an instance held with a deadline and is refused the same way at its hold's start, nothing paused or closed, that pause untouched; an instance addition whose added instance the new Runtime holds with a deadline ends post_check_failed caused by that code, pause_added set false, a pause by hand named, the added instance not paused by the command and that pause standing
+# PAUSE-EXPIRY fix rounds 1 and 2 (0.12.169; the coordinator's work orders of 12-16; contracts/scheduling-pause.md, "Persistence and expiry", "The Lab's holds and a pause with a deadline"): record start on a scripted Runtime whose status shows the instance paused by another party with a deadline fails scheduling_pause_held_until_deadline (exit 1, details pause_reason, due_at_unix_ms and the instance), reads the display and the status only, sends no pause, writes no session header and makes no recording directory. On the rescue module's fake Runtime (fix round 2, the coordinator's rule: which hold borrows such a pause is its operation's): the pause step (hold::run_pause) whose intent names an instance another party paused with a deadline ends runtime_stop_failed naming it (aliases, count), one cause scheduling_pause_held_until_deadline with its alias and that pause's reason and deadline, before any pause is sent, nothing drained; down, a deploy of a build declaring runtime-client up to 28 and an instance add each borrow the pause: done, the pause and its deadline as they were, nothing asked of that instance; a deploy of a build declaring runtime-client up to 27 is refused naming both instances held so, nothing paused, closed or started; a placement and an instance remove are refused by such a pause on an instance they take, nothing paused, placed or written
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_pause_expiry::pause_expiry_a_recording_never_borrows_a_pause_with_a_deadline",
     "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_the_pause_step_pauses_nothing_when_an_instance_is_held_with_a_deadline",
-    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_down_never_borrows_a_pause_with_a_deadline",
-    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_an_added_instance_held_with_a_deadline_is_not_taken_as_paused",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_down_borrows_a_pause_with_a_deadline_and_never_releases_it",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_deploy_to_a_build_that_reads_deadlines_borrows_the_pause",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_deploy_to_a_build_that_does_not_read_deadlines_is_refused_naming_each_instance",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_an_instance_add_borrows_a_pause_with_a_deadline",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_placement_is_refused_by_a_pause_with_a_deadline_on_its_instances",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_an_instance_remove_is_refused_by_a_pause_with_a_deadline_on_it",
 ]
 incident = ["PAUSE-EXPIRY"]
 

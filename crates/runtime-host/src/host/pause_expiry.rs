@@ -246,12 +246,15 @@ impl HostShared {
     /// pause must not have reached `released` meanwhile (a later tick's claim then lifts and
     /// reconnects it); a pause not yet `released` also needs its hand-back's close not begun, and
     /// takes the mark that it lifts without a reconnect, as a person's resume of a `stand` pause
-    /// does (`begin_resume_lift`; a lift that fails ends it). Why it ends is noted before the
-    /// change (`note_end`), so that the stages its request may still run end answering it. Then
-    /// the release's hand-over of an unapplied `start_paused` entry, or the lift, its rows recorded
-    /// first, and one record `scheduling_pause_expired` (`pause_reason`, `due_at_unix_ms`,
-    /// `pause_stage`) under the pause request's links, else the instance's fresh system links,
-    /// written under the gate with the change. Nothing is reconnected here.
+    /// does (`begin_resume_lift`; a lift that fails ends it). Then the release's hand-over of an
+    /// unapplied `start_paused` entry, or the lift, its rows recorded first, and one record
+    /// `scheduling_pause_expired` (`pause_reason`, `due_at_unix_ms`, `pause_stage`) under the pause
+    /// request's links, else the instance's fresh system links, written under the gate with the
+    /// change. Why it ends is noted under the same lock as the change itself (`note_end`; fix round
+    /// 2, the review's G2: the stage read there, so a hold whose own stages reached `released`
+    /// meanwhile, which outside the multi-Nemu gate the mark does not stop, gets no note), so that
+    /// the stages its request may still run end answering it; a lift that fails before the change
+    /// noted nothing. Nothing is reconnected here.
     fn lift_expired_pause(
         &self,
         pause: &ExpiringPause,
@@ -263,7 +266,7 @@ impl HostShared {
             HostLocation::ExpireSchedulingPauses,
         )?;
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
-        let (mut prospective, links, cause, marked) = {
+        let (mut prospective, links, expired, seen_stage, marked) = {
             let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
             let Some(held) = table
                 .instance_state(&pause.alias)
@@ -286,42 +289,48 @@ impl HostShared {
             if marked && !table.begin_resume_lift(&pause.alias) {
                 return Ok(ExpiryLift::NotNow);
             }
-            let cause = Outcome::new(HostCode::SchedulingPauseExpired)
+            let expired = Outcome::new(HostCode::SchedulingPauseExpired)
                 .pause_reason(held.pause_reason.as_str())
-                .due_at_unix_ms(pause.expires_at_unix_ms)
-                .pause_stage(held.stage);
-            // Fix round 1 (the review's F1): noted by alias and revision, and only for a pause not
-            // yet `released`, whose request's stages still run.
-            table.note_end(&pause.alias, pause.revision, held.stage, cause.clone());
+                .due_at_unix_ms(pause.expires_at_unix_ms);
             let links = table.pause_links_of(&pause.alias);
-            (table.clone(), links, cause, marked)
+            (table.clone(), links, expired, held.stage, marked)
         };
-        let lifted = (|| -> Result<ExpiryLift, RequestFailure> {
-            if self
-                .hold_start_pause_at_release(&pause.alias, instance_id, &mut prospective)?
-                .is_some()
-            {
-                return Ok(ExpiryLift::HeldAgain);
+        // Tests (fix round 2, the review's G2): a lift of a pause not yet `released` between its
+        // first look at the table and the lock that lifts it.
+        #[cfg(test)]
+        if marked {
+            self.in_midway_expiry_lift_for_test()?;
+        }
+        // Fix round 2 (the review's G2): the end noted under the lock of the change, with the stage
+        // the pause had reached then.
+        let lifted = (|| -> Result<(ExpiryLift, Option<Outcome>), RequestFailure> {
+            if let Some(held) = self.hold_start_pause_at_release_noting(
+                &pause.alias,
+                instance_id,
+                &mut prospective,
+                Some((pause.revision, &expired)),
+            )? {
+                return Ok((ExpiryLift::HeldAgain, held.noted));
             }
             prospective.lift_instance(&pause.alias)?;
             self.persist_scheduling_pauses(&prospective)?;
-            lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?
-                .lift_instance(&pause.alias)?;
-            Ok(ExpiryLift::Lifted)
+            let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
+            let noted = table.note_end(&pause.alias, pause.revision, expired.clone());
+            table.lift_instance(&pause.alias)?;
+            Ok((ExpiryLift::Lifted, noted))
         })();
         match lifted {
-            Ok(lift) => {
-                self.record_pause_moment(self.pause_record_links(links, instance_id), cause);
+            Ok((lift, noted)) => {
+                let end = noted.unwrap_or_else(|| expired.pause_stage(seen_stage));
+                self.record_pause_moment(self.pause_record_links(links, instance_id), end);
                 Ok(lift)
             }
-            // The pause still holds: the mark and the note of its end go (fix round 1, F1).
+            // The pause still holds: the mark goes; no end was noted before the change.
             Err(failure) => {
-                let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
                 if marked {
-                    table.end_resume_lift(&pause.alias);
+                    lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?
+                        .end_resume_lift(&pause.alias);
                 }
-                table.take_end(&pause.alias, pause.revision);
-                drop(table);
                 Err(sweep_error(failure))
             }
         }
@@ -595,6 +604,22 @@ impl HostShared {
         Ok(())
     }
 
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), tests: runs, once, the hook a test set for the
+    /// lift at a deadline of a pause not yet `released`, after its first look at the table and
+    /// before the lock that lifts it (the persist gate held).
+    #[cfg(test)]
+    fn in_midway_expiry_lift_for_test(&self) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.midway_expiry_lift_hook_for_test,
+            HostLocation::ExpireSchedulingPauses,
+        )?
+        .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
+    }
+
     /// PAUSE-EXPIRY, tests: while the test's count of them lasts, a due pause's lift at a tick
     /// fails as a failure of the Runtime that is not fatal does.
     #[cfg(test)]
@@ -632,5 +657,47 @@ impl RuntimeHost {
     pub(crate) fn pause_expiry_tick_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(HostLocation::ExpireSchedulingPauses)?
             .expire_scheduling_pauses()
+    }
+
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), tests: runs `hook` once, on the request's
+    /// thread, when a person's pause that displaces a hold has copied the table and recorded its
+    /// rows, before it takes the table itself.
+    pub(crate) fn run_before_displacement_takes_the_table_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::PauseInstanceScheduling)?;
+        *lock(
+            &shared.displacement_hook_for_test,
+            HostLocation::PauseInstanceScheduling,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), tests: runs `hook` once, on the thread of the
+    /// lift, when the lift at a deadline of a pause not yet `released` has looked at the table and
+    /// not yet taken the lock that lifts it.
+    pub(crate) fn run_in_midway_expiry_lift_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ExpireSchedulingPauses)?;
+        *lock(
+            &shared.midway_expiry_lift_hook_for_test,
+            HostLocation::ExpireSchedulingPauses,
+        )? = Some(hook);
+        Ok(())
+    }
+
+    /// PAUSE-EXPIRY fix round 2 (the review's G2), tests: how many ends of holds the pause table
+    /// keeps noted for stages still to take them.
+    pub(crate) fn noted_pause_ends_for_test(&self) -> RuntimeHostResult<usize> {
+        Ok(lock(
+            &self
+                .shared_ref(HostLocation::ExpireSchedulingPauses)?
+                .scheduling_pause,
+            HostLocation::ExpireSchedulingPauses,
+        )?
+        .noted_ends_for_test())
     }
 }

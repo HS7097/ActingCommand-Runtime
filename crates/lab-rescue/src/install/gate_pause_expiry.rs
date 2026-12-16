@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"; the
-// coordinator's ruling: no tool borrows a pause that ends by itself, which would end in the middle
-// of its work): the rescue module's holds borrow another party's pause of an instance they take
-// only when that pause has no deadline, and pause nothing when one has. On the fake host of
-// `fixture.rs` and its fake Runtime, whose status shows a pause with a deadline as a Runtime of
-// `runtime-client` 28 shows it on the module's connection:
-// - the pause step (`hold::run_pause`, the step of a deploy, a rollback, a `down` and a
-//   placement): an instance of the intent another party paused with a deadline since S0 ends the
-//   step `runtime_stop_failed` for it, caused by `scheduling_pause_held_until_deadline` (that
-//   pause's reason and deadline), before any pause is sent; nothing drained;
-// - the hold of `down` (`deploy::hold_start`): an instance another party holds with a deadline is
-//   not borrowed: refused the same way before anything is paused or closed, that pause untouched;
-// - the pause of an added instance (`pause_added`): one the Runtime started with another party's
-//   pause with a deadline is not taken as paused: the command ends `post_check_failed` caused by
-//   that code, nothing paused, and a pause by hand is named.
-// No device, no emulator, no sleep.
+// PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry", "The Lab's holds and a
+// pause with a deadline"). Fix round 2 (the coordinator's rule, in place of fix round 1's "never
+// borrowed"): what the rescue module's hold does with another party's pause that has a deadline
+// is its operation's:
+// - borrowed, done as with another party's pause without a deadline, never released, the pause
+//   and its deadline as they were: `down`; a deploy of a build whose Runtime declares
+//   `runtime-client` up to 28 or later; a configuration commit that restarts the Runtime
+//   (`instance add`);
+// - refused before anything is paused or recorded, `runtime_stop_failed` naming every application
+//   held so (`aliases`, `count`), one cause `scheduling_pause_held_until_deadline` per application
+//   (its `alias`, its pause's reason and deadline), nothing changed: the pause step that finds such
+//   a pause on an application of its intent since S0; a deploy of a build whose Runtime declares
+//   `runtime-client` below 28 (both applications held: both named); a placement (only the
+//   applications bound to the bundle's game count); an instance remove (only the one removed).
+// On the fake host of `fixture.rs` and its fake Runtime, whose status shows a pause with a deadline
+// as a Runtime of `runtime-client` 28 shows it on the module's connection. No device, no emulator,
+// no sleep.
 
-use super::fixture::FakeHost;
+use super::fixture::{
+    BuildSpec, C1, C2, FakeHost, TAG, code, live_root, run, tree, word, write_json,
+};
 use super::gate_421_inst5::{ADDED, add, calls, running, top_code, top_value};
+use super::gate_513_b1_3b as removal;
+use super::gate_place_unpause as placing;
 use super::hold::{self, PauseIntent};
+use super::host::Host;
 use crate::agent_channel::Answer as Answered;
 use crate::codes::InstallLocation;
 use crate::rescue::{self, Context};
@@ -27,13 +33,15 @@ use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-/// Another party's hold that ends by itself, and its deadline.
+/// Another party's hold that ends by itself, its deadline, and a later one.
 const HOLD: &str = "agent.hold";
 const DEADLINE: u64 = 1_700_000_060_000;
-/// The code the hold ends with.
+const LATER: u64 = 1_700_000_120_000;
+/// The code a refused hold's causes carry.
 const HELD_UNTIL: &str = "scheduling_pause_held_until_deadline";
 
 /// The rescue row `name` with `params` on `root`, as a Lab process the UI started; its one line and
@@ -58,20 +66,36 @@ fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Valu
     }
 }
 
-/// `outcome` names `scheduling_pause_held_until_deadline` with [`HOLD`] and [`DEADLINE`] among its
-/// causes.
+/// `line` refused `runtime_stop_failed` naming `held`, each application with its deadline, and
+/// carries one cause `scheduling_pause_held_until_deadline` per application with [`HOLD`] and that
+/// deadline.
 #[track_caller]
-fn assert_held_until_cause(outcome: &Value) {
-    let text = outcome.to_string();
+fn assert_refused_naming(line: &Value, held: &[(&str, u64)]) {
+    let text = line.to_string();
+    let aliases = held.iter().map(|(alias, _)| *alias).collect::<Vec<_>>();
     assert!(
-        text.contains(&format!("\"{HELD_UNTIL}\"")),
-        "the cause: {outcome}"
+        text.contains("\"install_refusal\":\"runtime_stop_failed\""),
+        "the refusal: {line}"
     );
     assert!(
-        text.contains(&format!("\"pause_reason\":\"{HOLD}\""))
-            && text.contains("\"due_at_unix_ms\"")
-            && text.contains(&DEADLINE.to_string()),
-        "the cause's values: {outcome}"
+        text.contains(&format!("\"aliases\":{}", json!(aliases))),
+        "every application held so is named: {line}"
+    );
+    assert_eq!(
+        text.matches(&format!("\"{HELD_UNTIL}\"")).count(),
+        held.len(),
+        "one cause per application: {line}"
+    );
+    for (alias, deadline) in held {
+        assert!(
+            text.contains(&format!("\"alias\":\"{alias}\""))
+                && text.contains(&format!("\"due_at_unix_ms\":{deadline}")),
+            "the cause of {alias}: {line}"
+        );
+    }
+    assert!(
+        text.contains(&format!("\"pause_reason\":\"{HOLD}\"")),
+        "the causes' reason: {line}"
     );
 }
 
@@ -83,6 +107,63 @@ fn pauses(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 
+/// `alias` is still held by [`HOLD`] until `deadline`, and the operation asked nothing of it.
+#[track_caller]
+fn assert_untouched(host: &FakeHost, alias: &str, deadline: u64) {
+    assert_eq!(
+        host.runtime.pause_of(alias).as_deref(),
+        Some(HOLD),
+        "{alias}"
+    );
+    assert_eq!(host.runtime.deadline_of(alias), Some(deadline), "{alias}");
+    let asked = calls(host);
+    let (paused, resumed) = (format!("pause {alias} "), format!("resume {alias}"));
+    assert!(
+        !asked
+            .iter()
+            .any(|call| call.starts_with(&paused) || call.starts_with(&resumed)),
+        "nothing asked of {alias}: {asked:?}"
+    );
+}
+
+/// A root whose live build is C1 (adopted), with the release folder of C2 beside it, whose two
+/// manifests declare `runtime-client` `client` (the release-facts file in the folder), and a start of
+/// C1 logged after the adopt, as `gate_434_lab3`'s `prepared` leaves it.
+fn deploy_root(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> (PathBuf, PathBuf) {
+    let root = live_root(base, name, &BuildSpec::new(C1));
+    let adopted = run(host, &["adopt", "--root", word(&root)]);
+    assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+    let release = base.join(format!("{name}-release"));
+    let mut target = BuildSpec::new(C2);
+    for half in [&mut target.runtime, &mut target.tools] {
+        half.speaks["runtime-client"] = json!(client);
+    }
+    target.write_release(&release);
+    write_json(&release.join("release-facts.json"), &target.facts(&release));
+    let open = json!({"schema_version": "actingcommand.outcome.v1", "code": "ledger_opened",
+        "category": "info", "values": {"sql_read_ms": 0, "verify_ms": 0, "material_ms": 0,
+        "restore_ms": 0, "meta_ms": 10, "tail_ms": 20, "index_ms": 900, "import_ms": 0,
+        "timeout_ms": 600_000}});
+    let at = host.now_unix_ms();
+    fs::write(
+        root.join(format!("actingd-{at}.log")),
+        format!("OUTCOME actingd: {open}\n"),
+    )
+    .expect("the previous build's start log");
+    (root, release)
+}
+
+/// `deploy` of [`TAG`] from `release` on `root`.
+fn deploy(host: &FakeHost, root: &Path, release: &Path) -> (Value, u8) {
+    rescue_line(
+        host,
+        root,
+        "deploy",
+        json!({"target": TAG, "dir": word(release)}),
+    )
+}
+
+// Refused: the pause step finds an application of its intent held with a deadline since S0.
 #[test]
 fn pause_expiry_the_pause_step_pauses_nothing_when_an_instance_is_held_with_a_deadline() {
     let temp = TempDir::new().expect("tempdir");
@@ -122,8 +203,8 @@ fn pause_expiry_the_pause_step_pauses_nothing_when_an_instance_is_held_with_a_de
         "{refusal:?}"
     );
     assert_eq!(
-        refusal.value("alias"),
-        Some(&json!("neutral.b")),
+        (refusal.value("aliases"), refusal.value("count")),
+        (Some(&json!(["neutral.b"])), Some(&json!(1))),
         "{refusal:?}"
     );
     let [cause] = refusal.causes() else {
@@ -132,8 +213,16 @@ fn pause_expiry_the_pause_step_pauses_nothing_when_an_instance_is_held_with_a_de
     let cause = cause.outcome();
     assert_eq!(cause.code().as_str(), HELD_UNTIL, "{refusal:?}");
     assert_eq!(
-        (cause.value("pause_reason"), cause.value("due_at_unix_ms")),
-        (Some(&json!(HOLD)), Some(&json!(DEADLINE))),
+        (
+            cause.value("alias"),
+            cause.value("pause_reason"),
+            cause.value("due_at_unix_ms")
+        ),
+        (
+            Some(&json!("neutral.b")),
+            Some(&json!(HOLD)),
+            Some(&json!(DEADLINE))
+        ),
         "{refusal:?}"
     );
     assert!(
@@ -143,78 +232,153 @@ fn pause_expiry_the_pause_step_pauses_nothing_when_an_instance_is_held_with_a_de
     );
     assert!(refused.drained.is_empty(), "nothing drained");
     assert_eq!(host.runtime.pause_of("neutral.a"), None);
-    assert_eq!(host.runtime.pause_of("neutral.b").as_deref(), Some(HOLD));
+    assert_untouched(&host, "neutral.b", DEADLINE);
 }
 
+// Borrowed: `down` stops the Runtime anyway.
 #[test]
-fn pause_expiry_down_never_borrows_a_pause_with_a_deadline() {
+fn pause_expiry_down_borrows_a_pause_with_a_deadline_and_never_releases_it() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
-    let root = running(temp.path(), "held-until", &host);
+    let root = running(temp.path(), "down-held", &host);
     host.runtime.pause_until("neutral.b", HOLD, DEADLINE);
 
-    let (refused, exit) = rescue_line(&host, &root, "down", json!({}));
+    let (down, exit) = rescue_line(&host, &root, "down", json!({}));
+
+    assert_eq!(exit, 0, "{down}");
+    assert_eq!(top_code(&down), "install_command_done", "{down}");
+    assert_eq!(top_value(&down, "operation"), "install_stop", "{down}");
+    assert!(!host.runtime.running.get(), "the Runtime was closed");
+    let own = down["hold"]["reason"].as_str().expect("the hold's reason");
+    assert_eq!(host.runtime.pause_of("neutral.a").as_deref(), Some(own));
+    assert_untouched(&host, "neutral.b", DEADLINE);
+}
+
+// Borrowed: a deploy of a build that reads deadlines (`runtime-client` up to 28).
+#[test]
+fn pause_expiry_a_deploy_to_a_build_that_reads_deadlines_borrows_the_pause() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = deploy_root(temp.path(), "reads", &host, [2, 28]);
+    host.runtime.boot(&["neutral.a", "neutral.b"]);
+    host.runtime.pause_until("neutral.b", HOLD, DEADLINE);
+
+    let (deployed, exit) = deploy(&host, &root, &release);
+
+    assert_eq!(exit, 0, "{deployed}");
+    assert_eq!(top_code(&deployed), "install_command_done", "{deployed}");
+    assert_eq!(top_value(&deployed, "commit_sha"), C2, "{deployed}");
+    assert!(
+        calls(&host).contains(&format!("spawn {C2}")),
+        "{:?}",
+        calls(&host)
+    );
+    // The hold's own pause handed back; the other party's pause as it was.
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+    assert_untouched(&host, "neutral.b", DEADLINE);
+}
+
+// Refused: a deploy of a build that does not read deadlines would restore them without one; both
+// applications held so are named.
+#[test]
+fn pause_expiry_a_deploy_to_a_build_that_does_not_read_deadlines_is_refused_naming_each_instance() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = deploy_root(temp.path(), "older", &host, [2, 27]);
+    host.runtime.boot(&["neutral.a", "neutral.b"]);
+    host.runtime.pause_until("neutral.a", HOLD, DEADLINE);
+    host.runtime.pause_until("neutral.b", HOLD, LATER);
+
+    let (refused, exit) = deploy(&host, &root, &release);
 
     assert_eq!(exit, 1, "{refused}");
     assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
-    assert_eq!(
-        top_value(&refused, "install_refusal"),
-        "runtime_stop_failed",
-        "{refused}"
+    assert_refused_naming(&refused, &[("neutral.a", DEADLINE), ("neutral.b", LATER)]);
+    // Nothing changed: nothing paused, closed or started, both pauses as they were.
+    let asked = calls(&host);
+    assert!(pauses(&host).is_empty(), "{asked:?}");
+    assert!(
+        !asked
+            .iter()
+            .any(|call| call.as_str() == "shutdown" || call.starts_with("spawn ")),
+        "{asked:?}"
     );
-    assert_eq!(top_value(&refused, "alias"), "neutral.b", "{refused}");
-    assert_held_until_cause(&refused["outcome"]);
-    // Nothing paused or closed; the other party's pause untouched.
+    assert!(host.runtime.running.get(), "the Runtime still runs");
+    assert_untouched(&host, "neutral.a", DEADLINE);
+    assert_untouched(&host, "neutral.b", LATER);
+}
+
+// Borrowed: a configuration commit that restarts the Runtime (`instance add`).
+#[test]
+fn pause_expiry_an_instance_add_borrows_a_pause_with_a_deadline() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "added-held", &host);
+    host.runtime.pause_until("neutral.b", HOLD, DEADLINE);
+
+    let (line, exit) = add(&host, &root, ADDED, 2);
+
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_command_done", "{line}");
+    assert_eq!(top_value(&line, "alias"), ADDED, "{line}");
+    assert!(
+        calls(&host).iter().any(|call| call.starts_with("spawn ")),
+        "the Runtime was restarted: {:?}",
+        calls(&host)
+    );
+    assert_untouched(&host, "neutral.b", DEADLINE);
+}
+
+// Refused: a placement, by a pause with a deadline on one of the applications bound to its game.
+#[test]
+fn pause_expiry_a_placement_is_refused_by_a_pause_with_a_deadline_on_its_instances() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, game_root) = placing::prepared(temp.path(), "place-held", &host);
+    let unchanged = tree(&game_root);
+    placing::boot(&host, &["neutral.a", "neutral.b"]);
+    host.runtime.pause_until("neutral.b", HOLD, DEADLINE);
+    let zip = temp.path().join("neutral-held.zip");
+    placing::write_bundle(&zip);
+
+    let (refused, exit) = placing::place(&host, &root, &zip);
+
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
+    assert_refused_naming(&refused, &[("neutral.b", DEADLINE)]);
     assert!(
         pauses(&host).is_empty(),
         "no pause was sent: {:?}",
         calls(&host)
     );
-    assert!(host.runtime.running.get(), "nothing was closed");
+    assert_eq!(tree(&game_root), unchanged, "nothing was placed");
     assert_eq!(host.runtime.pause_of("neutral.a"), None);
-    assert_eq!(host.runtime.pause_of("neutral.b").as_deref(), Some(HOLD));
+    assert_untouched(&host, "neutral.b", DEADLINE);
 }
 
+// Refused: an instance remove, by a pause with a deadline on the application it removes.
 #[test]
-fn pause_expiry_an_added_instance_held_with_a_deadline_is_not_taken_as_paused() {
+fn pause_expiry_an_instance_remove_is_refused_by_a_pause_with_a_deadline_on_it() {
     let temp = TempDir::new().expect("tempdir");
     let host = FakeHost::new(&temp.path().join("work"));
-    let root = running(temp.path(), "added-held-until", &host);
-    // The start that registers the added instance finds it held by another party with a deadline.
-    host.runtime
-        .pauses_at_start
-        .borrow_mut()
-        .push((ADDED.to_owned(), HOLD.to_owned()));
-    host.runtime
-        .deadlines_at_start
-        .borrow_mut()
-        .insert(ADDED.to_owned(), DEADLINE);
+    let root = removal::running(temp.path(), "remove-held", &host, removal::APPLIES);
+    host.runtime.pause_until(removal::TARGET, HOLD, DEADLINE);
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
 
-    let (line, exit) = add(&host, &root, ADDED, 2);
+    let (refused, exit) = removal::remove(&host, &root);
 
-    assert_eq!(exit, 1, "{line}");
-    assert_eq!(top_code(&line), "install_command_refused", "{line}");
-    assert_eq!(top_value(&line, "install_refusal"), "post_check_failed");
-    assert_eq!(top_value(&line, "alias"), ADDED);
-    assert_held_until_cause(&line["outcome"]);
-    let step = line["steps"]
-        .as_array()
-        .and_then(|steps| steps.iter().find(|step| step["step"] == "pause_added"))
-        .unwrap_or_else(|| panic!("the step pause_added: {line}"));
-    assert_eq!(step["result"]["set"], json!(false), "{line}");
-    assert!(step["result"].get("already_paused").is_none(), "{line}");
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
+    assert_refused_naming(&refused, &[(removal::TARGET, DEADLINE)]);
     assert!(
-        !line["next"]["pause_added"].is_null(),
-        "a pause by hand is named: {line}"
-    );
-    // The added instance was not paused by the command; the other party's pause stands.
-    let prefix = format!("pause {ADDED} ");
-    assert!(
-        calls(&host)
-            .iter()
-            .all(|call| !call.starts_with(prefix.as_str())),
-        "{:?}",
+        pauses(&host).is_empty(),
+        "no pause was sent: {:?}",
         calls(&host)
     );
-    assert_eq!(host.runtime.pause_of(ADDED).as_deref(), Some(HOLD));
+    assert_eq!(
+        fs::read(root.join("actingd.config.json")).expect("the configuration"),
+        bytes,
+        "the configuration as it was"
+    );
+    assert_untouched(&host, removal::TARGET, DEADLINE);
 }
